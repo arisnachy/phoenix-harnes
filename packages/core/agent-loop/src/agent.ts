@@ -58,17 +58,41 @@ const systemPrefixObserver = new SystemPrefixObserver()
  * Custom personas, unknown contributors and runtime permission policies are
  * never discarded by this projection.
  * @param assembly - Exact scoped prompt assembly for the current step.
+ * @param userText - Latest human request, used to retain playbooks for tasks that emit artifacts directly.
  * @returns The model-facing local prompt with capability discovery preserved.
  */
-export function renderLocalHarnessPrompt(assembly: PromptAssembly): string {
+export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''): string {
   const nativeDiscovery = assembly.tools.some(tool => tool.name === 'tool_search')
   const names = assembly.tools.map(tool => tool.name)
   const has = (pattern: RegExp): boolean => names.some(name => pattern.test(name))
+  const intentText = userText.normalize('NFD').replace(/\p{Diacritic}/gu, '')
+  const capabilityOverview = nativeDiscovery && (
+    /^\s*[¿?]*\s*(?:(?:tu\s+)?puedes\s+usar\s+herr[ae]mientas|que\s+herr[ae]mientas\s+(?:puedes\s+usar|tienes)|can\s+you\s+use\s+tools|what\s+tools\s+(?:can\s+you\s+use|do\s+you\s+have))[?!.\s]*$/iu.test(intentText)
+  )
   const sections = assembly.sections.map(section => {
     if (nativeDiscovery) {
       // The gateway is native only when the execution mode permits native calls.
       // Do not duplicate the complete code SDK in a native local request.
       if (section.name === 'tools:sdk') return { ...section, text: '' }
+      // A read-only question about availability needs the gateway and scoped
+      // inventory contract, not operational playbooks for executing actions.
+      if (capabilityOverview && LOCAL_OVERVIEW_PLAYBOOKS.has(section.name)) return { ...section, text: '' }
+      const domain = LOCAL_GUIDANCE_DOMAINS.find(entry => entry.sections.includes(section.name))
+      if (domain !== undefined && !has(domain.tools) && !domain.intent.test(intentText)) {
+        return { ...section, text: domain.baseline ?? '' }
+      }
+      if (section.name === 'user-profile:assistant-identity' && section.text.startsWith('<phoenix_human_presence>\n')) {
+        const boundary = section.text.indexOf('\nTreat this persisted identity as authoritative')
+        if (boundary >= 0) return { ...section, text: section.text.slice(0, boundary)
+          + '\nKeep the configured identity and grammatical gender in the user’s language. Use authorized addressing sparingly. Be warm, direct and concise, use relevant verified memory privately, respect corrections, and take useful reversible steps within existing authorization. Do not invent personal facts, experiences or evidence.\n</phoenix_human_presence>' }
+      }
+      if (section.name === 'team:policy' && section.text.startsWith('Agent Teams is real shared work.')
+        && !has(/^(?:team_|spawn_teammate|list_agents|wait_agent|interrupt_agent|fenix_consult)/u)
+        && !/\b(?:team|equipo|agentes?|delegate|delega\w*|especialistas?|subagents?)\b/iu.test(intentText)) {
+        const membership = section.text.split('\n').find(line => line.startsWith('Your Team role is '))
+        if (membership?.startsWith('Your Team role is lead;')) return { ...section,
+          text: `${membership}\nKira owns coordination and verification. Handle simple work directly. For substantial independent work discover team tools when useful. Delegate only bounded authorized tasks, never change providers silently, and verify actual results without fabricating work or peer reports.` }
+      }
       // Compact only explicitly recognized built-in protocols. Keep original
       // instructions for an active tool domain, including all its detailed
       // operational and safety rules. Tool registration and permissions remain
@@ -125,8 +149,60 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly): string {
   if (nativeDiscovery) {
     sections.push({ name: 'phoenix:local-capability-discovery', text: 'All currently authorized PHOENIX capabilities remain in the Host, not all schemas in this prompt. For a question about what you can use, prefer the live system_runtime_inspect tool when visible. Otherwise call tool_search with names or short English capability keywords; its matching tools appear on the next step. Do not invent tools or call names whose schemas are unavailable. Discover only the few needed now, inspect actual results, and reuse prior verified results. Retrieve details through the proper tools instead of dumping the whole catalog. Never switch models or providers silently.', interpolateVariables: false })
   }
+  if (capabilityOverview) sections.push({ name: 'phoenix:local-capability-overview',
+    text: 'The user is asking about tool availability. Use system_runtime_inspect or tool_search to verify what is registered in this scope. Give a few useful examples without executing those example tools. Registration alone does not prove account access, authorization, or successful execution.' })
   return renderCacheFriendlyPrompt({ ...assembly, sections })
 }
+
+const LOCAL_OVERVIEW_PLAYBOOKS = new Set([
+  'agent-loop:first-pass-quality', 'tool:goal', 'tool:ralph', 'tool:jobs',
+  'tool:glob', 'tool:edit', 'tool:bash', 'tool:read', 'tool:grep',
+  'team:conversation', 'phoenix:windows-proprioception', 'phoenix:finix-companion',
+  'app:web-surface', 'hardness:reality-operating-protocol', 'hardness:connector-operating-protocol',
+  'hardness:assistant-mail-protocol', 'hardness:proactivity-protocol', 'hardness:wake-protocol',
+  'hardness:capability-operating-protocol', 'hardness:human-presence-protocol',
+])
+
+/** Product-owned capability playbooks. Custom sections and independent policies are retained. */
+const LOCAL_GUIDANCE_DOMAINS = [
+  { sections: ['tool:computer:embedded-browser'], tools: /browser|chrome|computer|inspect_page|fill_form/u,
+    intent: /\b(?:browser|navegador|chrome|formulario|pantalla|screenshot|captura)\b/iu },
+  { sections: ['tool:research_search', 'tool:research_federated'], tools: /^research_/u,
+    intent: /\b(?:research|investig\w+|estudios?|papers?|scholarly|bibliograf\w+|epidemiolog\w+)\b/iu },
+  { sections: ['tool:health', 'tool:health-vision-baseline'], tools: /^health_/u,
+    intent: /\b(?:health|salud|clinic\w*|medic\w*|pacientes?|patient|diagnost\w+|anatom\w+|sintomas?|dolor|fiebre|tratamiento|dosis)\b/iu,
+    baseline: 'Keep patient records confidential and use authorized patient tools only for real patient work. Separate education from care, surface urgent red flags, and require clinician review for clinical decisions.' },
+  { sections: ['tool:voice', 'phoenix:live-ui-control'], tools: /voice|audio|speech|live_ui/u,
+    intent: /\b(?:voice|voz|audio|narr\w+|habla\w*|speech|pronuncia\w*)\b/iu },
+  { sections: ['tool:session-learning'], tools: /memory|learn|session_search|session_event_search/u,
+    intent: /\b(?:memory|memoria|recuerd\w*|remember|aprend\w+|historial)\b/iu },
+  { sections: ['tool:cordis', 'phoenix:self-tool-library', 'phoenix:tool-factory'], tools: /^cordis_|^phoenix_(?:self_tool_library|tool_factory|recipe)/u,
+    intent: /\b(?:cordis|extension|plugin|receta|tool factory|crear (?:una |un )?herramienta)\b/iu },
+  { sections: ['phoenix:3d-intent-router'], tools: /scene3d|blender|model_3d/u,
+    intent: /\b(?:3d|blender|glb|gltf|modelado|escultura)\b/iu },
+  { sections: ['phoenix:comic-intent-router'], tools: /^phoenix_comic/u,
+    intent: /\b(?:comic|manga|webtoon|historieta|ilustrad\w+)\b/iu },
+  { sections: ['phoenix:live-artifact-edits'], tools: /spreadsheet|sheet|workbook/u,
+    intent: /\b(?:spreadsheet|excel|hoja de calculo|celdas?|workbook|presupuesto)\b/iu },
+  { sections: ['hardness:binance-trading-protocol'], tools: /binance|trading/u,
+    intent: /\b(?:binance|trading|crypto|cripto\w*|trades?|ordenes bursatiles)\b/iu },
+  { sections: ['phoenix:local-network-intelligence', 'phoenix:device-network-recovery', 'phoenix:device-adapters', 'phoenix:device-intelligence'],
+    tools: /^phoenix_(?:device|network)/u, intent: /\b(?:device|dispositivo|router|wifi|periferic\w*|adb|usb|firmware|red local)\b/iu },
+  { sections: ['hardness:routine-protocol'], tools: /^phoenix_(?:task|watch|wake|routine)_/u,
+    intent: /\b(?:recuerdame|recordatorio|rutina|routine|schedule|programa\w*|agenda)\b/iu },
+  { sections: ['phoenix:gnosis'], tools: /gnosis/u, intent: /\b(?:gnosis|grafo|knowledge graph)\b/iu },
+  { sections: ['phoenix:map-publication-router', 'phoenix:geographic-map-publication-router', 'phoenix:diagram-publication-router'],
+    tools: /^phoenix_(?:scene_map|geo_map|diagram)/u, intent: /\b(?:mapa|maps?|geo\w*|genogram\w*|diagram\w*|organigrama|flowchart)\b/iu },
+  { sections: ['tool:living', 'phoenix:self-navigation'], tools: /^living_|^adaptive_app_/u,
+    intent: /\b(?:connector|conector|living|adaptive|adaptativ\w*|menu|navegacion|shortcut|atajo)\b/iu,
+    baseline: 'Keep the requested artifact useful on its own. Add connectors or background agents only with applicable authorization and verify any requested integration.' },
+  { sections: ['tool:business'], tools: /^business_/u,
+    intent: /\b(?:business|negocio|empresa|commerce|comercio|shopify|servicio comercial)\b/iu },
+  { sections: ['phoenix:codex-quota-awareness', 'phoenix:antigravity-quota-awareness'], tools: /quota/u,
+    intent: /\b(?:quota|cuota|pacing|limite\w*)\b/iu },
+  { sections: ['phoenix:intelligence-amplifier', 'phoenix:evolution-evidence', 'phoenix:self-initiative', 'phoenix:meta-counterfactual'],
+    tools: /^phoenix_(?:amplifier|evolution|self_assess|meta)/u, intent: /\b(?:autoevalu\w*|evoluc\w*|counterfactual|contrafactual|self.?assess\w*)\b/iu },
+]
 
 type Phase =
   | { kind: 'idle'; lastTurn: number }
@@ -895,7 +971,10 @@ export class ReactLoopAgent implements Agent {
       tools = assembly.tools
       system = renderCacheFriendlyPrompt(assembly)
     }
-    if (config.provider === 'phoenix-local') system = renderLocalHarnessPrompt(assembly)
+    if (config.provider === 'phoenix-local') {
+      const latest = boundaryMessages.findLast(message => message.role === 'user' && message.source.kind === 'user')
+      system = renderLocalHarnessPrompt(assembly, latest?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' '))
+    }
     const header = canonicalHeader({
       config,
       ...preparedCall === undefined ? {} : { adapterDefaults: preparedCall.adapterDefaults },
