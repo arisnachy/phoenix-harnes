@@ -34,9 +34,32 @@ export interface FinixObservation {
 export function observeFinix(tasks: readonly ProactivityTask[], hardness: Pick<HardnessService, 'snapshot'>,
   registeredTools: number, now: Date, memory = { free: freemem(), total: totalmem() }): FinixObservation {
   const visible = tasks.filter(task => task.executionPolicy !== 'companion-resident')
-  const failed = visible.filter(task => task.status === 'failed').length
-  const repeated = visible.filter(task => task.status === 'failed'
-    && task.history.slice(-3).filter(row => row.status === 'failed').length >= 2).length
+  // The durable ledger remains intact. Only recent, actionable failures compete for a notice.
+  const nowMs = now.getTime()
+  const actionable = (row: ProactivityTask['history'][number]): boolean => {
+    const age = nowMs - Date.parse(row.finishedAt)
+    return row.status === 'failed' && Number.isFinite(age) && age >= 0 && age <= 2 * PERIOD_MS
+      && !/^(?:Finix \[LOCAL_ABORTED\]|(?:private proactive work|condition watch) ended with (?:aborted|cancelled|canceled))(?:\s|$)/iu.test(row.error ?? '')
+  }
+  const recentFailures = visible.filter(task => {
+    const latest = task.history.at(-1)
+    return task.status === 'failed' && latest !== undefined && actionable(latest)
+  })
+  const failed = recentFailures.length
+  const repeated = recentFailures.filter(task => task.history.slice(-3).filter(actionable).length >= 2).length
+  // Recent resident decisions survive a host restart; one noisy category cannot monopolize the feed.
+  const recentActions = new Set<string>()
+  for (const task of tasks) {
+    if (task.executionPolicy !== 'companion-resident' || task.createdBy !== 'system') continue
+    for (const row of task.history.slice(-8)) {
+      const age = nowMs - Date.parse(row.finishedAt)
+      if (row.status !== 'completed' || row.summary === undefined || !Number.isFinite(age) || age < 0 || age >= 4 * PERIOD_MS) continue
+      try {
+        const snapshot = JSON.parse(row.summary) as Partial<FinixObservation> | null
+        if (snapshot?.identity === 'finix' && typeof snapshot.next === 'string') recentActions.add(snapshot.next)
+      } catch { /* An unreadable historical summary is not an observation. */ }
+    }
+  }
   const due = visible.filter(task => task.status === 'scheduled' && Date.parse(task.nextRunAt) <= now.getTime()).length
   const running = visible.filter(task => task.status === 'running').length
   const descriptors = hardness.snapshot().capabilities
@@ -45,7 +68,10 @@ export function observeFinix(tasks: readonly ProactivityTask[], hardness: Pick<H
     ? 'unknown' : memory.free / memory.total < .10 ? 'pressure' : 'normal'
   return { identity: 'finix', tools: registeredTools, capabilities: descriptors.length, degraded,
     failed, repeated, due, running, memory: memoryState,
-    next: failed > 0 ? 'diagnose' : memoryState === 'pressure' ? 'resources' : due > 0 ? 'review-due' : degraded > 0 ? 'verify' : 'observe' }
+    next: memoryState === 'pressure' && !recentActions.has('resources') ? 'resources'
+      : failed > 0 && !recentActions.has('diagnose') ? 'diagnose'
+      : degraded > 0 && !recentActions.has('verify') ? 'verify'
+      : due > 0 && !recentActions.has('review-due') ? 'review-due' : 'observe' }
 }
 
 /** Runs in the existing durable scheduler, including when no chat agent exists. */
@@ -80,7 +106,7 @@ export function finixAttention(tasks: readonly ProactivityTask[], now = new Date
   if (latest === undefined) return []
   const { task, observation: o, at } = latest
   if (o.next === 'observe') return []
-  const detail = o.next === 'diagnose' ? 'Detecté ' + o.failed + ' tareas fallidas (' + o.repeated + ' con fallos repetidos). Propongo revisar su causa con Kira.'
+  const detail = o.next === 'diagnose' ? 'Detecté ' + o.failed + ' tareas fallidas recientes (' + o.repeated + ' con fallos repetidos). Propongo revisar su causa con Kira.'
     : o.next === 'resources' ? 'La memoria libre del sistema es inferior al 10%. Propongo revisar el consumo antes de iniciar más trabajo.'
     : o.next === 'review-due' ? 'Hay ' + o.due + ' tareas vencidas aún programadas. Propongo comprobar el planificador.'
     : 'Encontré ' + o.degraded + ' capacidades declaradas rotas o en cuarentena. Propongo verificar antes de utilizarlas.'
