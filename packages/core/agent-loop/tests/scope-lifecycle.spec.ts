@@ -1095,6 +1095,31 @@ describe('agent scope lifecycle', () => {
 
 
 describe('local capability prompt hydration', () => {
+  it('fits a short capability question without loading all product playbooks', () => {
+    const bulk = 'full product workflow instructions '.repeat(500)
+    const assembly = {
+      sections: [
+        { name: 'custom:approval', text: 'Always require approval for external writes.' },
+        { name: 'user-profile:assistant-identity', text: '<phoenix_human_presence>\nAssistant name: Kira\nAssistant gender presentation: feminine\nUser address: none.\nTreat this persisted identity as authoritative.\n' + bulk },
+        ...['tool:voice', 'tool:research_search', 'tool:health', 'tool:cordis', 'phoenix:3d-intent-router',
+          'phoenix:live-artifact-edits', 'hardness:binance-trading-protocol'].map(name => ({ name, text: bulk + name })),
+      ],
+      contexts: [], variables: {},
+      tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: {} }],
+    }
+    const projected = renderLocalHarnessPrompt(assembly, 'puedes usar herremientas')
+    expect(projected.length).toBeLessThan(3500)
+    expect(projected).toContain('Assistant name: Kira')
+    expect(projected).toContain('User address: none.')
+    expect(projected).toContain('Always require approval for external writes.')
+    expect(projected).toContain('Keep patient records confidential')
+    expect(projected).toContain('tool_search')
+    expect(renderLocalHarnessPrompt(assembly, 'Actualiza la hoja de cálculo')).toContain(bulk + 'phoenix:live-artifact-edits')
+    expect(renderLocalHarnessPrompt({ ...assembly, tools: [...assembly.tools,
+      { name: 'research_investigate', description: 'Research a topic', parameters: {} }] }, 'continúa'))
+      .toContain(bulk + 'tool:research_search')
+  })
+
   it('keeps native discovery and protected custom instructions while deferring unrelated full domain guidance', () => {
     const bulk = 'known domain details '.repeat(7600)
     const connector = '<phoenix_connector_protocol>' + bulk
