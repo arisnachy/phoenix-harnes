@@ -1257,6 +1257,64 @@ export class ToolRuntime extends Service {
   }
 
   /** Definition for the deferred MCP catalog search/discovery capability. */
+  /** Read only already-delivered text from the initiating agent's current turn.
+   * No new provider call, tool invocation, cross-session read or permission grant.
+   */
+  private createLocalResultReader(): ToolDefinition {
+    return {
+      name: 'phoenix_tool_result_read',
+      description: 'Read a bounded text page of an earlier completed tool result in this turn by callId. Do not execute the original action again.',
+      parameters: {
+        type: 'object',
+        properties: {
+          callId: { type: 'string', description: 'Exact callId from the result excerpt.' },
+          offset: { type: 'integer', description: 'Zero-based UTF-16 offset; default 0.' },
+        },
+        required: ['callId'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            callId: { type: 'string' }, offset: { type: 'integer' },
+            totalChars: { type: 'integer' }, nextOffset: { type: 'integer' },
+            text: { type: 'string' }, complete: { type: 'boolean' },
+          },
+          required: ['callId', 'offset', 'totalChars', 'nextOffset', 'text', 'complete'],
+          additionalProperties: false,
+        },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      execute: (raw, exec) => {
+        const args = raw as { callId?: unknown; offset?: unknown }
+        const callId = args.callId
+        const offset = args.offset ?? 0
+        if (typeof callId !== 'string' || typeof offset !== 'number'
+          || !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid result reference or offset.')
+        const { session } = exec.agent
+        const turn = session.events.findLast(event => event.type === 'turn/start')
+        if (turn?.type !== 'turn/start') throw new Error('No active turn.')
+        const call = session.events.find(event => event.type === 'tool/call'
+          && event.data.turn === turn.data.turn && String(event.data.callId) === callId)
+        if (call?.type !== 'tool/call' || call.data.name === 'phoenix_tool_result_read'
+          || !this.view(exec.agent).visible.has(call.data.name)) throw new Error('Result not available in the current authorized scope.')
+        const event = session.events.find(entry => entry.type === 'tool/result'
+          && entry.data.turn === turn.data.turn && String(entry.data.message.source.callId) === callId)
+        if (event?.type !== 'tool/result') throw new Error('No completed result for this call.')
+        const result = event.data.message.content[0]
+        const block = result?.content[0]
+        if (result === undefined || result.isError === true || result.content.length !== 1
+          || block?.type !== 'text') throw new Error('Only successful single-text results can be read in pages.')
+        const text = block.text
+        if (offset > text.length) throw new Error('Result offset is out of range.')
+        const end = Math.min(text.length, offset + 1536)
+        return Promise.resolve({ callId, offset, totalChars: text.length,
+          nextOffset: end, text: text.slice(offset, end), complete: end === text.length })
+      },
+    }
+  }
+
   private createMcpSearchTool(local = false): ToolDefinition {
     return {
       name: TOOL_SEARCH_NAME,
@@ -1351,6 +1409,7 @@ export class ToolRuntime extends Service {
       return [...view.visible.values()].filter(definition =>
         definition.name === TOOL_SEARCH_NAME || definition.name === RUN_CODE_NAME
         || definition.name === NATIVE_IMAGE_GENERATION_TOOL || definition.name === 'system_runtime_inspect'
+        || definition.name === 'phoenix_tool_result_read'
         || (definition.name === 'skill_search' && view.visible.has('skill'))
         || selected.has(definition.name))
     }
@@ -1788,6 +1847,23 @@ export class ToolRuntime extends Service {
     if (discovery && layers.every(layer => layer.admits(TOOL_SEARCH_NAME))) {
       visible.set(TOOL_SEARCH_NAME, this.createMcpSearchTool(localDiscovery(scope, requestProvider)))
       knownNames.add(TOOL_SEARCH_NAME)
+    }
+    // The recovery reader is discoverable only for a local active session
+    // with an actual oversized text result and normal discovery permission.
+    const localAgent = scope as Partial<Agent> | undefined
+    const events = localAgent?.session?.events
+    if (localDiscovery(scope, requestProvider) && visible.has(TOOL_SEARCH_NAME) && events !== undefined) {
+      const turn = events.findLast(event => event.type === 'turn/start')
+      const reader = 'phoenix_tool_result_read'
+      if (turn?.type === 'turn/start' && layers.every(layer => layer.admits(reader))
+        && !visible.has(reader) && events.some(event => event.type === 'tool/result'
+          && event.data.turn === turn.data.turn && event.data.message.content.some(result =>
+            !result.isError && result.content.length === 1
+            && result.content[0]?.type === 'text' && result.content[0].text.length > 1024))) {
+        visible.set(reader, this.createLocalResultReader())
+        knownNames.add(reader)
+        restrictableNames.add(reader)
+      }
     }
     return { visible, knownNames, restrictableNames }
   }
