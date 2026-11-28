@@ -37,7 +37,7 @@ function residentSummary(summary: string): string | undefined {
     if (memory !== 'normal' && memory !== 'pressure' && memory !== 'unknown') return undefined
     const actions = { diagnose: 'Investigar tareas fallidas', resources: 'Revisar recursos del equipo', 'review-due': 'Revisar el planificador', verify: 'Verificar capacidades degradadas', observe: 'Continuar observando' }
     if (typeof next !== 'string' || !Object.hasOwn(actions, next)) return undefined
-    return `Observación del sistema: ${tools} herramientas registradas, ${capabilities} capacidades declaradas, ${degraded} degradadas. Tareas fallidas: ${failed} (${repeated} repetidas); vencidas: ${due}; en ejecución: ${running}. Memoria: ${memory === 'normal' ? 'normal' : memory === 'pressure' ? 'bajo presión' : 'desconocida'}. Próxima iniciativa propuesta: ${actions[next as keyof typeof actions]}.`
+    return `Observación del sistema: ${tools} herramientas registradas, ${capabilities} capacidades declaradas, ${degraded} degradadas. Tareas fallidas recientes: ${failed} (${repeated} repetidas); vencidas: ${due}; en ejecución: ${running}. Memoria: ${memory === 'normal' ? 'normal' : memory === 'pressure' ? 'bajo presión' : 'desconocida'}. Próxima iniciativa propuesta: ${actions[next as keyof typeof actions]}.`
   } catch { return undefined }
 }
 /** An unsolicited speech bubble requires a validated material resident observation. */
@@ -45,7 +45,7 @@ function residentInitiative(summary: string): string | undefined {
   if (residentSummary(summary) === undefined) return undefined
   const snapshot = JSON.parse(summary) as { next: string; failed: number; repeated: number; due: number; degraded: number }
   switch (snapshot.next) {
-    case 'diagnose': return snapshot.failed > 0 ? `Detecté ${snapshot.failed} tareas fallidas. Propongo revisar qué está pasando.` : undefined
+    case 'diagnose': return snapshot.failed > 0 ? `Detecté ${snapshot.failed} tareas con fallos recientes. Revisemos su causa.` : undefined
     case 'resources': return 'Detecté presión de memoria. Propongo revisar los recursos del equipo.'
     case 'review-due': return snapshot.due > 0 ? `Hay ${snapshot.due} tareas vencidas. Propongo revisar el planificador.` : undefined
     case 'verify': return snapshot.degraded > 0 ? `Detecté ${snapshot.degraded} capacidades degradadas. Propongo verificarlas.` : undefined
