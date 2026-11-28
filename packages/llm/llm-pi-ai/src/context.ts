@@ -513,6 +513,26 @@ export function fitPhoenixLocalTextTurn(
   contextWindow: number,
   desiredMaxOutput: number,
 ): ContextBudgetFit {
+  const normal = fitPhoenixLocalTextTurnWithReserve(options, contextWindow, desiredMaxOutput)
+  if (normal.estimatedTokens <= normal.inputBudgetTokens) return normal
+  // Reclaim only the unused output reservation, never the safety/framing margin,
+  // user input or permission instructions. Keep the native discovery gateway.
+  // This is a bounded second admission pass, not an extra model invocation.
+  const gateway = options.tools?.find(tool => tool.name === 'tool_search')
+  const originalOutput = resolvePhoenixLocalMaxOutput(contextWindow, desiredMaxOutput)
+  const minimumOutput = Math.min(originalOutput, 512)
+  if (gateway === undefined || minimumOutput >= originalOutput) return normal
+  const recovered = fitPhoenixLocalTextTurnWithReserve(options, contextWindow, minimumOutput)
+  if (recovered.estimatedTokens > recovered.inputBudgetTokens
+    || !recovered.options.tools?.some(tool => tool.name === gateway.name)) return normal
+  return { ...recovered, options: { ...recovered.options, maxTokens: minimumOutput }, compacted: true }
+}
+
+function fitPhoenixLocalTextTurnWithReserve(
+  options: GenerateOptions,
+  contextWindow: number,
+  desiredMaxOutput: number,
+): ContextBudgetFit {
   // Budget against the actual local reserve before selecting schemas. The generic
   // fitter uses a different safety margin and can discard the gateway too early.
   const gateway = options.tools?.find(tool => tool.name === 'tool_search')
