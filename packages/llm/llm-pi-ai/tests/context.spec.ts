@@ -984,3 +984,22 @@ it('projects the observed runtime and skill injection before admission while kee
   expect(visible).not.toContain('catalog '.repeat(100))
   expect(snapshot.content[0]).toMatchObject({ type: 'text', text: sections.map(section => section.text).join('\n') })
 })
+
+
+it('recovers a local tool turn by reducing only its output reservation and preserving discovery', () => {
+  const task = createUserMessage({ content: [{ type: 'text', text: 'navega a youtube' }], source: { kind: 'user' } })
+  const callId = CallId('navigation-discovery')
+  const call = history('assistant', [{ type: 'tool-call', id: callId, name: 'tool_search', arguments: '{}' }])
+  const result = user([{ type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text: 'Navigation tool available.' }] }])
+  const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local', system: 'p'.repeat(36500),
+    messages: [task, call, result], tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } }] }
+  const fitted = fitPhoenixLocalTextTurn(options, 16384, 2048)
+  expect(fitted.estimatedTokens).toBeGreaterThan(9728)
+  expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
+  expect(fitted.inputBudgetTokens).toBe(11264)
+  expect(fitted.options.maxTokens).toBe(512)
+  expect(fitted.options.system).toBe(options.system)
+  expect(fitted.options.messages).toEqual(options.messages)
+  expect(fitted.options.tools?.map(tool => tool.name)).toContain('tool_search')
+  expect(options.maxTokens).toBeUndefined()
+})
