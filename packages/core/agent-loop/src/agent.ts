@@ -66,11 +66,17 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
   const names = assembly.tools.map(tool => tool.name)
   const has = (pattern: RegExp): boolean => names.some(name => pattern.test(name))
   const intentText = userText.normalize('NFD').replace(/\p{Diacritic}/gu, '')
+  const capabilityOverview = nativeDiscovery && (
+    /^\s*[¿?]*\s*(?:(?:tu\s+)?puedes\s+usar\s+herr[ae]mientas|que\s+herr[ae]mientas\s+(?:puedes\s+usar|tienes)|can\s+you\s+use\s+tools|what\s+tools\s+(?:can\s+you\s+use|do\s+you\s+have))[?!.\s]*$/iu.test(intentText)
+  )
   const sections = assembly.sections.map(section => {
     if (nativeDiscovery) {
       // The gateway is native only when the execution mode permits native calls.
       // Do not duplicate the complete code SDK in a native local request.
       if (section.name === 'tools:sdk') return { ...section, text: '' }
+      // A read-only question about availability needs the gateway and scoped
+      // inventory contract, not operational playbooks for executing actions.
+      if (capabilityOverview && LOCAL_OVERVIEW_PLAYBOOKS.has(section.name)) return { ...section, text: '' }
       const domain = LOCAL_GUIDANCE_DOMAINS.find(entry => entry.sections.includes(section.name))
       if (domain !== undefined && !has(domain.tools) && !domain.intent.test(intentText)) {
         return { ...section, text: domain.baseline ?? '' }
@@ -143,8 +149,19 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
   if (nativeDiscovery) {
     sections.push({ name: 'phoenix:local-capability-discovery', text: 'All currently authorized PHOENIX capabilities remain in the Host, not all schemas in this prompt. For a question about what you can use, prefer the live system_runtime_inspect tool when visible. Otherwise call tool_search with names or short English capability keywords; its matching tools appear on the next step. Do not invent tools or call names whose schemas are unavailable. Discover only the few needed now, inspect actual results, and reuse prior verified results. Retrieve details through the proper tools instead of dumping the whole catalog. Never switch models or providers silently.', interpolateVariables: false })
   }
+  if (capabilityOverview) sections.push({ name: 'phoenix:local-capability-overview',
+    text: 'The user is asking about tool availability. Use system_runtime_inspect or tool_search to verify what is registered in this scope. Give a few useful examples without executing those example tools. Registration alone does not prove account access, authorization, or successful execution.' })
   return renderCacheFriendlyPrompt({ ...assembly, sections })
 }
+
+const LOCAL_OVERVIEW_PLAYBOOKS = new Set([
+  'agent-loop:first-pass-quality', 'tool:goal', 'tool:ralph', 'tool:jobs',
+  'tool:glob', 'tool:edit', 'tool:bash', 'tool:read', 'tool:grep',
+  'team:conversation', 'phoenix:windows-proprioception', 'phoenix:finix-companion',
+  'app:web-surface', 'hardness:reality-operating-protocol', 'hardness:connector-operating-protocol',
+  'hardness:assistant-mail-protocol', 'hardness:proactivity-protocol', 'hardness:wake-protocol',
+  'hardness:capability-operating-protocol', 'hardness:human-presence-protocol',
+])
 
 /** Product-owned capability playbooks. Custom sections and independent policies are retained. */
 const LOCAL_GUIDANCE_DOMAINS = [
