@@ -1154,3 +1154,26 @@ describe('local capability prompt hydration', () => {
     expect(codeOnly).toContain(sdk)
   })
 })
+
+
+it('keeps single local website navigation bounded even after browser discovery', () => {
+  const full = 'You are interacting with the user through the PHOENIX Web GUI. ' + 'video and development details '.repeat(2000)
+  const computer = 'On Windows Phoenix Desktop, prefer computer browser_open ' + 'desktop details '.repeat(1000)
+  const assembly = { sections: [
+    { name: 'app:web-surface', text: full },
+    { name: 'tool:computer:embedded-browser', text: computer },
+    { name: 'custom:approval', text: 'External writes require approval.' },
+  ], contexts: [], variables: {}, tools: [
+    { name: 'tool_search', description: 'Discover authorized tools', parameters: {} },
+    { name: 'computer', description: 'Desktop operations', parameters: {} },
+    { name: 'browser_navigate', description: 'Navigate', parameters: {} },
+  ] }
+  const projected = renderLocalHarnessPrompt(assembly, 'navega a youtube')
+  expect(projected.length).toBeLessThan(2500)
+  expect(projected).toContain('tool_search')
+  expect(projected).toContain('exact returned tabId')
+  expect(projected).toContain('External writes require approval.')
+  expect(projected).not.toContain(full)
+  expect(renderLocalHarnessPrompt(assembly, 'navega a youtube y analiza el video')).toContain(full)
+  expect(assembly.sections[0]?.text).toBe(full)
+})
