@@ -36,6 +36,22 @@ describe('Finix resident', () => {
     expect(alert?.title).toContain('Finix')
     expect(latestFinixObservation(rows, new Date(Date.now() + 4 * 3600_000))).toBeUndefined()
   })
+  it('keeps old and explicitly aborted failures in history without letting them block other notices', async () => {
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
+    const task = await engine.create({ title: 'Task', instruction: 'Inspect', runAt: now.toISOString(), createdBy: 'user', delivery: 'work' })
+    const row = { phase: 'deliver' as const, scheduledFor: now.toISOString(), idempotencyKey: 'test', startedAt: now.toISOString(), status: 'failed' as const }
+    const old = { ...task, status: 'failed' as const, history: [{ ...row, finishedAt: new Date(now.getTime() - 3 * 3600_000).toISOString(), error: 'provider unavailable' }] }
+    const aborted = { ...task, status: 'failed' as const, history: [{ ...row, finishedAt: now.toISOString(), error: 'Finix [LOCAL_ABORTED] interrupted' }] }
+    const failure = { ...task, status: 'failed' as const, history: [{ ...row, finishedAt: now.toISOString(), error: 'provider unavailable' }] }
+    expect(observeFinix([old, aborted], hardness, 4, now, { free: 50, total: 100 })).toMatchObject({ failed: 0, next: 'verify' })
+    expect(observeFinix([failure], hardness, 4, now, { free: 5, total: 100 }).next).toBe('resources')
+    const observation = observeFinix([failure], hardness, 4, now, { free: 50, total: 100 })
+    expect(observation).toMatchObject({ failed: 1, next: 'diagnose' })
+    await ensureFinixResident(engine, now)
+    const resident = (await engine.list()).find(item => item.executionPolicy === 'companion-resident')!
+    const prior = { ...resident, history: [{ ...row, finishedAt: now.toISOString(), status: 'completed' as const, summary: JSON.stringify(observation) }] }
+    expect(observeFinix([failure, prior], hardness, 4, now, { free: 50, total: 100 }).next).toBe('verify')
+  })
   it('rejects a user-created resident policy', async () => {
     const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
     await expect(engine.create({ title: 'fake', instruction: 'fake', runAt: now.toISOString(), createdBy: 'user', delivery: 'work', executionPolicy: 'companion-resident' })).rejects.toThrow()
