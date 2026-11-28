@@ -1166,12 +1166,17 @@ it('keeps single local website navigation bounded even after browser discovery',
   ], contexts: [], variables: {}, tools: [
     { name: 'tool_search', description: 'Discover authorized tools', parameters: {} },
     { name: 'computer', description: 'Desktop operations', parameters: {} },
-    { name: 'browser_navigate', description: 'Navigate', parameters: {} },
+    { name: 'mcp__phoenix_browser__navigate', description: 'Navigate', parameters: {} },
   ] }
   const projected = renderLocalHarnessPrompt(assembly, 'navega a youtube')
   expect(projected.length).toBeLessThan(2500)
   expect(projected).toContain('tool_search')
   expect(projected).toContain('exact returned tabId')
+  expect(projected).toContain('already visible; do not search again')
+  expect(projected).toContain('never repeat a verified navigation')
+  expect(projected).toContain('without blind retries')
+  const beforeDiscovery = renderLocalHarnessPrompt({ ...assembly, tools: assembly.tools.slice(0, 1) }, 'navega a youtube')
+  expect(beforeDiscovery).toContain('use tool_search for the exact mcp__phoenix_browser__navigate capability')
   expect(projected).toContain('External writes require approval.')
   expect(projected).not.toContain(full)
   expect(renderLocalHarnessPrompt(assembly, 'navega a youtube y analiza el video')).toContain(full)
