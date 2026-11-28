@@ -558,6 +558,9 @@ export class PiAiAdapter extends LlmAdapter {
       const fitted = localCompletions
         ? fitPhoenixLocalTextTurn(options, model.contextWindow, desiredMaxOutput)
         : fitGenerateOptionsToContext(options, model.contextWindow, desiredMaxOutput)
+      const effectiveLocalOutput = localCompletions
+        ? resolvePhoenixLocalMaxOutput(model.contextWindow, Math.min(desiredMaxOutput, fitted.options.maxTokens ?? desiredMaxOutput))
+        : desiredMaxOutput
       if (options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT === '1') {
         // The agent-loop INPUT audit measures the assembled request BEFORE the
         // local context fitter. This counterpoint explains what is retained.
@@ -567,6 +570,7 @@ export class PiAiAdapter extends LlmAdapter {
           model: options.model,
           modelContextTokens: model.contextWindow,
           requestedOutputTokens: desiredMaxOutput,
+          effectiveOutputTokens: effectiveLocalOutput,
           initialSystemChars: options.system?.length ?? 0,
           fittedSystemChars: fitted.options.system?.length ?? 0,
           initialMessageCount: options.messages.length,
@@ -670,7 +674,7 @@ export class PiAiAdapter extends LlmAdapter {
           : {},
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...localCompletions
-          ? { maxTokens: resolvePhoenixLocalMaxOutput(model.contextWindow, desiredMaxOutput) }
+          ? { maxTokens: effectiveLocalOutput }
           : options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
         signal: watchdog.signal,
@@ -683,6 +687,7 @@ export class PiAiAdapter extends LlmAdapter {
           // Keep explicit short caps (e.g. 64 tokens) authoritative; agent
           // defaults at model capability are eligible too.
           ...options.provider === 'phoenix-local'
+            && effectiveLocalOutput === resolvePhoenixLocalMaxOutput(model.contextWindow, desiredMaxOutput)
             && (options.maxTokens === undefined || options.maxTokens >= model.maxTokens)
             ? { 'x-phoenix-local-auto-continue': '1' } : {},
         },
@@ -699,7 +704,7 @@ export class PiAiAdapter extends LlmAdapter {
       const iterator = toStreamChunks(
         requiresFunctionSchemaProjection ? surfaceRejectedCodexSchemaEvent(events) : events,
         model.contextWindow,
-        desiredMaxOutput,
+        effectiveLocalOutput,
         options.provider === 'openrouter' || options.provider === 'phoenix-local',
         isNonCodexRecoveryModel(options.provider, options.model),
       )[Symbol.asyncIterator]()
