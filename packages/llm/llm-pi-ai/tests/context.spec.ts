@@ -1003,3 +1003,33 @@ it('recovers a local tool turn by reducing only its output reservation and prese
   expect(fitted.options.tools?.map(tool => tool.name)).toContain('tool_search')
   expect(options.maxTokens).toBeUndefined()
 })
+
+
+it('virtualizes oversized completed text results mid-turn without mutating the original or losing call pairing', () => {
+  const task = createUserMessage({ content: [{ type: 'text', text: 'Read the browser page and continue' }], source: { kind: 'user' } })
+  const id = CallId('large-browser-result')
+  const call = history('assistant', [{ type: 'tool-call', id, name: 'mcp__phoenix_browser__read_page', arguments: '{}' }])
+  const raw = 'HEAD ' + 'page content '.repeat(6000) + ' TAIL'
+  const result = user([{ type: 'tool-result', toolCallId: id, content: [{ type: 'text', text: raw }] }])
+  const tools = ['tool_search', 'phoenix_tool_result_read', 'mcp__phoenix_browser__read_page'].map(name => ({
+    name, description: 'Authorized operation', parameters: { type: 'object' },
+  }))
+  const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local',
+    system: 'Respect permissions and verify actual results.', messages: [task, call, result], tools }
+  const fitted = fitPhoenixLocalTextTurn(options, 8192, 768)
+  expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
+  expect(fitted.options.messages[0]).toEqual(task)
+  expect(fitted.options.messages[1]).toEqual(call)
+  expect(fitted.options.messages[2]?.content[0]).toMatchObject({ type: 'tool-result', toolCallId: id })
+  const projected = JSON.stringify(fitted.options.messages[2]?.content)
+  expect(projected).toContain('HEAD')
+  expect(projected).toContain('TAIL')
+  expect(projected).toContain('phoenix_tool_result_read')
+  expect(projected).toContain('do not rerun the original tool')
+  expect(projected.length).toBeLessThan(5000)
+  expect(result.content[0]).toMatchObject({ content: [{ type: 'text', text: raw }] })
+  expect(fitted.options.tools?.map(tool => tool.name)).toContain('phoenix_tool_result_read')
+  const withoutReader = fitPhoenixLocalTextTurn({ ...options, tools: tools.filter(tool => tool.name !== 'phoenix_tool_result_read') }, 8192, 768)
+  expect(withoutReader.estimatedTokens).toBeGreaterThan(withoutReader.inputBudgetTokens)
+  expect(withoutReader.options.messages[2]?.content).toEqual(result.content)
+})
