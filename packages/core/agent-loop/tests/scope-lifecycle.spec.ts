@@ -1100,6 +1100,7 @@ describe('local capability prompt hydration', () => {
     const assembly = {
       sections: [
         { name: 'custom:approval', text: 'Always require approval for external writes.' },
+        { name: 'tool:jobs', text: 'Background-job instructions for execution.' },
         { name: 'user-profile:assistant-identity', text: '<phoenix_human_presence>\nAssistant name: Kira\nAssistant gender presentation: feminine\nUser address: none.\nTreat this persisted identity as authoritative.\n' + bulk },
         ...['tool:voice', 'tool:research_search', 'tool:health', 'tool:cordis', 'phoenix:3d-intent-router',
           'phoenix:live-artifact-edits', 'hardness:binance-trading-protocol'].map(name => ({ name, text: bulk + name })),
@@ -1114,6 +1115,9 @@ describe('local capability prompt hydration', () => {
     expect(projected).toContain('Always require approval for external writes.')
     expect(projected).toContain('Keep patient records confidential')
     expect(projected).toContain('tool_search')
+    expect(projected).toContain('The user is asking about tool availability.')
+    expect(projected).not.toContain('Background-job instructions for execution.')
+    expect(renderLocalHarnessPrompt(assembly, 'puedes usar herramientas para ejecutar mi tarea')).toContain('Background-job instructions for execution.')
     expect(renderLocalHarnessPrompt(assembly, 'Actualiza la hoja de cálculo')).toContain(bulk + 'phoenix:live-artifact-edits')
     expect(renderLocalHarnessPrompt({ ...assembly, tools: [...assembly.tools,
       { name: 'research_investigate', description: 'Research a topic', parameters: {} }] }, 'continúa'))
