@@ -304,6 +304,7 @@ function selectToolsForPressureBudget(options: GenerateOptions, inputBudgetToken
     let score = used.has(tool.name) ? 10_000 : 0
     if (options.provider === 'phoenix-local') {
       if (tool.name === 'tool_search') score += 100_000
+      else if (tool.name === 'phoenix_tool_result_read') score += 90_000
       else if (recent.has(tool.name)) score += 80_000
       else if (tool.name === 'skill_search') score += 60_000
       else if (tool.name === 'run_code') score += 50_000
@@ -508,7 +509,78 @@ function projectLocalSkillCatalog(message: Message): Message {
     + '. Discover relevant skills with skill_search using a short task keyword or exact name; then discover the skill loader through tool_search if needed and call skill with the exact returned name before acting. Follow any explicitly loaded skill instructions. Do not assume a skill is available without discovery.</system-reminder>' }] }
 }
 
+/** Project successful, paired text results under pressure only when the
+ * authorized same-turn reader is present. The original session is immutable.
+ * Error results, images/files, discovery receipts and human input stay intact.
+ */
+function projectLocalToolResults(options: GenerateOptions, limit: number): GenerateOptions {
+  if (!options.tools?.some(tool => tool.name === 'phoenix_tool_result_read')) return options
+  const current = options.messages.findLastIndex(message => message.role === 'user' && message.source.kind === 'user')
+  if (current < 0) return options
+  const calls = new Map<string, string>()
+  const messages = options.messages.map((message, index): Message => {
+    if (index < current) return message
+    let changed = false
+    const content = message.content.map((block): ContentBlock => {
+      if (block.type === 'tool-call') {
+        calls.set(String(block.id), block.name)
+        return block
+      }
+      if (block.type !== 'tool-result' || block.isError || block.content.length !== 1) return block
+      const name = calls.get(String(block.toolCallId))
+      const text = block.content[0]
+      if (name === undefined || name === 'tool_search' || name === 'skill_search'
+        || name === 'skill' || name === 'phoenix_tool_result_read'
+        || text?.type !== 'text' || text.text.length <= limit + 256) return block
+      const head = Math.floor(limit * 0.75)
+      const tail = limit - head
+      changed = true
+      const reference = JSON.stringify(String(block.toolCallId))
+      return { ...block, content: [{ type: 'text', text: text.text.slice(0, head)
+        + '\n[PHOENIX retained the complete original result. Excerpt only; callId=' + reference
+        + ', omitted UTF-16 offsets ' + head + '–' + (text.text.length - tail)
+        + '. If needed, call phoenix_tool_result_read with this callId and offset; do not rerun the original tool or infer missing facts.]\n'
+        + text.text.slice(-tail) }] }
+    })
+    return changed ? { ...message, content } : message
+  })
+  return messages.some((message, index) => message !== options.messages[index]) ? { ...options, messages } : options
+}
+
 export function fitPhoenixLocalTextTurn(
+  options: GenerateOptions,
+  contextWindow: number,
+  desiredMaxOutput: number,
+): ContextBudgetFit {
+  const normal = fitPhoenixLocalTextTurnWithReserve(options, contextWindow, desiredMaxOutput)
+  if (normal.estimatedTokens <= normal.inputBudgetTokens) return normal
+  // Mid-turn execution guardian: first preserve the reply budget and recover
+  // context from completed results, then try the smaller output reservation.
+  let recoveryOptions = options
+  for (const limit of [4096, 1024]) {
+    const projected = projectLocalToolResults(options, limit)
+    if (projected === options) continue
+    recoveryOptions = projected
+    const fit = fitPhoenixLocalTextTurnWithReserve(projected, contextWindow, desiredMaxOutput)
+    if (fit.estimatedTokens <= fit.inputBudgetTokens
+      && fit.options.tools?.some(tool => tool.name === 'tool_search')
+      && fit.options.tools.some(tool => tool.name === 'phoenix_tool_result_read')) return { ...fit, compacted: true }
+  }
+  // Reclaim only the unused output reservation, never the safety/framing margin,
+  // user input or permission instructions. Keep the native discovery gateway.
+  // This is a bounded second admission pass, not an extra model invocation.
+  const gateway = options.tools?.find(tool => tool.name === 'tool_search')
+  const originalOutput = resolvePhoenixLocalMaxOutput(contextWindow, desiredMaxOutput)
+  const minimumOutput = Math.min(originalOutput, 512)
+  if (gateway === undefined || minimumOutput >= originalOutput) return normal
+  const recovered = fitPhoenixLocalTextTurnWithReserve(recoveryOptions, contextWindow, minimumOutput)
+  if (recovered.estimatedTokens > recovered.inputBudgetTokens
+    || !recovered.options.tools?.some(tool => tool.name === gateway.name)
+    || (recoveryOptions !== options && !recovered.options.tools.some(tool => tool.name === 'phoenix_tool_result_read'))) return normal
+  return { ...recovered, options: { ...recovered.options, maxTokens: minimumOutput }, compacted: true }
+}
+
+function fitPhoenixLocalTextTurnWithReserve(
   options: GenerateOptions,
   contextWindow: number,
   desiredMaxOutput: number,
