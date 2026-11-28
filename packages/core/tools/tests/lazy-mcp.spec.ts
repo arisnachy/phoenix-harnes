@@ -452,3 +452,36 @@ describe('PHOENIX Local capability-aware discovery', () => {
     expect(cloudAssembly.tools.map(item => item.name)).toContain('spreadsheet_edit')
   })
 })
+
+
+it('reads a bounded completed local result from the current session without rerunning its tool', async () => {
+  const { ctx, agent } = await mount()
+  let executions = 0
+  ctx.tools.register({ ...tool('browser_read'), execute: () => { executions++; return Promise.resolve('original') } })
+  const raw = '0123456789'.repeat(400)
+  const callId = CallId('prior-browser-read')
+  const events = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'tool/call', data: { turn: 1, callId, name: 'browser_read' } },
+    { type: 'tool/result', data: { turn: 1, message: { source: { kind: 'tool', callId },
+      content: [{ type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text: raw }] }] } } },
+  ]
+  Object.assign(agent, { options: { provider: 'phoenix-local' }, session: { events } })
+  const reader = 'phoenix_tool_result_read'
+  const assembly = await ctx.systemPrompt.assemble({ scope: agent })
+  expect(assembly.tools.map(item => item.name)).toContain(reader)
+  const result = await ctx.tools.execute({ signal, callId: CallId('read-result'), name: reader, agent,
+    arguments: { callId, offset: 1000 } })
+  expect(result).toMatchObject({ isError: false, value: { callId, offset: 1000,
+    totalChars: 4000, nextOffset: 2536, text: raw.slice(1000, 2536), complete: false } })
+  expect(executions).toBe(0)
+  const foreign = await addAgent(ctx, 'other-local')
+  Object.assign(foreign, { options: { provider: 'phoenix-local' }, session: { events: [] } })
+  const denied = await ctx.tools.execute({ signal, callId: CallId('foreign'), name: reader, agent: foreign,
+    arguments: { callId } })
+  expect(denied.isError).toBe(true)
+  events.push({ type: 'turn/start', data: { turn: 2 } })
+  const next = await ctx.systemPrompt.assemble({ scope: agent })
+  expect(next.tools.map(item => item.name)).not.toContain(reader)
+  expect(executions).toBe(0)
+})
