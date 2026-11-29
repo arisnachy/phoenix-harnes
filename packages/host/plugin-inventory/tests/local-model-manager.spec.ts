@@ -56,6 +56,23 @@ describe('LocalModelRuntimeManager', () => {
     expect(readState().thinking).toBeNull()
   })
 
+  it.each(['gemma-4-e2b-it-q4-0', 'qwen3.5-4b-q4-k-m'])('supports native thinking on managed GGUF %s', async (id) => {
+    const { dependencies, readState, server } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.refreshThinking()
+    expect(manager.snapshot().thinkingCapabilities).toEqual({ values: [false, true], default: false })
+    await manager.ensureRunning()
+    await manager.setThinking(true)
+    expect(readState().thinking).toBe(true)
+    expect(server.stop).toHaveBeenCalledTimes(1)
+    await manager.ensureRunning()
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[1]![1]).toEqual(expect.arrayContaining(['--reasoning', 'on']))
+    await manager.setThinking(false)
+    await manager.ensureRunning()
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[2]![1]).toEqual(expect.arrayContaining(['--reasoning', 'off']))
+    await expect(manager.setThinking('high')).rejects.toThrow(/motor local/)
+  })
+
   it('installs the pinned runtime and recommended model with visible lifecycle phases', async () => {
     const { dependencies, readState } = harness()
     const manager = await createLocalModelRuntimeManager(dependencies)
@@ -116,7 +133,7 @@ describe('LocalModelRuntimeManager', () => {
       '--cache-type-v', 'q8_0',
       '--model', expect.stringContaining('gemma-4-E2B-it-Q4_0.gguf'),
     ]))
-    expect(args).not.toContain('--reasoning')
+    expect(args).toEqual(expect.arrayContaining(['--reasoning', 'off']))
     expect(manager.snapshot()).toMatchObject({ phase: 'running', pid: 4242, port: 17842 })
   })
 
