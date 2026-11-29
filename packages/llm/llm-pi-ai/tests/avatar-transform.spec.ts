@@ -35,6 +35,7 @@ describe('private Codex avatar operation', () => {
       ['different', {}, 'bad-request'],
       ['transform', {}, 'bad-request'],
       ['transform', { image: '' }, 'bad-request'],
+      ['transform', { image: 'AA==', style: 'arbitrary' }, 'bad-request'],
       ['transform', { image: 'AA==' }, 'bad-request'],
       ['transform', { image: 'a'.repeat(12_000_000) }, 'bad-request'],
     ] as const) {
