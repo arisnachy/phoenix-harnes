@@ -68,6 +68,14 @@ export function createServerFoundation(db, { clock = Date.now } = {}) {
       agent_id TEXT NOT NULL, agent_name TEXT NOT NULL,
       source_sequence INTEGER NOT NULL REFERENCES phoenix_server_messages(sequence)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS phoenix_server_jobs (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES phoenix_server_projects(id),
+      user_id TEXT NOT NULL REFERENCES phoenix_server_users(id),
+      source_sequence INTEGER NOT NULL UNIQUE REFERENCES phoenix_server_messages(sequence),
+      status TEXT NOT NULL CHECK(status IN ('accepted','running','completed','failed','interrupted')),
+      created INTEGER NOT NULL, updated INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS phoenix_server_jobs_project ON phoenix_server_jobs(project_id,updated);
     CREATE INDEX IF NOT EXISTS phoenix_server_messages_project_seq ON phoenix_server_messages(project_id,sequence);
     CREATE INDEX IF NOT EXISTS phoenix_server_sessions_user ON phoenix_server_sessions(user_id);`)
   const get = (sql, ...params) => db.prepare(sql).get(...params)
@@ -103,6 +111,25 @@ export function createServerFoundation(db, { clock = Date.now } = {}) {
     const expires = clock() + 30 * day
     run('INSERT INTO phoenix_server_sessions(hash,user_id,device,expires) VALUES(?,?,?,?)', digest(secret), userId, device, expires)
     return { token: secret, expires }
+  }
+  function requireHumanSource(session,projectId,sourceSequence){
+    const user=membership(session,projectId,['owner','editor'])
+    const source=get('SELECT m.sequence,m.body FROM phoenix_server_messages m LEFT JOIN phoenix_server_agent_replies a ON a.sequence=m.sequence WHERE m.sequence=? AND m.project_id=? AND m.author_id=? AND a.sequence IS NULL',sourceSequence,projectId,user.id)
+    if(!source)fail()
+    return {user,source}
+  }
+  function writeAgentReply(user,projectId,sourceSequence,eventId,agentId,agentName,body){
+    if(!Number.isSafeInteger(sourceSequence)||sourceSequence<1||!bounded(eventId,100)||!bounded(agentId,128)||!bounded(agentName,80)||!bounded(body,64000))fail('invalid agent reply')
+    const requestId='agent:'+sourceSequence+':'+eventId
+    const old=get('SELECT m.sequence,m.body,a.agent_id,a.agent_name,a.source_sequence FROM phoenix_server_messages m JOIN phoenix_server_agent_replies a ON a.sequence=m.sequence WHERE m.project_id=? AND m.author_id=? AND m.request_id=?',projectId,user.id,requestId)
+    if(old){
+      if(old.body!==body||old.agent_id!==agentId||old.agent_name!==agentName||old.source_sequence!==sourceSequence)fail('idempotency conflict')
+      return {sequence:old.sequence}
+    }
+    const inserted=run('INSERT INTO phoenix_server_messages(project_id,author_id,request_id,body,created) VALUES(?,?,?,?,?)',projectId,user.id,requestId,body,clock())
+    const sequence=Number(inserted.lastInsertRowid)
+    run('INSERT INTO phoenix_server_agent_replies(sequence,agent_id,agent_name,source_sequence) VALUES(?,?,?,?)',sequence,agentId,agentName,sourceSequence)
+    return {sequence}
   }
   return Object.freeze({
     // Local trusted bootstrap only; no HTTP route may call this method.
@@ -278,22 +305,47 @@ export function createServerFoundation(db, { clock = Date.now } = {}) {
         run('DELETE FROM phoenix_server_members WHERE project_id=? AND user_id=?', projectId, userId)
       })
     },
-    // Internal runtime only: never map this operation to an HTTP mutation.
-    appendAgentReply(session,projectId,sourceSequence,eventId,agentId,agentName,body){
-      if(!Number.isSafeInteger(sourceSequence)||sourceSequence<1||!bounded(eventId,100)||!bounded(agentId,128)||!bounded(agentName,80)||!bounded(body,64000)) fail('invalid agent reply')
+    // Internal runtime methods. Never expose journal transitions to clients.
+    reserveAgentJob(session,projectId,sourceSequence,id){
+      if(!bounded(id,128))fail()
+      return tx(()=>{
+        const {user}=requireHumanSource(session,projectId,sourceSequence)
+        const old=get('SELECT id,status FROM phoenix_server_jobs WHERE source_sequence=? AND project_id=?',sourceSequence,projectId)
+        if(old)return {...old,created:false}
+        run("INSERT INTO phoenix_server_jobs(id,project_id,user_id,source_sequence,status,created,updated) VALUES(?,?,?,?,'accepted',?,?)",id,projectId,user.id,sourceSequence,clock(),clock())
+        return {id,status:'accepted',created:true}
+      })
+    },
+    startAgentJob(session,projectId,id){
       return tx(()=>{
         const user=membership(session,projectId,['owner','editor'])
-        if(!get('SELECT m.sequence FROM phoenix_server_messages m LEFT JOIN phoenix_server_agent_replies a ON a.sequence=m.sequence WHERE m.sequence=? AND m.project_id=? AND m.author_id=? AND a.sequence IS NULL',sourceSequence,projectId,user.id)) fail()
-        const requestId='agent:'+sourceSequence+':'+eventId
-        const old=get('SELECT m.sequence,m.body,a.agent_id,a.agent_name,a.source_sequence FROM phoenix_server_messages m JOIN phoenix_server_agent_replies a ON a.sequence=m.sequence WHERE m.project_id=? AND m.author_id=? AND m.request_id=?',projectId,user.id,requestId)
-        if(old){
-          if(old.body!==body||old.agent_id!==agentId||old.agent_name!==agentName||old.source_sequence!==sourceSequence) fail('idempotency conflict')
-          return {sequence:old.sequence}
-        }
-        const inserted=run('INSERT INTO phoenix_server_messages(project_id,author_id,request_id,body,created) VALUES(?,?,?,?,?)',projectId,user.id,requestId,body,clock())
-        const sequence=Number(inserted.lastInsertRowid)
-        run('INSERT INTO phoenix_server_agent_replies(sequence,agent_id,agent_name,source_sequence) VALUES(?,?,?,?)',sequence,agentId,agentName,sourceSequence)
-        return {sequence}
+        if(run("UPDATE phoenix_server_jobs SET status='running',updated=? WHERE id=? AND project_id=? AND user_id=? AND status='accepted'",clock(),id,projectId,user.id).changes!==1)fail('job unavailable')
+      })
+    },
+    completeAgentJob(session,projectId,id,events){
+      return tx(()=>{
+        const user=membership(session,projectId,['owner','editor'])
+        const job=get("SELECT source_sequence FROM phoenix_server_jobs WHERE id=? AND project_id=? AND user_id=? AND status='running'",id,projectId,user.id)
+        if(!job||!Array.isArray(events)||events.length<1||events.length>16)fail('job unavailable')
+        for(const e of events)writeAgentReply(user,projectId,job.source_sequence,e.eventId,e.agentId,e.agentName,e.body)
+        run("UPDATE phoenix_server_jobs SET status='completed',updated=? WHERE id=?",clock(),id)
+      })
+    },
+    failAgentJob(id){
+      run("UPDATE phoenix_server_jobs SET status='failed',updated=? WHERE id=? AND status IN ('accepted','running')",clock(),id)
+    },
+    // Invoke only at exclusive server startup, never while a worker is active.
+    interruptAgentJobs(){
+      return run("UPDATE phoenix_server_jobs SET status='interrupted',updated=? WHERE status IN ('accepted','running')",clock()).changes
+    },
+    agentJobStatus(session,projectId,id){
+      membership(session,projectId)
+      return get('SELECT id,status FROM phoenix_server_jobs WHERE id=? AND project_id=?',id,projectId)??{status:'unknown'}
+    },
+    appendAgentReply(session,projectId,sourceSequence,eventId,agentId,agentName,body){
+      return tx(()=>{
+        const {user}=requireHumanSource(session,projectId,sourceSequence)
+        return writeAgentReply(user,projectId,sourceSequence,eventId,agentId,agentName,body)
       })
     },
     agentContext(session,projectId,sourceSequence){
