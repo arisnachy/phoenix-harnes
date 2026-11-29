@@ -3,6 +3,7 @@ import type { SubagentActivityProjection } from '@phoenix-ai/dsh-subagent'
 import { readTeamPortrait, readTeamComicPortrait, subscribeTeamProfiles, type LivingTeamKind } from './team-customization.ts'
 import type { KiraPortraitKey } from './KiraAgentPortraits.ts'
 import { KIRA_MODERN_STILL_PORTRAITS } from './KiraModernStillPortraits.ts'
+import { KIRA_COMIC_PORTRAITS } from './KiraComicPortraits.ts'
 import { engineProviderMark } from './model-provider-mark.ts'
 import css from './ModelActivityAvatar.module.css'
 import { FinixFriend, friendFor, friendState, useTeamAvatarStyle } from './FinixFriends.tsx'
@@ -172,9 +173,9 @@ export function ModelEngineBadge({ model, provider, placement = 'avatar' }: {
 }
 
 /** Resolve one KIRA identity to its standalone public portrait asset. */
-export function portraitSrcForKind(kind: ModelAvatarKind): string {
-  if (kind === 'kira') return KIRA_MODERN_STILL_PORTRAITS.kira
-  return KIRA_MODERN_STILL_PORTRAITS[PORTRAIT_ALIAS[kind]]
+export function portraitSrcForKind(kind: ModelAvatarKind, style: 'kira' | 'comic' = 'kira'): string {
+  const key = kind === 'kira' ? 'kira' : PORTRAIT_ALIAS[kind]
+  return style === 'comic' ? KIRA_COMIC_PORTRAITS[key] : KIRA_MODERN_STILL_PORTRAITS[key]
 }
 
 export interface ModelActivityAvatarProps {
@@ -270,7 +271,7 @@ export function ModelActivityAvatar({
       <span className={css.ring} />
       {finixStyle ? <span className={css.portraitImage} style={{ background: 'transparent' }}><FinixFriend id={friendFor(resolvedKind)} state={friendState({ running, pending, phase, emotion, speaking, listening })} motion={motion !== 'off' && (running || pending || speaking === true || listening === true)} /></span> : <img
         className={css.portraitImage}
-        src={(personalPortrait?.key === portraitKey ? personalPortrait.url : undefined) ?? portraitSrcForKind(resolvedKind)}
+        src={(personalPortrait?.key === portraitKey ? personalPortrait.url : undefined) ?? portraitSrcForKind(resolvedKind, avatarStyle === 'comic' ? 'comic' : 'kira')}
         alt=""
         draggable={false}
         decoding="async"

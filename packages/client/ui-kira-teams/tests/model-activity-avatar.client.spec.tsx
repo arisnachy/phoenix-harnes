@@ -9,6 +9,8 @@ import {
   modelAvatarKind,
   portraitSrcForKind,
 } from '../src/client/ModelActivityAvatar.tsx'
+import { KIRA_COMIC_PORTRAITS } from '../src/client/KiraComicPortraits.ts'
+import { LIVING_TEAM_KINDS } from '../src/client/team-customization.ts'
 import { KIRA_MODERN_STILL_PORTRAITS } from '../src/client/KiraModernStillPortraits.ts'
 import { engineProviderMark } from '../src/client/model-provider-mark.ts'
 
@@ -202,5 +204,19 @@ describe('Nexus observed provider icons', () => {
     const badge = ModelEngineBadge({ model: 'deepseek-v4', provider: 'deepseek', placement: 'header' })
     expect(badge?.props['data-provider-mark']).toBe('deepseek')
     expect(badge?.props['data-engine-model']).toBe('deepseek-v4')
+  })
+})
+
+describe('bundled comic portraits', () => {
+  it('ships distinct comic portraits for every team member without browser storage', () => {
+    expect(Object.keys(KIRA_COMIC_PORTRAITS).sort()).toEqual([...LIVING_TEAM_KINDS].sort())
+    expect(new Set(Object.values(KIRA_COMIC_PORTRAITS)).size).toBe(21)
+    for (const kind of LIVING_TEAM_KINDS) {
+      const portrait = portraitSrcForKind(kind, 'comic')
+      expect(portrait).toBe(KIRA_COMIC_PORTRAITS[kind])
+      expect(portrait).toMatch(/^data:image\/webp;base64,UklGR/)
+      expect(portrait).not.toBe(portraitSrcForKind(kind))
+    }
+    expect(portraitSrcForKind('sol', 'comic')).toBe(portraitSrcForKind('solaria', 'comic'))
   })
 })
