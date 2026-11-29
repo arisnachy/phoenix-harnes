@@ -22,6 +22,7 @@
   flex: 1 1 0;
   min-width: 0;
 }
+.primary, .secondary { min-width: 0; }
 .window[data-quota-level='empty'], .railWindow[data-quota-level='empty'] { --quota-accent: var(--dsw-alias-label-tertiary); }
 .window[data-quota-level='low'], .railWindow[data-quota-level='low'] { --quota-accent: #b87542; }
 .window[data-quota-level='healthy'], .railWindow[data-quota-level='healthy'] { --quota-accent: #668c79; }
