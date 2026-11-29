@@ -660,3 +660,33 @@
   .hero .tools { gap: 6px; }
   .hero .modes { gap: 4px; }
 }
+
+/* Soft Flame: one continuous surface; no toolbar divider or extra chrome. */
+.card:not(.cardWorkspaceTrigger) {
+  gap: 8px;
+  border-radius: 25px;
+  border-color: color-mix(in srgb, #c6a77a 37%, var(--dsw-alias-border-l2-darkmode-thin));
+  background: color-mix(in srgb, #e4bb84 3%, var(--dsw-specific-input-major));
+  box-shadow: 0 3px 14px rgb(73 49 24 / 6%);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.card:not(.cardWorkspaceTrigger):focus-within {
+  border-color: #c39a61;
+  box-shadow: 0 0 0 2px rgb(195 154 97 / 12%), 0 3px 14px rgb(73 49 24 / 6%);
+}
+.row { gap: 6px; padding: 2px 10px 8px; }
+.tools, .trailing { gap: 6px; flex-wrap: wrap; max-width: 100%; }
+.modes { gap: 5px; }
+.add { background: transparent; color: var(--dsw-alias-label-secondary); }
+.tools > .add:first-child { background: color-mix(in srgb, #d6a56b 13%, var(--dsw-specific-selector)); }
+.add:focus-visible, .primary:focus-visible { outline: 2px solid #c39a61; outline-offset: 2px; }
+.voice { border-color: transparent; color: #a37739; background: color-mix(in srgb, #d6a56b 17%, var(--dsw-specific-input-major)); }
+.voiceActive { color: #d47b35; border-color: #c9954d; }
+.voiceEmblem { width: 20px; height: 20px; filter: none; }
+.primary { background: #a94e20; transform: none; }
+.primary:hover:not(:disabled) { background: #92421c; box-shadow: 0 2px 6px rgb(73 49 24 / 12%); }
+.primary:has(svg rect) { background: #44372b; }
+.primary:has(svg rect):hover:not(:disabled) { background: #594633; }
+@media (prefers-reduced-motion: reduce) {
+  .card, .voice, .primary { transition: none; }
+}

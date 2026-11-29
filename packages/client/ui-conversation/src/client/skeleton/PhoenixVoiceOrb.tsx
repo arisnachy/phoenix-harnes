@@ -70,7 +70,7 @@ export function PhoenixVoiceOrb({ phase, native }: {
 
   return (
     <span ref={orbRef} className={css.voiceOrb} data-phoenix-voice-orb aria-hidden="true">
-      <img className={css.voiceEmblem} src="/phoenix-emblem.png" alt="" />
+      <svg className={css.voiceEmblem} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M3 10v4 M7 6v12 M12 3v18 M17 6v12 M21 10v4" /></svg>
     </span>
   )
 }
