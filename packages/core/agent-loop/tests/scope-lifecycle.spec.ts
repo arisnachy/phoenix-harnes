@@ -12,7 +12,7 @@ import { scopeOf } from '@phoenix-ai/dsh-scope'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
-import { renderLocalHarnessPrompt } from '../src/agent.ts'
+import { renderAdaptiveLocalHarnessPrompt, renderLocalHarnessPrompt } from '../src/agent.ts'
 
 async function harnessWithLoop(adapter: MockAdapter = new MockAdapter([textResponse('ok')])): Promise<{ ctx: Context; loopFiber: Fiber }> {
   const ctx = new Context()
@@ -1196,5 +1196,9 @@ describe('local capability prompt hydration', () => {
     expect(withMail).not.toContain(connector)
     const codeOnly = renderLocalHarnessPrompt({ ...assembly, tools: [{ name: 'run_code', description: 'Code', parameters: {} }] })
     expect(codeOnly).toContain(sdk)
+    const wideAssembly = { ...assembly, sections: [{ name: 'custom:policy', text: 'Preserve approval.' }, { name: 'tools:sdk', text: 'full SDK '.repeat(500) }] }
+    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'realiza una investigación', false)).toContain('full SDK '.repeat(500))
+    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 8_192, 2048, 'realiza una investigación', false)).not.toContain('full SDK '.repeat(500))
+    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).not.toContain('full SDK '.repeat(500))
   })
 })

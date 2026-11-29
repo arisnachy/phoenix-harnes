@@ -973,6 +973,9 @@ it('projects the observed runtime and skill injection before admission while kee
     source: { kind: 'skill-catalog', form: 'catalog', entries: Array.from({ length: 70 }, (_, i) => ({ name: 'skill-' + i, description: 'summary' })) } as never })
   const tools = ['tool_search', 'skill_search', 'web_search'].map(name => ({ name, description: 'Authorized capability', parameters: { type: 'object' } }))
   const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local', system: 'Keep the user intent and authorization.', messages: [task, snapshot, catalog], tools }
+  const wide = fitPhoenixLocalTextTurn(options, 131_072, 2048)
+  expect(wide.options).toBe(options)
+  expect(wide.compacted).toBe(false)
   const fitted = fitPhoenixLocalTextTurn(options, 16384, 2048)
   expect(fitted.estimatedTokens).toBeLessThan(1500)
   expect(fitted.options.tools).toEqual(tools)

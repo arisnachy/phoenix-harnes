@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getLocalModelCatalog, getRuntimeManifest, resolveQwen35RuntimeContextWindow } from '../src/local-model/catalog.js'
+import { getLocalModelCatalog, getRuntimeManifest, resolveQwen35RuntimeContextWindow, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext } from '../src/local-model/catalog.js'
 
 describe('Phoenix Local catalog', () => {
   it('recommends the existing CPU-friendly Ollama Qwen 2B and keeps native GGUF models selectable', () => {
@@ -56,5 +56,22 @@ describe('Phoenix Local catalog', () => {
 
   it('does not invent an unverified runtime for unsupported targets', () => {
     expect(getRuntimeManifest('freebsd', 'x64')).toBeUndefined()
+  })
+})
+
+describe('Adaptive local context admission', () => {
+  it('uses exact architecture geometry', () => {
+    const kv = estimateLocalKvBytesPerToken({ 'general.architecture': 'llama', 'llama.block_count': 32,
+      'llama.attention.head_count': 32, 'llama.attention.head_count_kv': 8, 'llama.embedding_length': 4096 })
+    expect(kv).toBe(163_840)
+    expect(estimateLocalKvBytesPerToken({ 'general.architecture': 'unknown', 'vision.block_count': 32 })).toBeUndefined()
+  })
+  it('expands with memory without exceeding native capacity', () => {
+    const kv = 163_840
+    expect(resolveAdaptiveLocalContext(262_144, 32_000_000_000, 3_000_000_000, kv)).toBeGreaterThan(65_536)
+    expect(resolveAdaptiveLocalContext(32_768, 64_000_000_000, 3_000_000_000, kv)).toBe(32_768)
+    expect(resolveAdaptiveLocalContext(262_144, 3_000_000_000, 3_000_000_000, kv)).toBe(4_096)
+    expect(resolveAdaptiveLocalContext(262_144, 32_000_000_000, 3_000_000_000)).toBe(16_384)
+    expect(resolveAdaptiveLocalContext(undefined, 64_000_000_000, 3_000_000_000, kv)).toBe(4_096)
   })
 })
