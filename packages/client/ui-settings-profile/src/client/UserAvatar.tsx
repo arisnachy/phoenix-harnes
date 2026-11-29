@@ -7,6 +7,7 @@ import {
   setAvatarReferenceEnabled, type AvatarSnapshot,
 } from './avatar-store.ts'
 import css from './UserAvatar.module.css'
+import type { AvatarArtStyle } from './avatar-codex.ts'
 
 /** Small reactive representation used by actual user bubbles and Settings. */
 export function UserAvatar({ size = 36, className }: { size?: number; className?: string }) {
@@ -49,11 +50,12 @@ function SavedImage({ image }: { image: Blob }) {
 const empty: AvatarSnapshot = { mode: 'original', referenceEnabled: false }
 
 /** In-profile photo picker, real crop, original/restyle variants and local editing. */
-export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob) => Promise<Blob> }) {
+export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob, style?: AvatarArtStyle) => Promise<Blob> }) {
   const [stored, setStored] = useState<AvatarSnapshot>(empty)
   const [selected, setSelected] = useState<File>()
   const [preview, setPreview] = useState<string>()
   const [busy, setBusy] = useState(false)
+  const [artStyle, setArtStyle] = useState<AvatarArtStyle>('comic')
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [zoom, setZoom] = useState(1)
@@ -129,11 +131,11 @@ export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob
   const transform = () => {
     if (stored.original === undefined) return
     void act(async () => {
-      const result = await transformAvatar(stored.original as Blob)
+      const result = await transformAvatar(stored.original as Blob, artStyle)
       setFaceZoom(1)
       setFaceCrop(undefined)
       setSuggested(result)
-    }, 'Retrato estilo Kira generado. Comprueba que el rostro se reconoce y que el estilo es futurista.')
+    }, 'Retrato generado. Comprueba que conserva tu identidad antes de guardarlo.')
   }
   const confirm = () => {
     if (suggested === undefined || faceCrop === undefined) return
@@ -246,16 +248,16 @@ export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob
       )}
       {stored.original !== undefined && (
         <div className={css.transform}>
-          <h4>Transformar al estilo del equipo Kira</h4>
+          <h4>Convertir foto al estilo Kira</h4>
           <p className={css.hint}>
-            Codex utiliza tu foto real para crear un personaje cinematográfico del universo Kira:
-            rostro protagonista, vestuario tecnológico, fondo claro marfil y detalles futuristas discretos.
+            Codex toma tu fotografía original como referencia. Elige un avatar de cómic cute o un retrato cinematográfico, siempre con el rostro y los hombros como protagonistas.
             No necesitas configurar un servidor local ni una clave API adicional.
             La foto original siempre se conserva.
           </p>
           <div className={css.actions}>
+            <label>Estilo <select aria-label="Estilo del avatar" value={artStyle} disabled={busy} onChange={event => { setArtStyle(event.currentTarget.value === 'comic' ? 'comic' : 'cinematic'); setSuggested(undefined); setFaceCrop(undefined) }}><option value="comic">Cómic cute · Kira Team</option><option value="cinematic">Cinematográfico clásico</option></select></label>
             <button type="button" className={css.primary} disabled={busy} onClick={transform}>
-              {busy ? 'Generando retrato…' : 'Transformar con Codex'}
+              {busy ? 'Generando retrato…' : 'Convertir foto con Codex'}
             </button>
           </div>
           {suggested !== undefined && suggestedUrl !== undefined && (
