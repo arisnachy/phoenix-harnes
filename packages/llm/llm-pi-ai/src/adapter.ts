@@ -89,6 +89,8 @@ export interface PhoenixLocalModelMetadata {
   selectedModelId: string
   contextWindow: number
   maxTokens: number
+  /** Measured token density from the exact selected local backend. */
+  promptTokensPerChar?: number
 }
 
 /** Constructor options for {@link PiAiAdapter}: the two resolution hooks the plugin owns. */
@@ -556,7 +558,7 @@ export class PiAiAdapter extends LlmAdapter {
         ? Math.min(options.maxTokens ?? model.maxTokens, model.maxTokens)
         : options.maxTokens ?? model.maxTokens
       const fitted = localCompletions
-        ? fitPhoenixLocalTextTurn(options, model.contextWindow, desiredMaxOutput)
+        ? fitPhoenixLocalTextTurn(options, model.contextWindow, desiredMaxOutput, localModel?.promptTokensPerChar)
         : fitGenerateOptionsToContext(options, model.contextWindow, desiredMaxOutput)
       if (options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT === '1') {
         // The agent-loop INPUT audit measures the assembled request BEFORE the
@@ -567,6 +569,7 @@ export class PiAiAdapter extends LlmAdapter {
           model: options.model,
           modelContextTokens: model.contextWindow,
           requestedOutputTokens: desiredMaxOutput,
+          promptTokensPerChar: localModel?.promptTokensPerChar ?? 1 / 3.5,
           initialSystemChars: options.system?.length ?? 0,
           fittedSystemChars: fitted.options.system?.length ?? 0,
           initialMessageCount: options.messages.length,
@@ -583,7 +586,7 @@ export class PiAiAdapter extends LlmAdapter {
         // Report aggregate request sizes only: useful for diagnosing residual
         // harness bloat without logging private instructions or tool contents.
         const projectedTokens = (request: GenerateOptions): number =>
-          Math.ceil(estimateGenerateOptionsTokens(request) * 4 / 3.5)
+          Math.ceil(estimateGenerateOptionsTokens(request) * 4 * (localModel?.promptTokensPerChar ?? 1 / 3.5))
         const localDetails = options.provider === 'phoenix-local'
           ? ' Desglose estimado: instrucciones ' + projectedTokens({ ...fitted.options, messages: [], tools: [] })
             + ', mensajes/contexto ' + projectedTokens({ ...fitted.options, system: '', tools: [] })
