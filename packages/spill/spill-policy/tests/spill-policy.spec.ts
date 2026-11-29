@@ -616,3 +616,50 @@ it('uses the actual local context window for spill while retaining full results 
   const cloud = await ctx.tools.execute(exec('big','cloud'))
   expect(textOf(cloud.content)).toBe(body)
 })
+
+describe('Phoenix Local mixed tool result retention', () => {
+  it('spills large local text blocks while preserving rich blocks and cloud behavior', async () => {
+    const { ctx, spill } = await setup({ maxInlineBytes: 50000 })
+    const body = 'browser evidence '.repeat(1000)
+    ctx.tools.register(defineContentToolFixture({
+      name: 'mixed_browser',
+      description: 'mixed browser evidence',
+      parameters: {},
+      async execute(): Promise<ContentBlock[]> {
+        return [{ type: 'text', text: body }, { type: 'reasoning', text: 'rich block' }, { type: 'text', text: 'end' }]
+      },
+    }))
+    const local = exec('mixed_browser', 'local')
+    Object.assign(local.agent!.session, { requestContext: () => ({ provider: 'phoenix-local', contextWindow: 8192 }) })
+    const result = await ctx.tools.execute(local)
+    expect(result.isError).toBe(false)
+    expect(result.content).toHaveLength(3)
+    expect(result.content[1]).toEqual({ type: 'reasoning', text: 'rich block' })
+    expect(result.content[2]).toEqual({ type: 'text', text: 'end' })
+    expect(Buffer.byteLength(textOf(result.content), 'utf8')).toBeLessThanOrEqual(2048)
+    expect(textOf(result.content)).toContain('/spill/mixed_browser-part-0.txt')
+    expect(spill?.saves[0]?.content).toBe(body)
+    const cloud = await ctx.tools.execute(exec('mixed_browser', 'cloud'))
+    expect(cloud.content[0]).toEqual({ type: 'text', text: body })
+    expect(spill?.saves).toHaveLength(1)
+  })
+
+  it('keeps the original mixed result when durable storage fails', async () => {
+    const { ctx, spill } = await setup({ maxInlineBytes: 50000 })
+    const body = 'complete evidence '.repeat(1000)
+    const blocks: ContentBlock[] = [{ type: 'text', text: body }, { type: 'reasoning', text: 'rich block' }]
+    ctx.tools.register(defineContentToolFixture({
+      name: 'mixed_failure',
+      description: 'mixed evidence',
+      parameters: {},
+      async execute(): Promise<ContentBlock[]> { return blocks },
+    }))
+    if (!spill) throw new Error('expected spill backend')
+    spill.fail = true
+    const local = exec('mixed_failure', 'local')
+    Object.assign(local.agent!.session, { requestContext: () => ({ provider: 'phoenix-local', contextWindow: 8192 }) })
+    const result = await ctx.tools.execute(local)
+    expect(result.isError).toBe(false)
+    expect(result.content).toEqual(blocks)
+  })
+})
