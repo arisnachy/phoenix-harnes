@@ -1,3 +1,37 @@
-# Adaptive local acceleration
+# Adaptive local acceleration — Windows x64
 
-Windows x64 managed GGUF can try the pinned Vulkan b10964 runtime after detecting a supported display adapter and probing devices. CPU remains intact; startup health failure triggers CPU fallback with a ten-minute GPU retry cooldown. One slot preserves context; generation and prefill CPU threads are bounded. Disable with PHOENIX_LOCAL_ACCELERATION=cpu. Ollama remains untouched. Existing RAM admission remains conservative. Actual offload and tokens/s require Windows hardware validation. No Strata, LocalAI or CUDA-specific integration is claimed.
+Managed GGUF now attempts pinned CUDA 12.4 when NVIDIA telemetry is available, then Vulkan on device-probe failure. An unhealthy launched accelerator falls back to the existing CPU build. OpenVINO is an explicit experimental candidate (PHOENIX_LOCAL_ACCELERATION=openvino); a real device probe is required. To disable GPU probing set PHOENIX_LOCAL_ACCELERATION=cpu. To prefer Vulkan set it to vulkan. GPU libraries are installed in separate directories from the CPU runtime, with official archive digests, staging extraction and atomic activation. CUDA may download approximately 645 MB. No model weights are replaced.
+
+A NVIDIA temperature reading of at least 85 C for all reported GPUs prevents a new GPU launch. This is only an admission guard, not a continuous thermal or power governor. The existing host RAM check remains conservative, and exact GGUF context is unchanged. No temperature is fabricated when unsupported. Actual GPU offload, NPU use and speed require target-machine testing.
+
+## Strata and LocalAI (operator-managed)
+
+Both expose an OpenAI-compatible interface. PHOENIX's existing llm-pi-ai provider profiles accept custom api, baseURL, exact models, contextWindow and maxTokens. Use separate provider IDs (e.g. strata-local and localai-local) and exact installed model IDs; the endpoints must be loopback and must be running before use. Choose distinct ports if both engines are installed. Do not copy a consumer credential or send private records to a remote endpoint. Configure actual effective context, not the model's theoretical maximum.
+
+Example provider profile fragment (replace the model ID and numbers with verified values):
+
+    providers:
+      strata-local:
+        displayName: Strata Local
+        api: openai-completions
+        baseURL: http://127.0.0.1:8080/v1
+        apiKeyEnv: STRATA_LOCAL_API_KEY
+        models:
+          - id: EXACT_INSTALLED_MODEL_ID
+            contextWindow: 8192
+            maxTokens: 1024
+
+Use a separate LocalAI profile with its own loopback endpoint and credential reference. This is existing custom-provider support, not a new installer or automatic provider discovery. LocalAI's image/audio services are not wired into this change.
+
+## Repeatable synthetic benchmark
+
+    node scripts/phoenix-local-benchmark.mjs http://127.0.0.1:8080/v1 EXACT_INSTALLED_MODEL_ID
+    node --test scripts/phoenix-local-benchmark.test.mjs
+
+Set PHOENIX_LOCAL_BENCHMARK_KEY if the local engine requires authentication. The script runs two identical synthetic requests and a fake tool round trip, reports observed wall-clock latency and end-to-end token throughput when the server reports usage, and never executes a real tool. Run manually on an idle machine; no background benchmarking or automatic routing decision. No redirects or non-loopback targets are accepted.
+
+## Deferred acceptance
+
+No native Strata/LocalAI installer, DFlash draft-model selection, persistent KV snapshots, LLMLingua model, RTK command wrapper, dynamic GGUF memory planner or tool-side-effect recovery has been implemented by this commit. Those require separate contracts and tests. Do not mark the full program complete based on device discovery or transport alone.
+
+Sources: https://github.com/ggml-org/llama.cpp/releases/tag/b10964 ; https://github.com/mehbul/strata ; https://localai.io/docs/api/openai-functions/
