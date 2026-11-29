@@ -1,8 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { freemem, totalmem } from 'node:os'
 import type { LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
-import { NativeOllamaChatError, relayNativeOllamaChat, toNativeOllamaChat } from './ollama-native-chat.js'
+import { localOllamaKeepAlive, NativeOllamaChatError, relayNativeOllamaChat, toNativeOllamaChat } from './ollama-native-chat.js'
 
 /** Stable loopback port exposed to the normal Phoenix LLM provider. */
 export const PHOENIX_LOCAL_PROXY_PORT = 17_842
@@ -120,6 +121,58 @@ export function rewriteOllamaOpenAiBody(
   return copy
 }
 
+/** Enable native exact-prefix reuse without modifying messages, tools or budgets.
+ * Only the pinned managed llama-server receives this extension.
+ * An explicit caller opt-out is preserved.
+ */
+export function enableGgufPromptCache(
+  suffix: string,
+  body: Uint8Array<ArrayBuffer> | undefined,
+  model: LocalModelCatalogEntry | undefined,
+): Uint8Array<ArrayBuffer> | undefined {
+  if (body === undefined || model?.backend !== 'llama-server'
+    || suffix.split('?')[0] !== '/chat/completions') return body
+  const original: unknown = JSON.parse(Buffer.from(body).toString('utf8'))
+  if (original === null || typeof original !== 'object' || Array.isArray(original)) return body
+  const payload = original as Record<string, unknown>
+  if (payload['cache_prompt'] !== undefined) return body
+  const encoded = Buffer.from(JSON.stringify({ ...payload, cache_prompt: true }), 'utf8')
+  const copy = new Uint8Array(new ArrayBuffer(encoded.length))
+  copy.set(encoded)
+  return copy
+}
+
+/**
+ * Only recover a structured rejection of our automatically inserted field.
+ * Do not retry ambiguous backend failures, timeouts, or streamed output.
+ * Bounded inspection of a clone leaves the original response intact.
+ */
+async function rejectsAutomaticCache(response: Response): Promise<boolean> {
+  if ((response.status !== 400 && response.status !== 422) || response.body === null) return false
+  if (!response.headers.get('content-type')?.includes('application/json')) return false
+  const reader = response.clone().body?.getReader()
+  if (reader === undefined) return false
+  try {
+    const chunks: Uint8Array[] = []
+    let size = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > 8192) return false
+      chunks.push(value)
+    }
+    const decoded = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { error?: { param?: unknown } } | null
+    return decoded?.error?.param === 'cache_prompt'
+  } catch {
+    return false
+  } finally {
+    // A clone's cancel promise may wait for the untouched original branch.
+    void reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
+
 function responseHeaders(source: Headers, target: ServerResponse): void {
   source.forEach((value, name) => {
     if (name.toLowerCase() === 'content-encoding'
@@ -160,6 +213,10 @@ async function forward(
         selectedModelId: selected.id,
         contextWindow: selected.contextWindow,
         maxTokens: selected.maxTokens,
+        // Describe policy, not inferred cache hits. The backend owns the KV state.
+        cachePolicy: selected.backend === 'llama-server'
+          ? { backend: selected.backend, nativePrefixReuse: true, sharedRamCache: false, persistent: false }
+          : { backend: selected.backend, nativePrefixReuse: 'backend-managed', persistent: false },
       })
       return
     }
@@ -212,10 +269,15 @@ async function forward(
     // reasoning tokens with an empty visible answer on some Ollama versions.
     const nativeChat = request.method === 'POST' && suffix.split('?')[0] === '/chat/completions'
       && selected.backend === 'ollama'
-      ? toNativeOllamaChat(body, selected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking)
+      ? toNativeOllamaChat(
+        body, selected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
+        localOllamaKeepAlive(startedRuntime.mode, freemem(), totalmem()),
+      )
       : undefined
     const forwardedBody = nativeChat === undefined
-      ? request.method === 'POST' ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking) : body
+      ? request.method === 'POST'
+        ? enableGgufPromptCache(suffix, rewriteOllamaOpenAiBody(suffix, body, selected, thinking), selected)
+        : body
       : (() => {
         const encoded = Buffer.from(JSON.stringify(nativeChat.payload), 'utf8')
         const copy = new Uint8Array(new ArrayBuffer(encoded.length))
@@ -250,7 +312,7 @@ async function forward(
       ...(idleMs === undefined ? [] : [streamIdle.signal]),
     ])
     const started = Date.now()
-    const upstream = await fetch(nativeChat === undefined
+    let upstream = await fetch(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
       : new URL('/api/chat', backendBaseUrl), {
       method: request.method ?? 'POST',
@@ -270,6 +332,19 @@ async function forward(
       ), markActivity)
       return
     }
+    // Only the managed GGUF adapter may insert cache_prompt. If a backend
+    // explicitly rejects that parameter, replay the original request once,
+    // before emitting any bytes. Caller-provided flags are never overridden.
+    if (isGgufChat && forwardedBody !== body && await rejectsAutomaticCache(upstream)
+      && !signal.aborted && manager.snapshot().selectedModelId === selected.id) {
+      await upstream.body?.cancel()
+      markActivity()
+      upstream = await fetch(`${backendBaseUrl}${suffix}`, {
+        method: 'POST', headers: requestHeaders(request), body, signal,
+      })
+      response.setHeader('x-phoenix-local-cache-fallback', 'explicit-field-rejection')
+      markActivity()
+    }
     response.statusCode = upstream.status
     responseHeaders(upstream.headers, response)
     if (upstream.body === null) {
@@ -283,10 +358,10 @@ async function forward(
         const { done, value } = await reader.read()
         if (done) break
         if (value.byteLength > 0) markActivity()
-        if (firstByte) {
+        if (firstByte && value.byteLength > 0) {
           firstByte = false
           // The request text, tool schemas, and model context are never logged.
-          if (isOllama) response.setHeader('x-phoenix-local-first-byte-ms', String(Date.now() - started))
+          response.setHeader('x-phoenix-local-first-byte-ms', String(Date.now() - started))
         }
         response.write(Buffer.from(value))
       }
