@@ -72,4 +72,54 @@ describe('HTTP bridge abort', () => {
     await pending
     expect(carrierSignal?.aborted).toBe(true)
   })
+
+  it('cancels a stalled response stream when its client disconnects', async () => {
+    const request = Readable.from([]) as unknown as IncomingMessage
+    Object.assign(request, { url: '/api/events', method: 'GET', headers: {} })
+    const response = Object.assign(new EventEmitter(), {
+      writableEnded: false,
+      writeHead() { return this },
+      write() { return true },
+      end() { this.writableEnded = true; return this },
+    }) as unknown as ServerResponse
+    let started!: () => void
+    const reading = new Promise<void>(resolve => { started = resolve })
+    let cancelled = false
+    const pending = bridge(request, response, {
+      fetch: async () => new Response(new ReadableStream<Uint8Array>({
+        pull() { started(); return new Promise<void>(() => {}) },
+        cancel() { cancelled = true },
+      })),
+    })
+    await reading
+    response.emit('close')
+    await pending
+    expect(cancelled).toBe(true)
+    expect(response.writableEnded).toBe(false)
+  })
+
+  it('releases a backpressured response when its client disconnects', async () => {
+    const request = Readable.from([]) as unknown as IncomingMessage
+    Object.assign(request, { url: '/api/events', method: 'GET', headers: {} })
+    let written!: () => void
+    const writing = new Promise<void>(resolve => { written = resolve })
+    const response = Object.assign(new EventEmitter(), {
+      writableEnded: false,
+      writeHead() { return this },
+      write() { written(); return false },
+      end() { this.writableEnded = true; return this },
+    }) as unknown as ServerResponse
+    let cancelled = false
+    const pending = bridge(request, response, {
+      fetch: async () => new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new Uint8Array([1])) },
+        cancel() { cancelled = true },
+      })),
+    })
+    await writing
+    response.emit('close')
+    await pending
+    expect(cancelled).toBe(true)
+    expect(response.listenerCount('drain')).toBe(0)
+  })
 })
