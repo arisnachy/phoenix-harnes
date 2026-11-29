@@ -236,6 +236,7 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
   const [reordering, setReordering] = useState(false)
   const [organizing, setOrganizing] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const [credentialFilter, setCredentialFilter] = useState<'all' | 'stored'>('all')
   const [orderFailure, setOrderFailure] = useState<string | undefined>(undefined)
   const editingProviderId = editing?.provider
 
@@ -352,7 +353,11 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
 
   // Configured providers remain visible in the grid; setup is opened in the wizard.
   const configured = state.rows.filter(row => row.configured)
+  const hasStoredAccess = (row: ProviderRow): boolean =>
+    row.credential?.configured === true || (accountRegistryStatus === 'ready' && accountFlowFor(row.entry.provider)?.connected === true)
+  const storedCount = configured.filter(hasStoredAccess).length
   const filteredConfigured = configured.filter(row =>
+    (credentialFilter === 'all' || hasStoredAccess(row)) &&
     `${row.entry.displayName} ${row.entry.provider}`.toLocaleLowerCase()
       .includes(searchQuery.trim().toLocaleLowerCase()))
   const addable = state.rows.filter(row => !row.configured && row.entry.settingsNs !== '')
@@ -382,14 +387,25 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
 
   return (
     <div className={styles['section']}>
-      <h2 className={styles['title']}>{t('title')}</h2>
-      <p className={styles['intro']}>{t('intro')}</p>
+      <div className={styles['cloudHeader']}>
+        <div className={styles['cloudHeading']}>
+          <h2 className={styles['title']}>{t('nav')}</h2>
+          <p className={styles['intro']}>{t('intro')}</p>
+        </div>
+        <button type="button" className={styles['secondaryButton']} disabled={state.status === 'loading'}
+          onClick={() => { setAuthRefresh(current => current + 1); void controller.load() }}>{t('cloudRefresh')}</button>
+      </div>
+      <div className={styles['cloudMetrics']} aria-label={t('cloudOverview')}>
+        <div><span>{t('cloudConfigured')}</span><strong>{state.status === 'ready' ? configured.length : '—'}</strong></div>
+        <div><span>{t('cloudStored')}</span><strong>{state.status === 'ready' && state.credentialError === null && accountRegistryStatus === 'ready' ? storedCount : '—'}</strong></div>
+        <div><span>{t('cloudAddable')}</span><strong>{state.status === 'ready' ? addable.length : '—'}</strong></div>
+      </div>
       <div className={styles['catalogToolbar']}>
         <input className={styles['catalogSearch']} type="search" value={searchQuery}
           aria-label={t('searchProviders')} placeholder={t('searchProviders')}
           onChange={(event) => { setSearchQuery(event.target.value) }} />
         <button type="button" className={styles['secondaryButton']}
-          onClick={() => { setOrganizing(current => !current); setSearchQuery('') }}>
+          onClick={() => { setOrganizing(current => !current); setSearchQuery(''); setCredentialFilter('all') }}>
           {organizing ? t('finishOrder') : t('manageOrder')}
         </button>
       </div>
@@ -406,7 +422,13 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
           ) : null}
         </div>
       ) : null}
-      <h3 className={styles['catalogHeading']}>{t('catalogTitle')}</h3>
+      <div className={styles['cloudListHead']}>
+        <h3 className={styles['catalogHeading']}>{t('catalogTitle')}</h3>
+        <div className={styles['cloudFilters']} role="group" aria-label={t('cloudFilterLabel')}>
+          <button type="button" aria-pressed={credentialFilter === 'all'} onClick={() => { setCredentialFilter('all') }}>{t('cloudAll')}</button>
+          <button type="button" disabled={organizing || state.status !== 'ready' || state.credentialError !== null || accountRegistryStatus !== 'ready'} aria-pressed={credentialFilter === 'stored'} onClick={() => { setCredentialFilter('stored') }}>{t('cloudStored')}</button>
+        </div>
+      </div>
       {!state.writable && state.status === 'ready' ? <p className={styles['notice']}>{t('readOnly')}</p> : null}
       {savedIdentity === undefined
         ? null
@@ -425,15 +447,17 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
         </section>
       )}
       {codexAuthFailure === undefined ? null : <p role="alert" className={styles['error']}>{codexAuthFailure}</p>}
+      {state.status === 'ready' && filteredConfigured.length === 0 && <p className={styles['cloudEmpty']} role="status">{t('cloudNoMatches')}</p>}
       <ul className={styles['rows']}>
-        {filteredConfigured.map((row, index) => {
+        {filteredConfigured.map(row => {
+          const index = configured.indexOf(row)
           const target = targetOf(row)
           const namespace = state.namespaces.get(target.settingsNs)
           /* v8 ignore next -- the join marks a row configured only when its namespace resolved */
           if (namespace === undefined) return null
           const open = !adding && editing?.provider === row.entry.provider
           const isCodex = row.entry.provider === CODEX_PROVIDER
-          const accountConnected = accountFlowFor(row.entry.provider)?.connected === true
+          const accountConnected = accountRegistryStatus === 'ready' && accountFlowFor(row.entry.provider)?.connected === true
           const credentialConfigured = row.credential?.configured === true
           const credentialMissing = !credentialConfigured
             && row.apiKeyEnv !== undefined
@@ -441,6 +465,7 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
           return (
             <li key={row.entry.provider} className={open ? `${styles['rowCard']} ${styles['rowExpanded']}` : styles['rowCard']}>
               <div className={styles['rowHead']}>
+                <span className={styles['cloudGlyph']} aria-hidden="true">{row.entry.displayName.trim().slice(0, 1).toUpperCase() || '?'}</span>
                 <span className={styles['rowIdentity']}>
                   <span className={styles['rowName']}>{isCodex && row.entry.displayName === CODEX_PROVIDER ? 'OpenAI Codex' : row.entry.displayName}</span>
                   {(isCodex || accountFlowFor(row.entry.provider)?.methods.some(method => method.id === 'oauth' || method.id === 'cli') === true) ? (
@@ -476,8 +501,12 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
                       )
                       : null}
                   <span className={styles['providerStatus']}>
-                    {accountConnected ? t('statusAccount') : credentialConfigured ? t('statusConnected')
-                      : credentialMissing ? t('statusUnconfigured') : isCodex ? t('statusAccount') : t('statusUnconfigured')}
+                    <span>{row.entry.provider}</span><span aria-hidden="true"> · </span>
+                    <span data-access={accountConnected || credentialConfigured ? 'stored' : 'unverified'}>
+                      {accountConnected ? t('accountAuthConnected') : credentialConfigured ? t('statusConnected')
+                        : accountRegistryStatus !== 'ready' && !credentialMissing ? t('cloudAccessUnknown')
+                          : credentialMissing ? t('statusUnconfigured') : isCodex ? t('statusAccount') : t('statusUnconfigured')}
+                    </span>
                   </span>
                 </span>
                 <span className={styles['rowActions']}>
@@ -500,7 +529,7 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
                     className={organizing ? styles['iconButton'] : `${styles['iconButton']} ${styles['orderGhost']}`}
                     aria-label={`${t('moveUp')}: ${row.entry.displayName}`}
                     title={t('moveUp')}
-                    disabled={!state.writable || reordering || index === 0}
+                    disabled={!state.writable || reordering || searchQuery.trim().length > 0 || credentialFilter !== 'all' || index === 0}
                     onClick={() => { moveProvider(row.entry.provider, 'up') }}
                   >↑</button>
                   <button
@@ -508,7 +537,7 @@ function Loaded({ injected }: { injected: ModelsSectionFace }): ReactNode {
                     className={organizing ? styles['iconButton'] : `${styles['iconButton']} ${styles['orderGhost']}`}
                     aria-label={`${t('moveDown')}: ${row.entry.displayName}`}
                     title={t('moveDown')}
-                    disabled={!state.writable || reordering || index === configured.length - 1}
+                    disabled={!state.writable || reordering || searchQuery.trim().length > 0 || credentialFilter !== 'all' || index === configured.length - 1}
                     onClick={() => { moveProvider(row.entry.provider, 'down') }}
                   >↓</button>
                   <button
