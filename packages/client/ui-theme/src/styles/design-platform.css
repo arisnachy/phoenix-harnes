@@ -3,10 +3,10 @@
    weights unpredictably across platforms. */
 body {
   /* Phoenix warm-neutral product palette. */
-  --dsw-static-phoenix-orange-100: rgb(252, 235, 226);
-  --dsw-static-phoenix-orange-300: rgb(242, 166, 128);
-  --dsw-static-phoenix-orange-500: rgb(226, 95, 37);
-  --dsw-static-phoenix-orange-600: rgb(205, 78, 24);
+  --dsw-static-phoenix-orange-100: rgb(234, 221, 210);
+  --dsw-static-phoenix-orange-300: rgb(211, 155, 128);
+  --dsw-static-phoenix-orange-500: rgb(180, 91, 57);
+  --dsw-static-phoenix-orange-600: rgb(164, 76, 46);
   --dsw-static-amber-100: rgb(254, 245, 231);
   --dsw-static-amber-400: rgb(247, 173, 49);
   --dsw-static-amber-500: rgb(245, 158, 11);
@@ -243,8 +243,8 @@ body {
   --dsw-specific-login-input: rgb(249, 248, 245);
   --dsw-specific-menu: var(--dsw-alias-bg-layer-3);
   --dsw-specific-selector: rgb(243, 241, 237);
-  --dsw-specific-sidebar-fill: rgb(247, 246, 242);
-  --dsw-specific-sidebar-nav-item-active-accent: rgb(248, 233, 224);
+  --dsw-specific-sidebar-fill: rgb(240, 237, 231);
+  --dsw-specific-sidebar-nav-item-active-accent: rgb(234, 221, 210);
   --dsw-specific-sidebar-nav-item-active: rgb(236, 234, 229);
   --dsw-specific-sidebar-nav-item-hover: rgb(242, 240, 236);
   --dsw-specific-tip: rgb(249, 248, 245);
@@ -343,7 +343,23 @@ body[data-ds-dark-theme] {
   --dsw-specific-sidebar-nav-item-active: var(--dsw-static-neutral-bluish-750);
   --dsw-specific-sidebar-nav-item-hover: var(--dsw-static-neutral-bluish-850);
   --dsw-specific-tip: var(--dsw-static-neutral-bluish-800);
-  --dsw-specific-phoenix-accent: rgb(241, 132, 76);
-  --dsw-specific-phoenix-action: rgb(226, 95, 37);
-  --dsw-specific-phoenix-action-hover: rgb(239, 119, 62);
+  --dsw-specific-phoenix-accent: rgb(225, 155, 122);
+  --dsw-specific-phoenix-action: rgb(180, 91, 57);
+  --dsw-specific-phoenix-action-hover: rgb(193, 111, 76);
+}
+
+/* Phoenix reference palette — shared by expanded and compact navigation. */
+body {
+  --dsw-specific-phoenix-nav-action: #B45B39;
+  --dsw-specific-phoenix-nav-action-hover: #A44C2E;
+  --dsw-specific-phoenix-nav-ink: #A44C2E;
+  --dsw-specific-phoenix-nav-icon: #827E75;
+  --dsw-specific-phoenix-gold: #B39352;
+}
+body[data-ds-dark-theme] {
+  --dsw-specific-phoenix-nav-action: #B45B39;
+  --dsw-specific-phoenix-nav-action-hover: #A44C2E;
+  --dsw-specific-phoenix-nav-ink: #E19B7A;
+  --dsw-specific-phoenix-nav-icon: #B8B3AA;
+  --dsw-specific-phoenix-gold: #D0B77E;
 }
