@@ -289,3 +289,30 @@ describe('LocalModelRuntimeManager', () => {
     expect(dependencies.deleteOllamaModel).toHaveBeenCalledWith(tag)
   })
 })
+
+describe('verified local acceleration', () => {
+  it('uses GPU fitting with unchanged context', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'vulkan-llama-server.exe')
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![0]).toBe('vulkan-llama-server.exe')
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![1]).toEqual(expect.arrayContaining([
+      '--ctx-size', '131072', '--parallel', '1', '--n-gpu-layers', 'auto', '--fit-target', '1024',
+    ]))
+  })
+
+  it('stops an unhealthy GPU candidate and falls back to CPU once', async () => {
+    const { dependencies, server } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'vulkan-llama-server.exe')
+    vi.mocked(dependencies.probeHealth).mockRejectedValueOnce(new Error('GPU unavailable'))
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    expect(server.stop).toHaveBeenCalledTimes(1)
+    expect(dependencies.spawnServer).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[1]![1]).toEqual(expect.arrayContaining([
+      '--ctx-size', '131072', '--n-gpu-layers', '0',
+    ]))
+    expect(manager.snapshot().phase).toBe('running')
+  })
+})
