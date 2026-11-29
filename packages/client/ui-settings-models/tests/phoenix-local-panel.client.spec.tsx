@@ -73,6 +73,22 @@ function client(initial = snapshot()): PhoenixLocalModelClient & { calls: Record
 }
 
 describe('PhoenixLocalPanel', () => {
+  it('selects an actually installed model and switches the real studio views', async () => {
+    const local = client(snapshot({ installedModelIds: ['qwen3.5-4b-q4-k-m'], phase: 'ready' }))
+    render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
+    const installed = await screen.findByRole('button', { name: /Qwen3.5-4B Q4_K_M/ })
+    fireEvent.click(installed)
+    await waitFor(() => { expect(local.calls.setDefaultModel).toHaveBeenCalledWith('qwen3.5-4b-q4-k-m') })
+    const runtime = screen.getByRole('button', { name: localEn.studioTabRuntime })
+    fireEvent.click(runtime)
+    expect(runtime.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByLabelText(localEn.mode).closest('[data-studio-hidden]')?.getAttribute('data-studio-hidden')).toBe('false')
+    const explore = screen.getByRole('button', { name: localEn.studioTabExplore })
+    fireEvent.click(explore)
+    expect(explore.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByLabelText(localEn.mode).closest('[data-studio-hidden]')?.getAttribute('data-studio-hidden')).toBe('true')
+  })
+
   it('loads the recommended local model and exposes lifecycle controls without a cloud key', async () => {
     const local = client()
     render(<PhoenixLocalPanel client={local} t={t} />)

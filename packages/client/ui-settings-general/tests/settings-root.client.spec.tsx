@@ -138,6 +138,13 @@ describe('SettingsPanel chrome seats', () => {
 })
 
 describe('SettingsPanel close paths', () => {
+  it('returns to the open chat from the home button', () => {
+    mount()
+    openPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('closes via the header button', () => {
     mount()
     openPanel()

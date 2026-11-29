@@ -4,6 +4,7 @@ import { WELCOME_NOTICE_COPY } from '../onboarding-copy.ts'
 
 /** English strings (the key-set source of truth for this pair). */
 export const en = {
+  eclipseRouteHeading: "Model routing by role",
   cliNav: "CLI agents and accounts",
   cliIntro: "Live account routes from the Host; registration does not prove executable availability.",
   cliRefresh: "Refresh",
@@ -209,6 +210,7 @@ export type ModelsKey = keyof typeof en
 
 /** Chinese strings (same keys as {@link en}). */
 export const zh: { [Key in keyof typeof en]: string } = {
+  eclipseRouteHeading: "按角色选择模型",
   cliNav: "CLI 智能体与账户",
   cliIntro: "Host 实时账户路由；注册不代表可执行程序可用。",
   cliRefresh: "刷新",
@@ -413,6 +415,7 @@ export const zh: { [Key in keyof typeof en]: string } = {
  * dedicated translation lands; all primary provider and model flows are native. */
 export const es: { [Key in keyof typeof en]: string } = {
   ...en,
+  eclipseRouteHeading: "Enrutamiento de modelos por función",
   cliNav: "Agentes CLI y cuentas",
   cliIntro: "Rutas reales de cuentas del Host; el registro no confirma la disponibilidad de un ejecutable.",
   cliRefresh: "Actualizar",
