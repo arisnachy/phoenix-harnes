@@ -90,6 +90,11 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         done_reason: 'stop',
         prompt_eval_count: 18,
         eval_count: 5,
+        prompt_eval_cached_count: 12,
+        load_duration: 10_000_000,
+        prompt_eval_duration: 40_000_000,
+        eval_duration: 200_000_000,
+        total_duration: 250_000_000,
       }) + '\n')
     })
     const proxy = await startProxy(ollama)
@@ -119,6 +124,17 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       options: { num_ctx: 8192, num_predict: 64 },
     })
     expect(forwarded).not.toHaveProperty('reasoning_effort')
+    const metadata = await fetch(`http://127.0.0.1:${port(proxy)}/phoenix-local/metadata`, {
+      headers: { authorization: 'Bearer phoenix-local' },
+    })
+    expect(metadata.status).toBe(200)
+    expect(await metadata.json()).toMatchObject({
+      lastNativePass: {
+        inputTokens: 18, outputTokens: 5, cachedPromptTokens: 12,
+        loadMs: 10, prefillMs: 40, decodeMs: 200, totalMs: 250,
+        decodeTokensPerSecond: 25,
+      },
+    })
   })
 
   it('translates a nonstreaming native reply into a complete OpenAI response', async () => {
