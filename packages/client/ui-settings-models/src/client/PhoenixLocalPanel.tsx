@@ -260,7 +260,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
             <input type="search" value={installedSearch} aria-label={t('studioSearchInstalled')} placeholder={t('studioSearchInstalled')} onChange={event => { setInstalledSearch(event.currentTarget.value) }} />
             <button type="button" className={styles['secondary']} onClick={() => { setStudioView('explore'); setRemoval(undefined) }}>{t('studioAddModel')}</button>
           </div>
-          {snapshot.phase === 'running' && <div className={styles['runningNote']}><span>{t('studioStopBeforeRemoval')}</span><button type="button" className={styles['secondary']} disabled={busy} onClick={() => { void run(() => client.stop(), 'stopping') }}>{t('stop')}</button></div>}
+          {snapshot.phase === 'running' && <div className={styles['runningNote']}><span>{t('studioStopBeforeRemoval')}</span><button type="button" className={styles['secondary']} aria-label={t('studioStopBeforeRemoval')} disabled={busy} onClick={() => { void run(() => client.stop(), 'stopping') }}>{t('stop')}</button></div>}
           {visibleManaged.length === 0 && <p className={styles['muted']}>{managedModels.length === 0 ? t('studioNoManaged') : t('studioEmpty')}</p>}
           {visibleManaged.map(model => {
             const active = selected?.id === model.id
@@ -318,6 +318,9 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
             </div>
           })}
         </div>
+      </div>
+      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'runtime'}>
+        <div className={styles['runtimeIdentity']}><strong>{selected?.displayName ?? t('studioUnknown')}</strong><span>{t('studioSelected')}</span></div>
         <div className={styles['legacyPicker']}>
       <label className={styles['field']}>
         <span className={styles['label']}>{t('model')}</span>
@@ -339,9 +342,6 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         </select>
       </label>
         </div>
-      </div>
-      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'runtime'}>
-        <div className={styles['runtimeIdentity']}><strong>{selected?.displayName ?? t('studioUnknown')}</strong><span>{t('studioSelected')}</span></div>
       <label className={styles['field']}>
         <span className={styles['label']}>{t('mode')}</span>
         <select
