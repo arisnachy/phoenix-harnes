@@ -18,9 +18,9 @@
  * ## Deliberately narrow
  *
  * - Omitted `maxInlineBytes` ⇒ the plugin registers nothing (a true no-op).
- * - Plain-text results only: a result carrying any non-text block is left
- *   untouched (the policy knows only the final formatted text, not tool
- *   internals).
+ * - Mixed results remain unchanged on cloud routes. For local model-facing
+ *   results, large text blocks may be spilled independently; non-text blocks
+ *   stay intact and in order.
  * - Nested composite calls skip the MODEL-facing arm; their durable log copy
  *   is bounded by the dispatch-log arm instead.
  * - Accepted value replacements pass through for registry revalidation and
@@ -119,10 +119,14 @@ export function apply(ctx: Context, config: Config): void {
   }
   // Narrowed once for the nested arms (closure narrowing does not survive awaits).
   const configuredCap: number = maxInlineBytes
+  const isLocal = (exec: ToolExecution): boolean => {
+    const agent = (exec as SpillPolicyExec).agent
+    return (agent?.session.requestContext?.()?.provider ?? agent?.options?.provider) === 'phoenix-local'
+  }
   const capFor = (exec: ToolExecution): number => {
     const agent = (exec as SpillPolicyExec).agent
     const route = agent?.session.requestContext?.()
-    if ((route?.provider ?? agent?.options?.provider) !== 'phoenix-local') return configuredCap
+    if (!isLocal(exec)) return configuredCap
     const window = route?.contextWindow ?? 8192
     const localCap = Number.isFinite(window) && window > 0 ? Math.max(1024, Math.min(8192, Math.floor(window / 4))) : 2048
     return Math.min(configuredCap, localCap)
@@ -143,6 +147,7 @@ export function apply(ctx: Context, config: Config): void {
     callId: CallId,
     label: 'result' | 'dispatch',
     cap: number,
+    part?: number,
   ): Promise<string | undefined> {
     if (sessionId === undefined) {
       ctx.logger.warn(`spill-policy: no session owner for ${toolName} ${label}; keeping the inline content`)
@@ -156,7 +161,7 @@ export function apply(ctx: Context, config: Config): void {
     const save: SaveTextSpill = {
       owner: { sessionId },
       source: { toolName, callId, label },
-      suggestedName: `${toolName}.txt`,
+      suggestedName: part === undefined ? `${toolName}.txt` : `${toolName}-part-${part}.txt`,
       content: text,
     }
     let ref: SpillRef
@@ -207,9 +212,31 @@ export function apply(ctx: Context, config: Config): void {
 
     const content = decision.content ?? result.content
     const text = flattenPlainText(content)
-    if (text === undefined) return decision
-    const totalBytes = Buffer.byteLength(text, 'utf8')
     const cap = capFor(exec)
+    if (text === undefined) {
+      // Keep rich content in its original position. Only local routes spill
+      // oversized text blocks of mixed results; cloud presentation is unchanged.
+      if (!isLocal(exec) || result.isError) return decision
+      const blocks = content.filter(block => block.type === 'text')
+      const total = blocks.reduce((sum, block) => sum + Buffer.byteLength(block.text, 'utf8'), 0)
+      if (blocks.length === 0 || total <= cap) return decision
+      const perBlock = Math.floor(cap / blocks.length)
+      if (perBlock < 256) return decision
+      const projected: ContentBlock[] = []
+      for (const [index, block] of content.entries()) {
+        if (block.type !== 'text' || Buffer.byteLength(block.text, 'utf8') <= perBlock) {
+          projected.push(block)
+          continue
+        }
+        const replacement = await spillReplacement(block.text, Buffer.byteLength(block.text, 'utf8'),
+          ownerSessionId(exec), exec.name, exec.callId, 'result', perBlock, index)
+        // Keep the entire original result if any required storage fails.
+        if (replacement === undefined) return decision
+        projected.push({ ...block, text: replacement })
+      }
+      return { kind: 'accept', content: projected, ...decision.additionalContexts ? { additionalContexts: decision.additionalContexts } : {} }
+    }
+    const totalBytes = Buffer.byteLength(text, 'utf8')
     if (totalBytes <= cap) return decision
 
     const replacedText = await spillReplacement(text, totalBytes, ownerSessionId(exec), exec.name, exec.callId, 'result', cap)
