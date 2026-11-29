@@ -75,7 +75,7 @@ function client(initial = snapshot()): PhoenixLocalModelClient & { calls: Record
 
 describe('PhoenixLocalPanel', () => {
   it('uninstalls the exact row without changing the active model or deleting before confirmation', async () => {
-    const local = client(snapshot({ installedModelIds: ['gemma-4-e2b-it-q4-0', 'qwen3.5-4b-q4-k-m'], phase: 'ready' }))
+    const local = client(snapshot({ installedModelIds: ['gemma-4-e2b-it-q4-0', 'qwen3.5-4b-q4-k-m'], phase: 'running' }))
     render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
     fireEvent.click(await screen.findByRole('button', { name: localEn.studioUninstallModel.replace('{model}', 'Qwen3.5-4B Q4_K_M') }))
     expect(local.calls.uninstall).not.toHaveBeenCalled()
@@ -85,7 +85,7 @@ describe('PhoenixLocalPanel', () => {
     expect(local.calls.setDefaultModel).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: /^Gemma 4 E2B-it Q4_0/ }).getAttribute('aria-pressed')).toBe('true')
   })
-  it('distinguishes Ollama deletion from unlinking and blocks removals while running', async () => {
+  it('distinguishes Ollama deletion from unlinking and allows confirmed removal while running', async () => {
     const id = 'ollama:gemma4:e2b'
     const initial = snapshot({ selectedModelId: id, phase: 'running', installedModelIds: [id], ollamaInstalledModelIds: [id],
       catalog: [{ id, backend: 'ollama', displayName: 'Gemma Ollama', sizeBytes: 2000, estimatedRamBytes: 5000, contextWindow: 8192, maxTokens: 1024, recommended: true }] })
@@ -94,9 +94,8 @@ describe('PhoenixLocalPanel', () => {
     local.removeFromOllama = remove
     render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
     const deleteButton = await screen.findByRole<HTMLButtonElement>('button', { name: localEn.studioDeleteModel.replace('{model}', 'Gemma Ollama') })
-    expect(deleteButton.disabled).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: localEn.studioStopBeforeRemoval }))
-    await waitFor(() => { expect(deleteButton.disabled).toBe(false) })
+    expect(deleteButton.disabled).toBe(false)
+    expect(local.calls.stop).not.toHaveBeenCalled()
     fireEvent.click(deleteButton)
     expect(remove).not.toHaveBeenCalled()
     fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Gemma Ollama' })).getByRole('button', { name: localEn.ollamaDeleteConfirm }))
