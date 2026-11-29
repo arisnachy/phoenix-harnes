@@ -1028,9 +1028,6 @@ export class ReactLoopAgent implements Agent {
 
     const request = markAgentLoopRequest(deepFreeze({
       ...header.config,
-      // Cap only this dispatched greeting. Do not persist the cap into the model configuration for later tasks.
-      ...(fastConversation && config.provider === 'phoenix-local'
-        ? { maxTokens: Math.min(config.maxTokens ?? 256, 256) } : {}),
       messages: boundaryMessages,
       ...header.system !== undefined ? { system: header.system } : {},
       ...header.tools !== undefined ? { tools: header.tools } : {},
