@@ -37,6 +37,7 @@ import type { CommandId } from '@phoenix-ai/dsh-commands'
 // Type-only: resolves ctx.sessionProjections for the optional unit child.
 import type {} from '@phoenix-ai/dsh-session-projection'
 import type { PlanProjection } from './types.ts'
+import { auditPlanMarkdown } from './plan-quality.ts'
 // The `plan` projection-key declaration lives in src/types.ts (its one home);
 // this re-export projects the type face onto the package root AND keeps the
 // module edge in the emitted index.d.ts, so aggregate programs consuming the
@@ -85,6 +86,10 @@ const EXIT_DESCRIPTION
   = 'Use in plan mode to present your plan for the user\'s review and, on approval, leave plan mode. '
   + 'If plan mode is already inactive, this call is ignored and execution should continue. '
   + 'Send the COMPLETE plan as markdown, starting with a # heading that names it. '
+  + 'For complex plans, include a fenced phoenix-plan JSON appendix: goal, requirements (array of IDs), '
+  + 'tasks (array of id, requirementIds, dependsOn, action, acceptance, verification). '
+  + 'Compare feasible alternatives, inspect evidence, declare risks and fallback in the readable plan; never fabricate verification. '
+  + 'Simple plans may remain plain Markdown. '
   + 'The user may approve (carry out the plan from your next step) or keep '
   + 'planning — their feedback comes back in the tool result; revise and present again.'
 
@@ -383,6 +388,10 @@ export class PlanModeController extends Service {
         }
         if (!/^#\s+\S/.test(args.plan.trim())) {
           throw new Error(`${EXIT_PLAN_MODE} requires a non-empty markdown plan starting with a # heading`)
+        }
+        const audit = auditPlanMarkdown(args.plan)
+        if (audit !== undefined && audit.errors.length > 0) {
+          throw new Error('Plan contract needs revision: ' + audit.errors.join('; '))
         }
         const interaction = ctx.get('userQuestions')
         if (interaction === undefined) {
