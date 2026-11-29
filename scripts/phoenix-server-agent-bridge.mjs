@@ -17,14 +17,18 @@ export function createServerAgentBridge({domain,admission,runtime}) {
     submit(session,projectId,sourceSequence){
       const initial=domain.agentContext(session,projectId,sourceSequence)
       const id=jobId(projectId,sourceSequence)
-      if(jobs.has(id))return {id,status:'accepted'}
+      const existing=domain.agentJobStatus(session,projectId,id)
+      if(existing.status!=='unknown')return existing
       if(jobs.size>=64)throw new Error('agent queue full')
       const cost=runtime.estimate({projectId,contextBytes:Buffer.byteLength(JSON.stringify(initial))})
+      const reserved=domain.reserveAgentJob(session,projectId,sourceSequence,id)
+      if(!reserved.created)return {id:reserved.id,status:reserved.status}
       const controller=new AbortController()
       const promise=admission.submit({
         id,userId:initial.requester.id,projectId,cost,signal:controller.signal,
         authorize:()=>authorize(session,projectId),
         execute:async signal=>{
+          domain.startAgentJob(session,projectId,id)
           const scope=domain.agentContext(session,projectId,sourceSequence)
           // Runtime receives only scoped data, not the bearer session or domain object.
           const result=await runtime.runTurn(scope,{signal,requestId:id})
@@ -38,27 +42,19 @@ export function createServerAgentBridge({domain,admission,runtime}) {
               typeof row.body!=='string'||!row.body.trim()||row.body.length>64000)throw new Error('invalid runtime event')
             ids.add(row.eventId)
           }
-          for(const row of result){
-            if(signal.aborted||!authorize(session,projectId))throw new Error('access revoked')
-            domain.appendAgentReply(session,projectId,sourceSequence,row.eventId,row.agentId,row.agentName,row.body)
-          }
+          if(signal.aborted||!authorize(session,projectId))throw new Error('access revoked')
+          domain.completeAgentJob(session,projectId,id,result)
         },
       })
       const job={id,projectId,userId:initial.requester.id,controller,status:'accepted'}
       jobs.set(id,job)
-      // Completed status is bounded, process-local; durable replies are in the domain.
-      promise.then(()=>{job.status='completed'},()=>{job.status='failed'}).finally(()=>{
-        // No error payload, prompts or credentials are exposed.
-        const timer=setTimeout(()=>{if(jobs.get(id)===job)jobs.delete(id)},60000)
-        timer.unref?.()
-      })
+      promise.then(()=>{},()=>{domain.failAgentJob(id)}).finally(()=>{jobs.delete(id)}).catch(()=>{})
+
       return {id,status:job.status}
     },
     status(session,projectId,id){
       domain.authorizeProject(session,projectId)
-      const job=jobs.get(id)
-      if(!job||job.projectId!==projectId)return {status:'unknown'}
-      return {id,status:job.status}
+      return domain.agentJobStatus(session,projectId,id)
     },
     cancel(session,projectId,id){
       const actor=domain.authorizeProject(session,projectId,true)
