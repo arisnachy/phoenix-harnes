@@ -26,7 +26,9 @@ describe('Finix resident', () => {
   })
   it('persists a genuine observation and deduplicates the same alert across audits', async () => {
     const store = new MemoryProactivityStore()
-    const engine: ProactivityEngine = new ProactivityEngine(store, { execute: async input => executeFinixResident(input, engine, hardness, 4) })
+    const engine: ProactivityEngine = new ProactivityEngine(store, {
+      execute: async input => executeFinixResident(input, engine, hardness, 4),
+    })
     await ensureFinixResident(engine, new Date(Date.now() - 1000))
     await engine.runDue(new Date())
     const rows = await engine.list()
@@ -35,6 +37,42 @@ describe('Finix resident', () => {
     expect(alert?.revision).toBe(finixAttention(rows)[0]?.revision)
     expect(alert?.title).toContain('Finix')
     expect(latestFinixObservation(rows, new Date(Date.now() + 4 * 3600_000))).toBeUndefined()
+  })
+  it('keeps old and explicitly aborted failures in history without letting them block other notices', async () => {
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
+    const task = await engine.create({ title: 'Task', instruction: 'Inspect', runAt: now.toISOString(), createdBy: 'user', delivery: 'work' })
+    const row = { phase: 'deliver' as const, scheduledFor: now.toISOString(), idempotencyKey: 'test', startedAt: now.toISOString(), status: 'failed' as const }
+    const old = { ...task, status: 'failed' as const, history: [{ ...row,
+      finishedAt: new Date(now.getTime() - 3 * 3600_000).toISOString(), error: 'provider unavailable' }] }
+    const aborted = { ...task, status: 'failed' as const, history: [{ ...row, finishedAt: now.toISOString(), error: 'Finix [LOCAL_ABORTED] interrupted' }] }
+    const failure = { ...task, status: 'failed' as const, history: [{ ...row, finishedAt: now.toISOString(), error: 'provider unavailable' }] }
+    expect(observeFinix([old, aborted], hardness, 4, now, { free: 50, total: 100 })).toMatchObject({ failed: 0, next: 'verify' })
+    expect(observeFinix([failure], hardness, 4, now, { free: 5, total: 100 }).next).toBe('resources')
+    const observation = observeFinix([failure], hardness, 4, now, { free: 50, total: 100 })
+    expect(observation).toMatchObject({ failed: 1, next: 'diagnose' })
+    await ensureFinixResident(engine, now)
+    const resident = (await engine.list()).find(item => item.executionPolicy === 'companion-resident')!
+    const prior = { ...resident, history: [{ ...row,
+      finishedAt: now.toISOString(), status: 'completed' as const, summary: JSON.stringify(observation) }] }
+    expect(observeFinix([failure, prior], hardness, 4, now, { free: 50, total: 100 }).next).toBe('verify')
+  })
+  it('rotates all active categories, ignoring invalid and expired receipts', async () => {
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
+    await ensureFinixResident(engine, now)
+    const resident = (await engine.list())[0]!
+    const task = await engine.create({ title: 'Due', instruction: 'Inspect', runAt: now.toISOString(), createdBy: 'user', delivery: 'work' })
+    const base = { phase: 'deliver' as const, scheduledFor: now.toISOString(), idempotencyKey: 'test',
+      startedAt: now.toISOString(), finishedAt: now.toISOString(), status: 'completed' as const }
+    const snapshot = observeFinix([], hardness, 4, now, { free: 5, total: 100 })
+    const receipt = (next: string) => ({ ...base, summary: JSON.stringify({ ...snapshot, next }) })
+    const history = [{ ...base, summary: '{' }, { ...base, summary: 'null' }, { ...base, summary: '{}' },
+      { ...receipt('verify'), finishedAt: new Date(now.getTime() - 3 * 3600_000).toISOString() }, receipt('resources')]
+    const observed = { ...resident, history }
+    expect(observeFinix([task, observed], hardness, 4, now, { free: 5, total: 100 }).next).toBe('verify')
+    const reviewed = { ...resident, history: [...history, receipt('verify')] }
+    expect(observeFinix([task, reviewed], hardness, 4, now, { free: 5, total: 100 }).next).toBe('review-due')
+    const quiet = { ...resident, history: [...reviewed.history, receipt('review-due')] }
+    expect(observeFinix([task, quiet], hardness, 4, now, { free: 5, total: 100 }).next).toBe('observe')
   })
   it('rejects a user-created resident policy', async () => {
     const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
