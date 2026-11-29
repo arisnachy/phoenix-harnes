@@ -158,3 +158,28 @@
 @media (max-width: 620px) {
   .card { width: 44px; height: 44px; }
 }
+
+/* Soft Flame — retain Kira's approved identity and real state indicator.
+   A clean circular mount uses more of the original portrait pixels. */
+.avatar[data-avatar='kira'] {
+  --avatar-accent: #c9954d;
+  background: color-mix(in srgb, #f1ca8a 18%, var(--avatar-surface));
+}
+.avatar[data-avatar='kira'] .portraitImage {
+  inset: 2px;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  object-position: 50% 44%;
+  filter: contrast(1.025) saturate(1.04);
+}
+.avatar[data-avatar='kira'] .ring {
+  border: 1px solid #c9954d;
+  box-shadow: inset 0 0 0 1px var(--avatar-surface), 0 0 0 2px color-mix(in srgb, #efbb73 23%, transparent), 0 2px 7px rgb(73 49 24 / 14%);
+}
+.avatar[data-avatar='kira'] .badge {
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  right: 0;
+  bottom: 0;
+}
