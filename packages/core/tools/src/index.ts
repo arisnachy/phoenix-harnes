@@ -86,7 +86,7 @@ const LOCAL_DISCOVERY_DOMAINS: readonly { words: RegExp; names: RegExp; preferre
   { words: /\b(?:windows|escritorio|desktop|ventanas?|paint|notepad|bloc de notas|aplicaciones? instaladas?)\b/u, names: /computer|windows|system_app_search|environment_inspect/u, preferred: ['phoenix_windows_inspect', 'computer'] },
   { words: /\b(?:archivos?|files?|carpetas?|folders?|directorios?|directory|ficheros?)\b/u, names: /(?:^|_)(?:read|glob|grep|file|fs|directory|folder)(?:_|$)/u, preferred: ['glob', 'read'] },
   { words: /\b(?:excel|spreadsheet|hoja de calculo|celdas?|workbook)\b/u, names: /spreadsheet|sheet|excel|workbook/u, preferred: [] },
-  { words: /\b(?:navegador|browser|pagina web|sitio web|chromium|chrome)\b/u, names: /browser|chrome|web_fetch|navigate/u, preferred: [] },
+  { words: /\b(?:navegador|navega|naveaga|navegar|navigate|browser|pagina web|sitio web|chromium|chrome)\b/u, names: /browser|chrome|web_fetch|navigate/u, preferred: [] },
   { words: /\b(?:memoria|recuerda|recordar|remember|memory|conversaciones? anteriores?|previous sessions?)\b/u, names: /session_search|session_event_search|memory|recall/u, preferred: ['session_search'] },
   { words: /\b(?:correo|email|mail|gmail|buzon|inbox)\b/u, names: /mail|gmail|inbox/u, preferred: [] },
   { words: /\b(?:calendario|calendar|agenda|citas|appointments)\b/u, names: /calendar|agenda|appointment/u, preferred: [] },
@@ -130,6 +130,10 @@ function rankLocalDiscovery<T extends { name: string; description: string }>(def
 /** Pick a single high-confidence native starting point; never run it here. */
 function localInitialCapability(text: string): readonly string[] {
   const query = localDiscoveryText(text)
+  // An explicit navigation command needs the real browser, even with a common typo.
+  if (/\b(?:naveg(?:a|ar|ue)|naveaga|navegar|navigate|go to|open website|abre (?:la )?(?:pagina|web|sitio))\b/u.test(query)) {
+    return ['mcp__phoenix_browser__navigate', 'mcp__chrome__navigate']
+  }
   // Capability questions must inspect actual scoped registration, not guess.
   if (/\b(?:que|cuales|what|which)\b/u.test(query)
     && /\b(?:phoenix|herramientas?|capacidades?|tools|capabilities)\b/u.test(query)
@@ -1555,7 +1559,7 @@ export class ToolRuntime extends Service {
     if (scope !== undefined && mode !== 'code' && localDiscovery(scope, requestProvider)
       && view.visible.has(TOOL_SEARCH_NAME) && incomingUserText !== undefined) {
       const initial = localInitialCapability(incomingUserText)
-        .filter(name => view.visible.has(name) && !isMcpToolName(name))
+        .filter(name => view.visible.has(name)).slice(0, 1)
       if (initial.length > 0) this.searchMcpTools({ names: initial, limit: 1 }, scope, requestProvider)
     }
     // Defer costly native MCP schemas in native and both. Both retains its
