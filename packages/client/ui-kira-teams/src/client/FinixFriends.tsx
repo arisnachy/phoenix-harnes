@@ -15,16 +15,23 @@ export const FRIEND_GESTURES = [["idle","Disponible"],["greet","Saludar"],["list
 export type FriendState = typeof FRIEND_GESTURES[number][0]
 const KEY = 'phoenix.team.avatar-style.v2:'
 const EVENT = 'phoenix:team-avatar-style'
-const fallback = new Map<string, boolean>()
+export type TeamAvatarStyle = 'kira' | 'comic' | 'finix'
+const fallback = new Map<string, TeamAvatarStyle>()
 let activeSession: string | undefined
 export function setFinixActiveSession(id: string | undefined): void {
   if (activeSession === id) return
   activeSession = id
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(EVENT))
 }
+export function readTeamAvatarStyle(id = activeSession): TeamAvatarStyle {
+  if (typeof window === 'undefined' || id === undefined) return 'kira'
+  try {
+    const value = window.localStorage.getItem(KEY + id)
+    return value === 'finix' || value === 'comic' ? value : 'kira'
+  } catch { return fallback.get(id) ?? 'kira' }
+}
 export function readFinixAvatarStyle(id = activeSession): boolean {
-  if (typeof window === 'undefined' || id === undefined) return false
-  try { return window.localStorage.getItem(KEY + id) === 'finix' } catch { return fallback.get(id) ?? false }
+  return readTeamAvatarStyle(id) === 'finix'
 }
 function subscribe(fn: () => void): () => void {
   if (typeof window === 'undefined') return () => {}
@@ -35,11 +42,17 @@ function subscribe(fn: () => void): () => void {
 export function useFinixAvatarStyle(id?: string): boolean {
   return useSyncExternalStore(subscribe, () => readFinixAvatarStyle(id), () => false)
 }
-export function setFinixAvatarStyle(value: boolean, id = activeSession): void {
+export function useTeamAvatarStyle(id?: string): TeamAvatarStyle {
+  return useSyncExternalStore(subscribe, () => readTeamAvatarStyle(id), () => 'kira' as const)
+}
+export function setTeamAvatarStyle(value: TeamAvatarStyle, id = activeSession): void {
   if (typeof window === 'undefined' || id === undefined) return
   fallback.set(id, value)
-  try { window.localStorage.setItem(KEY + id, value ? 'finix' : 'kira') } catch { /* private storage unavailable */ }
+  try { window.localStorage.setItem(KEY + id, value) } catch { /* private storage unavailable */ }
   window.dispatchEvent(new Event(EVENT))
+}
+export function setFinixAvatarStyle(value: boolean, id = activeSession): void {
+  setTeamAvatarStyle(value ? 'finix' : 'kira', id)
 }
 export function finixNameKey(value: string): string {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
