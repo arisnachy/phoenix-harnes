@@ -126,6 +126,31 @@ describe('Installed local model selection', () => {
     expect(selectModel).not.toHaveBeenCalled()
   })
 
+  it('exposes native reasoning for an active GGUF model as well as Ollama', async () => {
+    let local: PhoenixLocalInstallState = {
+      ...inventory, selectedModelId: 'gguf', thinking: false,
+      thinkingCapabilities: { values: [false, true], default: false },
+    }
+    const setThinking = vi.fn(async (thinking: boolean | string | null) => {
+      local = { ...local, thinking }
+      return local
+    })
+    const selectModel = vi.fn()
+    const sessions = {
+      models: async () => ({ result: { ok: true, value: hostDirectory } }),
+      selectModel,
+    } as unknown as Pick<IApiClient['sessions'], 'models' | 'selectModel'>
+    const directory = new ModelDirectory(sessions, 'gguf-thinking' as SessionId, () => true, async () => local, undefined, setThinking)
+    await directory.load()
+    expect(directory.store.getSnapshot().groups[1]?.models.find(model => model.id === 'gguf')?.reasoning?.efforts.map(e => e.id)).toEqual(['local:off', 'local:on'])
+    await directory.select({ provider: 'phoenix-local', model: 'gguf', reasoningEffort: 'local:on' })
+    expect(setThinking).toHaveBeenCalledWith(true)
+    expect(directory.store.getSnapshot().current?.reasoningEffort).toBe('local:on')
+    await directory.select({ provider: 'phoenix-local', model: 'gguf', reasoningEffort: 'local:off' })
+    expect(setThinking).toHaveBeenCalledWith(false)
+    expect(selectModel).not.toHaveBeenCalled()
+  })
+
   it('activates the exact artifact and submits only the stable adapter route to the session', async () => {
     let local = inventory
     const activate = vi.fn(async (modelId: string) => {
