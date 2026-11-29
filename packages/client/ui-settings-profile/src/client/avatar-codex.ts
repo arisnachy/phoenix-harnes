@@ -18,13 +18,16 @@ export async function transformAvatarThroughCodex(original: Blob, rpc: AvatarRpc
   for (let offset = 0; offset < bytes.length; offset += 32768) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768))
   }
-  const response = await rpc.call('/avatar', 'transform', { image: btoa(binary), ...(style === 'comic' ? { style } : {}) })
+  const response = await rpc.call('/avatar', style === 'comic' ? 'transform-comic' : 'transform', { image: btoa(binary), ...(style === 'comic' ? { style } : {}) })
   if (!response.ok) throw new Error(response.error.message)
   const result = response.value
   if (typeof result !== 'object' || result === null || !('provider' in result)
     || result.provider !== 'codex' || !('image' in result) || typeof result.image !== 'string'
     || !('mediaType' in result) || typeof result.mediaType !== 'string') {
     throw new Error('Codex no devolvió una imagen verificable.')
+  }
+  if (style === 'comic' && (!('style' in result) || result.style !== 'comic')) {
+    throw new Error('El servidor no confirmó el estilo cómic. Actualiza PHOENIX y vuelve a intentarlo.')
   }
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(result.mediaType)) {
     throw new Error('Codex devolvió un formato de imagen no admitido.')
