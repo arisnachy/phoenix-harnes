@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id)
-let me = null, active = null, cursor = 0, epoch = 0, refreshing = false, pending = null, agentsAvailable = false
+let me = null, active = null, cursor = 0, epoch = 0, refreshing = false, pending = null, agentsAvailable = false, agentLabel = 'IA'
 const status = message => { $('status').textContent = message }
 async function api(path, body) {
   const res = await fetch('/server/' + path, body === undefined ? {} : {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
@@ -49,7 +49,9 @@ async function loadIdentity() {
   try { me = await api('me') } catch { signedOut(); return }
   $('auth').hidden = true; $('workspace').hidden = false; $('logout').hidden = false
   $('identity').textContent = me.username + ' · ' + me.id; $('admin').hidden = me.role !== 'admin'
-  agentsAvailable = (await api('agents')).available === true
+  const capability = await api('agents')
+  agentsAvailable = capability.available === true
+  agentLabel = capability.label || 'IA'
   await loadProjects()
   if (me?.role === 'admin') await loadAccounts()
 }
@@ -66,7 +68,7 @@ async function refresh() {
       article.append(author,message)
       if(item.author_kind==='agent') author.textContent=item.author_name+' · IA'
       if(agentsAvailable&&item.author_kind==='human'&&item.author_id===me?.id&&active.role!=='viewer'){
-        const ask=document.createElement('button');ask.textContent='Solicitar a Kira'
+        const ask=document.createElement('button');ask.textContent='Consultar a '+agentLabel
         ask.onclick=async()=>{
           if(generation!==epoch)return
           ask.disabled=true
