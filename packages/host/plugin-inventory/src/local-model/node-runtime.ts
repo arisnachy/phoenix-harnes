@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process'
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir, freemem } from 'node:os'
+import { homedir, freemem, totalmem } from 'node:os'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalThinkingCapabilities } from './types.js'
 import { createLocalModelPaths } from './paths.js'
+import { prepareLocalAccelerator } from './accelerator.js'
 import { comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext, parseOllamaResidency, type OllamaDiscoveredModel } from './catalog.js'
 import { createLocalModelStateStore } from './state.js'
 import { downloadVerifiedArtifact } from './download.js'
@@ -349,5 +350,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     deleteOllamaModel: deleteInstalledOllamaModel,
     readOllamaThinking: readOllamaThinkingCapabilities,
     freeMemoryBytes: freemem,
+    totalMemoryBytes: totalmem,
+    prepareAccelerator: () => prepareLocalAccelerator(paths),
   })
 }

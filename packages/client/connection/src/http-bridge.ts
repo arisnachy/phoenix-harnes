@@ -4,12 +4,40 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { freemem, totalmem } from 'node:os'
 
 /** Default carrier cap for all HTTP RPC bodies: sized for the default
  * aggregate image limit (200 MiB) after base64 expansion plus envelope
  * headroom (~267.7 MiB required), rounded up for slack. The bridge buffers
  * each body in memory, so this cap is also the per-request resident bound. */
 export const DEFAULT_MAX_REQUEST_BODY_BYTES = 300 * 1024 * 1024
+
+/** Aggregate buffered HTTP memory budget, recalculated for each admission.
+ * Account for the chunks, concatenation and Fetch's body copy. The OS reading
+ * is advisory; reservations cover concurrent requests before allocations land.
+ */
+export class HttpBodyBudget {
+  private reserved = 0
+
+  constructor(private readonly memory = () => ({ total: totalmem(), free: freemem() })) {}
+
+  /** Reserve additional bytes, or refuse without changing current reservations. */
+  acquire(bytes: number): boolean {
+    const { total, free } = this.memory()
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || !Number.isFinite(total) || !Number.isFinite(free) || total <= 0) return false
+    const reserve = Math.max(512 * 1024 ** 2, Math.min(4 * 1024 ** 3, total * 0.1))
+    if (this.reserved + bytes > Math.min(total * 0.2, Math.max(0, free - reserve))) return false
+    this.reserved += bytes
+    return true
+  }
+
+  /** Release only the bytes previously acquired by the owning request. */
+  release(bytes: number): void {
+    this.reserved = Math.max(0, this.reserved - bytes)
+  }
+}
+
+const bodyBudget = new HttpBodyBudget()
 
 /** Transport-independent request handler consumed by the Host HTTP bridge. */
 export interface FetchHandler {
@@ -34,6 +62,26 @@ export async function bridge(
   res: ServerResponse,
   apiHandler: FetchHandler,
   maxRequestBodyBytes = DEFAULT_MAX_REQUEST_BODY_BYTES,
+): Promise<void> {
+  let reserved = 0
+  try {
+    await bridgeRequest(req, res, apiHandler, maxRequestBodyBytes, bytes => {
+      const charge = bytes * 3
+      if (!bodyBudget.acquire(charge)) return false
+      reserved += charge
+      return true
+    })
+  } finally {
+    bodyBudget.release(reserved)
+  }
+}
+
+async function bridgeRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  apiHandler: FetchHandler,
+  maxRequestBodyBytes: number,
+  acquire: (bytes: number) => boolean,
 ): Promise<void> {
   const abort = new AbortController()
   // Client-disconnect detection MUST hang off the response, not the request:
@@ -62,38 +110,64 @@ export async function bridge(
       req.destroy()
       return
     }
+    if (!acquire(buffer.byteLength)) {
+      res.writeHead(503, { connection: 'close', 'retry-after': '1' })
+      res.end()
+      req.destroy()
+      return
+    }
     chunks.push(buffer)
   }
   /* v8 ignore next 3 -- `??` arms: node:http always sets url/method on server
   requests; the fields are only optional on the client-side IncomingMessage type */
+  // Avoid a redundant copy for a single chunk and release the chunk list before
+  // awaiting a potentially long-lived handler or response stream.
+  const body = chunks.length === 1 ? chunks[0] : chunks.length > 1 ? Buffer.concat(chunks) : undefined
+  chunks.length = 0
   const request = new Request(new URL(req.url ?? '/', 'http://dsh.internal'), {
     method: req.method ?? 'GET',
     headers: Object.fromEntries(Object.entries(req.headers).filter(([, v]) => typeof v === 'string') as [string, string][]),
-    ...chunks.length > 0 ? { body: Buffer.concat(chunks) } : {},
+    ...body !== undefined ? { body } : {},
     signal: abort.signal,
   })
   const response = await apiHandler.fetch(request)
+  if (abort.signal.aborted) {
+    void response.body?.cancel().catch(() => {})
+    return
+  }
   res.writeHead(response.status, Object.fromEntries(response.headers.entries()))
   if (response.body === null) {
     res.end()
     return
   }
-  for await (const chunk of response.body) {
-    // Backpressure: a false return means the socket buffer is full — wait for drain
-    // instead of buffering unboundedly (slow/suspended SSE consumers). 'close' also
-    // resolves so a mid-wait disconnect can't park this loop forever; the close
-    // handler above aborts the handler stream, which then ends the iteration.
-    if (!res.write(chunk)) {
-      await new Promise<void>((resolve) => {
-        const done = (): void => {
-          res.off('drain', done)
-          res.off('close', done)
-          resolve()
-        }
-        res.once('drain', done)
-        res.once('close', done)
-      })
+  const reader = response.body.getReader()
+  const cancel = (): void => { void reader.cancel().catch(() => {}) }
+  abort.signal.addEventListener('abort', cancel, { once: true })
+  let completed = false
+  try {
+    if (abort.signal.aborted) cancel()
+    while (!abort.signal.aborted) {
+      const { done, value } = await reader.read()
+      if (done) { completed = true; break }
+      if (abort.signal.aborted) break
+      // Preserve backpressure without parking the bridge on a dead socket.
+      if (!res.write(value)) {
+        await new Promise<void>((resolve) => {
+          const finish = (): void => {
+            res.off('drain', finish)
+            abort.signal.removeEventListener('abort', finish)
+            resolve()
+          }
+          res.once('drain', finish)
+          abort.signal.addEventListener('abort', finish, { once: true })
+          if (abort.signal.aborted) finish()
+        })
+      }
     }
+    if (!abort.signal.aborted) res.end()
+  } finally {
+    abort.signal.removeEventListener('abort', cancel)
+    if (!completed) cancel()
+    reader.releaseLock()
   }
-  res.end()
 }
