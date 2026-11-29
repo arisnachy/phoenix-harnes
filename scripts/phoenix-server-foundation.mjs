@@ -1,0 +1,215 @@
+/**
+ * Server-mode foundation (issue #2255). Internal domain service only.
+ * Never mount directly as a public RPC surface. The caller owns the private
+ * SQLite database and must enforce transport security, CSRF and rate limits.
+ * Legacy personal-mode sessions are deliberately not exposed by this module.
+ */
+import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto'
+import { promisify } from 'node:util'
+
+const derive = promisify(scrypt)
+const day = 86_400_000
+const token = () => randomBytes(32).toString('base64url')
+const digest = value => createHash('sha256').update(value).digest('hex')
+const validToken = value => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value)
+const fail = (message = 'access denied') => { throw new Error(message) }
+const bounded = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max
+const username = value => {
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9_.-]{3,64}$/.test(value)) fail('invalid username')
+  return value.toLowerCase()
+}
+async function passwordRecord(password, salt = randomBytes(16).toString('hex')) {
+  if (typeof password !== 'string' || password.length < 12 || Buffer.byteLength(password) > 1024) fail('invalid password')
+  const hash = await derive(password, salt, 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 })
+  return { salt, hash: hash.toString('hex') }
+}
+
+export function createServerFoundation(db, { clock = Date.now } = {}) {
+  db.exec(`PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS phoenix_server_users (
+      id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL,
+      role TEXT NOT NULL CHECK(role IN ('admin','member')),
+      active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+      salt TEXT, password_hash TEXT
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS phoenix_server_enrollments (
+      hash TEXT PRIMARY KEY, user_id TEXT UNIQUE NOT NULL REFERENCES phoenix_server_users(id),
+      expires INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS phoenix_server_sessions (
+      hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES phoenix_server_users(id),
+      device TEXT NOT NULL, expires INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS phoenix_server_projects (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS phoenix_server_members (
+      project_id TEXT NOT NULL REFERENCES phoenix_server_projects(id),
+      user_id TEXT NOT NULL REFERENCES phoenix_server_users(id),
+      role TEXT NOT NULL CHECK(role IN ('owner','editor','viewer')),
+      PRIMARY KEY(project_id,user_id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS phoenix_server_messages (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL REFERENCES phoenix_server_projects(id),
+      author_id TEXT NOT NULL REFERENCES phoenix_server_users(id),
+      request_id TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
+      UNIQUE(project_id,author_id,request_id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS phoenix_server_messages_project_seq ON phoenix_server_messages(project_id,sequence);
+    CREATE INDEX IF NOT EXISTS phoenix_server_sessions_user ON phoenix_server_sessions(user_id);`)
+  const get = (sql, ...params) => db.prepare(sql).get(...params)
+  const all = (sql, ...params) => db.prepare(sql).all(...params)
+  const run = (sql, ...params) => db.prepare(sql).run(...params)
+  const tx = fn => {
+    db.exec('BEGIN IMMEDIATE')
+    try { const result = fn(); db.exec('COMMIT'); return result }
+    catch (error) { db.exec('ROLLBACK'); throw error }
+  }
+  function principal(session) {
+    if (!validToken(session)) fail()
+    const user = get(`SELECT u.id,u.username,u.role FROM phoenix_server_sessions s
+      JOIN phoenix_server_users u ON u.id=s.user_id
+      WHERE s.hash=? AND s.expires>? AND u.active=1`, digest(session), clock())
+    if (!user) fail()
+    return user
+  }
+  function admin(session) {
+    const user = principal(session)
+    if (user.role !== 'admin') fail()
+    return user
+  }
+  function membership(session, projectId, roles = ['owner','editor','viewer']) {
+    const user = principal(session)
+    const member = get('SELECT role FROM phoenix_server_members WHERE project_id=? AND user_id=?', projectId, user.id)
+    if (!member || !roles.includes(member.role)) fail()
+    return user
+  }
+  function issueSession(userId, device) {
+    if (!bounded(device, 120)) fail('invalid device')
+    const secret = token()
+    const expires = clock() + 30 * day
+    run('INSERT INTO phoenix_server_sessions(hash,user_id,device,expires) VALUES(?,?,?,?)', digest(secret), userId, device, expires)
+    return { token: secret, expires }
+  }
+  return Object.freeze({
+    // Local trusted bootstrap only; no HTTP route may call this method.
+    async bootstrapOwner(name, password) {
+      const normalized = username(name)
+      const record = await passwordRecord(password)
+      return tx(() => {
+        if (get('SELECT id FROM phoenix_server_users LIMIT 1')) fail('already initialized')
+        const id = randomUUID()
+        run('INSERT INTO phoenix_server_users(id,username,role,salt,password_hash) VALUES(?,?,?,?,?)', id, normalized, 'admin', record.salt, record.hash)
+        return { id, username: normalized }
+      })
+    },
+    inviteAccount(session, name) {
+      return tx(() => {
+        admin(session)
+        const normalized = username(name)
+        const id = randomUUID(), secret = token(), expires = clock() + day
+        run('INSERT INTO phoenix_server_users(id,username,role) VALUES(?,?,?)', id, normalized, 'member')
+        run('INSERT INTO phoenix_server_enrollments(hash,user_id,expires) VALUES(?,?,?)', digest(secret), id, expires)
+        return { id, username: normalized, enrollment: secret, expires }
+      })
+    },
+    async enroll(secret, password, device) {
+      if (!validToken(secret)) fail()
+      const record = await passwordRecord(password)
+      return tx(() => {
+        const row = get(`SELECT e.user_id FROM phoenix_server_enrollments e JOIN phoenix_server_users u
+          ON u.id=e.user_id WHERE e.hash=? AND e.expires>? AND u.active=1 AND u.password_hash IS NULL`, digest(secret), clock())
+        if (!row) fail()
+        run('UPDATE phoenix_server_users SET salt=?,password_hash=? WHERE id=?', record.salt, record.hash, row.user_id)
+        run('DELETE FROM phoenix_server_enrollments WHERE hash=?', digest(secret))
+        return issueSession(row.user_id, device)
+      })
+    },
+    async login(name, password, device) {
+      const normalized = username(name)
+      const row = get('SELECT id,salt,password_hash FROM phoenix_server_users WHERE username=? AND active=1', normalized)
+      // Perform the same expensive derivation for unknown/unclaimed users.
+      const record = await passwordRecord(password, row?.salt ?? '00000000000000000000000000000000')
+      const expected = Buffer.from(row?.password_hash ?? '0'.repeat(128), 'hex')
+      const equal = timingSafeEqual(Buffer.from(record.hash, 'hex'), expected)
+      if (!row?.password_hash || !equal) fail()
+      return tx(() => {
+        const current = get('SELECT id FROM phoenix_server_users WHERE id=? AND active=1 AND password_hash=?', row.id, row.password_hash)
+        if (!current) fail()
+        return issueSession(row.id, device)
+      })
+    },
+    whoami: principal,
+    devices(session) {
+      const user = principal(session)
+      return all('SELECT hash AS id,device,expires FROM phoenix_server_sessions WHERE user_id=? AND expires>?', user.id, clock())
+    },
+    revokeDevice(session, deviceId) {
+      return tx(() => {
+        const user = principal(session)
+        run('DELETE FROM phoenix_server_sessions WHERE user_id=? AND hash=?', user.id, deviceId)
+      })
+    },
+    logout(session) {
+      if (validToken(session)) run('DELETE FROM phoenix_server_sessions WHERE hash=?', digest(session))
+    },
+    suspendAccount(session, userId) {
+      return tx(() => {
+        const owner = admin(session)
+        if (owner.id === userId) fail()
+        run("UPDATE phoenix_server_users SET active=0 WHERE id=? AND role='member'", userId)
+        run('DELETE FROM phoenix_server_sessions WHERE user_id=?', userId)
+        run('DELETE FROM phoenix_server_enrollments WHERE user_id=?', userId)
+      })
+    },
+    createProject(session, title) {
+      if (!bounded(title, 200)) fail('invalid title')
+      return tx(() => {
+        const user = principal(session), id = randomUUID()
+        run('INSERT INTO phoenix_server_projects(id,title) VALUES(?,?)', id, title)
+        run("INSERT INTO phoenix_server_members(project_id,user_id,role) VALUES(?,?,'owner')", id, user.id)
+        return { id, title }
+      })
+    },
+    listProjects(session) {
+      const user = principal(session)
+      return all('SELECT p.id,p.title,m.role FROM phoenix_server_projects p JOIN phoenix_server_members m ON m.project_id=p.id WHERE m.user_id=? ORDER BY p.title,p.id', user.id)
+    },
+    grantProject(session, projectId, userId, role) {
+      if (!['editor','viewer'].includes(role)) fail()
+      return tx(() => {
+        const owner = membership(session, projectId, ['owner'])
+        if (owner.id === userId || !get('SELECT id FROM phoenix_server_users WHERE id=? AND active=1 AND password_hash IS NOT NULL', userId)) fail()
+        run('INSERT INTO phoenix_server_members(project_id,user_id,role) VALUES(?,?,?) ON CONFLICT(project_id,user_id) DO UPDATE SET role=excluded.role', projectId, userId, role)
+      })
+    },
+    revokeProject(session, projectId, userId) {
+      return tx(() => {
+        const owner = membership(session, projectId, ['owner'])
+        if (owner.id === userId) fail()
+        run('DELETE FROM phoenix_server_members WHERE project_id=? AND user_id=?', projectId, userId)
+      })
+    },
+    appendMessage(session, projectId, requestId, body) {
+      if (!bounded(requestId, 128) || !bounded(body, 64_000)) fail('invalid message')
+      return tx(() => {
+        const user = membership(session, projectId, ['owner','editor'])
+        const old = get('SELECT * FROM phoenix_server_messages WHERE project_id=? AND author_id=? AND request_id=?', projectId, user.id, requestId)
+        if (old) {
+          if (old.body !== body) fail('idempotency conflict')
+          return old
+        }
+        run('INSERT INTO phoenix_server_messages(project_id,author_id,request_id,body,created) VALUES(?,?,?,?,?)', projectId, user.id, requestId, body, clock())
+        return get('SELECT * FROM phoenix_server_messages WHERE project_id=? AND author_id=? AND request_id=?', projectId, user.id, requestId)
+      })
+    },
+    readMessages(session, projectId, after = 0, limit = 100) {
+      if (!Number.isSafeInteger(after) || after < 0 || !Number.isInteger(limit) || limit < 1 || limit > 200) fail('invalid cursor')
+      membership(session, projectId)
+      return all(`SELECT m.sequence,m.project_id,m.author_id,u.username AS author_name,m.request_id,m.body,m.created
+        FROM phoenix_server_messages m JOIN phoenix_server_users u ON u.id=m.author_id
+        WHERE m.project_id=? AND m.sequence>? ORDER BY m.sequence LIMIT ?`, projectId, after, limit)
+    },
+  })
+}
