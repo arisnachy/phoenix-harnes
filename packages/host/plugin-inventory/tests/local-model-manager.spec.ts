@@ -116,6 +116,35 @@ describe('LocalModelRuntimeManager', () => {
     expect(dependencies.downloadArtifact).not.toHaveBeenCalled()
   })
 
+  it('uses a verified GPU candidate and keeps the same model context', async () => {
+    const modelId = 'gemma-4-e2b-it-q4-0'
+    const { dependencies } = harness({ selectedModelId: modelId, installedModelIds: [modelId] })
+    dependencies.prepareGpuRuntime = async () => ({
+      executable: 'C:/PhoenixData/vulkan/llama-server.exe', device: 'Vulkan0', freeMiB: 10000, totalMiB: 12288,
+    })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.start()
+    expect(dependencies.spawnServer).toHaveBeenCalledTimes(1)
+    const [exe, args] = vi.mocked(dependencies.spawnServer).mock.calls[0]!
+    expect(exe).toBe('C:/PhoenixData/vulkan/llama-server.exe')
+    expect(args).toEqual(expect.arrayContaining(['--device', 'Vulkan0', '--fit-target', '1024',
+      '--fit-ctx', String(getLocalModel(modelId)?.contextWindow)]))
+  })
+
+  it('stops a failed GPU startup and falls back to CPU before accepting requests', async () => {
+    const modelId = 'gemma-4-e2b-it-q4-0'
+    const { dependencies, server } = harness({ selectedModelId: modelId, installedModelIds: [modelId] })
+    dependencies.prepareGpuRuntime = async () => ({
+      executable: 'C:/PhoenixData/vulkan/llama-server.exe', device: 'Vulkan0', freeMiB: 10000, totalMiB: 12288,
+    })
+    vi.mocked(dependencies.probeHealth).mockRejectedValueOnce(new Error('GPU unavailable'))
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    expect((await manager.start()).phase).toBe('running')
+    expect(server.stop).toHaveBeenCalledTimes(1)
+    expect(dependencies.spawnServer).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[1]![1]).not.toContain('--device')
+  })
+
   it('starts llama-server on loopback and returns the OpenAI-compatible v1 endpoint', async () => {
     const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
     const manager = await createLocalModelRuntimeManager(dependencies)

@@ -9,6 +9,7 @@ import { comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, reso
 import { createLocalModelStateStore } from './state.js'
 import { downloadVerifiedArtifact } from './download.js'
 import { extractArchiveWithTar } from './extract.js'
+import { prepareLocalVulkanRuntime } from './gpu-runtime.js'
 import {
   createLocalModelRuntimeManager,
   LocalModelRuntimeFault,
@@ -343,5 +344,6 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     deleteOllamaModel: deleteInstalledOllamaModel,
     readOllamaThinking: readOllamaThinkingCapabilities,
     freeMemoryBytes: freemem,
+    prepareGpuRuntime: () => prepareLocalVulkanRuntime(paths),
   })
 }
