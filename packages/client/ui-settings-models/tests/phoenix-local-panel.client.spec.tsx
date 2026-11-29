@@ -73,6 +73,35 @@ function client(initial = snapshot()): PhoenixLocalModelClient & { calls: Record
 }
 
 describe('PhoenixLocalPanel', () => {
+  it('uninstalls the exact row without changing the active model or deleting before confirmation', async () => {
+    const local = client(snapshot({ installedModelIds: ['gemma-4-e2b-it-q4-0', 'qwen3.5-4b-q4-k-m'], phase: 'ready' }))
+    render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
+    fireEvent.click(await screen.findByRole('button', { name: localEn.studioUninstallModel.replace('{model}', 'Qwen3.5-4B Q4_K_M') }))
+    expect(local.calls.uninstall).not.toHaveBeenCalled()
+    const confirmation = screen.getByRole('alertdialog', { name: 'Qwen3.5-4B Q4_K_M' })
+    fireEvent.click(within(confirmation).getByRole('button', { name: localEn.uninstallConfirm }))
+    await waitFor(() => { expect(local.calls.uninstall).toHaveBeenCalledWith('qwen3.5-4b-q4-k-m') })
+    expect(local.calls.setDefaultModel).not.toHaveBeenCalled()
+  })
+  it('distinguishes Ollama deletion from unlinking and blocks removals while running', async () => {
+    const id = 'ollama:gemma4:e2b'
+    const initial = snapshot({ selectedModelId: id, phase: 'running', installedModelIds: [id], ollamaInstalledModelIds: [id],
+      catalog: [{ id, backend: 'ollama', displayName: 'Gemma Ollama', sizeBytes: 2000, estimatedRamBytes: 5000, contextWindow: 8192, maxTokens: 1024, recommended: true }] })
+    const local = client(initial)
+    const remove = vi.fn(async () => snapshot())
+    local.removeFromOllama = remove
+    render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
+    const deleteButton = await screen.findByRole<HTMLButtonElement>('button', { name: localEn.studioDeleteModel.replace('{model}', 'Gemma Ollama') })
+    expect(deleteButton.disabled).toBe(true)
+    fireEvent.click(within(screen.getByText(localEn.studioStopBeforeRemoval).parentElement!).getByRole('button', { name: localEn.stop }))
+    await waitFor(() => { expect(deleteButton.disabled).toBe(false) })
+    fireEvent.click(deleteButton)
+    expect(remove).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Gemma Ollama' })).getByRole('button', { name: localEn.ollamaDeleteConfirm }))
+    await waitFor(() => { expect(remove).toHaveBeenCalledWith(id) })
+    expect(local.calls.uninstall).not.toHaveBeenCalled()
+  })
+
   it('selects an actually installed model and switches the real studio views', async () => {
     const local = client(snapshot({ installedModelIds: ['qwen3.5-4b-q4-k-m'], phase: 'ready' }))
     render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
