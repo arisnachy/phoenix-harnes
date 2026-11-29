@@ -395,7 +395,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.tools.register(defineTool({
     name: 'phoenix_cognitive_review',
-    description: 'Read evidence-backed cognitive review of the current task: consolidation, recurring friction, historical cost regression, candidate strategy and autobiographical counts. No live quotas, emotion inference or autonomous action.',
+    description: 'Read evidence-backed cognitive review: current-task match plus separate aggregate of active technical history in the owning conversation and project. A missing task match is not empty memory. No live quotas, emotion inference or autonomous action.',
     parameters: {},
     output: MEMORY_OUTPUT,
     isConcurrencySafe: () => true,
@@ -408,7 +408,14 @@ export function apply(ctx: Context, config: Config): void {
       const currentMessage = userTextForAssembly({ agent: execution.agent })
       const taskContext = tasks.resolvedReference(owner)?.task.text ?? currentMessage
       const projectId = ctx.learningMemory.projectIdForSession(owner)
-      return JSON.stringify({ ...reviewCognition(taskContext === undefined ? undefined : experience.matchTask(taskContext, projectId)), resident: resident.inspect(owner, projectId) })
+      const matched = taskContext === undefined ? undefined : experience.matchTask(taskContext, projectId)
+      return JSON.stringify({
+        ...reviewCognition(matched),
+        taskScope: 'matched-current-task',
+        taskMatch: matched !== undefined,
+        resident: resident.inspect(owner, projectId),
+        interpretation: 'Current-task evidence and scoped resident history are distinct. No task match does not establish absence of stored learning. A truncated sample does not cover the entire ledger.',
+      })
     },
     presentCall: () => ({ card: 'generic', title: 'Cognitive review', kind: 'read' }),
   }))
