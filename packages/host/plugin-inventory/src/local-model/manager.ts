@@ -131,10 +131,18 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
   }
 
-  /** Probe only Ollama's local /api/show metadata, never assume named thinking levels. */
+  /** Discover native reasoning controls for the selected local runtime. */
   async refreshThinking(): Promise<LocalModelRuntimeSnapshot> {
     const selectedModelId = this.persistent.selectedModelId
     const model = getLocalModel(selectedModelId)
+    if (model?.backend === 'llama-server') {
+      // The pinned llama-server supports --reasoning on/off. Only advertise
+      // this for the managed hybrid artifacts whose templates support it.
+      if (model.id === 'gemma-4-e2b-it-q4-0' || model.id === 'qwen3.5-4b-q4-k-m') {
+        this.publish({ ...this.current, thinkingCapabilities: { values: [false, true], default: false } })
+      }
+      return this.snapshot()
+    }
     if (model?.backend !== 'ollama' || this.dependencies.readOllamaThinking === undefined) {
       return this.snapshot()
     }
@@ -149,17 +157,30 @@ class RuntimeManager implements LocalModelRuntimeManager {
     return this.snapshot()
   }
 
-  /** Persist only a value actually advertised by the selected Ollama model. */
+  /** Persist only a native mode supported by the selected local artifact. */
   async setThinking(thinking: LocalThinking): Promise<LocalModelRuntimeSnapshot> {
     const model = getLocalModel(this.persistent.selectedModelId)
-    if (model?.backend !== 'ollama') {
-      throw new LocalModelRuntimeFault('invalid-thinking', 'El modelo seleccionado no utiliza Ollama.')
+    if (model === undefined) {
+      throw new LocalModelRuntimeFault('invalid-thinking', 'No hay un modelo local seleccionado.')
+    }
+    if (this.current.phase === 'installing' || this.current.phase === 'starting' || this.current.phase === 'stopping') {
+      throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está ocupado cambiando de estado.')
+    }
+    await this.refreshThinking()
+    if (this.persistent.selectedModelId !== model.id) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local cambió durante la selección.')
     }
     if (thinking !== null && !this.current.thinkingCapabilities?.values.some(value => value === thinking)) {
-      throw new LocalModelRuntimeFault('unsupported-thinking', 'Este nivel de razonamiento no está confirmado por Ollama /api/show.')
+      throw new LocalModelRuntimeFault('unsupported-thinking', 'Este nivel de razonamiento no está confirmado por el motor local (Ollama o llama-server).')
     }
+    // llama-server's reasoning setting is process-wide. Reuse the existing
+    // stop/start lifecycle rather than run two copies of the model in RAM.
+    const restart = model.backend === 'llama-server' && this.current.phase === 'running'
+      && (this.persistent.thinking === true) !== (thinking === true)
+    if (restart) await this.stop()
     await this.savePersistent({ ...this.persistent, thinking })
     this.publish({ ...this.current, thinking })
+    if (restart && this.persistent.mode === 'always-on') return this.start()
     return this.snapshot()
   }
 
@@ -359,11 +380,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
       '--host', '127.0.0.1',
       '--port', String(port),
       '--ctx-size', String(model.contextWindow),
-      // Qwen3.5-4B is a hybrid thinking model. llama-server defaults to
-      // automatic reasoning, which can spend the entire completion budget on
-      // hidden thinking and return no visible answer. Disable it at process
-      // startup for this exact model; leave Gemma and other backends untouched.
-      ...(model.id === 'qwen3.5-4b-q4-k-m' ? ['--reasoning', 'off'] : []),
+      // Keep hybrid local models in fast mode unless the user opts in.
+      ...(model.id === 'qwen3.5-4b-q4-k-m' || model.id === 'gemma-4-e2b-it-q4-0'
+        ? ['--reasoning', this.persistent.thinking === true ? 'on' : 'off'] : []),
       // Keep long local contexts affordable on CPU-first machines by halving
       // the default f16 KV-cache footprint without changing model weights.
       '--cache-type-k', 'q8_0',
@@ -531,8 +550,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
     // same as assigning undefined to its property.
     const { thinkingCapabilities: _oldCapabilities, ...withoutCapabilities } = this.current
     this.publish({ ...withoutCapabilities, phase })
+    await this.refreshThinking()
     if (this.persistent.mode === 'always-on' && phase === 'ready') return this.start()
-    return installedOnly ? this.refreshThinking() : this.snapshot()
+    return this.snapshot()
   }
 
   async dispose(): Promise<void> {
