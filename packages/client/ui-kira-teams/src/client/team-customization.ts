@@ -170,3 +170,41 @@ export async function normalizeTeamPortrait(image: Blob): Promise<Blob> {
     })
   } finally { bitmap.close() }
 }
+
+/** Separate comic variants preserve all original and personalized portraits. */
+export async function readTeamComicPortrait(kind: LivingTeamKind): Promise<Blob | undefined> {
+  validKind(kind)
+  const db = await openDatabase()
+  try {
+    const value: unknown = await resultOf(db.transaction(STORE, 'readonly').objectStore(STORE).get(kind + ':comic'))
+    return value instanceof Blob && value.type === 'image/webp' ? value : undefined
+  } finally { db.close() }
+}
+/** Import the approved 7 × 3 square-cell portrait atlas locally, atomically. */
+export async function importTeamComicAtlas(file: Blob): Promise<void> {
+  if (file.size === 0 || file.size > MAX_IMAGE || !['image/png','image/webp','image/jpeg'].includes(file.type)) throw new Error('Selecciona la lámina de 21 avatares PNG, WebP o JPEG (máximo 8 MB).')
+  const bitmap = await createImageBitmap(file)
+  const portraits: Blob[] = []
+  try {
+    if (bitmap.width % 7 !== 0 || bitmap.height % 3 !== 0 || bitmap.width / 7 !== bitmap.height / 3 || bitmap.width / 7 < 96 || bitmap.width / 7 > 1024) throw new Error('La lámina debe tener 7 columnas y 3 filas de celdas cuadradas, sin texto ni márgenes.')
+    const size = bitmap.width / 7
+    const canvas = document.createElement('canvas')
+    canvas.width = 256; canvas.height = 256
+    const context = canvas.getContext('2d')
+    if (context === null) throw new Error('No se pudo abrir el editor local.')
+    for (let index = 0; index < LIVING_TEAM_KINDS.length; index++) {
+      context.clearRect(0, 0, 256, 256)
+      context.drawImage(bitmap, (index % 7) * size, Math.floor(index / 7) * size, size, size, 0, 0, 256, 256)
+      const portrait = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob !== null && blob.type === 'image/webp' && blob.size > 0 ? resolve(blob) : reject(new Error('No se pudo preparar el avatar.')), 'image/webp', .9))
+      portraits.push(portrait)
+    }
+  } finally { bitmap.close() }
+  const db = await openDatabase()
+  try {
+    const tx = db.transaction(STORE, 'readwrite')
+    const store = tx.objectStore(STORE)
+    LIVING_TEAM_KINDS.forEach((kind, index) => store.put(portraits[index], kind + ':comic'))
+    await complete(tx)
+  } finally { db.close() }
+  notify()
+}

@@ -27,3 +27,19 @@
 @media (max-width: 620px) {
   .roles { grid-template-columns: 1fr; }
 }
+
+/* Control Center v2 — scoped to full-screen settings, preserving focused dialogs. */
+
+:global([data-phoenix-settings-page]) .section { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; gap: 14px; }
+:global([data-phoenix-settings-page]) .title { font-size: 26px; font-weight: 600; letter-spacing: -.025em; }
+:global([data-phoenix-settings-page]) .roles { display: grid; grid-template-columns: minmax(0,1fr); gap: 0; border-block: 1px solid var(--dsw-alias-border-l2); }
+:global([data-phoenix-settings-page]) .role { display: grid; grid-template-columns: minmax(140px,1fr) minmax(0,1.5fr); align-items: center; gap: 9px 18px; padding: 16px 0; border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); border-radius: 0; background: transparent; }
+:global([data-phoenix-settings-page]) .role:last-child { border-bottom: 0; }
+:global([data-phoenix-settings-page]) .role .label:first-child { font-size: 14px; font-weight: 600; }
+:global([data-phoenix-settings-page]) .role .hint { grid-column: 1 / -1; }
+:global([data-phoenix-settings-page]) .input { min-height: 34px; }
+:global([data-phoenix-settings-page]) .actions button { border-radius: 18px; }
+:global([data-phoenix-settings-page]) .actions .primary { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-button-primary-label, var(--dsw-alias-bg-layer-1)); }
+@media(max-width:650px) { :global([data-phoenix-settings-page]) .role { grid-template-columns: minmax(0,1fr); } :global([data-phoenix-settings-page]) .title { font-size: 21px; } }
+
+.routeHeading { margin: 8px 0 0; font-size: 15px; font-weight: 600; color: var(--dsw-alias-label-primary); }

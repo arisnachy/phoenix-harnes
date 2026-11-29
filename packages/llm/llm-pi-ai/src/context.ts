@@ -546,6 +546,59 @@ function compactLocalSpillPreviews(options: GenerateOptions, previewChars: numbe
   return changed ? { ...options, messages } : options
 }
 
+/** Recover relevant completed plain-text turns from the same durable session
+ * when pressure forced the history projection to remove them. Preserve whole
+ * pairs and original chronological order; never replay historical tool calls.
+ * @param fit - Already admitted compact request.
+ * @param prior - Earlier messages of this same conversation.
+ * @param contextWindow - Effective model capacity.
+ * @param desiredMaxOutput - Output reservation.
+ * @returns A fitted request with only relevant, affordable historical pairs.
+ */
+function recoverLocalTextHistory(
+  fit: ContextBudgetFit, prior: readonly Message[], contextWindow: number, desiredMaxOutput: number,
+): ContextBudgetFit {
+  if (fit.estimatedTokens >= fit.inputBudgetTokens || prior.length < 2) return fit
+  const query = latestUserText(fit.options.messages)
+  const words = (text: string): Set<string> => new Set(
+    text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().match(/[\p{L}\p{N}_-]{5,}/gu) ?? [],
+  )
+  const terms = words(query)
+  if (terms.size < 2) return fit
+  const present = new Set(fit.options.messages.map(message => message.id))
+  const candidates: { index: number; messages: [Message, Message]; score: number }[] = []
+  for (let index = Math.max(0, prior.length - 256); index + 1 < prior.length; index++) {
+    const user = prior[index]
+    const answer = prior[index + 1]
+    if (user === undefined || answer === undefined || present.has(user.id) || present.has(answer.id)
+      || user.role !== 'user' || user.source.kind !== 'user' || answer.role !== 'assistant'
+      || answer.source.kind !== 'model' || ![user, answer].every(message => message.content.length > 0
+        && message.content.every(block => block.type === 'text'))) continue
+    const text = [user, answer].flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : [])).join(' ')
+    const found = words(text)
+    const score = [...terms].filter(term => found.has(term)).length
+    if (score >= 2) candidates.push({ index, messages: [user, answer], score })
+  }
+  candidates.sort((a, b) => b.score - a.score || b.index - a.index)
+  const retained: typeof candidates = []
+  const originalOrder = new Map(prior.map((message, index) => [message.id, index]))
+  const budget = Math.min(fit.inputBudgetTokens, fit.estimatedTokens + Math.floor(fit.inputBudgetTokens / 4))
+  let result = fit
+  for (const candidate of candidates.slice(0, 16)) {
+    const selected = [...retained, candidate]
+    const recovered = selected.flatMap(item => item.messages)
+    const messages = [...fit.options.messages, ...recovered].sort((a, b) =>
+      (originalOrder.get(a.id) ?? prior.length + fit.options.messages.indexOf(a))
+      - (originalOrder.get(b.id) ?? prior.length + fit.options.messages.indexOf(b)))
+    const evaluated = fitPhoenixLocalHeadroom({ ...fit.options, messages }, contextWindow, desiredMaxOutput, true)
+    if (evaluated.estimatedTokens > budget) continue
+    retained.push(candidate)
+    result = evaluated
+    if (retained.length >= 2) break
+  }
+  return result
+}
+
 export function fitPhoenixLocalTextTurn(
   options: GenerateOptions,
   contextWindow: number,
@@ -630,7 +683,9 @@ export function fitPhoenixLocalTextTurn(
     const messages = [...prefix, ...retained]
     const projected = compactAuxiliaryContextForPressure({ ...runtimeProjected, messages })
     const projectedFit = fitPhoenixLocalHeadroom(projected, contextWindow, desiredMaxOutput, true)
-    if (projectedFit.estimatedTokens <= projectedFit.inputBudgetTokens) return projectedFit
+    if (projectedFit.estimatedTokens <= projectedFit.inputBudgetTokens) {
+      return recoverLocalTextHistory(projectedFit, prior, contextWindow, desiredMaxOutput)
+    }
     const selected = selectToolsForPressureBudget(projected,
       Math.max(1, Math.floor(projectedFit.inputBudgetTokens * 3.5 / ESTIMATED_CHARS_PER_TOKEN)))
     const fitted = fitPhoenixLocalHeadroom(selected, contextWindow, desiredMaxOutput, true)
@@ -641,7 +696,9 @@ export function fitPhoenixLocalTextTurn(
     // long local tool chains impossible. The gateway remains available for
     // rediscovery; execution permissions stay in the tool runtime.
     const activeToolsRetained = [...used].every(name => selectedNames.has(name))
-    if (gateway !== undefined && selectedNames.has(gateway.name) && fitted.estimatedTokens <= fitted.inputBudgetTokens) return fitted
+    if (gateway !== undefined && selectedNames.has(gateway.name) && fitted.estimatedTokens <= fitted.inputBudgetTokens) {
+      return recoverLocalTextHistory(fitted, prior, contextWindow, desiredMaxOutput)
+    }
     if (gateway === undefined && selectedNames.size > 0 && activeToolsRetained && fitted.estimatedTokens <= fitted.inputBudgetTokens) return fitted
     // A long chain of individually bounded browser/tool results can still
     // overflow the aggregate window. Reduce only retrievable spill previews,

@@ -197,3 +197,11 @@
   opacity: .5;
   cursor: default;
 }
+
+/* Control Center v2 — scoped to full-screen settings, preserving focused dialogs. */
+
+:global([data-phoenix-settings-page]) .section { width: 100%; max-width: none; padding: 0 0 24px; }
+:global([data-phoenix-settings-page]) .heading { font-size: 26px; font-weight: 600; letter-spacing: -.025em; }
+:global([data-phoenix-settings-page]) .group { padding: 14px 0; }
+:global([data-phoenix-settings-page]) .input, :global([data-phoenix-settings-page]) .textarea { background: var(--dsw-alias-bg-layer-1); }
+:global([data-phoenix-settings-page]) .primary, :global([data-phoenix-settings-page]) .secondary, :global([data-phoenix-settings-page]) .danger { border-radius: 18px; }

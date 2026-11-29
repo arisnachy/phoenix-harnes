@@ -99,6 +99,7 @@ export function apply(ctx: ClientContext): void {
   let onboardingVersion = -1
   let onboardingSteps: readonly SettingsOnboardingStep[] = []
   const shellInjected = (): SettingsRootInjected => ({
+    shellText: t,
     hooks: {
       sections: {
         getSnapshot: () => {

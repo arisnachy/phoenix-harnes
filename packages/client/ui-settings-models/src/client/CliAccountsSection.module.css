@@ -1,0 +1,16 @@
+.root { display: flex; flex-direction: column; gap: 12px; color: var(--dsw-alias-label-primary); }
+.head,.row { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
+.row { padding: 12px 0; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+.description,.copy small { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+.copy { display: flex; flex: 1 1 150px; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.button { border: 1px solid var(--dsw-alias-border-l2); border-radius: 18px; padding: 6px 12px; background: var(--dsw-alias-bg-layer-1); color: inherit; cursor: pointer; font: inherit; font-size: 12px; align-self: flex-start; }
+.button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.button:disabled { opacity: .55; cursor: default; }
+.button:focus-visible { outline: 2px solid #c39a61; outline-offset: 2px; }
+
+/* Control Center v2 — scoped to full-screen settings, preserving focused dialogs. */
+
+:global([data-phoenix-settings-page]) .root { gap: 14px; }
+:global([data-phoenix-settings-page]) .row { padding: 14px 0; }
+:global([data-phoenix-settings-page]) .head h2 { font-size: 26px; font-weight: 600; letter-spacing: -.025em; }

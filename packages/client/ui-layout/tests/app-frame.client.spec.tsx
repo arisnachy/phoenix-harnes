@@ -599,6 +599,36 @@ describe('AppFrame — guard branches', () => {
 })
 
 describe('Living native presentation controls', () => {
+  it('focuses the chat and expands both panels via verified model control receipts', () => {
+    const { frame } = mountFrame()
+    const send = (action: string, revision?: string) => {
+      const reply = vi.fn()
+      act(() => { window.dispatchEvent(new CustomEvent('phoenix:agent-ui-control', {
+        detail: { key: 's-test', action, revision, expiresAt: Date.now() + 10_000, reply },
+      })) })
+      return reply
+    }
+    const inspect = () => JSON.parse(send('ui-inspect').mock.calls[0]![0].reason).revision
+    const expand = send('ui-expand-panels', inspect())
+    act(() => { vi.advanceTimersByTime(40) })
+    expect(expand.mock.calls[0]![0].accepted).toBe(true)
+    expect(frame.dataset.sidebarCollapsed).toBeUndefined()
+    expect(frame.dataset.detailsCollapsed).toBeUndefined()
+    const focus = send('ui-focus-chat', inspect())
+    act(() => { vi.advanceTimersByTime(40) })
+    expect(focus.mock.calls[0]![0].accepted).toBe(true)
+    expect(frame.dataset.sidebarCollapsed).toBe('true')
+    expect(frame.dataset.detailsCollapsed).toBe('true')
+    const open = send('ui-open-details', inspect())
+    act(() => { vi.advanceTimersByTime(40) })
+    expect(open.mock.calls[0]![0].accepted).toBe(true)
+    expect(frame.dataset.detailsCollapsed).toBeUndefined()
+    const close = send('ui-close-details', inspect())
+    act(() => { vi.advanceTimersByTime(40) })
+    expect(close.mock.calls[0]![0].accepted).toBe(true)
+    expect(frame.dataset.detailsCollapsed).toBe('true')
+  })
+
   it('inspects the foreground session and highlights only a real target with a fresh revision', () => {
     const { frame } = mountFrame()
     const send = (action: string, revision?: string, key = 's-test') => {
