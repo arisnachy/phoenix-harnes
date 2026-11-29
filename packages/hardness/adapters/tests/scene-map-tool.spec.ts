@@ -6,6 +6,7 @@ import {
   admitPhoenixSceneMap,
   createPhoenixSceneMapTool,
   demoIslandMap,
+  requestsFictionalMap,
 } from '../src/scene-map-tool.ts'
 
 function context(concludeTurn:()=>void=()=>{}):ToolRunContext {
@@ -19,6 +20,14 @@ function context(concludeTurn:()=>void=()=>{}):ToolRunContext {
 }
 
 describe('native fictional map publication via tool result',()=>{
+  it('requires explicit fictional map intent, not ordinary conversation or repair requests',()=>{
+    expect(requestsFictionalMap('Crea un mapa ficticio de una isla')).toBe(true)
+    expect(requestsFictionalMap('Muestra un mapa de fantasía')).toBe(true)
+    expect(requestsFictionalMap('Dame un mapa de Puerto Plata')).toBe(false)
+    expect(requestsFictionalMap('Hola, cómo estás')).toBe(false)
+    expect(requestsFictionalMap('No quiero mapas de fantasía')).toBe(false)
+    expect(requestsFictionalMap('Arregla el mapa ficticio que aparece sin razón')).toBe(false)
+  })
   it('publishes a real renderable MIME artifact, not a prose claim',async()=>{
     const tool=createPhoenixSceneMapTool()
     const args={title:'Isla Bruma',demo:true}
