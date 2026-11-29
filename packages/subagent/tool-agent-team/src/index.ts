@@ -214,6 +214,28 @@ export const Config: z<Config> = z.object({
 /** Model-facing collaboration guidance shared by Lead and teammates. */
 const POLICY = 'Agent Teams is real shared work. Kira is the single visible coordinator identity. For complex work the selected Sol/planner model creates a concise plan, then Kira runs it on Luna Max and delegates bounded specialist scopes using Luna Max. Kira owns verification and communication. Specialists do not switch to Sol when Kira requests strategic help. Prefer one specialist, add more only for independent parallel work, and cap live teammates at three. Never fabricate tools, peer dialogue, completion, or separate personas for planning and execution. Save and reuse the current plan and compact relevant evidence rather than duplicating whole histories. A new strategic blocker, design conflict or explicit corrective request can trigger another focused planner review, without a numerical consultation quota; never repeat the same unsuccessful consultation without new evidence. Simple tasks remain with Kira on Luna Max, without unnecessary planning or delegation. FÉNIX is a deterministic quality gate: do not call Terra for routine results, and do not transfer Kira\'s coordination to Terra. When a specialist reports a real contradictory or failed outcome with a delivered message id, Kira may call fenix_consult once for that turn. Reuse the consultant\'s evidence; do not call FÉNIX just to say a review happened.'
 
+// The explicit user-selected team marker travels through the existing durable user turn.
+function finixSelected(events: Agent['session']['events']): boolean {
+  const event = events.findLast(item => item.type === 'user/message' && item.data.source.kind === 'user')
+  return event?.type === 'user/message' && event.data.content.some(block => block.type === 'text' && block.text.startsWith('[Finix Team]\n'))
+}
+const FINIX_VOICES: Readonly<Record<string, string>> = {
+  lulu: 'Lulú, feminine: curious researcher, exacting about evidence, gentle clever humor.',
+  timo: 'Timo, masculine: practical programmer, playful dry sarcasm about bugs, never people.',
+  nubi: 'Nubi, feminine: thoughtful analyst, subtle nerd humor, questions assumptions.',
+  milo: 'Milo, masculine: imaginative designer, witty about awkward interfaces, concrete fixes.',
+  pipa: 'Pipa, feminine: protective independent verifier, friendly skeptical humor, never approves without proof.',
+}
+function chooseFinixWorker(description: string, occupied: readonly string[], requested?: string): string | undefined {
+  const text = description.toLowerCase()
+  const preferred = requested !== undefined && Object.hasOwn(FINIX_VOICES, requested) ? requested
+    : /verif|test|audit|seguridad|prueba|quality|risk/u.test(text) ? 'pipa'
+    : /program|código|code|implement|bug|engineer|repar/u.test(text) ? 'timo'
+    : /diseñ|design|creativ|visual|ux/u.test(text) ? 'milo'
+    : /investig|research|source|fuente|science|ciencia|buscar/u.test(text) ? 'lulu' : 'nubi'
+  return [preferred, ...Object.keys(FINIX_VOICES)].find(name => !occupied.includes(name))
+}
+const FINIX_COLLABORATION = 'The user selected Finix Team. The lead presents as Finix (masculine), with actual specialists Lulú, Timo, Nubi, Milo and Pipa. Use the existing real Agent Teams tools and authority, not role-play. Assign only necessary independent scopes, exchange useful peer messages by name, challenge evidence respectfully, ask specific questions, coordinate dependencies, and close the loop on verified handoffs. Friendly humor, witty teasing and light sarcasm are welcome when grounded in actual work; never create extra turns for banter, fake a peer message, invent emotions or mock the user. Be sober for clinical, sensitive and safety-critical work. Stop all unnecessary work and chatter when the mission is complete. Kira remains the underlying coordinator authority; do not change permissions or model budgets.'
 const ACTIVE_WAIT_STATUSES: ReadonlySet<TeamMemberView['status']> = new Set(['running', 'provisioning'])
 type WaitBudget = { teamSeq: number; expired: number }
 const waitBudgets = new WeakMap<Agent, WaitBudget>()
@@ -499,8 +521,9 @@ function install(agent: Agent, ctx: Context, config: Required<Config>): () => vo
       order: 60,
       text: () => {
         const membership = ctx.agentTeams.membership(agent)
-        const socialStyle = teamSocialStyle(membership.name, membership.role)
-        return `${POLICY}\n\nYour Team role is ${membership.role}; your Team name is ${membership.name}; Team id is ${membership.id}.\nYour social voice: ${socialStyle}\n\n${teamLanguageInstruction(membership.root.session.events)}`
+        const finix = finixSelected(membership.root.session.events) || Object.hasOwn(FINIX_VOICES, membership.name)
+        const socialStyle = finix ? (membership.role === 'lead' ? 'Finix: masculine, warm, curious, witty and decisive.' : FINIX_VOICES[membership.name] ?? teamSocialStyle(membership.name, membership.role)) : teamSocialStyle(membership.name, membership.role)
+        return `${POLICY}${finix ? '\n' + FINIX_COLLABORATION : ''}\n\nYour Team role is ${membership.role}; your Team name is ${finix && membership.role === 'lead' ? 'Finix (runtime address: lead)' : membership.name}; Team id is ${membership.id}.\nYour social voice: ${socialStyle}\n\n${teamLanguageInstruction(membership.root.session.events)}`
       },
     }))
 
@@ -645,7 +668,9 @@ function install(agent: Agent, ctx: Context, config: Required<Config>): () => vo
         const occupiedNames = ctx.agentTeams.listMembers(agent)
           .filter(member => member.role === 'teammate')
           .map(member => member.name)
-        const memberName = args.name ?? selectTeamPersonaName(args.description, occupiedNames)
+        const finix = finixSelected(agent.session.events)
+        const memberName = finix ? chooseFinixWorker(args.description, occupiedNames, args.name) : args.name ?? selectTeamPersonaName(args.description, occupiedNames)
+        if (memberName === undefined) throw new TeamError('All Finix specialists are assigned; reuse an existing teammate.', 'TEAM_MEMBER_LIMIT')
         if (eclipse?.maxTeammates !== undefined && occupiedNames.length >= eclipse.maxTeammates) {
           throw new TeamError(
             'Eclipse reached the configured concurrent specialist limit.',
@@ -710,7 +735,7 @@ function install(agent: Agent, ctx: Context, config: Required<Config>): () => vo
         // their bounded assignment. Fresh children cannot infer the plan from
         // the Lead's private history; a compact excerpt avoids token waste.
         const planBrief = eclipseEnabled ? eclipseTeamPlanSummary(agent.session.events) : undefined
-        const delegatedPrompt = eclipseTeamAssignmentPrompt(planBrief,args.prompt)
+        const delegatedPrompt = eclipseTeamAssignmentPrompt(planBrief, finix ? args.prompt + '\n\n' + FINIX_COLLABORATION + '\nYour voice: ' + (FINIX_VOICES[memberName] ?? '') : args.prompt)
         return await ctx.agentTeams.spawnTeammate(agent, {
           name: memberName,
           description: args.description,
