@@ -2,7 +2,26 @@ import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it } from 'vitest'
-import { bridge } from '../src/http-bridge.ts'
+import { bridge, HttpBodyBudget } from '../src/http-bridge.ts'
+
+describe('adaptive HTTP body budget', () => {
+  it('recognizes installed RAM and changes admission with available memory', () => {
+    const GiB = 1024 ** 3
+    let total = 8 * GiB
+    let free = 5 * GiB
+    const budget = new HttpBodyBudget(() => ({ total, free }))
+    expect(budget.acquire(GiB)).toBe(true)
+    expect(budget.acquire(GiB)).toBe(false)
+    total = 64 * GiB
+    free = 32 * GiB
+    expect(budget.acquire(GiB)).toBe(true)
+    free = GiB
+    expect(budget.acquire(1)).toBe(false)
+    budget.release(2 * GiB)
+    free = 32 * GiB
+    expect(budget.acquire(8 * GiB)).toBe(true)
+  })
+})
 
 describe('HTTP bridge abort', () => {
   it('destroys a declared-oversize request instead of draining it', async () => {
