@@ -173,6 +173,9 @@ async function resolvePhoenixLocalModel(
       selectedModelId: metadata.selectedModelId,
       contextWindow: metadata.contextWindow,
       maxTokens: metadata.maxTokens,
+      ...(typeof metadata.promptTokensPerChar === 'number' && Number.isFinite(metadata.promptTokensPerChar)
+        && metadata.promptTokensPerChar >= 1 / 3.5 && metadata.promptTokensPerChar <= 2
+        ? { promptTokensPerChar: metadata.promptTokensPerChar } : {}),
     }
   } catch {
     // Earlier or unavailable Hosts still use the bounded built-in fallback.

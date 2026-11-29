@@ -60,11 +60,14 @@ const promptRatios = new Map<string, { ratio: number; at: number }>()
  * @param chars - Serialized prompt and schema length.
  * @returns Estimated prompt tokens, excluding separately reserved framing.
  */
-export function estimateNativePromptTokens(model: string, chars: number): number {
+export function nativePromptTokensPerChar(model: string): number {
   const observed = promptRatios.get(model)
-  const ratio = observed !== undefined && Date.now() - observed.at < 24 * 60 * 60_000
-    ? observed.ratio : 1 / 3.5
-  return Math.ceil(Math.max(0, chars) * Math.max(1 / 3.5, ratio))
+  return observed !== undefined && Date.now() - observed.at < 24 * 60 * 60_000
+    ? Math.max(1 / 3.5, observed.ratio) : 1 / 3.5
+}
+
+export function estimateNativePromptTokens(model: string, chars: number): number {
+  return Math.ceil(Math.max(0, chars) * nativePromptTokensPerChar(model))
 }
 
 /** Learn only from actual first-pass usage, ignoring tiny/noisy or missing samples.
