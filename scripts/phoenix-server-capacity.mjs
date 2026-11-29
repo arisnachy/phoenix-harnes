@@ -22,3 +22,24 @@ export function refreshServerCapacity(admission,measure=detectServerCapacity,{in
   timer.unref?.()
   return ()=>clearInterval(timer)
 }
+
+/** Refresh asynchronous telemetry without overlapping probes. Initial failure
+ * is fail-closed; CPU/RAM may still be used if the GPU probe reports unknown. */
+export async function startServerTelemetry(admission,measure,{intervalMs=5000}={}){
+  if(typeof measure!=='function'||!Number.isSafeInteger(intervalMs)||intervalMs<1000)throw new Error('invalid telemetry options')
+  let closed=false,busy=false
+  async function refresh(){
+    if(closed||busy)return
+    busy=true
+    try{
+      const capacity=await measure()
+      if(!closed)admission.setCapacity(capacity)
+    }catch{
+      if(!closed)admission.setCapacity({cpu:0,ramMiB:0,vramMiB:0})
+    }finally{busy=false}
+  }
+  await refresh()
+  const timer=setInterval(()=>{void refresh()},intervalMs)
+  timer.unref?.()
+  return ()=>{closed=true;clearInterval(timer)}
+}
