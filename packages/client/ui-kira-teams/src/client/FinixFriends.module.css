@@ -50,3 +50,70 @@
 @keyframes paint { 50% { transform:rotate(5deg); } }
 @keyframes inspect { 50% { transform:translateY(-3px); } }
 @media (prefers-reduced-motion:reduce) { .friend * { animation:none!important; } }
+
+/* Bounded articulated gesture library; no whole-avatar movement. */
+.friend[data-gesture='blink'] .openEyes { animation:quickBlink 0.65s ease-in-out 1; }
+.friend[data-gesture='wink'] .openEyes { animation:wink 0.65s ease-in-out 1; }
+.friend[data-gesture='look-left'] .pupils { animation:lookLeft 1.2s ease-in-out 1; }
+.friend[data-gesture='look-right'] .pupils { animation:lookRight 1.2s ease-in-out 1; }
+.friend[data-gesture='look-up'] .pupils { animation:lookUp 1.2s ease-in-out 1; }
+.friend[data-gesture='look-down'] .pupils { animation:lookDown 1.2s ease-in-out 1; }
+.friend[data-gesture='nod'] .head { animation:nod 0.85s ease-in-out 2; }
+.friend[data-gesture='disagree'] .head { animation:disagree 0.95s ease-in-out 1; }
+.friend[data-gesture='curious'] .head { animation:curious 1.3s ease-in-out 1; }
+.friend[data-gesture='surprise'] .openEyes { animation:surprise 0.8s ease-in-out 1; }
+.friend[data-gesture='focus'] .brows { animation:appear 0.6s ease-in-out 1; }
+.friend[data-gesture='relief'] .head { animation:relief 1.3s ease-in-out 1; }
+.friend[data-gesture='wave'] .rightPaw { animation:wave 0.6s ease-in-out 3; }
+.friend[data-gesture='stretch'] .leftPaw { animation:stretch 1.2s ease-in-out 1; }
+.friend[data-gesture='ears'] .leftEar { animation:wave 0.7s ease-in-out 2; }
+.friend[data-gesture='tail'] .tail { animation:wave 0.7s ease-in-out 2; }
+.friend[data-gesture='point'] .rightPaw { animation:point 1.2s ease-in-out 1; }
+.friend[data-gesture='read'] .pupils { animation:read 1.8s ease-in-out 2; }
+.friend[data-gesture='page'] .rightPaw { animation:page 1.1s ease-in-out 2; }
+.friend[data-gesture='type'] .leftPaw { animation:tap 0.6s ease-in-out 5; }
+.friend[data-gesture='repair'] .rightPaw { animation:repair 0.8s ease-in-out 3; }
+.friend[data-gesture='calculate'] .pupils { animation:calculate 1.2s ease-in-out 2; }
+.friend[data-gesture='compare'] .pupils { animation:compare 1.4s ease-in-out 2; }
+.friend[data-gesture='inspect'] .accessory { animation:inspect 1.5s ease-in-out 2; }
+.friend[data-gesture='scan'] .pupils { animation:scan 1.8s ease-in-out 2; }
+.friend[data-gesture='paint'] .rightPaw { animation:paint 1.1s ease-in-out 3; }
+.friend[data-gesture='sketch'] .rightPaw { animation:sketch 0.8s ease-in-out 3; }
+.friend[data-gesture='idea'] .spark { animation:appear 0.6s ease-in-out 2; }
+.friend[data-gesture='question'] .head { animation:curious 1.3s ease-in-out 1; }
+.friend[data-gesture='explain'] .leftPaw { animation:point 1s ease-in-out 2; }
+.friend[data-gesture='laugh'] .happyMouth { animation:laugh 0.6s ease-in-out 3; }
+.friend[data-gesture='thanks'] .head { animation:relief 1.1s ease-in-out 1; }
+@keyframes quickBlink { 45%{transform:scaleY(.05)} }
+@keyframes wink { 45%{transform:scaleY(.28) rotate(-3deg)} }
+@keyframes lookLeft { 35%,70%{transform:translateX(-4px)} }
+@keyframes lookRight { 35%,70%{transform:translateX(4px)} }
+@keyframes lookUp { 35%,70%{transform:translateY(-4px)} }
+@keyframes lookDown { 35%,70%{transform:translateY(4px)} }
+@keyframes disagree { 25%{transform:rotate(-5deg)}75%{transform:rotate(5deg)} }
+@keyframes curious { 45%,70%{transform:rotate(7deg) translateY(-2px)} }
+@keyframes surprise { 40%{transform:scale(1.13)} }
+@keyframes relief { 50%{transform:translateY(3px)} }
+@keyframes stretch { 50%{transform:rotate(24deg) translateY(-4px)} }
+@keyframes point { 40%,70%{transform:rotate(-36deg) translateY(-5px)} }
+@keyframes page { 50%{transform:rotate(-19deg) translateX(-5px)} }
+@keyframes repair { 30%{transform:rotate(12deg)}65%{transform:rotate(-12deg)} }
+@keyframes calculate { 25%{transform:translate(2px,-2px)}60%{transform:translate(-2px,3px)} }
+@keyframes compare { 25%{transform:translateX(-4px)}75%{transform:translateX(4px)} }
+@keyframes scan { 25%{transform:translate(-3px,-2px)}75%{transform:translate(3px,2px)} }
+@keyframes sketch { 25%{transform:rotate(-7deg)}75%{transform:rotate(11deg)} }
+@keyframes laugh { 50%{transform:scaleY(.65)} }
+.friend[data-gesture='read'] .accessory { opacity:1; }
+.friend[data-gesture='page'] .accessory { opacity:1; }
+.friend[data-gesture='type'] .accessory { opacity:1; }
+.friend[data-gesture='repair'] .accessory { opacity:1; }
+.friend[data-gesture='calculate'] .accessory { opacity:1; }
+.friend[data-gesture='compare'] .accessory { opacity:1; }
+.friend[data-gesture='inspect'] .accessory { opacity:1; }
+.friend[data-gesture='scan'] .accessory { opacity:1; }
+.friend[data-gesture='paint'] .accessory { opacity:1; }
+.friend[data-gesture='sketch'] .accessory { opacity:1; }
+.friend[data-gesture='focus'] .brows,.friend[data-gesture='idea'] .spark,.friend[data-gesture='laugh'] .happyMouth { opacity:1; }
+.friend[data-gesture='laugh'] .normalMouth { opacity:0; }
+.friend[data-gesture='idle'] *, .friend[data-motion='off'] * { animation:none!important; }
+@media (prefers-reduced-motion:reduce) { .friend * { animation:none!important; } }

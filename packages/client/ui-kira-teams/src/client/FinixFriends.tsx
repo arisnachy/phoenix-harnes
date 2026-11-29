@@ -11,13 +11,20 @@ export const FRIENDS = [
 ] as const
 type Friend = typeof FRIENDS[number]
 export type FriendId = Friend['id']
-export type FriendState = 'idle' | 'think' | 'work' | 'greet' | 'listen' | 'success' | 'error' | 'sleep'
-const KEY = 'phoenix.team.avatar-style.v1'
+export const FRIEND_GESTURES = [["idle","Disponible"],["greet","Saludar"],["listen","Escuchar"],["think","Pensar"],["work","Trabajar"],["success","Celebrar"],["error","Preocupación"],["sleep","Descansar"],["blink","Parpadear"],["wink","Guiñar"],["look-left","Mirar a la izquierda"],["look-right","Mirar a la derecha"],["look-up","Mirar arriba"],["look-down","Mirar abajo"],["nod","Asentir"],["disagree","Disentir"],["curious","Curiosidad"],["surprise","Sorpresa"],["focus","Concentración"],["relief","Alivio"],["wave","Saludo con patita"],["stretch","Estirar extremidades"],["ears","Mover orejas"],["tail","Mover cola"],["point","Señalar"],["read","Leer"],["page","Pasar página"],["type","Teclear"],["repair","Reparar"],["calculate","Calcular"],["compare","Comparar"],["inspect","Inspeccionar"],["scan","Escanear"],["paint","Pintar"],["sketch","Bocetar"],["idea","Descubrimiento"],["question","Preguntar"],["explain","Explicar"],["laugh","Reír"],["thanks","Agradecer"]] as const
+export type FriendState = typeof FRIEND_GESTURES[number][0]
+const KEY = 'phoenix.team.avatar-style.v2:'
 const EVENT = 'phoenix:team-avatar-style'
-let fallback = false
-function snapshot(): boolean {
-  if (typeof window === 'undefined') return false
-  try { return window.localStorage.getItem(KEY) === 'finix' } catch { return fallback }
+const fallback = new Map<string, boolean>()
+let activeSession: string | undefined
+export function setFinixActiveSession(id: string | undefined): void {
+  if (activeSession === id) return
+  activeSession = id
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(EVENT))
+}
+export function readFinixAvatarStyle(id = activeSession): boolean {
+  if (typeof window === 'undefined' || id === undefined) return false
+  try { return window.localStorage.getItem(KEY + id) === 'finix' } catch { return fallback.get(id) ?? false }
 }
 function subscribe(fn: () => void): () => void {
   if (typeof window === 'undefined') return () => {}
@@ -25,14 +32,20 @@ function subscribe(fn: () => void): () => void {
   window.addEventListener('storage', fn)
   return () => { window.removeEventListener(EVENT, fn); window.removeEventListener('storage', fn) }
 }
-export function useFinixAvatarStyle(): boolean {
-  return useSyncExternalStore(subscribe, snapshot, () => false)
+export function useFinixAvatarStyle(id?: string): boolean {
+  return useSyncExternalStore(subscribe, () => readFinixAvatarStyle(id), () => false)
 }
-export function setFinixAvatarStyle(value: boolean): void {
-  if (typeof window === 'undefined') return
-  fallback = value
-  try { window.localStorage.setItem(KEY, value ? 'finix' : 'kira') } catch { /* private storage unavailable */ }
+export function setFinixAvatarStyle(value: boolean, id = activeSession): void {
+  if (typeof window === 'undefined' || id === undefined) return
+  fallback.set(id, value)
+  try { window.localStorage.setItem(KEY + id, value ? 'finix' : 'kira') } catch { /* private storage unavailable */ }
   window.dispatchEvent(new Event(EVENT))
+}
+export function finixNameKey(value: string): string {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+}
+export function finixFriendName(value: string): typeof FRIENDS[number] | undefined {
+  return FRIENDS.find(friend => friend.id === finixNameKey(value))
 }
 /** Visual mapping only; never changes the runtime identity, model or permission scope. */
 export function friendFor(kind: string): FriendId {
@@ -50,7 +63,8 @@ export function friendState(input: { running: boolean; pending: boolean; phase: 
   if (input.emotion === 'happy') return 'success'
   if (input.listening) return 'listen'
   if (input.speaking) return 'greet'
-  if (!input.running) return 'idle'
+  if (!input.running || input.phase === 'idle') return 'idle'
+  if (/verif|review|test/i.test(input.phase)) return 'inspect'
   return /tool|execut|work|search|run/i.test(input.phase) ? 'work' : 'think'
 }
 export function FinixFriend({ id, state = 'idle', motion = true }: { id: FriendId; state?: FriendState; motion?: boolean }) {
