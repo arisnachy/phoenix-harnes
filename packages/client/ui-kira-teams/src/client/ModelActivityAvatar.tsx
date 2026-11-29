@@ -217,7 +217,8 @@ export function ModelActivityAvatar({
   const observedModel = model ?? activity?.model
   const avatarStyle = useTeamAvatarStyle()
   const finixStyle = avatarStyle === 'finix'
-  const [personalPortrait, setPersonalPortrait] = useState<string>()
+  const [personalPortrait, setPersonalPortrait] = useState<{ key: string; url: string }>()
+  const portraitKey = avatarStyle + ':' + resolvedKind
   useEffect(() => {
     if (finixStyle) return
     const profile: LivingTeamKind = resolvedKind === 'kira' ? 'kira' : PORTRAIT_ALIAS[resolvedKind]
@@ -227,7 +228,7 @@ export function ModelActivityAvatar({
       void (avatarStyle === 'comic' ? readTeamComicPortrait(profile) : readTeamPortrait(profile)).then(blob => {
         if (!alive) return
         const next = blob === undefined ? undefined : URL.createObjectURL(blob)
-        setPersonalPortrait(next)
+        setPersonalPortrait(next === undefined ? undefined : { key: portraitKey, url: next })
         if (owned !== undefined) URL.revokeObjectURL(owned)
         owned = next
       }).catch(() => { if (alive) setPersonalPortrait(undefined) })
@@ -239,7 +240,7 @@ export function ModelActivityAvatar({
       unlisten()
       if (owned !== undefined) URL.revokeObjectURL(owned)
     }
-  }, [resolvedKind, avatarStyle, finixStyle])
+  }, [resolvedKind, avatarStyle, finixStyle, portraitKey])
   const phase = running ? (activity?.phase ?? 'preparing') : 'idle'
   const state = pending
     ? 'pending'
@@ -260,7 +261,7 @@ export function ModelActivityAvatar({
       <span className={css.ring} />
       {finixStyle ? <span className={css.portraitImage} style={{ background: 'transparent' }}><FinixFriend id={friendFor(resolvedKind)} state={friendState({ running, pending, phase, emotion, speaking, listening })} motion={motion !== 'off' && (running || pending || speaking === true || listening === true)} /></span> : <img
         className={css.portraitImage}
-        src={personalPortrait ?? portraitSrcForKind(resolvedKind)}
+        src={(personalPortrait?.key === portraitKey ? personalPortrait.url : undefined) ?? portraitSrcForKind(resolvedKind)}
         alt=""
         draggable={false}
         decoding="async"
