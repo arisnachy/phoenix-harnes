@@ -228,8 +228,12 @@ export function estimateLocalKvBytesPerToken(info: Record<string, unknown>): num
   const value = integer('attention.value_length') ?? inferred
   if (layers === undefined || heads === undefined || kvHeads === undefined || kvHeads > heads
     || key === undefined || value === undefined) return undefined
-  const estimate = Math.ceil(layers * kvHeads * (key + value) * 2 * 1.25)
-  return Number.isSafeInteger(estimate) ? Math.max(65_536, estimate) : undefined
+  // Only apply hybrid savings when the exact architecture and interval are known.
+  const interval = integer('full_attention_interval')
+  const hybrid = arch === 'qwen35' && interval !== undefined && interval <= layers
+  const attentionLayers = hybrid ? Math.ceil(layers / interval) : layers
+  const estimate = Math.ceil(attentionLayers * kvHeads * (key + value) * 2 * (hybrid ? 1.5 : 1.25))
+  return Number.isSafeInteger(estimate) ? Math.max(hybrid ? 32_768 : 65_536, estimate) : undefined
 }
 
 /** Compute the effective window from model metadata and RAM, not a fixed 16K
@@ -244,10 +248,12 @@ export function resolveAdaptiveLocalContext(native: number | undefined, free: nu
   const limit = native !== undefined && Number.isSafeInteger(native) && native > 0 ? native : 4_096
   const memory = Number.isFinite(free) ? Math.max(0, free) : 0
   const fallback = memory < 4_000_000_000 ? 4_096 : memory < 8_000_000_000 ? 8_192 : 16_384
-  if (kv === undefined || !Number.isFinite(kv) || kv <= 0 || !Number.isFinite(weights) || weights <= 0) return Math.min(limit, fallback)
+  if (!Number.isFinite(weights) || weights <= 0 || native === undefined) return Math.min(limit, fallback)
+  // Known native capacity and weights may grow even without complete geometry.
+  const perToken = kv !== undefined && Number.isFinite(kv) && kv > 0 ? Math.max(32_768, kv) : 512 * 1024
   const reserve = Math.max(2_000_000_000, Math.ceil(memory * 0.25))
-  const available = Math.max(0, memory - reserve - Math.ceil(weights * 1.15))
-  const tokens = Math.floor(available / Math.max(65_536, kv) / 4_096) * 4_096
+  const available = Math.max(0, memory - reserve - Math.ceil(weights * 1.15) - 1_000_000_000)
+  const tokens = Math.floor(available / perToken / 4_096) * 4_096
   return Math.min(limit, Math.max(4_096, tokens))
 }
 

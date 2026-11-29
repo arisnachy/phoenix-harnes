@@ -11,8 +11,13 @@ function port(server: Server): number {
   return (server.address() as AddressInfo).port
 }
 
-async function serve(handler: (request: IncomingMessage, response: ServerResponse) => void): Promise<Server> {
-  const server = createServer(handler)
+async function serve(handler: (request: IncomingMessage, response: ServerResponse) => void | Promise<void>): Promise<Server> {
+  const server = createServer((request, response) => {
+    const result = handler(request, response)
+    if (result !== undefined) {
+      void result.catch((error: unknown) => { response.destroy(new Error('Test HTTP handler failed', { cause: error })) })
+    }
+  })
   servers.push(server)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -52,7 +57,7 @@ function route(proxy: Server): string {
 afterEach(async () => {
   for (const server of servers.splice(0)) {
     server.closeAllConnections()
-    await new Promise<void>(resolve => { server.close(() => resolve()) })
+    await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
   }
 })
 
@@ -68,9 +73,9 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       body: JSON.stringify({ model: 'phoenix-local', messages: [{ role: 'user', content: 'hola' }], stream: true }),
     })
     expect(response.status).toBe(504)
-    await expect(response.json()).resolves.toMatchObject({
-      error: { type: 'phoenix_local_timeout', message: expect.stringContaining('llama-server') },
-    })
+    const payload = await response.json() as { error: { type: string; message: string } }
+    expect(payload.error.type).toBe('phoenix_local_timeout')
+    expect(payload.error.message).toContain('llama-server')
   })
 
   it('streams a visible hola from native Ollama and never spends 64 tokens on hidden thinking', async () => {
@@ -90,6 +95,11 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         done_reason: 'stop',
         prompt_eval_count: 18,
         eval_count: 5,
+        prompt_eval_cached_count: 12,
+        load_duration: 10_000_000,
+        prompt_eval_duration: 40_000_000,
+        eval_duration: 200_000_000,
+        total_duration: 250_000_000,
       }) + '\n')
     })
     const proxy = await startProxy(ollama)
@@ -119,6 +129,17 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       options: { num_ctx: 8192, num_predict: 64 },
     })
     expect(forwarded).not.toHaveProperty('reasoning_effort')
+    const metadata = await fetch(`http://127.0.0.1:${port(proxy)}/phoenix-local/metadata`, {
+      headers: { authorization: 'Bearer phoenix-local' },
+    })
+    expect(metadata.status).toBe(200)
+    expect(await metadata.json()).toMatchObject({
+      lastNativePass: {
+        inputTokens: 18, outputTokens: 5, cachedPromptTokens: 12,
+        loadMs: 10, prefillMs: 40, decodeMs: 200, totalMs: 250,
+        decodeTokensPerSecond: 25,
+      },
+    })
   })
 
   it('translates a nonstreaming native reply into a complete OpenAI response', async () => {
@@ -356,7 +377,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
           message: { role: 'assistant', content: String(part) },
           done: false,
         }) + '\n')
-        await new Promise<void>(resolve => { setTimeout(resolve, 75) })
+        await new Promise<void>((resolve) => { setTimeout(resolve, 75) })
       }
       response.end(JSON.stringify({
         message: { role: 'assistant', content: '' },
@@ -383,7 +404,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
   it('allows slow non-streaming Ollama inference to exceed the streaming idle threshold', async () => {
     const ollama = await serve(async (request, response) => {
       await captureRequest(request)
-      await new Promise<void>(resolve => { setTimeout(resolve, 220) })
+      await new Promise<void>((resolve) => { setTimeout(resolve, 220) })
       response.writeHead(200, { 'content-type': 'application/json' })
       response.end(JSON.stringify({
         message: { role: 'assistant', content: 'Respuesta completa.' },

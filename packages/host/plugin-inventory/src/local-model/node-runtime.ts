@@ -1,6 +1,8 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir, freemem } from 'node:os'
+import { homedir, freemem, totalmem } from 'node:os'
+import { retainResidentContext } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalThinkingCapabilities } from './types.js'
@@ -146,7 +148,8 @@ async function probeInstalledOllamaModel(modelTag: string): Promise<void> {
   const payload = await response.json() as { models?: Array<{ name?: string; model?: string }> }
   const wanted = comparableOllamaTag(modelTag)
   const installed = Array.isArray(payload.models) && payload.models.some(entry =>
-    (typeof entry.name === 'string' && comparableOllamaTag(entry.name) === wanted) || (typeof entry.model === 'string' && comparableOllamaTag(entry.model) === wanted)
+    (typeof entry.name === 'string' && comparableOllamaTag(entry.name) === wanted)
+      || (typeof entry.model === 'string' && comparableOllamaTag(entry.model) === wanted),
   )
   if (!installed) {
     throw new LocalModelRuntimeFault(
@@ -170,7 +173,11 @@ export async function readOllamaThinkingCapabilities(model: string): Promise<Loc
     signal: AbortSignal.timeout(3_000),
   })
   if (!response.ok) return undefined
-  const payload = await response.json() as { thinking?: { values?: unknown; default?: unknown }; capabilities?: unknown; details?: { family?: unknown } }
+  const payload = await response.json() as {
+    thinking?: { values?: unknown; default?: unknown }
+    capabilities?: unknown
+    details?: { family?: unknown }
+  }
   const raw = payload.thinking
   if (!Array.isArray(raw?.values)) {
     // Standard Ollama /api/show advertises "thinking" in capabilities but
@@ -210,7 +217,7 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
   // Bound metadata calls so even large installations do not flood the daemon.
   const descriptions: OllamaDiscoveredModel[] = []
   for (let index = 0; index < candidates.length; index += 6) {
-    const group = await Promise.all(candidates.slice(index, index + 6).map(async entry => {
+    const group = await Promise.all(candidates.slice(index, index + 6).map(async (entry) => {
       let nativeContextWindow: number | undefined
       let kvBytesPerToken: number | undefined
       let capabilities: string[] | undefined
@@ -224,7 +231,11 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
           signal: AbortSignal.timeout(3_000),
         })
         if (response.ok) {
-          const metadata = await response.json() as { model_info?: Record<string, unknown>; capabilities?: unknown; details?: { quantization_level?: unknown; parameter_size?: unknown } }
+          const metadata = await response.json() as {
+            model_info?: Record<string, unknown>
+            capabilities?: unknown
+            details?: { quantization_level?: unknown; parameter_size?: unknown }
+          }
           if (Array.isArray(metadata.capabilities)) capabilities = metadata.capabilities.filter((value): value is string => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,40}$/u.test(value)).slice(0, 20)
           if (typeof metadata.details?.quantization_level === 'string') quantization = metadata.details.quantization_level.slice(0, 40)
           if (typeof metadata.details?.parameter_size === 'string') parameterSize = metadata.details.parameter_size.slice(0, 40)
@@ -244,10 +255,12 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
       }
       const memory = freemem()
       const sizeBytes = typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size > 0 ? entry.size : 0
-      const contextWindow = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
+      const resident = residency.get(comparableOllamaTag(entry.name))
+      const coldContext = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
+      const contextWindow = retainResidentContext(coldContext, nativeContextWindow, resident, memory, totalmem())
       return {
         tag: entry.name, sizeBytes,
-        ...residency.get(comparableOllamaTag(entry.name)),
+        ...resident,
         estimatedRamBytes: sizeBytes + 1_000_000_000,
         contextWindow,
         ...(nativeContextWindow === undefined ? {} : { nativeContextWindow }),
@@ -352,8 +365,23 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     deleteOllamaModel: deleteInstalledOllamaModel,
     readOllamaThinking: readOllamaThinkingCapabilities,
     freeMemoryBytes: freemem,
-    resolveManagedContext: (model, free) => planManagedContext(model.contextWindow, free, model.sizeBytes),
+    resolveManagedContext: (model, free) => planManagedContext(model.contextWindow, free, model.sizeBytes, model.id),
     prepareAcceleratedRuntime: () => prepareWindowsVulkan(paths),
+    dedicatedGpuFreeBytes: async (executable) => {
+      // The CUDA runtime and one measured dedicated NVIDIA device are the
+      // only unambiguous association here. Other backends retain the RAM gate.
+      if (process.platform !== 'win32' || path.basename(path.dirname(executable)) !== 'b10964-cuda') return undefined
+      try {
+        const result = await promisify(execFile)('nvidia-smi.exe', [
+          '--query-gpu=memory.free', '--format=csv,noheader,nounits',
+        ], { windowsHide: true, timeout: 5000, maxBuffer: 32768 })
+        const rows = result.stdout.trim().split(/\r?\n/u)
+        const freeMiB = rows[0]?.trim()
+        if (rows.length !== 1 || freeMiB === undefined || !/^\d+$/u.test(freeMiB)) return undefined
+        const bytes = Number(freeMiB) * 1024 ** 2
+        return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined
+      } catch { return undefined }
+    },
     speculativeNgram: process.env['PHOENIX_LOCAL_SPECULATION'] === 'ngram',
     prepareDflashDraft: modelId => prepareDflashDraft(paths, modelId, freemem()),
   })
