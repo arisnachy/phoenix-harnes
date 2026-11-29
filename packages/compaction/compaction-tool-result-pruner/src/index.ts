@@ -99,10 +99,13 @@ export class ToolResultPruner extends Service {
    * Text slicing is by Unicode code point, not UTF-16 code unit, so a retained
    * boundary cannot split a surrogate pair. Grapheme clusters may still split.
    * @param blocks - original tool-result content.
-   * @param retainDiagnostics - true only for known terminal tool calls.
    * @returns pruned content, or `null` when the text is within budget.
    */
-  pruneContent(blocks: readonly ContentBlock[], retainDiagnostics = false): ContentBlock[] | null {
+  pruneContent(blocks: readonly ContentBlock[]): ContentBlock[] | null {
+    return this.pruneContentInternal(blocks, false)
+  }
+
+  private pruneContentInternal(blocks: readonly ContentBlock[], retainDiagnostics: boolean): ContentBlock[] | null {
     const totalChars = this.measureContent(blocks)
     if (totalChars <= this.config.thresholdChars) return null
 
@@ -174,7 +177,7 @@ export class ToolResultPruner extends Service {
     let charsRemoved = 0
     for (const { seq, event } of candidates) {
       const result = event.data.message.content[0]
-      const content = this.pruneContent(result.content, terminalCalls.has(event.data.message.source.callId))
+      const content = this.pruneContentInternal(result.content, terminalCalls.has(event.data.message.source.callId))
       if (content === null) continue
       const charsBefore = this.measureContent(result.content)
       const charsAfter = this.measureContent(content)

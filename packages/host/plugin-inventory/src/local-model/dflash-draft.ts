@@ -23,7 +23,10 @@ export async function prepareDflashDraft(paths: LocalModelPaths, modelId: string
     if (!info.isFile() || info.size <= 0 || !Number.isFinite(freeBytes)
       || freeBytes < info.size * 2 + 4_000_000_000) return undefined
     const hash = createHash('sha256')
-    for await (const chunk of createReadStream(draft)) hash.update(chunk)
+    for await (const chunk of createReadStream(draft)) {
+      if (!Buffer.isBuffer(chunk)) return undefined
+      hash.update(chunk)
+    }
     return hash.digest('hex') === digest ? draft : undefined
   } catch {
     return undefined
