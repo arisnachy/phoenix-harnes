@@ -1075,3 +1075,40 @@ it('recovers relevant whole prior text turns without reviving unrelated history 
   expect(fit.estimatedTokens).toBeLessThanOrEqual(fit.inputBudgetTokens)
   expect(options.messages).toHaveLength(4)
 })
+
+describe('Phoenix Local calibrated admission regression', () => {
+  it('uses observed token density before admitting active browser tool results', () => {
+    const task = createUserMessage({ content: [{ type: 'text', text: 'Compare browser evidence' }], source: { kind: 'user' } })
+    const messages: Message[] = [task]
+    for (let index = 0; index < 6; index++) {
+      const id = CallId('calibrated-' + index)
+      messages.push(history('assistant', [{ type: 'tool-call', id, name: 'browser_fetch', arguments: '{}' }]))
+      messages.push(user([{ type: 'tool-result', toolCallId: id, content: [{ type: 'text',
+        text: 'page evidence '.repeat(100) + '\n\n(Omitted 70000 bytes. Full formatted result stored at: /spill/calibrated-' + index + '.txt. Use read with offset/limit.)' }] }]))
+    }
+    const options: GenerateOptions = {
+      ...request(messages), provider: 'phoenix-local', model: 'phoenix-local',
+      tools: [{ name: 'tool_search', description: 'Discover tools', parameters: { type: 'object' } }],
+    }
+    const legacy = fitPhoenixLocalTextTurn(options, 8192, 2048)
+    expect(legacy.compacted).toBe(false)
+    const calibrated = fitPhoenixLocalTextTurn(options, 8192, 2048, 0.65)
+    expect(calibrated.compacted).toBe(true)
+    expect(calibrated.estimatedTokens).toBeLessThanOrEqual(calibrated.inputBudgetTokens)
+    expect(calibrated.options.messages).toHaveLength(messages.length)
+    expect(calibrated.options.messages[0]).toBe(task)
+    expect(calibrated.options.tools?.map(tool => tool.name)).toContain('tool_search')
+    expect(JSON.stringify(calibrated.options.messages)).toContain('/spill/calibrated-5.txt')
+    expect(JSON.stringify(calibrated.options.messages)).toContain('Additional preview omitted')
+    expect(JSON.stringify(options.messages)).not.toContain('Additional preview omitted')
+  })
+
+  it('retains backward-compatible admission when the reported ratio is invalid', () => {
+    const task = createUserMessage({ content: [{ type: 'text', text: 'Hello Phoenix' }], source: { kind: 'user' } })
+    const options: GenerateOptions = { ...request([task]), provider: 'phoenix-local', model: 'phoenix-local' }
+    const baseline = fitPhoenixLocalTextTurn(options, 8192, 2048)
+    for (const ratio of [NaN, Infinity, -1, 0]) {
+      expect(fitPhoenixLocalTextTurn(options, 8192, 2048, ratio)).toEqual(baseline)
+    }
+  })
+})
