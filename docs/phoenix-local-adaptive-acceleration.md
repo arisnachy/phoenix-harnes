@@ -22,7 +22,12 @@ profile; they do not apply configuration automatically.
     node scripts/phoenix-local-profile.mjs strata http://127.0.0.1:8080/v1
     node scripts/phoenix-local-profile.mjs localai http://127.0.0.1:8081/v1 EXACT_MODEL_ID 16384 2048
 
-Set STRATA_LOCAL_API_KEY or LOCALAI_LOCAL_API_KEY when needed.
+    node scripts/phoenix-local-profile.mjs argodrive http://127.0.0.1:8082/v1 EXACT_MODEL_ID 2048 256
+
+Set STRATA_LOCAL_API_KEY, LOCALAI_LOCAL_API_KEY or ARGODRIVE_LOCAL_API_KEY when needed.
+Argodrive is an optional externally managed OpenAI-compatible server, not an automatic installer.
+See [Argodrive DS4 upstream](https://github.com/argonautlabsai/argodrive-ds4-kimi-k3.1).
+Windows/WSL2 networking, GPU capability, expert storage, context and model quality must be verified before enabling a profile. Kimi K3.1 Pro is not validated on a 12 GB GPU or a 1 TB SSD.
 Supply the effective context and output limits, not theoretical capacities.
 
 On Windows, install the pinned LocalAI executable explicitly:
