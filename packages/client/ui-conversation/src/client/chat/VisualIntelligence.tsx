@@ -213,58 +213,18 @@ function DocumentEditor({ doc,id,onUpdate,onPdf }: {
     <small role="status">Edición local · revisión {revision}. {message} El PDF contiene el documento, no la conversación.</small>
   </section>
 }
-type RouteResult={distanceKm:number;durationMin:number;coordinates:readonly (readonly [number,number])[]}
 function ConnectedMap({places,id,title,sources,onAction}:{
   places:readonly VisualPlace[];id:string;title:string;sources?:readonly VisualSource[] | undefined;onAction?:CanvasAction | undefined
 }):ReactNode {
-  const [route,setRoute]=useState<RouteResult|null>(null)
-  const [status,setStatus]=useState('')
-  const [busy,setBusy]=useState(false)
   const points:GeoLayer={id:'locations',name:'Lugares',kind:'points',features:places.map((p,i)=>({
     id:String(i),label:p.label,coordinates:[[p.lng,p.lat] as const],...(p.value===undefined?{}:{value:p.value}),
   }))}
-  const layers:GeoLayer[]=[points]
-  if(route)layers.push({id:'route',name:'Ruta calculada',kind:'line',features:[{
-    id:'computed',label:'Recorrido OSRM',coordinates:route.coordinates,
-  }]})
   const spec:GeoMapSpec={component:'geo_map',version:1,props:{
     id, title, source:sources?.[0]?.title??'Coordenadas suministradas por el usuario',
     center:{lng:places.reduce((s,p)=>s+p.lng,0)/places.length,lat:places.reduce((s,p)=>s+p.lat,0)/places.length},
-    layers,
+    layers:[points],
   }}
-  const compute=async():Promise<void>=>{
-    const a=places[0],b=places[1]
-    if(!a||!b)return
-    setBusy(true);setStatus('Calculando ruta en el servicio público OSRM…');setRoute(null)
-    try{
-      const url='https://router.project-osrm.org/route/v1/driving/'
-        +a.lng+','+a.lat+';'+b.lng+','+b.lat+'?overview=full&geometries=geojson'
-      const res=await fetch(url)
-      if(!res.ok)throw new Error('Servicio no disponible ('+res.status+')')
-      const data:unknown=await res.json()
-      if(typeof data!=='object'||!data||!('routes' in data)||!Array.isArray(data.routes))throw new Error('Sin ruta válida')
-      const first=data.routes[0]
-      if(typeof first!=='object'||!first||!('distance' in first)||!('duration' in first)||!('geometry' in first))
-        throw new Error('Ruta incompleta')
-      const g=first.geometry
-      if(typeof g!=='object'||!g||!('coordinates' in g)||!Array.isArray(g.coordinates))throw new Error('Sin geometría')
-      const coordinates=g.coordinates.filter((p:unknown):p is [number,number]=>
-        Array.isArray(p)&&p.length===2&&p.every((v:unknown)=>typeof v==='number'&&Number.isFinite(v))).slice(0,3000)
-      if(coordinates.length<2||typeof first.distance!=='number'||typeof first.duration!=='number'
-        ||!Number.isFinite(first.distance)||!Number.isFinite(first.duration))throw new Error('Ruta no verificable')
-      setRoute({distanceKm:first.distance/1000,durationMin:first.duration/60,coordinates})
-      setStatus('Ruta calculada por OSRM. Distancia y duración estimadas; verifica las condiciones viales.')
-    }catch(e){setStatus(e instanceof Error?e.message:'No se pudo calcular la ruta.')}
-    finally{setBusy(false)}
-  }
-  return <section className={css.module}>
-    <div className={css.mapFrame}><GeoMap spec={spec} onAction={onAction}/></div>
-    <div className={css.toolbar}>
-      <button type="button" disabled={busy||places.length<2} onClick={()=>{void compute()}}>Calcular ruta entre los dos primeros lugares</button>
-      {route&&<strong>{route.distanceKm.toFixed(1)} km · {Math.round(route.durationMin)} min estimados</strong>}
-    </div>
-    <small role="status">{status||'El cálculo de rutas consulta OSRM solo cuando pulsas el botón; la ubicación se envía a ese servicio.'}</small>
-  </section>
+  return <section className={css.module}><div className={css.mapFrame}><GeoMap spec={spec} onAction={onAction}/></div></section>
 }
 function Evidence({sources,issues}:{sources:readonly VisualSource[];issues:readonly string[]}):ReactNode {
   if(!sources.length&&!issues.length)return null
