@@ -30,6 +30,10 @@ interface LocalModelMetadata {
   contextWindow: number
   /** Native architecture limit, if independently known. */
   nativeContextWindow?: number
+  /** Measured resident allocation, not total or free hardware capacity. */
+  residentBytes?: number
+  residentVramBytes?: number
+  residentContextWindow?: number
   capabilities?: string[]
   quantization?: string
   parameterSize?: string

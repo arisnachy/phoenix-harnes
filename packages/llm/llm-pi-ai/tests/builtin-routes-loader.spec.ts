@@ -132,6 +132,16 @@ describe('llm-pi-ai built-in route lifecycle', () => {
     })
   })
 
+  it('accepts discovered Ollama identifiers and their full effective window', async () => {
+    const metadataUrl = `${LlmPiAi.PHOENIX_LOCAL_BASE_URL}/phoenix-local/metadata`
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(input => Promise.resolve(
+      input === metadataUrl ? Response.json({ selectedModelId: 'ollama:community/model:latest', contextWindow: 131_072, maxTokens: 4096 }) : new Response(null, { status: 404 }),
+    )))
+    const ctx = await loadBareModelRuntime()
+    await expect(ctx.llm.resolveModelInfo(LlmPiAi.PHOENIX_LOCAL_PROVIDER, LlmPiAi.PHOENIX_LOCAL_MODEL))
+      .resolves.toMatchObject({ context: { contextWindow: 131_072 }, defaultMaxTokens: 4096 })
+  })
+
   it('registers Phoenix Local and OpenCode Free without image-only runtime services', async () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 404 })))
     const ctx = await loadBareModelRuntime()
