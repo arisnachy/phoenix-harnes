@@ -14,3 +14,13 @@ describe('Finix direct chat admission', () => {
     expect(() => parseFinixChat({sessionId:'session-1',instruction:' '})).toThrow()
   })
 })
+
+it('creates an explicit persistent local mission without widening permissions', () => {
+  expect(parseFinixChat({sessionId:'session-1',instruction:'misión: mejorar PHOENIX'},0)).toMatchObject({
+    instruction:'mejorar PHOENIX', recurrence:{kind:'interval',everyMs:3600_000}, catchUp:'latest', executionPolicy:'companion-local', delivery:'work',
+  })
+  expect(parseFinixChat({sessionId:'session-1',instruction:'misión cada 6 horas: revisar CI'},0).recurrence).toEqual({kind:'interval',everyMs:21600_000})
+  expect(parseFinixChat({sessionId:'session-1',instruction:'quiero una misión'},0).recurrence).toBeUndefined()
+  expect(() => parseFinixChat({sessionId:'session-1',instruction:'misión cada 0 horas: revisar'})).toThrow()
+  expect(() => parseFinixChat({sessionId:'session-1',instruction:'misión:'})).toThrow()
+})

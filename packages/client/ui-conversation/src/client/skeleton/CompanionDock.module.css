@@ -6,7 +6,7 @@
 .team:has([data-kira-teams]) > :global([data-slot]) { display: contents; }
 .dock[data-open='true'] .team:has([data-kira-teams]) { max-height: 32%; border-bottom: 1px solid var(--dsw-alias-border-l2); }
 .dock[data-open='false'] .team:has([data-kira-teams]) { flex: 1 1 auto; }
-.dock[data-available='false'], .dock[data-hero='true'][data-open='false']:not(:has([data-kira-teams])) { display: contents; }
+.dock[data-available='false'] { display: contents; }
 .dock[data-available='false'] .team { display: contents; }
 .dock[data-available='false'] :global([data-kira-teams]), .dock[data-available='false'] .launcher, .dock[data-available='false'] .speech { display: none; }
 .panel { position: relative; flex: 1 1 0; width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: inherit; color: var(--dsw-alias-label-primary); box-sizing: border-box; }
@@ -33,7 +33,7 @@
 .result :global(img) { max-width: 100%; height: auto; }
 .result :global(table) { display: block; max-width: 100%; overflow-x: auto; }
 .result :global(p) { margin: 0 0 8px; }
-.resident { padding: 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 13px; }
+.resident { min-width: 0; display: flex; flex-direction: column; gap: 9px; }
 .state { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
 .hint { flex: none; margin: 0; border-top: 1px solid var(--dsw-alias-border-l2); padding: 10px 12px; font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
 .nameForm { display: flex; align-items: end; gap: 6px; padding: 8px 11px; font-size: 11px; }
@@ -65,5 +65,5 @@
   .dock[data-open='true'] { flex: 0 0 min(35%, 260px); }
   .dock[data-open='true'] .team:has([data-kira-teams]) { max-height: 40%; }
 }
-.dock[data-hero='true']:not(:has([data-kira-teams])) .launcher, .dock[data-open='true'] .launcher, .dock:has([data-kira-teams]) .speech { display: none; }
+.dock[data-open='true'] .launcher, .dock:has([data-kira-teams]) .speech { display: none; }
 @media (prefers-reduced-motion: reduce) { .dock svg, .dock svg * { animation: none !important; } }
