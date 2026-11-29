@@ -79,3 +79,38 @@ test('expired enrollment, invalid requests and logout', async t => {
   server.logout(a)
   assert.throws(() => server.whoami(a), /access denied/)
 })
+
+test('password rotation invalidates every device and project content is isolated', async t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const server=createServerFoundation(db)
+  await server.bootstrapOwner('owner',pw)
+  const a=(await server.login('owner',pw,'desktop')).token
+  const second=(await server.login('owner',pw,'mobile')).token
+  const invited=server.inviteAccount(a,'guest')
+  const b=(await server.enroll(invited.enrollment,pw,'guest device')).token
+  const p=server.createProject(a,'private')
+  const other=server.createProject(b,'other')
+  const note=server.addContent(a,p.id,'note','Private note','private text')
+  const file=server.addContent(a,p.id,'file','example.txt',Buffer.from('example').toString('base64'))
+  assert.throws(()=>server.listContent(b,p.id),/access denied/)
+  assert.throws(()=>server.readContent(b,other.id,note.id),/access denied/)
+  assert.throws(()=>server.addContent(a,p.id,'file','bad','invalid!!!'),/invalid file/)
+  server.grantProject(a,p.id,invited.id,'viewer')
+  assert.equal(server.listContent(b,p.id).length,2)
+  assert.equal(server.readContent(b,p.id,file.id).payload,Buffer.from('example').toString('base64'))
+  assert.throws(()=>server.addContent(b,p.id,'note','blocked','blocked'),/access denied/)
+  server.grantProject(a,p.id,invited.id,'editor')
+  assert.throws(()=>server.deleteContent(b,p.id,note.id),/access denied/)
+  const shared=server.addContent(b,p.id,'note','Shared','hello')
+  server.deleteContent(b,p.id,shared.id)
+  server.revokeProject(a,p.id,invited.id)
+  assert.throws(()=>server.readContent(b,p.id,note.id),/access denied/)
+  await assert.rejects(server.changePassword(a,'wrong-long-password','new-long-password'),/access denied/)
+  await server.changePassword(a,pw,'new-long-password')
+  assert.throws(()=>server.whoami(a),/access denied/)
+  assert.throws(()=>server.whoami(second),/access denied/)
+  await assert.rejects(server.login('owner',pw,'desktop'),/access denied/)
+  const next=(await server.login('owner','new-long-password','desktop')).token
+  assert.equal(server.readContent(next,p.id,note.id).payload,'private text')
+})
