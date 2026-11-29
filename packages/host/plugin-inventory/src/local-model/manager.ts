@@ -1,4 +1,6 @@
 import path from 'node:path'
+import { availableParallelism } from 'node:os'
+import { acceleratorArgs, type LocalAccelerator } from './accelerator.js'
 import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, type OllamaDiscoveredModel } from './catalog.js'
 import {
   LocalModelRuntimeFault,
@@ -47,6 +49,12 @@ export interface LocalModelRuntimeManagerDependencies {
   pullOllamaModel?(tag: string, onProgress: (progress: { receivedBytes: number; totalBytes?: number }) => void): Promise<void>
   deleteOllamaModel?(tag: string): Promise<void>
   freeMemoryBytes(): number
+  /** Installed RAM; optional for existing injected runtime adapters. */
+  totalMemoryBytes?(): number
+  /** Optional verified hardware acceleration for managed GGUF only. */
+  prepareAccelerator?(): Promise<LocalAccelerator | undefined>
+  /** Available logical CPUs, honoring OS affinity where supported. */
+  availableCpuThreads?(): number
 }
 
 /** Lifecycle API for installing, starting, stopping, and configuring Phoenix Local. */
@@ -67,8 +75,28 @@ export interface LocalModelRuntimeManager {
   dispose(): Promise<void>
 }
 
-const MEMORY_HEADROOM_BYTES = 1_000_000_000
+/** Reserve RAM for the operating system, interactive work and PHOENIX Host.
+ * @param total - installed physical memory in bytes, if known.
+ * @returns reserve in bytes; missing telemetry keeps the previous baseline.
+ */
+export function localMemoryReserve(total: number | undefined): number {
+  if (total === undefined || !Number.isFinite(total) || total <= 0) return 1_000_000_000
+  return Math.max(1_000_000_000, Math.min(8_000_000_000, Math.ceil(total * 0.12)))
+}
 const HEALTH_TIMEOUT_MS = 60_000
+
+/** Conservative CPU-first launch settings; no model weights or context are changed.
+ * @param logicalThreads - Logical CPUs available to this Host.
+ * @returns Separate bounded generation and prefill thread counts.
+ */
+export function localCpuThreadProfile(logicalThreads: number): { generation: number; prefill: number } {
+  const available = Number.isFinite(logicalThreads) ? Math.max(1, Math.floor(logicalThreads)) : 1
+  const budget = Math.max(1, available - 1)
+  return {
+    generation: Math.min(16, budget, Math.max(1, Math.floor(available / 2))),
+    prefill: Math.min(32, budget),
+  }
+}
 
 function apiFor(platform: string): typeof path.win32   {
   return platform === 'win32' ? path.win32 : path.posix
@@ -88,6 +116,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private persistent: LocalModelPersistentState
   private current: LocalModelRuntimeSnapshot
   private server: LocalServerHandle | undefined
+  private startGeneration = 0
   private ensureRunningPromise: Promise<string> | undefined
   private lastOllamaCatalogRead = 0
   private ollamaCatalogInflight: Promise<LocalModelRuntimeSnapshot> | undefined
@@ -368,18 +397,31 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (!await this.dependencies.pathExists(executablePath) || !await this.dependencies.pathExists(modelPath)) {
       throw new LocalModelRuntimeFault('installation-incomplete', 'La instalación de Phoenix Local está incompleta. Vuelve a instalarla desde Settings.')
     }
-    if (this.dependencies.freeMemoryBytes() < model.estimatedRamBytes + MEMORY_HEADROOM_BYTES) {
+    if (this.dependencies.freeMemoryBytes() < model.estimatedRamBytes + localMemoryReserve(this.dependencies.totalMemoryBytes?.())) {
       throw new LocalModelRuntimeFault('insufficient-memory', 'No hay memoria libre suficiente para iniciar Phoenix Local de forma segura.')
     }
 
     this.publishPhase('starting')
+    const generation = ++this.startGeneration
+    const accelerator = await this.dependencies.prepareAccelerator?.().catch(() => undefined)
+    const assertCurrent = (): void => {
+      if (generation !== this.startGeneration || this.persistent.selectedModelId !== model.id || this.persistent.mode === 'off') {
+        throw new LocalModelRuntimeFault('start-cancelled', 'El inicio de Phoenix Local fue cancelado.')
+      }
+    }
+    assertCurrent()
     const port = await this.dependencies.allocatePort()
+    assertCurrent()
     const base = `http://127.0.0.1:${String(port)}`
+    const cpu = localCpuThreadProfile(this.dependencies.availableCpuThreads?.() ?? availableParallelism())
     const args = [
       '--model', modelPath,
       '--host', '127.0.0.1',
       '--port', String(port),
       '--ctx-size', String(model.contextWindow),
+      '--parallel', '1',
+      '--threads', String(cpu.generation),
+      '--threads-batch', String(cpu.prefill),
       // Keep hybrid local models in fast mode unless the user opts in.
       ...(model.id === 'qwen3.5-4b-q4-k-m' || model.id === 'gemma-4-e2b-it-q4-0'
         ? ['--reasoning', this.persistent.thinking === true ? 'on' : 'off'] : []),
@@ -388,38 +430,50 @@ class RuntimeManager implements LocalModelRuntimeManager {
       '--cache-type-k', 'q8_0',
       '--cache-type-v', 'q8_0',
     ]
-    let handle: LocalServerHandle | undefined
-    try {
-      handle = this.dependencies.spawnServer(executablePath, args, (processError) => {
-        if (this.server !== handle) return
-        this.server = undefined
-        if (this.current.phase === 'stopping') return
-        const exitFault = new LocalModelRuntimeFault(
-          'runtime-exited',
-          processError?.message ?? 'El proceso de Phoenix Local terminó inesperadamente.',
-        )
-        const publicError: LocalModelRuntimeError = { code: exitFault.code, message: exitFault.message }
-        const { pid: _pid, port: _port, baseUrl: _baseUrl, progress: _progress, ...rest } = this.current
-        this.publish({ ...rest, phase: 'error', error: publicError })
-      })
-      this.server = handle
-      await this.dependencies.probeHealth(base, HEALTH_TIMEOUT_MS)
-      const pid = handle.pid
-      this.publish({
-        ...this.current,
-        phase: 'running',
-        port,
-        baseUrl: `${base}/v1`,
-        ...(pid === undefined ? {} : { pid }),
-      })
-      return this.snapshot()
-    } catch (error) {
-      if (handle !== undefined) await handle.stop().catch(() => undefined)
-      if (this.server === handle) this.server = undefined
-      const runtimeError = fault(error, 'start-failed', 'Phoenix Local no pudo iniciar llama-server.')
-      this.publishError(runtimeError)
-      throw runtimeError
+    const candidates = accelerator === undefined ? [undefined] : [accelerator, undefined]
+    for (const candidate of candidates) {
+      assertCurrent()
+      this.publishPhase('starting')
+      let handle: LocalServerHandle | undefined
+      try {
+        handle = this.dependencies.spawnServer(candidate?.executable ?? executablePath,
+          candidate === undefined ? args : [...args, ...acceleratorArgs(candidate)], (processError) => {
+          if (this.server !== handle) return
+          this.server = undefined
+          if (this.current.phase === 'stopping') return
+          const exitFault = new LocalModelRuntimeFault(
+            'runtime-exited',
+            processError?.message ?? 'El proceso de Phoenix Local terminó inesperadamente.',
+          )
+          const publicError: LocalModelRuntimeError = { code: exitFault.code, message: exitFault.message }
+          const { pid: _pid, port: _port, baseUrl: _baseUrl, progress: _progress, ...rest } = this.current
+          this.publish({ ...rest, phase: 'error', error: publicError })
+        })
+        this.server = handle
+        await this.dependencies.probeHealth(base, HEALTH_TIMEOUT_MS)
+        assertCurrent()
+        if (this.server !== handle) throw new LocalModelRuntimeFault('runtime-exited', 'El runtime terminó durante el inicio.')
+        const pid = handle.pid
+        const { error: _error, ...rest } = this.current
+        this.publish({
+          ...rest,
+          phase: 'running',
+          port,
+          baseUrl: `${base}/v1`,
+          ...(pid === undefined ? {} : { pid }),
+        })
+        return this.snapshot()
+      } catch (error) {
+        if (this.server === handle) this.server = undefined
+        if (handle !== undefined) await handle.stop()
+        assertCurrent()
+        if (candidate !== undefined) continue
+        const runtimeError = fault(error, 'start-failed', 'Phoenix Local no pudo iniciar llama-server.')
+        this.publishError(runtimeError)
+        throw runtimeError
+      }
     }
+    throw new LocalModelRuntimeFault('start-failed', 'No hay un runtime local disponible.')
   }
 
   async ensureRunning(): Promise<string> {
@@ -450,6 +504,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async stop(): Promise<LocalModelRuntimeSnapshot> {
+    this.startGeneration++
     const handle = this.server
     if (handle === undefined) {
       // Ollama is an external user-owned service: disconnect without killing it.

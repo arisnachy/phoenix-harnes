@@ -7,7 +7,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { availableParallelism } from 'node:os'
+import { availableParallelism, freemem, totalmem } from 'node:os'
 import * as vm from 'node:vm'
 import type { Context } from '@phoenix-ai/cordis'
 import z from '@phoenix-ai/schemastery'
@@ -114,6 +114,21 @@ function resolveMaxTotalAgents(requested: number | undefined, ceiling: number): 
   return requested
 }
 
+/** Default per-workflow concurrency from current CPU and RAM headroom.
+ * Explicit operator concurrency settings are unchanged.
+ * @param threads - available logical CPU count.
+ * @param total - installed memory in bytes.
+ * @param free - available memory in bytes.
+ * @returns safe default fan-out (not a global memory guarantee).
+ */
+export function adaptiveWorkflowConcurrency(threads: number, total: number, free: number): number {
+  if (![threads, total, free].every(Number.isFinite) || total <= 0) return 1
+  const GiB = 1024 ** 3
+  const reserve = Math.max(GiB, Math.min(8 * GiB, total * 0.15))
+  const memorySlots = Math.floor(Math.max(0, Math.min(total, free) - reserve) / (512 * 1024 ** 2))
+  return Math.max(1, Math.min(16, Math.floor(threads) - 2, memorySlots))
+}
+
 /**
  * The worker-thread engine service. `start()` validates the script up front
  * (meta + a host-side body parse) and returns a {@link WorkflowRun} whose
@@ -168,7 +183,7 @@ class WorkerThreadWorkflowEngine extends WorkflowEngine {
     const info: WorkflowRunInfo = { id, meta }
     const limits: WorkerLimits = {
       maxConcurrentAgents: this.config.maxConcurrentAgents === 0
-        ? Math.min(16, Math.max(1, availableParallelism() - 2))
+        ? adaptiveWorkflowConcurrency(availableParallelism(), totalmem(), freemem())
         : this.config.maxConcurrentAgents,
       maxTotalAgents,
       maxItemsPerCall: this.config.maxItemsPerCall,
