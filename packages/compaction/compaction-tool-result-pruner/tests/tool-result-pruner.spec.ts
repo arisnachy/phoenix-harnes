@@ -271,3 +271,23 @@ describe('ToolResultPruner session transaction', () => {
     expect(() => prune.pruneSession(session)).not.toThrow()
   })
 })
+
+describe('terminal diagnostic retention', () => {
+  it('keeps exact middle errors once and within the original character budget', () => {
+    const prune = service({ thresholdChars: 256, headChars: 16, tailChars: 16 })
+    const line = 'error TS1234: critical compile failure'
+    const text = 'x'.repeat(300) + '\n' + line + '\n' + line + '\n' + 'y'.repeat(300)
+    const blocks = [{ type: 'text', text }] satisfies ContentBlock[]
+    expect(JSON.stringify(prune.pruneContent(blocks))).not.toContain(line)
+    const session = Session.create(SessionId('terminal-diagnostics'))
+    appendToolStep(session, 1, 'diagnostic', blocks)
+    session.append('turn/start', { turn: 2 })
+    const result = prune.pruneSession(session)
+    expect(result.pruned).toHaveLength(1)
+    const projected = JSON.stringify(session.deriveMessages())
+    expect(projected).toContain(line)
+    expect(projected.split(line)).toHaveLength(2)
+    expect(result.pruned[0]?.charsAfter).toBeLessThanOrEqual(256)
+    expect(prune.pruneSession(session).pruned).toHaveLength(0)
+  })
+})
