@@ -28,6 +28,13 @@
   border-right: 1px solid var(--dsw-alias-border-l1);
 }
 
+/* When folded, only the inset icon rail owns its surface and outline.
+ * The outer column blends into the chat instead of drawing a second sidebar. */
+.frame[data-sidebar-collapsed] .sidebarCol {
+  background: transparent;
+  border-right-color: transparent;
+}
+
 .centerCol {
   position: relative;
   min-width: 0;
