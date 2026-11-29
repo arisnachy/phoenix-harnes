@@ -25,6 +25,7 @@ type LayoutState = {
   sidebarFocusActive: boolean
   sidebarFocusRestore: number | null
   sidebarFocusManual: boolean
+  sidebarFocusNarrowRestore: boolean
   workspaceSubagent: boolean
   workspaceCordis: boolean
   workspaceCordisSide: WorkspaceSide | null
@@ -58,6 +59,7 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
       sidebarFocusActive: false,
       sidebarFocusRestore: null,
       sidebarFocusManual: false,
+      sidebarFocusNarrowRestore: false,
       workspaceSubagent: false,
       workspaceCordis: false,
       workspaceCordisSide: null,
@@ -97,12 +99,20 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
             && !(d.workspaceCordis && d.workspaceCordisSide === 'left')) {
             d.sidebar = d.sidebarFocusRestore
           }
+          if (!d.sidebarFocusManual && d.narrow && d.sidebarFocusNarrowRestore
+            && !(d.workspaceCordis && d.workspaceCordisSide === 'left')) d.narrowExpanded = true
+          d.sidebarFocusNarrowRestore = false
           d.sidebarFocusRestore = null
           d.sidebarFocusManual = false
           return
         }
         d.sidebarFocusManual = false
-        if (d.narrow || (d.workspaceCordis && d.workspaceCordisSide === 'left')) return
+        if (d.workspaceCordis && d.workspaceCordisSide === 'left') return
+        if (d.narrow) {
+          d.sidebarFocusNarrowRestore = d.narrowExpanded
+          d.narrowExpanded = false
+          return
+        }
         if (d.sidebar > 0) {
           d.sidebarFocusRestore = d.sidebar
           d.sidebar = 0
