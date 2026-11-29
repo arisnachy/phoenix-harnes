@@ -11,7 +11,7 @@ export function finixInstruction(text: string, name = readCompanionName()): stri
   if (!match) return undefined
   const address = (match[1] ?? match[2] ?? '').normalize('NFC').toLowerCase()
   const alias = name.normalize('NFC').toLowerCase()
-  if (!['finix', 'fenix', 'fénix', 'phoenix'].includes(address) && ((address !== alias && address !== alias.replace(/\s+/gu, '-')) || alias === 'kira')) return undefined
+  if (!['finix', 'finix-local', 'fenix', 'fénix', 'phoenix'].includes(address) && ((address !== alias && address !== alias.replace(/\s+/gu, '-')) || alias === 'kira')) return undefined
   return text.slice(match[0].length).trim()
 }
 
