@@ -475,18 +475,18 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
           onClick={() => { setTeamOpen(false) }}>×</button>
       </header>
       <div className={directoryCss.teamSwitcher} role="group" aria-label="Equipo">
-        <button type="button" disabled={teamSessionId === undefined} aria-pressed={avatarStyle === 'kira'}
+        <button type="button" aria-pressed={avatarStyle === 'kira'}
           onClick={() => setTeamAvatarStyle('kira', teamSessionId === undefined ? undefined : String(teamSessionId))}>
           <span aria-hidden="true" className={directoryCss.kiraMark}>✦</span> Kira Team
         </button>
-        <button type="button" disabled={teamSessionId === undefined} aria-pressed={finixStyle}
+        <button type="button" aria-pressed={finixStyle}
           onClick={() => setTeamAvatarStyle('finix', teamSessionId === undefined ? undefined : String(teamSessionId))}>
           <span aria-hidden="true" className={directoryCss.finixMark}>✧</span> Finix Team
         </button>
       </div>
       <div className={directoryCss.teamSwitcher}>
-        <button type="button" disabled={teamSessionId === undefined} aria-pressed={avatarStyle === 'comic'}
-          onClick={() => setTeamAvatarStyle('comic', teamSessionId === undefined ? undefined : String(teamSessionId))}>Kira Team · Cómic cute</button>
+        <button type="button" aria-pressed={avatarStyle === 'comic'}
+          onClick={() => setTeamAvatarStyle('comic', teamSessionId === undefined ? undefined : String(teamSessionId))}>Kira Team Comic</button>
       </div>
       {avatarStyle === 'comic' && <section className={directoryCss.friendsSection}>
         <strong>Avatares cómic · 21 integrantes</strong>
