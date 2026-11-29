@@ -12,7 +12,7 @@ import {
 // typecheck resolve the asset. Vitest still fails if the real file is missing.
 type GameToolModule = {
   installation(target: string, platform: string): { command: string; args: string[] }
-  route(genre: string, delivery: 'chat' | 'desktop' | 'web', quality: 'prototype' | 'production'): {
+  route(genre: string, delivery: 'chat' | 'desktop' | 'web', quality: 'prototype' | 'production', preference?: 'auto' | 'godot' | 'html5'): {
     engine: string
     authoringEngine: string
     tools: string[]
@@ -63,6 +63,12 @@ describe('PHOENIX Godot Game Studio native engine provisioning', () => {
       expect(chat.godotWebNote).toContain('NOT certified')
     }
     expect(route('mundo abierto 3D', 'desktop', 'production').tools).toEqual(['godot', 'blender', 'ffmpeg'])
+  })
+
+  it('honors explicit engines and accepts original hybrid genres', () => {
+    expect(route('Tetris', 'chat', 'production', 'godot').engine).toBe('godot')
+    expect(route('original rhythm farming space puzzle', 'chat', 'production', 'html5').engine).toBe('html5')
+    expect(route('original rhythm farming space puzzle', 'chat', 'production').engine).toBe('godot')
   })
 
   it('never claims Godot Web playback is available through the single-file publisher', () => {
