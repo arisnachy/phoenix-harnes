@@ -47,6 +47,8 @@ export interface LocalModelRuntimeManagerDependencies {
   pullOllamaModel?(tag: string, onProgress: (progress: { receivedBytes: number; totalBytes?: number }) => void): Promise<void>
   deleteOllamaModel?(tag: string): Promise<void>
   freeMemoryBytes(): number
+  /** Installed RAM; optional for existing injected runtime adapters. */
+  totalMemoryBytes?(): number
 }
 
 /** Lifecycle API for installing, starting, stopping, and configuring Phoenix Local. */
@@ -67,7 +69,14 @@ export interface LocalModelRuntimeManager {
   dispose(): Promise<void>
 }
 
-const MEMORY_HEADROOM_BYTES = 1_000_000_000
+/** Reserve RAM for the operating system, interactive work and PHOENIX Host.
+ * @param total - installed physical memory in bytes, if known.
+ * @returns reserve in bytes; missing telemetry keeps the previous baseline.
+ */
+export function localMemoryReserve(total: number | undefined): number {
+  if (total === undefined || !Number.isFinite(total) || total <= 0) return 1_000_000_000
+  return Math.max(1_000_000_000, Math.min(8_000_000_000, Math.ceil(total * 0.12)))
+}
 const HEALTH_TIMEOUT_MS = 60_000
 
 function apiFor(platform: string): typeof path.win32   {
@@ -368,7 +377,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (!await this.dependencies.pathExists(executablePath) || !await this.dependencies.pathExists(modelPath)) {
       throw new LocalModelRuntimeFault('installation-incomplete', 'La instalación de Phoenix Local está incompleta. Vuelve a instalarla desde Settings.')
     }
-    if (this.dependencies.freeMemoryBytes() < model.estimatedRamBytes + MEMORY_HEADROOM_BYTES) {
+    if (this.dependencies.freeMemoryBytes() < model.estimatedRamBytes + localMemoryReserve(this.dependencies.totalMemoryBytes?.())) {
       throw new LocalModelRuntimeFault('insufficient-memory', 'No hay memoria libre suficiente para iniciar Phoenix Local de forma segura.')
     }
 
