@@ -940,3 +940,39 @@
 /* Inner transcript scrollers in split/standalone chat use the same invisible rail. */
 .scroll { scrollbar-width: none; }
 .scroll::-webkit-scrollbar { display: none; }
+
+/* Soft Flame — prose bubbles only. Technical activity and the living mascot
+   keep their original seats, dimensions, events and animations. */
+.flowItem[data-chat-flow-kind='assistant-step']:has(> [data-team-author='kira'] + [data-assistant-body]) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.flowItem[data-chat-flow-kind='assistant-step']:has(> [data-team-author='kira'] + [data-assistant-body]) > [data-team-author='kira'] {
+  min-height: 44px;
+  padding: 0 0 6px;
+  gap: 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.flowItem[data-chat-flow-kind='assistant-step']:has(> [data-team-author='kira'] + [data-assistant-body]) > [data-team-author='kira'] > :first-child {
+  margin: 0 3px 0 0;
+}
+.flowItem[data-chat-flow-kind='assistant-step'] > [data-assistant-body] {
+  padding: 12px 16px 14px;
+  font-size: 16px;
+  line-height: 1.65;
+}
+.flowItem[data-chat-flow-kind='assistant-step']:has(> [data-team-author='kira'] + [data-assistant-body]) > [data-assistant-body] {
+  border-radius: 7px 22px 22px 22px;
+  background: color-mix(in srgb, #e1b77f 5%, var(--dsw-alias-bg-layer-1));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #c6a77a 25%, var(--dsw-alias-border-l2)), 0 2px 6px rgb(73 49 24 / 4%);
+}
+@media (max-width: 620px) {
+  .flowItem[data-chat-flow-kind='assistant-step'] > [data-assistant-body] {
+    padding: 10px 12px 12px;
+    font-size: 15px;
+  }
+}
