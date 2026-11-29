@@ -141,6 +141,21 @@ describe('LocalModelRuntimeManager', () => {
       '--fit-ctx', String(getLocalModel(modelId)?.contextWindow)]))
   })
 
+  it('falls back rather than advertising a smaller GPU context', async () => {
+    const modelId = 'gemma-4-e2b-it-q4-0'
+    const { dependencies, server } = harness({ selectedModelId: modelId, installedModelIds: [modelId] })
+    dependencies.prepareGpuRuntime = async () => ({
+      executable: 'C:/PhoenixData/vulkan/llama-server.exe', device: 'Vulkan0', freeMiB: 10000, totalMiB: 12288,
+    })
+    const verify = vi.fn(async () => { throw new Error('GPU context was reduced') })
+    dependencies.verifyGpuContext = verify
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    expect((await manager.start()).phase).toBe('running')
+    expect(verify).toHaveBeenCalledWith(expect.any(String), getLocalModel(modelId)?.contextWindow)
+    expect(server.stop).toHaveBeenCalledTimes(1)
+    expect(dependencies.spawnServer).toHaveBeenCalledTimes(2)
+  })
+
   it('stops a failed GPU startup and falls back to CPU before accepting requests', async () => {
     const modelId = 'gemma-4-e2b-it-q4-0'
     const { dependencies, server } = harness({ selectedModelId: modelId, installedModelIds: [modelId] })
