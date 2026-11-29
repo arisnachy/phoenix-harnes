@@ -102,6 +102,9 @@ async function collect(stream: AsyncIterable<StreamChunk>): Promise<StreamChunk[
 
 describe('LlmRuntime', () => {
   it('recognizes structured and model-capacity context-window overflow details', () => {
+    expect(isContextWindowExceededError('local_context_exceeded')).toBe(true)
+    expect(isContextWindowExceededError('El turno necesita aproximadamente 9000 tokens pero qwen:latest tiene 8192 asignados.')).toBe(true)
+    expect(isContextWindowExceededError('phoenix_local_model_mismatch')).toBe(false)
     expect(isContextWindowExceededError('context_length_exceeded maximum context length')).toBe(true)
     expect(isContextWindowExceededError('context-window-overflowed')).toBe(true)
     expect(isContextWindowExceededError('This model maximum context length is 128000 tokens')).toBe(true)
