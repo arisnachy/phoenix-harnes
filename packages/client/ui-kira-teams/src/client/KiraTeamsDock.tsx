@@ -1,3 +1,5 @@
+import { FRIENDS, FinixFriend, setFinixAvatarStyle, useFinixAvatarStyle, type FriendState } from './FinixFriends.tsx'
+import friendCss from './FinixFriends.module.css'
 import { useEffect, useState } from 'react'
 import type { ILayout } from '@phoenix-ai/dsh-client-ui-layout/client'
 import type { SubagentActivityProjection } from '@phoenix-ai/dsh-subagent'
@@ -411,6 +413,9 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
   const cards = liveCardsOf(rows, root?.projectionValues?.teamChatParticipants)
   const [selectedId, setSelectedId] = useState<string>()
   const [teamOpen, setTeamOpen] = useState(false)
+  const finixStyle = useFinixAvatarStyle()
+  const [friendGesture, setFriendGesture] = useState<FriendState>('idle')
+  const [gestureRevision, setGestureRevision] = useState(0)
   const [selectedPersona, setSelectedPersona] = useState<ModelAvatarKind>('kira')
   const [editingProfile, setEditingProfile] = useState(false)
   const [displayNames, setDisplayNames] = useState<TeamDisplayNames>({})
@@ -458,6 +463,17 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
         <button type="button" className={directoryCss.close} aria-label="Cerrar equipo"
           onClick={() => { setTeamOpen(false) }}>×</button>
       </header>
+      <div className={friendCss.controls}>
+        <label>Estilo de avatares <select value={finixStyle ? 'finix' : 'kira'} onChange={e => setFinixAvatarStyle(e.currentTarget.value === 'finix')}><option value="kira">Kira clásico</option><option value="finix">Finix &amp; Friends</option></select></label>
+      </div>
+      {finixStyle && <section aria-label="Finix & Friends">
+        <p>Seis personajes animados. Vista visual del motor de equipos actual; las identidades y permisos de ejecución no cambian.</p>
+        <div className={friendCss.controls}><label>Probar gesto <select value={friendGesture} onChange={e => { setFriendGesture(e.currentTarget.value as FriendState); setGestureRevision(n => n+1) }}>
+          <option value="idle">Disponible</option><option value="greet">Saludar</option><option value="listen">Escuchar</option><option value="think">Pensar</option><option value="work">Trabajar</option><option value="success">Celebrar</option><option value="error">Preocupación</option><option value="sleep">Descansar</option>
+        </select></label><button type="button" onClick={() => setGestureRevision(n => n+1)}>Repetir</button></div>
+        <div className={friendCss.gallery}>{FRIENDS.map(friend => <div key={friend.id} className={friendCss.tile}><FinixFriend key={gestureRevision} id={friend.id} state={friendGesture}/><strong>{friend.name} {friend.sex}</strong><small>{friend.role}</small></div>)}</div>
+      </section>}
+      {!finixStyle && <>
       <div className={directoryCss.profile} data-team-profile={selectedPersona}>
         <ModelActivityAvatar kind={selectedPersona}
           model={actual === undefined ? undefined : root?.projectionValues?.teamChatParticipants?.[actual.id]?.model}
@@ -519,6 +535,7 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
           )
         })}
       </div>
+      </>}
     </aside>
   )
   if (root === undefined || cards.length === 0) return teamOpen ? directory : null
