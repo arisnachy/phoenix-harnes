@@ -10,6 +10,41 @@ import {
 } from '../src/local-model/manager.js'
 import type { LocalModelPersistentState } from '../src/local-model/types.js'
 
+// Mock functions are standalone values, not unbound receiver methods.
+type MockDependencies = Omit<LocalModelRuntimeManagerDependencies,
+  | 'probeHealth'
+  | 'spawnServer'
+  | 'downloadArtifact'
+  | 'extractArchive'
+  | 'probeOllamaModel'
+  | 'remove'
+  | 'freeMemoryBytes'
+  | 'prepareAcceleratedRuntime'
+  | 'prepareDflashDraft'
+  | 'readOllamaThinking'
+  | 'listOllamaModels'
+  | 'pullOllamaModel'
+  | 'deleteOllamaModel'
+  | 'resolveManagedContext'
+  | 'dedicatedGpuFreeBytes'
+> & {
+  probeHealth: LocalModelRuntimeManagerDependencies['probeHealth']
+  spawnServer: LocalModelRuntimeManagerDependencies['spawnServer']
+  downloadArtifact: LocalModelRuntimeManagerDependencies['downloadArtifact']
+  extractArchive: LocalModelRuntimeManagerDependencies['extractArchive']
+  probeOllamaModel: LocalModelRuntimeManagerDependencies['probeOllamaModel']
+  remove: LocalModelRuntimeManagerDependencies['remove']
+  freeMemoryBytes: LocalModelRuntimeManagerDependencies['freeMemoryBytes']
+  prepareAcceleratedRuntime?: NonNullable<LocalModelRuntimeManagerDependencies['prepareAcceleratedRuntime']>
+  prepareDflashDraft?: NonNullable<LocalModelRuntimeManagerDependencies['prepareDflashDraft']>
+  readOllamaThinking?: NonNullable<LocalModelRuntimeManagerDependencies['readOllamaThinking']>
+  listOllamaModels?: NonNullable<LocalModelRuntimeManagerDependencies['listOllamaModels']>
+  pullOllamaModel?: NonNullable<LocalModelRuntimeManagerDependencies['pullOllamaModel']>
+  deleteOllamaModel?: NonNullable<LocalModelRuntimeManagerDependencies['deleteOllamaModel']>
+  resolveManagedContext?: NonNullable<LocalModelRuntimeManagerDependencies['resolveManagedContext']>
+  dedicatedGpuFreeBytes?: NonNullable<LocalModelRuntimeManagerDependencies['dedicatedGpuFreeBytes']>
+}
+
 function harness(initial?: Partial<LocalModelPersistentState>) {
   let persisted: LocalModelPersistentState = {
     mode: 'on-demand',
@@ -17,8 +52,8 @@ function harness(initial?: Partial<LocalModelPersistentState>) {
     installedModelIds: [],
     ...initial,
   }
-  const server: LocalServerHandle = { pid: 4242, stop: vi.fn(async () => undefined) }
-  const dependencies: LocalModelRuntimeManagerDependencies = {
+  const server = { pid: 4242, stop: vi.fn(async () => undefined) } satisfies LocalServerHandle
+  const dependencies: MockDependencies = {
     platform: 'win32',
     arch: 'x64',
     paths: createLocalModelPaths('C:\\PhoenixData\\local-models', 'win32'),
@@ -288,10 +323,10 @@ describe('LocalModelRuntimeManager', () => {
     const id = `ollama:${tag}`
     const { dependencies, readState } = harness()
     let physicallyInstalled = false
-    dependencies.probeOllamaModel = vi.fn(async model => {
+    dependencies.probeOllamaModel = vi.fn(async (model) => {
       if (!physicallyInstalled) throw new LocalModelRuntimeFault('ollama-model-missing', `missing ${model}`)
     })
-    dependencies.pullOllamaModel = vi.fn(async (_tag, onProgress) => {
+    dependencies.pullOllamaModel = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['pullOllamaModel']>>(async (_tag, onProgress) => {
       physicallyInstalled = true
       onProgress({ receivedBytes: 1_000, totalBytes: 1_000 })
     })
