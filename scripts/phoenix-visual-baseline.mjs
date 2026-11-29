@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 export function verifyPhoenixVisualBaseline(root) {
   const required = [
     ['packages/client/ui-conversation/src/client/skeleton/ConversationRoot.module.css',
-      ['.unifiedHeader', 'min-height: 90px;', '.unifiedHeader .sessionNavRow', '.unifiedHeader .crumbCurrent', 'text-overflow: ellipsis;']],
+      ['.unifiedHeader', 'min-height: 72px;', 'max-width: 1200px;', '@container conversation-root (max-width: 700px)', '.unifiedHeader .sessionNavRow', '.unifiedHeader .crumbCurrent', 'text-overflow: ellipsis;']],
     ['packages/client/ui-sidebar/src/client/SidebarRoot.module.css',
       ['--phoenix-side-ember: #e76020', '.root.collapsed', '.collapsed .primaryNavigation', '.collapsed .navLink']],
     ['packages/client/ui-layout/src/client/columns.ts',

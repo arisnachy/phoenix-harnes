@@ -31,8 +31,8 @@ function declarations(selector: string): Map<string, string> | undefined {
 }
 
 describe('ConversationRoot premium header', () => {
-  it('uses the approved 90px two-row header, not an overlapping floating tab strip', () => {
-    expect(declarations('.unifiedHeader')?.get('min-height')).toBe('90px')
+  it('uses the approved 72px two-row header, not an overlapping floating tab strip', () => {
+    expect(declarations('.unifiedHeader')?.get('min-height')).toBe('72px')
     expect(declarations('.unifiedHeader')?.get('grid-template-columns')).toBe('minmax(0, 1fr) auto')
     expect(css).toContain('.unifiedHeader .sessionNavRow')
     expect(declarations('.unifiedHeader .header')?.get('grid-template-rows')).toBe('34px 30px')
@@ -43,6 +43,16 @@ describe('ConversationRoot premium header', () => {
     expect(css).toContain('.unifiedHeader .headerUtilities')
     expect(css).toContain('position: static;')
     expect(css).toContain('@media (max-width: 720px)')
+  })
+
+  it('bounds the expanded header and adapts to conversation width', () => {
+    const expanded = ".root:not([data-header-compact='true']):not([data-phase='hero']) .unifiedHeader:has(.sessionChrome .header)"
+    expect(declarations(expanded)?.get('max-width')).toBe('1200px')
+    expect(declarations(expanded)?.get('min-height')).toBe('72px')
+    expect(declarations(expanded + ' .header')?.get('grid-template-rows')).toBe('34px 26px')
+    expect(declarations(expanded + ' .tabs')?.get('border-radius')).toBe('999px')
+    expect(css).toContain('@container conversation-root (max-width: 700px)')
+    expect(css).toContain('@container conversation-root (min-width: 701px)')
   })
 
   it('keeps all live header controls and separates hero from active sessions', () => {
