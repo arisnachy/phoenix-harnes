@@ -44,7 +44,8 @@ export function friendFor(kind: string): FriendId {
   return 'pipa'
 }
 export function friendState(input: { running: boolean; pending: boolean; phase: string; emotion?: string | undefined; speaking?: boolean | undefined; listening?: boolean | undefined }): FriendState {
-  if (input.pending || input.emotion === 'concerned') return 'error'
+  if (input.emotion === 'concerned' && !input.pending) return 'error'
+  if (input.pending) return 'listen'
   if (input.emotion === 'happy') return 'success'
   if (input.listening) return 'listen'
   if (input.speaking) return 'greet'
