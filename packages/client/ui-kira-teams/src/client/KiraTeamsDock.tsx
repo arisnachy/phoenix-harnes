@@ -413,7 +413,8 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
   const cards = liveCardsOf(rows, root?.projectionValues?.teamChatParticipants)
   const [selectedId, setSelectedId] = useState<string>()
   const [teamOpen, setTeamOpen] = useState(false)
-  const finixStyle = useFinixAvatarStyle()
+  const teamSessionId = root?.id ?? state.current
+  const finixStyle = useFinixAvatarStyle(teamSessionId === undefined ? undefined : String(teamSessionId))
   const [friendGesture, setFriendGesture] = useState<FriendState>('idle')
   const [gestureRevision, setGestureRevision] = useState(0)
   const [selectedPersona, setSelectedPersona] = useState<ModelAvatarKind>('kira')
@@ -464,7 +465,7 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
           onClick={() => { setTeamOpen(false) }}>×</button>
       </header>
       <div className={friendCss.controls}>
-        <label>Equipo <select value={finixStyle ? 'finix' : 'kira'} onChange={e => setFinixAvatarStyle(e.currentTarget.value === 'finix')}><option value="kira">Kira Team</option><option value="finix">Finix Team</option></select></label>
+        <label>Equipo <select disabled={teamSessionId === undefined} value={finixStyle ? 'finix' : 'kira'} onChange={e => setFinixAvatarStyle(e.currentTarget.value === 'finix', teamSessionId === undefined ? undefined : String(teamSessionId))}><option value="kira">Kira Team</option><option value="finix">Finix Team</option></select></label>
       </div>
       {finixStyle && <section aria-label="Finix & Friends">
         <p>Seis personajes animados. Usa el motor de equipos existente. Solo se animan los integrantes activos; la galería permite probar gestos voluntariamente.</p>
