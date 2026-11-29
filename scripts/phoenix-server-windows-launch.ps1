@@ -25,5 +25,12 @@ $env:PHOENIX_SERVER_TLS_KEY = (Resolve-Path -LiteralPath $cfg.tlsKey).Path
 $env:PHOENIX_SERVER_TLS_CERT = (Resolve-Path -LiteralPath $cfg.tlsCert).Path
 $env:PHOENIX_SERVER_BIND = '127.0.0.1'
 if ($cfg.bind -and $cfg.bind -ne '127.0.0.1') { throw 'Network binding is disabled in this experimental Windows launcher' }
+Remove-Item Env:PHOENIX_SERVER_LOCAL_MODEL,Env:PHOENIX_SERVER_LOCAL_COST,Env:PHOENIX_SERVER_GPU_UUID -ErrorAction SilentlyContinue
+if ($cfg.localModel) {
+  if (!$cfg.localCost) { throw 'Explicit localCost required for experimental local inference' }
+  $env:PHOENIX_SERVER_LOCAL_MODEL = [string]$cfg.localModel
+  $env:PHOENIX_SERVER_LOCAL_COST = ConvertTo-Json -InputObject $cfg.localCost -Compress
+  if ($cfg.gpuUuid) { $env:PHOENIX_SERVER_GPU_UUID = [string]$cfg.gpuUuid }
+}
 & $node (Join-Path $root 'scripts/phoenix-server-gateway.mjs')
 exit $LASTEXITCODE
