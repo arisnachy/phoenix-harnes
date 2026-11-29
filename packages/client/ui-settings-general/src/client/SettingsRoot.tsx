@@ -51,7 +51,9 @@ function matches(row: SettingsSectionRow, query: string): boolean {
 /** Nav glyph by section id; unknown ids fall back to the settings gear. */
 function navIcon(id: string) {
   if (id === 'profile') return <IconProfileOutline16 className={css.navIcon} size={16} />
-  if (id === 'models' || id === 'models-local' || id === 'telemetry') return <IconDataOutline16 className={css.navIcon} size={16} />
+  if (id === 'models' || id === 'telemetry') return <IconDataOutline16 className={css.navIcon} size={16} />
+  if (id === 'agents-cli') return <svg className={css.navIcon} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 8 4 4-4 4m6 0h4" /></svg>
+  if (id === 'models-local') return <svg className={css.navIcon} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" /><path d="M9 9h6v6H9zM8 2v3m8-3v3M8 19v3m8-3v3M2 8h3m-3 8h3m14-8h3m-3 8h3" /></svg>
   if (id === 'agent-presets') return <IconAgentPresetOutline16 className={css.navIcon} size={16} />
   if (id === 'connectors' || id === 'plugins') return <IconPlugOutline16 className={css.navIcon} size={16} />
   return <IconSettingsOutline16 className={css.navIcon} size={16} />
@@ -108,7 +110,12 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, focus, s
       <div className={css.mask} aria-hidden="true" onClick={onClose} />
       <div className={clsx(css.panel, focus !== undefined ? css.focusedPanel : css.fullPanel)} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         {focus === undefined && <nav className={css.nav}>
-          <div className={css.navTitle} id={titleId}>{renderSlot('settings.header', {})}</div>
+          <div className={css.homebar}>
+            <button type="button" className={css.home} onClick={onClose} aria-label={shellText('shell.back')} title={shellText('shell.back')}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v11h-6v-7H9v7H3z" /></svg>
+            </button>
+            <div className={css.navTitle} id={titleId}>{renderSlot('settings.header', {})}</div>
+          </div>
           <label className={css.search}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" /></svg>
             <input type="search" aria-label={shellText('shell.search')} placeholder={shellText('shell.search')}
@@ -134,7 +141,7 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, focus, s
         <div className={css.content}>
           <div className={css.header}>
             {focus === undefined
-              ? <><button type="button" className={css.back} onClick={onClose}>← {shellText('shell.back')}</button><div className={css.actions}>{renderSlot('settings.action', {})}</div></>
+              ? <><span className={css.breadcrumb}>{renderedActive === undefined ? '' : shellText(`shell.${groupById[renderedActive] ?? 'other'}`)}{renderedActive === undefined ? '' : ' / ' + (rows.find(row => row.id === renderedActive)?.label ?? '')}</span><div className={css.actions}>{renderSlot('settings.action', {})}</div></>
               : <h2 id={titleId} className={css.focusTitle}>{focus.label}</h2>}
             <button ref={closeButton} type="button" className={css.close} onClick={onClose}>
               <IconCloseOutline16 size={14} />
@@ -142,7 +149,7 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, focus, s
             </button>
           </div>
           <div className={css.options} ref={optionsRef}>
-            <div className={focus === undefined ? css.pageBody : undefined}>
+            <div className={focus === undefined ? css.pageBody : undefined} data-phoenix-settings-page={focus === undefined ? renderedActive : undefined}>
             {focus === undefined && renderedActive === 'general' && <h1 className={css.pageTitle}>{rows.find(row => row.id === renderedActive)?.label}</h1>}
             {renderedActive !== undefined
               ? renderSlot('settings.section', {

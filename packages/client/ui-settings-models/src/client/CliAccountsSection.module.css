@@ -8,3 +8,9 @@
 .button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .button:disabled { opacity: .55; cursor: default; }
 .button:focus-visible { outline: 2px solid #c39a61; outline-offset: 2px; }
+
+/* Control Center v2 — scoped to full-screen settings, preserving focused dialogs. */
+
+:global([data-phoenix-settings-page]) .root { gap: 14px; }
+:global([data-phoenix-settings-page]) .row { padding: 14px 0; }
+:global([data-phoenix-settings-page]) .head h2 { font-size: 26px; font-weight: 600; letter-spacing: -.025em; }

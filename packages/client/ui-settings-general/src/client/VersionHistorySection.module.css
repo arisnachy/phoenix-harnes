@@ -27,3 +27,9 @@
 .notes { font-size: 12px; line-height: 19px; padding: 10px 12px; margin-top: 10px; border-radius: 10px; background: var(--dsw-alias-bg-module-platform); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; }
 .alert { color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 19px; }
 @media (max-width: 600px) { .heading, .entryTop { align-items: flex-start; flex-direction: column; } }
+
+/* Control Center v2 — scoped to full-screen settings, preserving focused dialogs. */
+
+:global([data-phoenix-settings-page]) .title { font-size: 26px; font-weight: 600; letter-spacing: -.025em; }
+:global([data-phoenix-settings-page]) .panel { border: 0; border-top: 1px solid var(--dsw-alias-border-l2); border-radius: 0; padding: 15px 0; background: transparent; }
+:global([data-phoenix-settings-page]) .refresh { border-radius: 18px; background: transparent; }
