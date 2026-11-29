@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id)
-let me = null, active = null, cursor = 0, epoch = 0, refreshing = false
+let me = null, active = null, cursor = 0, epoch = 0, refreshing = false, pending = null
 const status = message => { $('status').textContent = message }
 async function api(path, body) {
   const res = await fetch('/server/' + path, body === undefined ? {} : {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
@@ -18,7 +18,7 @@ function bind(id, fn) {
   })
 }
 function resetProject() {
-  active = null; cursor = 0; epoch++
+  active = null; cursor = 0; epoch++; pending = null
   $('messages').replaceChildren(); $('project-title').textContent = 'Selecciona un proyecto'
   $('compose').hidden = true; $('members').hidden = true; $('compose').reset()
 }
@@ -29,7 +29,9 @@ function signedOut() {
   for (const form of document.querySelectorAll('form')) form.reset()
 }
 async function loadProjects() {
+  const identity = me?.id
   const list = await api('projects')
+  if (!identity || me?.id !== identity) return
   $('projects').replaceChildren()
   if(active && !list.some(p => p.id === active.id)) resetProject()
   for(const p of list) {
@@ -73,12 +75,14 @@ bind('invite',async data => {const result = await api('invite',data); $('invitat
 bind('suspend',async data => {await api('suspend',data); $('suspend').reset()})
 bind('grant',async data => {if(!active) return; await api('grant',{...data,projectId:active.id}); $('grant').reset()})
 bind('revoke',async data => {if(!active) return; await api('revoke',{...data,projectId:active.id}); $('revoke').reset()})
-let pending = null
 bind('compose',async data => {
   if(!active) return
-  const id = active.id
+  const id = active.id, generation = epoch
   if(!pending || pending.projectId !== id || pending.body !== data.body) pending = {projectId:id,requestId:crypto.randomUUID(),body:data.body}
-  await api('messages',pending); pending = null
+  const submitted = pending
+  await api('messages',submitted)
+  if (generation !== epoch) return
+  if (pending === submitted) pending = null
   if(active?.id === id) $('compose').reset()
   await refresh()
 })
