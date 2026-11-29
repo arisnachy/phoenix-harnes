@@ -173,6 +173,55 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(seen).toEqual([{ ...payload, cache_prompt: true }, { ...second, cache_prompt: true }, { ...second, cache_prompt: false }])
   })
 
+  it('retries only the automatically added cache field on an explicit upstream rejection', async () => {
+    const seen: Record<string, unknown>[] = []
+    const backend = await serve(async (request, response) => {
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(Buffer.from(chunk as Buffer))
+      const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
+      seen.push(payload)
+      response.setHeader('content-type', 'application/json')
+      if ('cache_prompt' in payload) {
+        response.statusCode = 400
+        response.end(JSON.stringify({ error: { param: 'cache_prompt', message: 'unsupported parameter' } }))
+      } else {
+        response.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }))
+      }
+    })
+    const proxy = await startProxy(runtimeManager(GEMMA_ID, async () => `http://127.0.0.1:${port(backend)}/v1`))
+    const url = `http://127.0.0.1:${port(proxy)}/v1/chat/completions`
+    const payload = { model: 'phoenix-local', messages: [{ role: 'user', content: 'test' }], max_tokens: 16 }
+    const send = (input: Record<string, unknown>) => fetch(url, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
+    })
+    const recovered = await send(payload)
+    expect(recovered.status).toBe(200)
+    expect(recovered.headers.get('x-phoenix-local-cache-fallback')).toBe('explicit-field-rejection')
+    await recovered.json()
+    const explicit = await send({ ...payload, cache_prompt: false })
+    expect(explicit.status).toBe(400)
+    await explicit.json()
+    expect(seen).toEqual([{ ...payload, cache_prompt: true }, payload, { ...payload, cache_prompt: false }])
+  })
+
+  it('does not retry unrelated upstream errors even with automatic caching', async () => {
+    let calls = 0
+    const backend = await serve((_request, response) => {
+      calls++
+      response.statusCode = 400
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify({ error: { param: 'messages', message: 'invalid messages' } }))
+    })
+    const proxy = await startProxy(runtimeManager(GEMMA_ID, async () => `http://127.0.0.1:${port(backend)}/v1`))
+    const response = await fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', messages: [] }),
+    })
+    expect(response.status).toBe(400)
+    await expect(response.json()).resolves.toMatchObject({ error: { param: 'messages' } })
+    expect(calls).toBe(1)
+  })
+
   it('strips the internal model header before forwarding', async () => {
     let forwardedHeader: IncomingMessage['headers'][string]
     const backend = await serve((request, response) => {

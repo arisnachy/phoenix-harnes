@@ -142,6 +142,37 @@ export function enableGgufPromptCache(
   return copy
 }
 
+/**
+ * Only recover a structured rejection of our automatically inserted field.
+ * Do not retry ambiguous backend failures, timeouts, or streamed output.
+ * Bounded inspection of a clone leaves the original response intact.
+ */
+async function rejectsAutomaticCache(response: Response): Promise<boolean> {
+  if ((response.status !== 400 && response.status !== 422) || response.body === null) return false
+  if (!response.headers.get('content-type')?.includes('application/json')) return false
+  const reader = response.clone().body?.getReader()
+  if (reader === undefined) return false
+  try {
+    const chunks: Uint8Array[] = []
+    let size = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > 8192) return false
+      chunks.push(value)
+    }
+    const decoded = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { error?: { param?: unknown } } | null
+    return decoded?.error?.param === 'cache_prompt'
+  } catch {
+    return false
+  } finally {
+    // A clone's cancel promise may wait for the untouched original branch.
+    void reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
+
 function responseHeaders(source: Headers, target: ServerResponse): void {
   source.forEach((value, name) => {
     if (name.toLowerCase() === 'content-encoding'
@@ -281,7 +312,7 @@ async function forward(
       ...(idleMs === undefined ? [] : [streamIdle.signal]),
     ])
     const started = Date.now()
-    const upstream = await fetch(nativeChat === undefined
+    let upstream = await fetch(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
       : new URL('/api/chat', backendBaseUrl), {
       method: request.method ?? 'POST',
@@ -300,6 +331,19 @@ async function forward(
         },
       ), markActivity)
       return
+    }
+    // Only the managed GGUF adapter may insert cache_prompt. If a backend
+    // explicitly rejects that parameter, replay the original request once,
+    // before emitting any bytes. Caller-provided flags are never overridden.
+    if (isGgufChat && forwardedBody !== body && await rejectsAutomaticCache(upstream)
+      && !signal.aborted && manager.snapshot().selectedModelId === selected.id) {
+      await upstream.body?.cancel()
+      markActivity()
+      upstream = await fetch(`${backendBaseUrl}${suffix}`, {
+        method: 'POST', headers: requestHeaders(request), body, signal,
+      })
+      response.setHeader('x-phoenix-local-cache-fallback', 'explicit-field-rejection')
+      markActivity()
     }
     response.statusCode = upstream.status
     responseHeaders(upstream.headers, response)
