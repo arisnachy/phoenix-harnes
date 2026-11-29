@@ -144,6 +144,8 @@ describe('LocalModelRuntimeManager', () => {
       '--threads-batch', '7',
       '--cache-type-k', 'q8_0',
       '--cache-type-v', 'q8_0',
+      '--cache-ram', '0',
+      '--no-cache-idle-slots',
       '--model', expect.stringContaining('gemma-4-E2B-it-Q4_0.gguf'),
     ]))
     expect(args).toEqual(expect.arrayContaining(['--reasoning', 'off']))

@@ -410,6 +410,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
       // the default f16 KV-cache footprint without changing model weights.
       '--cache-type-k', 'q8_0',
       '--cache-type-v', 'q8_0',
+      // Reuse the live slot's exact token prefix, not the shared RAM snapshot
+      // pool (upstream llama.cpp #27148). Avoid its default 8 GiB budget.
+      '--cache-ram', '0',
+      '--no-cache-idle-slots',
     ]
     let handle: LocalServerHandle | undefined
     try {
