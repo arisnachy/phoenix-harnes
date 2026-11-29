@@ -19,13 +19,13 @@ function bind(id, fn) {
 }
 function resetProject() {
   active = null; cursor = 0; epoch++; pending = null
-  $('messages').replaceChildren(); $('project-title').textContent = 'Selecciona un proyecto'
+  $('member-list').replaceChildren(); $('messages').replaceChildren(); $('project-title').textContent = 'Selecciona un proyecto'
   $('compose').hidden = true; $('members').hidden = true; $('compose').reset()
 }
 function signedOut() {
   me = null; resetProject(); $('workspace').hidden = true; $('auth').hidden = false
   $('logout').hidden = true; $('identity').textContent = ''; $('invitation').textContent = ''
-  $('projects').replaceChildren(); $('devices').replaceChildren()
+  $('accounts').replaceChildren(); $('projects').replaceChildren(); $('devices').replaceChildren()
   for (const form of document.querySelectorAll('form')) form.reset()
 }
 async function loadProjects() {
@@ -39,7 +39,7 @@ async function loadProjects() {
     button.addEventListener('click', () => {
       resetProject(); active = p; $('project-title').textContent = p.title
       $('compose').hidden = p.role === 'viewer'; $('members').hidden = p.role !== 'owner'
-      refresh().catch(e => status(e.message))
+      refresh().catch(e => status(e.message)); loadMembers().catch(e => status(e.message))
     })
     $('projects').append(button)
     if (active?.id === p.id) {active = p; $('compose').hidden = p.role === 'viewer'; $('members').hidden = p.role !== 'owner'}
@@ -50,6 +50,7 @@ async function loadIdentity() {
   $('auth').hidden = true; $('workspace').hidden = false; $('logout').hidden = false
   $('identity').textContent = me.username + ' · ' + me.id; $('admin').hidden = me.role !== 'admin'
   await loadProjects()
+  if (me?.role === 'admin') await loadAccounts()
 }
 async function refresh() {
   if (!active || refreshing) return
@@ -98,5 +99,36 @@ $('devices-refresh').addEventListener('click',async () => {
   } catch(e){status(e.message)}
 })
 setInterval(async () => {if(me){try{await api('me'); await refresh()}catch{signedOut()}}},1500)
-setInterval(async () => {if(me){try{await loadProjects()}catch{signedOut()}}},10000)
+setInterval(async () => {if(me){try{await loadProjects(); await loadMembers()}catch{signedOut()}}},10000)
 loadIdentity().catch(e => status(e.message))
+
+async function loadMembers() {
+  if (!active) return
+  const generation = epoch
+  const rows = await api('members?project=' + encodeURIComponent(active.id))
+  if (generation !== epoch) return
+  $('member-list').textContent = rows.map(r => r.username + ' · ' + r.role).join(' | ')
+}
+async function loadAccounts() {
+  if (me?.role !== 'admin') return
+  const identity=me.id, rows=await api('accounts')
+  if(me?.id!==identity) return
+  $('accounts').replaceChildren()
+  for(const account of rows) {
+    const row=document.createElement('div')
+    row.textContent=account.username+' · '+(account.active?(account.enrolled?'Activa':'Pendiente'):'Suspendida')+' · '+account.id
+    if(account.active&&!account.enrolled){
+      const button=document.createElement('button')
+      button.textContent='Renovar invitación'
+      button.onclick=async()=>{
+        try{
+          const result=await api('renew-invitation',{userId:account.id})
+          if(me?.id===identity) $('invitation').textContent='ID: '+result.id+'\nCódigo de un solo uso: '+result.enrollment
+        }catch(e){status(e.message)}
+      }
+      row.append(button)
+    }
+    $('accounts').append(row)
+  }
+}
+$('accounts-refresh').addEventListener('click',()=>loadAccounts().catch(e=>status(e.message)))
