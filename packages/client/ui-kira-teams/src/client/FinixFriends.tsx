@@ -11,7 +11,8 @@ export const FRIENDS = [
 ] as const
 type Friend = typeof FRIENDS[number]
 export type FriendId = Friend['id']
-export type FriendState = 'idle' | 'think' | 'work' | 'greet' | 'listen' | 'success' | 'error' | 'sleep'
+export const FRIEND_GESTURES = [["idle","Disponible"],["greet","Saludar"],["listen","Escuchar"],["think","Pensar"],["work","Trabajar"],["success","Celebrar"],["error","Preocupación"],["sleep","Descansar"],["blink","Parpadear"],["wink","Guiñar"],["look-left","Mirar a la izquierda"],["look-right","Mirar a la derecha"],["look-up","Mirar arriba"],["look-down","Mirar abajo"],["nod","Asentir"],["disagree","Disentir"],["curious","Curiosidad"],["surprise","Sorpresa"],["focus","Concentración"],["relief","Alivio"],["wave","Saludo con patita"],["stretch","Estirar extremidades"],["ears","Mover orejas"],["tail","Mover cola"],["point","Señalar"],["read","Leer"],["page","Pasar página"],["type","Teclear"],["repair","Reparar"],["calculate","Calcular"],["compare","Comparar"],["inspect","Inspeccionar"],["scan","Escanear"],["paint","Pintar"],["sketch","Bocetar"],["idea","Descubrimiento"],["question","Preguntar"],["explain","Explicar"],["laugh","Reír"],["thanks","Agradecer"]] as const
+export type FriendState = typeof FRIEND_GESTURES[number][0]
 const KEY = 'phoenix.team.avatar-style.v2:'
 const EVENT = 'phoenix:team-avatar-style'
 const fallback = new Map<string, boolean>()
@@ -62,7 +63,8 @@ export function friendState(input: { running: boolean; pending: boolean; phase: 
   if (input.emotion === 'happy') return 'success'
   if (input.listening) return 'listen'
   if (input.speaking) return 'greet'
-  if (!input.running) return 'idle'
+  if (!input.running || input.phase === 'idle') return 'idle'
+  if (/verif|review|test/i.test(input.phase)) return 'inspect'
   return /tool|execut|work|search|run/i.test(input.phase) ? 'work' : 'think'
 }
 export function FinixFriend({ id, state = 'idle', motion = true }: { id: FriendId; state?: FriendState; motion?: boolean }) {
