@@ -100,6 +100,9 @@ export interface OllamaDiscoveredModel {
   estimatedRamBytes: number
   contextWindow: number
   nativeContextWindow?: number
+  residentBytes?: number
+  residentVramBytes?: number
+  residentContextWindow?: number
   capabilities?: string[]
   quantization?: string
   parameterSize?: string
@@ -134,6 +137,9 @@ export function registerOllamaCandidate(tag: string, metadata?: OllamaDiscovered
     sizeBytes: metadata?.sizeBytes ?? previous?.sizeBytes ?? existing?.sizeBytes ?? 0,
     estimatedRamBytes: metadata?.estimatedRamBytes ?? previous?.estimatedRamBytes ?? existing?.estimatedRamBytes ?? 0,
     contextWindow: capacity,
+    ...(metadata?.residentBytes === undefined ? {} : { residentBytes: metadata.residentBytes }),
+    ...(metadata?.residentVramBytes === undefined ? {} : { residentVramBytes: metadata.residentVramBytes }),
+    ...(metadata?.residentContextWindow === undefined ? {} : { residentContextWindow: metadata.residentContextWindow }),
     ...(metadata?.nativeContextWindow === undefined
       ? previous?.nativeContextWindow === undefined
         ? existing?.nativeContextWindow === undefined ? {} : { nativeContextWindow: existing.nativeContextWindow }
@@ -243,4 +249,28 @@ export function resolveAdaptiveLocalContext(native: number | undefined, free: nu
   const available = Math.max(0, memory - reserve - Math.ceil(weights * 1.15))
   const tokens = Math.floor(available / Math.max(65_536, kv) / 4_096) * 4_096
   return Math.min(limit, Math.max(4_096, tokens))
+}
+
+/** Parse measured Ollama resident memory without confusing it with GPU capacity.
+ * @param payload - Native /api/ps response.
+ * @returns Exact model-tag observations, omitting malformed measurements.
+ */
+export function parseOllamaResidency(payload: unknown): Map<string, Pick<OllamaDiscoveredModel, 'residentBytes' | 'residentVramBytes' | 'residentContextWindow'>> {
+  const result = new Map<string, Pick<OllamaDiscoveredModel, 'residentBytes' | 'residentVramBytes' | 'residentContextWindow'>>()
+  if (payload === null || typeof payload !== 'object') return result
+  const rows = (payload as { models?: unknown }).models
+  if (!Array.isArray(rows)) return result
+  for (const row of rows.slice(0, 128)) {
+    if (row === null || typeof row !== 'object') continue
+    const { name, model, size, size_vram: vram, context_length: context } = row as Record<string, unknown>
+    const tag = typeof name === 'string' ? name : model
+    if (typeof tag !== 'string' || !validOllamaTag(tag)) continue
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0
+      || typeof vram !== 'number' || !Number.isSafeInteger(vram) || vram < 0 || vram > size) continue
+    result.set(comparableOllamaTag(tag), {
+      residentBytes: size, residentVramBytes: vram,
+      ...(typeof context === 'number' && Number.isSafeInteger(context) && context > 0 ? { residentContextWindow: context } : {}),
+    })
+  }
+  return result
 }

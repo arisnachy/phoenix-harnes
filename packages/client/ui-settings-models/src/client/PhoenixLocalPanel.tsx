@@ -23,6 +23,9 @@ export interface PhoenixLocalModelCatalogEntry {
   readonly estimatedRamBytes: number
   readonly contextWindow: number
   readonly nativeContextWindow?: number
+  readonly residentBytes?: number
+  readonly residentVramBytes?: number
+  readonly residentContextWindow?: number
   readonly capabilities?: readonly string[]
   readonly quantization?: string
   readonly parameterSize?: string
@@ -343,6 +346,12 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
           <span><b>{t('download')}:</b> {selected.backend === 'ollama' ? inOllama ? t('ollamaExisting') : t('ollamaNotDownloaded') : formatBytes(selected.sizeBytes)}</span>
           <span><b>{t('ram')}:</b> {selected.estimatedRamBytes > 0 ? formatBytes(selected.estimatedRamBytes) : t('studioUnknown')}</span>
           <span><b>{t('context')}:</b> {selected.contextWindow.toLocaleString()} tokens</span>
+          {selected.residentBytes !== undefined && selected.residentVramBytes !== undefined && (
+            <span><b>CPU / GPU (Ollama):</b> {formatBytes(selected.residentBytes - selected.residentVramBytes)} / {formatBytes(selected.residentVramBytes)}</span>
+          )}
+          {selected.residentContextWindow !== undefined && (
+            <span><b>num_ctx:</b> {selected.residentContextWindow.toLocaleString()} tokens</span>
+          )}
           <span><b>{t('inputBudget')}:</b> {inputBudget.toLocaleString()} tokens</span>
           <span><b>{t('outputBudget')}:</b> {outputBudget.toLocaleString()} tokens</span>
         </div>

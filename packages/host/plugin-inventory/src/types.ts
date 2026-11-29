@@ -472,6 +472,9 @@ export interface PhoenixLocalModelCatalogEntry {
   readonly estimatedRamBytes: number
   readonly contextWindow: number
   readonly nativeContextWindow?: number
+  readonly residentBytes?: number
+  readonly residentVramBytes?: number
+  readonly residentContextWindow?: number
   readonly capabilities?: readonly string[]
   readonly quantization?: string
   readonly parameterSize?: string
