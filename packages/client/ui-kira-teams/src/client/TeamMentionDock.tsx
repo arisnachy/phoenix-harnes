@@ -1,3 +1,4 @@
+import { FRIENDS, FinixFriend, finixNameKey, useFinixAvatarStyle } from './FinixFriends.tsx'
 /** Active KIRA Team mention picker surfaced while the composer ends in an @token. */
 import type { InjectFace, PropsLocale, PropsRuntime } from '@phoenix-ai/dsh-client-ui-slots'
 import type { TeamChatParticipant } from '@phoenix-ai/dsh-agent-team/chat-types'
@@ -56,6 +57,7 @@ type Props = PropsRuntime<'conversation.input.dock'> & InjectFace<TeamMentionDoc
 /** Suggest Kira and currently active teammates for a trailing @ mention. */
 export function TeamMentionDock({ input, sessionId, useProjection, setDraft, t }: Props) {
   const names = useLivingTeamNames()
+  const finix = useFinixAvatarStyle(String(sessionId))
   const query = mentionQueryOf(input.draft)
   const participants = useProjection('teamChatParticipants') ?? {}
   if (query === undefined) return null
@@ -73,14 +75,15 @@ export function TeamMentionDock({ input, sessionId, useProjection, setDraft, t }
       avatar: 'kira',
     })
   }
-  const companionName = 'Finix'
+  const companionName = finix ? 'Finix local' : 'Finix'
   const showFinix = input.draft.slice(0, query.start).trim() === '' && (query.text === '' || [companionName, 'finix', 'fénix', 'phoenix'].some(name => name.toLocaleLowerCase().includes(query.text)))
   const filtered = rows
     .filter((row, index, all) => all.findIndex(candidate => candidate.name.toLocaleLowerCase() === row.name.toLocaleLowerCase()) === index)
     .filter(row => query.text === '' || row.name.toLocaleLowerCase().includes(query.text))
     .sort((left, right) => left.avatar === 'kira' ? -1 : right.avatar === 'kira' ? 1 : left.name.localeCompare(right.name))
     .slice(0, 8)
-  if (filtered.length === 0 && !showFinix) return null
+  const friends = finix ? FRIENDS.filter(friend => finixNameKey(friend.name).includes(finixNameKey(query.text))) : []
+  if (filtered.length === 0 && !showFinix && friends.length === 0) return null
 
   const choose = (name: string): void => {
     const token = name.includes(' ') ? `@"${name}"` : `@${name}`
@@ -89,10 +92,13 @@ export function TeamMentionDock({ input, sessionId, useProjection, setDraft, t }
 
   return (
     <div className={css.mentionMenu} data-team-mention-picker role="listbox" aria-label={t('dock.title')}>
-      {showFinix && <button type="button" className={css.mentionRow} role="option" aria-label="@Finix" onMouseDown={event => event.preventDefault()} onClick={() => choose('finix')}>
+      {showFinix && <button type="button" className={css.mentionRow} role="option" aria-label={finix ? '@finix-local' : '@Finix'} onMouseDown={event => event.preventDefault()} onClick={() => choose(finix ? 'finix-local' : 'finix')}>
         <span className={css.mentionAvatar}><svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><path fill="#f68b2c" d="M9 10Q3 4 8 3L13 7Q13 0 18 2L19 7Q25 2 26 5L24 11Q30 17 25 24Q16 32 7 24Q1 19 9 10Z"/><ellipse cx="16" cy="19" rx="10" ry="9" fill="#ffe7bd"/><circle cx="12" cy="15" r="3" fill="#67412c"/><circle cx="20" cy="15" r="3" fill="#67412c"/><path fill="#f69b27" d="m12 21 4 4 4-4-4-2Z"/></svg></span><span className={css.mentionCopy}><strong>{companionName}</strong><span>Compañero autónomo local</span></span>
       </button>}
-      {filtered.map(row => (
+      {friends.map(friend => <button key={friend.id} type="button" className={css.mentionRow} role="option" aria-label={'@' + friend.name} onMouseDown={event => event.preventDefault()} onClick={() => choose(friend.id)}>
+        <span className={css.mentionAvatar}><FinixFriend id={friend.id} motion={false}/></span><span className={css.mentionCopy}><strong>{friend.name}</strong><span>{friend.role}</span></span>
+      </button>)}
+      {filtered.filter(row => !finix || !FRIENDS.some(friend => finixNameKey(friend.name) === finixNameKey(row.name)) && row.avatar !== 'kira').map(row => (
         <button
           type="button"
           key={row.id}
