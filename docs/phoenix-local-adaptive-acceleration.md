@@ -71,3 +71,45 @@ LLMLingua-2, RTK binary integration, automatic Strata installation,
 LocalAI multimodal wiring, VRAM-aware context tuning and continuous thermal
 control remain unverified or unimplemented. Actual Windows hardware and
 quality benchmarks remain release gates.
+
+## Optional shared external gateway (Strata, Argodrive, LocalAI)
+
+Create a private local JSON file outside the repository (example values are
+illustrative, not verified capacities):
+
+    {
+      "port": 17843,
+      "models": [
+        {"id":"strata/qwen","engine":"strata","model":"EXACT_QWEN_ID","baseURL":"http://127.0.0.1:8080/v1","contextWindow":8192,"maxTokens":512,"minFreeRamGiB":8},
+        {"id":"argodrive/deepseek","engine":"argodrive","model":"EXACT_DEEPSEEK_ID","baseURL":"http://127.0.0.1:8082/v1","contextWindow":2048,"maxTokens":256,"minFreeRamGiB":12}
+      ]
+    }
+
+Set PHOENIX_EXTERNAL_LOCAL_KEY to a private random secret of at least 16
+characters. Set backend API keys separately when required. Start only
+verified upstream servers, then run:
+
+    node scripts/phoenix-local-external-gateway.mjs PATH_TO_PRIVATE_CONFIG.json
+    node scripts/phoenix-local-profile.mjs unified http://127.0.0.1:17843/v1 argodrive/deepseek 2048 256
+
+Repeat the profile probe for each alias, supplying its configured effective
+limits. Use the existing provider configuration workflow; combine the
+verified model entries under unified-local rather than overwriting them.
+The gateway exposes configured aliases, not proof that upstream models are
+installed. The synthetic text/tool probe remains mandatory.
+
+The gateway serializes chat requests sent through this single process,
+rejects concurrent requests with HTTP 429, checks fresh free host RAM,
+caps output tokens, preserves streaming and never retries an inference.
+It does not control engine residency or prove that upstream cancellation
+actually stops work. It does not tokenize inputs, enforce a measured VRAM
+budget, unload models, coordinate requests that bypass the gateway, or
+replace the existing managed local proxy. Use the validated context in the
+provider profile; external engines must enforce their actual input limits.
+Do not start two heavyweight engines if their resident weights do not fit.
+
+    node --test scripts/phoenix-local-profile.test.mjs scripts/phoenix-local-external-gateway.test.mjs
+
+Automatic installation, WSL2/CUDA validation, global scheduling across
+managed and external runtimes, live VRAM and NVMe telemetry, model switching
+and actual hardware benchmarks remain subsequent work.
