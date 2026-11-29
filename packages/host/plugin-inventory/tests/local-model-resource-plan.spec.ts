@@ -29,4 +29,25 @@ describe('local resource plan', () => {
     expect(retainResidentContext(4096, undefined, resident, 6 * GiB, 32 * GiB)).toBe(4096)
     expect(retainResidentContext(4096, 32768, undefined, 6 * GiB, 32 * GiB)).toBe(4096)
   })
+
+  it('treats nonfinite memory telemetry as unknown and keeps the request budget', () => {
+    expect(planLocalOllamaResources(resident, 5000, Number.NaN, 32 * GiB)).toEqual({
+      contextTokens: 8192, keepAlive: '2m',
+    })
+    expect(planLocalOllamaResources(resident, 5000, 12 * GiB, Number.NaN)).toEqual({
+      contextTokens: 16_384, keepAlive: '30m',
+    })
+  })
+  it('rejects missing, nonpositive and malformed residency evidence', () => {
+    expect(planLocalOllamaResources(model, 5000, 12 * GiB, 32 * GiB).contextTokens).toBe(8192)
+    expect(retainResidentContext(4096, 32768, {}, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, { residentContextWindow: 16384 }, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, { residentContextWindow: 0, residentBytes: GiB }, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, { residentContextWindow: 1.5, residentBytes: GiB }, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, { residentContextWindow: 16384, residentBytes: 0 }, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 0, resident, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 1.5, resident, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, resident, Number.NaN, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, resident, 6 * GiB, Number.NaN)).toBe(4096)
+  })
 })
