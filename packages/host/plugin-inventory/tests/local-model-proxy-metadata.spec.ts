@@ -71,6 +71,7 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       selectedModelId: QWEN_ID,
       contextWindow: getLocalModel(QWEN_ID)?.contextWindow,
       maxTokens: getLocalModel(QWEN_ID)?.maxTokens,
+      cachePolicy: { backend: 'ollama', nativePrefixReuse: 'backend-managed', persistent: false },
     })
     expect(startCalls).toBe(0)
   })
@@ -133,6 +134,43 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(response.status).toBe(409)
     await expect(response.json()).resolves.toMatchObject({ error: { type: 'phoenix_local_model_mismatch' } })
     expect(startCalls).toBe(1)
+  })
+
+  it('reports managed GGUF policy and preserves full requests across sequential cache reuse', async () => {
+    const seen: Record<string, unknown>[] = []
+    const backend = await serve(async (request, response) => {
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(Buffer.from(chunk as Buffer))
+      seen.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>)
+      response.setHeader('content-type', 'text/event-stream')
+      response.end('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n')
+    })
+    const proxy = await startProxy(runtimeManager(GEMMA_ID, async () => `http://127.0.0.1:${port(backend)}/v1`))
+    const base = `http://127.0.0.1:${port(proxy)}/v1`
+    const metadata = await fetch(base + PHOENIX_LOCAL_METADATA_PATH, {
+      headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION },
+    })
+    await expect(metadata.json()).resolves.toMatchObject({
+      cachePolicy: { backend: 'llama-server', nativePrefixReuse: true, sharedRamCache: false, persistent: false },
+    })
+    const messages = [{ role: 'system', content: 'stable system' }, { role: 'user', content: 'unique first' }]
+    const tools = [{ type: 'function', function: { name: 'inspect', parameters: { type: 'object' } } }]
+    const payload = { model: 'phoenix-local', messages, tools, stream: true, max_tokens: 42 }
+    const send = async (body: Record<string, unknown>) => {
+      const response = await fetch(base + '/chat/completions', {
+        method: 'POST',
+        headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      expect(response.status).toBe(200)
+      expect(response.headers.get('x-phoenix-local-first-byte-ms')).toMatch(/^\d+$/)
+      expect(await response.text()).toContain('[DONE]')
+    }
+    await send(payload)
+    const second = { ...payload, messages: [messages[0], { role: 'user', content: 'unique second' }] }
+    await send(second)
+    await send({ ...second, cache_prompt: false })
+    expect(seen).toEqual([{ ...payload, cache_prompt: true }, { ...second, cache_prompt: true }, { ...second, cache_prompt: false }])
   })
 
   it('strips the internal model header before forwarding', async () => {
