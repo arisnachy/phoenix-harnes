@@ -46,3 +46,20 @@ it('shows a dismissible speech bubble for a material initiative only when minimi
   fireEvent.click(view.getByRole('button', { name: 'Descartar aviso de Finix' }))
   expect(view.queryByText('Detecté 3 tareas fallidas.')).toBeNull()
 })
+
+it('clears the conversation locally without removing the durable mission and shows a new result', async () => {
+  window.localStorage.removeItem('phoenix.finix.feed-cleared.v1')
+  let revision = '2026-11-29T12:00:00Z'
+  let summary = 'Hallazgo anterior'
+  const loadOutput = vi.fn(async () => [{id:'mission-1',title:'Mejorar PHOENIX',status:'scheduled',recurring:true,revision,recentHistory:[{status:'completed',summary}]}])
+  const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
+  await waitFor(() => expect(view.getByText('Hallazgo anterior')).toBeTruthy())
+  fireEvent.click(view.getByRole('button', {name:'Limpiar conversación de Finix'}))
+  expect(view.queryByText('Hallazgo anterior')).toBeNull()
+  expect(view.queryByText('Completado')).toBeNull()
+  view.unmount()
+  revision = '2026-11-29T13:00:00Z'; summary = 'Nuevo hallazgo'
+  const next = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
+  await waitFor(() => expect(next.getByText('Nuevo hallazgo')).toBeTruthy())
+  window.localStorage.removeItem('phoenix.finix.feed-cleared.v1')
+})

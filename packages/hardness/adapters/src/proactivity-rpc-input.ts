@@ -111,8 +111,13 @@ export function parseFinixChat(input: unknown, now = Date.now()): CreateProactiv
   exactKeys(row, ['sessionId', 'instruction'])
   const sessionId = boundedString(row.sessionId, 'sessionId', 128)
   if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) throw new Error('invalid sessionId')
-  const instruction = boundedString(row.instruction, 'instruction', 6000)
-  return { title: instruction.replace(/\s+/gu, ' ').slice(0, 110), instruction,
+  const message = boundedString(row.instruction, 'instruction', 6000)
+  // Explicit syntax: no implicit scheduling from model output or ordinary chat.
+  const mission = /^misi[oó]n(?:\s+cada\s+(\d{1,3})\s+horas?)?\s*:\s*(.*)$/isu.exec(message)
+  const hours = mission ? Number(mission[1] ?? 1) : 0
+  if (mission && (!Number.isSafeInteger(hours) || hours < 1 || hours > 168)) throw new Error('Finix mission interval must be 1–168 hours')
+  const instruction = mission ? boundedString(mission[2], 'mission instruction', 6000) : message
+  return { ...(mission ? { recurrence: { kind: 'interval' as const, everyMs: hours * 3600_000 } } : {}), title: instruction.replace(/\s+/gu, ' ').slice(0, 110), instruction,
     runAt: new Date(now).toISOString(), createdBy: 'user', targetAgentId: sessionId,
     executionPolicy: 'companion-local', delivery: 'work', attentionMode: 'result',
     visibility: 'visible', catchUp: 'latest' }

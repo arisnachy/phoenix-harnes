@@ -20,6 +20,14 @@ export function companionPose(items: readonly ProactivityAttentionItem[]): Masco
   return 'ready'
 }
 const statusText: Record<string, string> = { scheduled: 'En espera de ejecución', running: 'Trabajando', completed: 'Completado', failed: 'Necesita atención', paused: 'Pausado', cancelled: 'Cancelado' }
+const CLEAR_KEY = 'phoenix.finix.feed-cleared.v1'
+function readCleared(): Map<string, string> {
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(CLEAR_KEY) ?? '[]')
+    return new Map(Array.isArray(value) ? value.filter((entry): entry is [string, string] => Array.isArray(entry) && entry.length === 2 && entry.every(v => typeof v === 'string')).slice(-500) : [])
+  } catch { return new Map() }
+}
+function outputRevision(row: FinixOutput): string { return row.revision ?? row.status }
 export function CompanionDock({ open, hero = false, available = true, team, onToggle, loadOutput }: Props) {
   const id = useId()
   const feed = useRef<HTMLDivElement>(null)
@@ -31,6 +39,15 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const [editingName, setEditingName] = useState(false)
   const [draftName, setDraftName] = useState(name)
   const [rows, setRows] = useState<readonly FinixOutput[]>([])
+  const [cleared, setCleared] = useState(readCleared)
+  const visibleRows = rows.filter(row => cleared.get(row.id) !== outputRevision(row) && (!row.resident || row.initiative !== undefined))
+  const clearConversation = (): void => {
+    const next = new Map(cleared)
+    for (const row of rows) { next.delete(row.id); next.set(row.id, outputRevision(row)) }
+    const bounded = new Map([...next].slice(-500))
+    setCleared(bounded)
+    try { window.localStorage.setItem(CLEAR_KEY, JSON.stringify([...bounded])) } catch { /* Current view still clears. */ }
+  }
   useEffect(() => {
     if (open && follow.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight
   }, [open, rows])
@@ -57,7 +74,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const running = !error && rows.some(row => row.status === 'running')
   const pose: MascotPose = running ? 'plan' : !error && rows.some(row => row.status === 'failed') ? 'tools' : 'ready'
   const alias = name.toLowerCase().replace(/ /g, '-')
-  const notice = !error ? rows.find(row => row.resident && row.initiative !== undefined)?.initiative : undefined
+  const notice = !error ? visibleRows.find(row => row.resident && row.initiative !== undefined)?.initiative : undefined
   const [acknowledged, setAcknowledged] = useState<string | undefined>()
   useEffect(() => { if (open && notice !== undefined) setAcknowledged(notice) }, [open, notice])
   const showNotice = !open && notice !== undefined && notice !== acknowledged
@@ -67,6 +84,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
       <div className={css.heading}>
         <span className={css.avatar}><LivingMascot pose={pose} /></span>
         <div className={css.identity}><strong>{name}</strong><small>{running ? 'Trabajando localmente' : !error && rows.some(row => row.resident && row.status === 'scheduled') ? 'Supervisión residente programada' : 'Tu compañero autónomo'}</small></div>
+        <button type="button" className={css.rename} aria-label="Limpiar conversación de Finix" title="Limpiar solo la vista, sin cancelar misiones" onClick={clearConversation}>⌫</button>
         <button type="button" className={css.rename} aria-label="Personalizar nombre de Finix" onClick={() => { setDraftName(name); setEditingName(value => !value) }}>✎</button>
         <button type="button" className={css.close} aria-label="Cerrar salida de Finix" onClick={onToggle}>×</button>
       </div>
@@ -79,16 +97,17 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
       }}>
         {error && <p role="status">{error}. Se muestran los últimos resultados disponibles.</p>}
         {!loaded && !error && <p>Consultando el Host…</p>}
-        {loaded && rows.length === 0 && <p>Aún no hay respuestas registradas.</p>}
-        {[...rows].reverse().map(row => <article className={row.resident ? css.resident : css.thread} key={row.id}>
-          {!row.resident && <div className={css.request}>{row.title}</div>}
+        {loaded && visibleRows.length === 0 && <p>Tu conversación está limpia. Las misiones continúan activas.</p>}
+        {[...visibleRows].reverse().map(row => <article className={row.resident ? css.resident : css.thread} key={row.id}>
+          {!row.resident && <div className={css.request}>{row.recurring ? 'Misión · ' : ''}{row.title}</div>}
           <div className={css.byline}><span className={css.miniAvatar}><LivingMascot pose={row.status === 'running' && !error ? 'plan' : row.status === 'failed' ? 'tools' : 'ready'} /></span><strong>{name}</strong><span>· {row.resident ? 'Iniciativa propia' : 'Respuesta'}</span></div>
-          {row.recentHistory.filter(item => item.summary !== undefined || item.error !== undefined).slice(-1).map((item, i) =>
+          {row.resident && row.initiative && <div className={css.result}>{row.initiative}</div>}
+          {!row.resident && row.recentHistory.filter(item => item.summary !== undefined || item.error !== undefined).slice(-1).map((item, i) =>
             <div className={css.result} key={i}><MarkdownText text={item.summary ?? item.error ?? ''} /></div>)}
-          <span className={css.state}>{error ? 'Estado anterior · sin conexión actual' : row.resident && row.status === 'scheduled' ? 'Próxima comprobación pendiente' : statusText[row.status] ?? row.status}</span>
+          {(error || row.status === 'running' || row.status === 'failed' || row.status === 'paused' || row.status === 'cancelled') && <span className={css.state}>{error ? 'Estado anterior · sin conexión actual' : statusText[row.status] ?? row.status}</span>}
         </article>)}
       </div>
-      <p className={css.hint}>Elige @finix{alias !== 'finix' && <> o @{alias}</>} una vez; luego continúa desde el input principal.</p>
+      <p className={css.hint}>Elige @finix{alias !== 'finix' && <> o @{alias}</>} una vez; luego continúa desde el input principal. Usa «misión: objetivo» para una revisión cada hora.</p>
     </section>}
     {showNotice && <div className={css.speech} role="status" data-finix-initiative-bubble=""><button type="button" className={css.speechText} onClick={onToggle}><strong>{name}</strong><span>{notice}</span></button><button type="button" className={css.speechClose} aria-label="Descartar aviso de Finix" onClick={() => setAcknowledged(notice)}>×</button></div>}
     <button type="button" className={css.launcher} aria-label={open ? 'Ocultar Finix' : 'Abrir Finix'} aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle} title={name}>
