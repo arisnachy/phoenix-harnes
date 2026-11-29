@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { availableParallelism } from 'node:os'
+import { acceleratorArgs, type LocalAccelerator } from './accelerator.js'
 import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, type OllamaDiscoveredModel } from './catalog.js'
 import {
   LocalModelRuntimeFault,
@@ -50,6 +51,8 @@ export interface LocalModelRuntimeManagerDependencies {
   freeMemoryBytes(): number
   /** Installed RAM; optional for existing injected runtime adapters. */
   totalMemoryBytes?(): number
+  /** Optional verified hardware acceleration for managed GGUF only. */
+  prepareAccelerator?(): Promise<LocalAccelerator | undefined>
   /** Available logical CPUs, honoring OS affinity where supported. */
   availableCpuThreads?(): number
 }
@@ -113,6 +116,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private persistent: LocalModelPersistentState
   private current: LocalModelRuntimeSnapshot
   private server: LocalServerHandle | undefined
+  private startGeneration = 0
   private ensureRunningPromise: Promise<string> | undefined
   private lastOllamaCatalogRead = 0
   private ollamaCatalogInflight: Promise<LocalModelRuntimeSnapshot> | undefined
@@ -398,7 +402,16 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
 
     this.publishPhase('starting')
+    const generation = ++this.startGeneration
+    const accelerator = await this.dependencies.prepareAccelerator?.().catch(() => undefined)
+    const assertCurrent = (): void => {
+      if (generation !== this.startGeneration || this.persistent.selectedModelId !== model.id || this.persistent.mode === 'off') {
+        throw new LocalModelRuntimeFault('start-cancelled', 'El inicio de Phoenix Local fue cancelado.')
+      }
+    }
+    assertCurrent()
     const port = await this.dependencies.allocatePort()
+    assertCurrent()
     const base = `http://127.0.0.1:${String(port)}`
     const cpu = localCpuThreadProfile(this.dependencies.availableCpuThreads?.() ?? availableParallelism())
     const args = [
@@ -417,38 +430,50 @@ class RuntimeManager implements LocalModelRuntimeManager {
       '--cache-type-k', 'q8_0',
       '--cache-type-v', 'q8_0',
     ]
-    let handle: LocalServerHandle | undefined
-    try {
-      handle = this.dependencies.spawnServer(executablePath, args, (processError) => {
-        if (this.server !== handle) return
-        this.server = undefined
-        if (this.current.phase === 'stopping') return
-        const exitFault = new LocalModelRuntimeFault(
-          'runtime-exited',
-          processError?.message ?? 'El proceso de Phoenix Local terminó inesperadamente.',
-        )
-        const publicError: LocalModelRuntimeError = { code: exitFault.code, message: exitFault.message }
-        const { pid: _pid, port: _port, baseUrl: _baseUrl, progress: _progress, ...rest } = this.current
-        this.publish({ ...rest, phase: 'error', error: publicError })
-      })
-      this.server = handle
-      await this.dependencies.probeHealth(base, HEALTH_TIMEOUT_MS)
-      const pid = handle.pid
-      this.publish({
-        ...this.current,
-        phase: 'running',
-        port,
-        baseUrl: `${base}/v1`,
-        ...(pid === undefined ? {} : { pid }),
-      })
-      return this.snapshot()
-    } catch (error) {
-      if (handle !== undefined) await handle.stop().catch(() => undefined)
-      if (this.server === handle) this.server = undefined
-      const runtimeError = fault(error, 'start-failed', 'Phoenix Local no pudo iniciar llama-server.')
-      this.publishError(runtimeError)
-      throw runtimeError
+    const candidates = accelerator === undefined ? [undefined] : [accelerator, undefined]
+    for (const candidate of candidates) {
+      assertCurrent()
+      this.publishPhase('starting')
+      let handle: LocalServerHandle | undefined
+      try {
+        handle = this.dependencies.spawnServer(candidate?.executable ?? executablePath,
+          candidate === undefined ? args : [...args, ...acceleratorArgs(candidate)], (processError) => {
+          if (this.server !== handle) return
+          this.server = undefined
+          if (this.current.phase === 'stopping') return
+          const exitFault = new LocalModelRuntimeFault(
+            'runtime-exited',
+            processError?.message ?? 'El proceso de Phoenix Local terminó inesperadamente.',
+          )
+          const publicError: LocalModelRuntimeError = { code: exitFault.code, message: exitFault.message }
+          const { pid: _pid, port: _port, baseUrl: _baseUrl, progress: _progress, ...rest } = this.current
+          this.publish({ ...rest, phase: 'error', error: publicError })
+        })
+        this.server = handle
+        await this.dependencies.probeHealth(base, HEALTH_TIMEOUT_MS)
+        assertCurrent()
+        if (this.server !== handle) throw new LocalModelRuntimeFault('runtime-exited', 'El runtime terminó durante el inicio.')
+        const pid = handle.pid
+        const { error: _error, ...rest } = this.current
+        this.publish({
+          ...rest,
+          phase: 'running',
+          port,
+          baseUrl: `${base}/v1`,
+          ...(pid === undefined ? {} : { pid }),
+        })
+        return this.snapshot()
+      } catch (error) {
+        if (this.server === handle) this.server = undefined
+        if (handle !== undefined) await handle.stop()
+        assertCurrent()
+        if (candidate !== undefined) continue
+        const runtimeError = fault(error, 'start-failed', 'Phoenix Local no pudo iniciar llama-server.')
+        this.publishError(runtimeError)
+        throw runtimeError
+      }
     }
+    throw new LocalModelRuntimeFault('start-failed', 'No hay un runtime local disponible.')
   }
 
   async ensureRunning(): Promise<string> {
@@ -479,6 +504,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async stop(): Promise<LocalModelRuntimeSnapshot> {
+    this.startGeneration++
     const handle = this.server
     if (handle === undefined) {
       // Ollama is an external user-owned service: disconnect without killing it.
