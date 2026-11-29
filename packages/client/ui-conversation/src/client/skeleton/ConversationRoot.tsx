@@ -165,7 +165,7 @@ export function ConversationRoot({
   const matchesAppFilter = (label: string): boolean => label.toLocaleLowerCase().includes(appFilter.trim().toLocaleLowerCase())
   const [visualActive, setVisualActive] = useState(false)
   // Collapsing on the FIRST keystroke blocks the input's first paint.
-  // Only a first locally admitted submission in a blank session can arm focus.
+  // The first locally admitted submission in each opened chat arms focus.
   const [awaitingFirstBubbleFor, setAwaitingFirstBubbleFor] = useState<SessionId | undefined>()
   const [firstBubbleSettledFor, setFirstBubbleSettledFor] = useState<SessionId | undefined>()
   const firstSendGuard = useRef({
@@ -192,7 +192,7 @@ export function ConversationRoot({
   useEffect(() => {
     const guard = firstSendGuard.current
     if (sessionId === undefined || pendingSubmitAt === undefined || guard.sessionId !== sessionId
-      || !guard.wasBlank || guard.armed) return
+      || guard.armed) return
     guard.armed = true
     setAwaitingFirstBubbleFor(sessionId)
   }, [sessionId, pendingSubmitAt])
@@ -442,7 +442,7 @@ export function ConversationRoot({
     }
   }, [hasDraft, sessionId])
   const headerHasDraft = hasDraft && headerDraftReady !== undefined && headerDraftReady.sessionId === sessionId
-  const firstSendPending = firstSendGuard.current.armed && firstBubbleSettledFor !== sessionId
+  const firstSendPending = firstSendGuard.current.wasBlank && firstSendGuard.current.armed && firstBubbleSettledFor !== sessionId
   const headerAutoCompact = hero
     ? !firstSendPending
     : firstBubbleSettledFor === sessionId
