@@ -513,6 +513,12 @@ export function fitPhoenixLocalTextTurn(
   contextWindow: number,
   desiredMaxOutput: number,
 ): ContextBudgetFit {
+  // Preserve complete observations and skill catalogs on roomy models when
+  // the original request fits. Small windows keep their eager compression.
+  if (contextWindow >= 32_768 && Number.isFinite(contextWindow)) {
+    const intact = fitPhoenixLocalHeadroom(options, contextWindow, desiredMaxOutput, false)
+    if (intact.estimatedTokens <= intact.inputBudgetTokens) return intact
+  }
   // Budget against the actual local reserve before selecting schemas. The generic
   // fitter uses a different safety margin and can discard the gateway too early.
   const gateway = options.tools?.find(tool => tool.name === 'tool_search')

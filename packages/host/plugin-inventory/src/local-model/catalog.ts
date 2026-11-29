@@ -200,3 +200,47 @@ export function getRuntimeManifest(platform: string, arch: string): LocalRuntime
   if (platform === 'win32' && arch === 'x64') return WINDOWS_X64_LLAMA_CPP
   return undefined
 }
+
+/** Estimate FP16 attention KV bytes/token with allocator headroom from the exact
+ * model architecture. This is a conservative RAM estimate, not measured VRAM.
+ * @param info - Ollama model_info metadata.
+ * @returns Estimated bytes per token, or undefined for incomplete geometry.
+ */
+export function estimateLocalKvBytesPerToken(info: Record<string, unknown>): number | undefined {
+  const arch = info['general.architecture']
+  if (typeof arch !== 'string' || !arch) return undefined
+  const integer = (key: string): number | undefined => {
+    const v = info[arch + '.' + key]
+    return typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : undefined
+  }
+  const layers = integer('block_count')
+  const heads = integer('attention.head_count')
+  const kvHeads = integer('attention.head_count_kv') ?? heads
+  const embedding = integer('embedding_length')
+  const inferred = embedding !== undefined && heads !== undefined && embedding % heads === 0 ? embedding / heads : undefined
+  const key = integer('attention.key_length') ?? inferred
+  const value = integer('attention.value_length') ?? inferred
+  if (layers === undefined || heads === undefined || kvHeads === undefined || kvHeads > heads
+    || key === undefined || value === undefined) return undefined
+  const estimate = Math.ceil(layers * kvHeads * (key + value) * 2 * 1.25)
+  return Number.isSafeInteger(estimate) ? Math.max(65_536, estimate) : undefined
+}
+
+/** Compute the effective window from model metadata and RAM, not a fixed 16K
+ * ceiling. Unknown geometry uses the previous cautious tiers.
+ * @param native - Native model context capacity.
+ * @param free - OS-reported available memory in bytes.
+ * @param weights - Model artifact size in bytes.
+ * @param kv - Estimated KV bytes per token.
+ * @returns Operational window, bounded by native capacity.
+ */
+export function resolveAdaptiveLocalContext(native: number | undefined, free: number, weights: number, kv?: number): number {
+  const limit = native !== undefined && Number.isSafeInteger(native) && native > 0 ? native : 4_096
+  const memory = Number.isFinite(free) ? Math.max(0, free) : 0
+  const fallback = memory < 4_000_000_000 ? 4_096 : memory < 8_000_000_000 ? 8_192 : 16_384
+  if (kv === undefined || !Number.isFinite(kv) || kv <= 0 || !Number.isFinite(weights) || weights <= 0) return Math.min(limit, fallback)
+  const reserve = Math.max(2_000_000_000, Math.ceil(memory * 0.25))
+  const available = Math.max(0, memory - reserve - Math.ceil(weights * 1.15))
+  const tokens = Math.floor(available / Math.max(65_536, kv) / 4_096) * 4_096
+  return Math.min(limit, Math.max(4_096, tokens))
+}

@@ -153,6 +153,29 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
   return renderCacheFriendlyPrompt({ ...assembly, sections })
 }
 
+/** Retain full scoped guidance when the prepared effective window can fit it.
+ * @param assembly - Scoped prompt and tools.
+ * @param messages - Model-visible history.
+ * @param contextWindow - Prepared effective context.
+ * @param maxTokens - Prepared output budget.
+ * @param userText - Current user request.
+ * @param fastConversation - Lightweight conversation classification.
+ * @returns Full or compact prompt without modifying the prepared call.
+ */
+export function renderAdaptiveLocalHarnessPrompt(
+  assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined,
+  maxTokens: number | undefined, userText: string, fastConversation: boolean,
+): string {
+  if (!fastConversation && !isLocalCapabilityOverview(userText.normalize('NFD').replace(/\p{Diacritic}/gu, ''))
+    && contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow >= 32_768) {
+    const full = renderCacheFriendlyPrompt(assembly)
+    const estimate = Math.ceil(tokenInputInventory(full, assembly.tools, messages).approximateInputTokens * 4 / 3.5)
+    const output = Math.min(maxTokens ?? 2_048, Math.floor(contextWindow / 4))
+    if (estimate + output + 4_608 <= Math.floor(contextWindow * 0.9)) return full
+  }
+  return renderLocalHarnessPrompt(assembly, userText, fastConversation)
+}
+
 function isLocalCapabilityOverview(text: string): boolean {
   return /^\s*[¿?]*\s*(?:(?:tu\s+)?puedes\s+usar\s+herr[ae]mientas|que\s+herr[ae]mientas\s+(?:puedes\s+usar|tienes)|can\s+you\s+use\s+tools|what\s+tools\s+(?:can\s+you\s+use|do\s+you\s+have))[?!.\s]*$/iu.test(text)
 }
@@ -986,7 +1009,8 @@ export class ReactLoopAgent implements Agent {
         tools = tools.filter(tool => tool.name === 'tool_search' || tool.name === 'system_runtime_inspect')
         assembly = { ...assembly, tools }
       }
-      system = renderLocalHarnessPrompt(assembly, incomingUserText, fastConversation)
+      system = renderAdaptiveLocalHarnessPrompt(assembly, boundaryMessages, preparedCall?.context?.contextWindow,
+        config.maxTokens, incomingUserText, fastConversation)
     }
     const header = canonicalHeader({
       config,
