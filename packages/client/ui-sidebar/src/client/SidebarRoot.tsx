@@ -332,8 +332,8 @@ export function SidebarRoot({
           const title=entry.label??nativeLabel(entry.target)
           return <button key={entry.id} type="button" className={css.navLink} aria-label={title} title={wide?undefined:title}
             onClick={()=>navigateNative(entry.target)} data-native-menu-id={entry.id}>
-            {entry.target==='home'?<svg viewBox="0 0 24 24" width={wide?19:18} height={wide?19:18} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg>
-              :entry.target==='tasks'?<svg viewBox="0 0 24 24" width={wide?19:18} height={wide?19:18} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+            {entry.target==='home'?<svg viewBox="0 0 24 24" width={wide?19:18} height={wide?19:18} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg>
+              :entry.target==='tasks'?<svg viewBox="0 0 24 24" width={wide?19:18} height={wide?19:18} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
               :entry.target==='connectors'?<IconPlugOutline16 size={wide?19:18}/>
               :entry.target==='team'?<IconAgentPresetOutline16 size={wide?19:18}/>
               :entry.target==='library'?<IconFolderOpenOutline16 size={wide?19:18}/>
@@ -343,7 +343,13 @@ export function SidebarRoot({
         })}
         <button type="button" className={clsx(css.navLink, css.companionLink)} aria-label="Fénix · compañero de trabajo" title={!wide ? 'Fénix' : undefined}
           onClick={() => window.dispatchEvent(new Event('phoenix:open-companion'))}>
-          <svg viewBox="0 0 24 24" width={wide ? 19 : 18} height={wide ? 19 : 18} aria-hidden="true"><path fill="#f98b2c" d="M7 8Q2 4 5 3L9 6Q8 1 13 2L13 6Q17 2 19 5L17 8A9 9 0 1 1 7 8Z"/><ellipse cx="12" cy="15" rx="7" ry="6" fill="#ffedc2"/><ellipse cx="9" cy="13" rx="2.3" ry="3" fill="#693b24"/><ellipse cx="15" cy="13" rx="2.3" ry="3" fill="#693b24"/><circle cx="8.4" cy="12" r=".8" fill="white"/><circle cx="14.4" cy="12" r=".8" fill="white"/><path d="M10 17l2-2 2 2-2 2Z" fill="#e7a12d"/></svg>
+          <svg viewBox="0 0 24 24" width={wide ? 19 : 18} height={wide ? 19 : 18} aria-hidden="true">
+            <path d="M5 10 4 3l6 4 2-4 2 4 6-4-1 7a9 9 0 1 1-14 0Z" fill="#D7BB80" stroke="#8C713F" strokeWidth="1.2" strokeLinejoin="round"/>
+            <path d="M6 12c1.7-2.4 4.2-2 6 0 1.8-2 4.3-2.4 6 0 2.8 5-1.5 8-6 8s-8.8-3-6-8Z" fill="#FFF8E8"/>
+            <ellipse cx="9" cy="13.5" rx="1.6" ry="2" fill="#35312B"/><ellipse cx="15" cy="13.5" rx="1.6" ry="2" fill="#35312B"/>
+            <circle cx="8.5" cy="12.9" r=".55" fill="#fff"/><circle cx="14.5" cy="12.9" r=".55" fill="#fff"/>
+            <path d="m10.5 16 1.5 1.7 1.5-1.7" fill="#B18A42" stroke="#8C713F" strokeWidth=".6" strokeLinejoin="round"/>
+          </svg>
           {wide && <span>Fénix</span>}
         </button>
         {wide&&nativeRecovery!=='healthy'&&<div className={css.iconEditor} role="status">
