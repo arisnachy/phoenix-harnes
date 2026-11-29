@@ -4,6 +4,15 @@ import { WELCOME_NOTICE_COPY } from '../onboarding-copy.ts'
 
 /** English strings (the key-set source of truth for this pair). */
 export const en = {
+  cliNav: "CLI agents and accounts",
+  cliIntro: "Live account routes from the Host; registration does not prove executable availability.",
+  cliRefresh: "Refresh",
+  cliEmpty: "No CLI account routes registered.",
+  cliError: "Could not read the Host authorization catalog.",
+  cliLoading: "Reading Host authorization catalog…",
+  cliStored: "Stored authorization",
+  cliMissing: "No stored authorization",
+  cliManage: "Manage external integrations",
   eclipseLegacyHost: 'The Host is running an older Phoenix build. Eclipse will save through the compatibility namespace until the Host is restarted.',
   eclipseLegacySaved: 'Eclipse was saved through compatibility mode. Update and restart the Phoenix Host.',
   eclipseHostUnavailable: 'Eclipse settings are unavailable on the running Host. Update Phoenix and restart the Host and browser.',
@@ -200,6 +209,15 @@ export type ModelsKey = keyof typeof en
 
 /** Chinese strings (same keys as {@link en}). */
 export const zh: { [Key in keyof typeof en]: string } = {
+  cliNav: "CLI 智能体与账户",
+  cliIntro: "Host 实时账户路由；注册不代表可执行程序可用。",
+  cliRefresh: "刷新",
+  cliEmpty: "没有已注册的 CLI 账户路由。",
+  cliError: "无法读取 Host 授权目录。",
+  cliLoading: "正在读取 Host 授权目录…",
+  cliStored: "已保存授权",
+  cliMissing: "无已保存授权",
+  cliManage: "管理外部集成",
   eclipseLegacyHost: '当前 Host 版本较旧；Eclipse 会通过兼容设置保存，直到 Host 完整重启。',
   eclipseLegacySaved: '已通过兼容模式保存 Eclipse。请更新并重启 Phoenix Host。',
   eclipseHostUnavailable: '当前 Host 未注册 Eclipse 设置；请更新并完整重启 Phoenix Host 和浏览器。',
@@ -394,6 +412,15 @@ export const zh: { [Key in keyof typeof en]: string } = {
 /** Spanish strings. Specialist validation copy inherits English until its
  * dedicated translation lands; all primary provider and model flows are native. */
 export const es: { [Key in keyof typeof en]: string } = {
+  cliNav: "Agentes CLI y cuentas",
+  cliIntro: "Rutas reales de cuentas del Host; el registro no confirma la disponibilidad de un ejecutable.",
+  cliRefresh: "Actualizar",
+  cliEmpty: "No hay rutas de cuentas CLI registradas.",
+  cliError: "No se pudo leer el catálogo de autorización del Host.",
+  cliLoading: "Consultando el catálogo de autorización del Host…",
+  cliStored: "Autorización guardada",
+  cliMissing: "Sin autorización guardada",
+  cliManage: "Gestionar integraciones externas",
   ...en,
   eclipseLegacyHost: 'El servidor Phoenix es anterior a esta interfaz. Eclipse guardará mediante el modo compatible hasta reiniciar el servidor actualizado.',
   eclipseLegacySaved: 'Preferencias de Eclipse guardadas mediante compatibilidad. Actualiza y reinicia el servidor Phoenix.',
