@@ -5,6 +5,9 @@ import path from 'node:path'
 import net from 'node:net'
 import type { LocalThinkingCapabilities } from './types.js'
 import { createLocalModelPaths } from './paths.js'
+import { prepareWindowsVulkan } from './accelerator.js'
+import { planManagedContext } from './context-plan.js'
+import { prepareDflashDraft } from './dflash-draft.js'
 import { comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext, parseOllamaResidency, type OllamaDiscoveredModel } from './catalog.js'
 import { createLocalModelStateStore } from './state.js'
 import { downloadVerifiedArtifact } from './download.js'
@@ -349,5 +352,9 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     deleteOllamaModel: deleteInstalledOllamaModel,
     readOllamaThinking: readOllamaThinkingCapabilities,
     freeMemoryBytes: freemem,
+    resolveManagedContext: (model, free) => planManagedContext(model.contextWindow, free, model.sizeBytes),
+    prepareAcceleratedRuntime: () => prepareWindowsVulkan(paths),
+    speculativeNgram: process.env['PHOENIX_LOCAL_SPECULATION'] === 'ngram',
+    prepareDflashDraft: modelId => prepareDflashDraft(paths, modelId, freemem()),
   })
 }

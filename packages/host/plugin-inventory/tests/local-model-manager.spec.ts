@@ -42,6 +42,25 @@ function harness(initial?: Partial<LocalModelPersistentState>) {
 }
 
 describe('LocalModelRuntimeManager', () => {
+  it('tries DFlash automatically and keeps the same GPU and model on failure', async () => {
+    const id = 'qwen3.5-4b-q4-k-m'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'gpu-server.exe')
+    dependencies.prepareDflashDraft = vi.fn(async () => 'draft.gguf')
+    vi.mocked(dependencies.probeHealth).mockRejectedValueOnce(new Error('unsupported draft'))
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    const calls = vi.mocked(dependencies.spawnServer).mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.[0]).toBe('gpu-server.exe')
+    expect(calls[0]?.[1]).toEqual(expect.arrayContaining(['--spec-type', 'draft-dflash', '--spec-draft-model', 'draft.gguf']))
+    expect(calls[1]?.[0]).toBe('gpu-server.exe')
+    expect(calls[1]?.[1]).not.toContain('draft-dflash')
+    await manager.stop()
+    await manager.ensureRunning()
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[2]?.[0]).toBe('gpu-server.exe')
+  })
+
   it('bounds generation and prefill threads while preserving a CPU for the Host', () => {
     expect(localCpuThreadProfile(8)).toEqual({ generation: 4, prefill: 7 })
     expect(localCpuThreadProfile(1)).toEqual({ generation: 1, prefill: 1 })
@@ -303,5 +322,46 @@ describe('LocalModelRuntimeManager', () => {
     await manager.deleteOllamaModel(id)
     expect(dependencies.deleteOllamaModel).toHaveBeenCalledTimes(1)
     expect(dependencies.deleteOllamaModel).toHaveBeenCalledWith(tag)
+  })
+})
+
+describe('verified local acceleration', () => {
+  it('uses GPU fitting with unchanged context', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'vulkan-llama-server.exe')
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![0]).toBe('vulkan-llama-server.exe')
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![1]).toEqual(expect.arrayContaining([
+      '--ctx-size', '131072', '--parallel', '1', '--n-gpu-layers', 'auto', '--fit-target', '1024',
+    ]))
+  })
+
+  it('stops an unhealthy GPU candidate and falls back to CPU once', async () => {
+    const { dependencies, server } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'vulkan-llama-server.exe')
+    vi.mocked(dependencies.probeHealth).mockRejectedValueOnce(new Error('GPU unavailable'))
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    expect(server.stop).toHaveBeenCalledTimes(1)
+    expect(dependencies.spawnServer).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[1]![1]).toEqual(expect.arrayContaining([
+      '--ctx-size', '131072', '--n-gpu-layers', '0',
+    ]))
+    expect(manager.snapshot().phase).toBe('running')
+  })
+})
+
+describe('managed GGUF adaptive context', () => {
+  it('pins metadata before launch and does not change it while memory fluctuates', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.resolveManagedContext = vi.fn((_model, free) => free > 10e9 ? 16384 : 4096)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
+    dependencies.freeMemoryBytes = vi.fn(() => 9e9)
+    await manager.ensureRunning()
+    expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![1]).toEqual(expect.arrayContaining(['--ctx-size', '16384']))
+    expect(dependencies.resolveManagedContext).toHaveBeenCalledTimes(1)
   })
 })

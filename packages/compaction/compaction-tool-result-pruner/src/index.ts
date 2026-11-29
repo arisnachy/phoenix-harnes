@@ -40,6 +40,27 @@ interface SnapshotCandidate {
   readonly event: SessionEvent<'tool/result'>
 }
 
+/** Select exact diagnostic lines from a terminal log's omitted middle.
+ * No model calls, no changes to the original event, no interpretation of code.
+ */
+function diagnosticMiddle(text: string, head: number, tail: number, budget: number): string {
+  const heading = '\n[Exact terminal diagnostics from omitted middle]\n'
+  if (budget <= codePointLength(heading)) return ''
+  const points = Array.from(text)
+  const middle = points.slice(head, points.length - tail).join('')
+  // Drop boundary fragments so every retained diagnostic is a complete line.
+  const lines = middle.split(/\r?\n/u).slice(1, -1)
+  const seen = new Set<string>()
+  let output = heading
+  for (const line of lines) {
+    if (!/\b(?:error|fatal|failed|exception|traceback|panic|out of memory|assertion)\b/iu.test(line) || seen.has(line)) continue
+    if (codePointLength(line) > 512 || codePointLength(output) + codePointLength(line) + 1 > budget) continue
+    seen.add(line)
+    output += line + '\n'
+  }
+  return seen.size > 0 ? output : ''
+}
+
 /** Deterministic head/middle/tail pruning for current tool-result surface nodes. */
 export class ToolResultPruner extends Service {
   // The token meter prices each shadowed node for its logged shadow-price
@@ -81,11 +102,18 @@ export class ToolResultPruner extends Service {
    * @returns pruned content, or `null` when the text is within budget.
    */
   pruneContent(blocks: readonly ContentBlock[]): ContentBlock[] | null {
+    return this.pruneContentInternal(blocks, false)
+  }
+
+  private pruneContentInternal(blocks: readonly ContentBlock[], retainDiagnostics: boolean): ContentBlock[] | null {
     const totalChars = this.measureContent(blocks)
     if (totalChars <= this.config.thresholdChars) return null
 
     const removedStart = this.config.headChars
     const removedEnd = totalChars - this.config.tailChars
+    const diagnosticBudget = this.config.thresholdChars - this.config.headChars - this.config.tailChars - codePointLength(PRUNE_MARKER)
+    const diagnostics = retainDiagnostics && blocks.length === 1 && blocks[0]?.type === 'text'
+      ? diagnosticMiddle(blocks[0].text, removedStart, this.config.tailChars, diagnosticBudget) : ''
     const pruned: ContentBlock[] = []
     let consumed = 0
     let markerInserted = false
@@ -102,7 +130,7 @@ export class ToolResultPruner extends Service {
       const headEnd = Math.min(points.length, Math.max(0, removedStart - blockStart))
       const tailStart = Math.min(points.length, Math.max(0, removedEnd - blockStart))
       const intersectsRemoved = blockStart < removedEnd && blockEnd > removedStart
-      const marker = intersectsRemoved && !markerInserted ? PRUNE_MARKER : ''
+      const marker = intersectsRemoved && !markerInserted ? PRUNE_MARKER + diagnostics : ''
       if (marker.length > 0) markerInserted = true
       const text = points.slice(0, headEnd).join('')
         + marker
@@ -141,11 +169,15 @@ export class ToolResultPruner extends Service {
       if (event?.type === 'tool/result') candidates.push({ seq, event })
     }
 
+    const terminalCalls = new Set<string>()
+    for (const event of session.events) {
+      if (event.type === 'tool/call' && /^(?:bash|pwsh|powershell|shell|terminal)$/iu.test(event.data.name)) terminalCalls.add(event.data.callId)
+    }
     const pruned: PrunedEntry[] = []
     let charsRemoved = 0
     for (const { seq, event } of candidates) {
       const result = event.data.message.content[0]
-      const content = this.pruneContent(result.content)
+      const content = this.pruneContentInternal(result.content, terminalCalls.has(event.data.message.source.callId))
       if (content === null) continue
       const charsBefore = this.measureContent(result.content)
       const charsAfter = this.measureContent(content)

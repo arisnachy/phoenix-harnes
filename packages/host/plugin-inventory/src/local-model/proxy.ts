@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
@@ -151,7 +152,7 @@ async function forward(
         })
         return
       }
-      const selected = getLocalModel(manager.snapshot().selectedModelId)
+      const selected = manager.selectedModelMetadata?.() ?? getLocalModel(manager.snapshot().selectedModelId)
       if (selected === undefined) {
         jsonResponse(response, 409, { error: { message: 'Phoenix Local no reconoce el modelo seleccionado.' } })
         return
@@ -165,7 +166,7 @@ async function forward(
     }
     const body = await readBody(request)
     const runtime = manager.snapshot()
-    const selected = getLocalModel(runtime.selectedModelId)
+    const selected = manager.selectedModelMetadata?.() ?? getLocalModel(runtime.selectedModelId)
     const requestedModel = request.headers[PHOENIX_LOCAL_MODEL_HEADER]
     const requestedModelId = Array.isArray(requestedModel) ? requestedModel[0] : requestedModel
     if (requestedModelId !== undefined && requestedModelId !== runtime.selectedModelId) {
@@ -189,6 +190,7 @@ async function forward(
       return
     }
     const backendBaseUrl = await manager.ensureRunning()
+    if (response.destroyed) return
     // Starting a managed backend can await a download/process health check.
     // Re-read the selection before rewriting or forwarding so a concurrent
     // Settings switch cannot send a request fitted for the previous model to
@@ -288,7 +290,9 @@ async function forward(
           // The request text, tool schemas, and model context are never logged.
           if (isOllama) response.setHeader('x-phoenix-local-first-byte-ms', String(Date.now() - started))
         }
-        response.write(Buffer.from(value))
+        if (!response.write(Buffer.from(value))) {
+          await once(response, 'drain', { signal: clientClosed.signal })
+        }
       }
     } finally {
       reader.releaseLock()
