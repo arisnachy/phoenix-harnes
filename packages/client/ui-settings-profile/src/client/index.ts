@@ -6,7 +6,7 @@ import type {} from '@phoenix-ai/dsh-client-ui-layout/client'
 import type {} from '@phoenix-ai/dsh-client-locale/client'
 import { UserProfileRow } from './UserProfileRow.tsx'
 import { MomentsAmbient } from './MomentsAmbient.tsx'
-import { transformAvatarThroughCodex } from './avatar-codex.ts'
+import { transformAvatarThroughCodex, type AvatarArtStyle } from './avatar-codex.ts'
 import type {} from '@phoenix-ai/dsh-client-connection/client'
 import { UserProfileForm, USER_PROFILE_SETTINGS_NAMESPACE } from './profile-controller.ts'
 import { en, es, zh, type UserProfileLocaleKey } from './locales.ts'
@@ -44,7 +44,7 @@ export function apply(ctx: ClientContext): void {
     locale: SETTINGS_NS,
     inject: () => ({
       ...form.inject(),
-      transformAvatar: (photo: Blob) => transformAvatarThroughCodex(photo, ((ctx.get as (key: string) => unknown)('connection') as import('@phoenix-ai/dsh-client-connection/client').ConnectionHandle).rpc),
+      transformAvatar: (photo: Blob, style?: AvatarArtStyle) => transformAvatarThroughCodex(photo, ((ctx.get as (key: string) => unknown)('connection') as import('@phoenix-ai/dsh-client-connection/client').ConnectionHandle).rpc, style),
     }),
   }, UserProfileRow))
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
