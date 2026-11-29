@@ -9,10 +9,21 @@ import SubagentRuntime from '@phoenix-ai/dsh-subagent'
 import type { SubagentCapabilities, SubagentProvider, SubagentResult, SubagentRun, SubagentStartRequest } from '@phoenix-ai/dsh-subagent'
 import type { WorkflowMeta, WorkflowResult, WorkflowResultInfo, WorkflowRun, WorkflowRunInfo } from '@phoenix-ai/dsh-workflow'
 import * as workerEngineModule from '../src/index.ts'
-import WorkerThreadWorkflowEngine, { type Config } from '../src/index.ts'
+import WorkerThreadWorkflowEngine, { adaptiveWorkflowConcurrency, type Config } from '../src/index.ts'
 import { workerSpawnEnv } from '../src/host.ts'
 import { HostToWorkerType, WorkerToHostType } from '../src/protocol.ts'
 import { SessionId } from '@phoenix-ai/dsh-session'
+
+describe('adaptive workflow concurrency', () => {
+  it('scales fan-out with CPU capacity and live free RAM', () => {
+    const GiB = 1024 ** 3
+    expect(adaptiveWorkflowConcurrency(24, 64 * GiB, 40 * GiB)).toBe(16)
+    expect(adaptiveWorkflowConcurrency(4, 64 * GiB, 40 * GiB)).toBe(2)
+    expect(adaptiveWorkflowConcurrency(24, 8 * GiB, 2 * GiB)).toBe(1)
+    expect(adaptiveWorkflowConcurrency(24, 64 * GiB, 8 * GiB)).toBe(1)
+    expect(adaptiveWorkflowConcurrency(24, 64 * GiB, 12 * GiB)).toBe(8)
+  })
+})
 
 /** A minimal parent stand-in: the engine only threads it through to the provider. */
 function fakeParent(options: Agent['options'] = {}): Agent {
