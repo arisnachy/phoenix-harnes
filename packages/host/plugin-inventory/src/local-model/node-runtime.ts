@@ -1,6 +1,8 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir, freemem } from 'node:os'
+import { homedir, freemem, totalmem } from 'node:os'
+import { retainResidentContext } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalThinkingCapabilities } from './types.js'
@@ -244,10 +246,12 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
       }
       const memory = freemem()
       const sizeBytes = typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size > 0 ? entry.size : 0
-      const contextWindow = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
+      const resident = residency.get(comparableOllamaTag(entry.name))
+      const coldContext = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
+      const contextWindow = retainResidentContext(coldContext, nativeContextWindow, resident, memory, totalmem())
       return {
         tag: entry.name, sizeBytes,
-        ...residency.get(comparableOllamaTag(entry.name)),
+        ...resident,
         estimatedRamBytes: sizeBytes + 1_000_000_000,
         contextWindow,
         ...(nativeContextWindow === undefined ? {} : { nativeContextWindow }),
@@ -352,8 +356,22 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     deleteOllamaModel: deleteInstalledOllamaModel,
     readOllamaThinking: readOllamaThinkingCapabilities,
     freeMemoryBytes: freemem,
-    resolveManagedContext: (model, free) => planManagedContext(model.contextWindow, free, model.sizeBytes),
+    resolveManagedContext: (model, free) => planManagedContext(model.contextWindow, free, model.sizeBytes, model.id),
     prepareAcceleratedRuntime: () => prepareWindowsVulkan(paths),
+    dedicatedGpuFreeBytes: async executable => {
+      // The CUDA runtime and one measured dedicated NVIDIA device are the
+      // only unambiguous association here. Other backends retain the RAM gate.
+      if (process.platform !== 'win32' || path.basename(path.dirname(executable)) !== 'b10964-cuda') return undefined
+      try {
+        const result = await promisify(execFile)('nvidia-smi.exe', [
+          '--query-gpu=memory.free', '--format=csv,noheader,nounits',
+        ], { windowsHide: true, timeout: 5000, maxBuffer: 32768 })
+        const rows = result.stdout.trim().split(/\r?\n/u)
+        if (rows.length !== 1 || !/^\d+$/u.test(rows[0]!.trim())) return undefined
+        const bytes = Number(rows[0]!.trim()) * 1024 ** 2
+        return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined
+      } catch { return undefined }
+    },
     speculativeNgram: process.env['PHOENIX_LOCAL_SPECULATION'] === 'ngram',
     prepareDflashDraft: modelId => prepareDflashDraft(paths, modelId, freemem()),
   })

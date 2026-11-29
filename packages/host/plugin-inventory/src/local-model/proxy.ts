@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
-import { NativeOllamaChatError, nativePromptTokensPerChar, relayNativeOllamaChat, toNativeOllamaChat } from './ollama-native-chat.js'
+import { NativeOllamaChatError, nativePromptTokensPerChar, relayNativeOllamaChat, toNativeOllamaChat, getNativeLocalMetrics } from './ollama-native-chat.js'
 
 /** Stable loopback port exposed to the normal Phoenix LLM provider. */
 export const PHOENIX_LOCAL_PROXY_PORT = 17_842
@@ -161,7 +161,14 @@ async function forward(
         selectedModelId: selected.id,
         contextWindow: selected.contextWindow,
         maxTokens: selected.maxTokens,
-        ...(selected.backend === 'ollama' ? { promptTokensPerChar: nativePromptTokensPerChar(selected.ollamaModel) } : {}),
+        ...(selected.backend === 'ollama' ? {
+          promptTokensPerChar: nativePromptTokensPerChar(selected.ollamaModel),
+          ...(selected.residentBytes === undefined ? {} : { residentBytes: selected.residentBytes }),
+          ...(selected.residentVramBytes === undefined ? {} : { residentVramBytes: selected.residentVramBytes }),
+          ...(selected.residentContextWindow === undefined ? {} : { residentContextWindow: selected.residentContextWindow }),
+          lastNativePass: getNativeLocalMetrics(selected.ollamaModel),
+        } : {}),
+        nativeContextWindow: selected.nativeContextWindow,
       })
       return
     }
