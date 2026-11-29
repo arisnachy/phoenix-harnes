@@ -23,6 +23,12 @@ const OLLAMA_STREAM_IDLE_TIMEOUT_MS = 8 * 60_000
 /** Bound entire local requests, including non-streaming CPU inference. */
 const LOCAL_REQUEST_MAX_MS = 10 * 60_000
 
+interface LocalProxyOptions {
+  port?: number
+  ollamaDeadlineMs?: number
+  ggufDeadlineMs?: number
+}
+
 async function readBody(request: IncomingMessage): Promise<Uint8Array<ArrayBuffer> | undefined> {
   if (request.method === 'GET' || request.method === 'HEAD') return undefined
   const chunks: Buffer[] = []
@@ -128,9 +134,10 @@ async function forward(
   manager: LocalModelRuntimeManager,
   request: IncomingMessage,
   response: ServerResponse,
-  ollamaDeadlineMs = OLLAMA_STREAM_IDLE_TIMEOUT_MS,
+  options: LocalProxyOptions,
 ): Promise<void> {
   let clearIdleTimer: (() => void) | undefined
+  let isOllama = false
   try {
     const incomingPath = request.url ?? '/v1'
     const suffix = incomingPath.startsWith('/v1') ? incomingPath.slice(3) : incomingPath
@@ -199,7 +206,7 @@ async function forward(
       return
     }
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
-    const isOllama = selected.backend === 'ollama'
+    isOllama = selected.backend === 'ollama'
     // Native Ollama /api/chat is the authoritative way to disable Qwen
     // reasoning. Its /v1 compatibility route has produced 64/64 hidden
     // reasoning tokens with an empty visible answer on some Ollama versions.
@@ -217,19 +224,22 @@ async function forward(
       })()
     const clientClosed = new AbortController()
     response.once('close', () => { clientClosed.abort() })
-    // Slow local prefill may need several minutes without visible chunks. Refresh
-    // the idle timer on each native Ollama byte while retaining the finite
-    // request-wide 10-minute cap and caller cancellation.
-    // Non-streaming /api/chat cannot emit progress; allow its full CPU budget.
-    const useStreamIdle = isOllama && nativeChat?.stream === true
+    // Larger GGUF prompts need time for CPU prefill. Renew the idle deadline
+    // on each nonempty upstream chunk. Nonstreaming cannot report progress.
+    const isGgufChat = selected.backend === 'llama-server' && request.method === 'POST'
+      && suffix.split('?')[0] === '/chat/completions' && body !== undefined
+    const ggufStreaming = isGgufChat && (JSON.parse(Buffer.from(body).toString('utf8')) as { stream?: unknown } | null)?.stream === true
+    const idleMs = nativeChat?.stream === true ? (options.ollamaDeadlineMs ?? OLLAMA_STREAM_IDLE_TIMEOUT_MS)
+      : ggufStreaming ? (options.ggufDeadlineMs ?? Math.min(OLLAMA_STREAM_IDLE_TIMEOUT_MS, 45_000 + body.byteLength * 4))
+      : undefined
     const streamIdle = new AbortController()
     let idleTimer: ReturnType<typeof setTimeout> | undefined
     const markActivity = (): void => {
-      if (!useStreamIdle || streamIdle.signal.aborted) return
+      if (idleMs === undefined || streamIdle.signal.aborted) return
       if (idleTimer !== undefined) clearTimeout(idleTimer)
       idleTimer = setTimeout(() => {
-        streamIdle.abort(new DOMException('Ollama stopped streaming', 'TimeoutError'))
-      }, ollamaDeadlineMs)
+        streamIdle.abort(new DOMException('The local model stopped streaming', 'TimeoutError'))
+      }, idleMs)
       idleTimer.unref()
     }
     clearIdleTimer = () => { if (idleTimer !== undefined) clearTimeout(idleTimer) }
@@ -237,7 +247,7 @@ async function forward(
     const deadline = AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)
     const signal = AbortSignal.any([
       clientClosed.signal, deadline,
-      ...(useStreamIdle ? [streamIdle.signal] : []),
+      ...(idleMs === undefined ? [] : [streamIdle.signal]),
     ])
     const started = Date.now()
     const upstream = await fetch(nativeChat === undefined
@@ -296,7 +306,7 @@ async function forward(
     response.end(JSON.stringify({
       error: {
         message: timedOut
-          ? 'PHOENIX Local: Ollama dejó de transmitir o superó el límite máximo de tiempo. Comprueba /api/chat directamente y ollama ps.'
+          ? `Phoenix Local: ${isOllama ? 'Ollama' : 'llama-server'} dejó de responder a tiempo. Puedes reintentar con el modelo local seleccionado.`
           : error instanceof Error ? error.message : String(error),
         type: nativeError?.code ?? (timedOut ? 'phoenix_local_timeout' : 'phoenix_local_unavailable'),
       },
@@ -314,11 +324,11 @@ async function forward(
  */
 export async function startPhoenixLocalProxy(
   managerPromise: Promise<LocalModelRuntimeManager>,
-  options: { port?: number; ollamaDeadlineMs?: number } = {},
+  options: LocalProxyOptions = {},
 ): Promise<Server> {
   const manager = await managerPromise
   const server = createServer((request, response) => {
-    void forward(manager, request, response, options.ollamaDeadlineMs)
+    void forward(manager, request, response, options)
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)

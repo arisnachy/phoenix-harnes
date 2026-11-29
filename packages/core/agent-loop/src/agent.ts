@@ -59,9 +59,10 @@ const systemPrefixObserver = new SystemPrefixObserver()
  * never discarded by this projection.
  * @param assembly - Exact scoped prompt assembly for the current step.
  * @param userText - Latest human request, used to retain playbooks for tasks that emit artifacts directly.
+ * @param fastConversation - Whether the loop classified this as a tool-free conversational turn.
  * @returns The model-facing local prompt with capability discovery preserved.
  */
-export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''): string {
+export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = '', fastConversation = false): string {
   const nativeDiscovery = assembly.tools.some(tool => tool.name === 'tool_search')
   const names = assembly.tools.map(tool => tool.name)
   const has = (pattern: RegExp): boolean => names.some(name => pattern.test(name))
@@ -70,13 +71,13 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
     /^\s*[¿?]*\s*(?:(?:tu\s+)?puedes\s+usar\s+herr[ae]mientas|que\s+herr[ae]mientas\s+(?:puedes\s+usar|tienes)|can\s+you\s+use\s+tools|what\s+tools\s+(?:can\s+you\s+use|do\s+you\s+have))[?!.\s]*$/iu.test(intentText)
   )
   const sections = assembly.sections.map(section => {
-    if (nativeDiscovery) {
+    if (nativeDiscovery || fastConversation) {
       // The gateway is native only when the execution mode permits native calls.
       // Do not duplicate the complete code SDK in a native local request.
       if (section.name === 'tools:sdk') return { ...section, text: '' }
       // A read-only question about availability needs the gateway and scoped
       // inventory contract, not operational playbooks for executing actions.
-      if (capabilityOverview && LOCAL_OVERVIEW_PLAYBOOKS.has(section.name)) return { ...section, text: '' }
+      if ((capabilityOverview || fastConversation) && LOCAL_OVERVIEW_PLAYBOOKS.has(section.name)) return { ...section, text: '' }
       const domain = LOCAL_GUIDANCE_DOMAINS.find(entry => entry.sections.includes(section.name))
       if (domain !== undefined && !has(domain.tools) && !domain.intent.test(intentText)) {
         return { ...section, text: domain.baseline ?? '' }
@@ -172,8 +173,10 @@ const LOCAL_GUIDANCE_DOMAINS = [
   { sections: ['tool:health', 'tool:health-vision-baseline'], tools: /^health_/u,
     intent: /\b(?:health|salud|clinic\w*|medic\w*|pacientes?|patient|diagnost\w+|anatom\w+|sintomas?|dolor|fiebre|tratamiento|dosis)\b/iu,
     baseline: 'Keep patient records confidential and use authorized patient tools only for real patient work. Separate education from care, surface urgent red flags, and require clinician review for clinical decisions.' },
-  { sections: ['tool:voice', 'phoenix:live-ui-control'], tools: /voice|audio|speech|live_ui/u,
+  { sections: ['tool:voice'], tools: /voice|audio|speech/u,
     intent: /\b(?:voice|voz|audio|narr\w+|habla\w*|speech|pronuncia\w*)\b/iu },
+  { sections: ['phoenix:live-ui-control'], tools: /^phoenix_ui_control$/u,
+    intent: /\b(?:interfaz|sidebar|barra lateral|panel|live ui)\b/iu },
   { sections: ['tool:session-learning'], tools: /memory|learn|session_search|session_event_search/u,
     intent: /\b(?:memory|memoria|recuerd\w*|remember|aprend\w+|historial)\b/iu },
   { sections: ['tool:cordis', 'phoenix:self-tool-library', 'phoenix:tool-factory'], tools: /^cordis_|^phoenix_(?:self_tool_library|tool_factory|recipe)/u,
@@ -660,7 +663,7 @@ export class ReactLoopAgent implements Agent {
           }
           const outputLimitContinuation = decision.messages.some(message =>
             message.source.kind === 'plugin' && message.source.plugin === OUTPUT_LIMIT_CONTINUATION_SOURCE)
-          const stepEnd = await this.step(decision.assembly)
+          const stepEnd = await this.step(decision.assembly, decision.fastConversation)
           if (stepEnd?.kind === 'max-tokens') {
             const { maxSegments, providers } = this.autoContinuePolicy()
             const events = this.session.events
@@ -741,7 +744,7 @@ export class ReactLoopAgent implements Agent {
     return true
   }
 
-  private async step(assembly: PromptAssembly): Promise<StepEndReason | null> {
+  private async step(assembly: PromptAssembly, fastConversation: boolean): Promise<StepEndReason | null> {
     /* v8 ignore next -- private callers establish the running phase before executing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": step outside running phase`)
     const { turn, step, abort: { signal } } = this.phase
@@ -765,7 +768,7 @@ export class ReactLoopAgent implements Agent {
       const boundaryMessages = projectRequestHistory(derived, this.session.events.findLast(event => event.type === 'step/start')?.data.historyProjection)
       const auditId = randomUUID()
       const { request, preparedCall } = await this.buildRequest(
-        turn, step, assembly.tools, system, boundaryMessages, signal, auditId, assembly,
+        turn, step, assembly.tools, system, boundaryMessages, signal, auditId, assembly, fastConversation,
       )
       const assembler = new BlockAssembler()
       const chunkSeqs: number[] = []
@@ -906,6 +909,7 @@ export class ReactLoopAgent implements Agent {
     signal: AbortSignal,
     auditId: string,
     assembly: PromptAssembly,
+    fastConversation: boolean,
   ): Promise<{ request: GenerateOptions; preparedCall?: PreparedLlmCall }> {
     const { session } = this
 
@@ -974,7 +978,7 @@ export class ReactLoopAgent implements Agent {
     }
     if (config.provider === 'phoenix-local') {
       const latest = boundaryMessages.findLast(message => message.role === 'user' && message.source.kind === 'user')
-      system = renderLocalHarnessPrompt(assembly, latest?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' '))
+      system = renderLocalHarnessPrompt(assembly, latest?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' '), fastConversation)
     }
     const header = canonicalHeader({
       config,
@@ -1025,6 +1029,9 @@ export class ReactLoopAgent implements Agent {
 
     const request = markAgentLoopRequest(deepFreeze({
       ...header.config,
+      // Cap only this dispatched greeting. Do not persist the cap into the model configuration for later tasks.
+      ...(fastConversation && config.provider === 'phoenix-local'
+        ? { maxTokens: Math.min(config.maxTokens ?? 256, 256) } : {}),
       messages: boundaryMessages,
       ...header.system !== undefined ? { system: header.system } : {},
       ...header.tools !== undefined ? { tools: header.tools } : {},
