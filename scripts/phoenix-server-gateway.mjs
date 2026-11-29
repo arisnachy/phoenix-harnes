@@ -8,6 +8,11 @@ import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createServerFoundation } from './phoenix-server-foundation.mjs'
 import { acquireServerLock } from './phoenix-server-lock.mjs'
+import { createServerAdmission } from './phoenix-server-admission.mjs'
+import { createServerAgentBridge } from './phoenix-server-agent-bridge.mjs'
+import { createServerLocalInference } from './phoenix-server-local-inference.mjs'
+import { detectServerCapacity,startServerTelemetry } from './phoenix-server-capacity.mjs'
+import { probeNvidiaMemory } from './phoenix-server-gpu.mjs'
 
 const cookieName = '__Host-phoenix-session'
 const headers = {
@@ -42,7 +47,7 @@ async function readJSON(req) {
   return value
 }
 
-export function createGateway(domain, { origin, html, javascript, css, agentBridge, clock = Date.now }) {
+export function createGateway(domain, { origin, html, javascript, css, agentBridge, agentLabel='Kira', clock = Date.now }) {
   const configured = new URL(origin)
   if (configured.protocol !== 'https:' || configured.origin !== origin || configured.username || configured.password) throw new Error('HTTPS origin required')
   let minute = -1, attempts = 0, running = 0
@@ -74,7 +79,7 @@ export function createGateway(domain, { origin, html, javascript, css, agentBrid
         if (url.pathname === '/server/members') return send(res, 200, domain.listMembers(session,url.searchParams.get('project')))
         if (url.pathname === '/server/content') return send(res,200,domain.listContent(session,url.searchParams.get('project')))
         if (url.pathname === '/server/content/item') return send(res,200,domain.readContent(session,url.searchParams.get('project'),url.searchParams.get('id')))
-        if (url.pathname === '/server/agents') {domain.whoami(session); return send(res,200,{available:!!agentBridge})}
+        if (url.pathname === '/server/agents') {domain.whoami(session); return send(res,200,{available:!!agentBridge,label:agentBridge?agentLabel:null})}
         if (url.pathname === '/server/agent/status') {
           domain.whoami(session)
           return send(res,200,domain.agentJobStatus(session,url.searchParams.get('project'),url.searchParams.get('id')))
@@ -149,7 +154,20 @@ async function main() {
   const key = process.env.PHOENIX_SERVER_TLS_KEY
   const cert = process.env.PHOENIX_SERVER_TLS_CERT
   if (!origin || !key || !cert) throw new Error('HTTPS origin, certificate and key required')
+  let agentBridge,admission,stopTelemetry
+  const localModel=process.env.PHOENIX_SERVER_LOCAL_MODEL
+  if(localModel){
+    const cost=JSON.parse(process.env.PHOENIX_SERVER_LOCAL_COST||'null')
+    const runtime=createServerLocalInference({model:localModel,cost})
+    admission=createServerAdmission({capacity:{cpu:0,ramMiB:0,vramMiB:0},maxRunning:1})
+    stopTelemetry=await startServerTelemetry(admission,async()=>{
+      const gpu=await probeNvidiaMemory({uuid:process.env.PHOENIX_SERVER_GPU_UUID})
+      return detectServerCapacity({availableVramMiB:gpu?.freeMiB??0})
+    })
+    agentBridge=createServerAgentBridge({domain,admission,runtime})
+  }
   const handler = createGateway(domain, {
+    agentBridge,agentLabel:'Modelo local',
     origin,
     html: readFileSync(new URL('./phoenix-server-ui.html', import.meta.url), 'utf8'),
     javascript: readFileSync(new URL('./phoenix-server-ui.js', import.meta.url), 'utf8'),
@@ -161,7 +179,20 @@ async function main() {
   server.headersTimeout = 10_000
   server.maxHeadersCount = 64
   server.listen(port, process.env.PHOENIX_SERVER_BIND || '127.0.0.1', () => console.log('Experimental PHOENIX server listening at ' + origin))
-  for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => server.close(() => {db.close();releaseLock()}))
+  for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => {
+    stopTelemetry?.(); admission?.close()
+    // Keep the database available while abort handlers settle. An interrupted
+    // journal entry is reconciled on next exclusive startup.
+    server.close(() => {
+      const deadline=Date.now()+5000
+      const finish=()=>{
+        if(admission?.snapshot().running && Date.now()<deadline){setTimeout(finish,50);return}
+        if(admission?.snapshot().running){process.exit(1);return}
+        db.close();releaseLock()
+      }
+      finish()
+    })
+  })
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
