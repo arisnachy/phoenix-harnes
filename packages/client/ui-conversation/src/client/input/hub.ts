@@ -193,7 +193,13 @@ export class InputHub implements SessionInputResolver {
     }
     if (/^\s*@/u.test(text)) setFinixRecipient(String(session.sessionId), false)
     const addressed = await this.rootCtx.bail(this.rootCtx, 'conversation/addressed-submit', { sessionId: session.sessionId, text, hasImages: imageIds.length > 0, signal })
-    return addressed ?? this.conversation().sendSession(session, text, imageIds, mode, signal)
+    if (addressed !== undefined) return addressed
+    // Explicit @addresses and slash commands keep their original routing.
+    let finixTeam = false
+    try { finixTeam = window.localStorage.getItem('phoenix.team.avatar-style.v1') === 'finix' } catch { /* storage unavailable */ }
+    const outgoing = finixTeam && !/^\s*[@/]/u.test(text)
+      ? '[Finix Team]\n' + text : text
+    return this.conversation().sendSession(session, outgoing, imageIds, mode, signal)
   }
 
   /**
