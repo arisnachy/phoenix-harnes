@@ -45,3 +45,13 @@ it('filters by the typed mention prefix and stays hidden without a trailing ment
     setDraft={setDraft} t={(key: string) => key} />)
   expect(screen.queryByRole('listbox')).toBeNull()
 })
+
+it('uses the canonical stationary Finix character in the companion mention', () => {
+  const setDraft = vi.fn()
+  render(<View input={{ draft: '@finix' }} sessionId="root"
+    useProjection={() => undefined} setDraft={setDraft} t={(key: string) => key} />)
+  const option = screen.getByRole('option', { name: '@Finix' })
+  expect(option.querySelector('svg[data-friend="finix"][data-motion="off"]')).not.toBeNull()
+  fireEvent.click(option)
+  expect(setDraft).toHaveBeenCalledWith('@finix ')
+})

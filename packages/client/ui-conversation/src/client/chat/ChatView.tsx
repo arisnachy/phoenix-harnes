@@ -16,6 +16,7 @@ import type {
 import { Button, IconChevronDownOutline14, Modal } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { ChatViewSlotProps, RenderMessageImages } from '../contract/slots.ts'
 import { PendingSteeringBubble } from './MessageItem.tsx'
+import { matchesSubmittedUserText } from './team-recipient.ts'
 import { turnProgress } from './turn-progress.ts'
 import { ToolActivityFlow } from './ToolActivityFlow.tsx'
 import { LivingMascot } from './LivingMascot.tsx'
@@ -235,7 +236,7 @@ export function ChatView({
       if (node.kind !== 'user' && node.kind !== 'steering') return false
       const message = node.data as UserMessageNode
       const received=userMessageText(message)
-      return message.time>=floor&&(received===expectedText||received.startsWith(expectedText+'\n\n[PHOENIX: contexto de hoja activa adjuntado.'))
+      return message.time >= floor && matchesSubmittedUserText(received, expectedText)
     })
   }, [chatNodes, pendingSubmit])
   // Host steering acknowledgement is a transport mirror of the same local
@@ -253,7 +254,7 @@ export function ChatView({
       const text = item.content
         .flatMap(block => block.type === 'text' ? [block.text] : [])
         .join('')
-      if (expected.has(text)) return item.id
+      if ([...expected].some(value => matchesSubmittedUserText(text, value))) return item.id
     }
     return undefined
   }, [pendingSteering, pendingSubmit])

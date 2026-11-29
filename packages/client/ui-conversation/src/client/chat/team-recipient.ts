@@ -33,3 +33,18 @@ export function parseDirectedTeamMessage(text: string): { recipient: string; bod
   if (recipient === undefined) return undefined
   return { recipient, body: text.slice(match[0].length).trimStart() }
 }
+
+/** Private wire prefix used by team routing, not part of visible chat text. */
+const FINIX_ROUTE_PREFIX = '[Finix Team]\n'
+export function stripFinixTeamRoute(text: string): string {
+  return text.startsWith(FINIX_ROUTE_PREFIX) ? text.slice(FINIX_ROUTE_PREFIX.length) : text
+}
+export function matchesSubmittedUserText(received: string, expected: string): boolean {
+  const matches = (actual: string, wanted: string): boolean =>
+    actual === wanted || actual.startsWith(wanted + '\n\n[PHOENIX: contexto de hoja activa adjuntado.')
+  if (matches(received, expected)) return true
+  if (!received.startsWith(FINIX_ROUTE_PREFIX)) return false
+  const body = stripFinixTeamRoute(received)
+  const leadBody = expected.replace(/^\s*@(?:finix-team|finix)(?=\s|$)\s*/iu, '')
+  return matches(body, expected) || matches(body, leadBody)
+}
