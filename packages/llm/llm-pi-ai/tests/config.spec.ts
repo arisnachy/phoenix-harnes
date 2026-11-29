@@ -143,6 +143,33 @@ describe('Phoenix Local slow-prefill budget', () => {
   })
 })
 
+describe('External local inference prefill policy', () => {
+  const route = {
+    api: 'openai-completions' as const,
+    baseURL: 'http://127.0.0.1:8080/v1',
+    models: [{ id: 'exact-local-model', contextWindow: 8192 }],
+  }
+
+  it.each(['strata', 'localai'])('extends only explicit loopback %s requests', provider => {
+    const profile = resolveProfiles({ [provider]: route }).get(provider)
+    expect(profile?.streamIdleTimeoutMs).toBe(540_000)
+    expect(profile?.timeoutMs).toBe(720_000)
+    expect(profile?.piProvider.getModels().map(model => model.id)).toEqual(['exact-local-model'])
+  })
+
+  it('preserves operator overrides and ordinary remote gateway limits', () => {
+    const profiles = resolveProfiles({
+      strata: { ...route, streamIdleTimeoutMs: 123_000, timeoutMs: 234_000 },
+      localai: { ...route, baseURL: 'https://example.test/v1' },
+      'ordinary-gateway': { ...route, baseURL: 'https://example.test/v1' },
+    })
+    expect(profiles.get('strata')?.streamIdleTimeoutMs).toBe(123_000)
+    expect(profiles.get('strata')?.timeoutMs).toBe(234_000)
+    expect(profiles.get('localai')?.streamIdleTimeoutMs).toBe(profiles.get('ordinary-gateway')?.streamIdleTimeoutMs)
+    expect(profiles.get('localai')?.timeoutMs).toBe(profiles.get('ordinary-gateway')?.timeoutMs)
+  })
+})
+
 describe('ChatGPT Web route defaults', () => {
   it('materializes the dormant local bridge profile from one explicit route', () => {
     const profile = resolveProfiles({ 'chatgpt-web': {} }).get('chatgpt-web')

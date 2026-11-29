@@ -9,6 +9,7 @@ import { comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, reso
 import { createLocalModelStateStore } from './state.js'
 import { downloadVerifiedArtifact } from './download.js'
 import { extractArchiveWithTar } from './extract.js'
+import { prepareLocalVulkanRuntime } from './gpu-runtime.js'
 import {
   createLocalModelRuntimeManager,
   LocalModelRuntimeFault,
@@ -343,5 +344,16 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     deleteOllamaModel: deleteInstalledOllamaModel,
     readOllamaThinking: readOllamaThinkingCapabilities,
     freeMemoryBytes: freemem,
+    prepareGpuRuntime: () => prepareLocalVulkanRuntime(paths),
+    verifyGpuContext: async (baseUrl, contextWindow) => {
+      const response = await fetch(`${baseUrl}/props`, {
+        redirect: 'error', signal: AbortSignal.timeout(5_000),
+      })
+      if (!response.ok) throw new Error('Cannot verify GPU context')
+      const props = await response.json() as { default_generation_settings?: { n_ctx?: number }; total_slots?: number }
+      if (props.total_slots !== 1 || props.default_generation_settings?.n_ctx !== contextWindow) {
+        throw new Error('GPU context differs from the configured model capacity')
+      }
+    },
   })
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { ServerResponse } from 'node:http'
-import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
+import type { LocalModelCatalogEntry, LocalModelMode, LocalThinking } from './types.js'
 
 /**
  * Ollama Qwen 3.5 is more reliable using its native /api/chat than the
@@ -101,6 +101,18 @@ function toolCallsOf(value: unknown): Array<Record<string, unknown>> {
 }
 
 /**
+ * Shorten idle model residency only under host RAM pressure in on-demand mode.
+ * Never alter the context window, active request, or external daemon settings.
+ */
+export function localOllamaKeepAlive(mode: LocalModelMode, freeBytes: number, totalBytes: number): string {
+  if (mode !== 'on-demand' || !Number.isFinite(freeBytes) || !Number.isFinite(totalBytes)
+    || freeBytes < 0 || totalBytes <= 0) return '30m'
+  if (freeBytes < 1_073_741_824) return '1m'
+  if (freeBytes < Math.max(2_147_483_648, totalBytes * 0.1)) return '5m'
+  return '30m'
+}
+
+/**
  * Convert the stable OpenAI chat envelope to the native Ollama wire.
  * @param raw - Incoming JSON bytes from pi-ai.
  * @param model - Selected locally installed Ollama catalog entry.
@@ -111,6 +123,7 @@ export function toNativeOllamaChat(
   model: LocalModelCatalogEntry,
   allowContinuation = false,
   thinking: LocalThinking = false,
+  keepAlive = '30m',
 ): NativeBridgeRequest {
   if (raw === undefined || model.backend !== 'ollama') {
     throw new NativeOllamaChatError('Modelo local incompatible.', 400, 'invalid_model')
@@ -198,7 +211,7 @@ export function toNativeOllamaChat(
       stream,
       ...(thinking === null ? {} : { think: thinking }),
       options,
-      keep_alive: '30m',
+      keep_alive: keepAlive,
     },
   }
 }

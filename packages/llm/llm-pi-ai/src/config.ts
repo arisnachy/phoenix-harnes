@@ -519,10 +519,25 @@ export function resolveProfiles(
     if (source.displayName !== undefined && source.displayName.length === 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" has an empty displayName`)
     }
+    // Explicit external local engines keep their own hardware and cache policy.
+    // Give long local prefills time to complete, without relaxing cloud routes
+    // or silently overriding operator-configured limits.
+    let externalLocal = false
+    if ((provider === 'strata' || provider === 'localai') && source.api === 'openai-completions'
+      && source.baseURL !== undefined) {
+      try {
+        const url = new URL(source.baseURL)
+        externalLocal = (url.protocol === 'http:' || url.protocol === 'https:')
+          && (url.hostname === '127.0.0.1' || url.hostname === '[::1]')
+          && url.username === '' && url.password === ''
+      } catch {
+        // Existing endpoint validation remains authoritative.
+      }
+    }
     const streamIdleTimeoutMs = source.streamIdleTimeoutMs
       ?? (provider === 'openai-codex'
         ? DEFAULT_CODEX_STREAM_IDLE_TIMEOUT_MS
-        : provider === 'phoenix-local'
+        : provider === 'phoenix-local' || externalLocal
           ? DEFAULT_PHOENIX_LOCAL_STREAM_IDLE_TIMEOUT_MS
           : DEFAULT_STREAM_IDLE_TIMEOUT_MS)
     if (!Number.isFinite(streamIdleTimeoutMs)
@@ -575,6 +590,7 @@ export function resolveProfiles(
     const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, ...rest } = source
     resolved.set(provider, {
       ...rest,
+      ...(externalLocal && rest.timeoutMs === undefined ? { timeoutMs: 12 * 60_000 } : {}),
       provider,
       displayName,
       ...apiKeyEnv === undefined ? {} : { apiKeyEnv: credentialRef(apiKeyEnv) },
