@@ -43,6 +43,25 @@ function harness(initial?: Partial<LocalModelPersistentState>) {
 }
 
 describe('LocalModelRuntimeManager', () => {
+  it('uses verified GPU acceleration and retries the CPU runtime after a failed health check', async () => {
+    const id = 'gemma-4-e2b-it-q4-0'
+    const { dependencies, server } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.prepareAccelerator = vi.fn(async () => ({
+      backend: 'cuda' as const, executable: 'C:\\PhoenixData\\cuda\\llama-server.exe',
+      device: 'CUDA0', totalVramMiB: 12288, freeVramMiB: 9800,
+    }))
+    vi.mocked(dependencies.probeHealth).mockRejectedValueOnce(new Error('GPU initialization failed'))
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await expect(manager.ensureRunning()).resolves.toBe('http://127.0.0.1:17842/v1')
+    const calls = vi.mocked(dependencies.spawnServer).mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[0]![0]).toContain('cuda')
+    expect(calls[0]![1]).toEqual(expect.arrayContaining(['--device', 'CUDA0', '--n-gpu-layers', 'auto']))
+    expect(calls[1]![1]).not.toContain('--device')
+    expect(server.stop).toHaveBeenCalledTimes(1)
+    expect(manager.snapshot().phase).toBe('running')
+  })
+
   it('adapts CPU threads to the detected logical core count', () => {
     expect(localCpuThreadProfile(1)).toEqual({ generation: 1, prefill: 1 })
     expect(localCpuThreadProfile(8)).toEqual({ generation: 4, prefill: 7 })
