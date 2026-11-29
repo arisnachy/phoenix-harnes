@@ -7,6 +7,7 @@ import { mkdirSync, openSync, closeSync, readFileSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createServerFoundation } from './phoenix-server-foundation.mjs'
+import { acquireServerLock } from './phoenix-server-lock.mjs'
 
 const cookieName = '__Host-phoenix-session'
 const headers = {
@@ -76,8 +77,7 @@ export function createGateway(domain, { origin, html, javascript, css, agentBrid
         if (url.pathname === '/server/agents') {domain.whoami(session); return send(res,200,{available:!!agentBridge})}
         if (url.pathname === '/server/agent/status') {
           domain.whoami(session)
-          if(!agentBridge)return send(res,503,{error:'scoped agent runtime unavailable'})
-          return send(res,200,agentBridge.status(session,url.searchParams.get('project'),url.searchParams.get('id')))
+          return send(res,200,domain.agentJobStatus(session,url.searchParams.get('project'),url.searchParams.get('id')))
         }
         if (url.pathname === '/server/devices') return send(res, 200, domain.devices(session))
         if (url.pathname === '/server/messages') return send(res, 200, domain.readMessages(session, url.searchParams.get('project'), Number(url.searchParams.get('after') ?? '0')))
@@ -132,6 +132,7 @@ async function main() {
   if (!dir) throw new Error('Set PHOENIX_SERVER_DATA to a dedicated private directory')
   const root = resolve(dir)
   mkdirSync(root, { recursive: true, mode: 0o700 })
+  const releaseLock=acquireServerLock(join(root,'server-lock.sqlite'))
   const file = join(root, 'server.sqlite')
   try { closeSync(openSync(file, 'wx', 0o600)) } catch (e) { if (e.code !== 'EEXIST') throw e }
   const db = new DatabaseSync(file)
@@ -140,9 +141,10 @@ async function main() {
   if (process.argv[2] === 'bootstrap') {
     const name = process.argv[3]
     const password = readFileSync(0, 'utf8').replace(/\r?\n$/, '')
-    try { await domain.bootstrapOwner(name, password); console.log('Owner initialized') } finally { db.close() }
+    try { await domain.bootstrapOwner(name, password); console.log('Owner initialized') } finally { db.close(); releaseLock() }
     return
   }
+  domain.interruptAgentJobs()
   const origin = process.env.PHOENIX_SERVER_ORIGIN
   const key = process.env.PHOENIX_SERVER_TLS_KEY
   const cert = process.env.PHOENIX_SERVER_TLS_CERT
@@ -159,9 +161,9 @@ async function main() {
   server.headersTimeout = 10_000
   server.maxHeadersCount = 64
   server.listen(port, process.env.PHOENIX_SERVER_BIND || '127.0.0.1', () => console.log('Experimental PHOENIX server listening at ' + origin))
-  for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => server.close(() => db.close()))
+  for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => server.close(() => {db.close();releaseLock()}))
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  main().catch(error => { console.error(error.message); process.exitCode = 1 })
+  main().catch(error => { console.error(error.message); process.exit(1) })
 }
