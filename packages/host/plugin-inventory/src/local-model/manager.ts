@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { availableParallelism } from 'node:os'
 import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, type OllamaDiscoveredModel } from './catalog.js'
 import {
   LocalModelRuntimeFault,
@@ -49,6 +50,8 @@ export interface LocalModelRuntimeManagerDependencies {
   freeMemoryBytes(): number
   /** Installed RAM; optional for existing injected runtime adapters. */
   totalMemoryBytes?(): number
+  /** Available logical CPUs, honoring OS affinity where supported. */
+  availableCpuThreads?(): number
 }
 
 /** Lifecycle API for installing, starting, stopping, and configuring Phoenix Local. */
@@ -78,6 +81,19 @@ export function localMemoryReserve(total: number | undefined): number {
   return Math.max(1_000_000_000, Math.min(8_000_000_000, Math.ceil(total * 0.12)))
 }
 const HEALTH_TIMEOUT_MS = 60_000
+
+/** Conservative CPU-first launch settings; no model weights or context are changed.
+ * @param logicalThreads - Logical CPUs available to this Host.
+ * @returns Separate bounded generation and prefill thread counts.
+ */
+export function localCpuThreadProfile(logicalThreads: number): { generation: number; prefill: number } {
+  const available = Number.isFinite(logicalThreads) ? Math.max(1, Math.floor(logicalThreads)) : 1
+  const budget = Math.max(1, available - 1)
+  return {
+    generation: Math.min(16, budget, Math.max(1, Math.floor(available / 2))),
+    prefill: Math.min(32, budget),
+  }
+}
 
 function apiFor(platform: string): typeof path.win32   {
   return platform === 'win32' ? path.win32 : path.posix
@@ -384,11 +400,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
     this.publishPhase('starting')
     const port = await this.dependencies.allocatePort()
     const base = `http://127.0.0.1:${String(port)}`
+    const cpu = localCpuThreadProfile(this.dependencies.availableCpuThreads?.() ?? availableParallelism())
     const args = [
       '--model', modelPath,
       '--host', '127.0.0.1',
       '--port', String(port),
       '--ctx-size', String(model.contextWindow),
+      '--parallel', '1',
+      '--threads', String(cpu.generation),
+      '--threads-batch', String(cpu.prefill),
       // Keep hybrid local models in fast mode unless the user opts in.
       ...(model.id === 'qwen3.5-4b-q4-k-m' || model.id === 'gemma-4-e2b-it-q4-0'
         ? ['--reasoning', this.persistent.thinking === true ? 'on' : 'off'] : []),
