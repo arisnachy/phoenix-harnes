@@ -1104,3 +1104,42 @@ select.input {
 :global([data-phoenix-settings-page]) .editor { background: transparent; padding: 12px 0; }
 :global([data-phoenix-settings-page]) .modelEntry { border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); border-radius: 0; padding: 8px 0; }
 :global([data-phoenix-settings-page]) .rows { gap: 0; }
+
+/* Cloud Studio: single, calm provider directory; no card grid or invented status. */
+:global([data-phoenix-settings-page='models']) .section { gap: 16px; }
+:global([data-phoenix-settings-page='models']) .title { line-height: 1.25; }
+.cloudHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.cloudHeading { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.cloudHeader > button { height: 32px; font-size: 12px; }
+.cloudMetrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px; border-block: 1px solid var(--dsw-alias-border-l2); }
+.cloudMetrics > div { display: flex; flex-direction: column; gap: 4px; padding: 11px 0; min-width: 0; }
+.cloudMetrics span { font-size: 11px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.cloudMetrics strong { font-size: 23px; font-weight: 550; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.cloudListHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+.cloudFilters { display: flex; gap: 14px; flex-wrap: wrap; }
+.cloudFilters button { font: inherit; font-size: 12px; padding: 9px 1px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.cloudFilters button[aria-pressed='true'] { color: var(--dsw-alias-brand-primary); border-bottom-color: var(--dsw-alias-brand-primary); font-weight: 600; }
+.cloudFilters button:disabled { opacity: .5; cursor: default; }
+.cloudGlyph { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 10px; background: color-mix(in srgb, #c6a77a 14%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-label-primary); font-size: 16px; font-weight: 600; }
+.cloudEmpty { font-size: 13px; color: var(--dsw-alias-label-secondary); margin: 8px 0; }
+:global([data-phoenix-settings-page='models']) .rows { display: flex; flex-direction: column; gap: 0; margin: -8px 0 0; }
+:global([data-phoenix-settings-page='models']) .rowCard { min-height: 0; width: 100%; box-sizing: border-box; padding: 12px 0; border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); border-radius: 0; background: transparent; box-shadow: none; }
+:global([data-phoenix-settings-page='models']) .rowCard:hover, :global([data-phoenix-settings-page='models']) .rowCard:focus-within { box-shadow: none; border-bottom-color: var(--dsw-alias-border-l2); }
+:global([data-phoenix-settings-page='models']) .rowHead { align-items: center; gap: 12px; }
+:global([data-phoenix-settings-page='models']) .rowIdentity { flex: 1 1 180px; gap: 3px 7px; }
+:global([data-phoenix-settings-page='models']) .rowName { font-size: 14px; line-height: 19px; font-weight: 600; overflow-wrap: anywhere; }
+:global([data-phoenix-settings-page='models']) .rowTag { padding: 0; border: 0; font-size: 10px; }
+:global([data-phoenix-settings-page='models']) .credentialDot { width: 6px; height: 6px; }
+:global([data-phoenix-settings-page='models']) .providerStatus { line-height: 16px; font-size: 11px; overflow-wrap: anywhere; }
+.providerStatus [data-access='stored'] { color: var(--dsw-alias-state-success-primary); }
+:global([data-phoenix-settings-page='models']) .rowActions { flex: 0 1 auto; gap: 5px; flex-wrap: wrap; }
+:global([data-phoenix-settings-page='models']) .rowActions .dangerButton { color: var(--dsw-alias-label-secondary); }
+:global([data-phoenix-settings-page='models']) .rowActions .dangerButton:hover:not(:disabled) { color: var(--dsw-alias-state-error-primary); }
+:global([data-phoenix-settings-page='models']) .orderGhost { display: none; }
+:global([data-phoenix-settings-page='models']) .addActions { justify-content: flex-start; gap: 8px; }
+:global([data-phoenix-settings-page='models']) .addActions .addButton { flex: 0 1 auto; min-height: 34px; height: auto; padding: 7px 13px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 18px; font-size: 12px; }
+:global([data-phoenix-settings-page='models']) .addActions .addButton:first-child:not(:disabled) { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }
+:global([data-phoenix-settings-page='models']) .catalogSearch { height: 34px; font-size: 12px; }
+:global([data-phoenix-settings-page='models']) .catalogToolbar > button { height: 34px; font-size: 12px; }
+.cloudFilters button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+@media(max-width:650px) { .cloudMetrics { gap: 8px; } .cloudMetrics strong { font-size: 19px; } :global([data-phoenix-settings-page='models']) .rowActions { flex: 1 1 100%; justify-content: flex-start; margin-left: 48px; } }

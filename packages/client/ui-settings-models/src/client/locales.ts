@@ -4,6 +4,15 @@ import { WELCOME_NOTICE_COPY } from '../onboarding-copy.ts'
 
 /** English strings (the key-set source of truth for this pair). */
 export const en = {
+  cloudRefresh: "Refresh",
+  cloudOverview: "Provider overview",
+  cloudConfigured: "Configured",
+  cloudStored: "Stored credentials / accounts",
+  cloudAddable: "Available to add",
+  cloudFilterLabel: "Filter providers",
+  cloudAll: "All",
+  cloudNoMatches: "No matching configured providers.",
+  cloudAccessUnknown: "Access not verified",
   eclipseRouteHeading: "Model routing by role",
   cliNav: "CLI agents and accounts",
   cliIntro: "Live account routes from the Host; registration does not prove executable availability.",
@@ -210,6 +219,15 @@ export type ModelsKey = keyof typeof en
 
 /** Chinese strings (same keys as {@link en}). */
 export const zh: { [Key in keyof typeof en]: string } = {
+  cloudRefresh: "刷新",
+  cloudOverview: "提供方概览",
+  cloudConfigured: "已配置",
+  cloudStored: "已保存凭据或账户",
+  cloudAddable: "可添加",
+  cloudFilterLabel: "筛选提供方",
+  cloudAll: "全部",
+  cloudNoMatches: "没有匹配的已配置提供方。",
+  cloudAccessUnknown: "访问未验证",
   eclipseRouteHeading: "按角色选择模型",
   cliNav: "CLI 智能体与账户",
   cliIntro: "Host 实时账户路由；注册不代表可执行程序可用。",
@@ -415,6 +433,15 @@ export const zh: { [Key in keyof typeof en]: string } = {
  * dedicated translation lands; all primary provider and model flows are native. */
 export const es: { [Key in keyof typeof en]: string } = {
   ...en,
+  cloudRefresh: "Actualizar",
+  cloudOverview: "Resumen de proveedores",
+  cloudConfigured: "Configurados",
+  cloudStored: "Credenciales / cuentas guardadas",
+  cloudAddable: "Disponibles para agregar",
+  cloudFilterLabel: "Filtrar proveedores",
+  cloudAll: "Todos",
+  cloudNoMatches: "No hay proveedores configurados que coincidan.",
+  cloudAccessUnknown: "Acceso sin verificar",
   eclipseRouteHeading: "Enrutamiento de modelos por función",
   cliNav: "Agentes CLI y cuentas",
   cliIntro: "Rutas reales de cuentas del Host; el registro no confirma la disponibilidad de un ejecutable.",
