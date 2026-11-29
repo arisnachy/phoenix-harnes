@@ -183,3 +183,26 @@
   right: 0;
   bottom: 0;
 }
+
+/* Soft Identity — minimal photo frame, no double halo. */
+.avatar { background: transparent; }
+.avatar .portraitImage, .avatar[data-avatar='kira'] .portraitImage {
+  inset: 0; width: 100%; height: 100%; border-radius: 50%;
+  object-position: center; filter: none;
+}
+.avatar .ring, .avatar[data-avatar='kira'] .ring {
+  border: 1px solid color-mix(in srgb, var(--avatar-accent) 40%, transparent);
+  box-shadow: none;
+}
+.avatar[data-avatar='kira'] { background: transparent; }
+.avatar .badge, .avatar[data-avatar='kira'] .badge {
+  box-sizing: border-box; width: 7px; height: 7px;
+  border: 1px solid var(--avatar-surface); right: 0; bottom: 0;
+  box-shadow: none;
+}
+.avatar[data-state='ready'] .badge { background: #81a58e; }
+.headerEngineBadge {
+  height: auto; padding: 0 2px; border: 0; background: transparent;
+  box-shadow: none;
+}
+.headerEngineBadge .engineName { font-weight: 500; }
