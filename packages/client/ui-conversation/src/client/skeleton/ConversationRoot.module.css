@@ -222,6 +222,8 @@
 }
 
 .scrollBody {
+  /* Measure the actual chat lane, after Finix and sidebar take their space. */
+  container: phoenix-chat-scrollport / inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -1089,5 +1091,21 @@
   }
   .root:not([data-header-compact='true']):not([data-phase='hero']) .unifiedHeader:has(.sessionChrome .header) .tabs {
     margin-left: 0;
+  }
+}
+
+/* The shell's viewport-axis compensation assumes an empty right gutter.
+   Once the actual chat lane is constrained, it can push the transcript and
+   sticky composer underneath the expanded sidebar. At 1200px the ordinary
+   800px composer plus 36px clearance and the maximum 174px shift on either
+   side still fit. Below that, prefer the center of the real chat lane.
+   This query also covers Finix, details, split workspaces and window resize. */
+@container phoenix-chat-scrollport (max-width: 1200px) {
+  .scrollBody > * {
+    --dsh-chat-floating-overlay-axis-shift: 0px;
+  }
+  .scrollBody > .composerSeat,
+  .scrollBody :global([data-chat-flow]) {
+    transition: none;
   }
 }
