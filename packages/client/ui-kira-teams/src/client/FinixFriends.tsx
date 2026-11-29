@@ -1,4 +1,4 @@
-import { useId, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import styles from './FinixFriends.module.css'
 
 export const FRIENDS = [
@@ -44,6 +44,7 @@ export function friendFor(kind: string): FriendId {
   return 'pipa'
 }
 export function friendState(input: { running: boolean; pending: boolean; phase: string; emotion?: string | undefined; speaking?: boolean | undefined; listening?: boolean | undefined }): FriendState {
+  if (!input.running && !input.pending && !input.speaking && !input.listening) return 'idle'
   if (input.emotion === 'concerned' && !input.pending) return 'error'
   if (input.pending) return 'listen'
   if (input.emotion === 'happy') return 'success'
@@ -53,12 +54,28 @@ export function friendState(input: { running: boolean; pending: boolean; phase: 
   return /tool|execut|work|search|run/i.test(input.phase) ? 'work' : 'think'
 }
 export function FinixFriend({ id, state = 'idle', motion = true }: { id: FriendId; state?: FriendState; motion?: boolean }) {
+  const node = useRef<SVGSVGElement>(null)
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const element = node.current
+    if (element === null || typeof document === 'undefined') return
+    let intersecting = typeof IntersectionObserver === 'undefined'
+    const refresh = () => setVisible(intersecting && !document.hidden)
+    const observer = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(entries => {
+      intersecting = entries.some(entry => entry.isIntersecting)
+      refresh()
+    })
+    observer?.observe(element)
+    document.addEventListener('visibilitychange', refresh)
+    refresh()
+    return () => { observer?.disconnect(); document.removeEventListener('visibilitychange', refresh) }
+  }, [])
   const p = FRIENDS.find(f => f.id === id) ?? FRIENDS[0]
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '_')
   const fur = 'url(#' + uid + 'fur)'
   const bird = id === 'finix' || id === 'lulu' || id === 'pipa'
   const wings = bird || id === 'timo'
-  return <svg className={styles.friend} data-friend={id} data-gesture={state} data-motion={motion ? 'on' : 'off'} viewBox="0 0 160 151" aria-hidden="true">
+  return <svg ref={node} className={styles.friend} data-friend={id} data-gesture={state} data-motion={motion && visible && state !== 'idle' ? 'on' : 'off'} viewBox="0 0 160 151" aria-hidden="true">
     <defs><radialGradient id={uid + 'fur'} cx=".35" cy=".23" r=".85"><stop stopColor={p.light}/><stop offset=".55" stopColor={p.mid}/><stop offset="1" stopColor={p.dark}/></radialGradient></defs>
     <ellipse cx="80" cy="143" rx="45" ry="5" fill={p.dark} opacity=".15"/>
     {id !== 'lulu' && <g className={styles.tail}><path d={id === 'finix' ? 'M101 113 Q151 121 140 83 Q132 100 116 94 Q148 63 126 54 Q129 78 101 92' : 'M107 126 Q158 143 150 95 Q146 76 135 88 Q128 99 138 109 Q133 121 113 110'} fill={p.dark}/><path d="M128 108 Q140 111 143 97" stroke={p.light} strokeWidth="5" strokeLinecap="round" fill="none"/></g>}
