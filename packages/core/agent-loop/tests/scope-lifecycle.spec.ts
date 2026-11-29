@@ -1101,6 +1101,7 @@ describe('local capability prompt hydration', () => {
       sections: [
         { name: 'custom:approval', text: 'Always require approval for external writes.' },
         { name: 'tool:jobs', text: 'Background-job instructions for execution.' },
+        { name: 'phoenix:live-ui-control', text: 'Keep the live UI revision and verify readback.' },
         { name: 'user-profile:assistant-identity', text: '<phoenix_human_presence>\nAssistant name: Kira\nAssistant gender presentation: feminine\nUser address: none.\nTreat this persisted identity as authoritative.\n' + bulk },
         ...['tool:voice', 'tool:research_search', 'tool:health', 'tool:cordis', 'phoenix:3d-intent-router',
           'phoenix:live-artifact-edits', 'hardness:binance-trading-protocol'].map(name => ({ name, text: bulk + name })),
@@ -1118,6 +1119,15 @@ describe('local capability prompt hydration', () => {
     expect(projected).toContain('The user is asking about tool availability.')
     expect(projected).not.toContain('Background-job instructions for execution.')
     expect(renderLocalHarnessPrompt(assembly, 'puedes usar herramientas para ejecutar mi tarea')).toContain('Background-job instructions for execution.')
+    expect(renderLocalHarnessPrompt(assembly, 'compacta la barra lateral')).toContain('Keep the live UI revision')
+    expect(renderLocalHarnessPrompt({ ...assembly, tools: [...assembly.tools,
+      { name: 'phoenix_ui_control', description: 'Change live UI', parameters: {} }] }, 'acorta eso'))
+      .toContain('Keep the live UI revision')
+    const greeting = renderLocalHarnessPrompt({ ...assembly, tools: [] }, 'hola', true)
+    expect(greeting.length).toBeLessThan(3500)
+    expect(greeting).toContain('Assistant name: Kira')
+    expect(greeting).toContain('Always require approval for external writes.')
+    expect(greeting).not.toContain('Background-job instructions for execution.')
     expect(renderLocalHarnessPrompt(assembly, 'Actualiza la hoja de cálculo')).toContain(bulk + 'phoenix:live-artifact-edits')
     expect(renderLocalHarnessPrompt({ ...assembly, tools: [...assembly.tools,
       { name: 'research_investigate', description: 'Research a topic', parameters: {} }] }, 'continúa'))

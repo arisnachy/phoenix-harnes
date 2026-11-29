@@ -19,12 +19,12 @@ async function serve(handler: (request: IncomingMessage, response: ServerRespons
   return server
 }
 
-function manager(url: string): LocalModelRuntimeManager {
+function manager(url: string, modelId = 'qwen3.5-2b-ollama-q4-k-m'): LocalModelRuntimeManager {
   return {
     ensureRunning: async () => url,
     snapshot: () => ({
-      selectedModelId: 'qwen3.5-2b-ollama-q4-k-m',
-      installedModelIds: ['qwen3.5-2b-ollama-q4-k-m'],
+      selectedModelId: modelId,
+      installedModelIds: [modelId],
       mode: 'always-on',
       phase: 'running',
     }),
@@ -57,6 +57,22 @@ afterEach(async () => {
 })
 
 describe('Phoenix Local Ollama native chat compatibility', () => {
+  it('returns a backend-specific timeout for a silent GGUF stream', async () => {
+    const llama = await serve((_request, _response) => undefined)
+    const proxy = await startPhoenixLocalProxy(Promise.resolve(manager(
+      `http://127.0.0.1:${port(llama)}/v1`, 'gemma-4-e2b-it-q4-0',
+    )), { port: 0, ggufDeadlineMs: 75 })
+    servers.push(proxy)
+    const response = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', messages: [{ role: 'user', content: 'hola' }], stream: true }),
+    })
+    expect(response.status).toBe(504)
+    await expect(response.json()).resolves.toMatchObject({
+      error: { type: 'phoenix_local_timeout', message: expect.stringContaining('llama-server') },
+    })
+  })
+
   it('streams a visible hola from native Ollama and never spends 64 tokens on hidden thinking', async () => {
     let forwarded: Record<string, unknown> | undefined
     let path: string | undefined
