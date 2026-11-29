@@ -987,3 +987,50 @@ it('projects the observed runtime and skill injection before admission while kee
   expect(visible).not.toContain('catalog '.repeat(100))
   expect(snapshot.content[0]).toMatchObject({ type: 'text', text: sections.map(section => section.text).join('\n') })
 })
+
+describe('Phoenix Local long active tool chain', () => {
+  it('fits accumulated spilled results without dropping call pairs or changing durable messages', () => {
+    const task = createUserMessage({ content: [{ type: 'text', text: 'Inspect several browser pages and compare their evidence' }], source: { kind: 'user' } })
+    const messages: Message[] = [task]
+    const originalTexts: string[] = []
+    for (let index = 0; index < 12; index++) {
+      const id = CallId('browser-' + index)
+      const original = 'page evidence '.repeat(130) + '\n\n(Omitted 70000 bytes. Full formatted result stored at: /spill/page-' + index + '.txt. Use read with offset/limit.)'
+      originalTexts.push(original)
+      messages.push(history('assistant', [{ type: 'tool-call', id, name: 'browser_fetch', arguments: '{}' }]))
+      messages.push(user([{ type: 'tool-result', toolCallId: id, content: [{ type: 'text', text: original }] }]))
+    }
+    const options: GenerateOptions = {
+      ...request(messages), provider: 'phoenix-local', model: 'phoenix-local',
+      tools: [{ name: 'tool_search', description: 'Discover tools', parameters: { type: 'object' } }, { name: 'browser_fetch', description: 'Fetch browser page', parameters: { type: 'object' } }, { name: 'read', description: 'Read retained files', parameters: { type: 'object' } }],
+    }
+    const fitted = fitPhoenixLocalTextTurn(options, 8192, 2048)
+    expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
+    expect(fitted.options.messages).toHaveLength(messages.length)
+    expect(fitted.options.messages[0]).toBe(task)
+    expect(fitted.options.tools?.map(tool => tool.name)).toContain('tool_search')
+    for (let index = 0; index < 12; index++) {
+      const call = fitted.options.messages[index * 2 + 1]
+      const result = fitted.options.messages[index * 2 + 2]
+      expect(call).toBe(messages[index * 2 + 1])
+      expect(result?.content[0]).toMatchObject({ type: 'tool-result', toolCallId: CallId('browser-' + index) })
+      expect(JSON.stringify(result)).toContain('/spill/page-' + index + '.txt')
+      expect(JSON.stringify(result)).toContain('Additional preview omitted')
+      expect(messages[index * 2 + 2]?.content[0]).toMatchObject({ content: [{ type: 'text', text: originalTexts[index] }] })
+    }
+  })
+
+  it('never silently clips an oversized unspilled result', () => {
+    const task = createUserMessage({ content: [{ type: 'text', text: 'Inspect browser evidence' }], source: { kind: 'user' } })
+    const id = CallId('raw-browser')
+    const call = history('assistant', [{ type: 'tool-call', id, name: 'browser_fetch', arguments: '{}' }])
+    const result = user([{ type: 'tool-result', toolCallId: id, content: [{ type: 'text', text: 'unspilled evidence '.repeat(6000) }] }])
+    const options: GenerateOptions = {
+      ...request([task, call, result]), provider: 'phoenix-local', model: 'phoenix-local',
+      tools: [{ name: 'tool_search', description: 'Discover tools', parameters: { type: 'object' } }],
+    }
+    const fitted = fitPhoenixLocalTextTurn(options, 8192, 2048)
+    expect(fitted.estimatedTokens).toBeGreaterThan(fitted.inputBudgetTokens)
+    expect(fitted.options.messages).toContain(result)
+  })
+})
