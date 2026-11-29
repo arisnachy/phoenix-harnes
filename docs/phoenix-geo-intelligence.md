@@ -91,3 +91,34 @@ El CSV también acepta encabezados en inglés. Polaridad opcional:
 Nunca asumir que alta incidencia = buen rendimiento; la dirección es una decisión explícita del estudio.
 Usar el JSON como archivo entregable y el Markdown como metodología de un informe científico.
 Los cálculos actuales son descriptivos; la distancia por carretera, isócronas y análisis epidemiológico ajustado por población todavía requieren módulos específicos.
+
+
+## Navegación local con OSRM (automóvil)
+
+El visor geográfico permite elegir origen y destino entre los puntos verificados,
+invertirlos, calcular distancia y tiempo, ver la geometría vial íntegra y consultar
+las maniobras en español. No utiliza el servidor público de demostración de OSRM.
+El navegador se conecta exclusivamente a http://127.0.0.1:17891 al pulsar **Cómo llegar**.
+El motor real se prepara bajo demanda, no durante el inicio general de PHOENIX.
+
+Requiere Docker operativo, una imagen oficial de OSRM fijada a v5.27.1 y un
+extracto regional OSM PBF obtenido de una fuente autorizada (por ejemplo Geofabrik).
+El script no instala Docker ni sobrescribe un dataset existente.
+
+    node scripts/phoenix-geo-local-engine.mjs doctor
+    node scripts/phoenix-geo-local-engine.mjs prepare --pbf "ruta/al/extracto.osm.pbf"
+    node scripts/phoenix-geo-local-engine.mjs start
+    node scripts/phoenix-geo-local-engine.mjs doctor
+
+El grafo persiste en ~/.phoenix/geo/osrm, fuera del runtime de actualizaciones.
+Se puede usar --data-dir al preparar y arrancar un dataset separado. El puerto
+se publica exclusivamente en loopback. Para detener/reanudar el contenedor use
+stop/resume. El diagnóstico de una carretera cercana a Santiago es solo una
+prueba parcial de respuesta, no una certificación de cobertura regional.
+
+El mapa base conserva atribución OpenStreetMap y necesita conectividad a sus
+teselas; OSRM calcula rutas con datos locales, sin tráfico en tiempo real.
+No incluye por ahora geocodificación offline, peatones, bicicletas, navegación
+GPS continua ni teselas offline. Una ruta inválida no se reemplaza por una línea recta.
+En clientes remotos, loopback corresponde al equipo del navegador; el servicio debe
+estar allí o deberá configurarse un canal de Host autenticado en una entrega posterior.

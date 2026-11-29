@@ -4,6 +4,7 @@ import css from './GeoMap.module.css'
 import { Geo3DView } from './Geo3DView.tsx'
 import { generateGeoPdf } from './GeoMapPdf.ts'
 import { fitGeoView, buildGeoLegend } from './GeoMapLayout.ts'
+import { calculateLocalNavigation, navigationSegments, type NavigationRoute } from './GeoNavigation.ts'
 
 type Position = readonly [number, number] // [longitude, latitude], GeoJSON order
 type Kind = 'points' | 'line' | 'polygon' | 'heat'
@@ -169,6 +170,19 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
   const [size, setSize] = useState({ w: 780, h: 430 })
   const [visible, setVisible] = useState<readonly string[]>(() => p.layers.map(l => l.id))
   const [show3D, setShow3D] = useState(false)
+  const [directionsOpen, setDirectionsOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [location, setLocation] = useState<Position | null>(null)
+  const [manualStops, setManualStops] = useState<readonly {label:string;point:Position}[]>([])
+  const [pickStop, setPickStop] = useState<'origin' | 'destination' | null>(null)
+  const [locationStatus, setLocationStatus] = useState('')
+  const thematic = Boolean(p.metric) || p.layers.some(layer => layer.kind === 'heat' || layer.kind === 'polygon' || layer.features.some(feature => feature.value !== undefined))
+  const [route, setRoute] = useState<NavigationRoute | null>(null)
+  const [origin, setOrigin] = useState(0)
+  const [destination, setDestination] = useState(1)
+  const [routing, setRouting] = useState(false)
+  const [routeStatus, setRouteStatus] = useState('')
+  const previousLayerIds = useRef(p.layers.map(layer => layer.id))
   const [tileFailures, setTileFailures] = useState<readonly string[]>([])
   const [selected, setSelected] = useState<{ layer: GeoLayer; feature: GeoFeature } | null>(null)
   const frame = useRef<HTMLDivElement>(null)
@@ -177,18 +191,71 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
     const el = frame.current
     if (!el || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setSize({ w: Math.max(280, Math.round(entry.contentRect.width)), h: 430 })
+      if (entry) setSize({ w: Math.max(280, Math.round(entry.contentRect.width)), h: Math.max(1, Math.round(entry.contentRect.height)) })
     })
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
   useEffect(() => {
     const key = localKey(spec, effectiveConversationId)
-    if (!key) return
+    if (!key || location !== null) return
     try { localStorage.setItem(key, JSON.stringify(view)) } catch { /* private browsing */ }
-  }, [spec, effectiveConversationId, view])
-  const active = useMemo(() => p.layers.filter(l => visible.includes(l.id)), [p.layers, visible])
+  }, [spec, effectiveConversationId, view, location])
+  useEffect(() => {
+    const next = p.layers.map(layer => layer.id)
+    const previous = previousLayerIds.current
+    if (next.length === previous.length && next.every((id, i) => id === previous[i])) return
+    previousLayerIds.current = next
+    setVisible(old => next.filter(id => old.includes(id) || !previous.includes(id)))
+  }, [p.layers])
+  const places = useMemo(() => [
+    ...p.layers.filter(l => l.kind === 'points').flatMap(l => l.features
+      .flatMap(f => f.coordinates[0] ? [{ label: f.label, point: f.coordinates[0] }] : [])).slice(0, 200),
+    ...manualStops,
+    ...(location ? [{label:'Mi ubicación', point:location}] : []),
+  ], [p.layers, manualStops, location])
+  const matchingPlaces = query.trim() ? places.filter(place => place.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).slice(0, 6) : []
+  const locate = (): void => {
+    if (!navigator.geolocation) { setLocationStatus('Ubicación no disponible en este cliente.'); return }
+    setLocationStatus('Solicitando ubicación…')
+    navigator.geolocation.getCurrentPosition(position => {
+      const point: Position = [position.coords.longitude, position.coords.latitude]
+      if (!coordinate(point)) { setLocationStatus('Ubicación inválida.'); return }
+      setLocation(point)
+      setView({lng:point[0],lat:point[1],zoom:15})
+      setLocationStatus('Ubicación del dispositivo')
+    }, () => setLocationStatus('No se pudo obtener tu ubicación o no se concedió permiso.'), {timeout:10000,maximumAge:0,enableHighAccuracy:false})
+  }
+  const routeLayer = useMemo<GeoLayer | null>(() => route ? {
+    id: 'phoenix-local-navigation', name: 'Ruta vial · OSRM local', kind: 'line',
+    features: navigationSegments(route.coordinates).map((coordinates, i) => ({
+      id: String(i), label: 'Ruta vial calculada', coordinates, color: '#1769e0',
+    })),
+  } : null, [route])
+  const active = useMemo(() => [...p.layers.filter(l => visible.includes(l.id)), ...(routeLayer ? [routeLayer] : [])], [p.layers, visible, routeLayer])
+  const navigate = async (): Promise<void> => {
+    const a = places[origin], b = places[destination]
+    if (!a || !b || origin === destination || routing) return
+    setRouting(true); setRoute(null); setRouteStatus('Calculando por la red vial local…')
+    try {
+      const result = await calculateLocalNavigation([a.point, b.point])
+      setRoute(result); setShow3D(false)
+      setView(fitGeoView([{id:'navigation-fit',name:'Ruta',kind:'line',features:[{id:'line',label:'Ruta',coordinates:result.coordinates}]}], size))
+      setRouteStatus('Ruta calculada con OSRM local; sin tráfico en vivo.')
+    } catch (error) {
+      setRouteStatus('No se pudo calcular la ruta con OSRM local. Comprueba el motor y los datos de la región. ' + (error instanceof Error ? error.message : ''))
+    } finally { setRouting(false) }
+  }
   const center = toWorld(view.lng, view.lat, view.zoom)
+  const placeStop = (x:number,y:number):void => {
+    if (!pickStop || routing) return
+    const point = fromWorld(center[0]+x-size.w/2,center[1]+y-size.h/2,view.zoom)
+    const index = places.length - (location ? 1 : 0)
+    const label = (pickStop === 'origin' ? 'Origen' : 'Destino') + ' · punto elegido ' + (manualStops.length+1)
+    setManualStops(old => [...old,{label,point}]);setRoute(null);setRouteStatus('');setDirectionsOpen(true)
+    if (pickStop === 'origin') setOrigin(index); else setDestination(index)
+    setPickStop(null)
+  }
   const project = (pos: Position): Position => {
     const [x, y] = toWorld(pos[0], pos[1], view.zoom)
     const worldWidth = TILE * 2 ** view.zoom
@@ -206,7 +273,7 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
     const out: Array<{ key: string; src: string; x: number; y: number }> = []
     for (let x = minX; x <= maxX; x++) for (let y = minY; y <= maxY; y++) {
       const tx = ((x % n) + n) % n
-      out.push({ key: x + ':' + y, src: 'https://tile.openstreetmap.org/' + view.zoom + '/' + tx + '/' + y + '.png',
+      out.push({ key: view.zoom + ':' + x + ':' + y, src: 'https://tile.openstreetmap.org/' + view.zoom + '/' + tx + '/' + y + '.png',
         x: x * TILE - center[0] + size.w / 2, y: y * TILE - center[1] + size.h / 2 })
     }
     return out
@@ -250,23 +317,24 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
   const legend = buildGeoLegend(active)
   const number = (value: number): string => value.toLocaleString('es-DO', { maximumFractionDigits: 1 })
   const empty = active.every(layer => layer.features.length === 0)
-  const offline = tiles.length > 0 && tileFailures.length >= Math.min(3, tiles.length)
+  const offline = tiles.length > 0 && tiles.filter(tile => tileFailures.includes(tile.key)).length >= Math.min(3, tiles.length)
   const themeName = ({ business: 'Comercial', health: 'Salud', research: 'Investigación', logistics: 'Logística', neutral: 'Territorial' } as const)[p.theme ?? 'neutral']
   return (
-    <section className={css.root} data-phoenix-geo-map={p.id} data-geo-conversation={effectiveConversationId} data-geo-theme={p.theme ?? 'neutral'}>
-      <header className={css.header}>
+    <section className={css.root} data-phoenix-geo-map={p.id} data-geo-conversation={effectiveConversationId} data-geo-theme={p.theme ?? 'neutral'} data-map-compact={!thematic || undefined}>
+      {thematic && <header className={css.header}>
         <div><span className={css.eyebrow}>PHOENIX GEO INTELLIGENCE</span><h3>{p.title}</h3>
           {p.subtitle && <p>{p.subtitle}</p>}</div>
         <span className={css.theme}>{themeName}</span>
-      </header>
-      <div className={css.summary} aria-label="Indicadores del mapa">
+      </header>}
+      {thematic && <div className={css.summary} aria-label="Indicadores del mapa">
         <div className={css.summaryItem}><span className={css.summaryLabel}>Ubicaciones y áreas</span>
           <strong className={css.summaryValue}>{number(active.reduce((n,l) => n + l.features.length, 0))}</strong></div>
         <div className={css.summaryItem}><span className={css.summaryLabel}>Capas visibles</span>
           <strong className={css.summaryValue}>{number(active.length)}</strong></div>
         <div className={css.summaryItem}><span className={css.summaryLabel}>{p.metric ? 'Media · ' + p.metric : 'Valores numéricos'}</span>
           <strong className={css.summaryValue}>{mean === null ? '—' : number(mean)}</strong></div>
-      </div>
+      </div>}
+      <details className={css.advanced} open={thematic || undefined}><summary>Herramientas del mapa</summary>
       <div className={css.toolbar} aria-label="Controles cartográficos">
         <div className={css.viewControls} role="group" aria-label="Navegación del mapa">
           <button type="button" onClick={() => zoom(1)} aria-label="Acercar mapa">+</button>
@@ -301,11 +369,32 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
         <div className={css.modeControls} role="group" aria-label="Modo de visualización">
           <button type="button" onClick={() => setShow3D(v => !v)} aria-pressed={show3D}>{show3D ? 'Volver a 2D' : 'Vista 3D'}</button>
         </div>
-      </div>
+      </div></details>
+      {directionsOpen && <div className={css.navigation}>
+        <div className={css.navigationControls}>
+          <label>Origen<select aria-label="Origen de ruta" disabled={routing} value={origin} onChange={e => {setOrigin(Number(e.target.value));setRoute(null);setRouteStatus('')}}>
+            {places.map((place, i) => <option key={i} value={i}>{place.label}</option>)}
+          </select></label>
+          <button type="button" disabled={routing || manualStops.length >= 25} onClick={()=>setPickStop('origin')}>Elegir origen en mapa</button>
+          <button type="button" aria-label="Invertir origen y destino" disabled={routing} onClick={() => {setOrigin(destination);setDestination(origin);setRoute(null);setRouteStatus('')}}>⇄</button>
+          <label>Destino<select aria-label="Destino de ruta" disabled={routing} value={destination} onChange={e => {setDestination(Number(e.target.value));setRoute(null);setRouteStatus('')}}>
+            {places.map((place, i) => <option key={i} value={i}>{place.label}</option>)}
+          </select></label>
+          <button type="button" disabled={routing || manualStops.length >= 25} onClick={()=>setPickStop('destination')}>Elegir destino en mapa</button>
+          <button type="button" disabled={routing || origin === destination || !places[origin] || !places[destination]} onClick={() => {void navigate()}}>{routing ? 'Calculando…' : 'Cómo llegar'}</button>
+          {route && <button type="button" onClick={() => {setRoute(null);setRouteStatus('')}}>Quitar ruta</button>}
+        </div>
+        <small role="status">{pickStop ? 'Pulsa un punto del mapa para elegir ' + (pickStop === 'origin' ? 'el origen.' : 'el destino.') : routeStatus || 'Ruta en automóvil · motor OSRM en este equipo. No envía las paradas a un proveedor de rutas externo.'}</small>
+        {route && <div className={css.routeSummary}><strong>{number(route.meters / 1000)} km · {Math.round(route.seconds / 60)} min estimados</strong>
+          <details><summary>Indicaciones paso a paso ({route.steps.length})</summary>
+            <ol className={css.routeSteps}>{route.steps.map((step,i) => <li key={i}><span>{step.text}</span><small>{step.meters < 1000 ? Math.round(step.meters) + ' m' : number(step.meters / 1000) + ' km'}</small></li>)}</ol>
+          </details></div>}
+      </div>}
       {show3D && <Geo3DView layers={active} onSelect={select} />}
       <div className={css.map} ref={frame} style={show3D ? { display: "none" } : undefined} role="region" aria-label={'Mapa interactivo: ' + p.title}
         onPointerDown={e => {
-          if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return
+          if (e.button !== 0 || (e.target as Element).closest('button, input, a, select, label, form, [data-map-control]')) return
+          if (pickStop) { const bounds=e.currentTarget.getBoundingClientRect();placeStop(e.clientX-bounds.left,e.clientY-bounds.top);return }
           drag.current = { x: e.clientX, y: e.clientY, view }
           e.currentTarget.setPointerCapture(e.pointerId)
         }}
@@ -318,10 +407,27 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
         }}
         onPointerUp={() => { drag.current = null }}
         onPointerCancel={() => { drag.current = null }}>
-        <div className={css.mapHud}><span className={css.mapHudDot} />
-          <span className={css.mapHudText}>{p.metric ?? 'Mapa temático'} · Nivel {view.zoom.toFixed(0)}</span></div>
+        <div className={css.mapSearch} data-map-control="">
+          <input aria-label="Buscar lugares del mapa" placeholder="Buscar en el mapa" value={query} onChange={event=>setQuery(event.target.value)} />
+          {query.trim() && <div className={css.searchResults}>
+            {matchingPlaces.map((place,i)=><button key={i} type="button" onClick={()=>{setView({lng:place.point[0],lat:place.point[1],zoom:15});setQuery('')}}>{place.label}</button>)}
+            {matchingPlaces.length === 0 && <small>No hay coincidencias entre los lugares cargados.</small>}
+            {onAction && <button type="button" onClick={()=>{onAction('Busca la dirección o lugar real: '+query.trim()+'. Usa fuentes y coordenadas verificadas; muestra un mapa geográfico solo si corresponde.','draft');setQuery('')}}>Buscar con Kira</button>}
+          </div>}
+        </div>
+        <div className={css.floatingControls} data-map-control="">
+          <button type="button" aria-label="Aumentar zoom" title="Acercar" onClick={()=>zoom(1)}>+</button>
+          <button type="button" aria-label="Reducir zoom" title="Alejar" onClick={()=>zoom(-1)}>−</button>
+          <button type="button" aria-label="Mi ubicación" title="Mi ubicación" onClick={locate}>◎</button>
+          <button type="button" aria-label="Ajustar mapa" title="Ver todo" onClick={()=>setView(fitGeoView(active,size))} disabled={empty}>⤢</button>
+          <button type="button" aria-label="Abrir direcciones" title="Cómo llegar" aria-pressed={directionsOpen} onClick={()=>{setDirectionsOpen(v=>!v);setPickStop(null)}}>↱</button>
+        </div>
+        {locationStatus && <div className={css.locationStatus} role="status">{locationStatus}</div>}
+        {manualStops.map((stop,i)=><span key={i} className={css.myLocation} style={{left:project(stop.point)[0],top:project(stop.point)[1],background:'#e84b36'}} title={stop.label}/>)}
+        {location && <span className={css.myLocation} style={{left:project(location)[0],top:project(location)[1]}} title="Mi ubicación" />}
         {tiles.map(tile => <img key={tile.key} className={css.tile} src={tile.src} alt="" draggable={false}
           loading="lazy" style={{ left: tile.x, top: tile.y }}
+          onLoad={() => setTileFailures(old => old.includes(tile.key) ? old.filter(key => key !== tile.key) : old)}
           onError={() => setTileFailures(old => old.includes(tile.key) ? old : [...old, tile.key].slice(-64))} />)}
         {offline && <div className={css.tileWarning} role="status">Mapa base no disponible. Las ubicaciones y capas vectoriales siguen visibles.</div>}
         <svg className={css.overlay} width={size.w} height={size.h} viewBox={'0 0 ' + size.w + ' ' + size.h} aria-hidden="true">
@@ -330,12 +436,13 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
             const points = f.coordinates.map(project)
             const d = points.map((pt,i) => (i === 0 ? 'M' : 'L') + pt[0] + ' ' + pt[1]).join(' ')
               + (layer.kind === 'polygon' ? ' Z' : '')
+            if (layer === routeLayer) return <g key={layer.id + ':' + f.id}><path d={d} fill="none" stroke="#ffffff" strokeWidth="8" strokeLinecap="round" strokeLinejoin="round"/><path d={d} fill="none" stroke="#1769e0" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round"/></g>
             return <path key={layer.id + ':' + f.id} d={d} fill={layer.kind === 'polygon' ? featureColor(f, layer.kind) : 'none'}
               fillOpacity=".24" stroke={featureColor(f, layer.kind)} strokeWidth="3" strokeLinecap="round"
               strokeLinejoin="round" />
           }))}
         </svg>
-        {active.flatMap(layer => layer.features.flatMap(f => {
+        {active.filter(layer => layer !== routeLayer).flatMap(layer => layer.features.flatMap(f => {
           const pos = f.coordinates[0]
           if (!pos) return []
           const pt = project(pos)
@@ -346,23 +453,23 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
             aria-pressed={selected?.layer.id === layer.id && selected.feature.id === f.id}
             onClick={() => select(layer,f)} />]
         }))}
-        <span className={css.attribution}>© OpenStreetMap contributors</span>
+        <a className={css.attribution} href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
       </div>
-      <div className={css.legend} aria-label="Leyenda cartográfica">
+      {thematic && <div className={css.legend} aria-label="Leyenda cartográfica">
         <span className={css.legendTitle}>Leyenda</span>
         {legend.map(entry => <span className={css.legendEntry} key={entry.key} title={entry.label}>
           <span className={css.legendSwatch} style={{ backgroundColor: entry.color }} />
           <span>{entry.label}</span>
         </span>)}
         {legend.length === 0 && <span className={css.legendMore}>Activa una capa para mostrar sus categorías</span>}
-      </div>
-      <div className={css.bottom}>
-        <div className={css.layers} aria-label="Capas del mapa">
+      </div>}
+      {(thematic || selected) && <div className={css.bottom}>
+        {thematic && <div className={css.layers} aria-label="Capas del mapa">
           <span className={css.layersTitle}>Capas</span>
           {p.layers.map(l => <label key={l.id}><input type="checkbox" checked={visible.includes(l.id)}
             onChange={e => setVisible(old => e.target.checked ? [...old, l.id] : old.filter(id => id !== l.id))} />
             <span>{l.name}</span><small>{l.features.length}</small></label>)}
-        </div>
+        </div>}
         {selected && <div className={css.selection}>
           <strong>{selected.feature.label}</strong>
           {selected.feature.value !== undefined && <span>{p.metric ?? 'Valor'}: {selected.feature.value.toLocaleString('es-DO')}</span>}
@@ -370,12 +477,12 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
           <small>{selected.layer.name} · {selected.feature.coordinates[0]?.join(', ')}</small>
           {onAction && <button type="button" onClick={() => select(selected.layer,selected.feature)}>Consultar a Kira</button>}
         </div>}
-      </div>
-      <footer className={css.footer}>
+      </div>}
+      {thematic && <footer className={css.footer}>
         <span>{active.reduce((n,l) => n + l.features.length, 0).toLocaleString('es-DO')} elementos
           {metricValues.length ? ' · ' + metricValues.length + ' con datos numéricos' : ''} · WGS84</span>
         <span>Fuente: {p.source}{p.updatedAt ? ' · ' + p.updatedAt : ''}</span>
-      </footer>
+      </footer>}
     </section>
   )
 }

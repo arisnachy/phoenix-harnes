@@ -100,8 +100,8 @@ function readiness(target) {
   return probe([['sdcc', ['--version']]], /SDCC/iu)
 }
 /** Route game intent through the shared universal policy. */
-export function route(genre, delivery, quality) {
-  return routeGame(genre, delivery, quality)
+export function route(genre, delivery, quality, preference = 'auto') {
+  return routeGame(genre, delivery, quality, preference)
 }
 
 export function installation(target, platform) {
@@ -138,19 +138,19 @@ function main() {
   }
   for (let i = 0; i < options.length; i += 2) {
     const key = options[i]
-    if (!['--target', '--platform', '--genre', '--delivery', '--quality'].includes(key)
+    if (!['--target', '--platform', '--genre', '--delivery', '--quality', '--engine'].includes(key)
       || !options[i + 1] || values[key] !== undefined) {
       throw new Error('Use route --genre NAME --delivery chat|desktop|web --quality production|prototype or doctor|plan|ensure --target TARGET.')
     }
     values[key] = options[i + 1]
   }
   if (operation === 'route') {
-    if (values['--allow-install'] || values['--target'] || values['--platform']) throw new Error('Route only supports genre, delivery and quality.')
+    if (values['--allow-install'] || values['--target'] || values['--platform']) throw new Error('Route only supports genre, delivery, quality and engine.')
     console.log(JSON.stringify(route(values['--genre'] ?? '',
-      values['--delivery'] ?? 'chat', values['--quality'] ?? 'production')))
+      values['--delivery'] ?? 'chat', values['--quality'] ?? 'production', values['--engine'] ?? 'auto')))
     return
   }
-  if (values['--genre'] || values['--delivery'] || values['--quality']) {
+  if (values['--genre'] || values['--delivery'] || values['--quality'] || values['--engine']) {
     throw new Error('Routing options are only allowed for route.')
   }
   if (values['--allow-install'] && !['ensure', 'install'].includes(operation)) throw new Error('--allow-install is permitted only for ensure/install.')
