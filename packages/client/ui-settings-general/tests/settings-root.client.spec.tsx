@@ -138,6 +138,13 @@ describe('SettingsPanel chrome seats', () => {
 })
 
 describe('SettingsPanel close paths', () => {
+  it('returns to the open chat from the home button', () => {
+    mount()
+    openPanel()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('closes via the header button', () => {
     mount()
     openPanel()
@@ -261,6 +268,18 @@ describe('SettingsPanel navigation', () => {
     // shell-known sections; unknown contributions still fall back to the gear.
     expect(new Set(glyphs.slice(0, 5)).size).toBe(5)
     expect(glyphs[5]).toBe(glyphs[0])
+  })
+
+  it('searches registered settings by functional keywords', () => {
+    mount({ rows: [{ id: 'general', order: 0, label: 'General' },
+      { id: 'models-local', order: 10, label: 'Local models' }] })
+    openPanel()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'GGUF' } })
+    expect(screen.queryByRole('button', { name: 'General' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Local models' }))
+    expect(screen.getByTestId('section-models-local')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'unregistered agent' } })
+    expect(screen.getByRole('status').textContent).toContain('No matching settings')
   })
 
   it('switches the rendered section on nav click', () => {

@@ -23,6 +23,9 @@ export interface PhoenixLocalModelCatalogEntry {
   readonly estimatedRamBytes: number
   readonly contextWindow: number
   readonly nativeContextWindow?: number
+  readonly residentBytes?: number
+  readonly residentVramBytes?: number
+  readonly residentContextWindow?: number
   readonly capabilities?: readonly string[]
   readonly quantization?: string
   readonly parameterSize?: string
@@ -112,6 +115,9 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const [ollamaTag, setOllamaTag] = useState('')
   const [ollamaSearch, setOllamaSearch] = useState('')
   const [ollamaView, setOllamaView] = useState<'suggested' | 'installed'>('suggested')
+  const [studioView, setStudioView] = useState<'installed' | 'explore' | 'runtime'>('installed')
+  const [installedSearch, setInstalledSearch] = useState('')
+  const [removal, setRemoval] = useState<{ id: string; name: string; kind: 'uninstall' | 'unlink' | 'delete' }>()
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
@@ -142,6 +148,9 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const installed = snapshot !== undefined && selected !== undefined
     && snapshot.installedModelIds.includes(selected.id)
   const percent = snapshot === undefined ? undefined : progressPercent(snapshot)
+  const managedModels = (snapshot?.catalog ?? []).filter(model => snapshot?.installedModelIds.includes(model.id))
+  const visibleManaged = managedModels.filter(model => [model.displayName, model.backend, model.quantization].join(' ').toLocaleLowerCase().includes(installedSearch.trim().toLocaleLowerCase()))
+  const removalBlocked = busy || snapshot?.phase === 'running' || (snapshot !== undefined && TRANSIENT_PHASES.has(snapshot.phase))
   const inOllama = selected?.backend === 'ollama'
     && snapshot?.ollamaInstalledModelIds?.includes(selected.id) === true
   const outputBudget = selected === undefined ? 0
@@ -188,8 +197,8 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
     try {
       setSnapshot(await operation())
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error))
       await refresh()
+      setFailure(error instanceof Error ? error.message : String(error))
     } finally {
       setBusy(false)
     }
@@ -219,7 +228,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
           <h3 className={styles['title']}>{t('title')}</h3>
           <p className={styles['intro']}>{t('intro')}</p>
         </div>
-        <span className={styles['badge']}>{t('offline')}</span>
+        <button type="button" className={styles['secondary']} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)} onClick={() => { void refresh() }}>{t('studioRefresh')}</button>
       </div>
 
       <div className={styles['statusRow']}>
@@ -239,6 +248,80 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         <div className={styles['studioMetric']}><span>{t('studioAllocated')}</span><strong>{selected?.contextWindow.toLocaleString() ?? '—'}</strong></div>
         <div className={styles['studioMetric']}><span>{t('nativeContext')}</span><strong>{selected?.nativeContextWindow?.toLocaleString() ?? '—'}</strong></div>
       </div>
+      <div className={styles['sectionLinks']} role="group" aria-label={t('title')}>
+        {(['installed', 'explore', 'runtime'] as const).map(view => <button key={view} type="button"
+          aria-pressed={studioView === view} onClick={() => { setStudioView(view); setRemoval(undefined) }}>
+          {t(view === 'installed' ? 'studioTabInstalled' : view === 'explore' ? 'studioTabExplore' : 'studioTabRuntime')}
+        </button>)}
+      </div>
+      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'installed'}>
+        <div className={styles['installedList']}>
+          <div className={styles['installedToolbar']}>
+            <input type="search" value={installedSearch} aria-label={t('studioSearchInstalled')} placeholder={t('studioSearchInstalled')} onChange={event => { setInstalledSearch(event.currentTarget.value) }} />
+            <button type="button" className={styles['secondary']} onClick={() => { setStudioView('explore'); setRemoval(undefined) }}>{t('studioAddModel')}</button>
+          </div>
+          {snapshot.phase === 'running' && <div className={styles['runningNote']}><span>{t('studioStopBeforeRemoval')}</span><button type="button" className={styles['secondary']} aria-label={t('studioStopBeforeRemoval')} disabled={busy} onClick={() => { void run(() => client.stop(), 'stopping') }}>{t('stop')}</button></div>}
+          {visibleManaged.length === 0 && <p className={styles['muted']}>{managedModels.length === 0 ? t('studioNoManaged') : t('studioEmpty')}</p>}
+          {visibleManaged.map(model => {
+            const active = selected?.id === model.id
+            const canDeleteOllama = model.backend === 'ollama' && installedOllamaIds.has(model.id) && client.removeFromOllama !== undefined
+            return <div key={model.id} className={styles['managedRow']} data-selected={active}>
+              <button type="button" className={styles['installedRow']} aria-pressed={active}
+                disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
+                onClick={() => {
+                  setConfirmUninstall(false)
+                  setConfirmOllamaDelete(false)
+                  setRemoval(undefined)
+                  if (!active) void run(() => client.setDefaultModel(model.id))
+                }}>
+                <span className={styles['modelGlyph']} aria-hidden="true">{model.displayName.slice(0, 1).toUpperCase()}</span>
+                <span className={styles['directoryIdentity']}><strong>{model.displayName}</strong><span>{[model.backend, model.quantization, model.sizeBytes > 0 ? formatBytes(model.sizeBytes) : undefined].filter(Boolean).join(' · ')}</span></span>
+                {active && <span className={styles['selectedMark']}>{t('studioSelected')}</span>}
+              </button>
+              <div className={styles['rowActions']}>
+                <button type="button" className={styles['secondary']} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
+                  aria-label={t('studioConfigureModel').replace('{model}', model.displayName)}
+                  onClick={() => {
+                    setRemoval(undefined)
+                    if (active) { setStudioView('runtime'); return }
+                    void run(async () => {
+                      const next = await client.setDefaultModel(model.id)
+                      if (next.selectedModelId === model.id && next.error === undefined) setStudioView('runtime')
+                      return next
+                    })
+                  }}>{active ? t('studioConfigure') : t('studioSelectConfigure')}</button>
+                <button type="button" className={styles['rowDanger']} disabled={removalBlocked}
+                  aria-label={t(model.backend === 'ollama' ? 'studioUnlinkModel' : 'studioUninstallModel').replace('{model}', model.displayName)}
+                  onClick={() => { setRemoval({ id: model.id, name: model.displayName, kind: model.backend === 'ollama' ? 'unlink' : 'uninstall' }) }}>{t(model.backend === 'ollama' ? 'disconnectOllama' : 'uninstall')}</button>
+                {canDeleteOllama && <button type="button" className={styles['rowDanger']} disabled={removalBlocked}
+                  aria-label={t('studioDeleteModel').replace('{model}', model.displayName)}
+                  onClick={() => { setRemoval({ id: model.id, name: model.displayName, kind: 'delete' }) }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15M10 10v7m4-7v7" /></svg>
+                  {t('ollamaDelete')}</button>}
+              </div>
+              {removal?.id === model.id && <div role="alertdialog" className={styles['rowConfirm']} aria-label={removal.name}>
+                <strong>{removal.name}</strong>
+                <p>{removal.kind === 'delete' ? t('ollamaDeleteQuestion').replace('{model}', removal.name) : t(removal.kind === 'unlink' ? 'disconnectOllamaQuestion' : 'uninstallQuestion')}</p>
+                <div className={styles['actions']}>
+                  <button type="button" className={styles['secondary']} onClick={() => { setRemoval(undefined) }}>{t('cancel')}</button>
+                  <button type="button" className={styles['danger']} disabled={removalBlocked}
+                    onClick={() => {
+                      const target = removal
+                      if (target === undefined || removalBlocked || !snapshot.installedModelIds.includes(target.id)) return
+                      setRemoval(undefined)
+                      if (target.kind === 'delete') {
+                        if (client.removeFromOllama !== undefined && installedOllamaIds.has(target.id)) void run(() => client.removeFromOllama!(target.id))
+                      } else void run(() => client.uninstall(target.id))
+                    }}>{t(removal.kind === 'delete' ? 'ollamaDeleteConfirm' : removal.kind === 'unlink' ? 'disconnectOllama' : 'uninstallConfirm')}</button>
+                </div>
+              </div>}
+            </div>
+          })}
+        </div>
+      </div>
+      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'runtime'}>
+        <div className={styles['runtimeIdentity']}><strong>{selected?.displayName ?? t('studioUnknown')}</strong><span>{t('studioSelected')}</span></div>
+        <div className={styles['legacyPicker']}>
       <label className={styles['field']}>
         <span className={styles['label']}>{t('model')}</span>
         <select
@@ -258,7 +341,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
           ))}
         </select>
       </label>
-
+        </div>
       <label className={styles['field']}>
         <span className={styles['label']}>{t('mode')}</span>
         <select
@@ -274,6 +357,8 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         </select>
       </label>
 
+      </div>
+      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'explore'}>
       {client.searchLibrary !== undefined && <LocalLibraryExplorer search={client.searchLibrary} install={id => { void run(() => client.install(id), 'installing') }} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)} installedIds={snapshot.ollamaInstalledModelIds ?? []} t={t} />}
       <details className={styles['studioFallback']} open={client.searchLibrary === undefined}><summary>{t('studioQuick')}</summary>
       <div className={styles['ollamaPicker']}>
@@ -335,6 +420,8 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         </div>
       </section>
       </details>
+      </div>
+      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'runtime'}>
       {selected === undefined ? null : (
         <div className={styles['facts']}>
           {selected.quantization !== undefined && <span><b>{t('studioQuantization')}:</b> {selected.quantization}</span>}
@@ -343,6 +430,12 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
           <span><b>{t('download')}:</b> {selected.backend === 'ollama' ? inOllama ? t('ollamaExisting') : t('ollamaNotDownloaded') : formatBytes(selected.sizeBytes)}</span>
           <span><b>{t('ram')}:</b> {selected.estimatedRamBytes > 0 ? formatBytes(selected.estimatedRamBytes) : t('studioUnknown')}</span>
           <span><b>{t('context')}:</b> {selected.contextWindow.toLocaleString()} tokens</span>
+          {selected.residentBytes !== undefined && selected.residentVramBytes !== undefined && (
+            <span><b>CPU / GPU (Ollama):</b> {formatBytes(selected.residentBytes - selected.residentVramBytes)} / {formatBytes(selected.residentVramBytes)}</span>
+          )}
+          {selected.residentContextWindow !== undefined && (
+            <span><b>num_ctx:</b> {selected.residentContextWindow.toLocaleString()} tokens</span>
+          )}
           <span><b>{t('inputBudget')}:</b> {inputBudget.toLocaleString()} tokens</span>
           <span><b>{t('outputBudget')}:</b> {outputBudget.toLocaleString()} tokens</span>
         </div>
@@ -382,6 +475,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         </>
       ) : null}
 
+      </div>
       {snapshot.phase === 'installing' && snapshot.progress !== undefined ? (
         <div className={styles['progressBlock']}>
           <div className={styles['progressLabel']}>
@@ -392,7 +486,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         </div>
       ) : null}
 
-      <div className={styles['actions']}>
+      <div className={styles['actions']} data-runtime-actions={studioView === 'runtime' || (!installed && managedModels.length === 0)}>
         {!installed ? (
           <button
             type="button"
@@ -425,7 +519,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         {installed ? (
           <button
             type="button"
-            className={styles['danger']}
+            className={`${styles['danger']} ${styles['legacyRemoval']}`}
             disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
             onClick={() => { setConfirmUninstall(true) }}
           >{selected.backend === 'ollama' ? t('disconnectOllama') : t('uninstall')}</button>
@@ -433,7 +527,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
       </div>
 
       {selected?.backend === 'ollama' && inOllama && client.removeFromOllama !== undefined ? (
-        <div className={styles['actions']}>
+        <div className={`${styles['actions']} ${styles['legacyRemoval']}`}>
           <button type="button" className={styles['danger']}
             disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
             onClick={() => { setConfirmOllamaDelete(true) }}>{t('ollamaDelete')}</button>

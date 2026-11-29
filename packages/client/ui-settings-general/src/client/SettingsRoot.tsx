@@ -18,11 +18,42 @@ import {
 } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { SettingsRootComponentProps, SettingsSectionRow } from './shell-contract.ts'
 import css from './SettingsRoot.module.css'
+import { en, type SettingsKey } from './locales.ts'
+
+type Group = 'personal' | 'ai' | 'ecosystem' | 'system' | 'other'
+const groups: readonly Group[] = ['personal', 'ai', 'ecosystem', 'system', 'other']
+const groupById: Readonly<Record<string, Group>> = {
+  general: 'personal', profile: 'personal', appearance: 'personal', voice: 'personal', personalization: 'personal',
+  models: 'ai', 'models-local': 'ai', 'agents-cli': 'ai', eclipse: 'ai', routing: 'ai', hardware: 'ai', memory: 'ai',
+  'agent-presets': 'ecosystem', connectors: 'ecosystem', plugins: 'ecosystem', tools: 'ecosystem', apps: 'ecosystem', finix: 'ecosystem',
+  versions: 'system', telemetry: 'system', diagnostics: 'system', security: 'system', storage: 'system', environment: 'system',
+}
+const aliases: Readonly<Record<string, string>> = {
+  general: 'idioma language appearance apariencia theme tema permisos permissions enter ubicación location diagnóstico diagnostics',
+  profile: 'avatar kira identidad identity contexto context personalización',
+  models: 'cloud api oauth provider proveedor openai codex anthropic gemini openrouter nvidia deepseek',
+  'models-local': 'ollama hugging face gguf llama contexto context razonamiento thinking ram vram quantization cuantización',
+  'agents-cli': 'cli terminal agente agent account cuenta',
+  eclipse: 'codex routing enrutamiento motor',
+  connectors: 'mcp oauth openclaw clawhub gateway integración',
+  plugins: 'mcp tools herramientas skills',
+  'agent-presets': 'kira agents agentes presets preajustes teams',
+  versions: 'update actualización stable main versión runtime',
+  telemetry: 'tokens usage uso cuotas quota cache rendimiento',
+}
+const normalize = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLocaleLowerCase()
+function matches(row: SettingsSectionRow, query: string): boolean {
+  const text = normalize([row.label, row.id, aliases[row.id] ?? ''].join(' '))
+  return normalize(query).trim().split(/\s+/u).every(word => text.includes(word))
+}
+
 
 /** Nav glyph by section id; unknown ids fall back to the settings gear. */
 function navIcon(id: string) {
   if (id === 'profile') return <IconProfileOutline16 className={css.navIcon} size={16} />
-  if (id === 'models' || id === 'models-local' || id === 'telemetry') return <IconDataOutline16 className={css.navIcon} size={16} />
+  if (id === 'models' || id === 'telemetry') return <IconDataOutline16 className={css.navIcon} size={16} />
+  if (id === 'agents-cli') return <svg className={css.navIcon} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 8 4 4-4 4m6 0h4" /></svg>
+  if (id === 'models-local') return <svg className={css.navIcon} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" /><path d="M9 9h6v6H9zM8 2v3m8-3v3M8 19v3m8-3v3M2 8h3m-3 8h3m14-8h3m-3 8h3" /></svg>
   if (id === 'agent-presets') return <IconAgentPresetOutline16 className={css.navIcon} size={16} />
   if (id === 'connectors' || id === 'plugins') return <IconPlugOutline16 className={css.navIcon} size={16} />
   return <IconSettingsOutline16 className={css.navIcon} size={16} />
@@ -33,6 +64,7 @@ type FeatureFocus = { destination: FeatureDestination; label: string }
 
 type PanelProps = {
   focus: FeatureFocus | undefined
+  shellText: (key: SettingsKey) => string
   rows: readonly SettingsSectionRow[]
   renderSlot: SettingsRootComponentProps['renderSlot']
   activeId: string | undefined
@@ -45,7 +77,7 @@ type PanelProps = {
  * header button, a mask click, and document-level Escape (mounted only while
  * open, so the listener lifetime is the panel's).
  */
-function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, focus }: PanelProps) {
+function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, focus, shellText }: PanelProps) {
   // Entries can unmount underneath the requested id, so the render-time
   // projection falls back to the first row when the id is gone.
   // A direct destination must never silently fall back to unrelated Settings content.
@@ -56,6 +88,10 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, focus }:
     ? rows.some(row => row.id === deferredActive) ? deferredActive : active
     : active
   const titleId = useId()
+  const [query, setQuery] = useState('')
+  const visibleRows = rows.filter(row => matches(row, query))
+  const optionsRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => { if (optionsRef.current !== null) optionsRef.current.scrollTop = 0 }, [renderedActive])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -70,37 +106,51 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, focus }:
   useEffect(() => { closeButton.current?.focus() }, [])
 
   return (
-    <div className={css.overlay} role="presentation">
+    <div className={clsx(css.overlay, focus === undefined && css.fullOverlay)} role="presentation">
       <div className={css.mask} aria-hidden="true" onClick={onClose} />
-      <div className={clsx(css.panel, focus !== undefined && css.focusedPanel)} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div className={clsx(css.panel, focus !== undefined ? css.focusedPanel : css.fullPanel)} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         {focus === undefined && <nav className={css.nav}>
-          <div className={css.navTitle} id={titleId}>{renderSlot('settings.header', {})}</div>
+          <div className={css.homebar}>
+            <button type="button" className={css.home} onClick={onClose} aria-label={shellText('shell.back')} title={shellText('shell.back')}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v11h-6v-7H9v7H3z" /></svg>
+            </button>
+            <div className={css.navTitle} id={titleId}>{renderSlot('settings.header', {})}</div>
+          </div>
+          <label className={css.search}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" /></svg>
+            <input type="search" aria-label={shellText('shell.search')} placeholder={shellText('shell.search')}
+              value={query} onChange={event => setQuery(event.currentTarget.value)} />
+          </label>
           <div className={css.navList}>
-            {rows.map(row => (
-              <button
-                key={row.id}
-                type="button"
-                className={clsx(css.navCell, row.id === active && css.active)}
-                aria-current={row.id === active ? 'true' : undefined}
-                onClick={() => { onSelect(row.id) }}
-              >
-                {navIcon(row.id)}
-                <span className={css.navLabel}>{row.label}</span>
-              </button>
-            ))}
+            {groups.map(group => {
+              const entries = visibleRows.filter(row => (groupById[row.id] ?? 'other') === group)
+              if (entries.length === 0) return null
+              return <div className={css.navGroup} key={group}>
+                <div className={css.groupTitle}>{shellText(`shell.${group}`)}</div>
+                {entries.map(row => <button key={row.id} type="button"
+                  className={clsx(css.navCell, row.id === active && css.active)}
+                  aria-current={row.id === active ? 'true' : undefined}
+                  onClick={() => { onSelect(row.id) }}>
+                  {navIcon(row.id)}<span className={css.navLabel}>{row.label}</span>
+                </button>)}
+              </div>
+            })}
+            {visibleRows.length === 0 && <div className={css.emptySearch} role="status">{shellText('shell.empty')}</div>}
           </div>
         </nav>}
         <div className={css.content}>
           <div className={css.header}>
             {focus === undefined
-              ? <div className={css.actions}>{renderSlot('settings.action', {})}</div>
+              ? <><span className={css.breadcrumb}>{renderedActive === undefined ? '' : shellText(`shell.${groupById[renderedActive] ?? 'other'}`)}{renderedActive === undefined ? '' : ' / ' + (rows.find(row => row.id === renderedActive)?.label ?? '')}</span><div className={css.actions}>{renderSlot('settings.action', {})}</div></>
               : <h2 id={titleId} className={css.focusTitle}>{focus.label}</h2>}
             <button ref={closeButton} type="button" className={css.close} onClick={onClose}>
               <IconCloseOutline16 size={14} />
               <span className={css.hiddenLabel}>{renderSlot('settings.close', {})}</span>
             </button>
           </div>
-          <div className={css.options}>
+          <div className={css.options} ref={optionsRef}>
+            <div className={focus === undefined ? css.pageBody : undefined} data-phoenix-settings-page={focus === undefined ? renderedActive : undefined}>
+            {focus === undefined && renderedActive === 'general' && <h1 className={css.pageTitle}>{rows.find(row => row.id === renderedActive)?.label}</h1>}
             {renderedActive !== undefined
               ? renderSlot('settings.section', {
                 close: onClose,
@@ -110,6 +160,7 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, focus }:
                 }),
               }, { only: renderedActive })
               : focus !== undefined ? <p role="status">Esta función todavía no está disponible en esta instalación de Phoenix.</p> : null}
+            </div>
           </div>
         </div>
       </div>
@@ -215,6 +266,7 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
           renderSlot={renderSlot}
           activeId={activeId}
           focus={focus}
+          shellText={props.shellText ?? (key => en[key])}
           onSelect={setActiveId}
           onClose={close}
         />

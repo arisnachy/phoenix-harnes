@@ -626,7 +626,7 @@ describe('ConversationRoot resident composer', () => {
 })
 
 describe('Contextual focus chrome', () => {
-  it('does not collapse during typing, newlines, or sending an existing conversation', async () => {
+  it('collapses after the first sent bubble in an existing conversation, not during typing or newlines', async () => {
     const b = mount(conversationSnapshot(), undefined, undefined, { holdSubmit: true })
     const textarea = b.view.getByRole('textbox')
     fireEvent.change(textarea, { target: { value: 'Escribiendo en Phoenix' } })
@@ -641,7 +641,7 @@ describe('Contextual focus chrome', () => {
     flow.innerHTML = '<div data-pending-steering="true">Sent in existing chat</div>'
     act(() => { scroll.prepend(flow) })
     await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 110)) })
-    expect(b.focusSidebar).toHaveBeenLastCalledWith(false)
+    expect(b.focusSidebar).toHaveBeenLastCalledWith(true)
   })
 
   it.each(['enter', 'button'] as const)(

@@ -1060,3 +1060,18 @@ describe('Phoenix Local long active tool chain', () => {
     expect(fitted.options.messages).toContain(result)
   })
 })
+
+it('recovers relevant whole prior text turns without reviving unrelated history or tool calls', () => {
+  const old = createUserMessage({ content: [{ type: 'text', text: 'irrelevant '.repeat(18_000) }], source: { kind: 'user' } })
+  const previous = createUserMessage({ content: [{ type: 'text', text: 'Proyecto inventario: usa el presupuesto aprobado.' }], source: { kind: 'user' } })
+  const answer = createMessage({ role: 'assistant', content: [{ type: 'text', text: 'El presupuesto del inventario es 5000.' }],
+    source: { kind: 'model', provider: 'phoenix-local', model: 'phoenix-local' } })
+  const current = createUserMessage({ content: [{ type: 'text', text: 'Continúa el presupuesto del inventario.' }], source: { kind: 'user' } })
+  const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local',
+    messages: [old, previous, answer, current], tools: [{ name: 'tool_search', description: 'Discover tools', parameters: { type: 'object' } }] }
+  const fit = fitPhoenixLocalTextTurn(options, 4096, 512)
+  expect(fit.options.messages).toEqual([previous, answer, current])
+  expect(fit.options.tools?.some(tool => tool.name === 'tool_search')).toBe(true)
+  expect(fit.estimatedTokens).toBeLessThanOrEqual(fit.inputBudgetTokens)
+  expect(options.messages).toHaveLength(4)
+})

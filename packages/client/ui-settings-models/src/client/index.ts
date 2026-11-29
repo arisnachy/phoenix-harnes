@@ -15,6 +15,7 @@ import type { ModelsSectionInjected } from './ModelsSection.tsx'
 import { ModelsSection } from './ModelsSection.tsx'
 import { ModelsWithLocalSection } from './ModelsWithLocalSection.tsx'
 import type { ModelsWithLocalSectionInjected } from './ModelsWithLocalSection.tsx'
+import { CliAccountsSection } from './CliAccountsSection.tsx'
 import { EclipseRoutingPanel } from './EclipseRoutingPanel.tsx'
 import type { EclipseCatalogChoice } from './EclipseRoutingPanel.tsx'
 import type { LocalLibraryRequest, LocalLibrarySnapshot } from './LocalLibraryExplorer.tsx'
@@ -603,6 +604,13 @@ export function apply(ctx: ClientContext): void {
     label: () => localT('nav'),
     inject: localInjected,
   }, ModelsWithLocalSection))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'agents-cli',
+    order: 10.75,
+    label: () => t('cliNav'),
+    inject: () => ({ api: connection.api.authorization, t }),
+  }, CliAccountsSection))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
     id: 'eclipse',

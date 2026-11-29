@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import type { SubagentActivityProjection } from '@phoenix-ai/dsh-subagent'
-import { LIVING_TEAM_KINDS, readTeamPortrait, subscribeTeamProfiles, type LivingTeamKind } from './team-customization.ts'
+import { readTeamPortrait, readTeamComicPortrait, subscribeTeamProfiles, type LivingTeamKind } from './team-customization.ts'
 import type { KiraPortraitKey } from './KiraAgentPortraits.ts'
 import { KIRA_MODERN_STILL_PORTRAITS } from './KiraModernStillPortraits.ts'
 import { engineProviderMark } from './model-provider-mark.ts'
 import css from './ModelActivityAvatar.module.css'
-import { FinixFriend, friendFor, friendState, useFinixAvatarStyle } from './FinixFriends.tsx'
+import { FinixFriend, friendFor, friendState, useTeamAvatarStyle } from './FinixFriends.tsx'
 /** Deprecated animation props remain accepted for existing callers; portraits stay still. */
 type AvatarExpression = 'neutral' | 'warm' | 'focused' | 'happy' | 'concerned' | 'confident'
 type AvatarMotion = 'auto' | 'off'
@@ -224,18 +224,20 @@ export function ModelActivityAvatar({
   const resolvedKind = kind
     ?? (agentId === undefined ? modelAvatarKind(activity?.model) : agentAvatarKind(agentId))
   const observedModel = model ?? activity?.model
-  const finixStyle = useFinixAvatarStyle()
-  const [personalPortrait, setPersonalPortrait] = useState<string>()
+  const avatarStyle = useTeamAvatarStyle()
+  const finixStyle = avatarStyle === 'finix'
+  const [personalPortrait, setPersonalPortrait] = useState<{ key: string; url: string }>()
+  const portraitKey = avatarStyle + ':' + resolvedKind
   useEffect(() => {
-    if (!(LIVING_TEAM_KINDS as readonly string[]).includes(resolvedKind)) return
-    const profile = resolvedKind as LivingTeamKind
+    if (finixStyle) return
+    const profile: LivingTeamKind = resolvedKind === 'kira' ? 'kira' : PORTRAIT_ALIAS[resolvedKind]
     let alive = true
     let owned: string | undefined
     const update = () => {
-      void readTeamPortrait(profile).then(blob => {
+      void (avatarStyle === 'comic' ? readTeamComicPortrait(profile) : readTeamPortrait(profile)).then(blob => {
         if (!alive) return
         const next = blob === undefined ? undefined : URL.createObjectURL(blob)
-        setPersonalPortrait(next)
+        setPersonalPortrait(next === undefined ? undefined : { key: portraitKey, url: next })
         if (owned !== undefined) URL.revokeObjectURL(owned)
         owned = next
       }).catch(() => { if (alive) setPersonalPortrait(undefined) })
@@ -247,7 +249,7 @@ export function ModelActivityAvatar({
       unlisten()
       if (owned !== undefined) URL.revokeObjectURL(owned)
     }
-  }, [resolvedKind])
+  }, [resolvedKind, avatarStyle, finixStyle, portraitKey])
   const phase = running ? (activity?.phase ?? 'preparing') : 'idle'
   const state = pending
     ? 'pending'
@@ -259,6 +261,7 @@ export function ModelActivityAvatar({
     <span
       className={`${css.avatar} ${variant === 'card' ? css.card : ''}`}
       data-avatar={resolvedKind}
+      data-avatar-style={avatarStyle}
       data-phase={phase}
       data-state={state}
       data-expression={emotion ?? (pending ? 'concerned' : running ? 'focused' : 'neutral')}
@@ -267,7 +270,7 @@ export function ModelActivityAvatar({
       <span className={css.ring} />
       {finixStyle ? <span className={css.portraitImage} style={{ background: 'transparent' }}><FinixFriend id={friendFor(resolvedKind)} state={friendState({ running, pending, phase, emotion, speaking, listening })} motion={motion !== 'off' && (running || pending || speaking === true || listening === true)} /></span> : <img
         className={css.portraitImage}
-        src={personalPortrait ?? portraitSrcForKind(resolvedKind)}
+        src={(personalPortrait?.key === portraitKey ? personalPortrait.url : undefined) ?? portraitSrcForKind(resolvedKind)}
         alt=""
         draggable={false}
         decoding="async"

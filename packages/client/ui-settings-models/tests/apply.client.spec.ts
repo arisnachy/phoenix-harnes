@@ -73,7 +73,7 @@ describe('ui-settings-models apply', () => {
     const before = await bench()
     declare(before.slots)
     await before.ctx.plugin({ inject: [...inject], apply }).await()
-    expect(before.slots.entries('settings.section')).toHaveLength(4)
+    expect(before.slots.entries('settings.section')).toHaveLength(5)
 
     const entry = section(before.slots, 'models')
     expect(entry.component).toBe(ModelsSection)
@@ -128,7 +128,7 @@ describe('ui-settings-models apply', () => {
     expect(section(after.slots, 'connectors').component).toBe(ConnectorsSettingsSection)
     expect(after.slots.entries('settings.onboarding')).toHaveLength(2)
     // The self-inflicted ledger notifications hit the duplicate guard.
-    expect(after.slots.entries('settings.section')).toHaveLength(4)
+    expect(after.slots.entries('settings.section')).toHaveLength(5)
   })
 
   it('the label thunks follow the active locale without re-registration', async () => {
@@ -162,7 +162,7 @@ describe('ui-settings-models apply', () => {
     const b = await bench()
     const redeclare = declare(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
-    expect(b.slots.entries('settings.section')).toHaveLength(4)
+    expect(b.slots.entries('settings.section')).toHaveLength(5)
     // Declarer unload: the cascade removes our entries while local disposer
     // variables go stale.
     redeclare()

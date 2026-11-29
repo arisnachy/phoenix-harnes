@@ -53,7 +53,8 @@ function client(initial = snapshot()): PhoenixLocalModelClient & { calls: Record
       return current
     }),
     uninstall: vi.fn(async (modelId: string) => {
-      current = snapshot({ ...current, selectedModelId: modelId, installedModelIds: [], phase: 'not-installed' })
+      const remaining = current.installedModelIds.filter(id => id !== modelId)
+      current = snapshot({ ...current, installedModelIds: remaining, phase: remaining.includes(current.selectedModelId) ? 'ready' : 'not-installed' })
       return current
     }),
     setThinking: vi.fn(async (thinking: boolean | string | null) => {
@@ -73,6 +74,52 @@ function client(initial = snapshot()): PhoenixLocalModelClient & { calls: Record
 }
 
 describe('PhoenixLocalPanel', () => {
+  it('uninstalls the exact row without changing the active model or deleting before confirmation', async () => {
+    const local = client(snapshot({ installedModelIds: ['gemma-4-e2b-it-q4-0', 'qwen3.5-4b-q4-k-m'], phase: 'ready' }))
+    render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
+    fireEvent.click(await screen.findByRole('button', { name: localEn.studioUninstallModel.replace('{model}', 'Qwen3.5-4B Q4_K_M') }))
+    expect(local.calls.uninstall).not.toHaveBeenCalled()
+    const confirmation = screen.getByRole('alertdialog', { name: 'Qwen3.5-4B Q4_K_M' })
+    fireEvent.click(within(confirmation).getByRole('button', { name: localEn.uninstallConfirm }))
+    await waitFor(() => { expect(local.calls.uninstall).toHaveBeenCalledWith('qwen3.5-4b-q4-k-m') })
+    expect(local.calls.setDefaultModel).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /^Gemma 4 E2B-it Q4_0/ }).getAttribute('aria-pressed')).toBe('true')
+  })
+  it('distinguishes Ollama deletion from unlinking and blocks removals while running', async () => {
+    const id = 'ollama:gemma4:e2b'
+    const initial = snapshot({ selectedModelId: id, phase: 'running', installedModelIds: [id], ollamaInstalledModelIds: [id],
+      catalog: [{ id, backend: 'ollama', displayName: 'Gemma Ollama', sizeBytes: 2000, estimatedRamBytes: 5000, contextWindow: 8192, maxTokens: 1024, recommended: true }] })
+    const local = client(initial)
+    const remove = vi.fn(async () => snapshot())
+    local.removeFromOllama = remove
+    render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
+    const deleteButton = await screen.findByRole<HTMLButtonElement>('button', { name: localEn.studioDeleteModel.replace('{model}', 'Gemma Ollama') })
+    expect(deleteButton.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: localEn.studioStopBeforeRemoval }))
+    await waitFor(() => { expect(deleteButton.disabled).toBe(false) })
+    fireEvent.click(deleteButton)
+    expect(remove).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Gemma Ollama' })).getByRole('button', { name: localEn.ollamaDeleteConfirm }))
+    await waitFor(() => { expect(remove).toHaveBeenCalledWith(id) })
+    expect(local.calls.uninstall).not.toHaveBeenCalled()
+  })
+
+  it('selects an actually installed model and switches the real studio views', async () => {
+    const local = client(snapshot({ installedModelIds: ['qwen3.5-4b-q4-k-m'], phase: 'ready' }))
+    render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
+    const installed = await screen.findByRole('button', { name: /^Qwen3\.5-4B Q4_K_M(?:\s|$)/ })
+    fireEvent.click(installed)
+    await waitFor(() => { expect(local.calls.setDefaultModel).toHaveBeenCalledWith('qwen3.5-4b-q4-k-m') })
+    const runtime = screen.getByRole('button', { name: localEn.studioTabRuntime })
+    fireEvent.click(runtime)
+    expect(runtime.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByLabelText(localEn.mode).closest('[data-studio-hidden]')?.getAttribute('data-studio-hidden')).toBe('false')
+    const explore = screen.getByRole('button', { name: localEn.studioTabExplore })
+    fireEvent.click(explore)
+    expect(explore.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByLabelText(localEn.mode).closest('[data-studio-hidden]')?.getAttribute('data-studio-hidden')).toBe('true')
+  })
+
   it('loads the recommended local model and exposes lifecycle controls without a cloud key', async () => {
     const local = client()
     render(<PhoenixLocalPanel client={local} t={t} />)

@@ -174,7 +174,12 @@ export class InputHub implements SessionInputResolver {
     if (text === '' && imageIds.length === 0) return Promise.resolve({ kind: 'success' })
     const sessionId = String(session.sessionId)
     let finixTeam = false
-    try { finixTeam = window.localStorage.getItem('phoenix.team.avatar-style.v2:' + sessionId) === 'finix' } catch { /* storage unavailable */ }
+    try {
+      const preference = window.localStorage.getItem('phoenix.team.avatar-style.default.v1')
+      const selected = preference === 'kira' || preference === 'comic' || preference === 'finix'
+        ? preference : window.localStorage.getItem('phoenix.team.avatar-style.v2:' + sessionId)
+      finixTeam = selected === 'finix'
+    } catch { /* storage unavailable */ }
     const teamLead = /^\s*@(?:finix-team|finix)(?=\s|$)/iu.test(text) && (finixTeam || /^\s*@finix-team(?=\s|$)/iu.test(text))
     const localExplicit = /^\s*@(?:finix-local|fenix|fénix|phoenix)(?=\s|$)/iu.test(text)
     const instruction = teamLead || (finixTeam && !localExplicit) ? undefined : resolveFinixMessage(text, sessionId)

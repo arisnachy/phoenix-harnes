@@ -25,6 +25,15 @@ describe('Codex portrait RPC privacy and failures', () => {
     expect(Object.keys(request)).toEqual(['image'])
   })
 
+  it('requests comic style explicitly using the original WebP bytes', async () => {
+    const bytes = new Uint8Array([82, 73, 70, 70, 4, 0, 0, 0, 87, 69, 66, 80])
+    const call = vi.fn(async () => ({ ok: false as const, error: { message: 'offline' } }))
+    await expect(transformAvatarThroughCodex(new Blob([bytes], { type: 'image/webp' }), { call }, 'comic')).rejects.toThrow('offline')
+    const [channel, endpoint, payload] = call.mock.calls[0] as unknown as [string, string, { image: string; style: string }]
+    expect([channel, endpoint, payload.style]).toEqual(['/avatar', 'transform', 'comic'])
+    expect(atob(payload.image)).toBe(String.fromCharCode(...bytes))
+  })
+
   it('refuses to accept a success response without a real raster', async () => {
     const bytes = new Uint8Array([82, 73, 70, 70, 4, 0, 0, 0, 87, 69, 66, 80])
     const call = vi.fn(async () => ({

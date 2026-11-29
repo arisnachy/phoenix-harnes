@@ -17,7 +17,7 @@ import { ContextInjectionRow } from './ContextInjectionRow.tsx'
 import { splitSheetMessage } from './active-sheet-context.ts'
 import { MessageIconActions } from './MessageIconActions.tsx'
 import { formatStructuredError } from './structured-error.ts'
-import { isTeamMention, parseDirectedTeamMessage } from './team-recipient.ts'
+import { isTeamMention, parseDirectedTeamMessage, stripFinixTeamRoute } from './team-recipient.ts'
 import css from './MessageItem.module.css'
 
 type UserImage = Extract<UserMessageNode['content'][number], { type: 'image' }>
@@ -333,7 +333,7 @@ function UserStyleBubble({
   t: ChatViewSlotProps['t']
 }): ReactNode {
   const { text, images, files, rest } = contentParts(content)
-  const sheetMessage=splitSheetMessage(text)
+  const sheetMessage=splitSheetMessage(stripFinixTeamRoute(text))
   const addressed = parseDirectedTeamMessage(sheetMessage.text)
   const visibleText = addressed?.body ?? sheetMessage.text
   const truncated = (total: number): string => t('json.truncated', { total })

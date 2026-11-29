@@ -275,3 +275,10 @@
     flex-basis: auto;
   }
 }
+
+/* Control Center v2 — scoped to full-screen settings, preserving focused dialogs. */
+
+:global([data-phoenix-settings-page]) .block { gap: 10px; margin-top: 20px; border-top: 1px solid var(--dsw-alias-border-l2); padding-top: 14px; }
+:global([data-phoenix-settings-page]) .intelligenceBanner { border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); background: transparent; border-radius: 0; padding: 12px 0; }
+:global([data-phoenix-settings-page]) .presetCard { background: transparent; border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); border-radius: 0; padding: 12px 0; }
+:global([data-phoenix-settings-page]) .filters { border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); border-radius: 0; background: transparent; padding: 0; }
