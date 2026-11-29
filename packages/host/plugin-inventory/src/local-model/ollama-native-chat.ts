@@ -30,6 +30,11 @@ interface NativeChatChunk {
   done_reason?: string
   prompt_eval_count?: number
   eval_count?: number
+  prompt_eval_cached_count?: number
+  load_duration?: number
+  prompt_eval_duration?: number
+  eval_duration?: number
+  total_duration?: number
 }
 
 interface NativeBridgeRequest {
@@ -252,6 +257,38 @@ function openAiTools(calls: NativeToolCall[]): Array<Record<string, unknown>> {
   }))
 }
 
+/** Most recent completed native pass, containing numeric timings only. */
+const nativeMetrics = new Map<string, Record<string, number>>()
+
+export function getNativeLocalMetrics(model: string): Record<string, number> | undefined {
+  const metrics = nativeMetrics.get(model)
+  return metrics === undefined ? undefined : { ...metrics }
+}
+
+function observeNativeMetrics(model: string, chunk: NativeChatChunk): void {
+  const metrics: Record<string, number> = { observedAtMs: Date.now() }
+  const fields = [
+    ['inputTokens', chunk.prompt_eval_count], ['outputTokens', chunk.eval_count],
+    ['cachedPromptTokens', chunk.prompt_eval_cached_count],
+    ['loadMs', chunk.load_duration === undefined ? undefined : chunk.load_duration / 1e6],
+    ['prefillMs', chunk.prompt_eval_duration === undefined ? undefined : chunk.prompt_eval_duration / 1e6],
+    ['decodeMs', chunk.eval_duration === undefined ? undefined : chunk.eval_duration / 1e6],
+    ['totalMs', chunk.total_duration === undefined ? undefined : chunk.total_duration / 1e6],
+  ] as const
+  for (const [key, value] of fields) {
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) metrics[key] = value
+  }
+  if (metrics['decodeMs']! > 0 && metrics['outputTokens'] !== undefined) {
+    metrics['decodeTokensPerSecond'] = metrics['outputTokens'] * 1000 / metrics['decodeMs']!
+  }
+  nativeMetrics.delete(model)
+  nativeMetrics.set(model, metrics)
+  if (nativeMetrics.size > 128) {
+    const oldest = nativeMetrics.keys().next().value
+    if (oldest !== undefined) nativeMetrics.delete(oldest)
+  }
+}
+
 function usageOf(chunk: NativeChatChunk): Record<string, number> {
   const input = chunk.prompt_eval_count ?? 0
   const output = chunk.eval_count ?? 0
@@ -355,6 +392,7 @@ export async function relayNativeOllamaChat(
   if (!request.stream) {
     const initial = await upstream.json() as NativeChatChunk
     observeNativePromptTokens(request.model, request.promptChars, initial.prompt_eval_count)
+    observeNativeMetrics(request.model, initial)
     let raw = initial
     if (request.allowContinuation && initial.done_reason === 'length'
       && (initial.message?.content ?? '').trim()
@@ -466,7 +504,10 @@ export async function relayNativeOllamaChat(
     if (terminal === undefined) {
       throw new NativeOllamaChatError('La transmisión de Ollama terminó sin evento final.', 502, 'ollama_truncated_stream')
     }
-    if (pass === 0) observeNativePromptTokens(request.model, request.promptChars, terminal.prompt_eval_count)
+    if (pass === 0) {
+      observeNativePromptTokens(request.model, request.promptChars, terminal.prompt_eval_count)
+      observeNativeMetrics(request.model, terminal)
+    }
     totalInput += terminal.prompt_eval_count ?? 0
     totalOutput += terminal.eval_count ?? 0
     if (pass === 0 && request.allowContinuation && terminal.done_reason === 'length'
