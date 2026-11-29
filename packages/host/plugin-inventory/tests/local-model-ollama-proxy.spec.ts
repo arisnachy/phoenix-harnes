@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
 import { enableGgufPromptCache, rewriteOllamaOpenAiBody } from '../src/local-model/proxy.js'
-import { toNativeOllamaChat } from '../src/local-model/ollama-native-chat.js'
+import { localOllamaKeepAlive, toNativeOllamaChat } from '../src/local-model/ollama-native-chat.js'
 
 const qwen = getLocalModel('qwen3.5-2b-ollama-q4-k-m')
 const native = getLocalModel('gemma-4-e2b-it-q4-0')
@@ -19,6 +19,19 @@ function decode(body: Uint8Array<ArrayBuffer> | undefined): Record<string, unkno
 }
 
 describe('Phoenix Local Ollama proxy', () => {
+  it('bounds on-demand idle residency under host RAM pressure without changing always-on mode', () => {
+    const gib = 1_073_741_824
+    expect(localOllamaKeepAlive('on-demand', gib / 2, 32 * gib)).toBe('1m')
+    expect(localOllamaKeepAlive('on-demand', 2 * gib, 32 * gib)).toBe('5m')
+    expect(localOllamaKeepAlive('on-demand', 8 * gib, 32 * gib)).toBe('30m')
+    expect(localOllamaKeepAlive('always-on', gib / 2, 32 * gib)).toBe('30m')
+    if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
+    const request = encode({ messages: [{ role: 'user', content: 'hello' }] })
+    const normal = toNativeOllamaChat(request, qwen)
+    const lowMemory = toNativeOllamaChat(request, qwen, false, false, '1m')
+    expect(lowMemory.payload).toEqual({ ...normal.payload, keep_alive: '1m' })
+  })
+
   it('honors native off, enabled, model-defined levels and Ollama default', () => {
     if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
     const request = encode({ model: 'phoenix-local', messages: [{ role: 'user', content: 'hola' }] })

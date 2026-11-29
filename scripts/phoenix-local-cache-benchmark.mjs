@@ -66,6 +66,8 @@ async function sample(cache, marker, phase) {
   samples.push({ phase, cache, firstOutputMs: Math.round(firstOutputMs), cachedTokens, totalMs: Math.round(performance.now() - start) })
 }
 const marker = () => 'PHX-' + randomUUID().slice(0, 8)
+// Exclude model startup from the cold-vs-warm prefix comparison.
+await sample(false, marker(), 'startup')
 for (let i = 0; i < 3; i++) {
   await sample(false, marker(), 'control')
   await sample(true, marker(), 'prime')
