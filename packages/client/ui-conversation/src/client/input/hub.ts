@@ -172,7 +172,13 @@ export class InputHub implements SessionInputResolver {
     signal: AbortSignal,
   ): Promise<SubmitOutcome> {
     if (text === '' && imageIds.length === 0) return Promise.resolve({ kind: 'success' })
-    const instruction = resolveFinixMessage(text, String(session.sessionId))
+    const sessionId = String(session.sessionId)
+    let finixTeam = false
+    try { finixTeam = window.localStorage.getItem('phoenix.team.avatar-style.v2:' + sessionId) === 'finix' } catch { /* storage unavailable */ }
+    const teamLead = /^\s*@(?:finix-team|finix)(?=\s|$)/iu.test(text) && (finixTeam || /^\s*@finix-team(?=\s|$)/iu.test(text))
+    const localExplicit = /^\s*@(?:finix-local|fenix|fénix|phoenix)(?=\s|$)/iu.test(text)
+    const instruction = teamLead || (finixTeam && !localExplicit) ? undefined : resolveFinixMessage(text, sessionId)
+    if (finixTeam && !localExplicit) setFinixRecipient(sessionId, false)
     if (instruction !== undefined) {
       if (imageIds.length > 0) return { kind: 'error', text: 'Finix todavía no admite imágenes en este canal; tu borrador y adjuntos se conservan.' }
       if (instruction.length === 0) return { kind: 'error', text: 'Escribe tu mensaje después de @finix.' }
@@ -192,13 +198,14 @@ export class InputHub implements SessionInputResolver {
       }
     }
     if (/^\s*@/u.test(text)) setFinixRecipient(String(session.sessionId), false)
-    const addressed = await this.rootCtx.bail(this.rootCtx, 'conversation/addressed-submit', { sessionId: session.sessionId, text, hasImages: imageIds.length > 0, signal })
+    const addressed = teamLead ? undefined : await this.rootCtx.bail(this.rootCtx, 'conversation/addressed-submit', { sessionId: session.sessionId, text, hasImages: imageIds.length > 0, signal })
     if (addressed !== undefined) return addressed
-    // Explicit @addresses and slash commands keep their original routing.
-    let finixTeam = false
-    try { finixTeam = window.localStorage.getItem('phoenix.team.avatar-style.v1') === 'finix' } catch { /* storage unavailable */ }
-    const outgoing = finixTeam && !/^\s*[@/]/u.test(text)
-      ? '[Finix Team]\n' + text : text
+    // A known but not yet spawned member is delegated by the real Lead.
+    const explicitFriend = /^\s*@(lulu|lulú|timo|nubi|milo|pipa)(?=\s|$)/iu.test(text)
+    const useTeam = teamLead || (finixTeam && (!/^\s*[@/]/u.test(text) || explicitFriend))
+    const body = teamLead ? text.replace(/^\s*@(?:finix-team|finix)(?=\s|$)\s*/iu, '') : text
+    if (useTeam && body.trim() === '' && imageIds.length === 0) return { kind: 'error', text: 'Escribe una tarea para Finix Team.' }
+    const outgoing = useTeam ? '[Finix Team]\n' + body : text
     return this.conversation().sendSession(session, outgoing, imageIds, mode, signal)
   }
 
