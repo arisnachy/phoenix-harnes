@@ -8,6 +8,7 @@ import {
 } from './download.js'
 import { assertManagedLocalModelPath, type LocalModelPaths } from './paths.js'
 import type { LocalModelStateStore } from './state.js'
+import type { LocalGpuRuntime } from './gpu-runtime.js'
 import type {
   LocalModelMode,
   LocalModelPersistentState,
@@ -48,6 +49,8 @@ export interface LocalModelRuntimeManagerDependencies {
   pullOllamaModel?(tag: string, onProgress: (progress: { receivedBytes: number; totalBytes?: number }) => void): Promise<void>
   deleteOllamaModel?(tag: string): Promise<void>
   freeMemoryBytes(): number
+  /** Optional verified GPU runtime, independent of CPU/model installations. */
+  prepareGpuRuntime?(): Promise<LocalGpuRuntime | undefined>
   /** Available logical CPUs, honoring OS affinity where supported. */
   availableCpuThreads?(): number
 }
@@ -415,34 +418,61 @@ class RuntimeManager implements LocalModelRuntimeManager {
       '--cache-ram', '0',
       '--no-cache-idle-slots',
     ]
-    let handle: LocalServerHandle | undefined
+    const launch = async (executable: string, launchArgs: string[]): Promise<LocalModelRuntimeSnapshot> => {
+      let handle: LocalServerHandle | undefined
+      try {
+        handle = this.dependencies.spawnServer(executable, launchArgs, (processError) => {
+          if (this.server !== handle) return
+          this.server = undefined
+          if (this.current.phase === 'stopping') return
+          const exitFault = new LocalModelRuntimeFault(
+            'runtime-exited',
+            processError?.message ?? 'El proceso de Phoenix Local terminó inesperadamente.',
+          )
+          const publicError: LocalModelRuntimeError = { code: exitFault.code, message: exitFault.message }
+          const { pid: _pid, port: _port, baseUrl: _baseUrl, progress: _progress, ...rest } = this.current
+          this.publish({ ...rest, phase: 'error', error: publicError })
+        })
+        this.server = handle
+        await this.dependencies.probeHealth(base, HEALTH_TIMEOUT_MS)
+        if (this.server !== handle) throw new Error('Local server exited before readiness')
+        const pid = handle.pid
+        this.publish({
+          ...this.current,
+          phase: 'running',
+          port,
+          baseUrl: `${base}/v1`,
+          ...(pid === undefined ? {} : { pid }),
+        })
+        return this.snapshot()
+      } catch (error) {
+        if (handle !== undefined) {
+          if (this.server === handle) this.server = undefined
+          try { await handle.stop() } catch (stopError) {
+            throw new LocalModelRuntimeFault('runtime-cleanup-failed', 'No se pudo detener el motor local antes de iniciar otro.', { cause: stopError })
+          }
+        }
+        throw error
+      }
+    }
     try {
-      handle = this.dependencies.spawnServer(executablePath, args, (processError) => {
-        if (this.server !== handle) return
-        this.server = undefined
-        if (this.current.phase === 'stopping') return
-        const exitFault = new LocalModelRuntimeFault(
-          'runtime-exited',
-          processError?.message ?? 'El proceso de Phoenix Local terminó inesperadamente.',
-        )
-        const publicError: LocalModelRuntimeError = { code: exitFault.code, message: exitFault.message }
-        const { pid: _pid, port: _port, baseUrl: _baseUrl, progress: _progress, ...rest } = this.current
-        this.publish({ ...rest, phase: 'error', error: publicError })
-      })
-      this.server = handle
-      await this.dependencies.probeHealth(base, HEALTH_TIMEOUT_MS)
-      const pid = handle.pid
-      this.publish({
-        ...this.current,
-        phase: 'running',
-        port,
-        baseUrl: `${base}/v1`,
-        ...(pid === undefined ? {} : { pid }),
-      })
-      return this.snapshot()
+      const gpu = await this.dependencies.prepareGpuRuntime?.().catch(() => undefined)
+      if (gpu !== undefined) {
+        // Native auto-fit chooses offloaded layers with a VRAM safety margin.
+        // Never shrink the context promised to the adapter to make a GPU fit.
+        try {
+          return await launch(gpu.executable, [...args, '--device', gpu.device,
+            '--fit', 'on', '--fit-target', '1024', '--fit-ctx', String(model.contextWindow),
+            '--flash-attn', 'auto'])
+        } catch (error) {
+          if (error instanceof LocalModelRuntimeFault && error.code === 'runtime-cleanup-failed') throw error
+          // No request has been forwarded yet. Fall back only after startup
+          // cleanup; the next request uses the same weights and context.
+          this.publishPhase('starting')
+        }
+      }
+      return await launch(executablePath, args)
     } catch (error) {
-      if (handle !== undefined) await handle.stop().catch(() => undefined)
-      if (this.server === handle) this.server = undefined
       const runtimeError = fault(error, 'start-failed', 'Phoenix Local no pudo iniciar llama-server.')
       this.publishError(runtimeError)
       throw runtimeError
