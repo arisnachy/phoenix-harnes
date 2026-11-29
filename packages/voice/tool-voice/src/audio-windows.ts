@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import { createConnection } from 'node:net'
 import { readFile, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 interface NativeAudioSample {
@@ -34,7 +35,7 @@ export function parseAudioDescriptor(raw: string): string {
   return value.pipeName
 }
 
-function pipeQuery(pipeName: string, command: unknown): Promise<string> {
+function pipeQuery(pipeName: string, command: unknown, timeoutMs: number): Promise<string> {
   return new Promise((resolveResult, reject) => {
     const socket = createConnection('\\\\.\\pipe\\' + pipeName)
     let received = '', done = false
@@ -47,8 +48,8 @@ function pipeQuery(pipeName: string, command: unknown): Promise<string> {
       if (error) reject(error)
       else resolveResult(result ?? '')
     }
-    // Includes time for the foreground consent dialog. It is not a silent retry.
-    const timer = setTimeout(() => { finish(new Error('AUDIO_CONSENT_OR_CAPTURE_TIMEOUT')) }, 120_000)
+    // Read-only probes have a short deadline; capture retains the consent deadline.
+    const timer = setTimeout(() => { finish(new Error(timeoutMs === 120_000 ? 'AUDIO_CONSENT_OR_CAPTURE_TIMEOUT' : 'AUDIO_STATUS_TIMEOUT')) }, timeoutMs)
     socket.once('connect', () => { socket.write(JSON.stringify(command) + '\n') })
     socket.on('data', (chunk: string) => {
       received += chunk
@@ -66,8 +67,31 @@ function pipeQuery(pipeName: string, command: unknown): Promise<string> {
   })
 }
 
+type NativeAudioOperation = 'phoenix.audio.status' | 'phoenix.audio.capture' | 'phoenix.senses.status'
+
+/** Retry only transient read-only bridge failures; re-read the descriptor on each attempt.
+ * @param type - Native operation; capture must never be retried.
+ * @param attempt - Single operation with a fresh descriptor.
+ * @param pause - Injectable bounded backoff for tests.
+ * @returns Actual native response, or the final error.
+ */
+export async function retryDesktopStatus<T>(type: NativeAudioOperation, attempt: () => Promise<T>,
+  pause: (ms: number) => Promise<unknown> = delay): Promise<T> {
+  for (let index = 0; ; index++) {
+    try { return await attempt() }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code
+      const message = error instanceof Error ? error.message : ''
+      const transient = code === 'ENOENT' || code === 'ECONNREFUSED' || code === 'ECONNRESET'
+        || code === 'EPIPE' || code === 'EBUSY' || message === 'AUDIO_PIPE_CLOSED' || message === 'AUDIO_STATUS_TIMEOUT'
+      if (type === 'phoenix.audio.capture' || !transient || index >= 2) throw error
+      await pause(index === 0 ? 150 : 350)
+    }
+  }
+}
+
 async function callNative(
-  type: 'phoenix.audio.status' | 'phoenix.audio.capture' | 'phoenix.senses.status',
+  type: NativeAudioOperation,
   sessionId: string, seconds = 8, source: 'output' | 'microphone' = 'output',
 ): Promise<string> {
   if (process.platform !== 'win32') throw new Error('AUDIO_WINDOWS_DESKTOP_REQUIRED')
@@ -77,8 +101,10 @@ async function callNative(
   if (!descriptor) throw new Error('AUDIO_WINDOWS_DESKTOP_REQUIRED')
   let raw: string
   try {
-    const pipe = parseAudioDescriptor(await readFile(descriptor, 'utf8'))
-    raw = await pipeQuery(pipe, { type, sessionId, seconds, source })
+    raw = await retryDesktopStatus(type, async () => {
+      const pipe = parseAudioDescriptor(await readFile(descriptor, 'utf8'))
+      return pipeQuery(pipe, { type, sessionId, seconds, source }, type === 'phoenix.audio.capture' ? 120_000 : 2_000)
+    })
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     if (code === 'ENOENT' || code === 'ECONNREFUSED') {
