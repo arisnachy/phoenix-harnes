@@ -412,6 +412,7 @@ export const zh: { [Key in keyof typeof en]: string } = {
 /** Spanish strings. Specialist validation copy inherits English until its
  * dedicated translation lands; all primary provider and model flows are native. */
 export const es: { [Key in keyof typeof en]: string } = {
+  ...en,
   cliNav: "Agentes CLI y cuentas",
   cliIntro: "Rutas reales de cuentas del Host; el registro no confirma la disponibilidad de un ejecutable.",
   cliRefresh: "Actualizar",
@@ -421,7 +422,6 @@ export const es: { [Key in keyof typeof en]: string } = {
   cliStored: "Autorización guardada",
   cliMissing: "Sin autorización guardada",
   cliManage: "Gestionar integraciones externas",
-  ...en,
   eclipseLegacyHost: 'El servidor Phoenix es anterior a esta interfaz. Eclipse guardará mediante el modo compatible hasta reiniciar el servidor actualizado.',
   eclipseLegacySaved: 'Preferencias de Eclipse guardadas mediante compatibilidad. Actualiza y reinicia el servidor Phoenix.',
   eclipseHostUnavailable: 'El servidor Phoenix no tiene registrado Settings de Eclipse. Actualiza y reinicia completamente Phoenix y el navegador.',
