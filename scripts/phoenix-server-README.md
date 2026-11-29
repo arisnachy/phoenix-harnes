@@ -19,3 +19,11 @@ Tests: `node --test scripts/phoenix-server-foundation.test.mjs scripts/phoenix-s
 ## Security and release limits
 
 The gateway is not a reverse proxy. Do not forward legacy Host endpoints to it or expose the personal Host alongside it on the network. TLS setup, filesystem ACLs, backup/restore, service installation, browser-level tests, MFA/passkeys, persistent audit and production abuse controls require validation. Existing users, memories, files, tools and models are not migrated. Before wiring Kira or Orion, enforce scoped authorization at all RPC/tool execution boundaries, isolate filesystem and credentials, and prove cross-user denial and revocation. No agent should inherit unrestricted host-owner authority. Do not promote to stable as a production-ready multi-user server until these requirements pass.
+
+## Password and project content
+
+Username and password are the normal login method; invitations only activate an account. No passkey or biometric prerequisite. Password changes require the current password and revoke all existing sessions. Project notes and small attachments are stored in SQLite with project membership checks on every read and write. Limits: 150,000 bytes per attachment, 500 content items and 20 MiB total per project. These notes are not yet automatically injected into Kira's context; existing personal memory and arbitrary host files remain inaccessible.
+
+## Windows launch
+
+Under a dedicated limited Windows account, create a private JSON configuration containing data, origin, tlsKey and tlsCert paths. Provision the data directory and ACLs first. Run `powershell -NoProfile -File scripts/phoenix-server-windows-launch.ps1 -ConfigPath <private-config.json>`. This launcher deliberately binds only to loopback and does not install a Windows service or task. A separately provisioned noninteractive service account, secure remote access and restart/recovery validation remain deployment work.
