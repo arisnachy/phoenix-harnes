@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir, freemem } from 'node:os'
+import { homedir, freemem, totalmem } from 'node:os'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalThinkingCapabilities } from './types.js'
@@ -349,5 +349,6 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     deleteOllamaModel: deleteInstalledOllamaModel,
     readOllamaThinking: readOllamaThinkingCapabilities,
     freeMemoryBytes: freemem,
+    totalMemoryBytes: totalmem,
   })
 }
