@@ -141,6 +141,27 @@ export function createServerFoundation(db, { clock = Date.now } = {}) {
       })
     },
     whoami: principal,
+    authorizeProject(session, projectId, write = false) {
+      return membership(session, projectId, write ? ['owner','editor'] : ['owner','editor','viewer'])
+    },
+    listAccounts(session) {
+      admin(session)
+      return all('SELECT id,username,role,active,password_hash IS NOT NULL AS enrolled FROM phoenix_server_users ORDER BY username')
+    },
+    listMembers(session, projectId) {
+      membership(session, projectId)
+      return all('SELECT u.id,u.username,m.role FROM phoenix_server_members m JOIN phoenix_server_users u ON u.id=m.user_id WHERE m.project_id=? AND u.active=1 ORDER BY u.username', projectId)
+    },
+    renewInvitation(session, userId) {
+      return tx(() => {
+        admin(session)
+        if (!get("SELECT id FROM phoenix_server_users WHERE id=? AND active=1 AND password_hash IS NULL",userId)) fail()
+        const secret=token(),expires=clock()+day
+        run('DELETE FROM phoenix_server_enrollments WHERE user_id=?',userId)
+        run('INSERT INTO phoenix_server_enrollments(hash,user_id,expires) VALUES(?,?,?)',digest(secret),userId,expires)
+        return {id:userId,enrollment:secret,expires}
+      })
+    },
     devices(session) {
       const user = principal(session)
       return all('SELECT hash AS id,device,expires FROM phoenix_server_sessions WHERE user_id=? AND expires>?', user.id, clock())
