@@ -347,5 +347,6 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     freeMemoryBytes: freemem,
     resolveManagedContext: (model, free) => planManagedContext(model.contextWindow, free, model.sizeBytes),
     prepareAcceleratedRuntime: () => prepareWindowsVulkan(paths),
+    speculativeNgram: process.env['PHOENIX_LOCAL_SPECULATION'] === 'ngram',
   })
 }
