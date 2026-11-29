@@ -1,3 +1,4 @@
+import { useFinixAvatarStyle } from './FinixFriends.tsx'
 import { memo } from 'react'
 import { MarkdownText } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@phoenix-ai/dsh-client-ui-slots'
@@ -133,6 +134,7 @@ export const KiraTeamMessageView = memo(function KiraTeamMessageView({
 }: KiraTeamMessageViewProps) {
   const data: KiraTeamMessageChatData = node.data
   const displayNames = useLivingTeamNames()
+  const finix = useFinixAvatarStyle()
   const participants = useProjection('teamChatParticipants') ?? {}
   const identityFor = (name: string, id: string): TeamIdentity => {
     const base = teamIdentityOf(name, id)
@@ -148,7 +150,7 @@ export const KiraTeamMessageView = memo(function KiraTeamMessageView({
   const senderBase = data.senderKind === 'user' ? { name: t?.('chat.user') ?? 'User', role: t?.('chat.userRole') ?? 'Team collaborator', kind: 'aurora' as const } : { ...identity, name: data.senderKind === 'kira' ? 'Kira'
     : participants[data.senderId]?.name ?? (data.missionId === undefined ? identity.name : data.senderName), kind: data.senderKind === 'kira' ? 'kira' : avatar }
   const sender = data.senderKind === 'user' ? senderBase
-    : { ...senderBase, name: teamVisibleName(displayNames, senderBase.kind, senderBase.name) }
+    : { ...senderBase, name: ['Lulú','Timo','Nubi','Milo','Pipa'].includes(senderBase.name) ? senderBase.name : teamVisibleName(displayNames, senderBase.kind, senderBase.name) }
   // Durable metadata wins over guessing audience from the message prose.
   // Genuine child speech addresses the owning Lead, even in older snapshots.
   const targetName = data.targetName
@@ -207,7 +209,7 @@ export const KiraTeamMessageView = memo(function KiraTeamMessageView({
       <div className={css.column}>
         <div className={data.senderKind === 'user' ? undefined : css.card}>
           <div className={css.meta}>
-            <strong>{sender.name}</strong>
+            <strong>{finix && data.senderKind === 'kira' ? 'Finix' : sender.name}</strong>
             {data.senderKind !== 'user' && <ModelEngineBadge
               model={participants[data.senderId]?.model}
               provider={participants[data.senderId]?.modelProvider}
