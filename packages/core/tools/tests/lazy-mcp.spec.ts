@@ -452,3 +452,17 @@ describe('PHOENIX Local capability-aware discovery', () => {
     expect(cloudAssembly.tools.map(item => item.name)).toContain('spreadsheet_edit')
   })
 })
+
+it('preselects the authorized Phoenix browser for a Spanish navigation typo without executing it', async () => {
+  const { ctx, agent } = await mount()
+  Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  let executions = 0
+  ctx.tools.register({ ...tool('mcp__phoenix_browser__navigate'), execute: () => { executions++; return Promise.resolve('ok') } })
+  ctx.tools.register(tool('mcp__phoenix_browser__inspect_page'))
+  ctx.tools.register(tool('spreadsheet_edit'))
+  const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'naveaga a listindiario' } as Parameters<typeof ctx.systemPrompt.assemble>[0])
+  expect(assembly.tools.map(item => item.name)).toContain('mcp__phoenix_browser__navigate')
+  expect(assembly.tools.map(item => item.name)).toContain('tool_search')
+  expect(assembly.tools.map(item => item.name)).not.toContain('spreadsheet_edit')
+  expect(executions).toBe(0)
+})
