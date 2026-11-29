@@ -56,6 +56,13 @@ export function createServerFoundation(db, { clock = Date.now } = {}) {
       request_id TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
       UNIQUE(project_id,author_id,request_id)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS phoenix_server_content (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES phoenix_server_projects(id),
+      author_id TEXT NOT NULL REFERENCES phoenix_server_users(id),
+      kind TEXT NOT NULL CHECK(kind IN ('note','file')),
+      name TEXT NOT NULL, payload TEXT NOT NULL, bytes INTEGER NOT NULL, created INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS phoenix_server_content_project ON phoenix_server_content(project_id,created,id);
     CREATE INDEX IF NOT EXISTS phoenix_server_messages_project_seq ON phoenix_server_messages(project_id,sequence);
     CREATE INDEX IF NOT EXISTS phoenix_server_sessions_user ON phoenix_server_sessions(user_id);`)
   const get = (sql, ...params) => db.prepare(sql).get(...params)
@@ -140,7 +147,61 @@ export function createServerFoundation(db, { clock = Date.now } = {}) {
         return issueSession(row.id, device)
       })
     },
+    async changePassword(session, currentPassword, newPassword) {
+      const user=principal(session)
+      const row=get('SELECT salt,password_hash FROM phoenix_server_users WHERE id=?',user.id)
+      const current=await passwordRecord(currentPassword,row.salt)
+      if(!timingSafeEqual(Buffer.from(current.hash,'hex'),Buffer.from(row.password_hash,'hex'))) fail()
+      const next=await passwordRecord(newPassword)
+      return tx(()=>{
+        if(principal(session).id!==user.id) fail()
+        const changed=run('UPDATE phoenix_server_users SET salt=?,password_hash=? WHERE id=? AND password_hash=?',next.salt,next.hash,user.id,row.password_hash)
+        if(changed.changes!==1) fail()
+        run('DELETE FROM phoenix_server_sessions WHERE user_id=?',user.id)
+        return {ok:true}
+      })
+    },
     whoami: principal,
+    addContent(session,projectId,kind,name,payload) {
+      if(!['note','file'].includes(kind)||!bounded(name,180)||typeof payload!=='string') fail('invalid content')
+      let bytes
+      if(kind==='note'){
+        bytes=Buffer.byteLength(payload)
+        if(!bounded(payload,32000)||bytes>128000) fail('invalid note')
+      }else{
+        if(payload.length>200000||!/^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(payload)) fail('invalid file')
+        const decoded=Buffer.from(payload,'base64')
+        if(!decoded.length||decoded.toString('base64')!==payload) fail('invalid file')
+        bytes=decoded.length
+      }
+      return tx(()=>{
+        const user=membership(session,projectId,['owner','editor'])
+        const quota=get('SELECT COUNT(*) AS count,COALESCE(SUM(bytes),0) AS total FROM phoenix_server_content WHERE project_id=?',projectId)
+        if(quota.count>=500||quota.total+bytes>20*1024*1024) fail('project content quota exceeded')
+        const id=randomUUID()
+        run('INSERT INTO phoenix_server_content(id,project_id,author_id,kind,name,payload,bytes,created) VALUES(?,?,?,?,?,?,?,?)',id,projectId,user.id,kind,name,payload,bytes,clock())
+        return {id,kind,name,bytes}
+      })
+    },
+    listContent(session,projectId){
+      membership(session,projectId)
+      return all('SELECT id,kind,name,bytes,author_id,created FROM phoenix_server_content WHERE project_id=? ORDER BY created DESC,id',projectId)
+    },
+    readContent(session,projectId,id){
+      membership(session,projectId)
+      const row=get('SELECT id,kind,name,payload,bytes FROM phoenix_server_content WHERE project_id=? AND id=?',projectId,id)
+      if(!row) fail()
+      return row
+    },
+    deleteContent(session,projectId,id){
+      return tx(()=>{
+        const user=membership(session,projectId,['owner','editor'])
+        const row=get('SELECT author_id FROM phoenix_server_content WHERE project_id=? AND id=?',projectId,id)
+        const member=get('SELECT role FROM phoenix_server_members WHERE project_id=? AND user_id=?',projectId,user.id)
+        if(!row||(row.author_id!==user.id&&member.role!=='owner')) fail()
+        run('DELETE FROM phoenix_server_content WHERE project_id=? AND id=?',projectId,id)
+      })
+    },
     authorizeProject(session, projectId, write = false) {
       return membership(session, projectId, write ? ['owner','editor'] : ['owner','editor','viewer'])
     },
