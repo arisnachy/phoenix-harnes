@@ -518,21 +518,26 @@ function compactLocalSpillPreviews(options: GenerateOptions, previewChars: numbe
   const messages = options.messages.map(message => {
     let messageChanged = false
     const content = message.content.map(block => {
-      if (block.type !== 'tool-result' || block.isError === true || block.content.length !== 1) return block
-      const text = block.content[0]
-      if (text?.type !== 'text') return block
-      const boundary = text.text.lastIndexOf('\n\n(Omitted ')
-      if (boundary <= previewChars) return block
-      const notice = text.text.slice(boundary + 2)
-      if (!notice.includes('Full formatted result stored at: ') || !notice.endsWith(')')) return block
-      const head = Math.floor(previewChars / 2)
-      const tail = previewChars - head
-      const preview = text.text.slice(0, boundary)
-      const projected = preview.slice(0, head) + '\n[Additional preview omitted for local context; use the original spill retrieval hint below.]\n'
-        + preview.slice(-tail) + '\n\n' + notice
-      if (projected.length >= text.text.length) return block
+      if (block.type !== 'tool-result' || block.isError === true) return block
+      let resultChanged = false
+      const projectedContent = block.content.map(text => {
+        if (text.type !== 'text') return text
+        const boundary = text.text.lastIndexOf('\n\n(Omitted ')
+        if (boundary <= previewChars) return text
+        const notice = text.text.slice(boundary + 2)
+        if (!notice.includes('Full formatted result stored at: ') || !notice.endsWith(')')) return text
+        const head = Math.floor(previewChars / 2)
+        const tail = previewChars - head
+        const preview = text.text.slice(0, boundary)
+        const projected = preview.slice(0, head) + '\n[Additional preview omitted for local context; use the original spill retrieval hint below.]\n'
+          + preview.slice(-tail) + '\n\n' + notice
+        if (projected.length >= text.text.length) return text
+        resultChanged = true
+        return { ...text, text: projected }
+      })
+      if (!resultChanged) return block
       messageChanged = true
-      return { ...block, content: [{ ...text, text: projected }] }
+      return { ...block, content: projectedContent }
     })
     if (!messageChanged) return message
     changed = true
