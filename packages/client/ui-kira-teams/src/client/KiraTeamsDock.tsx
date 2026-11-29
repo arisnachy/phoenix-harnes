@@ -464,10 +464,10 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
           onClick={() => { setTeamOpen(false) }}>×</button>
       </header>
       <div className={friendCss.controls}>
-        <label>Estilo de avatares <select value={finixStyle ? 'finix' : 'kira'} onChange={e => setFinixAvatarStyle(e.currentTarget.value === 'finix')}><option value="kira">Kira clásico</option><option value="finix">Finix &amp; Friends</option></select></label>
+        <label>Equipo <select value={finixStyle ? 'finix' : 'kira'} onChange={e => setFinixAvatarStyle(e.currentTarget.value === 'finix')}><option value="kira">Kira Team</option><option value="finix">Finix Team</option></select></label>
       </div>
       {finixStyle && <section aria-label="Finix & Friends">
-        <p>Seis personajes animados. Vista visual del motor de equipos actual; las identidades y permisos de ejecución no cambian.</p>
+        <p>Seis personajes animados. Usa el motor de equipos existente. Solo se animan los integrantes activos; la galería permite probar gestos voluntariamente.</p>
         <div className={friendCss.controls}><label>Probar gesto <select value={friendGesture} onChange={e => { setFriendGesture(e.currentTarget.value as FriendState); setGestureRevision(n => n+1) }}>
           <option value="idle">Disponible</option><option value="greet">Saludar</option><option value="listen">Escuchar</option><option value="think">Pensar</option><option value="work">Trabajar</option><option value="success">Celebrar</option><option value="error">Preocupación</option><option value="sleep">Descansar</option>
         </select></label><button type="button" onClick={() => setGestureRevision(n => n+1)}>Repetir</button></div>
