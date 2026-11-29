@@ -150,7 +150,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const percent = snapshot === undefined ? undefined : progressPercent(snapshot)
   const managedModels = (snapshot?.catalog ?? []).filter(model => snapshot?.installedModelIds.includes(model.id))
   const visibleManaged = managedModels.filter(model => [model.displayName, model.backend, model.quantization].join(' ').toLocaleLowerCase().includes(installedSearch.trim().toLocaleLowerCase()))
-  const removalBlocked = busy || snapshot?.phase === 'running' || (snapshot !== undefined && TRANSIENT_PHASES.has(snapshot.phase))
+  const removalBlocked = busy || (snapshot !== undefined && TRANSIENT_PHASES.has(snapshot.phase))
   const inOllama = selected?.backend === 'ollama'
     && snapshot?.ollamaInstalledModelIds?.includes(selected.id) === true
   const outputBudget = selected === undefined ? 0
@@ -260,7 +260,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
             <input type="search" value={installedSearch} aria-label={t('studioSearchInstalled')} placeholder={t('studioSearchInstalled')} onChange={event => { setInstalledSearch(event.currentTarget.value) }} />
             <button type="button" className={styles['secondary']} onClick={() => { setStudioView('explore'); setRemoval(undefined) }}>{t('studioAddModel')}</button>
           </div>
-          {snapshot.phase === 'running' && <div className={styles['runningNote']}><span>{t('studioStopBeforeRemoval')}</span><button type="button" className={styles['secondary']} aria-label={t('studioStopBeforeRemoval')} disabled={busy} onClick={() => { void run(() => client.stop(), 'stopping') }}>{t('stop')}</button></div>}
+          {snapshot.phase === 'running' && <div className={styles['runningNote']}><span>{t('studioStopBeforeRemoval')}</span></div>}
           {visibleManaged.length === 0 && <p className={styles['muted']}>{managedModels.length === 0 ? t('studioNoManaged') : t('studioEmpty')}</p>}
           {visibleManaged.map(model => {
             const active = selected?.id === model.id
