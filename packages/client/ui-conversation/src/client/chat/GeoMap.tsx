@@ -4,6 +4,7 @@ import css from './GeoMap.module.css'
 import { Geo3DView } from './Geo3DView.tsx'
 import { generateGeoPdf } from './GeoMapPdf.ts'
 import { fitGeoView, buildGeoLegend } from './GeoMapLayout.ts'
+import { calculateLocalNavigation, navigationSegments, type NavigationRoute } from './GeoNavigation.ts'
 
 type Position = readonly [number, number] // [longitude, latitude], GeoJSON order
 type Kind = 'points' | 'line' | 'polygon' | 'heat'
@@ -169,6 +170,12 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
   const [size, setSize] = useState({ w: 780, h: 430 })
   const [visible, setVisible] = useState<readonly string[]>(() => p.layers.map(l => l.id))
   const [show3D, setShow3D] = useState(false)
+  const [route, setRoute] = useState<NavigationRoute | null>(null)
+  const [origin, setOrigin] = useState(0)
+  const [destination, setDestination] = useState(1)
+  const [routing, setRouting] = useState(false)
+  const [routeStatus, setRouteStatus] = useState('')
+  const previousLayerIds = useRef(p.layers.map(layer => layer.id))
   const [tileFailures, setTileFailures] = useState<readonly string[]>([])
   const [selected, setSelected] = useState<{ layer: GeoLayer; feature: GeoFeature } | null>(null)
   const frame = useRef<HTMLDivElement>(null)
@@ -187,7 +194,35 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
     if (!key) return
     try { localStorage.setItem(key, JSON.stringify(view)) } catch { /* private browsing */ }
   }, [spec, effectiveConversationId, view])
-  const active = useMemo(() => p.layers.filter(l => visible.includes(l.id)), [p.layers, visible])
+  useEffect(() => {
+    const next = p.layers.map(layer => layer.id)
+    const previous = previousLayerIds.current
+    if (next.length === previous.length && next.every((id, i) => id === previous[i])) return
+    previousLayerIds.current = next
+    setVisible(old => next.filter(id => old.includes(id) || !previous.includes(id)))
+  }, [p.layers])
+  const places = useMemo(() => p.layers.filter(l => l.kind === 'points').flatMap(l => l.features
+    .flatMap(f => f.coordinates[0] ? [{ label: f.label, point: f.coordinates[0] }] : [])).slice(0, 200), [p.layers])
+  const routeLayer = useMemo<GeoLayer | null>(() => route ? {
+    id: 'phoenix-local-navigation', name: 'Ruta vial · OSRM local', kind: 'line',
+    features: navigationSegments(route.coordinates).map((coordinates, i) => ({
+      id: String(i), label: 'Ruta vial calculada', coordinates, color: '#1769e0',
+    })),
+  } : null, [route])
+  const active = useMemo(() => [...p.layers.filter(l => visible.includes(l.id)), ...(routeLayer ? [routeLayer] : [])], [p.layers, visible, routeLayer])
+  const navigate = async (): Promise<void> => {
+    const a = places[origin], b = places[destination]
+    if (!a || !b || origin === destination || routing) return
+    setRouting(true); setRoute(null); setRouteStatus('Calculando por la red vial local…')
+    try {
+      const result = await calculateLocalNavigation([a.point, b.point])
+      setRoute(result); setShow3D(false)
+      setView(fitGeoView([{id:'navigation-fit',name:'Ruta',kind:'line',features:[{id:'line',label:'Ruta',coordinates:result.coordinates}]}], size))
+      setRouteStatus('Ruta calculada con OSRM local; sin tráfico en vivo.')
+    } catch (error) {
+      setRouteStatus('No se pudo calcular la ruta con OSRM local. Comprueba el motor y los datos de la región. ' + (error instanceof Error ? error.message : ''))
+    } finally { setRouting(false) }
+  }
   const center = toWorld(view.lng, view.lat, view.zoom)
   const project = (pos: Position): Position => {
     const [x, y] = toWorld(pos[0], pos[1], view.zoom)
@@ -302,6 +337,24 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
           <button type="button" onClick={() => setShow3D(v => !v)} aria-pressed={show3D}>{show3D ? 'Volver a 2D' : 'Vista 3D'}</button>
         </div>
       </div>
+      {places.length >= 2 && <div className={css.navigation}>
+        <div className={css.navigationControls}>
+          <label>Origen<select aria-label="Origen de ruta" disabled={routing} value={origin} onChange={e => {setOrigin(Number(e.target.value));setRoute(null);setRouteStatus('')}}>
+            {places.map((place, i) => <option key={i} value={i}>{place.label}</option>)}
+          </select></label>
+          <button type="button" aria-label="Invertir origen y destino" disabled={routing} onClick={() => {setOrigin(destination);setDestination(origin);setRoute(null);setRouteStatus('')}}>⇄</button>
+          <label>Destino<select aria-label="Destino de ruta" disabled={routing} value={destination} onChange={e => {setDestination(Number(e.target.value));setRoute(null);setRouteStatus('')}}>
+            {places.map((place, i) => <option key={i} value={i}>{place.label}</option>)}
+          </select></label>
+          <button type="button" disabled={routing || origin === destination || !places[origin] || !places[destination]} onClick={() => {void navigate()}}>{routing ? 'Calculando…' : 'Cómo llegar'}</button>
+          {route && <button type="button" onClick={() => {setRoute(null);setRouteStatus('')}}>Quitar ruta</button>}
+        </div>
+        <small role="status">{routeStatus || 'Ruta en automóvil · motor OSRM en este equipo. No envía las paradas a un proveedor de rutas externo.'}</small>
+        {route && <div className={css.routeSummary}><strong>{number(route.meters / 1000)} km · {Math.round(route.seconds / 60)} min estimados</strong>
+          <details><summary>Indicaciones paso a paso ({route.steps.length})</summary>
+            <ol className={css.routeSteps}>{route.steps.map((step,i) => <li key={i}><span>{step.text}</span><small>{step.meters < 1000 ? Math.round(step.meters) + ' m' : number(step.meters / 1000) + ' km'}</small></li>)}</ol>
+          </details></div>}
+      </div>}
       {show3D && <Geo3DView layers={active} onSelect={select} />}
       <div className={css.map} ref={frame} style={show3D ? { display: "none" } : undefined} role="region" aria-label={'Mapa interactivo: ' + p.title}
         onPointerDown={e => {
@@ -330,12 +383,13 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
             const points = f.coordinates.map(project)
             const d = points.map((pt,i) => (i === 0 ? 'M' : 'L') + pt[0] + ' ' + pt[1]).join(' ')
               + (layer.kind === 'polygon' ? ' Z' : '')
+            if (layer === routeLayer) return <g key={layer.id + ':' + f.id}><path d={d} fill="none" stroke="#ffffff" strokeWidth="8" strokeLinecap="round" strokeLinejoin="round"/><path d={d} fill="none" stroke="#1769e0" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round"/></g>
             return <path key={layer.id + ':' + f.id} d={d} fill={layer.kind === 'polygon' ? featureColor(f, layer.kind) : 'none'}
               fillOpacity=".24" stroke={featureColor(f, layer.kind)} strokeWidth="3" strokeLinecap="round"
               strokeLinejoin="round" />
           }))}
         </svg>
-        {active.flatMap(layer => layer.features.flatMap(f => {
+        {active.filter(layer => layer !== routeLayer).flatMap(layer => layer.features.flatMap(f => {
           const pos = f.coordinates[0]
           if (!pos) return []
           const pt = project(pos)
@@ -346,7 +400,7 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
             aria-pressed={selected?.layer.id === layer.id && selected.feature.id === f.id}
             onClick={() => select(layer,f)} />]
         }))}
-        <span className={css.attribution}>© OpenStreetMap contributors</span>
+        <a className={css.attribution} href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
       </div>
       <div className={css.legend} aria-label="Leyenda cartográfica">
         <span className={css.legendTitle}>Leyenda</span>
