@@ -131,6 +131,14 @@ export function demoIslandMap(title:string):PhoenixSceneMap {
  * Uses the existing tool result artifact pipeline and native SceneMap renderer.
  * @returns Registered model-facing map publication tool.
  */
+/** Fictional maps require explicit, current human intent, never assistant examples. */
+export function requestsFictionalMap(text: string): boolean {
+  const value = text.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()
+  if (/(?:\bno\b|\bnot\b|\bdon't\b|\bwithout\b|\bsin\b).{0,50}(?:mapa|atlas|map|ficcion|fantasia|fiction|fantasy)/u.test(value)) return false
+  if (/(?:\b(?:arregla|corrige|revisa|depura|elimina|quita|fix|debug|remove|stop)\b).{0,45}(?:mapa|atlas|map)/u.test(value)) return false
+  return /\b(?:mapas?|atlas|maps?)\b/u.test(value)
+    && /\b(?:fictici[oa]s?|ficcion|fantasia|fantasy|fictional|imaginari[oa]s?|inventad[oa]s?|invent[ae]|narrativ[oa]s?|videojuegos?|game|dungeons|isla bruma|archipielago de bruma)\b/u.test(value)
+}
 export function createPhoenixSceneMapTool():ToolDefinition {
   return defineTool({
     name:'phoenix_scene_map',
@@ -160,6 +168,13 @@ export function createPhoenixSceneMapTool():ToolDefinition {
       }}),
     },
     execute(args,exec){
+      const events = exec.agent?.session.events
+      if (events !== undefined) {
+        const latest = events.findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')
+        const humanText = latest?.type === 'user/message'
+          ? latest.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join(' ') : ''
+        if (!requestsFictionalMap(humanText)) invalid('SCENE_MAP_INTENT_REQUIRED: solo publicar atlas ficticio cuando el mensaje humano actual solicita explícitamente uno. Continúa la tarea real sin generar otro mapa.')
+      }
       const title=args.title.trim()
       if(title.length===0||title.length>140)invalid('El título debe tener de 1 a 140 caracteres.')
       if(args.map!==undefined&&args.demo===true)invalid('Indica map original o demo:true, no ambos.')
