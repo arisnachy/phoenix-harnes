@@ -4,12 +4,40 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { freemem, totalmem } from 'node:os'
 
 /** Default carrier cap for all HTTP RPC bodies: sized for the default
  * aggregate image limit (200 MiB) after base64 expansion plus envelope
  * headroom (~267.7 MiB required), rounded up for slack. The bridge buffers
  * each body in memory, so this cap is also the per-request resident bound. */
 export const DEFAULT_MAX_REQUEST_BODY_BYTES = 300 * 1024 * 1024
+
+/** Aggregate buffered HTTP memory budget, recalculated for each admission.
+ * Account for the chunks, concatenation and Fetch's body copy. The OS reading
+ * is advisory; reservations cover concurrent requests before allocations land.
+ */
+export class HttpBodyBudget {
+  private reserved = 0
+
+  constructor(private readonly memory = () => ({ total: totalmem(), free: freemem() })) {}
+
+  /** Reserve additional bytes, or refuse without changing current reservations. */
+  acquire(bytes: number): boolean {
+    const { total, free } = this.memory()
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || !Number.isFinite(total) || !Number.isFinite(free) || total <= 0) return false
+    const reserve = Math.max(512 * 1024 ** 2, Math.min(4 * 1024 ** 3, total * 0.1))
+    if (this.reserved + bytes > Math.min(total * 0.2, Math.max(0, free - reserve))) return false
+    this.reserved += bytes
+    return true
+  }
+
+  /** Release only the bytes previously acquired by the owning request. */
+  release(bytes: number): void {
+    this.reserved = Math.max(0, this.reserved - bytes)
+  }
+}
+
+const bodyBudget = new HttpBodyBudget()
 
 /** Transport-independent request handler consumed by the Host HTTP bridge. */
 export interface FetchHandler {
@@ -35,6 +63,26 @@ export async function bridge(
   apiHandler: FetchHandler,
   maxRequestBodyBytes = DEFAULT_MAX_REQUEST_BODY_BYTES,
 ): Promise<void> {
+  let reserved = 0
+  try {
+    await bridgeRequest(req, res, apiHandler, maxRequestBodyBytes, bytes => {
+      const charge = bytes * 3
+      if (!bodyBudget.acquire(charge)) return false
+      reserved += charge
+      return true
+    })
+  } finally {
+    bodyBudget.release(reserved)
+  }
+}
+
+async function bridgeRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  apiHandler: FetchHandler,
+  maxRequestBodyBytes: number,
+  acquire: (bytes: number) => boolean,
+): Promise<void> {
   const abort = new AbortController()
   // Client-disconnect detection MUST hang off the response, not the request:
   // since Node 16, IncomingMessage 'close' fires as soon as the request body is
@@ -58,6 +106,12 @@ export async function bridge(
     received += buffer.byteLength
     if (received > maxRequestBodyBytes) {
       res.writeHead(413, { connection: 'close' })
+      res.end()
+      req.destroy()
+      return
+    }
+    if (!acquire(buffer.byteLength)) {
+      res.writeHead(503, { connection: 'close', 'retry-after': '1' })
       res.end()
       req.destroy()
       return
