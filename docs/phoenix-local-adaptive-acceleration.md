@@ -48,11 +48,16 @@ until session isolation and deletion can be verified.
 
 ## Speculation and recovery
 
-Set PHOENIX_LOCAL_SPECULATION=ngram for optional no-draft speculation.
-For DFlash set PHOENIX_LOCAL_SPECULATION=dflash, PHOENIX_LOCAL_DFLASH_TARGET,
-PHOENIX_LOCAL_DFLASH_DRAFT and PHOENIX_LOCAL_DFLASH_SHA256. The draft must
-be a compatible local GGUF file with the specified digest and enough RAM.
-Startup falls back to ordinary inference on failure. No speed is guaranteed.
+DFlash defaults to automatic selection for exact supported managed targets.
+The initial pair is Qwen3.5-4B Q4_K_M with a pinned Q4_0 draft (368 MB).
+The draft is verified by SHA-256, and may download on local startup only
+when estimated RAM and disk headroom permit, with a 30-second network
+deadline. Failed provisioning or startup falls back to ordinary inference.
+Unknown targets and external engines are not guessed from model names.
+Set PHOENIX_LOCAL_SPECULATION=off to disable or =ngram for no-draft
+speculation. Explicit manual DFlash remains available with =dflash and
+PHOENIX_LOCAL_DFLASH_TARGET, PHOENIX_LOCAL_DFLASH_DRAFT and
+PHOENIX_LOCAL_DFLASH_SHA256. No speed is guaranteed.
 
 Terminal compaction keeps bounded exact diagnostic lines and preserves the
 original event. Streaming backpressure is bounded; external tool actions

@@ -453,7 +453,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       { executable: accelerated, flags: ['--n-gpu-layers', 'auto', '--fit', 'on', '--fit-target', '1024'] },
       cpuCandidate,
     ]
-    // Opt-in ngram speculation needs no draft artifact; retry ordinary inference if startup fails.
+    // Prefer a verified DFlash pair automatically; retry ordinary inference if startup fails.
     let draft: string | undefined
     try { draft = await this.dependencies.prepareDflashDraft?.(model.id) } catch { draft = undefined }
     const speculativeFlags = draft !== undefined ? ['--spec-type', 'draft-dflash', '--spec-draft-model', draft]
@@ -496,7 +496,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
         lastError = error
         if (this.server === handle) this.server = undefined
         if (handle !== undefined) await handle.stop().catch(() => undefined)
-        if (candidate.executable === accelerated) this.accelerationRetryAt = Date.now() + 600000
+        if (candidate.executable === accelerated && !candidate.flags.includes('--spec-type')) {
+          this.accelerationRetryAt = Date.now() + 600000
+        }
       }
     }
     const runtimeError = fault(lastError, 'start-failed', 'Phoenix Local no pudo iniciar llama-server.')

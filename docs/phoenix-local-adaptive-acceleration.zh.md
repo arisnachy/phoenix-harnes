@@ -42,11 +42,15 @@ KV 用量的测量。NVIDIA 启动温度检查不是持续温控器。
 
 ## 推测解码与恢复
 
-设置 PHOENIX_LOCAL_SPECULATION=ngram 可选择无草稿模型的推测解码。
-DFlash 需要设置 PHOENIX_LOCAL_SPECULATION=dflash、
-PHOENIX_LOCAL_DFLASH_TARGET、PHOENIX_LOCAL_DFLASH_DRAFT 和
-PHOENIX_LOCAL_DFLASH_SHA256。草稿必须是兼容的本地 GGUF 文件，
-摘要匹配且 RAM 充足。启动失败时回退到普通推理。不保证加速。
+DFlash 默认自动选择明确支持的托管目标。首个组合是
+Qwen3.5-4B Q4_K_M 与固定版本的 Q4_0 草稿（368 MB）。
+草稿通过 SHA-256 验证，仅在预计 RAM 和磁盘空间充足时才可在
+本地启动时下载，网络期限为 30 秒。准备或启动失败时回退到普通推理。
+不根据模型名称猜测未知目标或外部引擎的兼容性。
+设置 PHOENIX_LOCAL_SPECULATION=off 禁用，或 =ngram 使用无草稿
+推测解码。仍可通过 =dflash 和 PHOENIX_LOCAL_DFLASH_TARGET、
+PHOENIX_LOCAL_DFLASH_DRAFT、PHOENIX_LOCAL_DFLASH_SHA256
+显式配置手动草稿。不保证加速。
 
 终端压缩保留有界的原始诊断行并保留原始事件。流式背压受到限制；
 绝不自动重放外部工具操作。完整工具副作用协调、LLMLingua-2、

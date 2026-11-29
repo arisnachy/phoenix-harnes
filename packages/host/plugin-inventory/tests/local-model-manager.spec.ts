@@ -42,6 +42,25 @@ function harness(initial?: Partial<LocalModelPersistentState>) {
 }
 
 describe('LocalModelRuntimeManager', () => {
+  it('tries DFlash automatically and keeps the same GPU and model on failure', async () => {
+    const id = 'qwen3.5-4b-q4-k-m'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'gpu-server.exe')
+    dependencies.prepareDflashDraft = vi.fn(async () => 'draft.gguf')
+    vi.mocked(dependencies.probeHealth).mockRejectedValueOnce(new Error('unsupported draft'))
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    const calls = vi.mocked(dependencies.spawnServer).mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.[0]).toBe('gpu-server.exe')
+    expect(calls[0]?.[1]).toEqual(expect.arrayContaining(['--spec-type', 'draft-dflash', '--spec-draft-model', 'draft.gguf']))
+    expect(calls[1]?.[0]).toBe('gpu-server.exe')
+    expect(calls[1]?.[1]).not.toContain('draft-dflash')
+    await manager.stop()
+    await manager.ensureRunning()
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[2]?.[0]).toBe('gpu-server.exe')
+  })
+
   it('bounds generation and prefill threads while preserving a CPU for the Host', () => {
     expect(localCpuThreadProfile(8)).toEqual({ generation: 4, prefill: 7 })
     expect(localCpuThreadProfile(1)).toEqual({ generation: 1, prefill: 1 })
