@@ -4,6 +4,12 @@ import { WELCOME_NOTICE_COPY } from '../onboarding-copy.ts'
 
 /** English strings (the key-set source of truth for this pair). */
 export const en = {
+  cliInstalled: "Installed",
+  cliNotInstalled: "Not installed",
+  cliInstallUnknown: "Installation not verified",
+  cliManageAccount: "Manage account",
+  cliReconnect: "Reconnect",
+  cliConnect: "Connect account",
   cloudRefresh: "Refresh",
   cloudOverview: "Provider overview",
   cloudConfigured: "Configured",
@@ -219,6 +225,12 @@ export type ModelsKey = keyof typeof en
 
 /** Chinese strings (same keys as {@link en}). */
 export const zh: { [Key in keyof typeof en]: string } = {
+  cliInstalled: "已安装",
+  cliNotInstalled: "未安装",
+  cliInstallUnknown: "安装状态未验证",
+  cliManageAccount: "管理账户",
+  cliReconnect: "重新认证",
+  cliConnect: "连接账户",
   cloudRefresh: "刷新",
   cloudOverview: "提供方概览",
   cloudConfigured: "已配置",
@@ -433,6 +445,12 @@ export const zh: { [Key in keyof typeof en]: string } = {
  * dedicated translation lands; all primary provider and model flows are native. */
 export const es: { [Key in keyof typeof en]: string } = {
   ...en,
+  cliInstalled: "Instalado",
+  cliNotInstalled: "No instalado",
+  cliInstallUnknown: "Instalación sin verificar",
+  cliManageAccount: "Gestionar cuenta",
+  cliReconnect: "Volver a autenticar",
+  cliConnect: "Conectar cuenta",
   cloudRefresh: "Actualizar",
   cloudOverview: "Resumen de proveedores",
   cloudConfigured: "Configurados",

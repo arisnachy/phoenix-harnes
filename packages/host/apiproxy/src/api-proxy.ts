@@ -4039,6 +4039,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               // The key did not address a record this deployment stores; leave stored off.
             }
           }
+          const cliRuntimeProbe = request.payload.includeCliRuntime === true
+            ? boundedAuthorizationCatalogProbe(() => authorization.inspectCliRuntime(entry.key)).catch(() => undefined)
+            : Promise.resolve(undefined)
           let telemetry
           try {
             // Provider account inspection may start a native runtime (Codex in
@@ -4053,9 +4056,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           } catch {
             // Live provider inspection is optional; the flow itself remains usable.
           }
+          const cliRuntime = await cliRuntimeProbe
           return {
             key: String(entry.key),
             label: entry.label,
+            ...(cliRuntime === undefined ? {} : { cliRuntime }),
             methods: entry.methods.map(method => ({ id: method.id, label: method.label })),
             inFlight: entry.inFlight,
             ...(entry.connectors === undefined ? {} : { connectors: entry.connectors }),

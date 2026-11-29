@@ -14,3 +14,15 @@
 :global([data-phoenix-settings-page]) .root { gap: 14px; }
 :global([data-phoenix-settings-page]) .row { padding: 14px 0; }
 :global([data-phoenix-settings-page]) .head h2 { font-size: 26px; font-weight: 600; letter-spacing: -.025em; }
+/* Account and executable are independent observations. */
+.row { gap: 12px; justify-content: flex-start; }
+.glyph { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: color-mix(in srgb, #c6a77a 14%, var(--dsw-alias-bg-layer-1)); font-weight: 600; }
+.copy strong { font-size: 14px; font-weight: 600; }
+.states { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; font-size: 12px; }
+.states > span { display: inline-flex; align-items: center; gap: 5px; }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.success { color: var(--dsw-alias-state-success-primary); }
+.neutral { color: var(--dsw-alias-label-secondary); }
+.actions { margin-left: auto; align-items: center; }
+.actions .button { align-self: center; }
+@media(max-width:650px) { .actions { flex: 1 1 100%; margin-left: 48px; } }
