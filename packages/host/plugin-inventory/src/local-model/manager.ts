@@ -163,7 +163,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (Date.now() - this.lastOllamaCatalogRead < 15_000) return this.snapshot()
     this.ollamaCatalogInflight = (async () => {
       try {
-        const models = await this.dependencies.listOllamaModels!()
+        const models = await this.dependencies.listOllamaModels?.()
+        if (models === undefined) return this.snapshot()
         const ollamaInstalledModelIds = synchronizeOllamaCatalog(models)
         this.publish({ ...this.current, ollamaInstalledModelIds })
       } catch {
@@ -309,7 +310,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
           if (!(error instanceof LocalModelRuntimeFault)
             || error.code !== 'ollama-model-missing'
             || this.dependencies.pullOllamaModel === undefined) throw error
-          await this.dependencies.pullOllamaModel(model.ollamaModel, progress => {
+          await this.dependencies.pullOllamaModel(model.ollamaModel, (progress) => {
             if (this.current.phase === 'installing') this.publish({ ...this.current, progress })
           })
           await this.dependencies.probeOllamaModel(model.ollamaModel)
