@@ -39,3 +39,7 @@
 .tile svg { width:min(100%,100px); height:auto; }
 .tile small { text-align:center; opacity:.7; }
 .controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0; }
+
+.friend[data-gesture='idle'] .openEyes { animation:blink 8s ease-in-out 2; }
+@keyframes blink { 0%,44%,48%,100% { transform:scaleY(1); } 46% { transform:scaleY(.06); } }
+@media (prefers-reduced-motion:reduce) { .friend[data-gesture='idle'] .openEyes { animation:none!important; } }
