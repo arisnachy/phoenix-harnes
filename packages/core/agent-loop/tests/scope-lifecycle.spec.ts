@@ -1095,6 +1095,40 @@ describe('agent scope lifecycle', () => {
 
 
 describe('local capability prompt hydration', () => {
+  it('uses inventory schemas for a capability question and restores full tool presentation for the next task', async () => {
+    const adapter = new MockAdapter([textResponse('Sí.'), textResponse('Entendido.')])
+    const { ctx, loopFiber } = await harnessWithLoop()
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    for (const name of ['image_generation', 'system_runtime_inspect']) {
+      ctx.tools.register(defineContentToolFixture({ name, description: name, parameters: {}, execute: async () => text('ok') }))
+    }
+    const agent = ctx.agentLoop.create(SessionId('local-capability-inventory'), { provider: 'phoenix-local', model: 'phoenix-local' })
+    for (const prompt of ['puedes usar herremientas', 'crea una imagen de un ave']) {
+      agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
+      await waitForIdle(ctx, agent)
+    }
+    expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toEqual(['system_runtime_inspect', 'tool_search'])
+    expect(adapter.requests[1]?.tools?.map(tool => tool.name)).toContain('image_generation')
+    await loopFiber.dispose()
+  })
+
+  it('dispatches a local greeting through a prepared adapter without changing its resolved config', async () => {
+    const adapter = new MockAdapter([textResponse('¡Hola!')])
+    const { ctx, loopFiber } = await harnessWithLoop()
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    ctx.systemPrompt.section({ name: 'tool:voice', order: 100, text: 'unrelated voice workflow '.repeat(2000) })
+    const agent = ctx.agentLoop.create(SessionId('fast-local-prepared-adapter'), {
+      provider: 'phoenix-local', model: 'phoenix-local', maxTokens: 2048,
+    })
+    agent.followup(createUserMessage({ content: text('hola'), source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests).toHaveLength(1)
+    expect(adapter.requests[0]?.maxTokens).toBe(2048)
+    expect(adapter.requests[0]?.system).not.toContain('unrelated voice workflow')
+    expect(agent.session.events.findLast(event => event.type === 'turn/end')?.data.reason).toMatchObject({ kind: 'completed' })
+    await loopFiber.dispose()
+  })
+
   it('fits a short capability question without loading all product playbooks', () => {
     const bulk = 'full product workflow instructions '.repeat(500)
     const assembly = {
