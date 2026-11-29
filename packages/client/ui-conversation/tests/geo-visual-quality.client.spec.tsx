@@ -19,6 +19,23 @@ const example = (): GeoMapSpec => ({
  }
 })
 describe('Phoenix Geo — calidad de presentación y adaptación',()=>{
+ it('keeps ordinary navigation map-first and directions closed until requested',()=>{
+   const spec=example()
+   const ordinary:GeoMapSpec={...spec,props:{id:'simple-map',title:'Mapa de lugares',source:'Prueba',center:spec.props.center,zoom:11,
+     layers:[{id:'places',name:'Lugares',kind:'points',features:[
+       {id:'a',label:'Centro',coordinates:[[-70.704,19.451]]},
+       {id:'b',label:'Sur',coordinates:[[-70.701,19.437]]},
+     ]}]}}
+   render(<GeoMap spec={ordinary}/>)
+   expect(screen.queryByLabelText('Indicadores del mapa')).toBeNull()
+   expect(screen.queryByLabelText('Capas del mapa')).toBeNull()
+   expect(screen.getByLabelText('Buscar lugares del mapa')).not.toBeNull()
+   expect(screen.queryByLabelText('Origen de ruta')).toBeNull()
+   fireEvent.click(screen.getByRole('button',{name:'Abrir direcciones'}))
+   expect(screen.getByLabelText('Origen de ruta')).not.toBeNull()
+   expect(screen.getByRole('button',{name:'Elegir destino en mapa'})).not.toBeNull()
+ })
+
  it('proporciona contenidos legibles y leyenda basada en datos reales',()=>{
    const spec=example()
    expect(parseGeoMapSpec(spec)).not.toBeNull()
