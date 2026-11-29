@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id)
-let me = null, active = null, cursor = 0, epoch = 0, refreshing = false, pending = null
+let me = null, active = null, cursor = 0, epoch = 0, refreshing = false, pending = null, agentsAvailable = false
 const status = message => { $('status').textContent = message }
 async function api(path, body) {
   const res = await fetch('/server/' + path, body === undefined ? {} : {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
@@ -23,7 +23,7 @@ function resetProject() {
   $('compose').hidden = true; $('members').hidden = true; $('compose').reset()
 }
 function signedOut() {
-  me = null; resetProject(); $('workspace').hidden = true; $('auth').hidden = false
+  me = null; agentsAvailable = false; resetProject(); $('workspace').hidden = true; $('auth').hidden = false
   $('logout').hidden = true; $('identity').textContent = ''; $('invitation').textContent = ''
   $('accounts').replaceChildren(); $('projects').replaceChildren(); $('devices').replaceChildren()
   for (const form of document.querySelectorAll('form')) form.reset()
@@ -49,6 +49,7 @@ async function loadIdentity() {
   try { me = await api('me') } catch { signedOut(); return }
   $('auth').hidden = true; $('workspace').hidden = false; $('logout').hidden = false
   $('identity').textContent = me.username + ' · ' + me.id; $('admin').hidden = me.role !== 'admin'
+  agentsAvailable = (await api('agents')).available === true
   await loadProjects()
   if (me?.role === 'admin') await loadAccounts()
 }
@@ -62,7 +63,21 @@ async function refresh() {
     for (const item of rows) {
       const article = document.createElement('section'), author = document.createElement('strong'), message = document.createElement('p')
       author.textContent = item.author_name; message.textContent = item.body
-      article.append(author,message); $('messages').append(article); cursor = item.sequence
+      article.append(author,message)
+      if(item.author_kind==='agent') author.textContent=item.author_name+' · IA'
+      if(agentsAvailable&&item.author_kind==='human'&&item.author_id===me?.id&&active.role!=='viewer'){
+        const ask=document.createElement('button');ask.textContent='Solicitar a Kira'
+        ask.onclick=async()=>{
+          if(generation!==epoch)return
+          ask.disabled=true
+          try{
+            await api('agent/submit',{projectId,sourceSequence:item.sequence})
+            if(generation===epoch)ask.textContent='Solicitud admitida'
+          }catch(e){if(generation===epoch){ask.disabled=false;status(e.message)}}
+        }
+        article.append(ask)
+      }
+      $('messages').append(article); cursor = item.sequence
     }
   } catch(e) {
     if (generation === epoch) { resetProject(); status(e.message) }
