@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FRIENDS, FRIEND_GESTURES, friendFor, friendState, finixNameKey, finixFriendName } from '../src/client/FinixFriends.tsx'
+import { FRIENDS, FRIEND_GESTURES, friendFor, friendState, finixNameKey, finixFriendName, readTeamAvatarStyle, setTeamAvatarStyle } from '../src/client/FinixFriends.tsx'
 
 describe('Finix Friends visual mode', () => {
   it('offers forty distinct bounded gesture selections', () => {
@@ -31,5 +31,31 @@ describe('Finix Friends visual mode', () => {
     expect(friendState({running:true,pending:false,phase:'running-tools',emotion:'happy'})).toBe('success')
     expect(friendState({running:false,pending:false,phase:'idle',emotion:'happy'})).toBe('idle')
     expect(friendState({running:false,pending:false,phase:'idle',emotion:'concerned'})).toBe('idle')
+  })
+})
+
+
+describe('persistent team selection', () => {
+  it('keeps the last selected team in future conversations and permits changing it', () => {
+    const key = 'phoenix.team.avatar-style.default.v1'
+    const previous = window.localStorage.getItem(key)
+    const legacyKey = 'phoenix.team.avatar-style.v2:team-persistence-old'
+    const previousLegacy = window.localStorage.getItem(legacyKey)
+    try {
+      window.localStorage.removeItem(key)
+      window.localStorage.setItem(legacyKey, 'finix')
+      expect(readTeamAvatarStyle('team-persistence-old')).toBe('finix')
+      setTeamAvatarStyle('comic')
+      expect(readTeamAvatarStyle('team-persistence-new')).toBe('comic')
+      expect(readTeamAvatarStyle('team-persistence-old')).toBe('comic')
+      expect(window.localStorage.getItem(key)).toBe('comic')
+      setTeamAvatarStyle('kira')
+      expect(readTeamAvatarStyle('another-future-chat')).toBe('kira')
+    } finally {
+      if (previous === null) window.localStorage.removeItem(key)
+      else window.localStorage.setItem(key, previous)
+      if (previousLegacy === null) window.localStorage.removeItem(legacyKey)
+      else window.localStorage.setItem(legacyKey, previousLegacy)
+    }
   })
 })
