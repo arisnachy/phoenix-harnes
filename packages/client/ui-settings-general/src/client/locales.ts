@@ -2,6 +2,14 @@
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'shell.search': "搜索设置",
+  'shell.personal': "个人",
+  'shell.ai': "人工智能",
+  'shell.ecosystem': "PHOENIX 生态",
+  'shell.system': "系统",
+  'shell.other': "扩展",
+  'shell.empty': "没有匹配的设置",
+  'shell.back': "返回聊天",
   'trigger': '设置',
   'title': '设置',
   'close': '关闭',
@@ -97,6 +105,14 @@ export type SettingsKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  'shell.search': "Search settings",
+  'shell.personal': "Personal",
+  'shell.ai': "Artificial intelligence",
+  'shell.ecosystem': "PHOENIX ecosystem",
+  'shell.system': "System",
+  'shell.other': "Extensions",
+  'shell.empty': "No matching settings",
+  'shell.back': "Back to chat",
   'trigger': 'Settings',
   'title': 'Settings',
   'close': 'Close',
@@ -190,6 +206,14 @@ export const en = {
 
 /** Spanish dictionary. */
 export const es = {
+  'shell.search': "Buscar ajustes",
+  'shell.personal': "Personal",
+  'shell.ai': "Inteligencia artificial",
+  'shell.ecosystem': "Ecosistema PHOENIX",
+  'shell.system': "Sistema",
+  'shell.other': "Extensiones",
+  'shell.empty': "No hay ajustes coincidentes",
+  'shell.back': "Volver al chat",
   'trigger': 'Configuración',
   'title': 'Configuración',
   'close': 'Cerrar',
