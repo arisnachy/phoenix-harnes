@@ -255,7 +255,7 @@ export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob
             La foto original siempre se conserva.
           </p>
           <div className={css.actions}>
-            <label>Estilo <select aria-label="Estilo del avatar" value={artStyle} disabled={busy} onChange={event => { setArtStyle(event.currentTarget.value === 'comic' ? 'comic' : 'cinematic'); setSuggested(undefined); setFaceCrop(undefined) }}><option value="comic">Cómic cute · Kira Team</option><option value="cinematic">Cinematográfico clásico</option></select></label>
+            <label>Estilo <select aria-label="Estilo del avatar" value={artStyle} disabled={busy} onChange={event => { setArtStyle(event.currentTarget.value === 'comic' ? 'comic' : 'cinematic'); setSuggested(undefined); setFaceCrop(undefined) }}><option value="comic">Kira Team Comic</option><option value="cinematic">Cinematográfico clásico</option></select></label>
             <button type="button" className={css.primary} disabled={busy} onClick={transform}>
               {busy ? 'Generando retrato…' : 'Convertir foto con Codex'}
             </button>
