@@ -47,6 +47,8 @@ export interface AuthorizationEntryView {
   disconnectable?: true
   /** The credential record behind the flow, when one is stored. */
   stored?: AuthorizationStoredView
+  /** Explicit provider-owned executable probe; absent if unsupported. */
+  cliRuntime?: 'installed' | 'missing' | 'unknown'
   /** Provider-owned, explicitly sanitized plan/quota/usage information. */
   telemetry?: AuthorizationTelemetry
 }
@@ -83,7 +85,7 @@ export interface AuthorizationApi {
    * List registered flows without credential values. Connected flows may add
    * their fixed-schema sanitized telemetry; inspection failure simply omits it.
    */
-  list(request: RpcRequest<{}>): Promise<RpcResponse<{ entries: AuthorizationEntryView[] }>>
+  list(request: RpcRequest<{ includeCliRuntime?: boolean }>): Promise<RpcResponse<{ entries: AuthorizationEntryView[] }>>
 
   /** Start a background attempt and return before the flow asks its first question. */
   begin(

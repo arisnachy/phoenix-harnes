@@ -368,6 +368,10 @@ export function registerGoogleAccountCli(ctx: Context): void {
       key: GOOGLE_ACCOUNT_KEY,
       label: 'Google Antigravity CLI (cuenta Google)',
       methods: [{ id: 'cli', label: 'Instalar y conectar cuenta Google' }],
+      async inspectCliRuntime(signal) {
+        try { return await antigravityInstalled(signal) ? 'installed' : 'missing' }
+        catch { return 'unknown' }
+      },
       async inspect(signal) {
         const stored = await authorized.credentials.readRecord(GOOGLE_ACCOUNT_KEY)
         if (stored === undefined) return undefined
