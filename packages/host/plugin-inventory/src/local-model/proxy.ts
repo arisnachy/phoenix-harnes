@@ -181,6 +181,10 @@ async function forward(
         selectedModelId: selected.id,
         contextWindow: selected.contextWindow,
         maxTokens: selected.maxTokens,
+        // Describe policy, not inferred cache hits. The backend owns the KV state.
+        cachePolicy: selected.backend === 'llama-server'
+          ? { backend: selected.backend, nativePrefixReuse: true, sharedRamCache: false, persistent: false }
+          : { backend: selected.backend, nativePrefixReuse: 'backend-managed', persistent: false },
       })
       return
     }
@@ -306,7 +310,7 @@ async function forward(
         const { done, value } = await reader.read()
         if (done) break
         if (value.byteLength > 0) markActivity()
-        if (firstByte) {
+        if (firstByte && value.byteLength > 0) {
           firstByte = false
           // The request text, tool schemas, and model context are never logged.
           response.setHeader('x-phoenix-local-first-byte-ms', String(Date.now() - started))
