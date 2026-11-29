@@ -10,7 +10,7 @@ function fixture() {
   roots.push(root)
   const files = {
     'packages/client/ui-conversation/src/client/skeleton/ConversationRoot.module.css':
-      '.unifiedHeader { min-height: 90px; } .unifiedHeader .sessionNavRow {} .unifiedHeader .crumbCurrent { text-overflow: ellipsis; }',
+      '.unifiedHeader { min-height: 72px; max-width: 1200px; } @container conversation-root (max-width: 700px) {} .unifiedHeader .sessionNavRow {} .unifiedHeader .crumbCurrent { text-overflow: ellipsis; }',
     'packages/client/ui-sidebar/src/client/SidebarRoot.module.css':
       '.root.collapsed {} .collapsed .primaryNavigation {} .collapsed .navLink {} --phoenix-side-ember: #e76020;',
     'packages/client/ui-layout/src/client/columns.ts':
