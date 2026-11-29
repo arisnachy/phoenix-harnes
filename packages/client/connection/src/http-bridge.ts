@@ -66,34 +66,54 @@ export async function bridge(
   }
   /* v8 ignore next 3 -- `??` arms: node:http always sets url/method on server
   requests; the fields are only optional on the client-side IncomingMessage type */
+  // Avoid a redundant copy for a single chunk and release the chunk list before
+  // awaiting a potentially long-lived handler or response stream.
+  const body = chunks.length === 1 ? chunks[0] : chunks.length > 1 ? Buffer.concat(chunks) : undefined
+  chunks.length = 0
   const request = new Request(new URL(req.url ?? '/', 'http://dsh.internal'), {
     method: req.method ?? 'GET',
     headers: Object.fromEntries(Object.entries(req.headers).filter(([, v]) => typeof v === 'string') as [string, string][]),
-    ...chunks.length > 0 ? { body: Buffer.concat(chunks) } : {},
+    ...body !== undefined ? { body } : {},
     signal: abort.signal,
   })
   const response = await apiHandler.fetch(request)
+  if (abort.signal.aborted) {
+    void response.body?.cancel().catch(() => {})
+    return
+  }
   res.writeHead(response.status, Object.fromEntries(response.headers.entries()))
   if (response.body === null) {
     res.end()
     return
   }
-  for await (const chunk of response.body) {
-    // Backpressure: a false return means the socket buffer is full — wait for drain
-    // instead of buffering unboundedly (slow/suspended SSE consumers). 'close' also
-    // resolves so a mid-wait disconnect can't park this loop forever; the close
-    // handler above aborts the handler stream, which then ends the iteration.
-    if (!res.write(chunk)) {
-      await new Promise<void>((resolve) => {
-        const done = (): void => {
-          res.off('drain', done)
-          res.off('close', done)
-          resolve()
-        }
-        res.once('drain', done)
-        res.once('close', done)
-      })
+  const reader = response.body.getReader()
+  const cancel = (): void => { void reader.cancel().catch(() => {}) }
+  abort.signal.addEventListener('abort', cancel, { once: true })
+  let completed = false
+  try {
+    if (abort.signal.aborted) cancel()
+    while (!abort.signal.aborted) {
+      const { done, value } = await reader.read()
+      if (done) { completed = true; break }
+      if (abort.signal.aborted) break
+      // Preserve backpressure without parking the bridge on a dead socket.
+      if (!res.write(value)) {
+        await new Promise<void>((resolve) => {
+          const finish = (): void => {
+            res.off('drain', finish)
+            abort.signal.removeEventListener('abort', finish)
+            resolve()
+          }
+          res.once('drain', finish)
+          abort.signal.addEventListener('abort', finish, { once: true })
+          if (abort.signal.aborted) finish()
+        })
+      }
     }
+    if (!abort.signal.aborted) res.end()
+  } finally {
+    abort.signal.removeEventListener('abort', cancel)
+    if (!completed) cancel()
+    reader.releaseLock()
   }
-  res.end()
 }
