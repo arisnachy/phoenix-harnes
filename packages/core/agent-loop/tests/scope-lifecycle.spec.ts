@@ -1095,6 +1095,23 @@ describe('agent scope lifecycle', () => {
 
 
 describe('local capability prompt hydration', () => {
+  it('uses inventory schemas for a capability question and restores full tool presentation for the next task', async () => {
+    const adapter = new MockAdapter([textResponse('Sí.'), textResponse('Entendido.')])
+    const { ctx, loopFiber } = await harnessWithLoop()
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    for (const name of ['image_generation', 'system_runtime_inspect']) {
+      ctx.tools.register(defineContentToolFixture({ name, description: name, parameters: {}, execute: async () => text('ok') }))
+    }
+    const agent = ctx.agentLoop.create(SessionId('local-capability-inventory'), { provider: 'phoenix-local', model: 'phoenix-local' })
+    for (const prompt of ['puedes usar herremientas', 'crea una imagen de un ave']) {
+      agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
+      await waitForIdle(ctx, agent)
+    }
+    expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toEqual(['system_runtime_inspect', 'tool_search'])
+    expect(adapter.requests[1]?.tools?.map(tool => tool.name)).toContain('image_generation')
+    await loopFiber.dispose()
+  })
+
   it('dispatches a local greeting through a prepared adapter without changing its resolved config', async () => {
     const adapter = new MockAdapter([textResponse('¡Hola!')])
     const { ctx, loopFiber } = await harnessWithLoop()
