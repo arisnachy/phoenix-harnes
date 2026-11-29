@@ -750,7 +750,7 @@ describe('PHOENIX supervised updater runtime isolation', () => {
     expect(supervisor).toContain('removed stale updater staging worktree')
   })
 
-  it('actually releases a spare backup after EBUSY without touching the running Host or locked orphan', () => {
+  it('uses the fourth slot after EBUSY without sacrificing the recovery copy', () => {
     const begin = updater.indexOf('function cleanupUpdaterRuntimeStorage(root,')
     const end = updater.indexOf('\nfunction sameRepositoryWorktree(root,', begin)
     expect(begin).toBeGreaterThan(-1)
@@ -766,11 +766,13 @@ describe('PHOENIX supervised updater runtime isolation', () => {
     const warnings = vi.fn()
     const environment = {
       MAX_INACTIVE_RUNTIME_BACKUPS: 1,
-      MAX_RUNTIME_DIRECTORIES: 3,
+      MAX_RUNTIME_DIRECTORIES: 4,
       GLOBAL_RUNTIME_DIRECTORY_LIMIT: 6,
       STORAGE_WARNING_INTERVAL_MS: 15 * 60 * 1000,
       stageBaseDirectory: () => base,
       stageIdentity: () => 'sim',
+      statfsSync: () => ({ bavail: 32 * 1024 ** 3, bsize: 1 }),
+      MIN_RUNTIME_DISK_FREE_GIB: 8,
       join,
       existsSync: () => false,
       runtimePathKey: (path: string) => path.toLowerCase(),
@@ -781,7 +783,7 @@ describe('PHOENIX supervised updater runtime isolation', () => {
       updaterRuntimeMtimeMs: (path: string) => path === backup ? 300 : path === busy ? 100 : 400,
       removeUpdaterRuntime: (_root: string, path: string) => {
         attempts.push(path)
-        if (path === busy) return false // EBUSY from the attached diagnostic log
+        if (path === busy || path.endsWith('locked-extra')) return false // EBUSY
         paths.delete(path)
         return true
       },
@@ -797,18 +799,19 @@ describe('PHOENIX supervised updater runtime isolation', () => {
     expect(updaterRuntimeStorageHasCapacity('checkout', 'a'.repeat(40))).toBe(true)
     expect(paths.has(active)).toBe(true)
     expect(paths.has(busy)).toBe(true)
-    expect(paths.has(backup)).toBe(false)
+    expect(paths.has(backup)).toBe(true)
     expect(attempts).not.toContain(active)
-    expect(warnings.mock.calls.some(call => String(call[0]).includes('reclaimed inactive rollback'))).toBe(true)
+    expect(attempts).not.toContain(backup)
+    paths.add(join(base, 'locked-extra'))
+    expect(updaterRuntimeStorageHasCapacity('checkout', 'b'.repeat(40))).toBe(false)
+    expect(paths.has(backup)).toBe(true)
   })
 
-  it('recovers from a busy orphan at 3/3 by evicting ONLY an unprotected inactive backup', () => {
-    expect(updater).toContain('const rollbackCandidates = []')
-    expect(updater).toContain('if (retained < MAX_INACTIVE_RUNTIME_BACKUPS)')
-    expect(updater).toContain('rollbackCandidates.push(candidate)')
-    expect(updater).toContain('if (ensureCapacity) {')
-    expect(updater).toContain('for (const candidate of rollbackCandidates.reverse())')
-    expect(updater).toContain('if (updaterRuntimeDirectories(root).length < MAX_RUNTIME_DIRECTORIES) break')
+  it('preserves one recovery copy while reclaiming older eligible runtimes', () => {
+    expect(updater).toContain('inactive.slice(backupLimit).reverse()')
+    expect(supervisor).toContain('inactive.slice(backupLimit).reverse()')
+    expect(updater).toContain(': 4')
+    expect(supervisor).toContain(': 4')
     expect(updater).toContain('cleanupUpdaterRuntimeStorage(root, { ensureCapacity: true })')
     expect(updater).toContain('if (active?.path !== undefined) keep.add(runtimePathKey(active.path))')
     expect(updater).toContain('process.env.PHOENIX_RUNTIME_ROOT?.trim()')
@@ -957,6 +960,10 @@ describe('PHOENIX runtime garbage collector health and quota regression', () => 
         readActiveRuntimeRecord: () => ({ path: 'active' }),
         runtimeRoot: 'active',
         root: 'source',
+        supervisorSourceRoot: 'source',
+        existsSync: () => false,
+        join,
+        windowsProcessReferences: () => new Set(),
         process: { env: {}, platform: 'win32' },
         registeredWorktreePaths: () => registered,
         runtimeDirectoriesForCleanup: () => ['active', 'backup-new', 'backup-old'],
@@ -977,7 +984,7 @@ describe('PHOENIX runtime garbage collector health and quota regression', () => 
     expect(removed).toEqual(['backup-old'])
     removed.length = 0
     cleanupObsoleteRuntimes([], { releaseRollback: true })
-    expect(removed).toEqual(['backup-new', 'backup-old'])
+    expect(removed).toEqual(['backup-old', 'backup-new'])
     expect(removed).not.toContain('active')
     expect(supervisor).toContain('healthyCheckpointWritten = true')
   })
