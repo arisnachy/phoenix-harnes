@@ -4,11 +4,12 @@ interface AvatarRpc {
     { ok: true; value: unknown } | { ok: false; error: { message: string } }
   >
 }
+export type AvatarArtStyle = 'cinematic' | 'comic'
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 const MAX_RESULT_BYTES = 15 * 1024 * 1024
 
 /** Request a real Codex-backed image edit without exporting credentials to the browser. */
-export async function transformAvatarThroughCodex(original: Blob, rpc: AvatarRpc): Promise<Blob> {
+export async function transformAvatarThroughCodex(original: Blob, rpc: AvatarRpc, style: AvatarArtStyle = 'cinematic'): Promise<Blob> {
   if (original.type !== 'image/webp' || original.size === 0 || original.size > MAX_IMAGE_BYTES) {
     throw new Error('Primero guarda una foto de perfil válida.')
   }
@@ -17,7 +18,7 @@ export async function transformAvatarThroughCodex(original: Blob, rpc: AvatarRpc
   for (let offset = 0; offset < bytes.length; offset += 32768) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768))
   }
-  const response = await rpc.call('/avatar', 'transform', { image: btoa(binary) })
+  const response = await rpc.call('/avatar', 'transform', { image: btoa(binary), ...(style === 'comic' ? { style } : {}) })
   if (!response.ok) throw new Error(response.error.message)
   const result = response.value
   if (typeof result !== 'object' || result === null || !('provider' in result)
