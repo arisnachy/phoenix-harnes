@@ -749,6 +749,21 @@ describe('hand-declared providers', () => {
     return { ...scripted, onClose }
   }
 
+  it('prefills a local Strata or LocalAI endpoint without sending old credentials or saving a route', () => {
+    const { mutate, set, discover } = mountCard()
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'old-secret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Strata' }))
+    expect(screen.getByLabelText<HTMLInputElement>(en.customRoute).value).toBe('strata-local')
+    expect(screen.getByLabelText<HTMLInputElement>(en.baseUrl).value).toBe('http://127.0.0.1:8080/v1')
+    expect(screen.getByLabelText<HTMLInputElement>(en.keyInput).value).toBe('')
+    expect(screen.getByLabelText<HTMLSelectElement>(en.customApi).value).toBe('openai-completions')
+    fireEvent.click(screen.getByRole('button', { name: 'LocalAI' }))
+    expect(screen.getByLabelText<HTMLInputElement>(en.customRoute).value).toBe('localai-local')
+    expect(mutate).not.toHaveBeenCalled()
+    expect(set).not.toHaveBeenCalled()
+    expect(discover).not.toHaveBeenCalled()
+  })
+
   it('writes the whole profile and the key under the derived reference', async () => {
     const { mutate, set, onClose } = mountCard()
 
