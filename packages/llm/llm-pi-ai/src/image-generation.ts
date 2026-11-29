@@ -1516,6 +1516,8 @@ export function installCodexAvatarTransform(ctx: Context): void {
       || typeof payload.image !== 'string') {
       return { ok: false, error: { code: 'bad-request', message: 'A saved original photo is required', details: { issues: [] } } }
     }
+    const artStyle = 'style' in payload ? payload.style : 'cinematic'
+    if (artStyle !== 'cinematic' && artStyle !== 'comic') return { ok: false, error: { code: 'bad-request', message: 'Unknown avatar style', details: { issues: [] } } }
     const encoded = payload.image
     // 8 MiB normalized input limit; validation happens BEFORE allocating a file or calling Codex.
     if (encoded.length === 0 || encoded.length > Math.ceil(8 * 1024 * 1024 * 4 / 3) + 4
@@ -1536,7 +1538,7 @@ export function installCodexAvatarTransform(ctx: Context): void {
         'Make the face large and centered, showing head and only a little of the shoulders: portrait-first composition.',
         'Dress this same person in sophisticated futuristic techwear with refined cyan and amber highlights.',
         'IMPORTANT: use a LIGHT soft ivory/pearl-gray studio background (#f5f3ef), not a nighttime cityscape.',
-        'Modern cinematic science-fiction character art with dimensional detail, but a bright uncluttered backdrop.',
+        artStyle === 'comic' ? 'Premium cute adult comic-book character portrait: confident crisp ink contours, expressive almond eyes, elegant cel shading, controlled warm highlights, subtle blush, warm ivory background, polished illustrated head and shoulders only. Preserve the original facial structure, age, hair, facial hair, glasses and skin tone; never substitute the face of Kira or another person. No infantile proportions, full body, collage, or permanent wink. Center the face for a circular crop.' : 'Modern cinematic science-fiction character art with dimensional detail, but a bright uncluttered backdrop.',
         'Do not include other people, dark scenery, business suits, text, badges, watermarks or logos.',
       ].join(' ')
       const result = await generateWithCodexProvider(
