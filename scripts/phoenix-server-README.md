@@ -27,3 +27,9 @@ Username and password are the normal login method; invitations only activate an 
 ## Windows launch
 
 Under a dedicated limited Windows account, create a private JSON configuration containing data, origin, tlsKey and tlsCert paths. Provision the data directory and ACLs first. Run `powershell -NoProfile -File scripts/phoenix-server-windows-launch.ps1 -ConfigPath <private-config.json>`. This launcher deliberately binds only to loopback and does not install a Windows service or task. A separately provisioned noninteractive service account, secure remote access and restart/recovery validation remain deployment work.
+
+## Agent runtime bridge and boot task
+
+The gateway can accept an injected createServerAgentBridge instance. The adapter takes a trusted project-only runtime (estimate/runTurn), uses the admission scheduler, passes only bounded project messages and notes, and stores attributed agent replies. The default CLI still supplies no runtime; agent actions are therefore disabled, not simulated. The production Kira/Agent Teams and Orion adapter must enforce OS/filesystem/tool/credential isolation and durable execution receipts before injection. Scope mode is a contract, not an OS sandbox. Job status and admission are process-local; retry after a process restart is not exactly-once execution.
+
+The optional Windows task installer uses a separately provisioned limited local account, an at-startup trigger, and bounded restarts. It does not open the network or install under SYSTEM. Use Install/Status/Uninstall in scripts/phoenix-server-windows-task.ps1. Installation requires administrator rights, correct private ACLs and the dedicated account password supplied interactively. This is a scheduled task, not a native Windows service; actual boot and recovery have not been validated on the target machine.
