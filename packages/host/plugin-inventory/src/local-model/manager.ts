@@ -50,6 +50,8 @@ export interface LocalModelRuntimeManagerDependencies {
   freeMemoryBytes(): number
   /** Optional verified GPU runtime, independent of CPU/model installations. */
   prepareGpuRuntime?(): Promise<LocalGpuRuntime | undefined>
+  /** Verify the effective slot capacity before advertising accelerated readiness. */
+  verifyGpuContext?(baseUrl: string, contextWindow: number): Promise<void>
 }
 
 /** Lifecycle API for installing, starting, stopping, and configuring Phoenix Local. */
@@ -397,7 +399,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       '--cache-ram', '0',
       '--no-cache-idle-slots',
     ]
-    const launch = async (executable: string, launchArgs: string[]): Promise<LocalModelRuntimeSnapshot> => {
+    const launch = async (executable: string, launchArgs: string[], accelerated = false): Promise<LocalModelRuntimeSnapshot> => {
       let handle: LocalServerHandle | undefined
       try {
         handle = this.dependencies.spawnServer(executable, launchArgs, (processError) => {
@@ -414,6 +416,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
         })
         this.server = handle
         await this.dependencies.probeHealth(base, HEALTH_TIMEOUT_MS)
+        if (accelerated) await this.dependencies.verifyGpuContext?.(base, model.contextWindow)
         if (this.server !== handle) throw new Error('Local server exited before readiness')
         const pid = handle.pid
         this.publish({
@@ -442,12 +445,13 @@ class RuntimeManager implements LocalModelRuntimeManager {
         try {
           return await launch(gpu.executable, [...args, '--device', gpu.device,
             '--fit', 'on', '--fit-target', '1024', '--fit-ctx', String(model.contextWindow),
-            '--flash-attn', 'auto'])
+            '--flash-attn', 'auto'], true)
         } catch (error) {
           if (error instanceof LocalModelRuntimeFault && error.code === 'runtime-cleanup-failed') throw error
           // No request has been forwarded yet. Fall back only after startup
           // cleanup; the next request uses the same weights and context.
-          this.publishPhase('starting')
+          const { error: _error, ...rest } = this.current
+          this.publish({ ...rest, phase: 'starting' })
         }
       }
       return await launch(executablePath, args)
