@@ -1,3 +1,4 @@
+import { useFinixAvatarStyle } from './FinixFriends.tsx'
 /** Identity header for Kira's ordinary assistant output. */
 import type { PropsLocale } from '@phoenix-ai/dsh-client-ui-slots'
 import { NS } from './locales.ts'
@@ -8,6 +9,7 @@ export function TeamAuthor({ t, provenance }: PropsLocale<typeof NS> & {
   provenance?: { provider: string; model: string }
 }) {
   const names = useLivingTeamNames()
+  const finix = useFinixAvatarStyle()
   return <div className={css.meta} data-team-author="kira">
     <span className={css.avatar}
       {...provenance === undefined ? {} : {
@@ -18,7 +20,7 @@ export function TeamAuthor({ t, provenance }: PropsLocale<typeof NS> & {
         model={provenance?.model} modelProvider={provenance?.provider}
         showEngineBadge={false} variant="card" />
     </span>
-    <strong title={t('skill.orchestration')}>{teamVisibleName(names, 'kira', 'Kira')}</strong>
+    <strong title={t('skill.orchestration')}>{finix ? 'Finix' : teamVisibleName(names, 'kira', 'Kira')}</strong>
     <ModelEngineBadge model={provenance?.model} provider={provenance?.provider} placement="header" />
     <span className={css.role}>{t('skill.orchestration')}</span>
     <span className={css.audience} data-team-audience="user">{t('chat.forYou')}</span>
