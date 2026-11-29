@@ -451,6 +451,7 @@ function fitPhoenixLocalHeadroom(
   contextWindow: number,
   desiredMaxOutput: number,
   compacted: boolean,
+  tokensPerChar = 1 / 3.5,
 ): ContextBudgetFit {
   const capacity = Math.max(1, Math.floor(contextWindow))
   const responseTokens = resolvePhoenixLocalMaxOutput(capacity, desiredMaxOutput)
@@ -458,7 +459,7 @@ function fitPhoenixLocalHeadroom(
   const framingReserve = Math.min(512, Math.floor(capacity / 8))
   return {
     options,
-    estimatedTokens: Math.ceil(estimateGenerateOptionsTokens(options) * (ESTIMATED_CHARS_PER_TOKEN / 3.5)),
+    estimatedTokens: Math.ceil(estimateGenerateOptionsTokens(options) * ESTIMATED_CHARS_PER_TOKEN * tokensPerChar),
     inputBudgetTokens: Math.max(1, capacity - safetyReserve - framingReserve - responseTokens),
     compacted,
   }
@@ -556,7 +557,7 @@ function compactLocalSpillPreviews(options: GenerateOptions, previewChars: numbe
  * @returns A fitted request with only relevant, affordable historical pairs.
  */
 function recoverLocalTextHistory(
-  fit: ContextBudgetFit, prior: readonly Message[], contextWindow: number, desiredMaxOutput: number,
+  fit: ContextBudgetFit, prior: readonly Message[], contextWindow: number, desiredMaxOutput: number, tokensPerChar: number,
 ): ContextBudgetFit {
   if (fit.estimatedTokens >= fit.inputBudgetTokens || prior.length < 2) return fit
   const query = latestUserText(fit.options.messages)
@@ -590,7 +591,7 @@ function recoverLocalTextHistory(
     const messages = [...fit.options.messages, ...recovered].sort((a, b) =>
       (originalOrder.get(a.id) ?? prior.length + fit.options.messages.indexOf(a))
       - (originalOrder.get(b.id) ?? prior.length + fit.options.messages.indexOf(b)))
-    const evaluated = fitPhoenixLocalHeadroom({ ...fit.options, messages }, contextWindow, desiredMaxOutput, true)
+    const evaluated = fitPhoenixLocalHeadroom({ ...fit.options, messages }, contextWindow, desiredMaxOutput, true, tokensPerChar)
     if (evaluated.estimatedTokens > budget) continue
     retained.push(candidate)
     result = evaluated
@@ -603,11 +604,17 @@ export function fitPhoenixLocalTextTurn(
   options: GenerateOptions,
   contextWindow: number,
   desiredMaxOutput: number,
+  promptTokensPerChar = 1 / 3.5,
 ): ContextBudgetFit {
+  const tokensPerChar = Number.isFinite(promptTokensPerChar)
+    ? Math.min(2, Math.max(1 / 3.5, promptTokensPerChar)) : 1 / 3.5
+  const fitHeadroom = (request: GenerateOptions, window: number, output: number, compacted: boolean): ContextBudgetFit =>
+    fitPhoenixLocalHeadroom(request, window, output, compacted, tokensPerChar)
+  const schemaBudget = (tokens: number): number => Math.max(1, Math.floor(tokens / (tokensPerChar * ESTIMATED_CHARS_PER_TOKEN)))
   // Preserve complete observations and skill catalogs on roomy models when
   // the original request fits. Small windows keep their eager compression.
   if (contextWindow >= 32_768 && Number.isFinite(contextWindow)) {
-    const intact = fitPhoenixLocalHeadroom(options, contextWindow, desiredMaxOutput, false)
+    const intact = fitHeadroom(options, contextWindow, desiredMaxOutput, false)
     if (intact.estimatedTokens <= intact.inputBudgetTokens) return intact
   }
   // Budget against the actual local reserve before selecting schemas. The generic
@@ -624,17 +631,17 @@ export function fitPhoenixLocalTextTurn(
   }) : options.messages
   const changed = initialMessages.some((message, index) => message !== options.messages[index])
   const initial = changed ? { ...options, messages: initialMessages } : options
-  const localRegular = fitPhoenixLocalHeadroom(initial, contextWindow, desiredMaxOutput, changed)
+  const localRegular = fitHeadroom(initial, contextWindow, desiredMaxOutput, changed)
   if (localRegular.estimatedTokens <= localRegular.inputBudgetTokens) return localRegular
 
   const runtimeProjected: GenerateOptions = { ...initial, messages: initial.messages.map(message => compactLocalObservation(message)) }
-  const runtimeFit = fitPhoenixLocalHeadroom(compactAuxiliaryContextForPressure(runtimeProjected), contextWindow, desiredMaxOutput, true)
+  const runtimeFit = fitHeadroom(compactAuxiliaryContextForPressure(runtimeProjected), contextWindow, desiredMaxOutput, true)
   if (runtimeFit.estimatedTokens <= runtimeFit.inputBudgetTokens) return runtimeFit
   // First narrow the wire catalog while preserving full conversation history.
   // Tool-search can discover any still-authorized definition again on demand.
   const runtimeSelected = selectToolsForPressureBudget(runtimeFit.options,
-    Math.floor(runtimeFit.inputBudgetTokens * 3.5 / ESTIMATED_CHARS_PER_TOKEN))
-  const runtimeSelectedFit = fitPhoenixLocalHeadroom(runtimeSelected, contextWindow, desiredMaxOutput, true)
+    schemaBudget(runtimeFit.inputBudgetTokens))
+  const runtimeSelectedFit = fitHeadroom(runtimeSelected, contextWindow, desiredMaxOutput, true)
   const hasGateway = (fit: ContextBudgetFit): boolean => gateway !== undefined
     && fit.options.tools?.some(tool => tool.name === gateway.name) === true
   if (hasGateway(runtimeSelectedFit) && runtimeSelectedFit.estimatedTokens <= runtimeSelectedFit.inputBudgetTokens) return runtimeSelectedFit
@@ -682,13 +689,13 @@ export function fitPhoenixLocalTextTurn(
     })
     const messages = [...prefix, ...retained]
     const projected = compactAuxiliaryContextForPressure({ ...runtimeProjected, messages })
-    const projectedFit = fitPhoenixLocalHeadroom(projected, contextWindow, desiredMaxOutput, true)
+    const projectedFit = fitHeadroom(projected, contextWindow, desiredMaxOutput, true)
     if (projectedFit.estimatedTokens <= projectedFit.inputBudgetTokens) {
-      return recoverLocalTextHistory(projectedFit, prior, contextWindow, desiredMaxOutput)
+      return recoverLocalTextHistory(projectedFit, prior, contextWindow, desiredMaxOutput, tokensPerChar)
     }
     const selected = selectToolsForPressureBudget(projected,
-      Math.max(1, Math.floor(projectedFit.inputBudgetTokens * 3.5 / ESTIMATED_CHARS_PER_TOKEN)))
-    const fitted = fitPhoenixLocalHeadroom(selected, contextWindow, desiredMaxOutput, true)
+      Math.max(1, schemaBudget(projectedFit.inputBudgetTokens)))
+    const fitted = fitHeadroom(selected, contextWindow, desiredMaxOutput, true)
     const used = toolNamesUsedInMessages(messages)
     const selectedNames = new Set(fitted.options.tools?.map(tool => tool.name))
     // Completed calls remain replayable by their recorded IDs and names even
@@ -697,7 +704,7 @@ export function fitPhoenixLocalTextTurn(
     // rediscovery; execution permissions stay in the tool runtime.
     const activeToolsRetained = [...used].every(name => selectedNames.has(name))
     if (gateway !== undefined && selectedNames.has(gateway.name) && fitted.estimatedTokens <= fitted.inputBudgetTokens) {
-      return recoverLocalTextHistory(fitted, prior, contextWindow, desiredMaxOutput)
+      return recoverLocalTextHistory(fitted, prior, contextWindow, desiredMaxOutput, tokensPerChar)
     }
     if (gateway === undefined && selectedNames.size > 0 && activeToolsRetained && fitted.estimatedTokens <= fitted.inputBudgetTokens) return fitted
     // A long chain of individually bounded browser/tool results can still
@@ -707,8 +714,8 @@ export function fitPhoenixLocalTextTurn(
       for (const previewChars of [512, 128]) {
         const compacted = compactLocalSpillPreviews(projected, previewChars)
         if (compacted === projected) continue
-        const candidate = fitPhoenixLocalHeadroom(
-          selectToolsForPressureBudget(compacted, Math.max(1, Math.floor(projectedFit.inputBudgetTokens * 3.5 / ESTIMATED_CHARS_PER_TOKEN))),
+        const candidate = fitHeadroom(
+          selectToolsForPressureBudget(compacted, Math.max(1, schemaBudget(projectedFit.inputBudgetTokens))),
           contextWindow, desiredMaxOutput, true,
         )
         const names = new Set(candidate.options.tools?.map(tool => tool.name))
@@ -733,9 +740,9 @@ export function fitPhoenixLocalTextTurn(
     ? condensed
     : selectToolsForPressureBudget(
       condensed,
-      Math.max(1, Math.floor(localRegular.inputBudgetTokens * 3.5 / ESTIMATED_CHARS_PER_TOKEN)),
+      Math.max(1, schemaBudget(localRegular.inputBudgetTokens)),
     )
-  const localCompacted = fitPhoenixLocalHeadroom(selected, contextWindow, desiredMaxOutput, true)
+  const localCompacted = fitHeadroom(selected, contextWindow, desiredMaxOutput, true)
   if (localCompacted.estimatedTokens <= localCompacted.inputBudgetTokens) return localCompacted
 
   const messages = options.messages
@@ -774,7 +781,7 @@ export function fitPhoenixLocalTextTurn(
     messages: [currentUser],
     tools: [],
   }
-  let fit = fitPhoenixLocalHeadroom(reduced, contextWindow, desiredMaxOutput, true)
+  let fit = fitHeadroom(reduced, contextWindow, desiredMaxOutput, true)
   // The current human message is never clipped; if it cannot fit alone,
   // return the original oversized error instead.
   if (fit.estimatedTokens > fit.inputBudgetTokens) return localCompacted
@@ -789,7 +796,7 @@ export function fitPhoenixLocalTextTurn(
       ...reduced,
       messages: [previous, ...recent, currentUser],
     }
-    const evaluated = fitPhoenixLocalHeadroom(candidate, contextWindow, desiredMaxOutput, true)
+    const evaluated = fitHeadroom(candidate, contextWindow, desiredMaxOutput, true)
     if (evaluated.estimatedTokens > Math.min(evaluated.inputBudgetTokens, LOCAL_LITE_HISTORY_BUDGET_TOKENS)) break
     recent.unshift(previous)
     fit = evaluated
