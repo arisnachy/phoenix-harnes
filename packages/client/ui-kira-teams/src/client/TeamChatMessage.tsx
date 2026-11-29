@@ -1,4 +1,4 @@
-import { useFinixAvatarStyle } from './FinixFriends.tsx'
+import { finixFriendName, useFinixAvatarStyle } from './FinixFriends.tsx'
 import { memo } from 'react'
 import { MarkdownText } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@phoenix-ai/dsh-client-ui-slots'
@@ -54,6 +54,8 @@ const SKILL_ROLE: Readonly<Record<string, string>> = {
 /** Resolve durable Team names to stable KIRA personas; model ids never become visible identities. */
 export function teamIdentityOf(name: string, id: string): TeamIdentity {
   const key = slug(name)
+  const friend = finixFriendName(name)
+  if (friend !== undefined) return { name: friend.name, role: friend.role, kind: ({ finix: 'kira', lulu: 'aurora', timo: 'atlas', nubi: 'nova', milo: 'prisma', pipa: 'argo' } as const)[friend.id] }
   if (key === 'lead' || key === 'kira') return { name: 'Kira', role: 'Coordinación', kind: 'kira' }
   if (key === 'la-forja' || key === 'forja') return { name: 'La Forja', role: 'Programación', kind: 'atlas' }
   if (key === 'aegis') return { name: 'Aegis', role: 'Calidad / revisión', kind: 'zenith' }
