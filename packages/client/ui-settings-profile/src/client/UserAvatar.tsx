@@ -45,7 +45,7 @@ function SavedImage({ image }: { image: Blob }) {
     setSrc(url)
     return () => { URL.revokeObjectURL(url) }
   }, [image])
-  return src === undefined ? null : <img src={src} alt="Imagen completa del retrato Kira" />
+  return src === undefined ? null : <img src={src} alt="Retrato guardado" />
 }
 const empty: AvatarSnapshot = { mode: 'original', referenceEnabled: false }
 
@@ -56,6 +56,7 @@ export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob
   const [preview, setPreview] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [artStyle, setArtStyle] = useState<AvatarArtStyle>('comic')
+  const [suggestedStyle, setSuggestedStyle] = useState<AvatarArtStyle>('comic')
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [zoom, setZoom] = useState(1)
@@ -129,9 +130,12 @@ export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob
     }, 'Tu fotografía se guardó en este dispositivo.')
   }
   const transform = () => {
-    if (stored.original === undefined) return
+    if (stored.original === undefined || busy) return
+    const requestedStyle = artStyle
+    setSuggested(undefined); setFaceCrop(undefined)
     void act(async () => {
-      const result = await transformAvatar(stored.original as Blob, artStyle)
+      const result = await transformAvatar(stored.original as Blob, requestedStyle)
+      setSuggestedStyle(requestedStyle)
       setFaceZoom(1)
       setFaceCrop(undefined)
       setSuggested(result)
@@ -144,7 +148,7 @@ export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob
       if (latest.original === undefined) {
         throw new Error('Guarda primero una fotografía original para activar un retrato.')
       }
-      await storeStyledAvatar(faceCrop, suggested)
+      await storeStyledAvatar(faceCrop, suggested, suggestedStyle)
       setSuggested(undefined)
       setFaceCrop(undefined)
     }, 'Retrato estilo Kira guardado. Tu foto original sigue disponible.')
@@ -225,8 +229,8 @@ export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob
       ) : null}
       {stored.styledFull !== undefined && (
         <div className={css.fullSaved}>
-          <strong>Imagen Kira completa conservada</strong>
           <SavedImage image={stored.styledFull} />
+          <div className={css.details}><strong>Retrato guardado</strong><span>{stored.styledStyle === 'comic' ? 'Kira Team Comic' : stored.styledStyle === 'cinematic' ? 'Cinematográfico' : 'Estilo anterior sin identificar'}</span><span>Seleccionar otro estilo no cambia esta imagen hasta generar y guardar un nuevo retrato.</span></div>
         </div>
       )}
       {stored.original !== undefined && (
@@ -255,17 +259,19 @@ export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob
             La foto original siempre se conserva.
           </p>
           <div className={css.actions}>
-            <label>Estilo <select aria-label="Estilo del avatar" value={artStyle} disabled={busy} onChange={event => { setArtStyle(event.currentTarget.value === 'comic' ? 'comic' : 'cinematic'); setSuggested(undefined); setFaceCrop(undefined) }}><option value="comic">Kira Team Comic</option><option value="cinematic">Cinematográfico clásico</option></select></label>
+            <label className={css.stylePicker}>Estilo <select aria-label="Estilo del avatar" value={artStyle} disabled={busy} onChange={event => { setArtStyle(event.currentTarget.value === 'comic' ? 'comic' : 'cinematic'); setSuggested(undefined); setFaceCrop(undefined) }}><option value="comic">Kira Team Comic</option><option value="cinematic">Cinematográfico clásico</option></select></label>
             <button type="button" className={css.primary} disabled={busy} onClick={transform}>
-              {busy ? 'Generando retrato…' : 'Convertir foto con Codex'}
+              {busy ? 'Generando retrato…' : artStyle === 'comic' ? 'Generar cómic' : 'Generar retrato'}
             </button>
           </div>
           {suggested !== undefined && suggestedUrl !== undefined && (
             <div className={css.candidate}>
+              <strong>Nuevo resultado · {suggestedStyle === 'comic' ? 'Kira Team Comic' : 'Cinematográfico'}</strong>
+              <p className={css.hint}>Confirma que el rostro y el estilo son correctos antes de guardarlo.</p>
               <div className={css.previewPair}>
                 <div className={css.previewFull}>
                   <img src={suggestedUrl} alt="Composición completa generada por Codex" />
-                  <span>Imagen completa</span>
+                  <span>Nuevo retrato</span>
                 </div>
                 <div className={css.previewFace}>
                   {faceCropUrl !== undefined && <img src={faceCropUrl} alt="Recorte facial del avatar" />}
