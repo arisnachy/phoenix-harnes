@@ -5,7 +5,7 @@ import path from 'node:path'
 import net from 'node:net'
 import type { LocalThinkingCapabilities } from './types.js'
 import { createLocalModelPaths } from './paths.js'
-import { comparableOllamaTag, validOllamaTag, type OllamaDiscoveredModel } from './catalog.js'
+import { comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext, type OllamaDiscoveredModel } from './catalog.js'
 import { createLocalModelStateStore } from './state.js'
 import { downloadVerifiedArtifact } from './download.js'
 import { extractArchiveWithTar } from './extract.js'
@@ -204,6 +204,7 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
   for (let index = 0; index < candidates.length; index += 6) {
     const group = await Promise.all(candidates.slice(index, index + 6).map(async entry => {
       let nativeContextWindow: number | undefined
+      let kvBytesPerToken: number | undefined
       let capabilities: string[] | undefined
       let quantization: string | undefined
       let parameterSize: string | undefined
@@ -223,15 +224,19 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
             .filter(([key, value]) => key.endsWith('.context_length')
               && typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
             .map(([, value]) => value as number)
-          if (capacities.length > 0) nativeContextWindow = Math.max(...capacities)
+          const info = metadata.model_info ?? {}
+          const architecture = info['general.architecture']
+          const exact = typeof architecture === 'string' ? info[architecture + '.context_length'] : undefined
+          if (typeof exact === 'number' && Number.isSafeInteger(exact) && exact > 0) nativeContextWindow = exact
+          else if (capacities.length === 1) nativeContextWindow = capacities[0]
+          kvBytesPerToken = estimateLocalKvBytesPerToken(info)
         }
       } catch {
         // Context metadata is optional; never claim an unknown native maximum.
       }
       const memory = freemem()
-      const safeAllocation = memory < 4_000_000_000 ? 4_096 : memory < 8_000_000_000 ? 8_192 : 16_384
-      const contextWindow = Math.min(nativeContextWindow ?? 4_096, safeAllocation)
-      const sizeBytes = typeof entry.size === 'number' && entry.size > 0 ? entry.size : 0
+      const sizeBytes = typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size > 0 ? entry.size : 0
+      const contextWindow = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
       return {
         tag: entry.name, sizeBytes,
         estimatedRamBytes: sizeBytes + 1_000_000_000,
