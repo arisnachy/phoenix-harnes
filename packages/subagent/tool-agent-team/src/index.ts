@@ -523,7 +523,7 @@ function install(agent: Agent, ctx: Context, config: Required<Config>): () => vo
         const membership = ctx.agentTeams.membership(agent)
         const finix = finixSelected(membership.root.session.events) || Object.hasOwn(FINIX_VOICES, membership.name)
         const socialStyle = finix ? (membership.role === 'lead' ? 'Finix: masculine, warm, curious, witty and decisive.' : FINIX_VOICES[membership.name] ?? teamSocialStyle(membership.name, membership.role)) : teamSocialStyle(membership.name, membership.role)
-        return `${POLICY}\n\nYour Team role is ${membership.role}; your Team name is ${membership.name}; Team id is ${membership.id}.\nYour social voice: ${socialStyle}\n\n${teamLanguageInstruction(membership.root.session.events)}`
+        return `${POLICY}${finix ? '\n' + FINIX_COLLABORATION : ''}\n\nYour Team role is ${membership.role}; your Team name is ${finix && membership.role === 'lead' ? 'Finix (runtime address: lead)' : membership.name}; Team id is ${membership.id}.\nYour social voice: ${socialStyle}\n\n${teamLanguageInstruction(membership.root.session.events)}`
       },
     }))
 
