@@ -39,3 +39,58 @@
 .editToggle:hover,.editToggle:focus-visible{background:var(--dsw-alias-interactive-bg-hover,#f0e9df)}
 .editorScroll{flex:0 1 auto;min-height:0;max-height:min(43dvh,440px);overflow-y:auto;overscroll-behavior:contain;
  display:flex;flex-direction:column;gap:8px;padding:0 1px 8px}
+
+/* Living Team directory: shared theme tokens, accessible segmented controls and
+ * compact interactive roster. Scope all additions to the directory. */
+.directory{--team-accent:var(--dsw-alias-label-primary,#332a25);--team-border:var(--dsw-alias-border-l2,#e7dbc9);
+ --team-surface:var(--dsw-alias-bg-layer-2,#fff9f0);--team-hover:var(--dsw-alias-interactive-bg-hover,#eee7dc);
+ gap:12px;padding:18px 14px 14px}
+.header{padding:0 2px 2px;align-items:flex-start}
+.header h2{font-size:20px;line-height:1.2;letter-spacing:-.025em}
+.header p{font-size:11px;line-height:1.4}
+.close{width:30px;height:30px;font-size:20px;line-height:1;display:grid;place-items:center}
+.teamSwitcher{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;padding:3px;flex:none;
+ border:1px solid var(--team-border);border-radius:12px;background:var(--team-hover)}
+.teamSwitcher button{display:flex;align-items:center;justify-content:center;gap:5px;min-width:0;min-height:34px;
+ padding:5px;border:1px solid transparent;border-radius:9px;background:transparent;color:inherit;font:inherit;
+ font-size:12px;font-weight:650;cursor:pointer;white-space:nowrap}
+.teamSwitcher button[aria-pressed='true']{background:var(--team-surface);border-color:var(--team-border);box-shadow:0 1px 3px rgb(0 0 0 / 8%)}
+.teamSwitcher button:disabled,.replay:disabled{opacity:.48;cursor:default}
+.kiraMark,.finixMark{font-size:16px;line-height:1}
+.finixMark{color:#b87935}
+.kiraMark{color:var(--team-accent)}
+.friendsSection{display:flex;flex-direction:column;gap:10px;min-height:0;overflow:auto;overscroll-behavior:contain;
+ scrollbar-width:thin;padding:2px 1px 12px}
+.sectionHeading{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;line-height:1.3}
+.sectionHeading strong{font-weight:700}
+.sectionHeading span{font-size:11px;opacity:.7}
+.friendsGrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.friendTile{position:relative;min-width:0;width:100%;box-sizing:border-box;gap:2px;padding:6px 3px 8px;
+ border:1px solid var(--team-border);border-radius:12px;background:var(--team-surface);color:inherit;
+ font:inherit;cursor:pointer;transition:border-color 140ms,background-color 140ms}
+.friendTile svg{width:min(100%,84px);height:auto}
+.friendTile strong{font-size:12px;line-height:1.3}
+.friendTile small{font-size:10px;line-height:1.3;overflow-wrap:anywhere}
+.friendSex{font-size:10px;font-weight:400;opacity:.75}
+.friendTile:hover{background:var(--team-hover)}
+.friendTile[aria-pressed='true']{border-color:var(--team-accent);box-shadow:inset 0 0 0 1px var(--team-accent)}
+.friendTile[aria-pressed='true']::after{content:'✓';position:absolute;top:5px;right:5px;display:grid;place-items:center;
+ width:14px;height:14px;border-radius:50%;font-size:10px;background:var(--team-accent);color:var(--team-surface)}
+.gesturePanel{display:flex;flex-direction:column;gap:9px;border:1px solid var(--team-border);border-radius:13px;
+ background:var(--team-surface);padding:11px}
+.gestureRow{display:grid;grid-template-columns:minmax(0,1fr) 36px;gap:7px;align-items:center}
+.gestureSelect{position:relative;display:block;min-width:0}
+.gestureSelect select{appearance:none;box-sizing:border-box;width:100%;min-height:36px;padding:7px 30px 7px 10px;
+ border:1px solid var(--team-border);border-radius:9px;background:var(--dsw-alias-bg-base,#fff);color:inherit;
+ font:inherit;font-size:12px;cursor:pointer}
+.gestureSelect option{background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#332a25)}
+.gestureSelect svg{position:absolute;right:9px;top:50%;transform:translateY(-50%);pointer-events:none;opacity:.75}
+.replay{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--team-border);
+ border-radius:9px;background:var(--dsw-alias-bg-base,#fff);color:inherit;cursor:pointer}
+.replay:not(:disabled):hover{background:var(--team-hover)}
+.gestureHint{font-size:10px;line-height:1.4;opacity:.68}
+.teamSwitcher button:focus-visible,.friendTile:focus-visible,.gestureSelect select:focus-visible,.replay:focus-visible{
+ outline:2px solid var(--team-accent);outline-offset:2px}
+.person{gap:12px}
+@media(max-width:280px){.friendsGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.teamSwitcher button{font-size:11px}}
+@media(prefers-reduced-motion:reduce){.friendTile{transition:none}}
