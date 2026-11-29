@@ -12,7 +12,7 @@ import { scopeOf } from '@phoenix-ai/dsh-scope'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
-import { renderAdaptiveLocalHarnessPrompt, renderLocalHarnessPrompt } from '../src/agent.ts'
+import { isLocalGreetingWithObservations, renderAdaptiveLocalHarnessPrompt, renderLocalHarnessPrompt } from '../src/agent.ts'
 
 async function harnessWithLoop(adapter: MockAdapter = new MockAdapter([textResponse('ok')])): Promise<{ ctx: Context; loopFiber: Fiber }> {
   const ctx = new Context()
@@ -1110,6 +1110,25 @@ describe('local capability prompt hydration', () => {
     expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toEqual(['system_runtime_inspect', 'tool_search'])
     expect(adapter.requests[1]?.tools?.map(tool => tool.name)).toContain('image_generation')
     await loopFiber.dispose()
+  })
+
+  it('allows only passive attributed observations with an exact local greeting', () => {
+    const greeting = createUserMessage({ content: text('hola'), source: { kind: 'user' } })
+    const observation = createUserMessage({ content: text('Current time'), source: {
+      kind: 'plugin', plugin: 'time-context', form: 'snapshot',
+      sections: [{ name: 'time-context', text: 'Current time' }],
+    } })
+    const policy = createUserMessage({ content: text('Workspace policy'), source: {
+      kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt', form: 'snapshot',
+      sections: [{ name: 'sandbox:policy', text: 'Workspace policy' }],
+    } })
+    const control = createUserMessage({ content: text('Resume work'), source: { kind: 'plugin', plugin: 'agent-loop' } })
+    const task = createUserMessage({ content: text('hola, abre el navegador'), source: { kind: 'user' } })
+    expect(isLocalGreetingWithObservations([observation, greeting])).toBe(true)
+    expect(isLocalGreetingWithObservations([observation])).toBe(false)
+    expect(isLocalGreetingWithObservations([greeting, policy])).toBe(false)
+    expect(isLocalGreetingWithObservations([greeting, control])).toBe(false)
+    expect(isLocalGreetingWithObservations([task, observation])).toBe(false)
   })
 
   it('dispatches a local greeting through a prepared adapter without changing its resolved config', async () => {
