@@ -5,6 +5,7 @@ import {
   createLocalModelRuntimeManager,
   localCpuThreadProfile,
   LocalModelRuntimeFault,
+  localMemoryReserve,
   type LocalModelRuntimeManagerDependencies,
   type LocalServerHandle,
 } from '../src/local-model/manager.js'
@@ -42,6 +43,13 @@ function harness(initial?: Partial<LocalModelPersistentState>) {
 }
 
 describe('LocalModelRuntimeManager', () => {
+  it('reserves host memory according to installed RAM, without a fixed workstation profile', () => {
+    expect(localMemoryReserve(undefined)).toBe(1_000_000_000)
+    expect(localMemoryReserve(8_000_000_000)).toBe(1_000_000_000)
+    expect(localMemoryReserve(32_000_000_000)).toBe(3_840_000_000)
+    expect(localMemoryReserve(64_000_000_000)).toBe(7_680_000_000)
+    expect(localMemoryReserve(128_000_000_000)).toBe(8_000_000_000)
+  })
   it('bounds generation and prefill threads while preserving a CPU for the Host', () => {
     expect(localCpuThreadProfile(8)).toEqual({ generation: 4, prefill: 7 })
     expect(localCpuThreadProfile(1)).toEqual({ generation: 1, prefill: 1 })
