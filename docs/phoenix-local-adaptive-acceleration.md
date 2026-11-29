@@ -32,12 +32,23 @@ Set PHOENIX_LOCAL_BENCHMARK_KEY if the local engine requires authentication. The
 
 ## Deferred acceptance
 
-No native Strata/LocalAI installer, DFlash draft-model selection, persistent KV snapshots, LLMLingua model, RTK binary wrapper, VRAM-aware exact GGUF memory planner or tool-side-effect recovery has been implemented by this change. Those require separate contracts and tests. Do not mark the full program complete based on device discovery or transport alone.
+No native Strata/LocalAI installer, automatic compatible DFlash draft discovery, persistent KV snapshots, LLMLingua model, RTK binary wrapper, VRAM-aware exact GGUF memory planner or tool-side-effect recovery has been implemented by this change. Those require separate contracts and tests. Do not mark the full program complete based on device discovery or transport alone.
 
 Sources: https://github.com/ggml-org/llama.cpp/releases/tag/b10964 ; https://github.com/mehbul/strata ; https://localai.io/docs/api/openai-functions/
 
 ## Context and speculative decoding
 
-Prompt caching is explicitly enabled for managed GGUF. Optional PHOENIX_LOCAL_SPECULATION=ngram enables llama.cpp's ngram-simple speculative mode without a draft model. If server startup fails, ordinary inference is attempted. It is off by default until a device benchmark demonstrates benefit. DFlash needs a validated compatible draft artifact and is not enabled. Persistent KV snapshots remain disabled because they may contain private conversation state.
+Prompt caching is explicitly enabled for managed GGUF. Optional PHOENIX_LOCAL_SPECULATION=ngram enables llama.cpp's ngram-simple speculative mode without a draft model. If server startup fails, ordinary inference is attempted. It is off by default until a device benchmark demonstrates benefit. DFlash is opt-in and needs an exact target ID, a separately installed draft and SHA-256. It is not enabled by default. Persistent KV snapshots remain disabled because they may contain private conversation state.
 
 The tool-result pruner retains bounded, exact error lines from the removed middle of recognized terminal logs, without altering the original append-only event. This is an RTK-inspired native improvement, not an RTK installation. The proxy waits for downstream backpressure and stops forwarding after the client disconnects; it does not automatically rerun external tools.
+
+### External engine profile helper
+
+    node scripts/phoenix-local-profile.mjs strata http://127.0.0.1:8080/v1
+    node scripts/phoenix-local-profile.mjs localai http://127.0.0.1:8081/v1 EXACT_MODEL_ID 16384 2048
+
+The first form discovers local model IDs; the second generates an existing pi-ai provider profile only if text and synthetic tool exchange pass. The given context/output limits are operator-supplied, not inferred from a model ID. The profile is printed, never applied to user configuration automatically. Set STRATA_LOCAL_API_KEY or LOCALAI_LOCAL_API_KEY in the Host environment as required (a local placeholder for unauthenticated loopback). No secret values appear in the generated profile.
+
+### DFlash opt-in
+
+Use PHOENIX_LOCAL_SPECULATION=dflash, PHOENIX_LOCAL_DFLASH_TARGET (exact managed target ID), PHOENIX_LOCAL_DFLASH_DRAFT (filename in managed models directory), and PHOENIX_LOCAL_DFLASH_SHA256. The candidate is checked for digest and conservative RAM headroom. This does not prove architecture/vocabulary compatibility or speed. A failed startup retries ordinary inference. Do not set this unless the target/draft pair is independently confirmed and benchmarked.
