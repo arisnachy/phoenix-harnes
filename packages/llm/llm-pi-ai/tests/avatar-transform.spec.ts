@@ -1,6 +1,6 @@
 import type { Context } from '@phoenix-ai/cordis'
 import { describe, expect, it } from 'vitest'
-import { installCodexAvatarTransform } from '../src/image-generation.ts'
+import { avatarPortraitPrompt, installCodexAvatarTransform } from '../src/image-generation.ts'
 
 describe('private Codex avatar operation', () => {
   it('rejects malformed or oversized images before invoking any backend', async () => {
@@ -34,6 +34,7 @@ describe('private Codex avatar operation', () => {
     for (const request of [
       ['different', {}, 'bad-request'],
       ['transform', {}, 'bad-request'],
+      ['transform-comic', {}, 'bad-request'],
       ['transform', { image: '' }, 'bad-request'],
       ['transform', { image: 'AA==', style: 'arbitrary' }, 'bad-request'],
       ['transform', { image: 'AA==' }, 'bad-request'],
@@ -47,4 +48,12 @@ describe('private Codex avatar operation', () => {
       expect(result.error?.code).toBe(request[2])
     }
   })
+})
+
+it('uses independent comic and cinematic art directions', () => {
+  const comic = avatarPortraitPrompt('comic')
+  expect(comic).toContain('fully REDRAWN 2D')
+  expect(comic).toContain('whole face MUST visibly be a drawing')
+  expect(comic).not.toContain('Create a realistic cinematic')
+  expect(avatarPortraitPrompt('cinematic')).not.toContain('fully REDRAWN 2D')
 })
