@@ -36,14 +36,20 @@ test('HTTPS gateway denies legacy RPC, cross-origin requests and cross-user proj
   assert.equal((await call('/server/projects',{cookie:a,body:{title:'blocked'},overrides:{origin:'https://evil.test'}})).code,403)
   assert.equal((await call('/server/projects',{cookie:a,body:{title:'blocked'},overrides:{origin:undefined}})).code,403)
   const invite = (await call('/server/invite',{cookie:a,body:{username:'guest'}})).body
-  const enrollment = await call('/server/enroll',{body:{enrollment:invite.enrollment,password:pw,device:'other laptop'}})
+  const renewal = (await call('/server/renew-invitation',{cookie:a,body:{userId:invite.id}})).body
+  assert.equal((await call('/server/enroll',{body:{enrollment:invite.enrollment,password:pw,device:'other laptop'}})).code,403)
+  const enrollment = await call('/server/enroll',{body:{enrollment:renewal.enrollment,password:pw,device:'other laptop'}})
   assert.equal(enrollment.code,200)
   const b = enrollment.headers['set-cookie'].split(';')[0]
   const project = (await call('/server/projects',{cookie:a,body:{title:'Private'}})).body
   assert.equal((await call('/server/messages?project='+project.id,{cookie:b})).code,403)
   assert.deepEqual((await call('/server/projects',{cookie:b})).body,[])
+  assert.equal((await call('/server/accounts',{cookie:b})).code,403)
+  assert.equal((await call('/server/accounts',{cookie:a})).body.length,2)
+  assert.equal((await call('/server/members?project='+project.id,{cookie:b})).code,403)
   assert.equal((await call('/server/grant',{cookie:b,body:{projectId:project.id,userId:invite.id,role:'editor'}})).code,403)
   assert.equal((await call('/server/grant',{cookie:a,body:{projectId:project.id,userId:invite.id,role:'editor'}})).code,200)
+  assert.equal((await call('/server/members?project='+project.id,{cookie:b})).body.length,2)
   assert.equal((await call('/server/messages',{cookie:b,body:{projectId:project.id,requestId:'one',body:'hello',author_id:'forged'}})).body.author_id,invite.id)
   assert.equal((await call('/server/messages?project='+project.id,{cookie:a})).body[0].author_name,'guest')
   assert.equal((await call('/server/revoke',{cookie:a,body:{projectId:project.id,userId:invite.id}})).code,200)
