@@ -1493,6 +1493,21 @@ async function generateLivingTeamPortrait(ctx: Context, payload: unknown, signal
   } finally { if (dir !== undefined) await rm(dir,{recursive:true,force:true}) }
 }
 
+/** Two mutually exclusive art directions: never mix comic and photorealistic instructions. */
+export function avatarPortraitPrompt(style: 'comic' | 'cinematic'): string {
+  const identity = 'Use the supplied original photograph as the reference for a single recognizable adult. Preserve facial geometry, age, skin tone, hairstyle, beard or glasses if present. Square composition, centered head and shoulders, face dominant, room for a circular crop. No text, logos or other people.'
+  if (style === 'comic') return [
+    'MANDATORY ART STYLE: a fully REDRAWN 2D illustrated cute comic-book avatar, not a photo and not a realistic portrait with different clothing.',
+    'Translate EVERY part of the photograph, especially face, eyes, nose, hair, beard and skin, into bold clean ink outlines, expressive slightly enlarged eyes, simplified shapes and flat cel-shaded colors. Visible hand-drawn comic linework and two or three discrete shadow tones. Warm ivory background, elegant golden and cyan accents, illustrated futuristic collar.',
+    'Adult, attractive and friendly comic character, not a child, not a caricature of a different person. No photographic skin texture, pores, photographic lighting, 3D rendering, photorealism, or realistic face pasted onto illustrated clothing. The whole face MUST visibly be a drawing.',
+    identity,
+  ].join(' ')
+  return [
+    'Create a realistic cinematic science-fiction PHOENIX profile portrait with sophisticated futuristic techwear, subtle cyan and amber details, dimensional lighting and a light ivory studio background.',
+    identity,
+  ].join(' ')
+}
+
 export function installCodexAvatarTransform(ctx: Context): void {
   const connection = (ctx as unknown as { connection: { rpc: AvatarHostRpc } }).connection
   connection.rpc.handle('/avatar', async (endpoint, payload, signal) => {
@@ -1509,14 +1524,14 @@ export function installCodexAvatarTransform(ctx: Context): void {
           details: {} } }
       }
     }
-    if (endpoint !== 'transform') {
+    if (endpoint !== 'transform' && endpoint !== 'transform-comic') {
       return { ok: false, error: { code: 'bad-request', message: 'Unknown avatar operation', details: { issues: [] } } }
     }
     if (typeof payload !== 'object' || payload === null || !('image' in payload)
       || typeof payload.image !== 'string') {
       return { ok: false, error: { code: 'bad-request', message: 'A saved original photo is required', details: { issues: [] } } }
     }
-    const artStyle = 'style' in payload ? payload.style : 'cinematic'
+    const artStyle = endpoint === 'transform-comic' ? 'comic' : 'style' in payload ? payload.style : 'cinematic'
     if (artStyle !== 'cinematic' && artStyle !== 'comic') return { ok: false, error: { code: 'bad-request', message: 'Unknown avatar style', details: { issues: [] } } }
     const encoded = payload.image
     // 8 MiB normalized input limit; validation happens BEFORE allocating a file or calling Codex.
@@ -1532,15 +1547,7 @@ export function installCodexAvatarTransform(ctx: Context): void {
     try {
       const source = join(directory, 'user-original.webp')
       await writeFile(source, data, { flag: 'wx' })
-      const prompt = [
-        'Produce an original PHOENIX Kira team PROFILE AVATAR, not a paint filter over the original photograph.',
-        'Keep the exact recognizable face, expression, skin tone, age, hairstyle and facial hair of the input.',
-        'Make the face large and centered, showing head and only a little of the shoulders: portrait-first composition.',
-        'Dress this same person in sophisticated futuristic techwear with refined cyan and amber highlights.',
-        'IMPORTANT: use a LIGHT soft ivory/pearl-gray studio background (#f5f3ef), not a nighttime cityscape.',
-        artStyle === 'comic' ? 'Premium cute adult comic-book character portrait: confident crisp ink contours, expressive almond eyes, elegant cel shading, controlled warm highlights, subtle blush, warm ivory background, polished illustrated head and shoulders only. Preserve the original facial structure, age, hair, facial hair, glasses and skin tone; never substitute the face of Kira or another person. No infantile proportions, full body, collage, or permanent wink. Center the face for a circular crop.' : 'Modern cinematic science-fiction character art with dimensional detail, but a bright uncluttered backdrop.',
-        'Do not include other people, dark scenery, business suits, text, badges, watermarks or logos.',
-      ].join(' ')
+      const prompt = avatarPortraitPrompt(artStyle)
       const result = await generateWithCodexProvider(
         ctx, { prompt, size: '1024x1024', quality: 'high' }, prompt, signal, source,
       )
@@ -1552,6 +1559,7 @@ export function installCodexAvatarTransform(ctx: Context): void {
         ok: true,
         value: {
           provider: 'codex',
+          style: artStyle,
           image: Buffer.from(stored.data).toString('base64'),
           mediaType: stored.ref.mediaType,
         },
