@@ -196,9 +196,9 @@ $node = Get-Command node.exe -ErrorAction Stop
 $priorBackups = [Environment]::GetEnvironmentVariable('PHOENIX_UPDATE_RUNTIME_BACKUPS', 'Process')
 $priorOfflineRepair = [Environment]::GetEnvironmentVariable('PHOENIX_OFFLINE_STORAGE_REPAIR', 'Process')
 try {
-    # Offline repair removes inactive rollback copies by default and reclaims idle stages
+    # Offline repair preserves one recovery copy and reclaims older idle runtimes and stages
     # only after it has checked the owning Host, updater, and port.
-    [Environment]::SetEnvironmentVariable('PHOENIX_UPDATE_RUNTIME_BACKUPS', '0', 'Process')
+    [Environment]::SetEnvironmentVariable('PHOENIX_UPDATE_RUNTIME_BACKUPS', '1', 'Process')
     [Environment]::SetEnvironmentVariable('PHOENIX_OFFLINE_STORAGE_REPAIR', '1', 'Process')
     Push-Location $repo
     try {
@@ -275,15 +275,15 @@ if ($legacyAfter.Count -gt 0) {
 }
 Write-Host ('[PHOENIX STORAGE] Remaining old non-Git workspaces: ' + @(Get-RetiredWorkspaces).Count)
 # Mirror the supervisor's configurable cap instead of hardcoding 3/3.
-$backupCount = 0
+$backupCount = 1
 $backupOverride = 0
 if ([int]::TryParse($priorBackups, [ref]$backupOverride)) {
     $backupCount = [Math]::Max(0, [Math]::Min(1, $backupOverride))
 }
-$configuredLimit = [Math]::Max(2, $backupCount + 2)
+$configuredLimit = 4
 $limitOverride = 0
 if ([int]::TryParse($env:PHOENIX_UPDATE_RUNTIME_LIMIT, [ref]$limitOverride)) {
-    $configuredLimit = [Math]::Max(2, [Math]::Min(6, $limitOverride))
+    $configuredLimit = [Math]::Max(3, [Math]::Min(6, $limitOverride))
 }
 if ($after.Count -ge $configuredLimit) {
     # Only report process IDs/names, never their full command lines (which may
