@@ -5,7 +5,7 @@ import path from 'node:path'
 import net from 'node:net'
 import type { LocalThinkingCapabilities } from './types.js'
 import { createLocalModelPaths } from './paths.js'
-import { comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext, type OllamaDiscoveredModel } from './catalog.js'
+import { comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext, parseOllamaResidency, type OllamaDiscoveredModel } from './catalog.js'
 import { createLocalModelStateStore } from './state.js'
 import { downloadVerifiedArtifact } from './download.js'
 import { extractArchiveWithTar } from './extract.js'
@@ -199,6 +199,11 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
   const candidates = (result.models ?? []).slice(0, 128)
     .filter((entry): entry is { name: string; size?: number } =>
       typeof entry.name === 'string' && validOllamaTag(entry.name))
+  // A bounded loopback read measures actual resident CPU/GPU distribution.
+  // Missing /api/ps support must never block the model catalog.
+  const residency = await fetch('http://127.0.0.1:11434/api/ps', { signal: AbortSignal.timeout(1_500) })
+    .then(async response => response.ok ? parseOllamaResidency(await response.json()) : parseOllamaResidency(undefined))
+    .catch(() => parseOllamaResidency(undefined))
   // Bound metadata calls so even large installations do not flood the daemon.
   const descriptions: OllamaDiscoveredModel[] = []
   for (let index = 0; index < candidates.length; index += 6) {
@@ -239,6 +244,7 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
       const contextWindow = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
       return {
         tag: entry.name, sizeBytes,
+        ...residency.get(comparableOllamaTag(entry.name)),
         estimatedRamBytes: sizeBytes + 1_000_000_000,
         contextWindow,
         ...(nativeContextWindow === undefined ? {} : { nativeContextWindow }),

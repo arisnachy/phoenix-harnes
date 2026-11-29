@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
 import { rewriteOllamaOpenAiBody } from '../src/local-model/proxy.js'
-import { toNativeOllamaChat } from '../src/local-model/ollama-native-chat.js'
+import { toNativeOllamaChat, estimateNativePromptTokens, observeNativePromptTokens } from '../src/local-model/ollama-native-chat.js'
 
 const qwen = getLocalModel('qwen3.5-2b-ollama-q4-k-m')
 const native = getLocalModel('gemma-4-e2b-it-q4-0')
@@ -103,4 +103,14 @@ describe('Phoenix Local Ollama proxy', () => {
     })
     expect(() => toNativeOllamaChat(payload, small, false, false)).toThrow(/tokens/)
   })
+})
+
+it('calibrates native admission per exact tag using only real numeric usage', () => {
+  const tag = 'calibration-test:latest'
+  expect(estimateNativePromptTokens(tag, 3500)).toBe(1000)
+  observeNativePromptTokens(tag, 3500, 2100)
+  expect(estimateNativePromptTokens(tag, 3500)).toBeGreaterThanOrEqual(2300)
+  expect(estimateNativePromptTokens('other:latest', 3500)).toBe(1000)
+  observeNativePromptTokens(tag, 10, 1)
+  expect(estimateNativePromptTokens(tag, 3500)).toBeGreaterThanOrEqual(2300)
 })
