@@ -30,7 +30,7 @@ describe('Codex portrait RPC privacy and failures', () => {
     const call = vi.fn(async () => ({ ok: false as const, error: { message: 'offline' } }))
     await expect(transformAvatarThroughCodex(new Blob([bytes], { type: 'image/webp' }), { call }, 'comic')).rejects.toThrow('offline')
     const [channel, endpoint, payload] = call.mock.calls[0] as unknown as [string, string, { image: string; style: string }]
-    expect([channel, endpoint, payload.style]).toEqual(['/avatar', 'transform', 'comic'])
+    expect([channel, endpoint, payload.style]).toEqual(['/avatar', 'transform-comic', 'comic'])
     expect(atob(payload.image)).toBe(String.fromCharCode(...bytes))
   })
 
@@ -43,4 +43,10 @@ describe('Codex portrait RPC privacy and failures', () => {
     await expect(transformAvatarThroughCodex(new Blob([bytes], { type: 'image/webp' }), { call }))
       .rejects.toThrow('inválida')
   })
+})
+
+it('rejects a legacy cinematic response to a comic request', async () => {
+  const bytes = new Uint8Array([82, 73, 70, 70, 4, 0, 0, 0, 87, 69, 66, 80])
+  const call = vi.fn(async () => ({ ok: true as const, value: { provider: 'codex', image: btoa(String.fromCharCode(...bytes)), mediaType: 'image/webp' } }))
+  await expect(transformAvatarThroughCodex(new Blob([bytes], { type: 'image/webp' }), { call }, 'comic')).rejects.toThrow('no confirmó el estilo cómic')
 })

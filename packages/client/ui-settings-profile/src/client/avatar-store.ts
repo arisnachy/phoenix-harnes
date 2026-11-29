@@ -1,10 +1,13 @@
 /** Private, browser-local user portrait storage. Never sent to model prompts. */
+import type { AvatarArtStyle } from './avatar-codex.ts'
+
 export type AvatarMode = 'original' | 'styled'
 export interface AvatarSnapshot {
   original?: Blob
   styled?: Blob
   /** Full cinematic composition, never used as the small circular avatar. */
   styledFull?: Blob
+  styledStyle?: AvatarArtStyle
   mode: AvatarMode
   /** Explicit permission to attach the original photo to self-image requests. */
   referenceEnabled: boolean
@@ -46,15 +49,17 @@ export async function readAvatar(): Promise<AvatarSnapshot> {
   try {
     const tx = database.transaction('portrait', 'readonly')
     const store = tx.objectStore('portrait')
-    const [original, styled, styledFull, active, referenceEnabled] = await Promise.all([
+    const [original, styled, styledFull, active, referenceEnabled, styledStyle] = await Promise.all([
       get<Blob>(store, 'original'), get<Blob>(store, 'styled'), get<Blob>(store, 'styledFull'),
       get<AvatarMode>(store, 'mode'),
       get<boolean>(store, 'referenceEnabled'),
+      get<AvatarArtStyle>(store, 'styledStyle'),
     ])
     return {
       ...(original instanceof Blob ? { original } : {}),
       ...(styled instanceof Blob ? { styled } : {}),
       ...(styledFull instanceof Blob ? { styledFull } : {}),
+      ...(styled instanceof Blob && (styledStyle === 'comic' || styledStyle === 'cinematic') ? { styledStyle } : {}),
       mode: active === 'styled' && styled instanceof Blob ? 'styled' : 'original',
       referenceEnabled: referenceEnabled === true && original instanceof Blob,
     }
@@ -64,6 +69,7 @@ async function write(values: {
   original?: Blob
   styled?: Blob
   styledFull?: Blob
+  styledStyle?: AvatarArtStyle
   mode?: AvatarMode
   referenceEnabled?: boolean
   clear?: boolean
@@ -77,12 +83,16 @@ async function write(values: {
       store.put(values.original, 'original')
       store.delete('styled')
       store.delete('styledFull')
+      store.delete('styledStyle')
       store.put('original', 'mode')
       // A replacement is a different face: require renewed sharing consent.
       store.put(false, 'referenceEnabled')
     }
     if (values.styled !== undefined) {
       store.put(values.styled, 'styled')
+      if (values.styledStyle === undefined) store.delete('styledStyle')
+      else store.put(values.styledStyle, 'styledStyle')
+      if (values.styledFull === undefined) store.delete('styledFull')
       store.put('styled', 'mode')
     }
     if (values.styledFull !== undefined) store.put(values.styledFull, 'styledFull')
@@ -95,8 +105,8 @@ async function write(values: {
 /** This keeps the original normalized but separate from any edited variant. */
 export async function storeOriginalAvatar(image: Blob): Promise<void> { await write({ original: image }) }
 /** Preserve a successful AI output as a new variant, never overwrite the source photo. */
-export async function storeStyledAvatar(image: Blob, full?: Blob): Promise<void> {
-  await write({ styled: image, ...(full === undefined ? {} : { styledFull: full }) })
+export async function storeStyledAvatar(image: Blob, full?: Blob, style?: AvatarArtStyle): Promise<void> {
+  await write({ styled: image, ...(full === undefined ? {} : { styledFull: full }), ...(style === undefined ? {} : { styledStyle: style }) })
 }
 export async function activateAvatar(mode: AvatarMode): Promise<void> {
   const snapshot = await readAvatar()
