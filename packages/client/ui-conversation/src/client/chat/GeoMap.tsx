@@ -173,6 +173,8 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
   const [directionsOpen, setDirectionsOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [location, setLocation] = useState<Position | null>(null)
+  const [manualStops, setManualStops] = useState<readonly {label:string;point:Position}[]>([])
+  const [pickStop, setPickStop] = useState<'origin' | 'destination' | null>(null)
   const [locationStatus, setLocationStatus] = useState('')
   const thematic = Boolean(p.metric) || p.layers.some(layer => layer.kind === 'heat' || layer.kind === 'polygon' || layer.features.some(feature => feature.value !== undefined))
   const [route, setRoute] = useState<NavigationRoute | null>(null)
@@ -196,9 +198,9 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
   }, [])
   useEffect(() => {
     const key = localKey(spec, effectiveConversationId)
-    if (!key) return
+    if (!key || location !== null) return
     try { localStorage.setItem(key, JSON.stringify(view)) } catch { /* private browsing */ }
-  }, [spec, effectiveConversationId, view])
+  }, [spec, effectiveConversationId, view, location])
   useEffect(() => {
     const next = p.layers.map(layer => layer.id)
     const previous = previousLayerIds.current
@@ -209,8 +211,9 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
   const places = useMemo(() => [
     ...p.layers.filter(l => l.kind === 'points').flatMap(l => l.features
       .flatMap(f => f.coordinates[0] ? [{ label: f.label, point: f.coordinates[0] }] : [])).slice(0, 200),
+    ...manualStops,
     ...(location ? [{label:'Mi ubicación', point:location}] : []),
-  ], [p.layers, location])
+  ], [p.layers, manualStops, location])
   const matchingPlaces = query.trim() ? places.filter(place => place.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).slice(0, 6) : []
   const locate = (): void => {
     if (!navigator.geolocation) { setLocationStatus('Ubicación no disponible en este cliente.'); return }
@@ -244,6 +247,15 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
     } finally { setRouting(false) }
   }
   const center = toWorld(view.lng, view.lat, view.zoom)
+  const placeStop = (x:number,y:number):void => {
+    if (!pickStop || routing) return
+    const point = fromWorld(center[0]+x-size.w/2,center[1]+y-size.h/2,view.zoom)
+    const index = places.length - (location ? 1 : 0)
+    const label = (pickStop === 'origin' ? 'Origen' : 'Destino') + ' · punto elegido ' + (manualStops.length+1)
+    setManualStops(old => [...old,{label,point}]);setRoute(null);setRouteStatus('');setDirectionsOpen(true)
+    if (pickStop === 'origin') setOrigin(index); else setDestination(index)
+    setPickStop(null)
+  }
   const project = (pos: Position): Position => {
     const [x, y] = toWorld(pos[0], pos[1], view.zoom)
     const worldWidth = TILE * 2 ** view.zoom
@@ -358,19 +370,21 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
           <button type="button" onClick={() => setShow3D(v => !v)} aria-pressed={show3D}>{show3D ? 'Volver a 2D' : 'Vista 3D'}</button>
         </div>
       </div></details>
-      {directionsOpen && places.length >= 2 && <div className={css.navigation}>
+      {directionsOpen && <div className={css.navigation}>
         <div className={css.navigationControls}>
           <label>Origen<select aria-label="Origen de ruta" disabled={routing} value={origin} onChange={e => {setOrigin(Number(e.target.value));setRoute(null);setRouteStatus('')}}>
             {places.map((place, i) => <option key={i} value={i}>{place.label}</option>)}
           </select></label>
+          <button type="button" disabled={routing || manualStops.length >= 25} onClick={()=>setPickStop('origin')}>Elegir origen en mapa</button>
           <button type="button" aria-label="Invertir origen y destino" disabled={routing} onClick={() => {setOrigin(destination);setDestination(origin);setRoute(null);setRouteStatus('')}}>⇄</button>
           <label>Destino<select aria-label="Destino de ruta" disabled={routing} value={destination} onChange={e => {setDestination(Number(e.target.value));setRoute(null);setRouteStatus('')}}>
             {places.map((place, i) => <option key={i} value={i}>{place.label}</option>)}
           </select></label>
+          <button type="button" disabled={routing || manualStops.length >= 25} onClick={()=>setPickStop('destination')}>Elegir destino en mapa</button>
           <button type="button" disabled={routing || origin === destination || !places[origin] || !places[destination]} onClick={() => {void navigate()}}>{routing ? 'Calculando…' : 'Cómo llegar'}</button>
           {route && <button type="button" onClick={() => {setRoute(null);setRouteStatus('')}}>Quitar ruta</button>}
         </div>
-        <small role="status">{routeStatus || 'Ruta en automóvil · motor OSRM en este equipo. No envía las paradas a un proveedor de rutas externo.'}</small>
+        <small role="status">{pickStop ? 'Pulsa un punto del mapa para elegir ' + (pickStop === 'origin' ? 'el origen.' : 'el destino.') : routeStatus || 'Ruta en automóvil · motor OSRM en este equipo. No envía las paradas a un proveedor de rutas externo.'}</small>
         {route && <div className={css.routeSummary}><strong>{number(route.meters / 1000)} km · {Math.round(route.seconds / 60)} min estimados</strong>
           <details><summary>Indicaciones paso a paso ({route.steps.length})</summary>
             <ol className={css.routeSteps}>{route.steps.map((step,i) => <li key={i}><span>{step.text}</span><small>{step.meters < 1000 ? Math.round(step.meters) + ' m' : number(step.meters / 1000) + ' km'}</small></li>)}</ol>
@@ -380,6 +394,7 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
       <div className={css.map} ref={frame} style={show3D ? { display: "none" } : undefined} role="region" aria-label={'Mapa interactivo: ' + p.title}
         onPointerDown={e => {
           if (e.button !== 0 || (e.target as Element).closest('button, input, a, select, label, form, [data-map-control]')) return
+          if (pickStop) { const bounds=e.currentTarget.getBoundingClientRect();placeStop(e.clientX-bounds.left,e.clientY-bounds.top);return }
           drag.current = { x: e.clientX, y: e.clientY, view }
           e.currentTarget.setPointerCapture(e.pointerId)
         }}
@@ -405,9 +420,10 @@ export function GeoMap({ spec, onAction, conversationId }: { spec: GeoMapSpec; o
           <button type="button" aria-label="Reducir zoom" title="Alejar" onClick={()=>zoom(-1)}>−</button>
           <button type="button" aria-label="Mi ubicación" title="Mi ubicación" onClick={locate}>◎</button>
           <button type="button" aria-label="Ajustar mapa" title="Ver todo" onClick={()=>setView(fitGeoView(active,size))} disabled={empty}>⤢</button>
-          {places.length >= 2 && <button type="button" aria-label="Abrir direcciones" title="Cómo llegar" aria-pressed={directionsOpen} onClick={()=>setDirectionsOpen(v=>!v)}>↱</button>}
+          <button type="button" aria-label="Abrir direcciones" title="Cómo llegar" aria-pressed={directionsOpen} onClick={()=>{setDirectionsOpen(v=>!v);setPickStop(null)}}>↱</button>
         </div>
         {locationStatus && <div className={css.locationStatus} role="status">{locationStatus}</div>}
+        {manualStops.map((stop,i)=><span key={i} className={css.myLocation} style={{left:project(stop.point)[0],top:project(stop.point)[1],background:'#e84b36'}} title={stop.label}/>)}
         {location && <span className={css.myLocation} style={{left:project(location)[0],top:project(location)[1]}} title="Mi ubicación" />}
         {tiles.map(tile => <img key={tile.key} className={css.tile} src={tile.src} alt="" draggable={false}
           loading="lazy" style={{ left: tile.x, top: tile.y }}
