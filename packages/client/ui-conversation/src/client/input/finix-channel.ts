@@ -21,6 +21,8 @@ export interface FinixOutput {
   readonly title: string
   readonly status: string
   readonly resident?: boolean
+  readonly recurring?: boolean
+  readonly revision?: string
   readonly initiative?: string
   readonly recentHistory: readonly { status: string; summary?: string; error?: string }[]
 }
@@ -64,7 +66,9 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
     const history = row.recentHistory.filter(record)
     const latest = history.at(-1)
     const initiative = resident && latest?.status === 'completed' && typeof latest.summary === 'string' ? residentInitiative(latest.summary) : undefined
-    return [{ id: row.id, title: row.title, status: row.status, ...(resident ? { resident: true } : {}), ...(initiative === undefined ? {} : { initiative }), recentHistory: (resident ? history.slice(-1) : history).flatMap(item => {
+    const recurring = !resident && record(row.recurrence) && row.recurrence.kind !== 'once'
+    const revision = typeof latest?.finishedAt === 'string' ? latest.finishedAt : undefined
+    return [{ id: row.id, title: row.title, status: row.status, ...(recurring ? { recurring: true } : {}), ...(revision === undefined ? {} : { revision }), ...(resident ? { resident: true } : {}), ...(initiative === undefined ? {} : { initiative }), recentHistory: (resident ? history.slice(-1) : history).flatMap(item => {
       if (typeof item.status !== 'string') return []
       const summary = typeof item.summary === 'string' ? (resident ? residentSummary(item.summary) : item.summary) : undefined
       return [{ status: item.status, ...(summary === undefined ? {} : { summary }), ...(typeof item.error === 'string' ? { error: item.error } : {}) }]
