@@ -4,6 +4,9 @@
 param(
     [ValidateSet('Status','Install','Plan','Launch','SelfTest')][string]$Action = 'Status',
     [ValidateSet('Auto','SQ-10','SQ-15','SQ-20','IQ3_S','UD-Q4_K_XL')][string]$Model = 'Auto',
+    [ValidateSet('quality','speed')][string]$Preference = 'quality',
+    [ValidateSet('quick','thorough','skip')][string]$Tune = 'quick',
+    [switch]$AllowDiskTier,
     [ValidateRange(1024,262144)][int]$Context = 8192,
     [ValidateRange(1024,65535)][int]$Port = 18080
 )
@@ -38,8 +41,14 @@ if ($arch -ne 'AMD64' -or -not $env:LOCALAPPDATA) { throw 'Windows x64 and LOCAL
 # Use a dedicated data directory. Never update/remove a user-owned Strata installation.
 $root = Join-Path $env:LOCALAPPDATA 'PHOENIX\strata-v0.2.23'
 $cli = Join-Path $root 'terminal\current\bin\strata.cmd'
-$ramMiB = $null
-try { $ramMiB = [math]::Floor((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024) } catch {}
+$ramMiB = $null; $totalRamMiB = $null; $diskFreeGiB = $null
+try {
+    $os = Get-CimInstance Win32_OperatingSystem
+    $ramMiB = [math]::Floor($os.FreePhysicalMemory / 1024)
+    $totalRamMiB = [math]::Floor($os.TotalVisibleMemorySize / 1024)
+    $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))
+    $diskFreeGiB = [math]::Round($drive.AvailableFreeSpace / 1GB,2)
+} catch {}
 $gpus = @()
 $paths = @((Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'))
 if ($env:ProgramFiles) { $paths += (Join-Path $env:ProgramFiles 'NVIDIA Corporation\NVSMI\nvidia-smi.exe') }
@@ -59,18 +68,32 @@ if ($smi) {
 }
 $gpu = $gpus | Sort-Object freeMiB -Descending | Select-Object -First 1
 $recommended = if ($gpu -and $null -ne $ramMiB) { Select-Model $gpu.totalMiB $gpu.freeMiB $ramMiB } else { $null }
-$chosen = if ($Model -eq 'Auto') { $recommended } else { $Model }
+$chosen = if ($Model -eq 'Auto') { $recommended } elseif ($Model -eq 'IQ3_S') { 'GSQ-RCO-IQ3_S' } else { $Model }
+$nativePlan = $null
+$terminalRoot = Join-Path $root 'terminal\current'
+$python = Join-Path $terminalRoot 'python\python.exe'
+if ($Action -ne 'Install' -and $gpu -and $null -ne $ramMiB -and $null -ne $totalRamMiB -and (Test-Path -LiteralPath $python -PathType Leaf)) {
+    $planModel = if ($Model -eq 'IQ3_S') { 'GSQ-RCO-IQ3_S' } else { $Model }
+    $planArgs = @('-I',(Join-Path $PSScriptRoot 'phoenix-strata-placement.py'),'--terminal-root',$terminalRoot,
+        '--vram-mib',"$($gpu.freeMiB)",'--ram-mib',"$totalRamMiB",'--free-ram-mib',"$ramMiB",
+        '--context',"$Context",'--model',$planModel,'--preference',$Preference)
+    if ($AllowDiskTier) { $planArgs += '--allow-disk' }
+    $json = & $python @planArgs
+    if ($LASTEXITCODE -ne 0) { throw 'Native Strata placement planner failed; no launch.' }
+    $nativePlan = ($json | Out-String) | ConvertFrom-Json
+    $chosen = if ($nativePlan.eligible) { $nativePlan.selected.model } else { $null }
+}
 if ($Action -eq 'Status') {
     [pscustomobject]@{
         version='0.2.23'; installed=(Test-Path -LiteralPath $cli -PathType Leaf)
-        freeRamMiB=$ramMiB; nvidiaGpus=$gpus; suggestedModel=$recommended
+        freeRamMiB=$ramMiB; nvidiaGpus=$gpus; suggestedModel=$chosen; totalRamMiB=$totalRamMiB; diskFreeGiB=$diskFreeGiB; placementEstimate=$nativePlan; preference=$Preference; tune=$Tune
         drafting='auto (engine measured)'; context=$Context
         baseURL="http://127.0.0.1:$Port/v1"
         note='No automatic candidate does not imply unsupported hardware. AMD/Intel/hybrid need an explicit model and upstream plan.'
     } | ConvertTo-Json -Depth 5
     return
 }
-$envNames = @('STRATA_DATA_DIR','STRATA_FEED','STRATA_NO_PATH','STRATA_INSTALL_TEST_TRUST','STRATA_UPDATE_TRUSTED_KEYS')
+$envNames = @('STRATA_DATA_DIR','STRATA_FEED','STRATA_NO_PATH','STRATA_INSTALL_TEST_TRUST','STRATA_UPDATE_TRUSTED_KEYS','STRATA_PYTHON')
 $prior = @{}
 foreach ($name in $envNames) { $prior[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
 try {
@@ -79,6 +102,7 @@ try {
     $env:STRATA_NO_PATH = '1'
     Remove-Item Env:STRATA_INSTALL_TEST_TRUST -ErrorAction SilentlyContinue
     Remove-Item Env:STRATA_UPDATE_TRUSTED_KEYS -ErrorAction SilentlyContinue
+    Remove-Item Env:STRATA_PYTHON -ErrorAction SilentlyContinue
     if ($Action -eq 'Install') {
         if (Test-Path -LiteralPath $cli -PathType Leaf) { Write-Output "Strata terminal already installed: $cli"; return }
         $temp = Join-Path ([IO.Path]::GetTempPath()) ("phoenix-strata-" + [Guid]::NewGuid().ToString('N') + '.ps1')
@@ -94,10 +118,15 @@ try {
         return
     }
     if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) { throw 'Run this helper with -Action Install first.' }
-    if (-not $chosen) { throw 'No conservative automatic candidate. Inspect -Action Status and explicitly choose a model for the upstream plan.' }
+    if ($gpu -and $null -eq $nativePlan) { throw 'Measured NVIDIA placement requires the pinned planner.' }
+    if (-not $chosen) { throw 'No safe placement at requested context. Inspect Status.' }
+    if ($nativePlan -and $nativePlan.selected.expertSsdGB -gt 0.05 -and -not $AllowDiskTier) { throw 'Disk tier requires explicit AllowDiskTier.' }
+    if ($nativePlan -and $nativePlan.selected.expertSsdGB -gt 0.05 -and ($null -eq $diskFreeGiB -or $diskFreeGiB -lt 5)) { throw 'Insufficient measured disk headroom.' }
+    if ($nativePlan) { Write-Output ($nativePlan | ConvertTo-Json -Depth 6) }
     # Local-only, single request slot, no forced draft/turbo, no automatic restart.
     # A launch can download GB of model/engine data, so Plan never launches.
-    $argsList = @('launch','--family','inkling-2-mini','--model',$chosen,'--context',"$Context",'--parallel','1','--drafting','auto','--access','local','--port',"$Port")
+    $argsList = @('launch','--family','inkling-2-mini','--model',$chosen,'--context',"$Context",'--parallel','1','--drafting','auto','--tune',$Tune,'--access','local','--port',"$Port")
+    if ($gpu -and $nativePlan) { $argsList += @('--gpu',"$($gpu.index)") }
     if ($Action -eq 'Plan') {
         & $cli @argsList --plan
         if ($LASTEXITCODE -ne 0) { throw "Strata plan failed ($LASTEXITCODE)." }
