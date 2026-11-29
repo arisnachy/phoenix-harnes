@@ -5,8 +5,11 @@ export function fitGeoView(layers: readonly GeoLayer[], size: { readonly w:numbe
   { lng:number; lat:number; zoom:number } {
   const points = layers.flatMap(layer => layer.features.flatMap(feature => feature.coordinates))
   if (points.length === 0) return {lng:0,lat:0,zoom:2}
-  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1])
-  const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys)
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity
+  for (const [lng,lat] of points) {
+    minX=Math.min(minX,lng);maxX=Math.max(maxX,lng)
+    minY=Math.min(minY,lat);maxY=Math.max(maxY,lat)
+  }
   const latToY=(lat:number):number => {
     const rad=Math.max(-85,Math.min(85,lat))*Math.PI/180
     return (1-Math.log(Math.tan(Math.PI/4+rad/2))/Math.PI)/2

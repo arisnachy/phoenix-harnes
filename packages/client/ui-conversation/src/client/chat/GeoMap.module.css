@@ -122,3 +122,38 @@
 @media(prefers-reduced-motion:reduce){.root button,.marker,.heat{transition:none}}
 
 .modeControls button[aria-pressed="true"],.modeControls button[aria-pressed="true"]:hover{background:var(--geo-accent);border-color:var(--geo-accent);color:#fff}
+
+/* Native navigation, not a game scene. */
+.navigation { display: grid; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border, #8884); }
+.navigationControls { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.navigationControls label { display: grid; gap: 4px; flex: 1 1 132px; min-width: 0; font-size: 12px; }
+.navigationControls select { min-width: 0; width: 100%; padding: 8px; border: 1px solid #8886; border-radius: 8px; color: inherit; background: transparent; }
+.navigationControls button { min-height: 34px; padding: 6px 12px; border-radius: 8px; border: 1px solid #8886; background: transparent; color: inherit; cursor: pointer; }
+.navigationControls button:disabled { opacity: .5; cursor: default; }
+.navigationControls button:not(:disabled):hover { border-color: #1769e0; }
+.routeSummary { display: grid; gap: 6px; }
+.routeSummary strong { color: #3985ec; font-size: 16px; }
+.routeSteps { max-height: 240px; overflow: auto; margin: 6px 0; padding-inline-start: 24px; }
+.routeSteps li { padding: 7px 2px; border-bottom: 1px solid #8883; }
+.routeSteps li small { margin-inline-start: 10px; opacity: .75; }
+
+/* Map-first navigation; the scientific dashboard remains available only for thematic data. */
+.advanced{font-size:12px;color:var(--geo-subtle)}
+.advanced>summary{cursor:pointer;padding:8px 12px;font-weight:600;list-style:none}
+.advanced>summary::before{content:'⋯';margin-right:6px;font-weight:700}
+.root[data-map-compact] .advanced>summary{padding:6px 12px;text-align:right}
+.root[data-map-compact] .map{height:clamp(340px,48vw,520px);background:#e9edf0;background-image:none}
+.root[data-map-compact] .bottom{padding:8px 12px;display:block}
+.root[data-map-compact] .selection{max-width:100%;width:auto;min-width:0;box-shadow:none;border-left:1px solid var(--geo-stroke)}
+.mapSearch{position:absolute;z-index:5;left:12px;top:12px;width:min(280px,calc(100% - 80px));border-radius:22px;box-shadow:0 2px 9px #19273730;background:#fff;color:#263039;overflow:hidden;cursor:auto}
+.mapSearch input{width:100%;height:40px;border:none;background:transparent;padding:0 16px;color:inherit;font:inherit;outline-offset:-3px}
+.searchResults{border-top:1px solid #dfe5e8;display:grid;padding:4px}
+.searchResults button{border:0;text-align:left;padding:9px 12px;background:white;color:#263039;border-radius:9px;font:inherit;cursor:pointer}
+.searchResults button:hover{background:#edf3fa}
+.searchResults small{padding:8px 12px}
+.floatingControls{position:absolute;z-index:5;right:12px;bottom:30px;display:grid;gap:2px;background:#fff;border-radius:12px;padding:3px;box-shadow:0 2px 9px #19273730;cursor:auto}
+.floatingControls button{display:grid;place-items:center;width:36px;height:36px;border:0;background:#fff;color:#35404d;border-radius:8px;font:600 20px/1 system-ui;cursor:pointer}
+.floatingControls button:hover,.floatingControls button[aria-pressed=true]{background:#e7f0ff;color:#1769e0}
+.floatingControls button:disabled{opacity:.5;cursor:default}
+.myLocation{position:absolute;z-index:3;transform:translate(-50%,-50%);width:15px;height:15px;background:#1769e0;border:2px solid white;border-radius:50%;box-shadow:0 0 0 5px #1769e035;pointer-events:none}
+.locationStatus{position:absolute;z-index:4;bottom:30px;left:12px;max-width:calc(100% - 78px);background:#fff;color:#35404d;border-radius:8px;padding:6px 9px;font-size:11px;pointer-events:none}

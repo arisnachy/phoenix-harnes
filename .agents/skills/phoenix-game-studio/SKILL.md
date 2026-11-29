@@ -7,6 +7,8 @@ description: Build or improve playable 2D/2.5D/3D video games in PHOENIX using K
 
 ## Política universal vigente: un juego, un motor de autoría y una experiencia en chat
 
+**Libertad creativa:** cualquier género, mezcla original, mundo, estilo artístico, control, sistema de físicas o mecánica es válido si el motor lo soporta. `game-tools.mjs route` acepta `--engine auto|godot|html5` para respetar una elección explícita. Sin elección, conserva Godot para juegos complejos y HTML5 para ligeros. No conviertas mapas, direcciones o ubicaciones reales en juegos. Los requisitos de calidad se adaptan al género, no al revés. Godot y HTML5 conservan aislamiento, licencias y comprobaciones reales; libertad creativa no equivale a conceder permisos de sistema.
+
 **Esta sección sustituye las antiguas rutas rápidas que convertían automáticamente todos los juegos de chat a HTML5.** Kira debe resolver la intención natural, no exigir nombres de motores ni de herramientas.
 
 1. **Retro ligero, tablero o lógica** (Tetris, Snake, Pong, Pac-Man clásico, ajedrez, damas, Sudoku, 2048, cartas simples): motor interno HTML5 autocontenido, con reglas completas, arte adecuado, controles, accesibilidad, guardado cuando corresponda y prueba real. Publicar por `phoenix_game` usando `file_path` y manifiesto válido.

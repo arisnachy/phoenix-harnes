@@ -131,10 +131,18 @@ export function demoIslandMap(title:string):PhoenixSceneMap {
  * Uses the existing tool result artifact pipeline and native SceneMap renderer.
  * @returns Registered model-facing map publication tool.
  */
+/** Fictional maps require explicit, current human intent, never assistant examples. */
+export function requestsFictionalMap(text: string): boolean {
+  const value = text.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()
+  if (/(?:\bno\b|\bnot\b|\bdon't\b|\bwithout\b|\bsin\b).{0,50}(?:mapa|atlas|map|ficcion|fantasia|fiction|fantasy)/u.test(value)) return false
+  if (/(?:\b(?:arregla|corrige|revisa|depura|elimina|quita|fix|debug|remove|stop)\b).{0,45}(?:mapa|atlas|map)/u.test(value)) return false
+  return /\b(?:mapas?|atlas|maps?)\b/u.test(value)
+    && /\b(?:fictici[oa]s?|ficcion|fantasia|fantasy|fictional|imaginari[oa]s?|inventad[oa]s?|invent[ae]|narrativ[oa]s?|videojuegos?|game|dungeons|isla bruma|archipielago de bruma)\b/u.test(value)
+}
 export function createPhoenixSceneMapTool():ToolDefinition {
   return defineTool({
     name:'phoenix_scene_map',
-    description:'MOTOR REAL DE MAPAS FICTICIOS: usar esta herramienta cuando el usuario solicite crear, mostrar, dibujar, publicar o explorar mapas narrativos, islas inventadas, mundos de fantasía, mapas de videojuegos, cuentos, reinos imaginarios o Isla Bruma. LA HERRAMIENTA PUBLICA UN ARTEFACTO NATIVO INTERACTIVO en el chat; no basta responder "hecho", no usar MiniBrowser, localhost ni imágenes estáticas, y no usar geo_map real/OpenStreetMap para ficción. Para una demo inmediata de Isla Bruma usa {"title":"Isla Bruma","demo":true}. Para mapas originales proporciona "map":{"theme":"fantasy"|"treasure"|"atlas","places":[{"id":"puerto","name":"Puerto ...","x":24,"y":66,"kind":"port","description":"..."}],"routes":[{"from":"puerto","to":"bosque"}],"coast":[[18,29],...]}. De 2 a 35 lugares únicos, x/y de 5 a 95, kind city/port/forest/mountain/ruins/castle/tower/temple/cave/village. El mapa admite selección, lista, zoom, reinicio, senderos y descarga SVG; funciona offline. Los resultados registran un artifactId y un contrato de render verificable. Al recibir el resultado de esta herramienta, redacta una respuesta final corta con el identificador real. Nunca cierres el turno antes de esa respuesta; no digas "render comprobado" sin una prueba real del cliente. Para mapas reales y rutas verificadas usar las herramientas geográficas separadas.',
+    description:'MOTOR EXCLUSIVO DE MAPAS FICTICIOS. No usar para direcciones, calles, rutas reales, ciudades, negocios, mapas geográficos ni la palabra mapa sin contexto explícito de ficción. En esos casos usa phoenix_geo_map. Para mapas dentro de videojuegos usa el motor de autoría del juego cuando se necesite un nivel jugable, no este atlas decorativo.  usar esta herramienta cuando el usuario solicite crear, mostrar, dibujar, publicar o explorar mapas narrativos, islas inventadas, mundos de fantasía, mapas de videojuegos, cuentos, reinos imaginarios o Isla Bruma. LA HERRAMIENTA PUBLICA UN ARTEFACTO NATIVO INTERACTIVO en el chat; no basta responder "hecho", no usar MiniBrowser, localhost ni imágenes estáticas, y no usar geo_map real/OpenStreetMap para ficción. Para una demo inmediata de Isla Bruma usa {"title":"Isla Bruma","demo":true}. Para mapas originales proporciona "map":{"theme":"fantasy"|"treasure"|"atlas","places":[{"id":"puerto","name":"Puerto ...","x":24,"y":66,"kind":"port","description":"..."}],"routes":[{"from":"puerto","to":"bosque"}],"coast":[[18,29],...]}. De 2 a 35 lugares únicos, x/y de 5 a 95, kind city/port/forest/mountain/ruins/castle/tower/temple/cave/village. El mapa admite selección, lista, zoom, reinicio, senderos y descarga SVG; funciona offline. Los resultados registran un artifactId y un contrato de render verificable. Al recibir el resultado de esta herramienta, redacta una respuesta final corta con el identificador real. Nunca cierres el turno antes de esa respuesta; no digas "render comprobado" sin una prueba real del cliente. Para mapas reales y rutas verificadas usar las herramientas geográficas separadas.',
     parameters:{
       title:{type:'string',required:true,description:'Nombre del mundo/isla en el encabezado del mapa.'},
       demo:{type:'boolean',description:'Para demo explícita y rápida genera cinco lugares ficticios coherentes sin copiar JSON.'},
@@ -160,6 +168,13 @@ export function createPhoenixSceneMapTool():ToolDefinition {
       }}),
     },
     execute(args,exec){
+      const events = exec.agent?.session.events
+      if (events !== undefined) {
+        const latest = events.findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')
+        const humanText = latest?.type === 'user/message'
+          ? latest.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join(' ') : ''
+        if (!requestsFictionalMap(humanText)) invalid('SCENE_MAP_INTENT_REQUIRED: solo publicar atlas ficticio cuando el mensaje humano actual solicita explícitamente uno. Continúa la tarea real sin generar otro mapa.')
+      }
       const title=args.title.trim()
       if(title.length===0||title.length>140)invalid('El título debe tener de 1 a 140 caracteres.')
       if(args.map!==undefined&&args.demo===true)invalid('Indica map original o demo:true, no ambos.')

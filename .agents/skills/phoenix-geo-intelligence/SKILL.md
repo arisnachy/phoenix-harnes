@@ -4,7 +4,7 @@ description: >-
   Use whenever the user wants a geographic map, addresses, point locations,
   choropleth or heat layers, neighborhood analysis, real-world routes,
   delivery coverage, GIS, census/statistics by territory, H3/PostGIS, 3D
-  geographic visualization, fictional interactive worlds/fantasy atlases,
+  geographic visualization,
   or a publication-ready cartographic PDF.
 ---
 
@@ -16,6 +16,8 @@ Kira should infer the user's natural intent and choose a sensible output
 without asking the user to specify an engine or JSON schema.
 
 ## Conversation contract
+
+For unqualified maps, streets, directions, real cities, routes and places, use geographic maps by default. Never render them using Game Studio or the fantasy atlas. For navigation publish verified origin/destination point layers with `phoenix_geo_map`; the same native viewer exposes local OSRM driving directions, without a public demo routing endpoint. When local routing is not ready, report that state and offer the local engine setup; do not invent a road route. Setup and diagnostics: `node scripts/phoenix-geo-local-engine.mjs doctor`, `prepare --pbf <regional .osm.pbf>`, `start`. Preparing data and launching containers require user authorization. The map tiles remain independently sourced from OpenStreetMap; the local router does not supply offline tiles, traffic, address search or GPS. Fictional interactive maps belong only to the explicitly requested fictional atlas or actual game engine.
 
 ## Publicación nativa REAL (requisito para mapas geográficos en el chat)
 

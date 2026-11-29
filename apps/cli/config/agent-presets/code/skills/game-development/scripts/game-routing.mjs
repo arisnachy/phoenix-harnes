@@ -36,31 +36,35 @@ export function classifyGameRequest(genre) {
  * game can currently be submitted through phoenix_game. Godot's web export is a
  * bundle (HTML+JS+WASM+PCK), requiring a separate host/player integration.
  */
-export function routeGame(genre, delivery, quality) {
+export function routeGame(genre, delivery, quality, preference = 'auto') {
+  if (!['auto', 'godot', 'html5'].includes(preference)) throw new Error('Engine must be auto, godot or html5.')
   if (!['chat', 'desktop', 'web'].includes(delivery)) throw new Error('Delivery must be chat, desktop or web.')
   if (!['prototype', 'production'].includes(quality)) throw new Error('Quality must be prototype or production.')
   const classification = classifyGameRequest(genre)
-  const internal = classification.isRetro
+  const internal = preference === 'html5' || (preference === 'auto' && classification.isRetro)
   const engine = internal ? 'html5' : 'godot'
   const tools = internal ? [] : ['godot', classification.is3d ? 'blender' : 'tiled', 'ffmpeg']
   const inChat = delivery === 'chat'
   const publishFormat = internal ? 'standalone-html' : 'godot-web-export-bundle'
+  // HTML is built in; Godot has a real bundle publisher but live host/playback must be verified.
   const chatPublisherReady = internal && inChat
   const renderer = inChat
     ? (internal ? 'phoenix_game-single-file-html' : 'godot-web-bundle-host-required')
     : (internal ? 'standalone-web-html' : 'native-project-or-hosted-godot-export')
   return {
-    genre, delivery, quality, engine, authoringEngine: engine, tools, renderer, publishFormat,
+    genre, delivery, quality, engine, enginePreference: preference, authoringEngine: engine, tools, renderer, publishFormat,
+    creativeFreedom: 'any original genre, mechanics, assets and level design; only execution and evidence boundaries apply',
+    publisherTool: inChat ? 'phoenix_game' : null,
     gameFamily: classification.family, isRetro: classification.isRetro,
     chatPublisherReady, requiresWebBundlePublisher: inChat && !internal,
     action: internal
-      ? 'Create and test a standalone playable retro/board/logic HTML game, with complete rules, accessible controls, responsive sizing and an authored manifest. Publish directly with phoenix_game.'
+      ? 'Create and test a standalone playable HTML game matching the complete requested genre and mechanics, with accessible controls, responsive sizing and an authored manifest. Publish directly with phoenix_game.'
       : 'Author and test the real Godot project. For chat, export the SAME game to a multi-file Godot Web package. Never silently rewrite the game as a separate HTML5 imitation; do not report in-chat publication without a real bundle host and playback evidence.',
     authoringRule: internal
-      ? 'Use Phoenix internal engine only for genuinely lightweight retro/board/puzzle experiences; original art and real rule validation are still required.'
+      ? 'Use the internal HTML5 engine for genuinely lightweight games in auto mode, or an explicitly chosen HTML5 project. Original art, performance and gameplay validation remain required.'
       : 'Godot is the sole source of gameplay for this request. Use verified scenes, character art, physics, audio and automated plus actual playtests.',
     godotWebNote: !internal
-      ? 'Web playback needs a genuine Godot Web export (HTML, JS, WASM, PCK and companion files), secure HTTP hosting, WebGL2 and the Compatibility renderer. Prefer single-threaded export. Godot 4 C# projects cannot currently target Web. Existing phoenix_game only accepts self-contained HTML, so this route is NOT certified for in-chat Godot playback yet.'
+      ? 'Web playback needs a genuine Godot Web export (HTML, JS, WASM, PCK and companion files), secure HTTP hosting, WebGL2 and the Compatibility renderer. Prefer single-threaded export. Godot 4 C# projects cannot currently target Web. Publish the actual bundle with phoenix_game godot_export_dir. The running bundle host and browser gameplay are NOT certified by routing alone.'
       : undefined,
     gate: internal
       ? 'Verify playable rules, controls, scoring, restart, responsive sizing and the real in-chat iframe; publishing metadata is not gameplay proof.'
