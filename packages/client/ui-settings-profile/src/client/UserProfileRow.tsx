@@ -3,6 +3,7 @@
 import type { InjectFace, PropsLocale, PropsRuntime } from '@phoenix-ai/dsh-client-ui-slots'
 import type { UserProfileRowFace } from './profile-controller.ts'
 import type { AssistantGender, UserAddressMode } from './types.ts'
+import type { AvatarArtStyle } from './avatar-codex.ts'
 import { AvatarPanel } from './UserAvatar.tsx'
 import { deleteAvatar } from './avatar-store.ts'
 import css from './UserProfileRow.module.css'
@@ -12,7 +13,7 @@ import type {} from '@phoenix-ai/dsh-client-ui-settings/client'
 export type UserProfileRowProps =
   PropsRuntime<'settings.section'>
   & PropsLocale<'settings.profile'>
-  & InjectFace<UserProfileRowFace & { transformAvatar: (photo: Blob) => Promise<Blob> }>
+  & InjectFace<UserProfileRowFace & { transformAvatar: (photo: Blob, style?: AvatarArtStyle) => Promise<Blob> }>
 
 const CONSENT_FIELDS = [
   ['dateOfBirth', 'consentAge'],
