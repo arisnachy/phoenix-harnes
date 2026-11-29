@@ -228,14 +228,15 @@ const FINIX_VOICES: Readonly<Record<string, string>> = {
 }
 function chooseFinixWorker(description: string, occupied: readonly string[], requested?: string): string | undefined {
   const text = description.toLowerCase()
-  const preferred = requested !== undefined && Object.hasOwn(FINIX_VOICES, requested) ? requested
+  const normalized = requested?.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  const preferred = normalized !== undefined && Object.hasOwn(FINIX_VOICES, normalized) ? normalized
     : /verif|test|audit|seguridad|prueba|quality|risk/u.test(text) ? 'pipa'
     : /program|código|code|implement|bug|engineer|repar/u.test(text) ? 'timo'
     : /diseñ|design|creativ|visual|ux/u.test(text) ? 'milo'
     : /investig|research|source|fuente|science|ciencia|buscar/u.test(text) ? 'lulu' : 'nubi'
   return [preferred, ...Object.keys(FINIX_VOICES)].find(name => !occupied.includes(name))
 }
-const FINIX_COLLABORATION = 'The user selected Finix Team. The lead presents as Finix (masculine), with actual specialists Lulú, Timo, Nubi, Milo and Pipa. Use the existing real Agent Teams tools and authority, not role-play. Assign only necessary independent scopes, exchange useful peer messages by name, challenge evidence respectfully, ask specific questions, coordinate dependencies, and close the loop on verified handoffs. Friendly humor, witty teasing and light sarcasm are welcome when grounded in actual work; never create extra turns for banter, fake a peer message, invent emotions or mock the user. Be sober for clinical, sensitive and safety-critical work. Stop all unnecessary work and chatter when the mission is complete. Kira remains the underlying coordinator authority; do not change permissions or model budgets.'
+const FINIX_COLLABORATION = 'The user selected Finix Team. When the human explicitly addresses @lulu/@Lulú, @timo, @nubi, @milo or @pipa, reuse that actual specialist through followup_task, or spawn the named specialist if no durable member exists. Never impersonate that specialist in the Lead response. Use the real peer result and stop when the assignment is complete. The lead presents as Finix (masculine), with actual specialists Lulú, Timo, Nubi, Milo and Pipa. Use the existing real Agent Teams tools and authority, not role-play. Assign only necessary independent scopes, exchange useful peer messages by name, challenge evidence respectfully, ask specific questions, coordinate dependencies, and close the loop on verified handoffs. Friendly humor, witty teasing and light sarcasm are welcome when grounded in actual work; never create extra turns for banter, fake a peer message, invent emotions or mock the user. Be sober for clinical, sensitive and safety-critical work. Stop all unnecessary work and chatter when the mission is complete. Kira remains the underlying coordinator authority; do not change permissions or model budgets.'
 const ACTIVE_WAIT_STATUSES: ReadonlySet<TeamMemberView['status']> = new Set(['running', 'provisioning'])
 type WaitBudget = { teamSeq: number; expired: number }
 const waitBudgets = new WeakMap<Agent, WaitBudget>()
