@@ -241,7 +241,7 @@ async function forward(
     const ggufStreaming = isGgufChat && (JSON.parse(Buffer.from(body).toString('utf8')) as { stream?: unknown } | null)?.stream === true
     const idleMs = nativeChat?.stream === true ? (options.ollamaDeadlineMs ?? OLLAMA_STREAM_IDLE_TIMEOUT_MS)
       : ggufStreaming ? (options.ggufDeadlineMs ?? Math.min(OLLAMA_STREAM_IDLE_TIMEOUT_MS, 45_000 + body.byteLength * 4))
-      : undefined
+        : undefined
     const streamIdle = new AbortController()
     let idleTimer: ReturnType<typeof setTimeout> | undefined
     const markActivity = (): void => {
