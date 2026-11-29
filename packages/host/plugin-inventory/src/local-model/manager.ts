@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { managedRequiredMemory } from './context-plan.js'
 import { availableParallelism } from 'node:os'
 import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, type OllamaDiscoveredModel } from './catalog.js'
 import {
@@ -49,6 +50,8 @@ export interface LocalModelRuntimeManagerDependencies {
   pullOllamaModel?(tag: string, onProgress: (progress: { receivedBytes: number; totalBytes?: number }) => void): Promise<void>
   deleteOllamaModel?(tag: string): Promise<void>
   freeMemoryBytes(): number
+  /** Measured dedicated free VRAM for the exact accelerator; unknown is not RAM. */
+  dedicatedGpuFreeBytes?(executable: string): Promise<number | undefined>
   /** Production memory planner; absent for deterministic legacy fixtures. */
   resolveManagedContext?(model: LocalModelCatalogEntry, freeBytes: number): number
   /** Explicit opt-in to no-draft speculative decoding. */
@@ -160,7 +163,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (Date.now() - this.lastOllamaCatalogRead < 15_000) return this.snapshot()
     this.ollamaCatalogInflight = (async () => {
       try {
-        const models = await this.dependencies.listOllamaModels!()
+        const models = await this.dependencies.listOllamaModels?.()
+        if (models === undefined) return this.snapshot()
         const ollamaInstalledModelIds = synchronizeOllamaCatalog(models)
         this.publish({ ...this.current, ollamaInstalledModelIds })
       } catch {
@@ -306,7 +310,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
           if (!(error instanceof LocalModelRuntimeFault)
             || error.code !== 'ollama-model-missing'
             || this.dependencies.pullOllamaModel === undefined) throw error
-          await this.dependencies.pullOllamaModel(model.ollamaModel, progress => {
+          await this.dependencies.pullOllamaModel(model.ollamaModel, (progress) => {
             if (this.current.phase === 'installing') this.publish({ ...this.current, progress })
           })
           await this.dependencies.probeOllamaModel(model.ollamaModel)
@@ -415,8 +419,20 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (!await this.dependencies.pathExists(executablePath) || !await this.dependencies.pathExists(modelPath)) {
       throw new LocalModelRuntimeFault('installation-incomplete', 'La instalación de Phoenix Local está incompleta. Vuelve a instalarla desde Settings.')
     }
-    if (this.dependencies.freeMemoryBytes() < model.estimatedRamBytes + MEMORY_HEADROOM_BYTES) {
-      throw new LocalModelRuntimeFault('insufficient-memory', 'No hay memoria libre suficiente para iniciar Phoenix Local de forma segura.')
+    // Keep the prepared context pinned. A smaller allocated window can need less
+    // than the catalog estimate for the full model; use the existing conservative
+    // managed planner's weight and KV assumptions, not virtual memory as RAM.
+    const legacyRequired = model.estimatedRamBytes + MEMORY_HEADROOM_BYTES
+    const plannedRequired = managedRequiredMemory(model.sizeBytes, model.contextWindow, model.id)
+    const required = this.dependencies.resolveManagedContext !== undefined && model.sizeBytes > 0
+      ? plannedRequired : legacyRequired
+    const memoryFault = (free: number): LocalModelRuntimeFault => new LocalModelRuntimeFault(
+      'insufficient-memory', `No hay memoria libre suficiente para iniciar Phoenix Local de forma segura. RAM libre: ${Math.floor(free / 1e6)} MB; objetivo CPU: ${Math.ceil(required / 1e6)} MB. Se conserva el modelo y su contexto; no se utiliza memoria GPU sin verificar.`,
+    )
+    // Never prepare a new backend when even the host reserve cannot be kept.
+    const hostReserve = 2 * MEMORY_HEADROOM_BYTES
+    if (this.dependencies.freeMemoryBytes() < Math.min(required, hostReserve)) {
+      throw memoryFault(this.dependencies.freeMemoryBytes())
     }
 
     this.publishPhase('starting')
@@ -448,22 +464,43 @@ class RuntimeManager implements LocalModelRuntimeManager {
       try { accelerated = await this.dependencies.prepareAcceleratedRuntime() } catch { accelerated = undefined }
       if (accelerated === undefined) this.accelerationRetryAt = Date.now() + 600000
     }
-    const cpuCandidate = { executable: executablePath, flags: ['--n-gpu-layers', '0'] }
+    const cpuCandidate = { executable: executablePath, flags: ['--n-gpu-layers', '0'], gpu: false }
     const candidates = accelerated === undefined ? [cpuCandidate] : [
-      { executable: accelerated, flags: ['--n-gpu-layers', 'auto', '--fit', 'on', '--fit-target', '1024'] },
+      { executable: accelerated, flags: ['--n-gpu-layers', 'auto', '--fit', 'on', '--fit-target', '1024'], gpu: true },
       cpuCandidate,
     ]
+    const admit = async (candidate: typeof cpuCandidate): Promise<boolean> => {
+      const free = this.dependencies.freeMemoryBytes()
+      if (free >= required) return true
+      if (!candidate.gpu || free < hostReserve) return false
+      // Only credit verified dedicated VRAM, leaving device headroom and
+      // limiting the credit to offloadable weights. Integrated/shared memory
+      // and unmeasured devices cannot be counted twice.
+      let gpuFree: number | undefined
+      try { gpuFree = await this.dependencies.dedicatedGpuFreeBytes?.(candidate.executable) } catch { gpuFree = undefined }
+      if (gpuFree === undefined || !Number.isFinite(gpuFree) || gpuFree <= 0) return false
+      const credit = Math.min(Math.floor(model.sizeBytes * 0.75), Math.max(0, gpuFree - 1024 ** 3))
+      const latestFree = this.dependencies.freeMemoryBytes()
+      return latestFree >= hostReserve && latestFree + credit >= required
+    }
     // Prefer a verified DFlash pair automatically; retry ordinary inference if startup fails.
     let draft: string | undefined
-    try { draft = await this.dependencies.prepareDflashDraft?.(model.id) } catch { draft = undefined }
+    const roomForSpeculation = this.dependencies.freeMemoryBytes() >= required + MEMORY_HEADROOM_BYTES
+    if (roomForSpeculation) {
+      try { draft = await this.dependencies.prepareDflashDraft?.(model.id) } catch { draft = undefined }
+    }
     const speculativeFlags = draft !== undefined ? ['--spec-type', 'draft-dflash', '--spec-draft-model', draft]
-      : this.dependencies.speculativeNgram === true ? ['--spec-type', 'ngram-simple'] : []
+      : roomForSpeculation && this.dependencies.speculativeNgram === true ? ['--spec-type', 'ngram-simple'] : []
     const launchCandidates = speculativeFlags.length > 0
       ? candidates.flatMap(candidate => [
         { ...candidate, flags: [...candidate.flags, ...speculativeFlags] }, candidate,
       ]) : candidates
     let lastError: unknown
     for (const candidate of launchCandidates) {
+      if (!await admit(candidate) || (candidate.flags.includes('--spec-type') && this.dependencies.freeMemoryBytes() < required + MEMORY_HEADROOM_BYTES)) {
+        lastError ??= memoryFault(this.dependencies.freeMemoryBytes())
+        continue
+      }
       let handle: LocalServerHandle | undefined
       try {
         this.publishPhase('starting')
@@ -546,6 +583,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
     this.server = undefined
     try {
       await handle.stop()
+      // Replan at the next cold start, never resize a live prepared call.
+      this.contextPlan = undefined
     } finally {
       const phase = this.persistent.installedModelIds.includes(this.persistent.selectedModelId) ? 'ready' : 'not-installed'
       const { pid: _pid, port: _port, baseUrl: _baseUrl, error: _error, progress: _progress, ...rest } = this.current

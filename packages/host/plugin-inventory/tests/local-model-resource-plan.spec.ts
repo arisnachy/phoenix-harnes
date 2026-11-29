@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest'
+import { getLocalModel } from '../src/local-model/catalog.js'
+import { planLocalOllamaResources, retainResidentContext } from '../src/local-model/resource-plan.js'
+
+const GiB = 1024 ** 3
+const model = getLocalModel('qwen3.5-2b-ollama-q4-k-m')!
+const resident = { ...model, contextWindow: 16_384, residentContextWindow: 16_384, residentBytes: 4 * GiB, residentVramBytes: 2 * GiB }
+
+describe('local resource plan', () => {
+  it('reuses an admitted resident allocation without forcing GPU placement', () => {
+    expect(planLocalOllamaResources(resident, 5000, 12 * GiB, 32 * GiB)).toEqual({
+      contextTokens: 16_384, keepAlive: '30m',
+    })
+  })
+  it('shortens residency and reduces allocation only to a complete request budget under pressure', () => {
+    expect(planLocalOllamaResources(resident, 5000, GiB, 32 * GiB)).toEqual({
+      contextTokens: 8192, keepAlive: '2m',
+    })
+    expect(planLocalOllamaResources(resident, 5000, 4 * GiB, 32 * GiB).keepAlive).toBe('10m')
+  })
+  it('does not reuse an allocation beyond the admitted cap or without residency evidence', () => {
+    expect(planLocalOllamaResources({ ...resident, contextWindow: 8192 }, 5000, 12 * GiB, 32 * GiB).contextTokens).toBe(8192)
+    expect(planLocalOllamaResources({ ...resident, residentBytes: 0 }, 5000, 12 * GiB, 32 * GiB).contextTokens).toBe(8192)
+  })
+  it('avoids counting already loaded model weights twice without inventing free VRAM', () => {
+    expect(retainResidentContext(4096, 32768, resident, 6 * GiB, 32 * GiB)).toBe(16384)
+    expect(retainResidentContext(4096, 8192, resident, 6 * GiB, 32 * GiB)).toBe(8192)
+    expect(retainResidentContext(4096, 32768, resident, GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, undefined, resident, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, undefined, 6 * GiB, 32 * GiB)).toBe(4096)
+  })
+
+  it('treats nonfinite memory telemetry as unknown and keeps the request budget', () => {
+    expect(planLocalOllamaResources(resident, 5000, Number.NaN, 32 * GiB)).toEqual({
+      contextTokens: 8192, keepAlive: '2m',
+    })
+    expect(planLocalOllamaResources(resident, 5000, 12 * GiB, Number.NaN)).toEqual({
+      contextTokens: 16_384, keepAlive: '30m',
+    })
+  })
+  it('rejects missing, nonpositive and malformed residency evidence', () => {
+    expect(planLocalOllamaResources(model, 5000, 12 * GiB, 32 * GiB).contextTokens).toBe(8192)
+    expect(retainResidentContext(4096, 32768, {}, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, { residentContextWindow: 16384 }, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, { residentContextWindow: 0, residentBytes: GiB }, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, { residentContextWindow: 1.5, residentBytes: GiB }, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, { residentContextWindow: 16384, residentBytes: 0 }, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 0, resident, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 1.5, resident, 6 * GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, resident, Number.NaN, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, resident, 6 * GiB, Number.NaN)).toBe(4096)
+  })
+})

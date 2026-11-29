@@ -10,6 +10,41 @@ import {
 } from '../src/local-model/manager.js'
 import type { LocalModelPersistentState } from '../src/local-model/types.js'
 
+// Mock functions are standalone values, not unbound receiver methods.
+type MockDependencies = Omit<LocalModelRuntimeManagerDependencies,
+  | 'probeHealth'
+  | 'spawnServer'
+  | 'downloadArtifact'
+  | 'extractArchive'
+  | 'probeOllamaModel'
+  | 'remove'
+  | 'freeMemoryBytes'
+  | 'prepareAcceleratedRuntime'
+  | 'prepareDflashDraft'
+  | 'readOllamaThinking'
+  | 'listOllamaModels'
+  | 'pullOllamaModel'
+  | 'deleteOllamaModel'
+  | 'resolveManagedContext'
+  | 'dedicatedGpuFreeBytes'
+> & {
+  probeHealth: LocalModelRuntimeManagerDependencies['probeHealth']
+  spawnServer: LocalModelRuntimeManagerDependencies['spawnServer']
+  downloadArtifact: LocalModelRuntimeManagerDependencies['downloadArtifact']
+  extractArchive: LocalModelRuntimeManagerDependencies['extractArchive']
+  probeOllamaModel: LocalModelRuntimeManagerDependencies['probeOllamaModel']
+  remove: LocalModelRuntimeManagerDependencies['remove']
+  freeMemoryBytes: LocalModelRuntimeManagerDependencies['freeMemoryBytes']
+  prepareAcceleratedRuntime?: NonNullable<LocalModelRuntimeManagerDependencies['prepareAcceleratedRuntime']>
+  prepareDflashDraft?: NonNullable<LocalModelRuntimeManagerDependencies['prepareDflashDraft']>
+  readOllamaThinking?: NonNullable<LocalModelRuntimeManagerDependencies['readOllamaThinking']>
+  listOllamaModels?: NonNullable<LocalModelRuntimeManagerDependencies['listOllamaModels']>
+  pullOllamaModel?: NonNullable<LocalModelRuntimeManagerDependencies['pullOllamaModel']>
+  deleteOllamaModel?: NonNullable<LocalModelRuntimeManagerDependencies['deleteOllamaModel']>
+  resolveManagedContext?: NonNullable<LocalModelRuntimeManagerDependencies['resolveManagedContext']>
+  dedicatedGpuFreeBytes?: NonNullable<LocalModelRuntimeManagerDependencies['dedicatedGpuFreeBytes']>
+}
+
 function harness(initial?: Partial<LocalModelPersistentState>) {
   let persisted: LocalModelPersistentState = {
     mode: 'on-demand',
@@ -17,8 +52,8 @@ function harness(initial?: Partial<LocalModelPersistentState>) {
     installedModelIds: [],
     ...initial,
   }
-  const server: LocalServerHandle = { pid: 4242, stop: vi.fn(async () => undefined) }
-  const dependencies: LocalModelRuntimeManagerDependencies = {
+  const server = { pid: 4242, stop: vi.fn(async () => undefined) } satisfies LocalServerHandle
+  const dependencies: MockDependencies = {
     platform: 'win32',
     arch: 'x64',
     paths: createLocalModelPaths('C:\\PhoenixData\\local-models', 'win32'),
@@ -288,10 +323,10 @@ describe('LocalModelRuntimeManager', () => {
     const id = `ollama:${tag}`
     const { dependencies, readState } = harness()
     let physicallyInstalled = false
-    dependencies.probeOllamaModel = vi.fn(async model => {
+    dependencies.probeOllamaModel = vi.fn(async (model) => {
       if (!physicallyInstalled) throw new LocalModelRuntimeFault('ollama-model-missing', `missing ${model}`)
     })
-    dependencies.pullOllamaModel = vi.fn(async (_tag, onProgress) => {
+    dependencies.pullOllamaModel = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['pullOllamaModel']>>(async (_tag, onProgress) => {
       physicallyInstalled = true
       onProgress({ receivedBytes: 1_000, totalBytes: 1_000 })
     })
@@ -363,5 +398,45 @@ describe('managed GGUF adaptive context', () => {
     expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
     expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![1]).toEqual(expect.arrayContaining(['--ctx-size', '16384']))
     expect(dependencies.resolveManagedContext).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('adaptive startup admission under memory pressure', () => {
+  it('admits a verified GPU before rejecting a CPU-sized memory estimate', async () => {
+    const id = 'gemma-4-e2b-it-q4-0'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.freeMemoryBytes = vi.fn(() => 5_000_000_000)
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'gpu-server.exe')
+    dependencies.dedicatedGpuFreeBytes = vi.fn(async () => 6 * 1024 ** 3)
+    dependencies.prepareDflashDraft = vi.fn(async () => 'draft.gguf')
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    expect(dependencies.spawnServer).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![0]).toBe('gpu-server.exe')
+    expect(dependencies.prepareDflashDraft).not.toHaveBeenCalled()
+    expect(manager.selectedModelMetadata?.()?.id).toBe(id)
+  })
+
+  it('does not count unknown GPU memory or start an unsafe CPU fallback', async () => {
+    const id = 'gemma-4-e2b-it-q4-0'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.freeMemoryBytes = vi.fn(() => 5_000_000_000)
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'gpu-server.exe')
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await expect(manager.ensureRunning()).rejects.toMatchObject({ code: 'insufficient-memory' })
+    expect(dependencies.spawnServer).not.toHaveBeenCalled()
+  })
+
+  it('stops the failed GPU and does not launch CPU when RAM remains insufficient', async () => {
+    const id = 'gemma-4-e2b-it-q4-0'
+    const { dependencies, server } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.freeMemoryBytes = vi.fn(() => 5_000_000_000)
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'gpu-server.exe')
+    dependencies.dedicatedGpuFreeBytes = vi.fn(async () => 6 * 1024 ** 3)
+    vi.mocked(dependencies.probeHealth).mockRejectedValueOnce(new Error('GPU unavailable'))
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await expect(manager.ensureRunning()).rejects.toThrow()
+    expect(dependencies.spawnServer).toHaveBeenCalledTimes(1)
+    expect(server.stop).toHaveBeenCalledTimes(1)
   })
 })

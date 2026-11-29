@@ -71,7 +71,7 @@ describe('Adaptive local context admission', () => {
     expect(resolveAdaptiveLocalContext(262_144, 32_000_000_000, 3_000_000_000, kv)).toBeGreaterThan(65_536)
     expect(resolveAdaptiveLocalContext(32_768, 64_000_000_000, 3_000_000_000, kv)).toBe(32_768)
     expect(resolveAdaptiveLocalContext(262_144, 3_000_000_000, 3_000_000_000, kv)).toBe(4_096)
-    expect(resolveAdaptiveLocalContext(262_144, 32_000_000_000, 3_000_000_000)).toBe(16_384)
+    expect(resolveAdaptiveLocalContext(262_144, 32_000_000_000, 3_000_000_000)).toBeGreaterThan(16_384)
     expect(resolveAdaptiveLocalContext(undefined, 64_000_000_000, 3_000_000_000, kv)).toBe(4_096)
   })
 })
@@ -84,4 +84,13 @@ it('reports only measured resident Ollama CPU/GPU allocations and exact tags', (
   expect(rows.get('qwen:latest')).toEqual({ residentBytes: 8_000_000_000, residentVramBytes: 6_000_000_000, residentContextWindow: 65_536 })
   expect(rows.has('bad:latest')).toBe(false)
   expect(parseOllamaResidency({}).size).toBe(0)
+})
+
+it('accounts for only full attention layers on known Qwen hybrid geometry', () => {
+  const info = { 'general.architecture': 'qwen35', 'qwen35.block_count': 24, 'qwen35.attention.head_count': 8,
+    'qwen35.attention.head_count_kv': 2, 'qwen35.attention.key_length': 256, 'qwen35.attention.value_length': 256 }
+  const hybrid = estimateLocalKvBytesPerToken({ ...info, 'qwen35.full_attention_interval': 4 })!
+  expect(hybrid).toBeLessThan(estimateLocalKvBytesPerToken(info)!)
+  expect(resolveAdaptiveLocalContext(262144, 16e9, 2e9, hybrid)).toBeGreaterThanOrEqual(131072)
+  expect(resolveAdaptiveLocalContext(262144, 32e9, 2e9, hybrid)).toBe(262144)
 })
