@@ -225,6 +225,30 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
         </ol>
       ) : null}
       <div hidden={props.guided === true && stage !== 0}>
+      {protocols.includes('openai-completions') ? (
+        <div className={styles['field']}>
+          <span className={styles['fieldLabel']}>{t('localEnginePreset')}</span>
+          <p className={styles['advancedHint']}>{t('localEnginePresetHint')}</p>
+          <div className={styles['wizardNav']}>
+            {([{ id: 'strata-local', name: 'Strata' }, { id: 'localai-local', name: 'LocalAI' }] as const).map(engine => (
+              <button key={engine.id} type="button" className={styles['secondaryButton']}
+                disabled={profileDisabled || taken.includes(engine.id)}
+                onClick={() => {
+                  setRoute(engine.id)
+                  setDisplayName(engine.name)
+                  setBaseURL('http://127.0.0.1:8080/v1')
+                  setProtocol('openai-completions')
+                  // Never carry a different provider's credential or model ID
+                  // to a new endpoint. Discovery and saving remain explicit.
+                  setKeyDraft('')
+                  setModels([])
+                  setFailure(undefined)
+                  setCheckResult(undefined)
+                }}>{engine.name}</button>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <div className={styles['field']}>
         <span className={styles['fieldLabel']}>{t('customRoute')}</span>
         <input
