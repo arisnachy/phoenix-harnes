@@ -305,6 +305,24 @@ function isTextOnlyHumanBatch(messages: readonly UserMessage[]): boolean {
     && message.content.every(block => block.type === 'text'))
 }
 
+/** Exact small talk can ignore only explicitly attributed passive time/tmux
+ * observations at a fresh local turn. Unknown plugins, policy snapshots,
+ * attachments and control/resume messages remain on the full path.
+ * @param messages - Current inbox batch.
+ * @returns Whether the local conversational fast path is safe.
+ */
+export function isLocalGreetingWithObservations(messages: readonly UserMessage[]): boolean {
+  const human = messages.filter(message => message.source.kind === 'user')
+  if (!isTextOnlyHumanBatch(human) || !isConversationalFastPathText(directUserText(human))) return false
+  return messages.every(message => message.source.kind === 'user'
+    || (message.source.kind === 'plugin'
+      && (message.source.plugin === 'time-context' || message.source.plugin === 'tmux-context')
+      && message.source.form === 'snapshot'
+      && message.content.length > 0
+      && message.content.every(block => block.type === 'text')
+      && message.source.sections.every(section => section.name === 'time-context' || section.name === 'tmux-context')))
+}
+
 /** Remove adapter-derived values before plugins propose the next request config. */
 function requestProposal(header: EpochHeader): LlmCallConfig {
   if (header.adapterDefaults === undefined) return header.config
@@ -537,8 +555,9 @@ export class ReactLoopAgent implements Agent {
     const directText = directUserText(entering)
     const conversationalBoundary = firstTurnBoundary || userSteeringBoundary
     const fastConversation = conversationalBoundary
-      && isTextOnlyHumanBatch(entering)
-      && isConversationalFastPathText(directText)
+      && (isTextOnlyHumanBatch(entering) && isConversationalFastPathText(directText)
+        || (firstTurnBoundary && !resumeInterruptedWork && this.options.provider === 'phoenix-local'
+          && isLocalGreetingWithObservations(entering)))
     const contextualConversation = conversationalBoundary
       && isTextOnlyHumanBatch(entering)
       && !fastConversation
