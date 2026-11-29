@@ -19,7 +19,7 @@ function bind(id, fn) {
 }
 function resetProject() {
   active = null; cursor = 0; epoch++; pending = null
-  $('member-list').replaceChildren(); $('messages').replaceChildren(); $('project-title').textContent = 'Selecciona un proyecto'
+  $('content-panel').hidden=true; $('content-list').replaceChildren(); $('note-preview').textContent=''; $('new-note').reset(); $('new-file').reset(); $('member-list').replaceChildren(); $('messages').replaceChildren(); $('project-title').textContent = 'Selecciona un proyecto'
   $('compose').hidden = true; $('members').hidden = true; $('compose').reset()
 }
 function signedOut() {
@@ -38,8 +38,8 @@ async function loadProjects() {
     const button = document.createElement('button'); button.textContent = p.title + ' · ' + p.role
     button.addEventListener('click', () => {
       resetProject(); active = p; $('project-title').textContent = p.title
-      $('compose').hidden = p.role === 'viewer'; $('members').hidden = p.role !== 'owner'
-      refresh().catch(e => status(e.message)); loadMembers().catch(e => status(e.message))
+      $('compose').hidden = p.role === 'viewer'; $('members').hidden = p.role !== 'owner'; $('content-panel').hidden=false; $('new-note').hidden=p.role==='viewer'; $('new-file').hidden=p.role==='viewer'
+      refresh().catch(e => status(e.message)); loadMembers().catch(e => status(e.message)); loadContent().catch(e=>status(e.message))
     })
     $('projects').append(button)
     if (active?.id === p.id) {active = p; $('compose').hidden = p.role === 'viewer'; $('members').hidden = p.role !== 'owner'}
@@ -99,7 +99,7 @@ $('devices-refresh').addEventListener('click',async () => {
   } catch(e){status(e.message)}
 })
 setInterval(async () => {if(me){try{await api('me'); await refresh()}catch{signedOut()}}},1500)
-setInterval(async () => {if(me){try{await loadProjects(); await loadMembers()}catch{signedOut()}}},10000)
+setInterval(async () => {if(me){try{await loadProjects(); await loadMembers(); await loadContent()}catch{signedOut()}}},10000)
 loadIdentity().catch(e => status(e.message))
 
 async function loadMembers() {
@@ -132,3 +132,53 @@ async function loadAccounts() {
   }
 }
 $('accounts-refresh').addEventListener('click',()=>loadAccounts().catch(e=>status(e.message)))
+
+bind('change-password',async data=>{await api('password',data);signedOut()})
+async function loadContent(){
+  if(!active)return
+  const generation=epoch, projectId=active.id
+  const rows=await api('content?project='+encodeURIComponent(projectId))
+  if(generation!==epoch)return
+  $('content-list').replaceChildren()
+  for(const item of rows){
+    const row=document.createElement('div'), open=document.createElement('button')
+    open.textContent=(item.kind==='note'?'Nota: ':'Archivo: ')+item.name
+    open.onclick=async()=>{
+      try{
+        const data=await api('content/item?project='+encodeURIComponent(projectId)+'&id='+encodeURIComponent(item.id))
+        if(generation!==epoch)return
+        if(data.kind==='note') $('note-preview').textContent=data.payload
+        else {
+          const a=document.createElement('a')
+          const bytes=Uint8Array.from(atob(data.payload),c=>c.charCodeAt(0))
+          const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}))
+          a.href=url; a.download=data.name.replace(/[\\/]/g,'_'); a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000)
+        }
+      }catch(e){status(e.message)}
+    }
+    row.append(open)
+    if(active.role==='owner'||(active.role==='editor'&&item.author_id===me?.id)){
+      const remove=document.createElement('button');remove.textContent='Eliminar'
+      remove.onclick=async()=>{if(generation!==epoch||!confirm('¿Eliminar este elemento?'))return;try{await api('content/delete',{projectId,id:item.id});if(generation===epoch){$('note-preview').textContent='';await loadContent()}}catch(e){status(e.message)}}
+      row.append(remove)
+    }
+    $('content-list').append(row)
+  }
+}
+bind('new-note',async data=>{
+  if(!active)return
+  const generation=epoch
+  await api('content',{...data,projectId:active.id,kind:'note'})
+  if(generation===epoch){$('new-note').reset();await loadContent()}
+})
+bind('new-file',async data=>{
+  if(!active)return
+  const projectId=active.id,generation=epoch,file=data.file
+  if(!file||file.size<1||file.size>150000)throw Error('El archivo debe tener entre 1 y 150000 bytes')
+  const bytes=new Uint8Array(await file.arrayBuffer())
+  if(generation!==epoch)return
+  let raw=''
+  for(const byte of bytes)raw+=String.fromCharCode(byte)
+  await api('content',{projectId,kind:'file',name:file.name,payload:btoa(raw)})
+  if(generation===epoch){$('new-file').reset();await loadContent()}
+})
