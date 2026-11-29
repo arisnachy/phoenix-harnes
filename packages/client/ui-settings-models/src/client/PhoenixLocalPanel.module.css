@@ -229,3 +229,36 @@
 .studioMetric span { font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .studioMetric strong { font-size: 18px; font-variant-numeric: tabular-nums; }
 @media (max-width: 520px) { .panel { padding: 12px; } .studio { padding: 10px; } .directoryRow { flex-wrap: wrap; } }
+
+/* Control Center v2 — scoped to full-screen settings, preserving focused dialogs. */
+
+:global([data-phoenix-settings-page]) .panel { width: 100%; max-width: none; margin: 0; padding: 0; gap: 17px; border: 0; border-radius: 0; background: transparent; }
+:global([data-phoenix-settings-page]) .title { font-size: 26px; line-height: 1.25; font-weight: 600; letter-spacing: -.025em; }
+:global([data-phoenix-settings-page]) .studioMetrics { border-block: 1px solid var(--dsw-alias-border-l2); gap: 12px; }
+:global([data-phoenix-settings-page]) .studioMetric { padding: 12px 0; border: 0; background: transparent; border-radius: 0; }
+:global([data-phoenix-settings-page]) .studioMetric strong { font-size: 22px; font-weight: 550; }
+:global([data-phoenix-settings-page]) .studio, :global([data-phoenix-settings-page]) .library { padding: 16px 0; border: 0; border-top: 1px solid var(--dsw-alias-border-l2); border-radius: 0; background: transparent; }
+:global([data-phoenix-settings-page]) .sourceTabs { padding: 0; gap: 18px; border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); border-radius: 0; background: transparent; }
+:global([data-phoenix-settings-page]) .sourceTabs button { flex: 0 1 auto; padding: 9px 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; }
+:global([data-phoenix-settings-page]) .sourceTabs button[aria-pressed='true'] { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); background: transparent; }
+:global([data-phoenix-settings-page]) .libraryGrid { grid-template-columns: minmax(0,1fr); gap: 0; }
+:global([data-phoenix-settings-page]) .libraryCard { flex-direction: row; align-items: center; padding: 10px 0; border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); border-radius: 0; background: transparent; }
+:global([data-phoenix-settings-page]) .field select { min-height: 34px; }
+:global([data-phoenix-settings-page]) .facts { border-top: 1px solid var(--dsw-alias-border-l2); }
+:global([data-phoenix-settings-page]) .studioFallback { border-top: 1px solid var(--dsw-alias-border-l2); }
+.sectionLinks { display: none; }
+:global([data-phoenix-settings-page]) .sectionLinks { display: flex; gap: 18px; flex-wrap: wrap; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+.sectionLinks button { border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; padding: 8px 0; cursor: pointer; }
+.sectionLinks button:hover, .sectionLinks button:focus-visible { color: var(--dsw-alias-brand-primary); text-decoration: underline; }
+.sectionAnchor { min-width: 0; display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 12px; }
+@media(max-width:520px) { :global([data-phoenix-settings-page]) .libraryCard { flex-wrap: wrap; } :global([data-phoenix-settings-page]) .title { font-size: 21px; } }
+
+:global([data-phoenix-settings-page]) .sectionAnchor[data-studio-hidden='true'] { display: none; }
+.sectionLinks button[aria-pressed='true'] { color: var(--dsw-alias-brand-primary); border-bottom: 2px solid var(--dsw-alias-brand-primary); font-weight: 600; }
+.installedList { display: none; }
+:global([data-phoenix-settings-page]) .installedList { display: grid; gap: 0; }
+.installedList:empty { display: none; }
+.installedRow { display: flex; align-items: center; gap: 12px; padding: 12px 0; width: 100%; border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.installedRow:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.installedRow:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.installedRow:disabled { opacity: .6; cursor: default; }

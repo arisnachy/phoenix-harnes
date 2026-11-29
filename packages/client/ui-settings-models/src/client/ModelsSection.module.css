@@ -1095,3 +1095,12 @@ select.input {
   .modelWizardDialog { width: calc(100vw - 16px); max-height: 92dvh; border-radius: 14px; }
   .modelWizardDialog .wizardStep, .modelWizardDialog .wizardStepActive { font-size: 10px; }
 }
+
+/* Control Center v2 — scoped to full-screen settings, preserving focused dialogs. */
+
+:global([data-phoenix-settings-page]) .section { max-width: none; width: 100%; gap: 14px; }
+:global([data-phoenix-settings-page]) .title { font-size: 26px; font-weight: 600; letter-spacing: -.025em; }
+:global([data-phoenix-settings-page]) .authorizationPanel, :global([data-phoenix-settings-page]) .rowCard, :global([data-phoenix-settings-page]) .addCard, :global([data-phoenix-settings-page]) .setupCard { border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); border-radius: 0; background: transparent; padding: 13px 0; }
+:global([data-phoenix-settings-page]) .editor { background: transparent; padding: 12px 0; }
+:global([data-phoenix-settings-page]) .modelEntry { border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); border-radius: 0; padding: 8px 0; }
+:global([data-phoenix-settings-page]) .rows { gap: 0; }

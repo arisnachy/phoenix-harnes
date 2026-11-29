@@ -589,3 +589,15 @@
 .overviewList li span { font-weight:550; font-size:13px; overflow-wrap:anywhere; }
 .overviewList li code { font-size:11px; text-align:right; color:var(--dsw-alias-label-secondary, #666); overflow-wrap:anywhere; }
 @media(max-width:640px) { .overviewList li { flex-direction:column; gap:3px; } .overviewList li code { text-align:left; } }
+
+/* Control Center v2 — scoped to full-screen settings, preserving focused dialogs. */
+
+:global([data-phoenix-settings-page]) .section { max-width: none; }
+:global([data-phoenix-settings-page]) .title { font-size: 26px; font-weight: 600; letter-spacing: -.025em; }
+:global([data-phoenix-settings-page]) .cards { grid-template-columns: minmax(0,1fr); grid-auto-rows: auto; gap: 0; }
+:global([data-phoenix-settings-page]) .card { border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); border-radius: 0; background: transparent; }
+:global([data-phoenix-settings-page]) .cardActive { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, transparent); }
+:global([data-phoenix-settings-page]) .cardBroken { border-bottom-color: var(--dsw-alias-state-error-primary); }
+:global([data-phoenix-settings-page]) .cardMain { padding: 12px 8px; gap: 5px; }
+:global([data-phoenix-settings-page]) .cardDesc { min-height: 0; }
+:global([data-phoenix-settings-page]) .cardFoot { border-top: 0; }

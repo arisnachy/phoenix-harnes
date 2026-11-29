@@ -201,7 +201,7 @@ export function EclipseRoutingPanel(props: {
       {route !== undefined && models.length === 0 ? <p className={css.hint}>{route.provider} / {route.model}</p> : null}
       <label className={css.label} htmlFor={`eclipse-effort-${role}`}>{props.t('eclipseReasoning')}</label>
       <select id={`eclipse-effort-${role}`} className={css.input} value={route?.reasoningEffort ?? ''}
-        disabled={!state.writable || working || route === undefined}
+        disabled={!state.writable || working || catalogLoading || route === undefined || found === undefined}
         onChange={(event) => { updateEffort(role, event.target.value) }}>
         <option value="">{props.t(draft.mode === 'hybrid' ? 'eclipseAdaptiveEffort' : 'eclipseDefaultEffort')}</option>
         {route?.reasoningEffort !== undefined && !supported.includes(route.reasoningEffort)
@@ -286,6 +286,7 @@ export function EclipseRoutingPanel(props: {
       <option value="hybrid">{props.t('eclipseHybrid')}</option>
       <option value="manual">{props.t('eclipseManual')}</option>
     </select>
+    <h3 className={css.routeHeading}>{props.t('eclipseRouteHeading')}</h3>
     <div className={css.roles}>{ROLES.map(field)}</div>
     <label className={css.label} htmlFor="eclipse-strategy">{props.t('eclipseStrategy')}</label>
     <select id="eclipse-strategy" className={css.input} value={draft.escalationSensitivity ?? 'adaptive'}
