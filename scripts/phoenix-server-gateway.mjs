@@ -41,7 +41,7 @@ async function readJSON(req) {
   return value
 }
 
-export function createGateway(domain, { origin, html, javascript, css, clock = Date.now }) {
+export function createGateway(domain, { origin, html, javascript, css, agentBridge, clock = Date.now }) {
   const configured = new URL(origin)
   if (configured.protocol !== 'https:' || configured.origin !== origin || configured.username || configured.password) throw new Error('HTTPS origin required')
   let minute = -1, attempts = 0, running = 0
@@ -73,6 +73,12 @@ export function createGateway(domain, { origin, html, javascript, css, clock = D
         if (url.pathname === '/server/members') return send(res, 200, domain.listMembers(session,url.searchParams.get('project')))
         if (url.pathname === '/server/content') return send(res,200,domain.listContent(session,url.searchParams.get('project')))
         if (url.pathname === '/server/content/item') return send(res,200,domain.readContent(session,url.searchParams.get('project'),url.searchParams.get('id')))
+        if (url.pathname === '/server/agents') {domain.whoami(session); return send(res,200,{available:!!agentBridge})}
+        if (url.pathname === '/server/agent/status') {
+          domain.whoami(session)
+          if(!agentBridge)return send(res,503,{error:'scoped agent runtime unavailable'})
+          return send(res,200,agentBridge.status(session,url.searchParams.get('project'),url.searchParams.get('id')))
+        }
         if (url.pathname === '/server/devices') return send(res, 200, domain.devices(session))
         if (url.pathname === '/server/messages') return send(res, 200, domain.readMessages(session, url.searchParams.get('project'), Number(url.searchParams.get('after') ?? '0')))
         return send(res, 404, { error: 'not found' })
@@ -100,13 +106,17 @@ export function createGateway(domain, { origin, html, javascript, css, clock = D
         }
         case '/server/content': result=domain.addContent(session,body.projectId,body.kind,body.name,body.payload); break
         case '/server/content/delete': domain.deleteContent(session,body.projectId,body.id); break
+        case '/server/agent/submit':
+        case '/server/agent/cancel':
+          if(!agentBridge)return send(res,503,{error:'scoped agent runtime unavailable'})
+          result=url.pathname.endsWith('/submit')?agentBridge.submit(session,body.projectId,body.sourceSequence):agentBridge.cancel(session,body.projectId,body.id);break
         case '/server/invite': result = domain.inviteAccount(session, body.username); break
         case '/server/renew-invitation': result = domain.renewInvitation(session,body.userId); break
-        case '/server/suspend': domain.suspendAccount(session, body.userId); break
+        case '/server/suspend': domain.suspendAccount(session, body.userId); agentBridge?.revoke({userId:body.userId}); break
         case '/server/revoke-device': domain.revokeDevice(session, body.deviceId); break
         case '/server/projects': result = domain.createProject(session, body.title); break
-        case '/server/grant': domain.grantProject(session, body.projectId, body.userId, body.role); break
-        case '/server/revoke': domain.revokeProject(session, body.projectId, body.userId); break
+        case '/server/grant': domain.grantProject(session, body.projectId, body.userId, body.role); if(body.role==='viewer') agentBridge?.revoke({projectId:body.projectId,userId:body.userId}); break
+        case '/server/revoke': domain.revokeProject(session, body.projectId, body.userId); agentBridge?.revoke({projectId:body.projectId,userId:body.userId}); break
         case '/server/messages': result = domain.appendMessage(session, body.projectId, body.requestId, body.body); break
         default: return send(res, 404, { error: 'not found' })
       }
