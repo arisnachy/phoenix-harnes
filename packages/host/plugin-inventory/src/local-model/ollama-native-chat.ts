@@ -36,6 +36,7 @@ interface NativeBridgeRequest {
   readonly model: string
   /** Only an ordinary Phoenix Local chat turn may get one extra native pass. */
   readonly allowContinuation: boolean
+  readonly promptChars: number
 }
 
 /** Classified native Ollama conversion error with an HTTP status and stable code. */
@@ -47,6 +48,41 @@ export class NativeOllamaChatError extends Error {
   ) {
     super(message)
     this.name = 'NativeOllamaChatError'
+  }
+}
+
+// Bounded per-model calibration from real first-pass prompt usage. Only numeric
+// counters are kept; no conversation content or cross-model assumptions.
+const promptRatios = new Map<string, { ratio: number; at: number }>()
+
+/** Conservative estimate adjusted by recent model-reported prompt evaluations.
+ * @param model - Exact Ollama model tag.
+ * @param chars - Serialized prompt and schema length.
+ * @returns Estimated prompt tokens, excluding separately reserved framing.
+ */
+export function estimateNativePromptTokens(model: string, chars: number): number {
+  const observed = promptRatios.get(model)
+  const ratio = observed !== undefined && Date.now() - observed.at < 24 * 60 * 60_000
+    ? observed.ratio : 1 / 3.5
+  return Math.ceil(Math.max(0, chars) * Math.max(1 / 3.5, ratio))
+}
+
+/** Learn only from actual first-pass usage, ignoring tiny/noisy or missing samples.
+ * @param model - Exact model tag.
+ * @param chars - Serialized prompt character count.
+ * @param tokens - Native prompt_eval_count.
+ */
+export function observeNativePromptTokens(model: string, chars: number, tokens: number | undefined): void {
+  if (!Number.isSafeInteger(chars) || chars < 512 || tokens === undefined
+    || !Number.isSafeInteger(tokens) || tokens <= 0 || tokens > chars * 4) return
+  const previous = promptRatios.get(model)
+  const ratio = Math.min(2, Math.max(1 / 3.5, tokens / chars * 1.1,
+    previous !== undefined && Date.now() - previous.at < 24 * 60 * 60_000 ? previous.ratio * 0.98 : 0))
+  promptRatios.delete(model)
+  promptRatios.set(model, { ratio, at: Date.now() })
+  if (promptRatios.size > 128) {
+    const oldest = promptRatios.keys().next().value
+    if (oldest !== undefined) promptRatios.delete(oldest)
   }
 }
 
@@ -166,7 +202,7 @@ export function toNativeOllamaChat(
   const promptChars = JSON.stringify(messages).length
     + (Array.isArray(request['tools']) ? JSON.stringify(request['tools']).length : 0)
   const framingReserve = Math.min(4_096, Math.floor(model.contextWindow / 8))
-  const requiredTokens = Math.ceil(promptChars / 3.5) + outputTokens + framingReserve
+  const requiredTokens = estimateNativePromptTokens(model.ollamaModel, promptChars) + outputTokens + framingReserve
   if (requiredTokens > model.contextWindow) {
     throw new NativeOllamaChatError(
       `El turno necesita aproximadamente ${requiredTokens} tokens pero ${model.ollamaModel} tiene ${model.contextWindow} asignados. Reduce historial/herramientas o selecciona un modelo con más contexto.`,
@@ -191,6 +227,7 @@ export function toNativeOllamaChat(
     model: model.ollamaModel,
     stream,
     allowContinuation,
+    promptChars,
     payload: {
       model: model.ollamaModel,
       messages,
@@ -317,6 +354,7 @@ export async function relayNativeOllamaChat(
 
   if (!request.stream) {
     const initial = await upstream.json() as NativeChatChunk
+    observeNativePromptTokens(request.model, request.promptChars, initial.prompt_eval_count)
     let raw = initial
     if (request.allowContinuation && initial.done_reason === 'length'
       && (initial.message?.content ?? '').trim()
@@ -428,6 +466,7 @@ export async function relayNativeOllamaChat(
     if (terminal === undefined) {
       throw new NativeOllamaChatError('La transmisión de Ollama terminó sin evento final.', 502, 'ollama_truncated_stream')
     }
+    if (pass === 0) observeNativePromptTokens(request.model, request.promptChars, terminal.prompt_eval_count)
     totalInput += terminal.prompt_eval_count ?? 0
     totalOutput += terminal.eval_count ?? 0
     if (pass === 0 && request.allowContinuation && terminal.done_reason === 'length'
