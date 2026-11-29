@@ -53,7 +53,8 @@ function client(initial = snapshot()): PhoenixLocalModelClient & { calls: Record
       return current
     }),
     uninstall: vi.fn(async (modelId: string) => {
-      current = snapshot({ ...current, selectedModelId: modelId, installedModelIds: [], phase: 'not-installed' })
+      const remaining = current.installedModelIds.filter(id => id !== modelId)
+      current = snapshot({ ...current, installedModelIds: remaining, phase: remaining.includes(current.selectedModelId) ? 'ready' : 'not-installed' })
       return current
     }),
     setThinking: vi.fn(async (thinking: boolean | string | null) => {
@@ -82,6 +83,7 @@ describe('PhoenixLocalPanel', () => {
     fireEvent.click(within(confirmation).getByRole('button', { name: localEn.uninstallConfirm }))
     await waitFor(() => { expect(local.calls.uninstall).toHaveBeenCalledWith('qwen3.5-4b-q4-k-m') })
     expect(local.calls.setDefaultModel).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /^Gemma 4 E2B-it Q4_0/ }).getAttribute('aria-pressed')).toBe('true')
   })
   it('distinguishes Ollama deletion from unlinking and blocks removals while running', async () => {
     const id = 'ollama:gemma4:e2b'
@@ -93,7 +95,7 @@ describe('PhoenixLocalPanel', () => {
     render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
     const deleteButton = await screen.findByRole<HTMLButtonElement>('button', { name: localEn.studioDeleteModel.replace('{model}', 'Gemma Ollama') })
     expect(deleteButton.disabled).toBe(true)
-    fireEvent.click(within(screen.getByText(localEn.studioStopBeforeRemoval).parentElement!).getByRole('button', { name: localEn.stop }))
+    fireEvent.click(screen.getByRole('button', { name: localEn.studioStopBeforeRemoval }))
     await waitFor(() => { expect(deleteButton.disabled).toBe(false) })
     fireEvent.click(deleteButton)
     expect(remove).not.toHaveBeenCalled()
@@ -105,7 +107,7 @@ describe('PhoenixLocalPanel', () => {
   it('selects an actually installed model and switches the real studio views', async () => {
     const local = client(snapshot({ installedModelIds: ['qwen3.5-4b-q4-k-m'], phase: 'ready' }))
     render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
-    const installed = await screen.findByRole('button', { name: /Qwen3.5-4B Q4_K_M/ })
+    const installed = await screen.findByRole('button', { name: /^Qwen3\.5-4B Q4_K_M(?:\s|$)/ })
     fireEvent.click(installed)
     await waitFor(() => { expect(local.calls.setDefaultModel).toHaveBeenCalledWith('qwen3.5-4b-q4-k-m') })
     const runtime = screen.getByRole('button', { name: localEn.studioTabRuntime })

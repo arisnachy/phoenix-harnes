@@ -269,7 +269,7 @@
 :global([data-phoenix-settings-page]) .studioMetric { padding: 9px 0; }
 :global([data-phoenix-settings-page]) .sectionLinks button { border-radius: 0; padding: 10px 1px; }
 :global([data-phoenix-settings-page]) .sectionLinks button[aria-pressed='true'] { border-color: var(--dsw-alias-brand-primary); }
-:global([data-phoenix-settings-page]) .legacyPicker, :global([data-phoenix-settings-page]) .legacyRemoval, :global([data-phoenix-settings-page]) .actions[data-runtime-actions='false'] { display: none; }
+:global([data-phoenix-settings-page]) .legacyRemoval, :global([data-phoenix-settings-page]) .actions[data-runtime-actions='false'] { display: none; }
 .installedToolbar { display: flex; gap: 10px; align-items: center; margin: 5px 0 6px; }
 .installedToolbar input { flex: 1; min-width: 0; box-sizing: border-box; height: 34px; padding: 6px 11px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 18px; background: transparent; color: inherit; font: inherit; font-size: 12px; }
 .managedRow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 0; border-bottom: 1px solid var(--dsw-alias-border-l2); }
