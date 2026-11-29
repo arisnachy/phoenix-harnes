@@ -181,7 +181,9 @@ export function summarizeEvolutionEvents(events: readonly { type: string; data: 
     ...(failed >= 2 ? ['review-blocked-turns'] : []),
   ]
   return { schema:'phoenix.evolution.session-metrics.v1', scope:'calling-session-recent-events',
-    sampledEvents: recent.length, truncated: events.length > recent.length,
+    sampledEvents: recent.length, totalSessionEvents: events.length, sampleLimit: 128,
+    truncated: events.length > recent.length, observedOutcomes: completed + failed + aborted + results,
+    interpretation: 'Recent session events only; zero observed failures is not a health certification. No verified outcome or complete history is implied.',
     completedTurns: completed, failedTurns: failed, abortedTurns: aborted,
     toolCalls: calls, toolResults: results, toolErrors, retries,
     qualityVerified: false, recommendations, rawRowsRetained: 0, writes: 0 }
