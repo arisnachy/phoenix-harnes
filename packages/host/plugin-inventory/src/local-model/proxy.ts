@@ -137,6 +137,7 @@ async function forward(
   response: ServerResponse,
   options: LocalProxyOptions,
 ): Promise<void> {
+  let releaseInference: (() => void) | undefined
   let clearIdleTimer: (() => void) | undefined
   let isOllama = false
   try {
@@ -197,6 +198,7 @@ async function forward(
       })
       return
     }
+    releaseInference = manager.acquireInference?.(runtime.selectedModelId)
     const backendBaseUrl = await manager.ensureRunning()
     if (response.destroyed) return
     // Starting a managed backend can await a download/process health check.
@@ -325,6 +327,7 @@ async function forward(
     }))
   } finally {
     clearIdleTimer?.()
+    releaseInference?.()
   }
 }
 

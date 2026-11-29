@@ -440,3 +440,50 @@ describe('adaptive startup admission under memory pressure', () => {
     expect(server.stop).toHaveBeenCalledTimes(1)
   })
 })
+
+
+describe('hot model removal', () => {
+  const active = 'gemma-4-e2b-it-q4-0'
+  const other = 'qwen3.5-4b-q4-k-m'
+  it('removes an inactive GGUF while preserving the running model and its endpoint', async () => {
+    const { dependencies, server } = harness({ selectedModelId: active, installedModelIds: [active, other] })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    const before = manager.snapshot()
+    const release = manager.acquireInference?.(active)
+    try {
+      const after = await manager.uninstall(other)
+      expect(after).toMatchObject({ phase: 'running', selectedModelId: active, pid: before.pid, baseUrl: before.baseUrl, installedModelIds: [active] })
+      expect(server.stop).not.toHaveBeenCalled()
+    } finally { release?.() }
+  })
+  it('does not interrupt inference when the selected model is removed', async () => {
+    const { dependencies, server } = harness({ selectedModelId: active, installedModelIds: [active, other] })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    const release = manager.acquireInference?.(active)
+    try {
+      await expect(manager.uninstall(active)).rejects.toMatchObject({ code: 'local-model-busy' })
+      expect(server.stop).not.toHaveBeenCalled()
+      expect(dependencies.remove).not.toHaveBeenCalled()
+    } finally { release?.() }
+    const after = await manager.uninstall(active)
+    expect(after).toMatchObject({ phase: 'running', selectedModelId: other, installedModelIds: [other] })
+    expect(server.stop).toHaveBeenCalledTimes(1)
+  })
+  it('deletes an unrelated Ollama tag without stopping a managed GGUF', async () => {
+    const tag = 'hot-removal-test:latest'
+    const id = `ollama:${tag}`
+    const { dependencies, server } = harness({ selectedModelId: active, installedModelIds: [active, id] })
+    let deleted = false
+    dependencies.listOllamaModels = vi.fn(async () => deleted ? [] : [{ tag, sizeBytes: 1000, estimatedRamBytes: 2000, contextWindow: 4096, maxTokens: 256 }])
+    dependencies.deleteOllamaModel = vi.fn(async () => { deleted = true })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.refreshCatalog()
+    await manager.ensureRunning()
+    const after = await manager.deleteOllamaModel(id)
+    expect(after).toMatchObject({ phase: 'running', selectedModelId: active, installedModelIds: [active] })
+    expect(dependencies.deleteOllamaModel).toHaveBeenCalledWith(tag)
+    expect(server.stop).not.toHaveBeenCalled()
+  })
+})

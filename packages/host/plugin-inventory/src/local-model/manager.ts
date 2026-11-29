@@ -73,6 +73,8 @@ export interface LocalModelRuntimeManager {
   install(modelId: string): Promise<LocalModelRuntimeSnapshot>
   start(): Promise<LocalModelRuntimeSnapshot>
   ensureRunning(): Promise<string>
+  /** Hold a lease until the proxy finishes forwarding a request. */
+  acquireInference?(modelId: string): () => void
   stop(): Promise<LocalModelRuntimeSnapshot>
   uninstall(modelId: string): Promise<LocalModelRuntimeSnapshot>
   setMode(mode: LocalModelMode): Promise<LocalModelRuntimeSnapshot>
@@ -121,6 +123,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private accelerationRetryAt = 0
   private contextPlan: { modelId: string; contextWindow: number } | undefined
   private ensureRunningPromise: Promise<string> | undefined
+  private inferenceCount = 0
+  private removalInProgress = false
+  private selectedRemoval = false
   private lastOllamaCatalogRead = 0
   private ollamaCatalogInflight: Promise<LocalModelRuntimeSnapshot> | undefined
 
@@ -209,6 +214,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   /** Persist only a native mode supported by the selected local artifact. */
   async setThinking(thinking: LocalThinking): Promise<LocalModelRuntimeSnapshot> {
+    this.assertNoRemoval()
     const model = getLocalModel(this.persistent.selectedModelId)
     if (model === undefined) {
       throw new LocalModelRuntimeFault('invalid-thinking', 'No hay un modelo local seleccionado.')
@@ -294,6 +300,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async install(modelId: string): Promise<LocalModelRuntimeSnapshot> {
+    this.assertNoRemoval()
     const requested = getLocalModel(modelId)
     const model = requested ?? (modelId.startsWith('ollama:')
       ? registerOllamaCandidate(modelId.slice('ollama:'.length)) : undefined)
@@ -382,6 +389,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async start(): Promise<LocalModelRuntimeSnapshot> {
+    if (this.selectedRemoval) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
     // Refresh even the pinned Ollama model before its first request so the
     // effective runtime window reflects the installed tag and host memory.
     const selected = getLocalModel(this.persistent.selectedModelId)
@@ -544,6 +552,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async ensureRunning(): Promise<string> {
+    if (this.selectedRemoval) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
     if (this.persistent.mode === 'off') {
       throw new LocalModelRuntimeFault('local-model-disabled', 'Phoenix Local está apagado en Settings.')
     }
@@ -593,50 +602,92 @@ class RuntimeManager implements LocalModelRuntimeManager {
     return this.snapshot()
   }
 
-  /** Physical removal is deliberately separate from unlinking a Phoenix model. */
-  async deleteOllamaModel(modelId: string): Promise<LocalModelRuntimeSnapshot> {
-    const model = getLocalModel(modelId)
-    if (model?.backend !== 'ollama' || this.dependencies.deleteOllamaModel === undefined) {
-      throw new LocalModelRuntimeFault('invalid-model', 'Solo se puede borrar un modelo Ollama confirmado.')
+  acquireInference(modelId: string): () => void {
+    if (this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está cambiando. Reintenta la solicitud.')
     }
-    if (this.current.phase === 'running' && modelId === this.persistent.selectedModelId) await this.stop()
-    await this.dependencies.deleteOllamaModel(model.ollamaModel)
-    const installedModelIds = this.persistent.installedModelIds.filter(id => id !== modelId)
-    await this.savePersistent({ ...this.persistent, installedModelIds })
-    forgetOllamaCandidate(modelId)
-    this.lastOllamaCatalogRead = 0
-    await this.refreshCatalog()
-    const phase = installedModelIds.includes(this.persistent.selectedModelId) ? 'ready' : 'not-installed'
-    this.publish({ ...this.current, phase })
-    return this.snapshot()
+    this.inferenceCount++
+    let released = false
+    return () => { if (!released) { released = true; this.inferenceCount-- } }
+  }
+
+  private assertNoRemoval(): void {
+    if (this.removalInProgress) throw new LocalModelRuntimeFault('local-model-busy', 'Hay una eliminación de modelo en curso.')
+  }
+
+  /** Physical removal remains separate from a non-destructive unlink. */
+  async deleteOllamaModel(modelId: string): Promise<LocalModelRuntimeSnapshot> {
+    return this.removeModel(modelId, true)
   }
 
   async uninstall(modelId: string): Promise<LocalModelRuntimeSnapshot> {
+    return this.removeModel(modelId, false)
+  }
+
+  private async removeModel(modelId: string, physicalOllama: boolean): Promise<LocalModelRuntimeSnapshot> {
+    this.assertNoRemoval()
+    if (['installing', 'starting', 'stopping'].includes(this.current.phase) || this.ensureRunningPromise !== undefined) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Espera a que termine el cambio de estado del motor.')
+    }
     const model = getLocalModel(modelId)
     if (model === undefined) throw new LocalModelRuntimeFault('unknown-model', `Modelo local desconocido: ${modelId}`)
-    if (modelId === this.persistent.selectedModelId && this.current.phase === 'running') await this.stop()
-    if (model.backend === 'ollama') {
-      // Unlink Phoenix only; never delete or modify a user-owned Ollama model.
-      const installedModelIds = this.persistent.installedModelIds.filter(id => id !== modelId)
-      await this.savePersistent({ ...this.persistent, installedModelIds })
-      const phase = installedModelIds.includes(this.persistent.selectedModelId) ? 'ready' : 'not-installed'
-      this.publish({ ...this.current, phase })
-      return this.snapshot()
+    if (physicalOllama && (model.backend !== 'ollama' || this.dependencies.deleteOllamaModel === undefined)) {
+      throw new LocalModelRuntimeFault('invalid-model', 'Solo se puede borrar un modelo Ollama confirmado.')
     }
-    const modelPath = this.modelPath(modelId)
-    await this.dependencies.remove(assertManagedLocalModelPath(this.dependencies.paths, modelPath), { force: true })
-    const installedModelIds = this.persistent.installedModelIds.filter(id => id !== modelId)
-    await this.savePersistent({ ...this.persistent, installedModelIds })
-    if (installedModelIds.length === 0) {
-      await this.dependencies.remove(assertManagedLocalModelPath(this.dependencies.paths, this.dependencies.paths.runtimesDir), { recursive: true, force: true })
-      await this.dependencies.remove(assertManagedLocalModelPath(this.dependencies.paths, this.dependencies.paths.downloadsDir), { recursive: true, force: true })
+    const selected = getLocalModel(this.persistent.selectedModelId)
+    const sameOllama = physicalOllama && model.backend === 'ollama' && selected?.backend === 'ollama'
+      && comparableOllamaTag(model.ollamaModel) === comparableOllamaTag(selected.ollamaModel)
+    const removesSelected = modelId === this.persistent.selectedModelId || sameOllama
+    if (removesSelected && this.inferenceCount > 0) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'El modelo está respondiendo. Espera a que termine la solicitud antes de eliminarlo.')
     }
-    const phase = installedModelIds.includes(this.persistent.selectedModelId) ? 'ready' : 'not-installed'
-    this.publish({ ...this.current, phase })
+    const wasRunning = this.current.phase === 'running'
+    this.removalInProgress = true
+    this.selectedRemoval = removesSelected
+    let restart = false
+    try {
+      if (removesSelected && (wasRunning || this.server !== undefined)) await this.stop()
+      if (physicalOllama && model.backend === 'ollama') {
+        await this.dependencies.deleteOllamaModel!(model.ollamaModel)
+      } else if (model.backend !== 'ollama') {
+        await this.dependencies.remove(assertManagedLocalModelPath(this.dependencies.paths, this.modelPath(modelId)), { force: true })
+      }
+      const installedModelIds = this.persistent.installedModelIds.filter(id => {
+        if (id === modelId) return false
+        const entry = getLocalModel(id)
+        return !(physicalOllama && model.backend === 'ollama' && entry?.backend === 'ollama'
+          && comparableOllamaTag(entry.ollamaModel) === comparableOllamaTag(model.ollamaModel))
+      })
+      const nextId = removesSelected ? installedModelIds.find(id => getLocalModel(id) !== undefined) : undefined
+      await this.savePersistent({ ...this.persistent, installedModelIds,
+        ...(nextId === undefined ? {} : { selectedModelId: nextId, thinking: null }) })
+      if (physicalOllama) {
+        forgetOllamaCandidate(modelId)
+        this.lastOllamaCatalogRead = 0
+        await this.refreshCatalog()
+      }
+      if (model.backend !== 'ollama' && installedModelIds.length === 0) {
+        await this.dependencies.remove(assertManagedLocalModelPath(this.dependencies.paths, this.dependencies.paths.runtimesDir), { recursive: true, force: true })
+        await this.dependencies.remove(assertManagedLocalModelPath(this.dependencies.paths, this.dependencies.paths.downloadsDir), { recursive: true, force: true })
+      }
+      if (removesSelected) {
+        const { thinkingCapabilities: _oldCapabilities, ...rest } = this.current
+        this.publish({ ...rest, phase: nextId === undefined ? 'not-installed' : 'ready' })
+        restart = wasRunning && nextId !== undefined && this.persistent.mode !== 'off'
+      } else {
+        // Never demote the live server, lose its URL/PID, or discard its context plan.
+        this.publish({ ...this.current })
+      }
+    } finally {
+      this.selectedRemoval = false
+      this.removalInProgress = false
+    }
+    if (restart) return this.start()
     return this.snapshot()
   }
 
   async setMode(mode: LocalModelMode): Promise<LocalModelRuntimeSnapshot> {
+    this.assertNoRemoval()
     if (mode !== 'off' && mode !== 'on-demand' && mode !== 'always-on') {
       throw new LocalModelRuntimeFault('invalid-mode', `Modo local inválido: ${String(mode)}`)
     }
@@ -647,6 +698,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async setDefaultModel(modelId: string, installedOnly = false): Promise<LocalModelRuntimeSnapshot> {
+    this.assertNoRemoval()
     if (getLocalModel(modelId) === undefined) await this.refreshCatalog()
     const model = getLocalModel(modelId)
     if (model === undefined) throw new LocalModelRuntimeFault('unknown-model', `Modelo local desconocido: ${modelId}`)
