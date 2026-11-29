@@ -306,6 +306,7 @@ export function CodexQuotaRemaining({
           <span
             className={css.railWindow}
             key={window.key}
+            data-quota-level={window.value === 0 ? 'empty' : window.value < 40 ? 'low' : 'healthy'}
             title={`OpenAI Codex · ${window.label} · ${window.value}% remaining${window.resetText === undefined ? '' : ` · resets in ${window.resetText}`}`}
             aria-label={`Codex ${window.label} · ${window.value}% remaining${window.resetText === undefined ? '' : ` · resets in ${window.resetText}`}`}
           >
@@ -324,6 +325,7 @@ export function CodexQuotaRemaining({
         <span
           className={`${css.window} ${window.key === 'primary' ? css.primary : css.secondary}`}
           key={window.key}
+          data-quota-level={window.value === 0 ? 'empty' : window.value < 40 ? 'low' : 'healthy'}
           title={`OpenAI Codex · ${window.label} · ${window.value}% remaining${window.resetText === undefined ? '' : ` · resets in ${window.resetText}`}`}
           aria-label={`Codex ${window.label} · ${window.value}% remaining${window.resetText === undefined ? '' : ` · resets in ${window.resetText}`}`}
         >
