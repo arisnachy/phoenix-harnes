@@ -419,3 +419,37 @@
   .triggerStack:not(.triggerStackRail) .trigger,
   .wideQuotaPanel { height: 38px; }
 }
+
+/* Full-screen Control Center; focused connector launches retain their own dialog. */
+.fullOverlay { padding: 0; align-items: stretch; }
+.fullPanel { width: 100%; max-width: none; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; background: var(--dsw-alias-bg-layer-1); }
+.fullPanel .nav { width: clamp(210px, 24vw, 280px); min-height: 0; gap: 12px; padding: 20px 12px 14px; background: color-mix(in srgb, #d6a56b 4%, var(--dsw-alias-bg-layer-1)); }
+.fullPanel .navTitle { padding-inline: 10px; font-size: 19px; }
+.search { display: flex; align-items: center; gap: 7px; padding: 0 10px; min-height: 36px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 20px; color: var(--dsw-alias-label-secondary); }
+.search svg { flex: none; width: 16px; height: 16px; }
+.search input { flex: 1; width: 0; min-width: 0; border: 0; outline: none; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; }
+.search:focus-within { outline: 2px solid #c39a61; outline-offset: 1px; }
+.fullPanel .navList { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; gap: 12px; }
+.navGroup { display: flex; flex-direction: column; gap: 2px; }
+.groupTitle { padding: 5px 10px 3px; color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 550; }
+.fullPanel .navCell { height: auto; min-height: 34px; padding: 7px 10px; gap: 8px; border-radius: 8px; transform: none; }
+.fullPanel .navCell.active { background: color-mix(in srgb, #c6a77a 19%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-label-primary); }
+.fullPanel .navCell.active::before { display: none; }
+.fullPanel .navLabel { white-space: normal; line-height: 18px; overflow-wrap: anywhere; }
+.navCell:focus-visible, .back:focus-visible { outline: 2px solid #c39a61; outline-offset: -2px; }
+.emptySearch { padding: 10px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.fullPanel .header { height: 54px; padding: 8px 24px; gap: 10px; }
+.back { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; border-radius: 9px; color: var(--dsw-alias-label-secondary); font: inherit; padding: 6px 9px; cursor: pointer; white-space: nowrap; }
+.back:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.fullPanel .options { padding: 20px clamp(20px, 4vw, 64px) 36px; overflow-x: hidden; }
+.pageBody { width: 100%; max-width: 960px; margin-inline: auto; min-width: 0; }
+.pageTitle { font-size: 25px; line-height: 1.25; font-weight: 600; margin: 0 0 22px; color: var(--dsw-alias-label-primary); }
+@media (max-width: 680px) {
+  .fullPanel .nav { width: clamp(128px, 36vw, 205px); padding: 12px 6px; gap: 8px; }
+  .fullPanel .navTitle { font-size: 15px; padding-inline: 4px; }
+  .fullPanel .navCell { padding: 6px 5px; font-size: 12px; gap: 5px; }
+  .fullPanel .header { height: auto; min-height: 48px; padding: 6px 8px; flex-wrap: wrap; }
+  .fullPanel .options { padding: 12px 10px 24px; }
+  .pageTitle { font-size: 20px; margin-bottom: 14px; }
+  .back { font-size: 12px; }
+}
