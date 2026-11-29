@@ -28,3 +28,11 @@
 .button:disabled { opacity:.5; cursor:default; }
 .button:not(:disabled):hover, .period:hover { background:var(--dsw-alias-interactive-bg-hover); }
 @media (max-width:540px) { .stats{grid-template-columns:repeat(2,minmax(0,1fr));} .model{flex-direction:column;} .model span{white-space:normal;} }
+
+/* Control Center v2 — scoped to full-screen settings, preserving focused dialogs. */
+
+:global([data-phoenix-settings-page]) .heading h2 { font-size: 26px; font-weight: 600; letter-spacing: -.025em; }
+:global([data-phoenix-settings-page]) .stat { border: 0; border-radius: 0; background: transparent; padding: 12px 0; }
+:global([data-phoenix-settings-page]) .panel { padding: 16px 0; border: 0; border-top: 1px solid var(--dsw-alias-border-l2); border-radius: 0; background: transparent; }
+:global([data-phoenix-settings-page]) .track { height: 4px; }
+:global([data-phoenix-settings-page]) .periods { border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); border-radius: 0; padding: 0; }
