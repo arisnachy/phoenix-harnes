@@ -4,6 +4,7 @@ import { getLocalModel } from '../src/local-model/catalog.js'
 import {
   createLocalModelRuntimeManager,
   LocalModelRuntimeFault,
+  localMemoryReserve,
   type LocalModelRuntimeManagerDependencies,
   type LocalServerHandle,
 } from '../src/local-model/manager.js'
@@ -40,6 +41,13 @@ function harness(initial?: Partial<LocalModelPersistentState>) {
 }
 
 describe('LocalModelRuntimeManager', () => {
+  it('reserves host memory according to installed RAM, without a fixed workstation profile', () => {
+    expect(localMemoryReserve(undefined)).toBe(1_000_000_000)
+    expect(localMemoryReserve(8_000_000_000)).toBe(1_000_000_000)
+    expect(localMemoryReserve(32_000_000_000)).toBe(3_840_000_000)
+    expect(localMemoryReserve(64_000_000_000)).toBe(7_680_000_000)
+    expect(localMemoryReserve(128_000_000_000)).toBe(8_000_000_000)
+  })
   it('accepts only thinking modes discovered in local Ollama metadata', async () => {
     const id = 'qwen3.5-2b-ollama-q4-k-m'
     const { dependencies, readState } = harness({ selectedModelId: id, thinking: false })
