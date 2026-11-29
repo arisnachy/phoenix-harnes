@@ -40,6 +40,13 @@
 .tile small { text-align:center; opacity:.7; }
 .controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0; }
 
-.friend[data-gesture='idle'] .openEyes { animation:blink 8s ease-in-out 2; }
-@keyframes blink { 0%,44%,48%,100% { transform:scaleY(1); } 46% { transform:scaleY(.06); } }
-@media (prefers-reduced-motion:reduce) { .friend[data-gesture='idle'] .openEyes { animation:none!important; } }
+/* Completed and idle agents are entirely stationary. No breathing or blinking loops. */
+.friend[data-gesture='idle'] *, .friend[data-motion='off'] * { animation:none!important; }
+.friend[data-gesture='work'][data-friend='timo'] .leftPaw,.friend[data-gesture='work'][data-friend='timo'] .rightPaw { animation:tap .75s ease-in-out 4; }
+.friend[data-gesture='work'][data-friend='lulu'] .pupils { animation:read 2.4s ease-in-out 2; }
+.friend[data-gesture='work'][data-friend='milo'] .accessory { transform-origin:25% 90%; animation:paint 1.2s ease-in-out 3; }
+.friend[data-gesture='work'][data-friend='pipa'] .accessory { animation:inspect 1.6s ease-in-out 2; }
+.friend[data-gesture='think'][data-friend='nubi'] .accessory { opacity:1; animation:appear .5s ease-out; }
+@keyframes paint { 50% { transform:rotate(5deg); } }
+@keyframes inspect { 50% { transform:translateY(-3px); } }
+@media (prefers-reduced-motion:reduce) { .friend * { animation:none!important; } }
