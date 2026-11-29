@@ -349,3 +349,43 @@ describe('managed GGUF adaptive context', () => {
     expect(dependencies.resolveManagedContext).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('adaptive startup admission under memory pressure', () => {
+  it('admits a verified GPU before rejecting a CPU-sized memory estimate', async () => {
+    const id = 'gemma-4-e2b-it-q4-0'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.freeMemoryBytes = vi.fn(() => 5_000_000_000)
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'gpu-server.exe')
+    dependencies.dedicatedGpuFreeBytes = vi.fn(async () => 6 * 1024 ** 3)
+    dependencies.prepareDflashDraft = vi.fn(async () => 'draft.gguf')
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    expect(dependencies.spawnServer).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![0]).toBe('gpu-server.exe')
+    expect(dependencies.prepareDflashDraft).not.toHaveBeenCalled()
+    expect(manager.selectedModelMetadata?.()?.id).toBe(id)
+  })
+
+  it('does not count unknown GPU memory or start an unsafe CPU fallback', async () => {
+    const id = 'gemma-4-e2b-it-q4-0'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.freeMemoryBytes = vi.fn(() => 5_000_000_000)
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'gpu-server.exe')
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await expect(manager.ensureRunning()).rejects.toMatchObject({ code: 'insufficient-memory' })
+    expect(dependencies.spawnServer).not.toHaveBeenCalled()
+  })
+
+  it('stops the failed GPU and does not launch CPU when RAM remains insufficient', async () => {
+    const id = 'gemma-4-e2b-it-q4-0'
+    const { dependencies, server } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.freeMemoryBytes = vi.fn(() => 5_000_000_000)
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'gpu-server.exe')
+    dependencies.dedicatedGpuFreeBytes = vi.fn(async () => 6 * 1024 ** 3)
+    vi.mocked(dependencies.probeHealth).mockRejectedValueOnce(new Error('GPU unavailable'))
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await expect(manager.ensureRunning()).rejects.toThrow()
+    expect(dependencies.spawnServer).toHaveBeenCalledTimes(1)
+    expect(server.stop).toHaveBeenCalledTimes(1)
+  })
+})

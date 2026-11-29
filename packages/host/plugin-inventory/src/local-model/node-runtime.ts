@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir, freemem } from 'node:os'
 import path from 'node:path'
@@ -354,6 +355,20 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     freeMemoryBytes: freemem,
     resolveManagedContext: (model, free) => planManagedContext(model.contextWindow, free, model.sizeBytes),
     prepareAcceleratedRuntime: () => prepareWindowsVulkan(paths),
+    dedicatedGpuFreeBytes: async executable => {
+      // The CUDA runtime and one measured dedicated NVIDIA device are the
+      // only unambiguous association here. Other backends retain the RAM gate.
+      if (process.platform !== 'win32' || path.basename(path.dirname(executable)) !== 'b10964-cuda') return undefined
+      try {
+        const result = await promisify(execFile)('nvidia-smi.exe', [
+          '--query-gpu=memory.free', '--format=csv,noheader,nounits',
+        ], { windowsHide: true, timeout: 5000, maxBuffer: 32768 })
+        const rows = result.stdout.trim().split(/\r?\n/u)
+        if (rows.length !== 1 || !/^\d+$/u.test(rows[0]!.trim())) return undefined
+        const bytes = Number(rows[0]!.trim()) * 1024 ** 2
+        return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined
+      } catch { return undefined }
+    },
     speculativeNgram: process.env['PHOENIX_LOCAL_SPECULATION'] === 'ngram',
     prepareDflashDraft: modelId => prepareDflashDraft(paths, modelId, freemem()),
   })
