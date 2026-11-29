@@ -9,6 +9,7 @@ import {
 import { assertManagedLocalModelPath, type LocalModelPaths } from './paths.js'
 import type { LocalModelStateStore } from './state.js'
 import type {
+  LocalModelCatalogEntry,
   LocalModelMode,
   LocalModelPersistentState,
   LocalModelRuntimeError,
@@ -48,6 +49,8 @@ export interface LocalModelRuntimeManagerDependencies {
   pullOllamaModel?(tag: string, onProgress: (progress: { receivedBytes: number; totalBytes?: number }) => void): Promise<void>
   deleteOllamaModel?(tag: string): Promise<void>
   freeMemoryBytes(): number
+  /** Production memory planner; absent for deterministic legacy fixtures. */
+  resolveManagedContext?(model: LocalModelCatalogEntry, freeBytes: number): number
   availableCpuThreads?(): number
   /** Prepare a verified GPU runtime candidate. */
   prepareAcceleratedRuntime?(): Promise<string | undefined>
@@ -56,6 +59,8 @@ export interface LocalModelRuntimeManagerDependencies {
 /** Lifecycle API for installing, starting, stopping, and configuring Phoenix Local. */
 export interface LocalModelRuntimeManager {
   snapshot(): LocalModelRuntimeSnapshot
+  /** Effective selected model metadata, pinned for the Host's selected model. */
+  selectedModelMetadata?(): LocalModelCatalogEntry | undefined
   subscribe(listener: (snapshot: LocalModelRuntimeSnapshot) => void): () => void
   install(modelId: string): Promise<LocalModelRuntimeSnapshot>
   start(): Promise<LocalModelRuntimeSnapshot>
@@ -103,6 +108,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private current: LocalModelRuntimeSnapshot
   private server: LocalServerHandle | undefined
   private accelerationRetryAt = 0
+  private contextPlan: { modelId: string; contextWindow: number } | undefined
   private ensureRunningPromise: Promise<string> | undefined
   private lastOllamaCatalogRead = 0
   private ollamaCatalogInflight: Promise<LocalModelRuntimeSnapshot> | undefined
@@ -120,6 +126,23 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   snapshot(): LocalModelRuntimeSnapshot {
     return cloneSnapshot(this.current)
+  }
+
+  /** Effective metadata before either model fitting or managed server startup.
+   * @returns Selected catalog model, with the same pinned runtime context.
+   */
+  selectedModelMetadata(): LocalModelCatalogEntry | undefined {
+    const model = getLocalModel(this.persistent.selectedModelId)
+    if (model?.backend !== 'llama-server' || this.dependencies.resolveManagedContext === undefined) return model
+    if (this.contextPlan?.modelId !== model.id) {
+      const planned = this.dependencies.resolveManagedContext(model, this.dependencies.freeMemoryBytes())
+      const contextWindow = Number.isSafeInteger(planned) && planned > 0
+        ? Math.min(model.contextWindow, planned) : model.contextWindow
+      this.contextPlan = { modelId: model.id, contextWindow }
+    }
+    const contextWindow = this.contextPlan.contextWindow
+    return { ...model, contextWindow, nativeContextWindow: model.nativeContextWindow ?? model.contextWindow,
+      maxTokens: Math.min(model.maxTokens, Math.max(256, Math.floor(contextWindow / 4))) }
   }
 
   /** Rate-limited live inventory: avoid flooding the daemon during a model pull. */
@@ -221,6 +244,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   private async savePersistent(next: LocalModelPersistentState): Promise<void> {
     await this.dependencies.stateStore.save(next)
+    if (this.persistent.selectedModelId !== next.selectedModelId) this.contextPlan = undefined
     this.persistent = structuredClone(next)
     this.current = { ...this.current, ...structuredClone(next) }
   }
@@ -354,7 +378,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (this.persistent.mode === 'off') {
       throw new LocalModelRuntimeFault('local-model-disabled', 'Phoenix Local está apagado en Settings.')
     }
-    const model = getLocalModel(this.persistent.selectedModelId)
+    const model = this.selectedModelMetadata()
     if (model === undefined) throw new LocalModelRuntimeFault('unknown-model', 'El modelo local seleccionado ya no existe en el catálogo.')
     if (!this.persistent.installedModelIds.includes(model.id)) {
       throw new LocalModelRuntimeFault('model-not-installed', 'Phoenix Local no está instalado. Instálalo desde Settings → Models.')

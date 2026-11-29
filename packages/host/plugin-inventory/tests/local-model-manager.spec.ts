@@ -316,3 +316,17 @@ describe('verified local acceleration', () => {
     expect(manager.snapshot().phase).toBe('running')
   })
 })
+
+describe('managed GGUF adaptive context', () => {
+  it('pins metadata before launch and does not change it while memory fluctuates', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.resolveManagedContext = vi.fn((_model, free) => free > 10e9 ? 16384 : 4096)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
+    dependencies.freeMemoryBytes = vi.fn(() => 9e9)
+    await manager.ensureRunning()
+    expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![1]).toEqual(expect.arrayContaining(['--ctx-size', '16384']))
+    expect(dependencies.resolveManagedContext).toHaveBeenCalledTimes(1)
+  })
+})
