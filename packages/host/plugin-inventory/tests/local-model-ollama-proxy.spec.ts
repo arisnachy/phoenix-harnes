@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
-import { rewriteOllamaOpenAiBody } from '../src/local-model/proxy.js'
+import { enableGgufPromptCache, rewriteOllamaOpenAiBody } from '../src/local-model/proxy.js'
 import { toNativeOllamaChat } from '../src/local-model/ollama-native-chat.js'
 
 const qwen = getLocalModel('qwen3.5-2b-ollama-q4-k-m')
@@ -86,6 +86,17 @@ describe('Phoenix Local Ollama proxy', () => {
       max_output_tokens: 512,
       reasoning: { effort: 'none' },
     })
+  })
+
+  it('enables GGUF prefix reuse without changing messages or tools', () => {
+    const native = getLocalModel('qwen3.5-4b-q4-k-m')
+    const payload = { messages: [{ role: 'system', content: 'stable' }, { role: 'user', content: 'hello' }], tools: [], stream: true, max_tokens: 42 }
+    const raw = encode(payload)
+    expect(decode(enableGgufPromptCache('/chat/completions', raw, native))).toEqual({ ...payload, cache_prompt: true })
+    const optedOut = encode({ ...payload, cache_prompt: false })
+    expect(enableGgufPromptCache('/chat/completions', optedOut, native)).toBe(optedOut)
+    expect(enableGgufPromptCache('/chat/completions', raw, qwen)).toBe(raw)
+    expect(enableGgufPromptCache('/models', raw, native)).toBe(raw)
   })
 
   it('does not rewrite native llama-server or unrelated requests', () => {

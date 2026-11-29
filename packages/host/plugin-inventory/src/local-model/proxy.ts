@@ -120,6 +120,27 @@ export function rewriteOllamaOpenAiBody(
   return copy
 }
 
+/** Enable native exact-prefix reuse without modifying messages, tools or budgets.
+ * Only the pinned managed llama-server receives this extension.
+ * An explicit caller opt-out is preserved.
+ */
+export function enableGgufPromptCache(
+  suffix: string,
+  body: Uint8Array<ArrayBuffer> | undefined,
+  model: LocalModelCatalogEntry | undefined,
+): Uint8Array<ArrayBuffer> | undefined {
+  if (body === undefined || model?.backend !== 'llama-server'
+    || suffix.split('?')[0] !== '/chat/completions') return body
+  const original: unknown = JSON.parse(Buffer.from(body).toString('utf8'))
+  if (original === null || typeof original !== 'object' || Array.isArray(original)) return body
+  const payload = original as Record<string, unknown>
+  if (payload['cache_prompt'] !== undefined) return body
+  const encoded = Buffer.from(JSON.stringify({ ...payload, cache_prompt: true }), 'utf8')
+  const copy = new Uint8Array(new ArrayBuffer(encoded.length))
+  copy.set(encoded)
+  return copy
+}
+
 function responseHeaders(source: Headers, target: ServerResponse): void {
   source.forEach((value, name) => {
     if (name.toLowerCase() === 'content-encoding'
@@ -215,7 +236,9 @@ async function forward(
       ? toNativeOllamaChat(body, selected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking)
       : undefined
     const forwardedBody = nativeChat === undefined
-      ? request.method === 'POST' ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking) : body
+      ? request.method === 'POST'
+        ? enableGgufPromptCache(suffix, rewriteOllamaOpenAiBody(suffix, body, selected, thinking), selected)
+        : body
       : (() => {
         const encoded = Buffer.from(JSON.stringify(nativeChat.payload), 'utf8')
         const copy = new Uint8Array(new ArrayBuffer(encoded.length))
@@ -286,7 +309,7 @@ async function forward(
         if (firstByte) {
           firstByte = false
           // The request text, tool schemas, and model context are never logged.
-          if (isOllama) response.setHeader('x-phoenix-local-first-byte-ms', String(Date.now() - started))
+          response.setHeader('x-phoenix-local-first-byte-ms', String(Date.now() - started))
         }
         response.write(Buffer.from(value))
       }
