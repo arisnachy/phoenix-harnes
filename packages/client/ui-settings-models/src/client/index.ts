@@ -12,6 +12,7 @@ import type {} from '@phoenix-ai/dsh-client-ui-settings/client'
 import type {} from '@phoenix-ai/dsh-client-locale/client'
 import type {} from '@phoenix-ai/dsh-api-remotes/client'
 import type { ModelsSectionInjected } from './ModelsSection.tsx'
+import { ModelsSection } from './ModelsSection.tsx'
 import { ModelsWithLocalSection } from './ModelsWithLocalSection.tsx'
 import type { ModelsWithLocalSectionInjected } from './ModelsWithLocalSection.tsx'
 import { EclipseRoutingPanel } from './EclipseRoutingPanel.tsx'
@@ -55,7 +56,7 @@ declare module '@phoenix-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
     /** The Models page + product-onboarding copy. */
     'settings.models': ModelsKey
-    /** Phoenix Local copy nested inside Models. */
+    /** Phoenix Local settings page copy. */
     'settings.models.local': PhoenixLocalKey
     /** The dedicated Connectors page. */
     'settings.connectors': ConnectorKey
@@ -439,15 +440,14 @@ export function apply(ctx: ClientContext): void {
   const oddsApi = theOddsApiClient(ctx)
   const loadEclipseCatalog = (): Promise<readonly EclipseCatalogChoice[]> =>
     loadEclipseCodexCatalog(connection.api)
-  const injected = (): ModelsWithLocalSectionInjected => ({
+  const injected = (): ModelsSectionInjected => ({
     controller,
     hooks: { snapshot: controller.store },
     api: connection.api,
     schema,
     t,
-    localModel,
-    localT,
   })
+  const localInjected = (): ModelsWithLocalSectionInjected => ({ localModel, localT })
   const eclipseInjected = () => ({
     controller,
     api: connection.api,
@@ -583,6 +583,13 @@ export function apply(ctx: ClientContext): void {
     order: 10,
     label: () => t('nav'),
     inject: injected,
+  }, ModelsSection))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'models-local',
+    order: 10.5,
+    label: () => localT('nav'),
+    inject: localInjected,
   }, ModelsWithLocalSection))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',

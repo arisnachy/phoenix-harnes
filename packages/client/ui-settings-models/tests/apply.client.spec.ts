@@ -10,6 +10,7 @@ import { apply, inject, refreshIfLoaded } from '@phoenix-ai/dsh-client-ui-settin
 import {
   WELCOME_NOTICE_ACK_FIELD, WELCOME_NOTICE_SETTINGS_NAMESPACE, WELCOME_NOTICE_VERSION,
 } from '../src/onboarding-copy.ts'
+import { ModelsSection } from '../src/client/ModelsSection.tsx'
 import { ModelsWithLocalSection } from '../src/client/ModelsWithLocalSection.tsx'
 import { ConnectorsSettingsSection } from '../src/client/AuthorizationPanel.tsx'
 import { DeepSeekOnboardingDialog } from '../src/client/DeepSeekOnboardingDialog.tsx'
@@ -72,19 +73,25 @@ describe('ui-settings-models apply', () => {
     const before = await bench()
     declare(before.slots)
     await before.ctx.plugin({ inject: [...inject], apply }).await()
-    expect(before.slots.entries('settings.section')).toHaveLength(2)
+    expect(before.slots.entries('settings.section')).toHaveLength(4)
 
     const entry = section(before.slots, 'models')
-    expect(entry.component).toBe(ModelsWithLocalSection)
+    expect(entry.component).toBe(ModelsSection)
     expect(entry.options).toMatchObject({ id: 'models', order: 10 })
     // The nav label is a locale-following thunk; owners resolve at read time.
-    expect(resolveSlotLabel(entry.options.label)).toBe('模型')
+    expect(resolveSlotLabel(entry.options.label)).toBe('云端模型')
     const injected = (entry.inject as unknown as () => import('../src/client/ModelsSection.tsx').ModelsSectionInjected)()
-    expect(injected.t('nav')).toBe('模型')
+    expect(injected.t('nav')).toBe('云端模型')
     expect(injected.t('deleteTitle')).toBe('删除 {provider}？')
     expect(typeof injected.controller.load).toBe('function')
     expect(injected.hooks.snapshot).toBe(injected.controller.store)
     expect(injected.api).toBeDefined()
+
+    expect(injected).not.toHaveProperty('localModel')
+    const local = section(before.slots, 'models-local')
+    expect(local.component).toBe(ModelsWithLocalSection)
+    expect(local.options).toMatchObject({ id: 'models-local', order: 10.5 })
+    expect(resolveSlotLabel(local.options.label)).toBe('本地模型')
 
     const connectors = section(before.slots, 'connectors')
     expect(connectors.component).toBe(ConnectorsSettingsSection)
@@ -117,11 +124,11 @@ describe('ui-settings-models apply', () => {
     expect(after.slots.entries('settings.onboarding')).toHaveLength(0)
     declare(after.slots)
     await Promise.resolve()
-    expect(section(after.slots, 'models').component).toBe(ModelsWithLocalSection)
+    expect(section(after.slots, 'models').component).toBe(ModelsSection)
     expect(section(after.slots, 'connectors').component).toBe(ConnectorsSettingsSection)
     expect(after.slots.entries('settings.onboarding')).toHaveLength(2)
     // The self-inflicted ledger notifications hit the duplicate guard.
-    expect(after.slots.entries('settings.section')).toHaveLength(2)
+    expect(after.slots.entries('settings.section')).toHaveLength(4)
   })
 
   it('the label thunks follow the active locale without re-registration', async () => {
@@ -129,12 +136,16 @@ describe('ui-settings-models apply', () => {
     declare(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     b.locale.setLocale('en')
-    expect(resolveSlotLabel(section(b.slots, 'models').options.label)).toBe('Models')
+    expect(resolveSlotLabel(section(b.slots, 'models').options.label)).toBe('Cloud models')
     expect(resolveSlotLabel(section(b.slots, 'connectors').options.label)).toBe('Connectors')
     const injected = section(b.slots, 'models').inject as unknown as () => import('../src/client/ModelsSection.tsx').ModelsSectionInjected
     expect(injected().t('deleteTitle')).toBe('Delete {provider}?')
+    expect(resolveSlotLabel(section(b.slots, 'models-local').options.label)).toBe('Local models')
+    b.locale.setLocale('es')
+    expect(resolveSlotLabel(section(b.slots, 'models').options.label)).toBe('Modelos Cloud')
+    expect(resolveSlotLabel(section(b.slots, 'models-local').options.label)).toBe('Modelos locales')
     b.locale.setLocale('zh')
-    expect(resolveSlotLabel(section(b.slots, 'models').options.label)).toBe('模型')
+    expect(resolveSlotLabel(section(b.slots, 'models').options.label)).toBe('云端模型')
     expect(resolveSlotLabel(section(b.slots, 'connectors').options.label)).toBe('连接器')
     expect(injected().t('deleteTitle')).toBe('删除 {provider}？')
   })
@@ -151,7 +162,7 @@ describe('ui-settings-models apply', () => {
     const b = await bench()
     const redeclare = declare(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
-    expect(b.slots.entries('settings.section')).toHaveLength(2)
+    expect(b.slots.entries('settings.section')).toHaveLength(4)
     // Declarer unload: the cascade removes our entries while local disposer
     // variables go stale.
     redeclare()
@@ -159,12 +170,12 @@ describe('ui-settings-models apply', () => {
     expect(b.slots.entries('settings.onboarding')).toHaveLength(0)
     declare(b.slots)
     await Promise.resolve()
-    expect(section(b.slots, 'models').component).toBe(ModelsWithLocalSection)
+    expect(section(b.slots, 'models').component).toBe(ModelsSection)
     expect(section(b.slots, 'connectors').component).toBe(ConnectorsSettingsSection)
     expect(b.slots.entries('settings.onboarding')).toHaveLength(2)
     // The locale path also recovers through the same ledger re-check.
     b.locale.setLocale('en')
-    expect(resolveSlotLabel(section(b.slots, 'models').options.label)).toBe('Models')
+    expect(resolveSlotLabel(section(b.slots, 'models').options.label)).toBe('Cloud models')
     expect(resolveSlotLabel(section(b.slots, 'connectors').options.label)).toBe('Connectors')
     b.locale.setLocale('zh')
   })
@@ -174,7 +185,7 @@ describe('ui-settings-models apply', () => {
     declare(b.slots)
     const fiber = b.ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
-    expect(b.locale.bind('settings.models')('nav')).toBe('模型')
+    expect(b.locale.bind('settings.models')('nav')).toBe('云端模型')
     expect(b.locale.bind('settings.connectors')('nav')).toBe('连接器')
     await fiber.dispose()
     expect(b.slots.entries('settings.section')).toHaveLength(0)
