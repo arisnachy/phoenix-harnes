@@ -115,6 +115,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const [ollamaTag, setOllamaTag] = useState('')
   const [ollamaSearch, setOllamaSearch] = useState('')
   const [ollamaView, setOllamaView] = useState<'suggested' | 'installed'>('suggested')
+  const [studioView, setStudioView] = useState<'installed' | 'explore' | 'runtime'>('installed')
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
@@ -242,6 +243,28 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         <div className={styles['studioMetric']}><span>{t('studioAllocated')}</span><strong>{selected?.contextWindow.toLocaleString() ?? '—'}</strong></div>
         <div className={styles['studioMetric']}><span>{t('nativeContext')}</span><strong>{selected?.nativeContextWindow?.toLocaleString() ?? '—'}</strong></div>
       </div>
+      <div className={styles['sectionLinks']} role="group" aria-label={t('title')}>
+        {(['installed', 'explore', 'runtime'] as const).map(view => <button key={view} type="button"
+          aria-pressed={studioView === view} onClick={() => { setStudioView(view) }}>
+          {t(view === 'installed' ? 'studioTabInstalled' : view === 'explore' ? 'studioTabExplore' : 'studioTabRuntime')}
+        </button>)}
+      </div>
+      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'installed'}>
+        <div className={styles['installedList']}>
+          {snapshot.catalog.filter(model => snapshot.installedModelIds.includes(model.id)).map(model =>
+            <button key={model.id} type="button" className={styles['installedRow']}
+              aria-pressed={selected?.id === model.id}
+              disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
+              onClick={() => {
+                setConfirmUninstall(false)
+                setConfirmOllamaDelete(false)
+                void run(() => client.setDefaultModel(model.id))
+              }}>
+              <span className={styles['modelGlyph']} aria-hidden="true">{model.displayName.slice(0, 1).toUpperCase()}</span>
+              <span className={styles['directoryIdentity']}><strong>{model.displayName}</strong><span>{[model.backend, model.quantization].filter(Boolean).join(' · ')}</span></span>
+              {selected?.id === model.id && <span className={styles['badge']}>{t('studioSelected')}</span>}
+            </button>)}
+        </div>
       <label className={styles['field']}>
         <span className={styles['label']}>{t('model')}</span>
         <select
@@ -262,6 +285,8 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         </select>
       </label>
 
+      </div>
+      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'runtime'}>
       <label className={styles['field']}>
         <span className={styles['label']}>{t('mode')}</span>
         <select
@@ -277,6 +302,8 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         </select>
       </label>
 
+      </div>
+      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'explore'}>
       {client.searchLibrary !== undefined && <LocalLibraryExplorer search={client.searchLibrary} install={id => { void run(() => client.install(id), 'installing') }} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)} installedIds={snapshot.ollamaInstalledModelIds ?? []} t={t} />}
       <details className={styles['studioFallback']} open={client.searchLibrary === undefined}><summary>{t('studioQuick')}</summary>
       <div className={styles['ollamaPicker']}>
@@ -338,6 +365,8 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         </div>
       </section>
       </details>
+      </div>
+      <div className={styles['sectionAnchor']} data-studio-hidden={studioView === 'explore'}>
       {selected === undefined ? null : (
         <div className={styles['facts']}>
           {selected.quantization !== undefined && <span><b>{t('studioQuantization')}:</b> {selected.quantization}</span>}
@@ -391,6 +420,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         </>
       ) : null}
 
+      </div>
       {snapshot.phase === 'installing' && snapshot.progress !== undefined ? (
         <div className={styles['progressBlock']}>
           <div className={styles['progressLabel']}>

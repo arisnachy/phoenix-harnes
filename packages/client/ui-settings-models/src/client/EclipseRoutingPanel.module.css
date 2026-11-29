@@ -41,3 +41,5 @@
 :global([data-phoenix-settings-page]) .actions button { border-radius: 18px; }
 :global([data-phoenix-settings-page]) .actions .primary { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-button-primary-label, var(--dsw-alias-bg-layer-1)); }
 @media(max-width:650px) { :global([data-phoenix-settings-page]) .role { grid-template-columns: minmax(0,1fr); } :global([data-phoenix-settings-page]) .title { font-size: 21px; } }
+
+.routeHeading { margin: 8px 0 0; font-size: 15px; font-weight: 600; color: var(--dsw-alias-label-primary); }

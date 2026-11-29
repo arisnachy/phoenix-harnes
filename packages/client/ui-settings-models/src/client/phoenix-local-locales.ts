@@ -1,5 +1,9 @@
 /** Dedicated copy for Phoenix Local inside Settings → Models. */
 export const localEn = {
+  studioTabInstalled: "Installed",
+  studioTabExplore: "Explore",
+  studioTabRuntime: "Runtime",
+  studioSelected: "Selected",
   studioQuantization: "Quantization",
   studioParameters: "Parameters",
   studioCapabilities: "Reported capabilities",
@@ -94,6 +98,10 @@ export type PhoenixLocalKey = keyof typeof localEn
 
 /** Spanish copy for Phoenix Local settings. */
 export const localEs: { [Key in PhoenixLocalKey]: string } = {
+  studioTabInstalled: "Instalados",
+  studioTabExplore: "Explorar",
+  studioTabRuntime: "Motor",
+  studioSelected: "Seleccionado",
   studioQuantization: "Cuantización",
   studioParameters: "Parámetros",
   studioCapabilities: "Capacidades declaradas",
@@ -185,6 +193,10 @@ export const localEs: { [Key in PhoenixLocalKey]: string } = {
 
 /** Simplified Chinese copy for Phoenix Local settings. */
 export const localZh: { [Key in PhoenixLocalKey]: string } = {
+  studioTabInstalled: "已安装",
+  studioTabExplore: "探索",
+  studioTabRuntime: "运行时",
+  studioSelected: "已选择",
   studioQuantization: "量化",
   studioParameters: "参数",
   studioCapabilities: "已报告能力",
