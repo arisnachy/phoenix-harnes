@@ -32,6 +32,7 @@ it('keeps the Models settings surface available when pluginInventory remote is a
 
   const sections = slots.entries('settings.section').map(entry => entry.options.id)
   expect(sections).toContain('models')
+  expect(sections).toContain('models-local')
   expect(sections).toContain('connectors')
   expect(sections).not.toContain('clawhub')
 })
@@ -84,7 +85,7 @@ it('unwraps the pluginInventory Remote result before exposing Phoenix Local stat
   } as never, () => null)
 
   await ctx.plugin({ inject: [...inject], apply }).await()
-  const entry = slots.entries('settings.section').find(candidate => candidate.options.id === 'models')!
+  const entry = slots.entries('settings.section').find(candidate => candidate.options.id === 'models-local')!
   const injected = (
     entry.inject as unknown as
     () => import('../src/client/ModelsWithLocalSection.tsx').ModelsWithLocalSectionInjected
