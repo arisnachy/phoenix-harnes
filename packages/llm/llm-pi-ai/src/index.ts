@@ -163,7 +163,8 @@ async function resolvePhoenixLocalModel(
     }
     const metadata = await response.json() as Partial<PhoenixLocalModelMetadata> | null
     if (metadata === null || typeof metadata.selectedModelId !== 'string'
-      || !/^[a-z0-9][a-z0-9.-]*$/u.test(metadata.selectedModelId)
+      || metadata.selectedModelId.length > 167
+      || !/^(?:[a-z0-9][a-z0-9.-]*|ollama:[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*(?::[a-zA-Z0-9][a-zA-Z0-9._-]*)?)$/u.test(metadata.selectedModelId)
       || typeof metadata.contextWindow !== 'number' || !Number.isSafeInteger(metadata.contextWindow)
       || metadata.contextWindow < 4_096
       || typeof metadata.maxTokens !== 'number' || !Number.isSafeInteger(metadata.maxTokens)
