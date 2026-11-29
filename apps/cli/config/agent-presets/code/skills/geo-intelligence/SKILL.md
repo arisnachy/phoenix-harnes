@@ -4,7 +4,7 @@ description: >-
   Use whenever the user wants a geographic map, addresses, point locations,
   choropleth or heat layers, neighborhood analysis, real-world routes,
   delivery coverage, GIS, census/statistics by territory, H3/PostGIS, 3D
-  geographic visualization, fictional interactive worlds/fantasy atlases,
+  geographic visualization,
   or a publication-ready cartographic PDF.
 ---
 
@@ -86,43 +86,12 @@ Always distinguish 2D basemap, map 3D extrusions and actual DEM terrain.
 Validate output PDFs and GeoJSON before declaring them ready.
 
 
-## Mapas ficticios y narrativos (Isla Bruma, mundos de fantasía, videojuegos)
+## Separación estricta de motores
 
-**Ruta de entrega obligatoria:** el motor ahora expone `phoenix_scene_map` como
-herramienta model-facing. **Llamar a esa herramienta** para crear y publicar
-mapas narrativos; el propio adaptador valida el esquema y adjunta un artefacto
-con MIME `application/vnd.phoenix.scene-map+json`. Para Isla Bruma demo:
-`phoenix_scene_map({title:"Isla Bruma",demo:true})`. No basta escribir JSON
-ni un párrafo; no se considera "publicado" hasta que la herramienta devuelva
-`artifactId`. Eso confirma emisión, NO render del cliente.
-Si la herramienta no está disponible, entregar un `scene_map` válido inline
-como alternativa e informar que no hubo publicación de artefacto.
-
-**No usar geo_map con OpenStreetMap para mundos inventados.** En su lugar,
-emitir un componente `scene_map` en un bloque de respuesta **`generative-ui`**
-válido (o artefacto JSON con MIME `application/vnd.phoenix.scene-map+json`).
-Es un motor SVG interactivo nativo que funciona sin internet ni navegador.
-
-Para un mapa ficticio solicitado en el chat, **entregar el mapa renderizable
-en el mismo turno**, no solo declarar «lo publiqué». Ejemplo MÍNIMO — adaptar
-nombres, historia y puntos a la solicitud del usuario:
-
-```generative-ui
-{"component":"scene_map","version":1,"props":{"id":"isla-bruma","title":"Isla Bruma","subtitle":"Atlas exploratorio de un mundo imaginario","theme":"fantasy","description":"Cartografía narrativa ficticia, no geografía real.","places":[{"id":"puerto","name":"Puerto de la Niebla","x":22,"y":67,"kind":"port","description":"El puerto donde llegan las barcas al amanecer."},{"id":"bosque","name":"Bosque Susurrante","x":37,"y":62,"kind":"forest","description":"Árboles milenarios y senderos cubiertos de musgo."},{"id":"torre","name":"Torre del Viento","x":66,"y":32,"kind":"tower","description":"Una torre antigua domina los pasos montañosos."},{"id":"ruinas","name":"Ruinas del Alba","x":68,"y":69,"kind":"ruins","description":"Restos de un santuario perdido."},{"id":"ciudad","name":"Ciudad de Sal","x":52,"y":49,"kind":"city","description":"Capital de los cartógrafos de Bruma."}],"routes":[{"from":"puerto","to":"bosque","label":"Senda de musgo"},{"from":"bosque","to":"ciudad"},{"from":"ciudad","to":"torre"},{"from":"ciudad","to":"ruinas"}]}}
-```
-
-Parámetros estrictos: lugares en coordenadas artísticas `x,y` entre 5 y
-95 (no latitud/longitud), tipos `city`, `port`, `forest`, `mountain`,
-`ruins`, `castle`, `tower`, `temple`, `cave`, `village`, 2 a 35
-lugares, con `description` para cada uno. Se pueden añadir
-`coast` como 8 a 64 pares `[x,y]` y `routes` entre identificadores
-válidos. Evita iniciar navegadores. El usuario puede seleccionar sitios,
-consultarlos a Kira y exportar SVG vectorial.
-
-**Regla anti-falsos positivos:** Si no se ha entregado explícitamente
-el bloque `scene_map`/artefacto válido y no hay evidencia del render,
-NO responder «publicado», «probado» o «funciona». Entregar el contrato
-nativo y comprobar lo emitido en el transcript. Si no se puede verificar
-el clic, comunicar esa limitación, pero no confundir emisión de JSON
-con render confirmado. Nunca sustituir el mapa solicitado por una
-descripción de lo que supuestamente creaste.
+No generes mapas por iniciativa propia en conversación ordinaria, diagnósticos o programación.
+Para geografía, direcciones y ubicaciones reales usa exclusivamente phoenix_geo_map.
+Para mundos imaginarios, solo si el mensaje humano solicita explícitamente un mapa ficticio,
+usa phoenix_scene_map con el contenido original. No uses demos de islas como ejemplos de respuesta,
+fallback o sustituto de datos geográficos. Para niveles jugables usa Game Studio.
+El visor geográfico ofrece navegación local OSRM cuando está configurado. Si falta el motor o
+los datos, explica la limitación; no inventes rutas. No presentes un mapa si el usuario no lo necesita.
