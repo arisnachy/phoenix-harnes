@@ -209,6 +209,24 @@ describe('StatsLine', () => {
     expect(emptyView.container.textContent).toBe('')
   })
 
+  it('opens and dismisses Pulse without changing the durable metrics', () => {
+    const { source } = makeSource({ nodes: [assistant(1, 1)] })
+    const view = render(<StatsLine {...props(source)} />)
+    const trigger = view.getByRole('button')
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(view.queryByRole('region', { name: 'PHOENIX Pulse' })).toBeNull()
+    expect(trigger.querySelector('[data-pulse-kind="input"]')).not.toBeNull()
+    expect(trigger.querySelector('[data-pulse-kind="output"]')).not.toBeNull()
+    fireEvent.click(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    const panel = view.getByRole('region', { name: 'PHOENIX Pulse' })
+    expect(panel.textContent).toContain('Input 100 tok')
+    expect(panel.textContent).toContain('Output 5 tok')
+    fireEvent.keyDown(trigger, { key: 'Escape' })
+    expect(view.queryByRole('region', { name: 'PHOENIX Pulse' })).toBeNull()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it.each([
     { actual: '98.6%', tokenUsageValue: tokenUsage(986, 14), expected: 'Cache hit 99%' },
     { actual: '99.1%', tokenUsageValue: tokenUsage(991, 9), expected: 'Cache hit 99%' },
