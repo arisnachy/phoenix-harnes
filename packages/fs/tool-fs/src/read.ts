@@ -33,6 +33,29 @@ export interface ReadToolCaps {
   streamMinSize: number
 }
 
+/** Restrict one local read page to a fraction of the effective model window.
+ * The original file is unchanged and line pagination remains available.
+ * @param caps - Deployment-owned upper bounds.
+ * @param provider - Actual prepared request provider, when known.
+ * @param contextWindow - Effective model window in tokens.
+ * @returns Per-call read caps, never larger than the configured caps.
+ */
+export function resolveReadToolCaps(caps: ReadToolCaps, provider: string | undefined, contextWindow: number | undefined): ReadToolCaps {
+  if (provider !== 'phoenix-local') return caps
+  const window = contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow > 0
+    ? Math.floor(contextWindow) : 8192
+  const maxBytes = Math.min(caps.maxBytes, Math.max(1024, Math.min(16384, Math.floor(window / 4))))
+  return {
+    ...caps,
+    maxBytes,
+    limit: Math.min(caps.limit, Math.max(16, Math.min(256, Math.floor(window / 64)))),
+    // Reserve UTF-8 space for a worst-case line and its explicit truncation suffix.
+    maxLineLength: maxBytes < caps.maxBytes
+      ? Math.min(caps.maxLineLength, Math.max(1, Math.floor((maxBytes - 128) / 4)))
+      : caps.maxLineLength,
+  }
+}
+
 /** Validated `read` arguments after defaulting. */
 interface ReadInput {
   filePath: string
@@ -144,9 +167,11 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
       const chunks = info.size === undefined || info.size >= caps.streamMinSize
         ? await ctx.fs.streamText(target, exec.signal)
         : [await ctx.fs.readText(target, exec.signal)]
+      const route = exec.agent?.session.requestContext?.()
+      const pageCaps = resolveReadToolCaps(caps, route?.provider ?? exec.agent?.options?.provider, route?.contextWindow)
       const window = await buildWindow(
         chunks,
-        { offset: input.offset, limit: input.limit, maxLineLength: caps.maxLineLength, maxBytes: caps.maxBytes },
+        { offset: input.offset, limit: Math.min(input.limit, pageCaps.limit), maxLineLength: pageCaps.maxLineLength, maxBytes: pageCaps.maxBytes },
         target.displayPath,
       )
 

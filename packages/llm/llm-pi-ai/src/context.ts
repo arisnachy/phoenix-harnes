@@ -508,6 +508,44 @@ function projectLocalSkillCatalog(message: Message): Message {
     + '. Discover relevant skills with skill_search using a short task keyword or exact name; then discover the skill loader through tool_search if needed and call skill with the exact returned name before acting. Follow any explicitly loaded skill instructions. Do not assume a skill is available without discovery.</system-reminder>' }] }
 }
 
+/** Under severe local pressure, shrink previews of results already spilled by
+ * the Host. Keep the complete retrieval notice and call identity; never clip
+ * an unspilled result, human request, attachment, or error. This is only a
+ * wire projection, so durable history and the original spill remain intact.
+ */
+function compactLocalSpillPreviews(options: GenerateOptions, previewChars: number): GenerateOptions {
+  let changed = false
+  const messages = options.messages.map(message => {
+    let messageChanged = false
+    const content = message.content.map(block => {
+      if (block.type !== 'tool-result' || block.isError === true) return block
+      let resultChanged = false
+      const projectedContent = block.content.map(text => {
+        if (text.type !== 'text') return text
+        const boundary = text.text.lastIndexOf('\n\n(Omitted ')
+        if (boundary <= previewChars) return text
+        const notice = text.text.slice(boundary + 2)
+        if (!notice.includes('Full formatted result stored at: ') || !notice.endsWith(')')) return text
+        const head = Math.floor(previewChars / 2)
+        const tail = previewChars - head
+        const preview = text.text.slice(0, boundary)
+        const projected = preview.slice(0, head) + '\n[Additional preview omitted for local context; use the original spill retrieval hint below.]\n'
+          + preview.slice(-tail) + '\n\n' + notice
+        if (projected.length >= text.text.length) return text
+        resultChanged = true
+        return { ...text, text: projected }
+      })
+      if (!resultChanged) return block
+      messageChanged = true
+      return { ...block, content: projectedContent }
+    })
+    if (!messageChanged) return message
+    changed = true
+    return { ...message, content }
+  })
+  return changed ? { ...options, messages } : options
+}
+
 export function fitPhoenixLocalTextTurn(
   options: GenerateOptions,
   contextWindow: number,
@@ -605,6 +643,22 @@ export function fitPhoenixLocalTextTurn(
     const activeToolsRetained = [...used].every(name => selectedNames.has(name))
     if (gateway !== undefined && selectedNames.has(gateway.name) && fitted.estimatedTokens <= fitted.inputBudgetTokens) return fitted
     if (gateway === undefined && selectedNames.size > 0 && activeToolsRetained && fitted.estimatedTokens <= fitted.inputBudgetTokens) return fitted
+    // A long chain of individually bounded browser/tool results can still
+    // overflow the aggregate window. Reduce only retrievable spill previews,
+    // and reselect schemas against the actual remaining budget.
+    if (gateway !== undefined || selectedNames.has('read')) {
+      for (const previewChars of [512, 128]) {
+        const compacted = compactLocalSpillPreviews(projected, previewChars)
+        if (compacted === projected) continue
+        const candidate = fitPhoenixLocalHeadroom(
+          selectToolsForPressureBudget(compacted, Math.max(1, Math.floor(projectedFit.inputBudgetTokens * 3.5 / ESTIMATED_CHARS_PER_TOKEN))),
+          contextWindow, desiredMaxOutput, true,
+        )
+        const names = new Set(candidate.options.tools?.map(tool => tool.name))
+        if (candidate.estimatedTokens <= candidate.inputBudgetTokens
+          && (gateway !== undefined ? names.has(gateway.name) : names.has('read') && [...used].every(name => names.has(name)))) return candidate
+      }
+    }
     if (gateway !== undefined || used.size > 0) return projectedFit
     // Only an ordinary text turn without active tools can use the existing lite fallback.
   }
