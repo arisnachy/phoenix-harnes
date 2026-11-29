@@ -232,6 +232,18 @@ async function mountDeepSeekCard(overrides: Parameters<typeof scriptedFace>[0] =
 }
 
 describe('ModelsSection', () => {
+  it('keeps directory filters and ordering tied to the actual provider list', async () => {
+    await mountSection()
+    const search = screen.getByRole('searchbox', { name: en.searchProviders })
+    fireEvent.change(search, { target: { value: 'deepseek' } })
+    expect(screen.queryByRole('button', { name: openaiCopy(en.editProvider) })).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: `${en.moveUp}: DeepSeek` }).disabled).toBe(true)
+    fireEvent.change(search, { target: { value: 'no-such-provider' } })
+    expect(screen.getByText(en.cloudNoMatches)).toBeTruthy()
+    fireEvent.change(search, { target: { value: '' } })
+    expect(screen.getByRole('button', { name: openaiCopy(en.editProvider) })).toBeTruthy()
+  })
+
   it('filters provider cards and guides an edit through connection, settings and review', async () => {
     const { mutate } = await mountSection()
     const search = screen.getByRole('searchbox', { name: en.searchProviders }) as HTMLInputElement
