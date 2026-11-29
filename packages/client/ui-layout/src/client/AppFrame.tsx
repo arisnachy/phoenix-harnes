@@ -696,6 +696,7 @@ export function AppFrame({
     const geometry = () => ({
       sidebar: width('sidebar'), center: width('center'), details: width('details'),
       collapsed: root.dataset.sidebarCollapsed === 'true',
+      detailsCollapsed: root.dataset.detailsCollapsed === 'true',
       busy: root.dataset.dragging === 'true' || root.dataset.cordisSide !== undefined,
     })
     const signature = () => JSON.stringify(geometry())
@@ -745,18 +746,31 @@ export function AppFrame({
         reply({accepted: true, reason: receipt()})
         return
       }
-      if (d.action !== 'ui-compact' && d.action !== 'ui-expand') {
+      const sidebarDesired = d.action === 'ui-compact' || d.action === 'ui-focus-chat' ? true
+        : d.action === 'ui-expand' || d.action === 'ui-expand-panels' ? false : undefined
+      const detailsDesired = d.action === 'ui-close-details' || d.action === 'ui-focus-chat' ? true
+        : d.action === 'ui-open-details' || d.action === 'ui-expand-panels' ? false : undefined
+      if (sidebarDesired === undefined && detailsDesired === undefined) {
         reply({accepted: false, reason: 'invalid-layout-action'}); return
       }
       if (geometry().busy) { reply({accepted: false, reason: 'layout-owned-or-dragging'}); return }
-      const desired = d.action === 'ui-compact'
-      if (geometry().collapsed === desired) { reply({accepted: true, reason: receipt()}); return }
+      const achieved = () => {
+        const g = geometry()
+        return (sidebarDesired === undefined || g.collapsed === sidebarDesired)
+          && (detailsDesired === undefined || g.detailsCollapsed === detailsDesired)
+      }
+      if (achieved()) { reply({accepted: true, reason: receipt()}); return }
       pending = true
-      actions.toggleSidebar()
-      // Read the rendered owner state after React commits, not just tool admission.
+      const initial = geometry()
+      if (sidebarDesired !== undefined && initial.collapsed !== sidebarDesired) actions.toggleSidebar()
+      if (detailsDesired !== undefined && initial.detailsCollapsed !== detailsDesired) {
+        if (detailsDesired) actions.closeDetails()
+        else actions.openDetails()
+      }
+      // Verify the rendered state; never report success for a queued operation.
       const deadline = Date.now() + 900
       const check = (): void => {
-        if (geometry().collapsed === desired) {
+        if (achieved()) {
           pending = false
           reply({accepted: true, reason: receipt()})
         } else if (Date.now() >= deadline) {

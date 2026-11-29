@@ -592,7 +592,7 @@ export class VoiceRuntime extends TypertRemoteService {
    */
   agentRealtimeControl(key: string, action: VoiceAgentRealtimeAction, text?: string): VoiceAgentRealtimeResult {
     const now = Date.now()
-    const ui = ['ui-inspect', 'ui-compact', 'ui-expand', 'ui-highlight-sidebar', 'ui-highlight-composer', 'ui-highlight-details', 'ui-clear-highlight'].includes(action)
+    const ui = ['ui-inspect', 'ui-compact', 'ui-expand', 'ui-highlight-sidebar', 'ui-highlight-composer', 'ui-highlight-details', 'ui-clear-highlight', 'ui-open-details', 'ui-close-details', 'ui-focus-chat', 'ui-expand-panels'].includes(action)
     if (!ui && (!this.config.enabled || !this.config.codexRealtime)) return { state: 'failed', reason: 'disabled' }
     if (!/^[A-Za-z0-9_:-]{1,128}$/u.test(key)
       || (!ui && !['open', 'close', 'speak', 'authorize'].includes(action))) return { state: 'failed', reason: 'invalid' }
@@ -662,7 +662,7 @@ export class VoiceRuntime extends TypertRemoteService {
     if (entry === undefined || entry.command.id !== receipt.id
       || this.agentRealtimeControlStatus(receipt.key).state !== 'claimed') return false
     entry.result = { id: receipt.id, state: receipt.accepted === true ? 'completed' : 'failed',
-      ...(typeof receipt.reason === 'string' ? { reason: receipt.reason.slice(0, 180) } : {}),
+      ...(typeof receipt.reason === 'string' ? { reason: receipt.reason.slice(0, entry.command.action.startsWith('ui-') ? 512 : 180) } : {}),
       ...(typeof receipt.provider === 'string' ? { provider: receipt.provider.slice(0, 80) } : {}) }
     return true
   }

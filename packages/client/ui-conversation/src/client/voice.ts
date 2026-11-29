@@ -78,7 +78,7 @@ type VoiceRemoteResult<T> =
 
 type AgentLiveCommand = {
   readonly id: string
-  readonly action: 'open' | 'close' | 'speak' | 'authorize' | 'ui-inspect' | 'ui-compact' | 'ui-expand' | 'ui-highlight-sidebar' | 'ui-highlight-composer' | 'ui-highlight-details' | 'ui-clear-highlight'
+  readonly action: 'open' | 'close' | 'speak' | 'authorize' | 'ui-inspect' | 'ui-compact' | 'ui-expand' | 'ui-highlight-sidebar' | 'ui-highlight-composer' | 'ui-highlight-details' | 'ui-clear-highlight' | 'ui-open-details' | 'ui-close-details' | 'ui-focus-chat' | 'ui-expand-panels'
   readonly gender: 'feminine' | 'masculine' | 'neutral'
   readonly expiresAt: number
   readonly text?: string
