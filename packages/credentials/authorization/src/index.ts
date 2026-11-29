@@ -141,6 +141,8 @@ export interface AuthorizationFlow {
    * invents or widens this data; the fixed type is the exfiltration boundary.
    */
   inspect?(signal?: AbortSignal): Promise<AuthorizationTelemetry | undefined>
+  /** Read-only executable probe, independent of stored credentials. */
+  inspectCliRuntime?(signal: AbortSignal): Promise<'installed' | 'missing' | 'unknown'>
   /**
    * Revoke/logout the provider-owned account and remove this flow's credential
    * marker. The flow owns protocol-specific teardown for the same reason it
@@ -205,6 +207,7 @@ export class AuthorizationService extends Service {
 
   private readonly flows = new Map<CredentialKey, AuthorizationFlow>()
   private readonly running = new Map<CredentialKey, InFlight>()
+  private readonly cliProbes = new WeakMap<AuthorizationFlow, { expires: number; result: Promise<'installed' | 'missing' | 'unknown'> }>()
 
   constructor(ctx: Context) {
     super(ctx, 'authorization')
@@ -269,6 +272,23 @@ export class AuthorizationService extends Service {
       return Promise.reject(new AuthorizationError(`no authorization flow is registered for "${key}"`, 'NO_FLOW'))
     }
     return flow.inspect?.(signal) ?? Promise.resolve(undefined)
+  }
+
+  /** Share bounded executable inspection, without starting login or installation.
+   * @param key - registered flow.
+   * @returns runtime evidence or undefined for unsupported flows.
+   */
+  inspectCliRuntime(key: CredentialKey): Promise<'installed' | 'missing' | 'unknown' | undefined> {
+    const flow = this.flows.get(key)
+    if (flow?.inspectCliRuntime === undefined) return Promise.resolve(undefined)
+    const cached = this.cliProbes.get(flow)
+    if (cached !== undefined && Date.now() < cached.expires) return cached.result
+    const result = Promise.resolve().then(async (): Promise<'installed' | 'missing' | 'unknown'> => {
+      try { return await flow.inspectCliRuntime!(AbortSignal.timeout(12_000)) }
+      catch { return 'unknown' }
+    })
+    this.cliProbes.set(flow, { expires: Date.now() + 30_000, result })
+    return result
   }
 
   /**

@@ -65,6 +65,7 @@ const authorizationEntrySchema = z.object({
   connectors: z.array(connectorTelemetrySchema).optional(),
   disconnectable: z.literal(true).optional(),
   stored: z.object({ kind: z.union([z.literal('api-key'), z.literal('grant')]) }).optional(),
+  cliRuntime: z.enum(['installed', 'missing', 'unknown']).optional(),
   telemetry: authorizationTelemetrySchema.optional(),
 })
 
@@ -103,7 +104,7 @@ const authorizationAttemptSchema = z.object({
 }) satisfies z.ZodType<Wire<AuthorizationAttemptView>>
 
 /** Validates an authorization catalog request. */
-export const authorizationListRequestSchema = z.object({}) satisfies z.ZodType<Wire<RequestPayload<'authorization.list'>>>
+export const authorizationListRequestSchema = z.object({ includeCliRuntime: z.boolean().optional() }) satisfies z.ZodType<Wire<RequestPayload<'authorization.list'>>>
 /** Validates the credential-free authorization catalog returned to the browser. */
 export const authorizationListValueSchema = z.object({ entries: z.array(authorizationEntrySchema) }) satisfies z.ZodType<Wire<ResponseValue<'authorization.list'>>>
 

@@ -7,6 +7,9 @@
  * represent that the product-native account has been authorized.
  */
 
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { promisify } from 'node:util'
 import type { Context } from '@phoenix-ai/cordis'
 import type {
   AuthorizationRateLimitWindow,
@@ -18,7 +21,7 @@ import type { AuthorizationConnectorTelemetry } from '@phoenix-ai/dsh-authorizat
 import { credentialKey } from '@phoenix-ai/dsh-credentials'
 import { JsonRpcLineTransport } from '@phoenix-ai/dsh-sdk-protocol'
 import type { SubprocessHandle } from '@phoenix-ai/dsh-subprocess'
-import { codexAccountEnvironment, codexMetadataAppServerArgv } from './run.ts'
+import { codexAccountEnvironment, codexMetadataAppServerArgv, codexAppServerArgv } from './run.ts'
 
 /** Credential marker for the Codex-managed ChatGPT account session. */
 export const CODEX_ACCOUNT_KEY = credentialKey('subagent-codex', 'account')
@@ -782,6 +785,17 @@ export function registerCodexAccountFlow(
     key: CODEX_ACCOUNT_KEY,
     label: 'ChatGPT / Codex',
     methods: [{ id: 'oauth', label: 'Sign in with ChatGPT' }],
+    async inspectCliRuntime(signal) {
+      const [node, wrapper] = codexAppServerArgv()
+      if (node === undefined || wrapper === undefined) return 'unknown'
+      if (!existsSync(wrapper)) return 'missing'
+      try {
+        const result = await promisify(execFile)(node, [wrapper, '--version'], {
+          signal, timeout: 10_000, windowsHide: true, maxBuffer: 64 * 1024,
+        })
+        return result.stdout.trim() || result.stderr.trim() ? 'installed' : 'unknown'
+      } catch { return 'unknown' }
+    },
     async inspect(signal) {
       try {
         const snapshot=await inspectSnapshot(signal ?? new AbortController().signal)
