@@ -165,7 +165,7 @@
 }
 
 .fallbackBrandName::after {
-  background: #e46a2a;
+  background: var(--dsw-specific-phoenix-accent);
   -webkit-mask-image: url('/phoenix-wordmark-accent.svg');
   mask-image: url('/phoenix-wordmark-accent.svg');
 }
@@ -420,14 +420,14 @@
 }
 @media (prefers-reduced-motion: reduce) { .navLink { transition: none; } }
 
-/* Warm Phoenix sidebar — approved cream/orange design, 320px open / 72px closed column.
+/* Warm Phoenix sidebar — reference cream/terracotta design, 320px open / 72px closed column.
    These rules deliberately style the existing actions instead of replacing them. */
 .root {
-  --phoenix-side-ember: #e76020;
-  --phoenix-side-ember-hover: #d75118;
-  --phoenix-side-peach: color-mix(in srgb, var(--dsw-specific-sidebar-fill) 76%, #ffd6b8 24%);
-  --phoenix-side-outline: color-mix(in srgb, var(--dsw-alias-border-l2) 66%, #e8b58e 34%);
-  background: color-mix(in srgb, var(--dsw-specific-sidebar-fill) 93%, #fff8ef 7%);
+  --phoenix-side-ember: var(--dsw-specific-phoenix-nav-action);
+  --phoenix-side-ember-hover: var(--dsw-specific-phoenix-nav-action-hover);
+  --phoenix-side-peach: var(--dsw-specific-sidebar-nav-item-active-accent);
+  --phoenix-side-outline: var(--dsw-alias-border-l2);
+  background: var(--dsw-specific-sidebar-fill);
   border-right: 1px solid var(--phoenix-side-outline);
   border-radius: 0 22px 22px 0;
   box-shadow: 6px 0 28px rgba(102, 71, 46, 0.035);
@@ -473,13 +473,13 @@
   margin-bottom: 10px;
   padding: 0 14px;
   gap: 11px;
-  border: 1px solid color-mix(in srgb, var(--phoenix-side-ember) 92%, #c33b12 8%);
+  border: 1px solid var(--phoenix-side-ember);
   border-radius: 13px;
   background: var(--phoenix-side-ember);
   color: #fff;
   font-weight: 600;
   font-size: 15px;
-  box-shadow: 0 6px 14px rgba(211, 98, 32, .11);
+  box-shadow: 0 6px 14px rgba(126, 73, 49, .10);
 }
 .root:not(.collapsed) .newSession svg { color: #fff; width: 19px; height: 19px; }
 .root:not(.collapsed) .newSession:hover,
@@ -511,7 +511,7 @@
 .root:not(.collapsed) .navLink:first-child svg { color: var(--phoenix-side-ember); }
 .root:not(.collapsed) .navLink:not(:first-child):hover,
 .root:not(.collapsed) .navLink:not(:first-child):focus-visible {
-  background: color-mix(in srgb, var(--dsw-specific-sidebar-fill) 82%, #ffd5b6 18%);
+  background: var(--dsw-specific-sidebar-nav-item-hover);
 }
 .root:not(.collapsed) .regionArea {
   margin-inline: -6px;
@@ -559,7 +559,7 @@
   height: calc(100% - 24px);
   margin: 12px 5px;
   padding: 8px 6px 10px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2) 60%, #e6cbb3 40%);
+  border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 24px;
   background: var(--dsw-alias-bg-layer-1);
   box-shadow: 0 5px 18px rgba(91, 66, 42, .045);
@@ -609,11 +609,11 @@
   height: 46px;
   margin: 0 0 10px;
   padding: 0;
-  border: 1px solid #db531c;
+  border: 1px solid var(--phoenix-side-ember);
   border-radius: 14px;
-  background: #ed5a20;
+  background: var(--phoenix-side-ember);
   color: #fff;
-  box-shadow: 0 3px 9px rgba(211, 98, 32, .12);
+  box-shadow: 0 3px 9px rgba(126, 73, 49, .10);
 }
 .collapsed .newSession svg {
   width: 18px;
@@ -622,8 +622,8 @@
 }
 .collapsed .newSession:hover,
 .collapsed .newSession:focus-visible {
-  border-color: #cd4817;
-  background: #d94e19;
+  border-color: var(--phoenix-side-ember-hover);
+  background: var(--phoenix-side-ember-hover);
   color: #fff;
 }
 .collapsed .primaryNavigation {
@@ -636,7 +636,7 @@
   width: 46px;
   margin: 0 0 8px;
   padding: 0 0 9px;
-  border-bottom: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2) 65%, #f0dfd2 35%);
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
 }
 .collapsed .navLink {
   display: grid;
@@ -658,18 +658,18 @@
   color: inherit;
 }
 .collapsed .navLink:first-child {
-  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 76%, #ffe5d3 24%);
-  color: #dd5a20;
+  background: var(--phoenix-side-peach);
+  color: var(--dsw-specific-phoenix-nav-ink);
 }
 .collapsed .navLink:hover,
 .collapsed .navLink:focus-visible {
-  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 72%, #ffd9bb 28%);
-  color: #dd5a20;
+  background: var(--dsw-specific-sidebar-nav-item-hover);
+  color: var(--dsw-specific-phoenix-nav-ink);
 }
 .collapsed .navLink:focus-visible,
 .collapsed .newSession:focus-visible,
 .collapsed .toggle:focus-visible {
-  outline: 2px solid #dc672c;
+  outline: 2px solid var(--dsw-specific-phoenix-accent);
   outline-offset: 2px;
 }
 .collapsed .regionArea {
@@ -685,7 +685,7 @@
 }
 .collapsed .footArea {
   padding-top: 7px;
-  border-top: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2) 65%, #f0dfd2 35%);
+  border-top: 1px solid var(--dsw-alias-border-l2);
 }
 @media (max-height: 750px) {
   .root.collapsed { padding-block: 5px 7px; }
@@ -789,3 +789,16 @@
 
 .companionLink { color: var(--dsw-alias-label-primary); }
 .companionLink > svg { flex: none; }
+
+/* Reference palette, no changes to navigation actions or panel geometry. */
+.root.collapsed { background: var(--dsw-specific-sidebar-fill); }
+.root:not(.collapsed) .toggle { border-color: transparent; background: transparent; }
+.root:not(.collapsed) .toggle:hover { background: var(--dsw-specific-sidebar-nav-item-hover); border-color: transparent; }
+.root:not(.collapsed) .newSession { box-shadow: 0 3px 9px rgba(126,73,49,.10); }
+.root:not(.collapsed) .navLink:not(.companionLink) > svg, .collapsed .navLink:not(.companionLink) > svg { color: var(--dsw-specific-phoenix-nav-icon); }
+.root:not(.collapsed) .primaryNavigation:not(.healthiaNavigation) .navLink[data-native-target="home"],
+.root:not(.collapsed) .primaryNavigation:not(.healthiaNavigation) .navLink[data-native-target="home"] > svg,
+.collapsed .primaryNavigation:not(.healthiaNavigation) .navLink[data-native-target="home"],
+.collapsed .primaryNavigation:not(.healthiaNavigation) .navLink[data-native-target="home"] > svg { color: var(--dsw-specific-phoenix-nav-ink); }
+.root:not(.collapsed) .primaryNavigation:not(.healthiaNavigation) .navLink[data-native-target="home"] { position: relative; background: var(--phoenix-side-peach); }
+.root:not(.collapsed) .primaryNavigation:not(.healthiaNavigation) .navLink[data-native-target="home"]::after { content: ''; position: absolute; inset-inline-end: 5px; top: 30%; bottom: 30%; width: 3px; border-radius: 3px; background: currentColor; pointer-events: none; }
