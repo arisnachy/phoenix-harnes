@@ -51,6 +51,8 @@ export interface LocalModelRuntimeManagerDependencies {
   freeMemoryBytes(): number
   /** Production memory planner; absent for deterministic legacy fixtures. */
   resolveManagedContext?(model: LocalModelCatalogEntry, freeBytes: number): number
+  /** Explicit opt-in to no-draft speculative decoding. */
+  speculativeNgram?: boolean
   availableCpuThreads?(): number
   /** Prepare a verified GPU runtime candidate. */
   prepareAcceleratedRuntime?(): Promise<string | undefined>
@@ -430,6 +432,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       // the default f16 KV-cache footprint without changing model weights.
       '--cache-type-k', 'q8_0',
       '--cache-type-v', 'q8_0',
+      '--cache-prompt',
     ]
     let accelerated: string | undefined
     if (Date.now() >= this.accelerationRetryAt && this.dependencies.prepareAcceleratedRuntime !== undefined) {
@@ -441,8 +444,13 @@ class RuntimeManager implements LocalModelRuntimeManager {
       { executable: accelerated, flags: ['--n-gpu-layers', 'auto', '--fit', 'on', '--fit-target', '1024'] },
       cpuCandidate,
     ]
+    // Opt-in ngram speculation needs no draft artifact; retry ordinary inference if startup fails.
+    const launchCandidates = this.dependencies.speculativeNgram === true
+      ? candidates.flatMap(candidate => [
+        { ...candidate, flags: [...candidate.flags, '--spec-type', 'ngram-simple'] }, candidate,
+      ]) : candidates
     let lastError: unknown
-    for (const candidate of candidates) {
+    for (const candidate of launchCandidates) {
       let handle: LocalServerHandle | undefined
       try {
         this.publishPhase('starting')
