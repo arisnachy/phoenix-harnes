@@ -63,6 +63,11 @@ export function createServerFoundation(db, { clock = Date.now } = {}) {
       name TEXT NOT NULL, payload TEXT NOT NULL, bytes INTEGER NOT NULL, created INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS phoenix_server_content_project ON phoenix_server_content(project_id,created,id);
+    CREATE TABLE IF NOT EXISTS phoenix_server_agent_replies (
+      sequence INTEGER PRIMARY KEY REFERENCES phoenix_server_messages(sequence),
+      agent_id TEXT NOT NULL, agent_name TEXT NOT NULL,
+      source_sequence INTEGER NOT NULL REFERENCES phoenix_server_messages(sequence)
+    ) STRICT;
     CREATE INDEX IF NOT EXISTS phoenix_server_messages_project_seq ON phoenix_server_messages(project_id,sequence);
     CREATE INDEX IF NOT EXISTS phoenix_server_sessions_user ON phoenix_server_sessions(user_id);`)
   const get = (sql, ...params) => db.prepare(sql).get(...params)
@@ -273,8 +278,44 @@ export function createServerFoundation(db, { clock = Date.now } = {}) {
         run('DELETE FROM phoenix_server_members WHERE project_id=? AND user_id=?', projectId, userId)
       })
     },
+    // Internal runtime only: never map this operation to an HTTP mutation.
+    appendAgentReply(session,projectId,sourceSequence,eventId,agentId,agentName,body){
+      if(!Number.isSafeInteger(sourceSequence)||sourceSequence<1||!bounded(eventId,100)||!bounded(agentId,128)||!bounded(agentName,80)||!bounded(body,64000)) fail('invalid agent reply')
+      return tx(()=>{
+        const user=membership(session,projectId,['owner','editor'])
+        if(!get('SELECT m.sequence FROM phoenix_server_messages m LEFT JOIN phoenix_server_agent_replies a ON a.sequence=m.sequence WHERE m.sequence=? AND m.project_id=? AND m.author_id=? AND a.sequence IS NULL',sourceSequence,projectId,user.id)) fail()
+        const requestId='agent:'+sourceSequence+':'+eventId
+        const old=get('SELECT m.sequence,m.body,a.agent_id,a.agent_name,a.source_sequence FROM phoenix_server_messages m JOIN phoenix_server_agent_replies a ON a.sequence=m.sequence WHERE m.project_id=? AND m.author_id=? AND m.request_id=?',projectId,user.id,requestId)
+        if(old){
+          if(old.body!==body||old.agent_id!==agentId||old.agent_name!==agentName||old.source_sequence!==sourceSequence) fail('idempotency conflict')
+          return {sequence:old.sequence}
+        }
+        const inserted=run('INSERT INTO phoenix_server_messages(project_id,author_id,request_id,body,created) VALUES(?,?,?,?,?)',projectId,user.id,requestId,body,clock())
+        const sequence=Number(inserted.lastInsertRowid)
+        run('INSERT INTO phoenix_server_agent_replies(sequence,agent_id,agent_name,source_sequence) VALUES(?,?,?,?)',sequence,agentId,agentName,sourceSequence)
+        return {sequence}
+      })
+    },
+    agentContext(session,projectId,sourceSequence){
+      const user=membership(session,projectId,['owner','editor'])
+      const source=get('SELECT m.sequence,m.body FROM phoenix_server_messages m LEFT JOIN phoenix_server_agent_replies a ON a.sequence=m.sequence WHERE m.sequence=? AND m.project_id=? AND m.author_id=? AND a.sequence IS NULL',sourceSequence,projectId,user.id)
+      if(!source) fail()
+      // Bound both item counts and aggregate UTF-8 payload; no host paths or secrets.
+      let remaining=128000
+      const take=rows=>rows.filter(row=>{
+        const size=Buffer.byteLength(JSON.stringify(row))
+        if(size>remaining)return false
+        remaining-=size;return true
+      })
+      const history=take(all(`SELECT m.sequence,m.body,COALESCE(a.agent_name,u.username) AS author_name,
+        CASE WHEN a.sequence IS NULL THEN 'human' ELSE 'agent' END AS author_kind
+        FROM phoenix_server_messages m JOIN phoenix_server_users u ON u.id=m.author_id LEFT JOIN phoenix_server_agent_replies a ON a.sequence=m.sequence
+        WHERE m.project_id=? AND m.sequence<=? ORDER BY m.sequence DESC LIMIT 30`,projectId,sourceSequence)).reverse()
+      const notes=take(all("SELECT id,name,payload FROM phoenix_server_content WHERE project_id=? AND kind='note' ORDER BY created DESC LIMIT 20",projectId))
+      return {projectId,requester:{id:user.id,username:user.username},source,history,notes}
+    },
     appendMessage(session, projectId, requestId, body) {
-      if (!bounded(requestId, 128) || !bounded(body, 64_000)) fail('invalid message')
+      if (!bounded(requestId, 128) || requestId.startsWith('agent:') || !bounded(body, 64_000)) fail('invalid message')
       return tx(() => {
         const user = membership(session, projectId, ['owner','editor'])
         const old = get('SELECT * FROM phoenix_server_messages WHERE project_id=? AND author_id=? AND request_id=?', projectId, user.id, requestId)
@@ -289,8 +330,9 @@ export function createServerFoundation(db, { clock = Date.now } = {}) {
     readMessages(session, projectId, after = 0, limit = 100) {
       if (!Number.isSafeInteger(after) || after < 0 || !Number.isInteger(limit) || limit < 1 || limit > 200) fail('invalid cursor')
       membership(session, projectId)
-      return all(`SELECT m.sequence,m.project_id,m.author_id,u.username AS author_name,m.request_id,m.body,m.created
-        FROM phoenix_server_messages m JOIN phoenix_server_users u ON u.id=m.author_id
+      return all(`SELECT m.sequence,m.project_id,COALESCE(a.agent_id,m.author_id) AS author_id,COALESCE(a.agent_name,u.username) AS author_name,m.request_id,m.body,m.created,
+        CASE WHEN a.sequence IS NULL THEN 'human' ELSE 'agent' END AS author_kind,a.source_sequence
+        FROM phoenix_server_messages m JOIN phoenix_server_users u ON u.id=m.author_id LEFT JOIN phoenix_server_agent_replies a ON a.sequence=m.sequence
         WHERE m.project_id=? AND m.sequence>? ORDER BY m.sequence LIMIT ?`, projectId, after, limit)
     },
   })
