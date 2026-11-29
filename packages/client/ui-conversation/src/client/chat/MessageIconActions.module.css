@@ -94,3 +94,13 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* Soft Flame — compact visual rhythm without reducing button hit targets. */
+.actions { gap: 6px; }
+.action:hover:not([data-unavailable]) {
+  background: color-mix(in srgb, #d6a56b 14%, var(--dsw-alias-interactive-bg-hover));
+}
+.action:focus-visible {
+  outline: 2px solid var(--dsw-alias-button-info-fill);
+  outline-offset: 1px;
+}

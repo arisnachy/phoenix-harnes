@@ -647,3 +647,12 @@
 @media (max-width: 620px) {
   .meta .audience, .meta .target { font-size: 11px; }
 }
+
+/* Soft Flame — the real team messages share the chat's organic corners. */
+.row:not([data-team-activity='true']) .card .bubble {
+  border-radius: 7px 20px 20px 20px;
+}
+.row[data-team-sender-kind='kira']:not([data-team-activity='true']) .card .bubble {
+  background: color-mix(in srgb, #e1b77f 5%, var(--dsw-alias-bg-layer-1));
+  border-color: color-mix(in srgb, #c6a77a 25%, var(--dsw-alias-border-l2));
+}
