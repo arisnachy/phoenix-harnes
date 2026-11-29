@@ -761,6 +761,39 @@ describe('read caps are plugin config', () => {
     expect(text(result)).not.toContain('cccc')
   })
 
+
+  it('pages local file reads using the effective model context without changing cloud reads', async () => {
+    const { ctx, fs } = await setupWith({})
+    fs.files.set('key:a.txt', Array.from({ length: 300 }, (_, index) => 'line ' + index + ' ' + 'x'.repeat(80)).join('\n'))
+    const local = { session: { header: {}, requestContext: () => ({ provider: 'phoenix-local', contextWindow: 4096 }) } }
+    const first = await call(ctx, 'read', { file_path: 'a.txt' }, local)
+    if (first.isError) throw new Error('expected local read success')
+    expect(text(first)).toContain('Use offset=')
+    expect(Buffer.byteLength(text(first), 'utf8')).toBeLessThan(1600)
+    const match = /Use offset=(\d+) to continue/u.exec(text(first))
+    const nextOffset = Number(match?.[1])
+    expect(nextOffset).toBeGreaterThan(1)
+    const second = await call(ctx, 'read', { file_path: 'a.txt', offset: nextOffset }, local)
+    if (second.isError) throw new Error('expected local continuation success')
+    expect(text(second)).toContain(String(nextOffset) + ': line ' + String(nextOffset - 1))
+    const cloud = await call(ctx, 'read', { file_path: 'a.txt' })
+    if (cloud.isError) throw new Error('expected cloud read success')
+    expect(text(cloud)).toContain('End of file - total 300 lines')
+    expect(Buffer.byteLength(text(cloud), 'utf8')).toBeGreaterThan(1600)
+  })
+
+  it('retains pagination progress when a local read contains a long Unicode line', async () => {
+    const { ctx, fs } = await setupWith({})
+    fs.files.set('key:a.txt', '漢'.repeat(3000) + '\nnext line')
+    const local = { session: { header: {}, requestContext: () => ({ provider: 'phoenix-local', contextWindow: 4096 }) } }
+    const result = await call(ctx, 'read', { file_path: 'a.txt', limit: 1 }, local)
+    if (result.isError) throw new Error('expected local read success')
+    expect(text(result)).toContain('line truncated')
+    expect(text(result)).toContain('Use offset=2 to continue')
+    const next = await call(ctx, 'read', { file_path: 'a.txt', offset: 2 }, local)
+    expect(text(next)).toContain('2: next line')
+  })
+
   it('a configured readStreamMinSize routes smaller files to the streaming path', async () => {
     const { ctx, fs } = await setupWith({ readStreamMinSize: 5 })
     fs.files.set('key:a.txt', 'alpha\nbeta')
