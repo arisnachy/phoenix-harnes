@@ -281,8 +281,10 @@ function observeNativeMetrics(model: string, chunk: NativeChatChunk): void {
   for (const [key, value] of fields) {
     if (typeof value === 'number' && Number.isFinite(value) && value >= 0) metrics[key] = value
   }
-  if (metrics['decodeMs']! > 0 && metrics['outputTokens'] !== undefined) {
-    metrics['decodeTokensPerSecond'] = metrics['outputTokens'] * 1000 / metrics['decodeMs']!
+  const decodeMs = metrics['decodeMs']
+  const outputTokens = metrics['outputTokens']
+  if (decodeMs !== undefined && decodeMs > 0 && outputTokens !== undefined) {
+    metrics['decodeTokensPerSecond'] = outputTokens * 1000 / decodeMs
   }
   nativeMetrics.delete(model)
   nativeMetrics.set(model, metrics)
