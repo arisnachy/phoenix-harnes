@@ -14,7 +14,7 @@ export function verifyPhoenixVisualBaseline(root) {
     ['packages/client/ui-conversation/src/client/skeleton/ConversationRoot.module.css',
       ['.unifiedHeader', 'min-height: 72px;', 'max-width: 1200px;', '@container conversation-root (max-width: 700px)', '.unifiedHeader .sessionNavRow', '.unifiedHeader .crumbCurrent', 'text-overflow: ellipsis;']],
     ['packages/client/ui-sidebar/src/client/SidebarRoot.module.css',
-      ['--phoenix-side-ember: #e76020', '.root.collapsed', '.collapsed .primaryNavigation', '.collapsed .navLink']],
+      ['--phoenix-side-ember: var(--dsw-specific-phoenix-nav-action);', '.root.collapsed', '.collapsed .primaryNavigation', '.collapsed .navLink']],
     ['packages/client/ui-layout/src/client/columns.ts',
       ['export const SIDEBAR_COLLAPSED = 72']],
     ['packages/client/ui-conversation/src/client/chat/ChatView.module.css',
@@ -24,10 +24,10 @@ export function verifyPhoenixVisualBaseline(root) {
     ['packages/client/ui-theme/src/client/styles.ts',
       ['installThemeStyles', 'const leases = new Map', 'lease.owners += 1']],
     ['packages/client/ui-theme/src/styles/base.css', [':root']],
-    // Phoenix Modern Orange is the product default independently of the
+    // Phoenix approved terracotta is the product default independently of the
     // user's light/dark/system choice. Reject blue/white theme regressions.
     ['packages/client/ui-theme/src/styles/design-platform.css', [
-      '--dsw-static-phoenix-orange-500: rgb(226, 95, 37);',
+      '--dsw-static-phoenix-orange-500: rgb(180, 91, 57);',
       '--dsw-alias-bg-base: rgb(248, 247, 244);',
       '--dsw-alias-label-primary-bluish: var(--dsw-static-phoenix-orange-600);',
       '--dsw-specific-phoenix-accent: var(--dsw-static-phoenix-orange-500);',
