@@ -13,11 +13,9 @@ export function detectServerCapacity({parallelism=availableParallelism(),freeByt
 export function refreshServerCapacity(admission,measure=detectServerCapacity,{intervalMs=5000}={}){
   if(!Number.isSafeInteger(intervalMs)||intervalMs<1000)throw new Error('invalid refresh interval')
   const refresh=()=>{
-    // The scheduler reserves active jobs separately. Measured free memory
-    // excludes allocations already resident; include their reservations to
-    // avoid counting those twice, with an intentionally conservative CPU cap.
-    const free=measure(),used=admission.snapshot().used
-    admission.setCapacity({cpu:free.cpu,ramMiB:free.ramMiB+used.ramMiB,vramMiB:free.vramMiB+used.vramMiB})
+    // Keep the measured-free budget conservative: a reserved job may not
+    // have allocated its memory yet, so adding its reservation is unsafe.
+    admission.setCapacity(measure())
   }
   refresh()
   const timer=setInterval(()=>{try{refresh()}catch{admission.setCapacity({cpu:0,ramMiB:0,vramMiB:0})}},intervalMs)
