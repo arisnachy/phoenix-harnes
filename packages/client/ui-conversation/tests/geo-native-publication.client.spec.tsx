@@ -38,7 +38,7 @@ describe('native geographic map delivery and recovery',()=>{
     expect(screen.getByRole('button',{name:'PDF · Informe'})).toBeTruthy()
     expect(screen.queryByText(/"component": "geo_map"/)).toBeNull()
   })
-  it('recovers a real-world health map with geo tooling instead of a fictional island',()=>{
+  it('does not generate a recovery action from an assistant-only map claim',()=>{
     const action=vi.fn()
     const blocks=[{kind:'text',text:'El mapa interactivo de hipertensión en República Dominicana quedó publicado arriba en el chat.'}]
     render(<AssistantMarkdown
@@ -48,10 +48,9 @@ describe('native geographic map delivery and recovery',()=>{
       onUiAction={action}
       t={((key:string)=>key) as unknown as ComponentProps<typeof AssistantMarkdown>['t']}
     />)
-    expect(screen.getByRole('alert')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button',{name:'Solicitar visor geográfico'}))
-    expect(action).toHaveBeenCalledWith(expect.stringContaining('phoenix_geo_map'),'draft')
-    expect(action.mock.calls[0]?.[0]).toContain('no inventes provincias')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button',{name:'Solicitar visor geográfico'})).toBeNull()
+    expect(action).not.toHaveBeenCalled()
   })
   it('does not treat a generic interactive webpage as a published map',()=>{
     render(<AssistantMarkdown
@@ -63,7 +62,7 @@ describe('native geographic map delivery and recovery',()=>{
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText(/afirma que publicó un mapa/u)).toBeNull()
   })
-  it('keeps fictional-map recovery routed to the narrative engine',()=>{
+  it('never suggests a fictional map from prose alone',()=>{
     const action=vi.fn()
     const blocks=[{kind:'text',text:'El mapa de Isla Bruma quedó publicado.'}]
     render(<AssistantMarkdown
@@ -73,7 +72,7 @@ describe('native geographic map delivery and recovery',()=>{
       onUiAction={action}
       t={((key:string)=>key) as unknown as ComponentProps<typeof AssistantMarkdown>['t']}
     />)
-    fireEvent.click(screen.getByRole('button',{name:'Solicitar visor narrativo'}))
-    expect(action).toHaveBeenCalledWith(expect.stringContaining('phoenix_scene_map'),'draft')
+    expect(screen.queryByRole('button',{name:'Solicitar visor narrativo'})).toBeNull()
+    expect(action).not.toHaveBeenCalled()
   })
 })
