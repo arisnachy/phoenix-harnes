@@ -1,7 +1,8 @@
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir, freemem } from 'node:os'
+import { homedir, freemem, totalmem } from 'node:os'
+import { retainResidentContext } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalThinkingCapabilities } from './types.js'
@@ -245,10 +246,12 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
       }
       const memory = freemem()
       const sizeBytes = typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size > 0 ? entry.size : 0
-      const contextWindow = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
+      const resident = residency.get(comparableOllamaTag(entry.name))
+      const coldContext = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
+      const contextWindow = retainResidentContext(coldContext, nativeContextWindow, resident, memory, totalmem())
       return {
         tag: entry.name, sizeBytes,
-        ...residency.get(comparableOllamaTag(entry.name)),
+        ...resident,
         estimatedRamBytes: sizeBytes + 1_000_000_000,
         contextWindow,
         ...(nativeContextWindow === undefined ? {} : { nativeContextWindow }),
