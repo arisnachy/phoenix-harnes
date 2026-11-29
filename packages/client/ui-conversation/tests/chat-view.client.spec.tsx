@@ -506,6 +506,28 @@ describe('ChatView', () => {
     expect(previousRow!.compareDocumentPosition(durableRow!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
   })
 
+
+  it('reconciles a routed Finix turn without a second user bubble or private routing prefix', () => {
+    const startedAt = Date.now()
+    const h = makeHarness({ nodes: [] }, { phase: 'submitting', pendingSubmit: { text: 'como estas', startedAt } })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.getAllByText('como estas')).toHaveLength(1)
+    act(() => { h.set({ nodes: [{ ...user(1, '[Finix Team]\ncomo estas'), time: startedAt + 1 }] }) })
+    expect(view.getAllByText('como estas')).toHaveLength(1)
+    expect(view.container.textContent).not.toContain('[Finix Team]')
+    expect(view.container.querySelector('[data-pending-steering]')).toBeNull()
+  })
+
+  it('hands off an explicit Finix team leader mention after routing removes the address', () => {
+    const startedAt = Date.now()
+    const h = makeHarness({ nodes: [] }, { phase: 'submitting', pendingSubmit: { text: '@finix-team hola', startedAt } })
+    const view = render(<h.ChatView {...h.props} />)
+    act(() => { h.set({ nodes: [{ ...user(1, '[Finix Team]\nhola'), time: startedAt + 1 }] }) })
+    expect(view.getAllByText('hola')).toHaveLength(1)
+    expect(view.container.textContent).not.toContain('[Finix Team]')
+    expect(view.container.querySelector('[data-pending-steering]')).toBeNull()
+  })
+
   it('stops admission-only preparing once Host admission has settled, while keeping the optimistic bubble', () => {
     const startedAt = Date.now()
     const h = makeHarness(
