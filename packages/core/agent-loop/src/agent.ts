@@ -67,9 +67,7 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
   const names = assembly.tools.map(tool => tool.name)
   const has = (pattern: RegExp): boolean => names.some(name => pattern.test(name))
   const intentText = userText.normalize('NFD').replace(/\p{Diacritic}/gu, '')
-  const capabilityOverview = nativeDiscovery && (
-    /^\s*[¿?]*\s*(?:(?:tu\s+)?puedes\s+usar\s+herr[ae]mientas|que\s+herr[ae]mientas\s+(?:puedes\s+usar|tienes)|can\s+you\s+use\s+tools|what\s+tools\s+(?:can\s+you\s+use|do\s+you\s+have))[?!.\s]*$/iu.test(intentText)
-  )
+  const capabilityOverview = nativeDiscovery && isLocalCapabilityOverview(intentText)
   const sections = assembly.sections.map(section => {
     if (nativeDiscovery || fastConversation) {
       // The gateway is native only when the execution mode permits native calls.
@@ -151,8 +149,12 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
     sections.push({ name: 'phoenix:local-capability-discovery', text: 'All currently authorized PHOENIX capabilities remain in the Host, not all schemas in this prompt. For a question about what you can use, prefer the live system_runtime_inspect tool when visible. Otherwise call tool_search with names or short English capability keywords; its matching tools appear on the next step. Do not invent tools or call names whose schemas are unavailable. Discover only the few needed now, inspect actual results, and reuse prior verified results. Retrieve details through the proper tools instead of dumping the whole catalog. Never switch models or providers silently.', interpolateVariables: false })
   }
   if (capabilityOverview) sections.push({ name: 'phoenix:local-capability-overview',
-    text: 'The user is asking about tool availability. Use system_runtime_inspect or tool_search to verify what is registered in this scope. Give a few useful examples without executing those example tools. Registration alone does not prove account access, authorization, or successful execution.' })
+    text: 'The user is asking about tool availability. Use system_runtime_inspect with limit 6, or tool_search, to verify what is registered in this scope. Give a few useful examples without executing those example tools. Registration alone does not prove account access, authorization, or successful execution.' })
   return renderCacheFriendlyPrompt({ ...assembly, sections })
+}
+
+function isLocalCapabilityOverview(text: string): boolean {
+  return /^\s*[¿?]*\s*(?:(?:tu\s+)?puedes\s+usar\s+herr[ae]mientas|que\s+herr[ae]mientas\s+(?:puedes\s+usar|tienes)|can\s+you\s+use\s+tools|what\s+tools\s+(?:can\s+you\s+use|do\s+you\s+have))[?!.\s]*$/iu.test(text)
 }
 
 const LOCAL_OVERVIEW_PLAYBOOKS = new Set([
@@ -978,7 +980,13 @@ export class ReactLoopAgent implements Agent {
     }
     if (config.provider === 'phoenix-local') {
       const latest = boundaryMessages.findLast(message => message.role === 'user' && message.source.kind === 'user')
-      system = renderLocalHarnessPrompt(assembly, latest?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' '), fastConversation)
+      const incomingUserText = latest?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? ''
+      if (tools.some(tool => tool.name === 'tool_search')
+        && isLocalCapabilityOverview(incomingUserText.normalize('NFD').replace(/\p{Diacritic}/gu, ''))) {
+        tools = tools.filter(tool => tool.name === 'tool_search' || tool.name === 'system_runtime_inspect')
+        assembly = { ...assembly, tools }
+      }
+      system = renderLocalHarnessPrompt(assembly, incomingUserText, fastConversation)
     }
     const header = canonicalHeader({
       config,
