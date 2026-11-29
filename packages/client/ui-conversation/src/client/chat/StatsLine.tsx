@@ -208,6 +208,22 @@ export interface StatsLineProps {
   t: ComposerBarProps['t']
 }
 
+
+type PulseKind = 'counts' | 'llm' | 'tool' | 'ttft' | 'speed' | 'cache' | 'input' | 'output'
+const pulsePaths: Record<PulseKind, string> = {
+  counts: 'M3 3h12v8H8l-4 3v-3H3z M17 7h4v11h-4v3l-4-3H8v-4',
+  llm: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 7v5l3 2',
+  tool: 'M14 6l4-3 3 3-3 4-4 1-8 9-3-3 9-8z',
+  ttft: 'M9 2h6 M12 6a8 8 0 1 0 0 16 8 8 0 0 0 0-16z M12 10v4l3 2',
+  speed: 'M13 2L4 14h7l-1 8 10-13h-7z',
+  cache: 'M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0z M4 6c0 4 16 4 16 0 M4 12c0 4 16 4 16 0',
+  input: 'M19 5L5 19 M5 10v9h9',
+  output: 'M5 19L19 5 M10 5h9v9',
+}
+function PulseIcon({ kind }: { kind: PulseKind }) {
+  return <svg className={css.glyph} data-pulse-kind={kind} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={pulsePaths[kind]} /></svg>
+}
+
 export const StatsLine = memo(function StatsLine({ useSession, useProjection, t }: StatsLineProps) {
   const settledNodes = useSession(s => s.chat.legacy.nodes)
   const usage = useProjection('tokenUsage')
@@ -218,23 +234,23 @@ export const StatsLine = memo(function StatsLine({ useSession, useProjection, t 
   const projected = useProjection('sessionStats')
   const stats = useMemo(() => projected ?? deriveStats(settledNodes), [projected, settledNodes])
   // Pipe-separated groups (figma stats strip); a group with no data drops out whole.
-  const groups: string[] = []
+  const groups: { text: string; kind: PulseKind }[][] = []
   if (stats.steps > 0) {
-    groups.push(t('stats.counts', { turns: stats.turns, steps: stats.steps }))
-    const durations: string[] = []
-    if (stats.llmMs > 0) durations.push(t('stats.llm', { duration: formatDuration(stats.llmMs) }))
-    if (stats.toolMs > 0) durations.push(t('stats.toolCall', { duration: formatDuration(stats.toolMs) }))
-    if (durations.length > 0) groups.push(durations.join(' · '))
-    const speeds: string[] = []
+    groups.push([{ kind: 'counts', text: t('stats.counts', { turns: stats.turns, steps: stats.steps }) }])
+    const durations: { text: string; kind: PulseKind }[] = []
+    if (stats.llmMs > 0) durations.push({ kind: 'llm', text: t('stats.llm', { duration: formatDuration(stats.llmMs) }) })
+    if (stats.toolMs > 0) durations.push({ kind: 'tool', text: t('stats.toolCall', { duration: formatDuration(stats.toolMs) }) })
+    if (durations.length > 0) groups.push(durations)
+    const speeds: { text: string; kind: PulseKind }[] = []
     if (stats.ttftSteps > 0) {
-      speeds.push(t('stats.ttftAverage', { duration: formatDuration(stats.ttftMs / stats.ttftSteps) }))
+      speeds.push({ kind: 'ttft', text: t('stats.ttftAverage', { duration: formatDuration(stats.ttftMs / stats.ttftSteps) }) })
     }
     if (stats.decodeMs > 0) {
-      speeds.push(t('stats.tokensPerSecond', {
+      speeds.push({ kind: 'speed', text: t('stats.tokensPerSecond', {
         throughput: formatTokensPerSecond(stats.decodeTokens / (stats.decodeMs / 1_000)),
-      }))
+      }) })
     }
-    if (speeds.length > 0) groups.push(speeds.join(' · '))
+    if (speeds.length > 0) groups.push(speeds)
   }
   // Context occupancy deliberately lives on the composer's ContextMeter ring,
   // not here — one home per fact.
@@ -245,16 +261,19 @@ export const StatsLine = memo(function StatsLine({ useSession, useProjection, t 
   if (usage !== undefined
     && (billedInputTokens(usage) > 0 || usage.outputTokens > 0)) {
     const cacheHit = cacheHitPercent(usage)
-    if (cacheHit !== null) groups.push(t('stats.cacheHit', { percent: cacheHit }))
-    groups.push(t('stats.tokens', {
+    if (cacheHit !== null) groups.push([{ kind: 'cache', text: t('stats.cacheHit', { percent: cacheHit }) }])
+    const tokenLabel = t('stats.tokens', {
       input: formatTokens(billedInputTokens(usage)),
       output: formatTokens(usage.outputTokens),
-    }))
+    })
+    const [input, output] = tokenLabel.split(' · ')
+    groups.push(output === undefined ? [{ kind: 'input', text: tokenLabel }] : [{ kind: 'input', text: input ?? '' }, { kind: 'output', text: output }])
   }
-  const line = groups.join(' | ')
+  const line = groups.map(group => group.map(metric => metric.text).join(' · ')).join(' | ')
   // The row elides with ellipsis when overlong; a delayed hover tooltip carries
   // the full line, enabled only while content is actually clipped.
-  const rootRef = useRef<HTMLDivElement | null>(null)
+  const rootRef = useRef<HTMLButtonElement | null>(null)
+  const [expanded, setExpanded] = useState(false)
   const [truncated, setTruncated] = useState(false)
   useLayoutEffect(() => {
     const el = rootRef.current
@@ -267,16 +286,37 @@ export const StatsLine = memo(function StatsLine({ useSession, useProjection, t 
     return () => { observer.disconnect() }
   }, [line])
   if (groups.length === 0) return null
+  const total = usage === undefined ? 0 : billedInputTokens(usage) + usage.outputTokens
+  const inputShare = usage === undefined || total === 0 ? 0 : billedInputTokens(usage) / total * 100
   return (
-    <Tooltip label={line} side="top" delayMs={500} disabled={!truncated}>
-      <div ref={rootRef} className={css.root}>
-        {groups.map((group, i) => (
-          <Fragment key={group}>
-            {i > 0 && <><span className={css.sep} aria-hidden>|</span>{' '}</>}
-            <span>{group}</span>
-          </Fragment>
-        ))}
-      </div>
-    </Tooltip>
+    <div className={css.dock} onKeyDown={event => {
+      if (event.key === 'Escape' && expanded) { setExpanded(false); rootRef.current?.focus() }
+    }}>
+      <Tooltip label={line} side="top" delayMs={500} disabled={!truncated || expanded}>
+        <button type="button" ref={rootRef} className={css.root} aria-expanded={expanded}
+          onClick={() => setExpanded(value => !value)}>
+          {groups.map((group, i) => (
+            <Fragment key={group[0]?.kind ?? i}>
+              {i > 0 && <><span className={css.sep} aria-hidden>|</span>{' '}</>}
+              {group.map((metric, j) => <Fragment key={metric.kind}>
+                {j > 0 && <span className={css.sep} aria-hidden>{' · '}</span>}
+                <span className={css.metric}><PulseIcon kind={metric.kind} />{metric.text}</span>
+              </Fragment>)}
+            </Fragment>
+          ))}
+        </button>
+      </Tooltip>
+      {expanded && <div className={css.panel} role="region" aria-label="PHOENIX Pulse">
+        <div className={css.heading}>PHOENIX Pulse
+          <button type="button" className={css.close} aria-label={t('close')} onClick={() => { setExpanded(false); rootRef.current?.focus() }}>×</button>
+        </div>
+        <div className={css.grid}>{groups.flat().map(metric =>
+          <div className={css.tile} key={metric.kind}><PulseIcon kind={metric.kind} />{metric.text}</div>)}</div>
+        {total > 0 && <div className={css.tokenTrack} aria-hidden="true">
+          <span className={css.tokenInput} style={{ width: inputShare + '%' }} />
+          <span className={css.tokenOutput} style={{ width: (100 - inputShare) + '%' }} />
+        </div>}
+      </div>}
+    </div>
   )
 })
