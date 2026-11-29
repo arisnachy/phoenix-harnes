@@ -5,6 +5,7 @@ import type { KiraPortraitKey } from './KiraAgentPortraits.ts'
 import { KIRA_MODERN_STILL_PORTRAITS } from './KiraModernStillPortraits.ts'
 import { engineProviderMark } from './model-provider-mark.ts'
 import css from './ModelActivityAvatar.module.css'
+import { FinixFriend, friendFor, friendState, useFinixAvatarStyle } from './FinixFriends.tsx'
 /** Deprecated animation props remain accepted for existing callers; portraits stay still. */
 type AvatarExpression = 'neutral' | 'warm' | 'focused' | 'happy' | 'concerned' | 'confident'
 type AvatarMotion = 'auto' | 'off'
@@ -216,10 +217,14 @@ export function ModelActivityAvatar({
   ready = false,
   variant = 'compact',
   emotion,
+  speaking,
+  listening,
+  motion,
 }: ModelActivityAvatarProps) {
   const resolvedKind = kind
     ?? (agentId === undefined ? modelAvatarKind(activity?.model) : agentAvatarKind(agentId))
   const observedModel = model ?? activity?.model
+  const finixStyle = useFinixAvatarStyle()
   const [personalPortrait, setPersonalPortrait] = useState<string>()
   useEffect(() => {
     if (!(LIVING_TEAM_KINDS as readonly string[]).includes(resolvedKind)) return
@@ -260,14 +265,14 @@ export function ModelActivityAvatar({
       aria-hidden="true"
     >
       <span className={css.ring} />
-      <img
+      {finixStyle ? <span className={css.portraitImage} style={{ background: 'transparent' }}><FinixFriend id={friendFor(resolvedKind)} state={friendState({ running, pending, phase, emotion, speaking, listening })} motion={motion !== 'off'} /></span> : <img
         className={css.portraitImage}
         src={personalPortrait ?? portraitSrcForKind(resolvedKind)}
         alt=""
         draggable={false}
         decoding="async"
         data-agent-portrait-image={true}
-      />
+      />}
       <span className={css.badge} />
       {showEngineBadge ? ModelEngineBadge({ model: observedModel, provider: modelProvider }) : null}
     </span>
