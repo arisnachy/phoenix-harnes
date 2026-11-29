@@ -13,7 +13,7 @@ import {
 } from './ModelActivityAvatar.tsx'
 import css from './KiraTeamsDock.module.css'
 import directoryCss from './KiraTeamDirectory.module.css'
-import { readTeamNames, importTeamComicAtlas, subscribeTeamProfiles, type LivingTeamKind, type TeamDisplayNames } from './team-customization.ts'
+import { readTeamNames, subscribeTeamProfiles, type LivingTeamKind, type TeamDisplayNames } from './team-customization.ts'
 import { TeamProfileEditor, TeamBulkNames } from './TeamProfileEditor.tsx'
 import type { LivingTeamRpc } from './team-avatar-rpc.ts'
 
@@ -416,8 +416,6 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
   const teamSessionId = root?.id ?? state.current
   const avatarStyle = useTeamAvatarStyle(teamSessionId === undefined ? undefined : String(teamSessionId))
   const finixStyle = avatarStyle === 'finix'
-  const [comicImport, setComicImport] = useState(false)
-  const [comicMessage, setComicMessage] = useState('')
   const [previewGesture, setPreviewGesture] = useState<FriendState>('idle')
   const [friendGesture, setFriendGesture] = useState<FriendState>('idle')
   const [gestureRevision, setGestureRevision] = useState(0)
@@ -479,27 +477,14 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
           onClick={() => setTeamAvatarStyle('kira', teamSessionId === undefined ? undefined : String(teamSessionId))}>
           <span aria-hidden="true" className={directoryCss.kiraMark}>✦</span> Kira Team
         </button>
+        <button type="button" aria-pressed={avatarStyle === 'comic'}
+          aria-label="Kira Team Comic"
+          onClick={() => setTeamAvatarStyle('comic', teamSessionId === undefined ? undefined : String(teamSessionId))}>Cómic</button>
         <button type="button" aria-pressed={finixStyle}
           onClick={() => setTeamAvatarStyle('finix', teamSessionId === undefined ? undefined : String(teamSessionId))}>
           <span aria-hidden="true" className={directoryCss.finixMark}>✧</span> Finix Team
         </button>
       </div>
-      <div className={directoryCss.teamSwitcher}>
-        <button type="button" aria-pressed={avatarStyle === 'comic'}
-          onClick={() => setTeamAvatarStyle('comic', teamSessionId === undefined ? undefined : String(teamSessionId))}>Kira Team Comic</button>
-      </div>
-      {avatarStyle === 'comic' && <section className={directoryCss.friendsSection}>
-        <strong>Avatares cómic · 21 integrantes</strong>
-        <p>Importa una sola vez la lámina aprobada de 7 × 3 retratos. Se conserva por separado de los avatares clásicos. Sin llamadas a IA.</p>
-        <label>Importar lámina cómic <input type="file" accept="image/png,image/webp,image/jpeg" disabled={comicImport} onChange={event => {
-          const file = event.currentTarget.files?.[0]
-          event.currentTarget.value = ''
-          if (file === undefined) return
-          setComicImport(true); setComicMessage('')
-          void importTeamComicAtlas(file).then(() => setComicMessage('21 avatares cómic guardados.')).catch((cause: unknown) => setComicMessage(cause instanceof Error ? cause.message : 'No se pudo importar la lámina.')).finally(() => setComicImport(false))
-        }}/></label>
-        {comicMessage && <p role="status">{comicMessage}</p>}
-      </section>}
       {finixStyle && <section className={directoryCss.friendsSection} aria-label="Finix & Friends">
         <div className={directoryCss.sectionHeading}><strong>Integrantes</strong><span>{FRIENDS.length} perfiles</span></div>
         <div className={`${friendCss.gallery} ${directoryCss.friendsGrid}`} role="group" aria-label="Seleccionar personaje">
