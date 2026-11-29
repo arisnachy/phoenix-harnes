@@ -196,6 +196,7 @@ export class TeamChat {
     }
     const member = foldTeam(root.id, root.events).members.get(header.id)
     const named = member === undefined ? undefined : ['la-forja', 'forja', 'forge'].includes(member.name) ? TEAM_PERSONAS.find(persona => persona.kind === 'atlas') : TEAM_PERSONAS.find(persona => persona.name.toLowerCase() === member.name || persona.kind === member.name)
+    const finixPerson = member === undefined ? undefined : ({ lulu: { name: 'Lulú', avatar: 'aurora' }, timo: { name: 'Timo', avatar: 'atlas' }, nubi: { name: 'Nubi', avatar: 'nova' }, milo: { name: 'Milo', avatar: 'prisma' }, pipa: { name: 'Pipa', avatar: 'argo' } } as Record<string, { name: string; avatar: string }>)[member.name]
     const occupied = new Set([...this.participants(root).values()].flatMap(person => person.avatar === undefined ? [] : [person.avatar]))
     let offset = 0
     // String iteration always yields a nonempty string.
@@ -218,8 +219,9 @@ export class TeamChat {
     const value: TeamChatParticipant = { id: header.id, name: member === undefined ? (collisions ? `${selected.name} ${occupied.size + 1}` : selected.name) : named === undefined ? member.name : ['la-forja', 'forja', 'forge'].includes(member.name) ? 'La Forja' : named.name,
       role: skill === 'general' ? selected.specialty : `skill.${skill}`, avatar: selected.kind, status, missionId: root.id,
       ...route, ...(task === undefined ? {} : { task }) }
-    root.append('team/chat-participant', { version: 1, participant: value })
-    return value
+    const participant = finixPerson === undefined ? value : { ...value, name: finixPerson.name, avatar: finixPerson.avatar }
+    root.append('team/chat-participant', { version: 1, participant })
+    return participant
   }
 
   /** Publish real descriptor/lifecycle presence without inventing conversational text.
