@@ -71,6 +71,8 @@ export function createGateway(domain, { origin, html, javascript, css, clock = D
         if (url.pathname === '/server/projects') return send(res, 200, domain.listProjects(session))
         if (url.pathname === '/server/accounts') return send(res, 200, domain.listAccounts(session))
         if (url.pathname === '/server/members') return send(res, 200, domain.listMembers(session,url.searchParams.get('project')))
+        if (url.pathname === '/server/content') return send(res,200,domain.listContent(session,url.searchParams.get('project')))
+        if (url.pathname === '/server/content/item') return send(res,200,domain.readContent(session,url.searchParams.get('project'),url.searchParams.get('id')))
         if (url.pathname === '/server/devices') return send(res, 200, domain.devices(session))
         if (url.pathname === '/server/messages') return send(res, 200, domain.readMessages(session, url.searchParams.get('project'), Number(url.searchParams.get('after') ?? '0')))
         return send(res, 404, { error: 'not found' })
@@ -91,6 +93,13 @@ export function createGateway(domain, { origin, html, javascript, css, clock = D
         case '/server/logout':
           domain.logout(session)
           return send(res, 200, result, undefined, { 'set-cookie': sessionCookie('', 0) })
+        case '/server/password': {
+          const changed=await authAttempt(req,()=>domain.changePassword(session,body.currentPassword,body.newPassword))
+          if(!changed) return send(res,429,{error:'try again later'})
+          return send(res,200,changed,undefined,{'set-cookie':sessionCookie('',0)})
+        }
+        case '/server/content': result=domain.addContent(session,body.projectId,body.kind,body.name,body.payload); break
+        case '/server/content/delete': domain.deleteContent(session,body.projectId,body.id); break
         case '/server/invite': result = domain.inviteAccount(session, body.username); break
         case '/server/renew-invitation': result = domain.renewInvitation(session,body.userId); break
         case '/server/suspend': domain.suspendAccount(session, body.userId); break
