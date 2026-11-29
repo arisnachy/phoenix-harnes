@@ -415,6 +415,7 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
   const [teamOpen, setTeamOpen] = useState(false)
   const teamSessionId = root?.id ?? state.current
   const finixStyle = useFinixAvatarStyle(teamSessionId === undefined ? undefined : String(teamSessionId))
+  const [previewGesture, setPreviewGesture] = useState<FriendState>('idle')
   const [friendGesture, setFriendGesture] = useState<FriendState>('idle')
   const [gestureRevision, setGestureRevision] = useState(0)
   const [previewFriend, setPreviewFriend] = useState<string>('finix')
@@ -470,15 +471,45 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
         <button type="button" className={directoryCss.close} aria-label="Cerrar equipo"
           onClick={() => { setTeamOpen(false) }}>×</button>
       </header>
-      <div className={friendCss.controls}>
-        <label>Equipo <select disabled={teamSessionId === undefined} value={finixStyle ? 'finix' : 'kira'} onChange={e => setFinixAvatarStyle(e.currentTarget.value === 'finix', teamSessionId === undefined ? undefined : String(teamSessionId))}><option value="kira">Kira Team</option><option value="finix">Finix Team</option></select></label>
+      <div className={directoryCss.teamSwitcher} role="group" aria-label="Equipo">
+        <button type="button" disabled={teamSessionId === undefined} aria-pressed={!finixStyle}
+          onClick={() => setFinixAvatarStyle(false, teamSessionId === undefined ? undefined : String(teamSessionId))}>
+          <span aria-hidden="true" className={directoryCss.kiraMark}>✦</span> Kira Team
+        </button>
+        <button type="button" disabled={teamSessionId === undefined} aria-pressed={finixStyle}
+          onClick={() => setFinixAvatarStyle(true, teamSessionId === undefined ? undefined : String(teamSessionId))}>
+          <span aria-hidden="true" className={directoryCss.finixMark}>✧</span> Finix Team
+        </button>
       </div>
-      {finixStyle && <section aria-label="Finix & Friends">
-        <p>Seis personajes animados. Usa el motor de equipos existente. Solo se animan los integrantes activos; la galería permite probar gestos voluntariamente.</p>
-        <div className={friendCss.controls}><label>Personaje <select value={previewFriend} onChange={e => setPreviewFriend(e.currentTarget.value)}>{FRIENDS.map(friend => <option key={friend.id} value={friend.id}>{friend.name}</option>)}</select></label><label>Probar gesto <select value={friendGesture} onChange={e => { setFriendGesture(e.currentTarget.value as FriendState); setGestureRevision(n => n+1) }}>
-          {FRIEND_GESTURES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select></label><button type="button" onClick={() => setGestureRevision(n => n+1)}>Repetir</button></div>
-        <div className={friendCss.gallery}>{FRIENDS.map(friend => <div key={friend.id} className={friendCss.tile}><FinixFriend key={gestureRevision} id={friend.id} state={previewFriend === friend.id ? friendGesture : 'idle'}/><strong>{friend.name} {friend.sex}</strong><small>{friend.role}</small></div>)}</div>
+      {finixStyle && <section className={directoryCss.friendsSection} aria-label="Finix & Friends">
+        <div className={directoryCss.sectionHeading}><strong>Integrantes</strong><span>{FRIENDS.length} perfiles</span></div>
+        <div className={`${friendCss.gallery} ${directoryCss.friendsGrid}`} role="group" aria-label="Seleccionar personaje">
+          {FRIENDS.map(friend => <button type="button" key={friend.id} className={`${friendCss.tile} ${directoryCss.friendTile}`}
+            aria-pressed={previewFriend === friend.id} aria-label={friend.name + ': ' + friend.role}
+            onClick={() => { setPreviewFriend(friend.id); setFriendGesture('idle') }}>
+            <FinixFriend key={previewFriend === friend.id ? gestureRevision : 0} id={friend.id} state={previewFriend === friend.id ? friendGesture : 'idle'}/>
+            <strong>{friend.name} <span className={directoryCss.friendSex}>{friend.sex}</span></strong><small>{friend.role}</small>
+          </button>)}
+        </div>
+        <div className={directoryCss.gesturePanel}>
+          <div className={directoryCss.sectionHeading}><strong>Probar gestos</strong><span>{FRIENDS.find(friend => friend.id === previewFriend)?.name}</span></div>
+          <div className={directoryCss.gestureRow}>
+            <label className={directoryCss.gestureSelect}>
+              <select aria-label="Gesto del personaje" value={previewGesture} onChange={e => {
+                const gesture = e.currentTarget.value as FriendState
+                setPreviewGesture(gesture); setFriendGesture(gesture); setGestureRevision(n => n + 1)
+              }}>
+                {FRIEND_GESTURES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+              <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            </label>
+            <button className={directoryCss.replay} type="button" disabled={previewGesture === 'idle'} aria-label="Repetir gesto" title="Repetir gesto"
+              onClick={() => { setFriendGesture(previewGesture); setGestureRevision(n => n + 1) }}>
+              <svg aria-hidden="true" viewBox="0 0 20 20" width="17" height="17" fill="none"><path d="M4 9a6 6 0 1 1 1.5 5M4 4v5h5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            </button>
+          </div>
+          <small className={directoryCss.gestureHint}>Selecciona un personaje para probar sus expresiones.</small>
+        </div>
       </section>}
       {!finixStyle && <>
       <div className={directoryCss.profile} data-team-profile={selectedPersona}>
