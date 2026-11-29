@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { freemem, totalmem } from 'node:os'
+import { planLocalOllamaResources } from './resource-plan.js'
 import type { ServerResponse } from 'node:http'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
 
@@ -209,11 +211,9 @@ export function toNativeOllamaChat(
       413, 'local_context_exceeded',
     )
   }
-  const adaptiveContext = Math.min(model.contextWindow, Math.max(
-    Math.min(4_096, model.contextWindow), Math.ceil(requiredTokens / 4_096) * 4_096,
-  ))
+  const resourcePlan = planLocalOllamaResources(model, requiredTokens, freemem(), totalmem())
   const options: Record<string, unknown> = {
-    num_ctx: adaptiveContext,
+    num_ctx: resourcePlan.contextTokens,
     num_predict: outputTokens,
   }
   if (typeof request['temperature'] === 'number' && Number.isFinite(request['temperature'])) {
@@ -235,7 +235,7 @@ export function toNativeOllamaChat(
       stream,
       ...(thinking === null ? {} : { think: thinking }),
       options,
-      keep_alive: '30m',
+      keep_alive: resourcePlan.keepAlive,
     },
   }
 }
