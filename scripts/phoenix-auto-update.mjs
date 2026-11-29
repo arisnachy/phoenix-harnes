@@ -73,14 +73,14 @@ const configuredInactiveRuntimeBackups = Number.parseInt(
 )
 const MAX_INACTIVE_RUNTIME_BACKUPS = Number.isFinite(configuredInactiveRuntimeBackups)
   ? Math.max(0, Math.min(1, configuredInactiveRuntimeBackups))
-  : 0
+  : 1
 const configuredRuntimeDirectoryLimit = Number.parseInt(
   process.env.PHOENIX_UPDATE_RUNTIME_LIMIT ?? '',
   10,
 )
 const MAX_RUNTIME_DIRECTORIES = Number.isFinite(configuredRuntimeDirectoryLimit)
-  ? Math.max(2, Math.min(6, configuredRuntimeDirectoryLimit))
-  : Math.max(2, MAX_INACTIVE_RUNTIME_BACKUPS + 2)
+  ? Math.max(3, Math.min(6, configuredRuntimeDirectoryLimit))
+  : 4
 // Mirror the supervisor's global short-path cap. The watcher previously
 // enforced only its own identity quota and could stage a new multi-GiB
 // checkout even when other identities had exhausted the shared volume.
@@ -624,34 +624,24 @@ function cleanupUpdaterRuntimeStorage(root, { ensureCapacity = false } = {}) {
   if (registered === undefined) return { removed: 0, remaining: updaterRuntimeDirectories(root).length }
   const inactive = updaterRuntimeDirectories(root)
     .filter(path => !keep.has(runtimePathKey(path)) && !existsSync(join(path, '.phoenix-keep')))
-    .sort((left, right) => updaterRuntimeMtimeMs(right) - updaterRuntimeMtimeMs(left))
+    .sort((left, right) => {
+      const backup = typeof active?.previousHealthyPath === 'string' ? runtimePathKey(active.previousHealthyPath) : undefined
+      return Number(runtimePathKey(right) === backup) - Number(runtimePathKey(left) === backup)
+        || updaterRuntimeMtimeMs(right) - updaterRuntimeMtimeMs(left)
+    })
 
-  let retained = 0
+  const backupLimit = Math.max(MAX_INACTIVE_RUNTIME_BACKUPS,
+    active !== undefined && !Number.isFinite(Date.parse(active.healthyAt ?? '')) ? 1 : 0)
   let removed = 0
-  const rollbackCandidates = []
-  for (const candidate of inactive) {
-    if (retained < Math.max(MAX_INACTIVE_RUNTIME_BACKUPS,
-      active !== undefined && !Number.isFinite(Date.parse(active.healthyAt ?? '')) ? 1 : 0)) {
-      retained += 1
-      rollbackCandidates.push(candidate)
-      continue
-    }
+  // Keep the most recent recovery copy; reclaim oldest eligible extras first.
+  for (const candidate of inactive.slice(backupLimit).reverse()) {
     if (!removeUpdaterRuntime(root, candidate, registered)) continue
     removed += 1
     console.error(`[PHOENIX UPDATE] updater janitor removed obsolete isolated runtime: ${candidate}`)
   }
 
-  // If a stale orphan is EBUSY, a safely removable backup can be released
-  // instead. Never exceed the hard cap and never remove protected runtimes.
-  // Do not sacrifice rollback copies during a normal idle janitor pass.
-  if (ensureCapacity) {
-    for (const candidate of rollbackCandidates.reverse()) {
-      if (updaterRuntimeDirectories(root).length < MAX_RUNTIME_DIRECTORIES) break
-      if (!removeUpdaterRuntime(root, candidate, registered)) continue
-      removed += 1
-      console.error(`[PHOENIX UPDATE] updater janitor reclaimed inactive rollback runtime: ${candidate}`)
-    }
-  }
+  // Capacity pressure is not permission to discard the last recovery copy.
+  // The caller checks disk headroom and the hard cap after this safe sweep.
   git(root, ['worktree', 'prune', '--expire', 'now'], { allowFailure: true })
   return { removed, remaining: updaterRuntimeDirectories(root).length }
 }

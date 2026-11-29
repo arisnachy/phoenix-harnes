@@ -84,7 +84,7 @@ const UPDATE_STORAGE_RETENTION_MS = Math.max(
 )
 // Runtimes are full dependency/build copies and can exceed a gigabyte each.
 // Time-based retention allowed a burst of stable updates to fill ~/p before
-// the grace period elapsed. Keep no inactive runtime by default after health;
+// the grace period elapsed. Keep one inactive recovery runtime by default;
 // active runtimes, the currently executing runtime, and owning-checkout leases
 // are protected separately below.
 const configuredInactiveRuntimeBackups = Number.parseInt(
@@ -93,17 +93,17 @@ const configuredInactiveRuntimeBackups = Number.parseInt(
 )
 const MAX_INACTIVE_RUNTIME_BACKUPS = Number.isFinite(configuredInactiveRuntimeBackups)
   ? Math.max(0, Math.min(1, configuredInactiveRuntimeBackups))
-  : 0
+  : 1
 // Absolute circuit breaker: even if Windows temporarily locks stale worktrees,
 // PHOENIX must never keep allocating full runtime copies until the drive fills.
-// Default capacity is active + candidate + configured rollback cushion.
+// Default capacity is active + recovery + candidate + one transient locked slot.
 const configuredRuntimeDirectoryLimit = Number.parseInt(
   process.env.PHOENIX_UPDATE_RUNTIME_LIMIT ?? '',
   10,
 )
 const MAX_RUNTIME_DIRECTORIES = Number.isFinite(configuredRuntimeDirectoryLimit)
-  ? Math.max(2, Math.min(6, configuredRuntimeDirectoryLimit))
-  : Math.max(2, MAX_INACTIVE_RUNTIME_BACKUPS + 2)
+  ? Math.max(3, Math.min(6, configuredRuntimeDirectoryLimit))
+  : 4
 // A folder-count limit cannot prevent 5+ GiB of additional growth when
 // each isolated runtime embeds hundreds of packages. Reserve real volume
 // headroom BEFORE any new full-copy installation; fail closed on Windows.
@@ -1023,16 +1023,20 @@ function cleanupObsoleteRuntimes(extraKeep = [], {
       return !keep.has(key) && !existsSync(join(candidate, '.phoenix-keep'))
         && !runtimeProtectedByOwningCheckout(candidate)
     })
-    .sort((left, right) => managedDirectoryMtimeMs(right) - managedDirectoryMtimeMs(left))
+    .sort((left, right) => {
+      const backup = typeof active?.previousHealthyPath === 'string' ? runtimePathKey(active.previousHealthyPath) : undefined
+      return Number(runtimePathKey(right) === backup) - Number(runtimePathKey(left) === backup)
+        || managedDirectoryMtimeMs(right) - managedDirectoryMtimeMs(left)
+    })
 
-  // Once a replacement Host has passed its healthy checkpoint, an optional
-  // rollback copy is no longer necessary by default. An explicit backup
-  // preference remains respected:
-  // pre-health and in-flight update paths retain a rollback cushion.
+  // Preserve one recovery runtime by default, including after verified health.
+  // Explicit opt-out and pre-health protection retain their existing meaning.
   const inactiveBackupLimit = releaseRollback ? 0 : Math.max(MAX_INACTIVE_RUNTIME_BACKUPS,
     active !== undefined && !Number.isFinite(Date.parse(active.healthyAt ?? '')) ? 1 : 0)
   let retainedInactiveRuntimes = 0
-  for (const candidate of inactiveRuntimes) {
+  const cleanupOrder = [...inactiveRuntimes.slice(0, inactiveBackupLimit),
+    ...inactiveRuntimes.slice(inactiveBackupLimit).reverse()]
+  for (const candidate of cleanupOrder) {
     if (liveMigration && !liveStorageMigrationAllowed()) return
     if (retainedInactiveRuntimes < inactiveBackupLimit) {
       retainedInactiveRuntimes += 1
@@ -1126,8 +1130,14 @@ function reclaimInactiveBackupForCapacity(nextRuntime, { liveMigration = false }
   const inactive = runtimeDirectoriesForCleanup()
     .filter(path => !keep.has(runtimePathKey(path)) && !existsSync(join(path, '.phoenix-keep'))
       && !runtimeProtectedByOwningCheckout(path))
-    .sort((left, right) => managedDirectoryMtimeMs(left) - managedDirectoryMtimeMs(right))
-  for (const candidate of inactive) {
+    .sort((left, right) => {
+      const backup = typeof active?.previousHealthyPath === 'string' ? runtimePathKey(active.previousHealthyPath) : undefined
+      return Number(runtimePathKey(right) === backup) - Number(runtimePathKey(left) === backup)
+        || managedDirectoryMtimeMs(right) - managedDirectoryMtimeMs(left)
+    })
+  const backupLimit = Math.max(MAX_INACTIVE_RUNTIME_BACKUPS,
+    active !== undefined && !Number.isFinite(Date.parse(active.healthyAt ?? '')) ? 1 : 0)
+  for (const candidate of inactive.slice(backupLimit).reverse()) {
     if (runtimeDirectoriesForCleanup().length < MAX_RUNTIME_DIRECTORIES) break
     if (registered === undefined) break
     if (process.platform === 'win32') {
@@ -1539,10 +1549,17 @@ function repairMissingProfileRuntimeArtifact(
 function writeActiveRuntime(target, path) {
   const markerPath = activeRuntimePath()
   if (markerPath === undefined) throw new Error('could not resolve active runtime marker path')
+  const previous = readActiveRuntimeRecord()
+  const previousHealthyPath = previous?.healthyAt && Number.isFinite(Date.parse(previous.healthyAt))
+    && runtimePathKey(previous.path) !== runtimePathKey(path)
+    ? previous.path
+    : previous?.previousHealthyPath
   writeFileSync(markerPath, JSON.stringify({
     schema: 1,
     target,
     path,
+    ...(typeof previousHealthyPath === 'string' && runtimePathKey(previousHealthyPath) !== runtimePathKey(path)
+      ? { previousHealthyPath } : {}),
     activatedAt: new Date().toISOString(),
   }, undefined, 2) + '\n', 'utf8')
 }
