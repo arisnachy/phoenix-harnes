@@ -5,6 +5,7 @@ import {
   createLocalModelRuntimeManager,
   LocalModelRuntimeFault,
   localMemoryReserve,
+  localCpuThreadProfile,
   type LocalModelRuntimeManagerDependencies,
   type LocalServerHandle,
 } from '../src/local-model/manager.js'
@@ -36,11 +37,17 @@ function harness(initial?: Partial<LocalModelPersistentState>) {
     probeHealth: vi.fn(async () => undefined),
     probeOllamaModel: vi.fn(async () => undefined),
     freeMemoryBytes: vi.fn(() => 16_000_000_000),
+    availableCpuThreads: vi.fn(() => 8),
   }
   return { dependencies, server, readState: () => persisted }
 }
 
 describe('LocalModelRuntimeManager', () => {
+  it('adapts CPU threads to the detected logical core count', () => {
+    expect(localCpuThreadProfile(1)).toEqual({ generation: 1, prefill: 1 })
+    expect(localCpuThreadProfile(8)).toEqual({ generation: 4, prefill: 7 })
+    expect(localCpuThreadProfile(64)).toEqual({ generation: 16, prefill: 32 })
+  })
   it('reserves host memory according to installed RAM, without a fixed workstation profile', () => {
     expect(localMemoryReserve(undefined)).toBe(1_000_000_000)
     expect(localMemoryReserve(8_000_000_000)).toBe(1_000_000_000)
@@ -137,6 +144,9 @@ describe('LocalModelRuntimeManager', () => {
       '--host', '127.0.0.1',
       '--port', '17842',
       '--ctx-size', '131072',
+      '--parallel', '1',
+      '--threads', '4',
+      '--threads-batch', '7',
       '--cache-type-k', 'q8_0',
       '--cache-type-v', 'q8_0',
       '--model', expect.stringContaining('gemma-4-E2B-it-Q4_0.gguf'),
