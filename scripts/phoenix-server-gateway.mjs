@@ -1,0 +1,145 @@
+/** Isolated HTTPS gateway for the experimental multi-user domain.
+ * Does NOT proxy or mount the legacy Host RPC, tools, files or credentials.
+ */
+import { createServer } from 'node:https'
+import { DatabaseSync } from 'node:sqlite'
+import { mkdirSync, openSync, closeSync, readFileSync } from 'node:fs'
+import { resolve, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createServerFoundation } from './phoenix-server-foundation.mjs'
+
+const cookieName = '__Host-phoenix-session'
+const headers = {
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'strict-transport-security': 'max-age=31536000',
+}
+function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
+  res.writeHead(status, { ...headers, 'content-type': type, ...extra })
+  res.end(type.startsWith('application/json') ? JSON.stringify(body) : body)
+}
+function readToken(req) {
+  const cookies = (req.headers.cookie ?? '').split(';').map(x => x.trim()).filter(x => x.startsWith(cookieName + '='))
+  return cookies.length === 1 ? cookies[0].slice(cookieName.length + 1) : undefined
+}
+function sessionCookie(value, seconds) {
+  return cookieName + '=' + value + '; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=' + seconds
+}
+async function readJSON(req) {
+  if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new Error('bad request')
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > 300_000) throw new Error('request too large')
+    chunks.push(chunk)
+  }
+  const value = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('bad request')
+  return value
+}
+
+export function createGateway(domain, { origin, html, javascript, css, clock = Date.now }) {
+  const configured = new URL(origin)
+  if (configured.protocol !== 'https:' || configured.origin !== origin || configured.username || configured.password) throw new Error('HTTPS origin required')
+  let minute = -1, attempts = 0, running = 0
+  const perIP = new Map()
+  async function authAttempt(req, fn) {
+    const epoch = Math.floor(clock() / 60_000)
+    if (epoch !== minute) { minute = epoch; attempts = 0; perIP.clear() }
+    const ip = req.socket.remoteAddress ?? 'unknown'
+    const count = perIP.get(ip) ?? 0
+    if (attempts >= 40 || count >= 8 || running >= 2) return null
+    attempts++; perIP.set(ip, count + 1); running++
+    try { return await fn() } finally { running-- }
+  }
+  return async function gateway(req, res) {
+    try {
+      if (!req.socket.encrypted || req.headers.host !== configured.host ||
+          req.headers['sec-fetch-site'] === 'cross-site' ||
+          (req.headers.origin && req.headers.origin !== origin)) return send(res, 403, { error: 'forbidden' })
+      const url = new URL(req.url, origin)
+      if (url.origin !== origin) return send(res, 403, { error: 'forbidden' })
+      if (req.method === 'GET') {
+        if (url.pathname === '/') return send(res, 200, html, 'text/html; charset=utf-8')
+        if (url.pathname === '/app.js') return send(res, 200, javascript, 'text/javascript; charset=utf-8')
+        if (url.pathname === '/app.css') return send(res, 200, css, 'text/css; charset=utf-8')
+        const session = readToken(req)
+        if (url.pathname === '/server/me') return send(res, 200, domain.whoami(session))
+        if (url.pathname === '/server/projects') return send(res, 200, domain.listProjects(session))
+        if (url.pathname === '/server/devices') return send(res, 200, domain.devices(session))
+        if (url.pathname === '/server/messages') return send(res, 200, domain.readMessages(session, url.searchParams.get('project'), Number(url.searchParams.get('after') ?? '0')))
+        return send(res, 404, { error: 'not found' })
+      }
+      if (req.method !== 'POST' || req.headers.origin !== origin) return send(res, 403, { error: 'forbidden' })
+      const body = await readJSON(req)
+      if (url.pathname === '/server/login' || url.pathname === '/server/enroll') {
+        const result = await authAttempt(req, () => url.pathname === '/server/login'
+          ? domain.login(body.username, body.password, body.device)
+          : domain.enroll(body.enrollment, body.password, body.device))
+        if (!result) return send(res, 429, { error: 'try again later' })
+        return send(res, 200, { ok: true }, undefined, { 'set-cookie': sessionCookie(result.token, Math.max(0, Math.floor((result.expires - clock()) / 1000))) })
+      }
+      const session = readToken(req)
+      domain.whoami(session)
+      let result = { ok: true }
+      switch (url.pathname) {
+        case '/server/logout':
+          domain.logout(session)
+          return send(res, 200, result, undefined, { 'set-cookie': sessionCookie('', 0) })
+        case '/server/invite': result = domain.inviteAccount(session, body.username); break
+        case '/server/suspend': domain.suspendAccount(session, body.userId); break
+        case '/server/revoke-device': domain.revokeDevice(session, body.deviceId); break
+        case '/server/projects': result = domain.createProject(session, body.title); break
+        case '/server/grant': domain.grantProject(session, body.projectId, body.userId, body.role); break
+        case '/server/revoke': domain.revokeProject(session, body.projectId, body.userId); break
+        case '/server/messages': result = domain.appendMessage(session, body.projectId, body.requestId, body.body); break
+        default: return send(res, 404, { error: 'not found' })
+      }
+      return send(res, 200, result)
+    } catch {
+      if (!res.headersSent && !res.destroyed) send(res, 403, { error: 'request rejected' })
+    }
+  }
+}
+
+async function main() {
+  const dir = process.env.PHOENIX_SERVER_DATA
+  if (!dir) throw new Error('Set PHOENIX_SERVER_DATA to a dedicated private directory')
+  const root = resolve(dir)
+  mkdirSync(root, { recursive: true, mode: 0o700 })
+  const file = join(root, 'server.sqlite')
+  try { closeSync(openSync(file, 'wx', 0o600)) } catch (e) { if (e.code !== 'EEXIST') throw e }
+  const db = new DatabaseSync(file)
+  db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;')
+  const domain = createServerFoundation(db)
+  if (process.argv[2] === 'bootstrap') {
+    const name = process.argv[3]
+    const password = readFileSync(0, 'utf8').replace(/\r?\n$/, '')
+    try { await domain.bootstrapOwner(name, password); console.log('Owner initialized') } finally { db.close() }
+    return
+  }
+  const origin = process.env.PHOENIX_SERVER_ORIGIN
+  const key = process.env.PHOENIX_SERVER_TLS_KEY
+  const cert = process.env.PHOENIX_SERVER_TLS_CERT
+  if (!origin || !key || !cert) throw new Error('HTTPS origin, certificate and key required')
+  const handler = createGateway(domain, {
+    origin,
+    html: readFileSync(new URL('./phoenix-server-ui.html', import.meta.url), 'utf8'),
+    javascript: readFileSync(new URL('./phoenix-server-ui.js', import.meta.url), 'utf8'),
+    css: readFileSync(new URL('./phoenix-server-ui.css', import.meta.url), 'utf8'),
+  })
+  const port = Number(new URL(origin).port || 443)
+  const server = createServer({ key: readFileSync(key), cert: readFileSync(cert), minVersion: 'TLSv1.2' }, handler)
+  server.requestTimeout = 30_000
+  server.headersTimeout = 10_000
+  server.maxHeadersCount = 64
+  server.listen(port, process.env.PHOENIX_SERVER_BIND || '127.0.0.1', () => console.log('Experimental PHOENIX server listening at ' + origin))
+  for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => server.close(() => db.close()))
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch(error => { console.error(error.message); process.exitCode = 1 })
+}
