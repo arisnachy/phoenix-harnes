@@ -36,6 +36,17 @@ describe('contextual sidebar focus', () => {
     expect(layout.store.getSnapshot().sidebar).toBe(before)
   })
 
+  it('compacts a manually expanded narrow rail during initial focus and restores it on exit', () => {
+    const layout = createLayoutStore().create()
+    layout.actions.setNarrow(true)
+    layout.actions.toggleSidebar()
+    expect(layout.store.getSnapshot().narrowExpanded).toBe(true)
+    layout.actions.setSidebarFocus(true)
+    expect(layout.store.getSnapshot().narrowExpanded).toBe(false)
+    layout.actions.setSidebarFocus(false)
+    expect(layout.store.getSnapshot().narrowExpanded).toBe(true)
+  })
+
   it('respects the borrowed left workspace rail', () => {
     const layout = createLayoutStore().create()
     layout.actions.setWorkspaceOccupant('cordis', true, 'left')
