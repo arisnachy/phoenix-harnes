@@ -19,4 +19,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test scripts/phoenix-server-foundation.test.mjs scripts/phoenix-server-gateway.test.mjs scripts/phoenix-server-admission.test.mjs scripts/phoenix-server-agent-bridge.test.mjs scripts/phoenix-server-capacity.test.mjs scripts/phoenix-server-lock.test.mjs
+      - run: node --test scripts/phoenix-server-foundation.test.mjs scripts/phoenix-server-gateway.test.mjs scripts/phoenix-server-admission.test.mjs scripts/phoenix-server-agent-bridge.test.mjs scripts/phoenix-server-capacity.test.mjs scripts/phoenix-server-lock.test.mjs scripts/phoenix-server-runtime.test.mjs
