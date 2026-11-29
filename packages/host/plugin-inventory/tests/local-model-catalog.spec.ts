@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getLocalModelCatalog, getRuntimeManifest, resolveQwen35RuntimeContextWindow, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext } from '../src/local-model/catalog.js'
+import { getLocalModelCatalog, getRuntimeManifest, resolveQwen35RuntimeContextWindow, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext, parseOllamaResidency } from '../src/local-model/catalog.js'
 
 describe('Phoenix Local catalog', () => {
   it('recommends the existing CPU-friendly Ollama Qwen 2B and keeps native GGUF models selectable', () => {
@@ -74,4 +74,14 @@ describe('Adaptive local context admission', () => {
     expect(resolveAdaptiveLocalContext(262_144, 32_000_000_000, 3_000_000_000)).toBe(16_384)
     expect(resolveAdaptiveLocalContext(undefined, 64_000_000_000, 3_000_000_000, kv)).toBe(4_096)
   })
+})
+
+it('reports only measured resident Ollama CPU/GPU allocations and exact tags', () => {
+  const rows = parseOllamaResidency({ models: [
+    { name: 'qwen:latest', size: 8_000_000_000, size_vram: 6_000_000_000, context_length: 65_536 },
+    { name: 'bad:latest', size: 100, size_vram: 101 },
+  ] })
+  expect(rows.get('qwen:latest')).toEqual({ residentBytes: 8_000_000_000, residentVramBytes: 6_000_000_000, residentContextWindow: 65_536 })
+  expect(rows.has('bad:latest')).toBe(false)
+  expect(parseOllamaResidency({}).size).toBe(0)
 })
