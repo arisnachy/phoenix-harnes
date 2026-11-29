@@ -1,5 +1,16 @@
 /** Dedicated copy for Phoenix Local inside Settings → Models. */
 export const localEn = {
+  studioRefresh: "Refresh",
+  studioSearchInstalled: "Search installed models",
+  studioAddModel: "Add model",
+  studioStopBeforeRemoval: "Stop the local engine before removing models.",
+  studioNoManaged: "No models managed by PHOENIX yet.",
+  studioConfigureModel: "Select and configure {model}",
+  studioConfigure: "Configure",
+  studioSelectConfigure: "Select and configure",
+  studioUnlinkModel: "Unlink {model} from PHOENIX",
+  studioUninstallModel: "Uninstall {model}",
+  studioDeleteModel: "Delete {model} from Ollama",
   studioTabInstalled: "Installed",
   studioTabExplore: "Explore",
   studioTabRuntime: "Runtime",
@@ -98,6 +109,17 @@ export type PhoenixLocalKey = keyof typeof localEn
 
 /** Spanish copy for Phoenix Local settings. */
 export const localEs: { [Key in PhoenixLocalKey]: string } = {
+  studioRefresh: "Actualizar",
+  studioSearchInstalled: "Buscar modelos instalados",
+  studioAddModel: "Agregar modelo",
+  studioStopBeforeRemoval: "Detén el motor local antes de eliminar modelos.",
+  studioNoManaged: "Todavía no hay modelos gestionados por PHOENIX.",
+  studioConfigureModel: "Seleccionar y configurar {model}",
+  studioConfigure: "Configurar",
+  studioSelectConfigure: "Seleccionar y configurar",
+  studioUnlinkModel: "Desvincular {model} de PHOENIX",
+  studioUninstallModel: "Desinstalar {model}",
+  studioDeleteModel: "Eliminar {model} de Ollama",
   studioTabInstalled: "Instalados",
   studioTabExplore: "Explorar",
   studioTabRuntime: "Motor",
@@ -193,6 +215,17 @@ export const localEs: { [Key in PhoenixLocalKey]: string } = {
 
 /** Simplified Chinese copy for Phoenix Local settings. */
 export const localZh: { [Key in PhoenixLocalKey]: string } = {
+  studioRefresh: "刷新",
+  studioSearchInstalled: "搜索已安装模型",
+  studioAddModel: "添加模型",
+  studioStopBeforeRemoval: "移除模型前请停止本地引擎。",
+  studioNoManaged: "PHOENIX 尚无托管模型。",
+  studioConfigureModel: "选择并配置 {model}",
+  studioConfigure: "配置",
+  studioSelectConfigure: "选择并配置",
+  studioUnlinkModel: "从 PHOENIX 取消关联 {model}",
+  studioUninstallModel: "卸载 {model}",
+  studioDeleteModel: "从 Ollama 删除 {model}",
   studioTabInstalled: "已安装",
   studioTabExplore: "探索",
   studioTabRuntime: "运行时",
