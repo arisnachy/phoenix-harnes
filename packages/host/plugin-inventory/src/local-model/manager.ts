@@ -53,6 +53,8 @@ export interface LocalModelRuntimeManagerDependencies {
   resolveManagedContext?(model: LocalModelCatalogEntry, freeBytes: number): number
   /** Explicit opt-in to no-draft speculative decoding. */
   speculativeNgram?: boolean
+  /** Explicitly verified draft candidate for this exact target model. */
+  prepareDflashDraft?(modelId: string): Promise<string | undefined>
   /** Prepare a verified GPU runtime candidate. */
   prepareAcceleratedRuntime?(): Promise<string | undefined>
   /** Available logical CPUs, honoring OS affinity where supported. */
@@ -452,9 +454,13 @@ class RuntimeManager implements LocalModelRuntimeManager {
       cpuCandidate,
     ]
     // Opt-in ngram speculation needs no draft artifact; retry ordinary inference if startup fails.
-    const launchCandidates = this.dependencies.speculativeNgram === true
+    let draft: string | undefined
+    try { draft = await this.dependencies.prepareDflashDraft?.(model.id) } catch { draft = undefined }
+    const speculativeFlags = draft !== undefined ? ['--spec-type', 'draft-dflash', '--spec-draft-model', draft]
+      : this.dependencies.speculativeNgram === true ? ['--spec-type', 'ngram-simple'] : []
+    const launchCandidates = speculativeFlags.length > 0
       ? candidates.flatMap(candidate => [
-        { ...candidate, flags: [...candidate.flags, '--spec-type', 'ngram-simple'] }, candidate,
+        { ...candidate, flags: [...candidate.flags, ...speculativeFlags] }, candidate,
       ]) : candidates
     let lastError: unknown
     for (const candidate of launchCandidates) {
