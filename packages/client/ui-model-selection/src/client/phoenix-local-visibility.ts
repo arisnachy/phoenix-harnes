@@ -23,7 +23,7 @@ export function localThinkingId(value: boolean | string): string {
 export function localThinkingValue(state: PhoenixLocalInstallState, id: string | undefined): boolean | string | null {
   if (id === undefined) return null
   const value = state.thinkingCapabilities?.values.find(candidate => localThinkingId(candidate) === id)
-  if (value === undefined) throw new Error('This local reasoning mode is not advertised by Ollama.')
+  if (value === undefined) throw new Error('This local reasoning mode is not supported by the active local runtime.')
   return value
 }
 
@@ -68,7 +68,7 @@ export function projectPhoenixLocalAvailability(
       id: model.id,
       name: model.displayName,
       description: model.backend === 'ollama' ? 'Ollama · Local' : 'GGUF · Local',
-      ...(model.backend === 'ollama' && model.id === state.selectedModelId && state.thinkingCapabilities?.values.length
+      ...(model.id === state.selectedModelId && state.thinkingCapabilities?.values.length
         ? { reasoning: { efforts: [...new Set(state.thinkingCapabilities.values)].map(value => ({
           id: localThinkingId(value),
           name: typeof value === 'boolean' ? (value ? 'Think' : 'Instant') : value,
