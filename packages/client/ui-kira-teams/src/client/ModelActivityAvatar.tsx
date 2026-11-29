@@ -265,7 +265,7 @@ export function ModelActivityAvatar({
       aria-hidden="true"
     >
       <span className={css.ring} />
-      {finixStyle ? <span className={css.portraitImage} style={{ background: 'transparent' }}><FinixFriend id={friendFor(resolvedKind)} state={friendState({ running, pending, phase, emotion, speaking, listening })} motion={motion !== 'off'} /></span> : <img
+      {finixStyle ? <span className={css.portraitImage} style={{ background: 'transparent' }}><FinixFriend id={friendFor(resolvedKind)} state={friendState({ running, pending, phase, emotion, speaking, listening })} motion={motion !== 'off' && (running || pending || speaking === true || listening === true)} /></span> : <img
         className={css.portraitImage}
         src={personalPortrait ?? portraitSrcForKind(resolvedKind)}
         alt=""
