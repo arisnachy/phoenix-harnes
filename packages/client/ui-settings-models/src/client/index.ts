@@ -630,7 +630,28 @@ export function apply(ctx: ClientContext): void {
     id: 'connectors',
     order: 12,
     label: () => connectorT('nav'),
-    inject: connectorsInjected,
+    inject: () => ({ ...connectorsInjected(), scope: 'mcp' as const }),
+  }, ConnectorsSettingsSection))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'mail',
+    order: 12.1,
+    label: () => connectorT('mailNav'),
+    inject: () => ({ ...connectorsInjected(), scope: 'mail' as const }),
+  }, ConnectorsSettingsSection))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'connected-services',
+    order: 12.2,
+    label: () => connectorT('servicesNav'),
+    inject: () => ({ ...connectorsInjected(), scope: 'services' as const }),
+  }, ConnectorsSettingsSection))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'browser-models',
+    order: 10.6,
+    label: () => connectorT('browserNav'),
+    inject: () => ({ ...connectorsInjected(), scope: 'browser' as const }),
   }, ConnectorsSettingsSection))
   ctx.slots.inject('settings.onboarding', () => ctx.slots.register({
     name: 'settings.onboarding',
