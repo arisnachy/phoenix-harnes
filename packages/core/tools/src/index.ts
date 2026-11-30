@@ -162,7 +162,8 @@ function publicNavigation(text: string): PublicNavigation | undefined {
       if (!url.username && !url.password) return { url: url.href, phase: 'start' }
     } catch { /* Leave an invalid URL to the normal conversation flow. */ }
   }
-  if (label.length <= 100 && !/\b(?:y|and|luego|then)\b/u.test(label)
+  const hasAdditionalClause = /\b(?:y|and|luego|then|ademas|tambien|also|as well|while|mientras|despues)\b/u.test(label)
+  if (label.length <= 100 && !hasAdditionalClause
     && /^(?:(?:el|la|the) )?(?:pagina web|sitio web|website|periodico|diario digital)\s+[\p{L}\p{N} .'-]+$/u.test(label)) return { phase: 'start' }
   return undefined
 }
@@ -1106,7 +1107,7 @@ export class ToolRuntime extends Service {
       const text = message.content.every(block => block.type === 'text')
         ? message.content.map(block => block.type === 'text' ? block.text : '').join(' ')
         : ''
-      const navigation = publicNavigation(text)
+      const navigation = this.nativeImageFirst.has(agent) ? undefined : publicNavigation(text)
       if (navigation === undefined) this.publicNavigationByScope.delete(agent)
       else this.publicNavigationByScope.set(agent, navigation)
     })

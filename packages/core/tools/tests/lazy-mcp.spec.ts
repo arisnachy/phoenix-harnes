@@ -559,6 +559,7 @@ describe('PHOENIX Local public-navigation focus', () => {
       { text: 'El sitio está abierto.' },
       { text: 'El navegador está restringido.' , tool: { name: 'web_search', arguments: { queries: ['Listín Diario sitio oficial'] } } },
       { text: 'No puedo abrir el sitio porque el navegador está restringido.' },
+      { text: 'Buscaré las herramientas para ambas peticiones.' },
     ])
 
     const ctx = await mountAgentLoop(adapter)
@@ -660,6 +661,12 @@ describe('PHOENIX Local public-navigation focus', () => {
       expect(adapter.requests[7]?.system).toContain('explain the concrete blocker')
       expect(calls.search).toBe(2)
       expect(calls.navigate).toHaveLength(2)
+
+      idle = waitForIdle(ctx, localAgent)
+      localAgent.followup(message('Abre la página web Listín Diario además muéstrame mi agenda.', { kind: 'user' }))
+      await idle
+      expect(adapter.requests[8]?.tools?.map(item => item.name)).toContain('tool_search')
+      expect(adapter.requests[8]?.system).not.toContain('The latest human request is to open a public website.')
     } finally {
       await ctx.fiber.dispose()
     }
