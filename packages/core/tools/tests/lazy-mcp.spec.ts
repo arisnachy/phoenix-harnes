@@ -543,7 +543,6 @@ describe('PHOENIX Local public-navigation focus', () => {
           cloudAssembly = await ctx.systemPrompt.assemble({
             scope: localAgent,
             requestProvider: 'mock-cloud',
-            incomingUserText: 'entra a Listín Diario',
           })
         },
       },
@@ -577,7 +576,8 @@ describe('PHOENIX Local public-navigation focus', () => {
       ...tool(navigateName, 'Navigate the Phoenix browser to a URL.'),
       parameters: { type: 'object', properties: { url: { type: 'string' } } },
       execute: (args) => {
-        calls.navigate.push(String(args.url ?? ''))
+        const url = typeof args === 'object' && args !== null && 'url' in args ? args.url : undefined
+        calls.navigate.push(String(url ?? ''))
         return Promise.resolve('opened')
       },
     })
