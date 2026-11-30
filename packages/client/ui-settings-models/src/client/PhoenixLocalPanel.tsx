@@ -18,7 +18,7 @@ export type PhoenixLocalModelPhase =
 export interface PhoenixLocalModelCatalogEntry {
   readonly id: string
   readonly displayName: string
-  readonly backend?: 'ollama' | 'llama-server'
+  readonly backend?: 'ollama' | 'llama-server' | 'strata'
   readonly sizeBytes: number
   readonly estimatedRamBytes: number
   readonly contextWindow: number
@@ -50,6 +50,8 @@ export interface PhoenixLocalModelSnapshot {
 export interface PhoenixLocalModelClient {
   state(): Promise<PhoenixLocalModelSnapshot>
   searchLibrary?(request: LocalLibraryRequest): Promise<LocalLibrarySnapshot>
+  strataMaintenance?(action: 'bootstrap' | 'check' | 'update'): Promise<{ phase: 'idle' | 'running' | 'success' | 'error'; message?: string }>
+  strataMaintenanceState?(): Promise<{ phase: 'idle' | 'running' | 'success' | 'error'; message?: string }>
   install(modelId: string): Promise<PhoenixLocalModelSnapshot>
   start(): Promise<PhoenixLocalModelSnapshot>
   stop(): Promise<PhoenixLocalModelSnapshot>
@@ -359,7 +361,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
 
       </div>
       <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'explore'}>
-      {client.searchLibrary !== undefined && <LocalLibraryExplorer search={client.searchLibrary} install={id => { void run(() => client.install(id), 'installing') }} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)} installedIds={snapshot.ollamaInstalledModelIds ?? []} t={t} />}
+      {client.searchLibrary !== undefined && <LocalLibraryExplorer {...(client.strataMaintenance ? { maintenance: client.strataMaintenance } : {})} {...(client.strataMaintenanceState ? { maintenanceState: client.strataMaintenanceState } : {})} search={client.searchLibrary} install={id => { void run(() => client.install(id), 'installing') }} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)} installedIds={snapshot.ollamaInstalledModelIds ?? []} t={t} />}
       <details className={styles['studioFallback']} open={client.searchLibrary === undefined}><summary>{t('studioQuick')}</summary>
       <div className={styles['ollamaPicker']}>
         <label className={styles['field']}>

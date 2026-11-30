@@ -361,6 +361,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     probeHealth,
     probeOllamaModel: probeInstalledOllamaModel,
     listOllamaModels: listInstalledOllamaModels,
+    enableStrata:true,
     pullOllamaModel,
     deleteOllamaModel: deleteInstalledOllamaModel,
     readOllamaThinking: readOllamaThinkingCapabilities,

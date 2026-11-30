@@ -1,4 +1,5 @@
 import type { LocalLibraryRequest, LocalLibraryEntry, LocalLibrarySnapshot } from '../types.ts'
+import { searchStrataLibrary } from './strata-library.ts'
 import { validOllamaTag } from './catalog.js'
 
 const familyPattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,79})?$/u
@@ -55,6 +56,10 @@ export function parseHubLibrary(value: unknown): LocalLibraryEntry[] {
  */
 export async function searchLocalLibrary(request: LocalLibraryRequest, fetcher = fetch): Promise<LocalLibrarySnapshot> {
   if (typeof request.query !== 'string' || request.query.length > 100) throw new Error('Invalid model query')
+  if (request.source === 'strata') {
+    if (request.family !== undefined) throw new Error('Invalid Strata family query')
+    return searchStrataLibrary(request.query)
+  }
   if (request.source !== 'ollama' && request.source !== 'huggingface') throw new Error('Invalid model source')
   if (request.family !== undefined && (request.source !== 'ollama' || !familyPattern.test(request.family))) throw new Error('Invalid Ollama family')
   const query = request.query.trim()
