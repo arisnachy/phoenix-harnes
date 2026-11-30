@@ -155,3 +155,19 @@ describe('HARDNESS model operating protocol', () => {
     expect(rendered).toBe(renderHardnessProtocol('en'))
   })
 })
+
+
+describe('adaptive independent design review guidance', () => {
+  for (const locale of ['en', 'es'] as const) {
+    it('preserves fresh review, bounded resources and approval in ' + locale, () => {
+      const protocol = renderHardnessProtocol(locale)
+      expect(protocol).toContain('Elephant-Goldfish')
+      expect(protocol).toContain('context: fresh')
+      expect(protocol).toContain('phoenix-egm')
+      expect(protocol).toContain('FAST')
+      expect(protocol).toContain('fork')
+      expect(protocol).toContain('HARDNESS')
+      expect(protocol).toContain('plan mode')
+    })
+  }
+})
