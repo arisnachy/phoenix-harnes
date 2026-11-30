@@ -85,6 +85,8 @@ const OLLAMA_LIBRARY_CHOICES: readonly OllamaLibraryChoice[] = [
 ]
 
 function formatBytes(value: number): string {
+  if (value < 1024) return `${Math.max(0, Math.floor(value))} B`
+  if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KB`
   const gib = value / (1024 ** 3)
   if (gib >= 1) return `${gib.toFixed(gib >= 10 ? 0 : 1)} GB`
   return `${Math.max(1, Math.round(value / (1024 ** 2)))} MB`
@@ -145,10 +147,12 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   }, [refresh])
 
   useEffect(() => {
-    if (!busy && (snapshot === undefined || !TRANSIENT_PHASES.has(snapshot.phase))) return
+    const stage = snapshot?.installation?.stage
+    const activeInstall = stage !== undefined && stage !== 'complete' && stage !== 'failed'
+    if (!busy && !activeInstall && (snapshot === undefined || !TRANSIENT_PHASES.has(snapshot.phase))) return
     const timer = window.setInterval(() => { void refresh(false) }, 1000)
     return () => { window.clearInterval(timer) }
-  }, [refresh, busy, snapshot?.phase])
+  }, [refresh, busy, snapshot?.phase, snapshot?.installation?.stage])
 
   const selected = useMemo(() => {
     if (snapshot === undefined) return undefined
