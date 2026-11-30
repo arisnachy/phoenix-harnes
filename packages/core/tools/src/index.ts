@@ -1105,7 +1105,7 @@ export class ToolRuntime extends Service {
       else if (message.source.kind === 'user') this.nativeImageFirst.delete(agent)
       if (message.source.kind !== 'user') return
       const text = message.content.every(block => block.type === 'text')
-        ? message.content.map(block => block.type === 'text' ? block.text : '').join(' ')
+        ? message.content.map(block => block.text).join(' ')
         : ''
       const navigation = this.nativeImageFirst.has(agent) ? undefined : publicNavigation(text)
       if (navigation === undefined) this.publicNavigationByScope.delete(agent)
