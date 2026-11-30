@@ -487,12 +487,17 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
           onClick={() => setTeamAvatarStyle('comic', teamSessionId === undefined ? undefined : String(teamSessionId))}>Kira Team Comic</button>
       </div>
       {avatarStyle === 'comic' && <section className={directoryCss.comicGallery} aria-label="Avatares cómic · 21 integrantes" data-kira-comic-gallery role="list">
-        {memberNames.map(member => <div key={member.kind} className={directoryCss.comicTile} role="listitem"
-          title={member.name} aria-label={member.name}>
-          <ModelActivityAvatar kind={member.kind} avatarStyleOverride="comic" activity={undefined}
-            running={member.kind === 'kira' ? root?.running ?? false : cards.some(card => card.kind === member.kind && card.summary?.running)}
-            pending={false} ready showEngineBadge={false} variant="card" />
-        </div>)}
+        {memberNames.map(member => {
+          const summary = member.kind === 'kira' ? root : cards.find(card => card.kind === member.kind)?.summary
+          const running = summary?.running ?? false
+          return <div key={member.kind} className={directoryCss.comicTile} role="listitem"
+            title={member.name} aria-label={member.name}>
+            <ModelActivityAvatar kind={member.kind} avatarStyleOverride="comic"
+              activity={summary === undefined ? undefined : activityOf(summary)}
+              running={running} pending={summary?.pendingInteraction !== undefined}
+              ready={!running} showEngineBadge={false} variant="card" />
+          </div>
+        })}
       </section>}
       {finixStyle && <section className={directoryCss.friendsSection} aria-label="Finix & Friends">
         <div className={directoryCss.sectionHeading}><strong>Integrantes</strong><span>{FRIENDS.length} perfiles</span></div>
