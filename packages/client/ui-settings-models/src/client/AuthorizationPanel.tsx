@@ -257,6 +257,7 @@ export interface AuthorizationPanelProps {
 export interface ConnectorsSettingsSectionProps extends AuthorizationPanelProps {
   /** Direct-launch mode from the main Phoenix navigation. */
   launchContext?: 'discover' | 'connectors' | 'team' | 'codex-reconnect'
+  scope?: 'all' | 'mail' | 'mcp' | 'services' | 'browser'
   assistantMail?: AssistantMailClient
   connectorT: (key: ConnectorKey) => string
   chatGptWeb?: ChatGptWebBridgeClient
@@ -1305,6 +1306,7 @@ export function ConnectorsSettingsSection({ api,
   telegram,
   oddsApi,
   assistantMail,
+  scope = 'all',
   launchContext,
   onAuthorized }: ConnectorsSettingsSectionProps): ReactNode {
   const [entries, setEntries] = useState<Entry[]>([])
@@ -1578,6 +1580,7 @@ export function ConnectorsSettingsSection({ api,
     [entries],
   )
 
+  const pageScope = launchContext === undefined ? scope : 'all'
   const catalogDefinitions = useMemo(() => {
     const providers: ConnectorDefinition[] = entries.filter(entry =>
       entry.key.startsWith('llm-pi-ai/')
@@ -1592,7 +1595,14 @@ export function ConnectorsSettingsSection({ api,
     return [...CONNECTOR_CATALOG, ...providers]
   }, [entries, connectorT])
 
-  const catalogRows = useMemo(() => catalogDefinitions.map((definition) => {
+  const catalogRows = useMemo(() => catalogDefinitions.filter(definition => {
+    const mail = definition.id === 'google-workspace' || definition.id === 'outlook-mail'
+    if (pageScope === 'mail') return mail
+    if (pageScope === 'browser') return false
+    if (pageScope === 'mcp') return !mail && definition.mode === 'mcp'
+    if (pageScope === 'services') return !mail && definition.mode !== 'mcp'
+    return true
+  }).map((definition) => {
     const live = liveConnectors.find(candidate => liveMatchesDefinition(candidate, definition))
     const managed = definition.id === 'binance'
       ? mcpHub.managed.find(candidate => candidate.serverName === 'binance-agent-os'
@@ -1634,7 +1644,7 @@ export function ConnectorsSettingsSection({ api,
             'onedrive','microsoft-teams','sharepoint','x'].includes(definition.id))
         : live?.callable === true || accountConnected)
     return { definition, live, account, mcpRuntime, managed, openClaw: openClawRoute, connected }
-  }), [catalogDefinitions, entries, liveConnectors, mcpHub, openClaw, oddsApiSnapshot])
+  }), [catalogDefinitions, entries, liveConnectors, mcpHub, openClaw, oddsApiSnapshot, pageScope])
 
   // An exact registry identity already in the curated catalog is one connector.
   const novelRegistryCandidates = (registrySnapshot?.candidates ?? []).filter(candidate =>
@@ -1668,9 +1678,11 @@ export function ConnectorsSettingsSection({ api,
 
   const visibleAccountEntries = useMemo(() => entries.filter(entry =>
     entry.key !== 'llm-pi-ai/github-copilot'
+    && (pageScope === 'all' || (pageScope === 'mcp' && entry.key.startsWith('mcp-client/'))
+      || (pageScope === 'services' && !entry.key.startsWith('mcp-client/')))
     && !catalogDefinitions.some(definition =>
       entryMatchesDefinitionAuthorization(entry, definition))),
-  [catalogDefinitions, entries])
+  [catalogDefinitions, entries, pageScope])
   // Localize each credential or OAuth dialog at the exact connector card.
   // Keep the header only as fallback while its card is hidden by filters.
   const activeAuthorizationKey = attempt?.key ?? preparingKey ?? lastAttemptKey
@@ -2032,8 +2044,8 @@ export function ConnectorsSettingsSection({ api,
 
   return (
     <div className={`${styles['section']} ${hubStyles['connectorHub']}`} data-phoenix-connector-hub>
-      <h2 className={styles['title']}>{connectorT('title')}</h2>
-      <p className={styles['intro']}>{connectorT('intro')}</p>
+      <h2 className={styles['title']}>{connectorT(pageScope === 'mail' ? 'mailNav' : pageScope === 'services' ? 'servicesNav' : pageScope === 'browser' ? 'browserNav' : 'title')}</h2>
+      <p className={styles['intro']}>{connectorT(pageScope === 'mail' ? 'mailIntro' : pageScope === 'services' ? 'servicesIntro' : pageScope === 'browser' ? 'browserIntro' : 'intro')}</p>
       {authorizationHasVisibleCard || preparingKey === undefined ? null
         : <p role="status" className={styles['advancedHint']}>Contactando al servicio de autorización de PHOENIX…</p>}
       {authorizationHasVisibleCard || failure === undefined ? null
@@ -2044,8 +2056,8 @@ export function ConnectorsSettingsSection({ api,
             submitAnswer={submitAnswer} cancel={cancel} t={t} />
         </section>
       )}
-      {assistantMail === undefined ? null : <AssistantMailPanel client={assistantMail} />}
-      <details className={hubStyles['intelligenceDisclosure']}>
+      {assistantMail === undefined || (pageScope !== 'all' && pageScope !== 'mail') ? null : <AssistantMailPanel client={assistantMail} />}
+      {pageScope !== 'all' && pageScope !== 'mcp' ? null : <details className={hubStyles['intelligenceDisclosure']}>
         <summary>{connectorT('intelligenceTitle')}</summary>
         <div className={hubStyles['intelligenceBanner']}>
         <div className={hubStyles['intelligenceIcon']} aria-hidden="true">✦</div>
@@ -2059,9 +2071,9 @@ export function ConnectorsSettingsSection({ api,
         </div>
         </div>
         <p className={hubStyles['safetyNote']}>{connectorT('setupHint')}</p>
-      </details>
+      </details>}
 
-      {chatGptWeb === undefined || settings === undefined ? null : (
+      {chatGptWeb === undefined || settings === undefined || (pageScope !== 'all' && pageScope !== 'browser') ? null : (
         <section className={hubStyles['block']} aria-label={connectorT('chatgptWebTitle')}>
           <div className={hubStyles['heading']}>
             <h3>{connectorT('chatgptWebTitle')}</h3>
@@ -2222,10 +2234,10 @@ export function ConnectorsSettingsSection({ api,
 
       {catalogFailure === undefined ? null : <p className={styles['error']}>{catalogFailure}</p>}
 
-      <section className={hubStyles['block']} aria-label={connectorT('catalog')}>
+      {pageScope === 'browser' ? null : <section className={hubStyles['block']} aria-label={connectorT('catalog')}>
         <div className={hubStyles['heading']}>
-          <h3>{connectorT('catalog')}</h3>
-          <p>{connectorT('catalogHint')}</p>
+          <h3>{connectorT(pageScope === 'mail' ? 'mailAccounts' : 'catalog')}</h3>
+          <p>{connectorT(pageScope === 'mail' ? 'mailAccountsHint' : 'catalogHint')}</p>
         </div>
         <div className={hubStyles['toolbar']}>
           <input ref={catalogSearch} className={hubStyles['search']} type="search" aria-label={connectorT('search')} placeholder={connectorT('searchRegistry')} value={query} onChange={(event) => { setQuery(event.target.value) }} />
@@ -2432,9 +2444,9 @@ export function ConnectorsSettingsSection({ api,
             </div>
           </div>
         )}
-      </section>
+      </section>}
 
-      {mcpRegistry === undefined || query.trim().length < 2 ? null : (
+      {mcpRegistry === undefined || query.trim().length < 2 || (pageScope !== 'all' && pageScope !== 'mcp') ? null : (
         <section className={hubStyles['block']} aria-label={connectorT('officialRegistry')}>
           <div className={hubStyles['heading']}>
             <h3>{connectorT('officialRegistry')}</h3>
