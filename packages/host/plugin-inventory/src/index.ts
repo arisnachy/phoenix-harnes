@@ -20,7 +20,8 @@ import {
   type LocalModelRuntimeSnapshot,
 } from './local-model/index.ts'
 import { searchLocalLibrary } from './local-model/library.ts'
-import { startStrataOperation, strataJobState, type StrataOperation, type StrataJob } from './local-model/strata-manager.ts'
+import type { StrataOperation, StrataJob } from './types.ts'
+import { startStrataOperation, strataJobState } from './local-model/strata-manager.ts'
 import { searchOfficialMcpRegistry } from './mcp-registry.ts'
 import { readBlenderLocalState } from './blender-local.ts'
 import { readAnatomyConnectors, installAnatomyConnector } from './anatomy-connectors.ts'
