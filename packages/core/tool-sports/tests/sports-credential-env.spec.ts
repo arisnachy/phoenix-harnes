@@ -13,7 +13,7 @@ describe('Kira The Odds API runtime credential resolution', () => {
     expect(input.THE_ODDS_API_KEY).toBe('old-env')
     credential = '0123456789abcdef0123456789abcdef'
     expect((await sportsEnvWithVaultKey(ctx, input)).THE_ODDS_API_KEY).toBe(credential)
-    expect(resolve).toHaveBeenCalledTimes(2)
+    expect(resolve.mock.calls.filter(([name]) => name === 'THE_ODDS_API_KEY')).toHaveLength(2)
     expect(resolve).toHaveBeenCalledWith('THE_ODDS_API_KEY')
   })
 
@@ -30,4 +30,18 @@ describe('Kira The Odds API runtime credential resolution', () => {
     const env = { PHOENIX_SPORTS_ESPN_DISABLED: '0' }
     expect(await sportsEnvWithVaultKey(ctx, env)).toBe(env)
   })
+  it('resolves other vendors even when one vault lookup fails, without mutating ambient env', async () => {
+    const resolve = vi.fn(async (name: string) => {
+      if (name === 'THE_ODDS_API_KEY') throw Error('vendor unavailable')
+      return name === 'THERUNDOWN_API_KEY' ? { value: 'test-rundown-key' } : undefined
+    })
+    const ctx = { get: () => ({ resolve }) } as unknown as Context
+    const env = { THE_ODDS_API_KEY: 'ambient' }
+    const resolved = await sportsEnvWithVaultKey(ctx, env)
+    expect(resolved).not.toBe(env)
+    expect(resolved).toEqual({ THE_ODDS_API_KEY: 'ambient', THERUNDOWN_API_KEY: 'test-rundown-key' })
+    expect(env).toEqual({ THE_ODDS_API_KEY: 'ambient' })
+    expect(resolve).toHaveBeenCalledWith('THERUNDOWN_API_KEY')
+  })
+
 })
