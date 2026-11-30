@@ -237,7 +237,7 @@ describe('the shipped Web composition', () => {
   it('supplies all five shipped presets from the system root', async () => {
     const listed = await ctx.agentPresets.list()
 
-    expect(listed.map(preset => preset.id).sort()).toEqual(['code', 'cordis', 'kira-max', 'minimal', 'standard'])
+    expect(listed.map(preset => preset.id).sort()).toEqual(["code","cordis","creative-design","data-science","healthia-clinical","kira-instant","kira-max","kira-research","local-intelligence","minimal","persistent-autonomy","server-infrastructure","software-engineering","standard"])
     expect(listed.every(preset => preset.trust === 'system')).toBe(true)
     expect(ctx.agentPresets.defaultId).toBe('standard')
   })

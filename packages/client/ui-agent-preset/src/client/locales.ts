@@ -9,6 +9,16 @@ export type AgentPresetSettingsKey =
   | 'presetMinimalName' | 'presetMinimalDescription'
   | 'presetCordisName' | 'presetCordisDescription'
   | 'presetKiraMaxName' | 'presetKiraMaxDescription'
+  | 'searchProfiles' | 'refreshProfiles' | 'noProfilesFound'
+  | 'presetInstantName' | 'presetInstantDescription'
+  | 'presetResearchName' | 'presetResearchDescription'
+  | 'presetEngineeringName' | 'presetEngineeringDescription'
+  | 'presetLocalName' | 'presetLocalDescription'
+  | 'presetServerName' | 'presetServerDescription'
+  | 'presetClinicalName' | 'presetClinicalDescription'
+  | 'presetDataName' | 'presetDataDescription'
+  | 'presetCreativeName' | 'presetCreativeDescription'
+  | 'presetAutonomyName' | 'presetAutonomyDescription'
   | 'viewerOverview' | 'viewerSource' | 'viewerIntro' | 'viewerSourceIntro' | 'viewerComponents'
   | 'viewerIdentity' | 'viewerShell' | 'viewerFilesystem' | 'viewerJobs' | 'viewerSkills'
   | 'viewerGoals' | 'viewerPlanning' | 'viewerCompaction' | 'viewerTeam'
@@ -33,10 +43,8 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   userTrust: 'Custom',
   seatHint: 'Agent preset for the session you are about to start',
   headerHint: 'The agent preset this session runs, fixed when it started',
-  nav: 'Agent presets',
-  sectionIntro:
-    'A preset is the plugin composition one session\'s agent runs — its tools, prompt, and capabilities. '
-    + 'Duplicate an existing one and make it yours, or let the agent draft one for you in Creator mode.',
+  nav: "Intelligence profiles",
+  sectionIntro: "Choose how PHOENIX works in new sessions. Duplicate or create a profile in Creator mode.",
   builtIn: 'Built-in',
   setDefault: 'Set as default',
   view: 'View',
@@ -123,6 +131,27 @@ export const en: Record<AgentPresetSettingsKey, string> = {
     'The preset directory is deleted. Sessions already running on it keep working; new sessions cannot select it.',
   deleteConfirm: 'Delete',
   deleting: 'Deleting…',
+  searchProfiles: "Search profiles",
+  refreshProfiles: "Refresh",
+  noProfilesFound: "No matching profiles.",
+  presetInstantName: "Kira Instant",
+  presetInstantDescription: "Fast replies and lightweight tools.",
+  presetResearchName: "Kira Deep Research",
+  presetResearchDescription: "Deep research, sources and review.",
+  presetEngineeringName: "Software engineering",
+  presetEngineeringDescription: "Programming, GitHub, architecture and tests.",
+  presetLocalName: "Local intelligence",
+  presetLocalDescription: "CPU, GPU, RAM, context and accelerators.",
+  presetServerName: "Server and infrastructure",
+  presetServerDescription: "SSH, networks, IP, services and deployments.",
+  presetClinicalName: "Healthia clinical",
+  presetClinicalDescription: "Clinical workflows, documentation and evidence.",
+  presetDataName: "Data science",
+  presetDataDescription: "Python, statistics and visualization.",
+  presetCreativeName: "Creativity and design",
+  presetCreativeDescription: "Interfaces, images, applications and multimedia.",
+  presetAutonomyName: "Persistent autonomy",
+  presetAutonomyDescription: "Missions and monitoring with Finix.",
 }
 
 /** Simplified Chinese copy. */
@@ -134,8 +163,8 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   userTrust: '自定义',
   seatHint: '即将开始的这个会话所用的 Agent 预设',
   headerHint: '本会话运行的 Agent 预设，开始时即固定',
-  nav: 'Agent 预设',
-  sectionIntro: '预设即一个会话的 Agent 所运行的插件组装 —— 它的工具、提示词与能力。复制一份既有预设改成自己的，或用「创造模式」让 Agent 帮你创建。',
+  nav: "智能配置",
+  sectionIntro: "选择 PHOENIX 在新会话中的工作方式。通过创造模式复制或创建配置。",
   builtIn: '内置',
   setDefault: '设为默认',
   view: '查看',
@@ -215,6 +244,27 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   deleteDescription: '预设目录将被删除。已在其上运行的会话不受影响；新会话将无法再选择它。',
   deleteConfirm: '删除',
   deleting: '正在删除…',
+  searchProfiles: "搜索配置",
+  refreshProfiles: "刷新",
+  noProfilesFound: "未找到匹配的配置。",
+  presetInstantName: "Kira 即时",
+  presetInstantDescription: "快速回答和轻量工具。",
+  presetResearchName: "Kira 深度研究",
+  presetResearchDescription: "深度研究、来源和审查。",
+  presetEngineeringName: "软件工程",
+  presetEngineeringDescription: "编程、GitHub、架构与测试。",
+  presetLocalName: "本地智能",
+  presetLocalDescription: "CPU、GPU、内存、上下文和加速器。",
+  presetServerName: "服务器与基础设施",
+  presetServerDescription: "SSH、网络、IP、服务与部署。",
+  presetClinicalName: "Healthia 临床",
+  presetClinicalDescription: "临床流程、文档与证据。",
+  presetDataName: "数据科学",
+  presetDataDescription: "Python、统计与可视化。",
+  presetCreativeName: "创意与设计",
+  presetCreativeDescription: "界面、图像、应用与多媒体。",
+  presetAutonomyName: "持续自主",
+  presetAutonomyDescription: "通过 Finix 执行任务和监测。",
 }
 
 
@@ -227,10 +277,8 @@ export const es: Record<AgentPresetSettingsKey, string> = {
   userTrust: 'Personalizado',
   seatHint: 'Preajuste de agente para la sesión que estás a punto de iniciar',
   headerHint: 'Preajuste de agente que usa esta sesión, fijado al iniciarse',
-  nav: 'Preajustes de agente',
-  sectionIntro:
-    'Un preajuste define la composición de plugins que ejecuta el agente en una sesión: sus herramientas, instrucciones y capacidades. '
-    + 'Duplica uno existente y adáptalo, o deja que el agente cree uno para ti en el modo Creador.',
+  nav: "Perfiles de inteligencia",
+  sectionIntro: "Elige cómo trabaja PHOENIX en nuevas sesiones. Duplica o crea un perfil con el modo Creador.",
   builtIn: 'Integrado',
   setDefault: 'Establecer como predeterminado',
   view: 'Ver',
@@ -316,6 +364,27 @@ export const es: Record<AgentPresetSettingsKey, string> = {
     'Se eliminará el directorio del preajuste. Las sesiones que ya lo están usando seguirán funcionando; las nuevas sesiones no podrán seleccionarlo.',
   deleteConfirm: 'Eliminar',
   deleting: 'Eliminando…',
+  searchProfiles: "Buscar perfiles…",
+  refreshProfiles: "Actualizar",
+  noProfilesFound: "No hay perfiles que coincidan.",
+  presetInstantName: "Kira Instant",
+  presetInstantDescription: "Respuestas rápidas y herramientas ligeras.",
+  presetResearchName: "Kira Deep Research",
+  presetResearchDescription: "Investigación profunda, fuentes y revisión.",
+  presetEngineeringName: "Ingeniería de software",
+  presetEngineeringDescription: "Programación, GitHub, arquitectura y pruebas.",
+  presetLocalName: "Inteligencia local",
+  presetLocalDescription: "CPU, GPU, RAM, contexto y aceleradores.",
+  presetServerName: "Servidor e infraestructura",
+  presetServerDescription: "SSH, redes, IP, servicios y despliegues.",
+  presetClinicalName: "Healthia clínico",
+  presetClinicalDescription: "Flujos clínicos, documentación y evidencia.",
+  presetDataName: "Ciencia de datos",
+  presetDataDescription: "Python, estadística y visualización.",
+  presetCreativeName: "Creatividad y diseño",
+  presetCreativeDescription: "Interfaces, imágenes, aplicaciones y multimedia.",
+  presetAutonomyName: "Autonomía persistente",
+  presetAutonomyDescription: "Misiones y seguimiento mediante Finix.",
 }
 
 /** Preset roster fields needed to resolve Web display copy. */
@@ -349,6 +418,15 @@ const BUILT_IN_PRESET_KEYS: Readonly<Partial<Record<string, PresetLocaleKeys>>> 
   minimal: { name: 'presetMinimalName', description: 'presetMinimalDescription' },
   cordis: { name: 'presetCordisName', description: 'presetCordisDescription' },
   'kira-max': { name: 'presetKiraMaxName', description: 'presetKiraMaxDescription' },
+  'kira-instant': { name: 'presetInstantName', description: 'presetInstantDescription' },
+  'kira-research': { name: 'presetResearchName', description: 'presetResearchDescription' },
+  'software-engineering': { name: 'presetEngineeringName', description: 'presetEngineeringDescription' },
+  'local-intelligence': { name: 'presetLocalName', description: 'presetLocalDescription' },
+  'server-infrastructure': { name: 'presetServerName', description: 'presetServerDescription' },
+  'healthia-clinical': { name: 'presetClinicalName', description: 'presetClinicalDescription' },
+  'data-science': { name: 'presetDataName', description: 'presetDataDescription' },
+  'creative-design': { name: 'presetCreativeName', description: 'presetCreativeDescription' },
+  'persistent-autonomy': { name: 'presetAutonomyName', description: 'presetAutonomyDescription' },
 }
 
 /**
