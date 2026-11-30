@@ -67,3 +67,41 @@ describe('Kira team directory', () => {
     }
   })
 })
+
+describe('Kira Team Comic directory', () => {
+  it('shows every bundled portrait immediately with no import form or duplicate profiles', () => {
+    const key = 'phoenix.team.avatar-style.default.v1'
+    const previous = window.localStorage.getItem(key)
+    window.localStorage.setItem(key, 'kira')
+    try {
+      const state = { byId: {} } as SessionListState
+      const props = {
+        useList: (select: (value: SessionListState) => unknown) => select(state),
+        layout: { setWorkspaceOccupant: vi.fn() },
+        openChild: vi.fn(),
+        refresh: vi.fn(),
+        t: (key: string) => key,
+      } as unknown as KiraTeamsDockProps
+      const { container, getByRole } = render(<KiraTeamsDock {...props} />)
+      act(() => { window.dispatchEvent(new Event('phoenix:toggle-team-directory')) })
+      fireEvent.click(getByRole('button', { name: 'Kira Team Comic' }))
+      const gallery = container.querySelector('[data-kira-comic-gallery]')
+      const portraits = Array.from(gallery?.querySelectorAll('img') ?? [])
+      expect(portraits).toHaveLength(21)
+      expect(gallery?.querySelector('[data-avatar]')?.getAttribute('data-avatar')).toBe('kira')
+      expect(new Set(portraits.map(img => img.getAttribute('src'))).size).toBe(21)
+      expect(portraits.every(img => img.getAttribute('src')?.startsWith('data:image/svg+xml'))).toBe(true)
+      expect(container.querySelector('[data-team-profile]')).toBeNull()
+      expect(container.querySelector('input[type="file"]')).toBeNull()
+      expect(gallery?.textContent).toBe('')
+      expect(window.localStorage.getItem(key)).toBe('comic')
+      fireEvent.click(getByRole('button', { name: 'Kira Team' }))
+      expect(container.querySelector('[data-kira-comic-gallery]')).toBeNull()
+      expect(container.querySelector('[data-team-profile="kira"]')).not.toBeNull()
+    } finally {
+      cleanup()
+      if (previous === null) window.localStorage.removeItem(key)
+      else window.localStorage.setItem(key, previous)
+    }
+  })
+})
