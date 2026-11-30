@@ -124,7 +124,10 @@ export const RESEARCH_API_CATALOG: readonly ResearchCatalogEntry[] =
 
 const ANONYMOUS_ACCESS = new Set(['none', 'none_limited'])
 
-/** Explicitly keep unverified, key-only and conditional sources out of automatic anonymous dispatch. */
+/**
+ * Explicitly keep key-only and conditional sources out of automatic anonymous dispatch.
+ * @returns Catalog size, matching source count and the bounded list of source metadata.
+ */
 export function listResearchCatalog(
   discipline = '', mode: 'anonymous' | 'all' = 'anonymous', limit = 25,
 ): { total: number; matched: number; sources: ResearchCatalogEntry[] } {
@@ -141,7 +144,10 @@ export function listResearchCatalog(
   return { total: RESEARCH_API_CATALOG.length, matched: filtered.length, sources: filtered.slice(0, limit) }
 }
 
-/** Retrieve structured source candidates; not an authenticated search or live-availability claim. */
+/**
+ * Retrieve structured source candidates; not an authenticated search or live-availability claim.
+ * @returns The research catalog tool definition with validated filter arguments.
+ */
 export function createResearchCatalogTool(): ToolDefinition {
   return defineTool({
     name: 'research_catalog',
