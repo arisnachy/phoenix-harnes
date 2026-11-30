@@ -5,7 +5,7 @@ import styles from './PhoenixLocalPanel.module.css'
 
 /** Browser-safe public directory query. */
 export interface LocalLibraryRequest {
-  readonly source: 'ollama' | 'huggingface'
+  readonly source: 'ollama' | 'huggingface' | 'strata'
   readonly query: string
   readonly family?: string
   readonly sort?: 'popular' | 'recent'
@@ -18,11 +18,19 @@ export interface LocalLibraryEntry {
   readonly installId?: string
   readonly downloads?: number
   readonly updatedAt?: string
+  readonly strataId?: string
+  readonly strataInstalled?: boolean
+  readonly strataOffered?: boolean
+  readonly strataUpdate?: boolean
+  readonly downloadGb?: number
+  readonly memoryGb?: number
+  readonly fit?: string
 }
 /** Timestamped directory result. */
 export interface LocalLibrarySnapshot {
   readonly entries: readonly LocalLibraryEntry[]
   readonly fetchedAt: string
+  readonly stale?: boolean
 }
 interface Props {
   search: (request: LocalLibraryRequest) => Promise<LocalLibrarySnapshot>
@@ -64,10 +72,11 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
     install(choice.installId + suffix); setChoice(undefined)
   }
   return <section className={styles['studio']} aria-label={t('studioLibrary')}>
-    <div className={styles['studioHeader']}><div><strong>{t('studioLibrary')}</strong><p className={styles['muted']}>{t('studioLibraryHint')}</p></div><span className={styles['badge']}>GGUF</span></div>
+    <div className={styles['studioHeader']}><div><strong>{t('studioLibrary')}</strong><p className={styles['muted']}>{t('studioLibraryHint')}</p></div><span className={styles['badge']} >{source === 'strata' ? 'Strata' : 'GGUF'}</span></div>
     <div className={styles['sourceTabs']} role="group" aria-label={t('studioSource')}>
       <button type="button" aria-pressed={source === 'ollama'} onClick={() => { if (source !== 'ollama') { reset(); setSource('ollama') } }}>Ollama</button>
       <button type="button" aria-pressed={source === 'huggingface'} onClick={() => { if (source !== 'huggingface') { reset(); setSource('huggingface') } }}>Hugging Face</button>
+      <button type="button" aria-pressed={source === 'strata'} onClick={() => { if (source !== 'strata') { reset(); setSource('strata') } }}>Strata</button>
     </div>
     <form className={styles['studioSearch']} onSubmit={event => { event.preventDefault(); void lookup() }}>
       <label className={styles['field']}><span className={styles['label']}>{t('studioSearch')}</span><input type="search" maxLength={100} value={query} placeholder="Qwen, Gemma, Llama…" onChange={event => setQuery(event.currentTarget.value)} /></label>
@@ -77,11 +86,11 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
     {family !== undefined && <button type="button" className={styles['secondary']} disabled={pending} onClick={() => { void lookup() }}>← {t('studioFamilies')} · {family}</button>}
     {pending && <p role="status" className={styles['muted']}>{t('studioSearching')}</p>}
     {error && <p role="alert" className={styles['muted']}>{t('studioSearchError')}</p>}
-    {result !== undefined && <><div className={styles['directoryMeta']}><span>{result.entries.length} · {t('studioResults')}</span><time dateTime={result.fetchedAt}>{new Date(result.fetchedAt).toLocaleString()}</time></div>
+    {result !== undefined && <><div className={styles['directoryMeta']}><span>{result.entries.length} · {t('studioResults')}{result.stale ? ' · Offline / stale' : ''}</span><time dateTime={result.fetchedAt}>{new Date(result.fetchedAt).toLocaleString()}</time></div>
       {result.entries.length === 0 && <p className={styles['muted']}>{t('studioEmpty')}</p>}
-      <div className={styles['directoryRows']}>{result.entries.map(entry => <div className={styles['directoryRow']} key={entry.name}>
+      <div className={styles['directoryRows']}>{result.entries.map(entry => <div className={styles['directoryRow']} key={entry.strataId ?? entry.name}>
         <div className={styles['modelGlyph']} aria-hidden="true">{entry.name.split('/').at(-1)?.slice(0,1).toUpperCase()}</div>
-        <div className={styles['directoryIdentity']}><strong>{entry.name}</strong><span>{source === 'ollama' ? 'Ollama' : 'Hugging Face · GGUF'}{entry.downloads === undefined ? '' : ' · ↓ ' + entry.downloads.toLocaleString()}</span><a href={entry.url} target="_blank" rel="noopener noreferrer">{t('studioDetails')}</a></div>
+        <div className={styles['directoryIdentity']}><strong>{entry.name}</strong><span>{source === 'strata' ? 'Strata' : source === 'ollama' ? 'Ollama' : 'Hugging Face · GGUF'}{entry.downloads === undefined ? '' : ' · ↓ ' + entry.downloads.toLocaleString()}{entry.strataInstalled ? ' · Installed' : ''}{entry.strataUpdate ? ' · Update available' : ''}{entry.strataOffered === false ? ' · Retired' : ''}{entry.downloadGb === undefined ? '' : ' · ' + entry.downloadGb + ' GB'}{entry.fit ? ' · ' + entry.fit : ''}</span><a href={entry.url} target="_blank" rel="noopener noreferrer">{t('studioDetails')}</a></div>
         {entry.family !== undefined ? <button type="button" className={styles['secondary']} disabled={pending} onClick={() => { void lookup(entry.family) }}>{t('studioVariants')} ›</button>
           : entry.installId !== undefined && <button type="button" className={styles['secondary']} disabled={disabled} onClick={() => { setChoice(entry); setQuant('') }}>{installedIds.includes(entry.installId) ? t('connectOllama') : t('install')}</button>}
       </div>)}</div></>}
