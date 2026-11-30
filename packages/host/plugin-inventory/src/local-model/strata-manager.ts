@@ -1,3 +1,4 @@
+import type { StrataOperation, StrataJob } from '../types.ts'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
@@ -106,12 +107,7 @@ async function bootstrap(): Promise<void> {
     await cli(['--version'])
   } finally { await rm(dir, { recursive: true, force: true }) }
 }
-export type StrataOperation = 'bootstrap' | 'check' | 'update'
-export interface StrataJob {
-  readonly phase: 'idle' | 'running' | 'success' | 'error'
-  readonly action?: StrataOperation
-  readonly message?: string
-}
+export type { StrataOperation, StrataJob } from '../types.ts'
 let job: StrataJob = { phase: 'idle' }
 let lastCheck = 0
 let lifecycleHolds = 0
