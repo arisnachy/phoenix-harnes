@@ -245,3 +245,85 @@
     flex-direction: column;
   }
 }
+
+/* Agent mailbox: compact, responsive settings surface using the active theme. */
+.mailCard {
+  gap: 12px;
+  margin: 12px 0 20px;
+  padding: clamp(14px, 2vw, 22px);
+  background: var(--dsw-alias-bg-base);
+  border-radius: 16px;
+}
+.avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: var(--dsw-alias-bg-module-platform);
+}
+.avatar svg { width: 23px; height: 23px; }
+.heroCopy h3 { font-size: 16px; line-height: 23px; }
+.heroCopy p, .note, .help, .job { font-size: 12px; line-height: 18px; }
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  white-space: normal;
+  max-width: 100%;
+  color: var(--dsw-alias-label-secondary);
+}
+.status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.statusReady { color: var(--dsw-alias-state-success-primary); }
+.statusWarn { color: var(--dsw-alias-state-warn-label); }
+.identity {
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: var(--dsw-alias-bg-module-platform);
+}
+.identityLabel, .fieldLabel { font-size: 12px; line-height: 18px; }
+.address { font-size: 14px; overflow-wrap: anywhere; white-space: normal; }
+.button, .secondaryButton {
+  align-self: flex-start;
+  width: auto;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 7px 13px;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: normal;
+}
+.button { background: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-base); }
+.button:focus-visible, .secondaryButton:focus-visible, .advanced summary:focus-visible, .field:focus-visible {
+  outline: 2px solid var(--dsw-alias-label-secondary);
+  outline-offset: 3px;
+}
+.secondaryButton:not(:disabled):hover { background: var(--dsw-alias-bg-module-platform); }
+.setup { gap: 10px; padding: 12px 0; }
+.field { max-width: 100%; font-size: 13px; }
+.actions { align-items: center; gap: 8px; }
+.advanced {
+  padding: 0;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  font-size: 13px;
+}
+.advanced summary { padding: 12px 2px; font-weight: 550; color: var(--dsw-alias-label-primary); }
+.advancedBody { padding: 0 2px 12px; }
+.keyCheck { font-size: 12px; line-height: 18px; }
+.keyCheck span { flex-wrap: wrap; overflow-wrap: anywhere; }
+.job { padding: 9px 0; border-bottom: 1px solid var(--dsw-alias-border-l2); overflow-wrap: anywhere; }
+.mailMeta { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.mailMeta span { min-width: 0; overflow-wrap: anywhere; }
+.mailMeta strong { color: var(--dsw-alias-label-primary); font-weight: 550; }
+.mailActions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 560px) {
+  .status { margin-left: 0; }
+  .addressRow { align-items: flex-start; gap: 6px; }
+  .mailCard { padding: 13px; }
+}

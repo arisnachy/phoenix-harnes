@@ -590,3 +590,18 @@ it('allows AgentMail key replacement when REST works but realtime falls back to 
   expect(calls).toContainEqual({ action: 'console-key', input: { apiKey: candidate } })
   expect(document.body.textContent).not.toContain(candidate)
 })
+
+
+it('keeps a verified but connecting mailbox distinct from an active one and offers a refresh', async () => {
+  const calls: string[] = []
+  const client = { call: async (action: string) => {
+    calls.push(action)
+    return { account: { state: 'ready', inboxId: 'kira@agentmail.to', contacts: [] }, connection: 'connecting', jobs: [] }
+  } }
+  render(<AssistantMailPanel client={client} />)
+  const status = await screen.findByText('Correo verificado · Conectando')
+  expect(status.getAttribute('data-connection')).toBe('connecting')
+  expect(status.className).not.toContain('statusReady')
+  fireEvent.click(screen.getByRole('button', { name: 'Comprobar conexión' }))
+  expect(calls).toContain('refresh')
+})
