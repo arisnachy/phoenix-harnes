@@ -2,13 +2,15 @@
 
 Status: implemented
 
+English | [中文](2026-11-30-portable-adaptive-visual-studio.zh.md)
+
 ## Problem
 
 The existing visual studio edits layout metadata but cannot preview narrow layouts deliberately or export a standalone prototype.
 
 ## Decision
 
-The existing AdaptiveVisualStudio offers local viewport presets and exports the current VisualBoard as standalone responsive HTML. The export escapes metadata, contains no scripts or remote assets, and declares a restrictive content security policy. It is a design prototype, not a deployed application or a data export.
+The existing AdaptiveVisualStudio offers a searchable visual component library with accessible selection, local viewport presets and exports the current VisualBoard as standalone responsive HTML. The export escapes metadata, contains no scripts or remote assets, and declares a restrictive content security policy. It is a design prototype, not a deployed application or a data export.
 
 ## Alternatives considered
 
