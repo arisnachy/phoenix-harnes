@@ -90,7 +90,8 @@ const LOCAL_DISCOVERY_DOMAINS: readonly { words: RegExp; names: RegExp; preferre
   { words: /\b(?:memoria|recuerda|recordar|remember|memory|conversaciones? anteriores?|previous sessions?)\b/u, names: /session_search|session_event_search|memory|recall/u, preferred: ['session_search'] },
   { words: /\b(?:correo|email|mail|gmail|buzon|inbox)\b/u, names: /mail|gmail|inbox/u, preferred: [] },
   { words: /\b(?:calendario|calendar|agenda|citas|appointments)\b/u, names: /calendar|agenda|appointment/u, preferred: [] },
-  { words: /\b(?:recordatorios?|reminders?|rutinas?|routines?|programar|schedule)\b/u, names: /phoenix_(?:task|watch|wake|routine)_/u, preferred: [] },
+  { words: /\b(?:recordatorios?|reminders?|rutinas?|routines?|programar|schedule)\b/u,
+    names: /phoenix_(?:task|watch|wake|routine)_/u, preferred: [] },
   { words: /\b(?:red local|local network|router|wifi|wi-fi|dispositivos?|devices?)\b/u, names: /network|router|device/u, preferred: [] },
   { words: /\b(?:buscar en internet|busca en internet|navegar en internet|navegar por internet|browse the internet|web search|search the web|investigar en internet)\b/u, names: /web_search|search_web/u, preferred: ['web_search'] },
 ]
@@ -135,7 +136,35 @@ function localInitialCapability(text: string): readonly string[] {
     && /\b(?:phoenix|herramientas?|capacidades?|tools|capabilities)\b/u.test(query)
     && /\b(?:puedes|puede|tienes|usar|can|available|have)\b/u.test(query)) return ['system_runtime_inspect']
   const matched = LOCAL_DISCOVERY_DOMAINS.filter(domain => domain.words.test(query) && domain.preferred.length > 0)
-  return matched.length === 1 ? matched[0]!.preferred.slice(0,1) : []
+  const [first] = matched
+  return matched.length === 1 && first !== undefined ? first.preferred.slice(0, 1) : []
+}
+
+const PUBLIC_BROWSER_NAVIGATE = 'mcp__phoenix_browser__navigate'
+const PUBLIC_WEB_SEARCH = 'web_search'
+
+interface PublicNavigation {
+  readonly url?: string
+  phase: 'start' | 'address-found' | 'settled'
+}
+
+/** Recognize standalone navigation to a URL or an explicitly public website. */
+function publicNavigation(text: string): PublicNavigation | undefined {
+  const request = text.trim().replace(/^(?:por favor|please)[,\s]+/iu, '')
+  const target = /^(?:(?:entra|ingresa|ve|navega)\s+a(?:l)?|(?:go|navigate)\s+to|abre|visita|open|visit)\s+([^\r\n]+)$/iu
+    .exec(request)?.[1]?.trim()
+  if (!target) return undefined
+  const label = localDiscoveryText(target).replace(/[.!?]+$/u, '').trim()
+  if (/^(?:el )?(?:periodico )?listin diario$/u.test(label)) return { url: 'https://listindiario.com/', phase: 'start' }
+  if (/^(?:https?:\/\/\S+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#]\S*)?)$/iu.test(target)) {
+    try {
+      const url = new URL(/^https?:\/\//iu.test(target) ? target : 'https://' + target)
+      if (!url.username && !url.password) return { url: url.href, phase: 'start' }
+    } catch { /* Leave an invalid URL to the normal conversation flow. */ }
+  }
+  if (label.length <= 100 && !/\b(?:y|and|luego|then)\b/u.test(label)
+    && /^(?:(?:el|la|the) )?(?:pagina web|sitio web|website|periodico|diario digital)\s+[\p{L}\p{N} .'-]+$/u.test(label)) return { phase: 'start' }
+  return undefined
 }
 
 /** Local discovery changes model presentation, never execution permissions. */
@@ -1037,6 +1066,7 @@ export class ToolRuntime extends Service {
    * cannot jump ahead of Codex/local/free image routing.
    */
   private readonly nativeImageFirst = new WeakSet<Agent>()
+  private readonly publicNavigationByScope = new WeakMap<ScopeKey, PublicNavigation>()
   private readonly layers = new ScopedLayers(
     scope => new ToolLayer(scope),
     () => { this.ctx.emit('tools/change') },
@@ -1068,20 +1098,34 @@ export class ToolRuntime extends Service {
 
     // Arm before system-prompt assembly: Inbox.claim() emits this notification
     // immediately before the loop asks SystemPrompt to assemble the next model
-    // request. The exact same gate therefore covers Native and Code Mode.
+    // request. The image-first gate covers Native and Code Mode.
     ctx.on('agent/inbox/claimed', ({ agent, message }) => {
       if (explicitlyRequestsImageGeneration(message)) this.nativeImageFirst.add(agent)
       else if (message.source.kind === 'user') this.nativeImageFirst.delete(agent)
+      if (message.source.kind !== 'user') return
+      const text = message.content.every(block => block.type === 'text')
+        ? message.content.map(block => block.type === 'text' ? block.text : '').join(' ')
+        : ''
+      const navigation = publicNavigation(text)
+      if (navigation === undefined) this.publicNavigationByScope.delete(agent)
+      else this.publicNavigationByScope.set(agent, navigation)
     })
     // image_generation owns Codex -> local -> free. Once the attempt settles,
     // restore the tools needed to inspect, integrate and publish its result.
-    ctx.on('tools/result', (exec) => {
+    ctx.on('tools/result', (exec, result) => {
       if (
         exec.name === NATIVE_IMAGE_GENERATION_TOOL
         && exec.agent !== undefined
       ) {
         this.nativeImageFirst.delete(exec.agent)
       }
+      const navigation = this.focusedPublicNavigation(exec.agent)
+      if (navigation === undefined) return
+      const view = this.view(exec.agent)
+      if (this.publicNavigationTool(view, navigation) !== exec.name) return
+      navigation.phase = exec.name === PUBLIC_WEB_SEARCH && !result.isError && view.visible.has(PUBLIC_BROWSER_NAVIGATE)
+        ? 'address-found'
+        : 'settled'
     })
     // Never leak a gate into a later turn when a model elects to answer
     // without using a tool.
@@ -1089,11 +1133,41 @@ export class ToolRuntime extends Service {
       if (status === 'idle') {
         this.nativeImageFirst.delete(agent)
         this.discoveredMcpTools.delete(agent)
+        this.publicNavigationByScope.delete(agent)
       }
     })
 
     ctx.systemPrompt.tools(context => this.wireSchemas(context.scope, context.agent, context.requestProvider,
       'incomingUserText' in context && typeof context.incomingUserText === 'string' ? context.incomingUserText : undefined))
+    ctx.systemPrompt.section({
+      name: 'tools:local-public-navigation',
+      order: 130,
+      interpolateVariables: false,
+      text: ({ scope, requestProvider }) => {
+        const navigation = this.focusedPublicNavigation(scope, requestProvider)
+        if (navigation === undefined) return ''
+        if (navigation.phase === 'settled') {
+          return 'Report the verified result of the website request or explain the concrete blocker. A search result alone does not confirm that a page opened.'
+        }
+        const view = this.view(scope, requestProvider)
+        const nextTool = this.publicNavigationTool(view, navigation)
+        const browser = nextTool === PUBLIC_BROWSER_NAVIGATE
+        if (navigation.phase === 'address-found' && browser) {
+          return `Use the official URL from the search result with ${PUBLIC_BROWSER_NAVIGATE}. If the search did not identify the official website, ask for its URL.`
+        }
+        if (navigation.url !== undefined && browser) {
+          return `The latest human request is to open a public website. Call ${PUBLIC_BROWSER_NAVIGATE} once with url ${JSON.stringify(navigation.url)}. Report the actual browser result.`
+        }
+        if (nextTool === PUBLIC_WEB_SEARCH) {
+          return view.visible.has(PUBLIC_BROWSER_NAVIGATE)
+            ? `Find the official URL of the website named in the latest human request with ${PUBLIC_WEB_SEARCH}, then call ${PUBLIC_BROWSER_NAVIGATE} with that URL. Report the actual browser result.`
+            : `Find the official address of the website named in the latest human request with ${PUBLIC_WEB_SEARCH}. Report that the browser is unavailable and provide the address.`
+        }
+        return view.visible.has(PUBLIC_BROWSER_NAVIGATE)
+          ? 'Ask for the exact URL of the website in the latest human request.'
+          : 'The latest human request is to open a public website. Report that the browser is unavailable.'
+      },
+    })
     if (this.defaultMode !== 'native') {
       ctx.systemPrompt.section(this.collapseSection())
       ctx.systemPrompt.section(this.sdkSection())
@@ -1164,11 +1238,12 @@ export class ToolRuntime extends Service {
         if (render === undefined) throw new Error(`dsh-tools: no SDK renderer for ${runtime.language}`)
         const sdk = render(this.sdkSchemas(context.scope, context.agent, context.requestProvider))
         const view = this.view(context.scope, context.requestProvider)
-        if (!view.visible.has(TOOL_SEARCH_NAME)
-          || (!localDiscovery(context.scope, context.requestProvider) && !this.deferredMcpCatalog(view.visible.values(), context.scope))) return sdk
+        const local = localDiscovery(context.scope, context.requestProvider)
+        if (!view.visible.has(TOOL_SEARCH_NAME) || (!local && !this.deferredMcpCatalog(view.visible.values(), context.scope))) return sdk
         // Full signatures appear on discovery, but code bindings remain
         // callable and authorization still happens on every execution.
-        return sdk + (localDiscovery(context.scope, context.requestProvider) ? '\nTo use other Phoenix capabilities, call tools.tool_search({ query: "task keywords" })' : '\nTo use other MCP capabilities, call tools.tool_search({ query: "task keywords" })')
+        const catalog = local ? 'Phoenix' : 'MCP'
+        return sdk + '\nTo use other ' + catalog + ' capabilities, call tools.tool_search({ query: "task keywords" })'
           + ' inside run_code. The next step shows their exact full signatures.'
       },
     }
@@ -1542,6 +1617,19 @@ export class ToolRuntime extends Service {
     }
   }
 
+  private focusedPublicNavigation(scope?: ScopeKey, requestProvider?: string): PublicNavigation | undefined {
+    if (scope === undefined || !localDiscovery(scope, requestProvider) || this.modeFor(scope) === 'code') return undefined
+    return this.publicNavigationByScope.get(scope)
+  }
+
+  private publicNavigationTool(view: ToolView, navigation: PublicNavigation): string | undefined {
+    const browser = view.visible.has(PUBLIC_BROWSER_NAVIGATE)
+    if (navigation.phase === 'settled') return undefined
+    if (navigation.phase === 'address-found') return browser ? PUBLIC_BROWSER_NAVIGATE : undefined
+    if (browser && navigation.url !== undefined) return PUBLIC_BROWSER_NAVIGATE
+    return view.visible.has(PUBLIC_WEB_SEARCH) ? PUBLIC_WEB_SEARCH : undefined
+  }
+
   /**
    * Build one scope's wire schemas and names for prompt-order validation.
    * Restrictions do not make known tools invalid, but a mode collapse does.
@@ -1549,6 +1637,13 @@ export class ToolRuntime extends Service {
   private wireSchemas(scope?: ScopeKey, agent?: Agent, requestProvider?: string, incomingUserText?: string): ToolProviderResult {
     const view = this.view(scope, requestProvider)
     const mode = this.modeFor(scope)
+    const navigation = this.focusedPublicNavigation(scope, requestProvider)
+    if (navigation !== undefined) {
+      const name = this.publicNavigationTool(view, navigation)
+      const definition = name === undefined ? undefined : view.visible.get(name)
+      const schemas = definition === undefined ? [] : [this.schemaOf(definition, false)]
+      return { schemas, knownNames: [...view.knownNames] }
+    }
     // Preselect only a registered, scope-admitted native starting point for
     // a fresh human request. No tool is executed, no restriction is bypassed,
     // and code-only/cloud presentation is unchanged.
@@ -1829,7 +1924,11 @@ export class ToolRuntime extends Service {
       && view.visible.has(TOOL_SEARCH_NAME)
       && this.deferredMcpCatalog(view.visible.values(), scope)
       && !nested
-      && !this.selectedMcpTools(scope).has(name)) return undefined
+      && !this.selectedMcpTools(scope).has(name)) {
+      // Focused navigation offers this MCP schema directly for the current step.
+      const navigation = this.focusedPublicNavigation(scope)
+      if (navigation === undefined || this.publicNavigationTool(view, navigation) !== name) return undefined
+    }
     if (this.collapses(name, scope, nested)) return undefined
     return tool
   }
@@ -2051,7 +2150,7 @@ export class ToolRuntime extends Service {
         bodyInvoked: false,
       })
       if (collapsed) {
-        // The collapse denies the call before the policy pipeline, but a
+        // The presentation gate denies the call before the policy pipeline, but a
         // pre-dispatch abort still keeps the established cancellation
         // contract: `prepare`'s caller-cancellation check is skipped for
         // final-results, so honor the abort here instead of surfacing
