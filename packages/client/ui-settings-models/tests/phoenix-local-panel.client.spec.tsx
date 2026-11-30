@@ -274,3 +274,31 @@ it('discovers a public GGUF repository and installs only after explicit confirma
   fireEvent.click(screen.getByRole('button', {name:localEn.studioConfirm}))
   await waitFor(() => expect(local.calls.install).toHaveBeenCalledWith('ollama:hf.co/owner/model-GGUF:Q4_K_M'))
 })
+
+
+it('focuses the library confirmation instead of hiding it below the catalog', async () => {
+  const local = client()
+  local.searchLibrary = vi.fn(async () => ({ fetchedAt: '2026-11-28T12:00:00Z', entries: [{name:'gemma4:e2b', url:'https://ollama.com/library/gemma4:e2b', installId:'ollama:gemma4:e2b'}] }))
+  render(<PhoenixLocalPanel client={local} t={t} />)
+  await screen.findByText(localEn.title)
+  fireEvent.click(screen.getByRole('button', {name:localEn.studioSearchAction}))
+  const library = screen.getByRole('region', {name:localEn.studioLibrary})
+  await within(library).findByText('gemma4:e2b')
+  fireEvent.click(within(library).getByRole('button', {name:localEn.install}))
+  const confirmation = within(library).getByRole('alertdialog', {name:localEn.studioConfirm})
+  expect(document.activeElement).toBe(confirmation)
+  expect(local.calls.install).not.toHaveBeenCalled()
+  fireEvent.click(within(confirmation).getByRole('button', {name:localEn.studioConfirm}))
+  await waitFor(() => expect(local.calls.install).toHaveBeenCalledWith('ollama:gemma4:e2b'))
+})
+
+
+it('shows real installation progress for the target in all studio tabs', async () => {
+  const local = client(snapshot({ phase: 'installing', installation: { modelId: 'qwen3.5-4b-q4-k-m', stage: 'model-download' }, progress: { receivedBytes: 50, totalBytes: 100 } }))
+  render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
+  await screen.findByText(localEn.installModelDownload)
+  expect(screen.getByRole('progressbar', {name:localEn.progress}).getAttribute('value')).toBe('50')
+  fireEvent.click(screen.getByRole('button', {name:localEn.studioTabExplore}))
+  expect(screen.getByText(localEn.installModelDownload)).toBeTruthy()
+  expect(screen.getByText('50%')).toBeTruthy()
+})

@@ -290,3 +290,8 @@
 :global([data-phoenix-settings-page]) .runtimeIdentity { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
 .runtimeIdentity span { font-size: 11px; color: var(--dsw-alias-label-secondary); }
 @media(max-width:650px) { .rowActions { justify-content: flex-start; } .installedToolbar { flex-wrap: wrap; } :global([data-phoenix-settings-page]) .studioMetrics { grid-template-columns: repeat(auto-fit,minmax(90px,1fr)); } }
+
+.installCard { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-base); min-width: 0; }
+.installHeading { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.installName { overflow-wrap: anywhere; font-size: 14px; }
+.installCard .progress { width: 100%; height: 8px; accent-color: var(--dsw-alias-brand-primary); }

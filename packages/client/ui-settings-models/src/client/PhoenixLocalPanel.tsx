@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PhoenixLocalKey } from './phoenix-local-locales.ts'
 import { LocalLibraryExplorer } from './LocalLibraryExplorer.tsx'
@@ -41,6 +41,7 @@ export interface PhoenixLocalModelSnapshot {
   readonly installedModelIds: readonly string[]
   readonly ollamaInstalledModelIds?: readonly string[]
   readonly phase: PhoenixLocalModelPhase
+  readonly installation?: { readonly modelId: string; readonly stage: 'preparing' | 'runtime-download' | 'runtime-extract' | 'model-download' | 'verifying' | 'strata-setup' | 'activating' | 'complete' | 'failed' }
   readonly progress?: { readonly receivedBytes: number; readonly totalBytes?: number }
   readonly error?: { readonly code: string; readonly message: string }
   readonly catalog: readonly PhoenixLocalModelCatalogEntry[]
@@ -84,6 +85,8 @@ const OLLAMA_LIBRARY_CHOICES: readonly OllamaLibraryChoice[] = [
 ]
 
 function formatBytes(value: number): string {
+  if (value < 1024) return `${Math.max(0, Math.floor(value))} B`
+  if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KB`
   const gib = value / (1024 ** 3)
   if (gib >= 1) return `${gib.toFixed(gib >= 10 ? 0 : 1)} GB`
   return `${Math.max(1, Math.round(value / (1024 ** 2)))} MB`
@@ -112,6 +115,9 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const [snapshot, setSnapshot] = useState<PhoenixLocalModelSnapshot | undefined>(undefined)
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
+  const operationInFlight = useRef(false)
+  const refreshGeneration = useRef(0)
+  const refreshInFlight = useRef(false)
   const [confirmUninstall, setConfirmUninstall] = useState(false)
   const [confirmOllamaDelete, setConfirmOllamaDelete] = useState(false)
   const [ollamaTag, setOllamaTag] = useState('')
@@ -121,13 +127,19 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const [installedSearch, setInstalledSearch] = useState('')
   const [removal, setRemoval] = useState<{ id: string; name: string; kind: 'uninstall' | 'unlink' | 'delete' }>()
 
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback(async (clearFailure = true): Promise<void> => {
+    if (refreshInFlight.current) return
+    refreshInFlight.current = true
+    const generation = refreshGeneration.current
     try {
-      setSnapshot(await client.state())
-      setFailure(undefined)
+      const next = await client.state()
+      if (generation === refreshGeneration.current) {
+        setSnapshot(next)
+        if (clearFailure) setFailure(undefined)
+      }
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error))
-    }
+      if (generation === refreshGeneration.current && clearFailure) setFailure(error instanceof Error ? error.message : String(error))
+    } finally { refreshInFlight.current = false }
   }, [client])
 
   useEffect(() => {
@@ -135,10 +147,12 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   }, [refresh])
 
   useEffect(() => {
-    if (snapshot === undefined || !TRANSIENT_PHASES.has(snapshot.phase)) return
-    const timer = window.setInterval(() => { void refresh() }, 750)
+    const stage = snapshot?.installation?.stage
+    const activeInstall = stage !== undefined && stage !== 'complete' && stage !== 'failed'
+    if (!busy && !activeInstall && (snapshot === undefined || !TRANSIENT_PHASES.has(snapshot.phase))) return
+    const timer = window.setInterval(() => { void refresh(false) }, 1000)
     return () => { window.clearInterval(timer) }
-  }, [refresh, snapshot])
+  }, [refresh, busy, snapshot?.phase, snapshot?.installation?.stage])
 
   const selected = useMemo(() => {
     if (snapshot === undefined) return undefined
@@ -150,6 +164,10 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const installed = snapshot !== undefined && selected !== undefined
     && snapshot.installedModelIds.includes(selected.id)
   const percent = snapshot === undefined ? undefined : progressPercent(snapshot)
+  const [dismissedInstall, setDismissedInstall] = useState<string | undefined>(undefined)
+  const receipt = snapshot?.installation
+  const receiptKey = receipt === undefined ? undefined : receipt.modelId + ':' + receipt.stage
+  const installStageLabels = { preparing: 'installPreparing', 'runtime-download': 'installRuntimeDownload', 'runtime-extract': 'installRuntimeExtract', 'model-download': 'installModelDownload', verifying: 'installVerifying', 'strata-setup': 'installStrataSetup', activating: 'installActivating', complete: 'installComplete', failed: 'installFailed' } as const
   const managedModels = (snapshot?.catalog ?? []).filter(model => snapshot?.installedModelIds.includes(model.id))
   const visibleManaged = managedModels.filter(model => [model.displayName, model.backend, model.quantization].join(' ').toLocaleLowerCase().includes(installedSearch.trim().toLocaleLowerCase()))
   const removalBlocked = busy || (snapshot !== undefined && TRANSIENT_PHASES.has(snapshot.phase))
@@ -190,21 +208,28 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
     operation: () => Promise<PhoenixLocalModelSnapshot>,
     optimistic?: PhoenixLocalModelPhase,
   ): Promise<void> => {
-    if (busy) return
+    if (operationInFlight.current) return
+    operationInFlight.current = true
+    if (optimistic === 'installing') setDismissedInstall(undefined)
+    refreshGeneration.current += 1
     setBusy(true)
     setFailure(undefined)
     if (optimistic !== undefined) {
       setSnapshot(current => current === undefined ? current : { ...current, phase: optimistic })
     }
     try {
-      setSnapshot(await operation())
+      const next = await operation()
+      refreshGeneration.current += 1
+      setSnapshot(next)
     } catch (error) {
-      await refresh()
+      refreshGeneration.current += 1
+      try { setSnapshot(await client.state()) } catch { /* preserve the actionable RPC error */ }
       setFailure(error instanceof Error ? error.message : String(error))
     } finally {
+      operationInFlight.current = false
       setBusy(false)
     }
-  }, [busy, refresh])
+  }, [client])
 
   if (snapshot === undefined) {
     return (
@@ -250,6 +275,23 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         <div className={styles['studioMetric']}><span>{t('studioAllocated')}</span><strong>{selected?.contextWindow.toLocaleString() ?? '—'}</strong></div>
         <div className={styles['studioMetric']}><span>{t('nativeContext')}</span><strong>{selected?.nativeContextWindow?.toLocaleString() ?? '—'}</strong></div>
       </div>
+      {(snapshot.phase === 'installing' || (receipt !== undefined && receiptKey !== dismissedInstall)) && (
+        <div className={styles['installCard']} role="status" aria-live="polite">
+          <div className={styles['installHeading']}>
+            <strong>{t('installActivity')}</strong>
+            {receipt !== undefined && (receipt.stage === 'complete' || receipt.stage === 'failed') && <button type="button" className={styles['secondary']} onClick={() => setDismissedInstall(receiptKey)}>{t('installDismiss')}</button>}
+          </div>
+          {receipt !== undefined && <strong className={styles['installName']}>{snapshot.catalog.find(model => model.id === receipt.modelId)?.displayName ?? receipt.modelId}</strong>}
+          <span>{receipt === undefined ? t('installing') : t(installStageLabels[receipt.stage])}</span>
+          {(receipt === undefined || (receipt.stage !== 'complete' && receipt.stage !== 'failed')) && <>
+            <progress aria-label={t('progress')} {...(percent === undefined ? {} : {value:percent, max:100})} className={styles['progress']} />
+            {snapshot.progress !== undefined && <div className={styles['progressLabel']}><span>{formatBytes(snapshot.progress.receivedBytes)}{snapshot.progress.totalBytes === undefined ? '' : ' / ' + formatBytes(snapshot.progress.totalBytes)}</span><span>{percent === undefined ? '' : percent + '%'}</span></div>}
+            {receipt?.stage === 'model-download' && receipt.modelId.startsWith('ollama:') && <span className={styles['muted']}>{t('installLayerProgress')}</span>}
+            {percent === undefined && <span className={styles['muted']}>{t('installUnknownProgress')}</span>}
+          </>}
+          {receipt?.stage === 'failed' && <span>{snapshot.error?.message ?? t('installFailed')}</span>}
+        </div>
+      )}
       <div className={styles['sectionLinks']} role="group" aria-label={t('title')}>
         {(['installed', 'explore', 'runtime'] as const).map(view => <button key={view} type="button"
           aria-pressed={studioView === view} onClick={() => { setStudioView(view); setRemoval(undefined) }}>
@@ -478,15 +520,6 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
       ) : null}
 
       </div>
-      {snapshot.phase === 'installing' && snapshot.progress !== undefined ? (
-        <div className={styles['progressBlock']}>
-          <div className={styles['progressLabel']}>
-            <span>{t('progress')}</span>
-            <span>{percent === undefined ? formatBytes(snapshot.progress.receivedBytes) : `${percent}%`}</span>
-          </div>
-          {percent === undefined ? null : <progress value={percent} max={100} className={styles['progress']} />}
-        </div>
-      ) : null}
 
       <div className={styles['actions']} data-runtime-actions={studioView === 'runtime' || (!installed && managedModels.length === 0)}>
         {!installed ? (
