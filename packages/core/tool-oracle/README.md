@@ -2,7 +2,7 @@
 
 Model-facing, offline mathematical nucleus for bounded scientific forecasts and causal what-if scenarios. It **does not** claim to predict every possible future. Kira may invoke the tools after fetching evidence with existing research tools. The research and source-backed forecasting tools use the existing PHOENIX web provider. Source discovery/retrieval is not independent scientific authentication.
 
-## Model Experience
+## Forecast and audit inputs
 
 - oracle_scientific_forecast receives a JSON object containing a required source and mode.
 - free-fall calculates time for an ideal body initially at rest, ignoring drag.
@@ -73,6 +73,22 @@ A user question is not assumed to have a meaningful probability. One-off geopoli
 - Source agreement/contradiction panel, version library and due-outcome review queue.
 
 All first-party UI is schema-bounded and rendered through PHOENIX GenerativeCanvas; untrusted source HTML is never executed.
+
+## Model Experience
+
+### Scientific forecasting and audit tools
+
+#### What the model sees
+
+The model calls `oracle_scientific_forecast` with a mode and evidence source and receives a bounded result with assumptions, uncertainty and explicit limitations; `oracle_audit_prediction` records unverified observations and `oracle_forecast_scorecard` returns local audit summaries.
+
+#### Token effect
+
+Tool definitions and returned forecast evidence contribute request and result tokens; source data should be bounded to the task rather than repeated in conversation.
+
+#### KV Cache effect
+
+Stable tool definitions may reuse a provider's cached prefix; new source observations and forecast results change the dynamic request content, and this package does not control provider cache retention.
 
 ## Known Limitations and Deferred Work
 
