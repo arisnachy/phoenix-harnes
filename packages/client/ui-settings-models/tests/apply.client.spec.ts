@@ -73,7 +73,7 @@ describe('ui-settings-models apply', () => {
     const before = await bench()
     declare(before.slots)
     await before.ctx.plugin({ inject: [...inject], apply }).await()
-    expect(before.slots.entries('settings.section')).toHaveLength(5)
+    expect(before.slots.entries('settings.section')).toHaveLength(8)
 
     const entry = section(before.slots, 'models')
     expect(entry.component).toBe(ModelsSection)
@@ -96,12 +96,19 @@ describe('ui-settings-models apply', () => {
     const connectors = section(before.slots, 'connectors')
     expect(connectors.component).toBe(ConnectorsSettingsSection)
     expect(connectors.options).toMatchObject({ id: 'connectors', order: 12 })
-    expect(resolveSlotLabel(connectors.options.label)).toBe('连接器')
+    expect(resolveSlotLabel(connectors.options.label)).toBe('MCP 连接器')
     const connectorsInjected = (
       connectors.inject as unknown as () => import('../src/client/AuthorizationPanel.tsx').ConnectorsSettingsSectionProps
     )()
-    expect(connectorsInjected.connectorT('nav')).toBe('连接器')
+    expect(connectorsInjected.connectorT('nav')).toBe('MCP 连接器')
     expect(connectorsInjected.connectorT('catalog')).toBe('连接器目录')
+    expect(connectorsInjected.scope).toBe('mcp')
+    for (const [id, scope] of [['mail', 'mail'], ['connected-services', 'services'], ['browser-models', 'browser']]) {
+      const item = section(before.slots, id!)
+      expect(item.component).toBe(ConnectorsSettingsSection)
+      const props = (item.inject as unknown as () => import('../src/client/AuthorizationPanel.tsx').ConnectorsSettingsSectionProps)()
+      expect(props.scope).toBe(scope)
+    }
 
     const onboarding = before.slots.entries('settings.onboarding')
     expect(onboarding).toHaveLength(2)
@@ -128,7 +135,7 @@ describe('ui-settings-models apply', () => {
     expect(section(after.slots, 'connectors').component).toBe(ConnectorsSettingsSection)
     expect(after.slots.entries('settings.onboarding')).toHaveLength(2)
     // The self-inflicted ledger notifications hit the duplicate guard.
-    expect(after.slots.entries('settings.section')).toHaveLength(5)
+    expect(after.slots.entries('settings.section')).toHaveLength(8)
   })
 
   it('the label thunks follow the active locale without re-registration', async () => {
@@ -137,7 +144,7 @@ describe('ui-settings-models apply', () => {
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     b.locale.setLocale('en')
     expect(resolveSlotLabel(section(b.slots, 'models').options.label)).toBe('Cloud models')
-    expect(resolveSlotLabel(section(b.slots, 'connectors').options.label)).toBe('Connectors')
+    expect(resolveSlotLabel(section(b.slots, 'connectors').options.label)).toBe('MCP connectors')
     const injected = section(b.slots, 'models').inject as unknown as () => import('../src/client/ModelsSection.tsx').ModelsSectionInjected
     expect(injected().t('deleteTitle')).toBe('Delete {provider}?')
     expect(resolveSlotLabel(section(b.slots, 'models-local').options.label)).toBe('Local models')
@@ -146,7 +153,7 @@ describe('ui-settings-models apply', () => {
     expect(resolveSlotLabel(section(b.slots, 'models-local').options.label)).toBe('Modelos locales')
     b.locale.setLocale('zh')
     expect(resolveSlotLabel(section(b.slots, 'models').options.label)).toBe('云端模型')
-    expect(resolveSlotLabel(section(b.slots, 'connectors').options.label)).toBe('连接器')
+    expect(resolveSlotLabel(section(b.slots, 'connectors').options.label)).toBe('MCP 连接器')
     expect(injected().t('deleteTitle')).toBe('删除 {provider}？')
   })
 
@@ -162,7 +169,7 @@ describe('ui-settings-models apply', () => {
     const b = await bench()
     const redeclare = declare(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
-    expect(b.slots.entries('settings.section')).toHaveLength(5)
+    expect(b.slots.entries('settings.section')).toHaveLength(8)
     // Declarer unload: the cascade removes our entries while local disposer
     // variables go stale.
     redeclare()
@@ -176,7 +183,7 @@ describe('ui-settings-models apply', () => {
     // The locale path also recovers through the same ledger re-check.
     b.locale.setLocale('en')
     expect(resolveSlotLabel(section(b.slots, 'models').options.label)).toBe('Cloud models')
-    expect(resolveSlotLabel(section(b.slots, 'connectors').options.label)).toBe('Connectors')
+    expect(resolveSlotLabel(section(b.slots, 'connectors').options.label)).toBe('MCP connectors')
     b.locale.setLocale('zh')
   })
 
@@ -186,7 +193,7 @@ describe('ui-settings-models apply', () => {
     const fiber = b.ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
     expect(b.locale.bind('settings.models')('nav')).toBe('云端模型')
-    expect(b.locale.bind('settings.connectors')('nav')).toBe('连接器')
+    expect(b.locale.bind('settings.connectors')('nav')).toBe('MCP 连接器')
     await fiber.dispose()
     expect(b.slots.entries('settings.section')).toHaveLength(0)
     expect(b.slots.entries('settings.onboarding')).toHaveLength(0)

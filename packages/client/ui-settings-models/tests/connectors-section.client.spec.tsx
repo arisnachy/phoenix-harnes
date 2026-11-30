@@ -27,6 +27,32 @@ function renderHub(api: IApiClient['authorization'], extra: Partial<ConnectorsSe
 }
 
 describe('connectors settings section', () => {
+  it('shows only the real mail providers in dedicated mail settings', async () => {
+    const api = {
+      list: vi.fn(async () => ok({ entries: [] })),
+      begin: vi.fn(), status: vi.fn(), answer: vi.fn(), cancel: vi.fn(),
+    } as unknown as IApiClient['authorization']
+    renderHub(api, { scope: 'mail' })
+    expect(screen.getByRole('heading', { name: connectorEn.mailNav })).toBeTruthy()
+    expect(document.querySelector('[data-connector-id="google-workspace"]')).toBeTruthy()
+    expect(document.querySelector('[data-connector-id="outlook-mail"]')).toBeTruthy()
+    expect(document.querySelector('[data-connector-id="github"]')).toBeNull()
+    expect(document.querySelector('[data-connector-id="outlook-calendar"]')).toBeNull()
+    await waitFor(() => expect(api.list).toHaveBeenCalled())
+  })
+
+  it('keeps mail out of the dedicated MCP catalog', async () => {
+    const api = {
+      list: vi.fn(async () => ok({ entries: [] })),
+      begin: vi.fn(), status: vi.fn(), answer: vi.fn(), cancel: vi.fn(),
+    } as unknown as IApiClient['authorization']
+    renderHub(api, { scope: 'mcp' })
+    expect(document.querySelector('[data-connector-id="outlook-mail"]')).toBeNull()
+    expect(document.querySelector('[data-connector-id="google-workspace"]')).toBeNull()
+    expect(document.querySelector('[data-connector-id="outlook-calendar"]')).toBeTruthy()
+    await waitFor(() => expect(api.list).toHaveBeenCalled())
+  })
+
 
   it('filters failed installed MCPs separately from available connectors and exposes actual tools', async () => {
     const api = {
