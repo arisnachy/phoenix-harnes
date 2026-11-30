@@ -534,6 +534,10 @@ describe('PHOENIX Local public-navigation focus', () => {
     const requestedUrl = 'https://listindiario.com/'
     const ctx = await mountAgentLoop()
     const calls: string[] = []
+    const agent = ctx.agentLoop.create(SessionId('known-public-navigation-direct'), {
+      provider: 'phoenix-local',
+      model: 'unavailable-local-model',
+    })
     ctx.tools.register({
       ...tool(navigateName, 'Navigate the Phoenix browser to a URL.'),
       parameters: { type: 'object', properties: { url: { type: 'string' } } },
@@ -541,12 +545,16 @@ describe('PHOENIX Local public-navigation focus', () => {
         const url = typeof args === 'object' && args !== null && 'url' in args ? args.url : undefined
         if (url !== requestedUrl) throw new Error('unexpected browser URL')
         calls.push(url)
+        const timeText = 'Current time: 12:00 PM'
+        agent.inject(createUserMessage({
+          content: [{ type: 'text', text: timeText }],
+          source: {
+            kind: 'plugin', plugin: 'time-context', form: 'snapshot',
+            sections: [{ name: 'time-context', text: timeText }],
+          },
+        }))
         return Promise.resolve(JSON.stringify({ status: 'verified', requestedUrl: url, observedUrl: url }))
       },
-    })
-    const agent = ctx.agentLoop.create(SessionId('known-public-navigation-direct'), {
-      provider: 'phoenix-local',
-      model: 'unavailable-local-model',
     })
 
     try {
@@ -567,6 +575,7 @@ describe('PHOENIX Local public-navigation focus', () => {
         .toMatchObject({ provider: 'phoenix-host', model: 'browser-navigation' })
       expect(agent.session.events.filter(event => event.type === 'turn/end').at(-1)?.data.reason)
         .toEqual({ kind: 'completed' })
+      expect(agent.session.events.filter(event => event.type === 'assistant/chunk')).toHaveLength(0)
 
       // Register inference only after the deterministic navigation turn. The
       // next local greeting must not replay its URL or tool receipt as user text.

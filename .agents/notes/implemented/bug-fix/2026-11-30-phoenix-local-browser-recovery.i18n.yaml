@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-30-phoenix-local-browser-recovery.md
-2026-11-30-phoenix-local-browser-recovery.md: 6b6e676a4b13f2ee200abf011a532a8f3f0c8d36
-2026-11-30-phoenix-local-browser-recovery.zh.md: 148080b0d25e3ca5cc070232ec8d56a69fbfc8fd
+2026-11-30-phoenix-local-browser-recovery.md: b1da46429bc043f388fd783c9adf387c116ad062
+2026-11-30-phoenix-local-browser-recovery.zh.md: cda6f5d9a9355dcc7a388ba04100470b43bceaa5

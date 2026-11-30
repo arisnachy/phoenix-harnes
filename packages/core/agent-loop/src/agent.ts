@@ -374,6 +374,8 @@ export class ReactLoopAgent implements Agent {
   private modelBoundaryActive = false
   /** True only while the current step is waiting on model-requested tool work. */
   private toolBoundaryActive = false
+  /** Terminal browser steps defer passive injections until the next real wake. */
+  private directNavigationTurn = false
   /** Last visible progress or reminder in the current execution interval. */
   private lastProgressUpdateAt = Date.now()
   /** One preempted human steer must carry an explicit resume contract into its replay step. */
@@ -441,7 +443,10 @@ export class ReactLoopAgent implements Agent {
     const wakingAfterAbort = wakeup && this.phase.kind !== 'idle' && this.phase.abort.signal.aborted
     const resolvedTarget = wakingAfterAbort ? 'next-turn' : target
     this.inbox.splice(resolvedTarget, Infinity, 0, [message])
-    if (wakeup) this.wakeDriver(wakingAfterAbort)
+    if (wakeup) {
+      if (this.directNavigationTurn && this.phase.kind === 'running') this.phase.wakeRequested = true
+      this.wakeDriver(wakingAfterAbort)
+    }
   }
 
   followup(input: UserMessage): void {
@@ -601,6 +606,7 @@ export class ReactLoopAgent implements Agent {
       : undefined
     const localGreeting = fastConversation && this.options.provider === 'phoenix-local'
       && isStandaloneGreeting(directText)
+    const omitRuntimeContext = fastConversation || localNavigation !== undefined
     // Decide both low-latency paths before prompt assembly. Strict small talk
     // skips tools and runtime context; contextual openers stay tool-free while
     // retaining memory/initiative context and full conversational continuity.
@@ -608,7 +614,7 @@ export class ReactLoopAgent implements Agent {
       ...assembleContextFor(this, signal),
       ...directText.length > 0 ? { incomingUserText: directText } : {},
       ...toolFreeConversation ? { omitTools: true } : {},
-      ...fastConversation || localNavigation !== undefined ? { omitRuntimeContext: true } : {},
+      ...omitRuntimeContext ? { omitRuntimeContext: true } : {},
     })
     signal.throwIfAborted()
     // A waterfall listener may deliberately add a schema even when providers
@@ -617,10 +623,9 @@ export class ReactLoopAgent implements Agent {
       ? { ...assembled, tools: [] }
       : assembled
     const sections = renderContextSections(assembly)
-    // Fast conversation never sends plugin/runtime-context messages in its
-    // bounded history, so do not manufacture a transient "cleared" snapshot
-    // or mutate the durable projection merely because this request omitted it.
-    const context = fastConversation
+    // Omitting runtime context for a greeting or known browser action must not
+    // clear the durable snapshot used by subsequent ordinary steps.
+    const context = omitRuntimeContext
       ? undefined
       : this.runtimeContext.project(joinContextSections(sections), sections)
     const decision = await this.dispatch.waterfall(
@@ -638,7 +643,7 @@ export class ReactLoopAgent implements Agent {
     )
     signal.throwIfAborted()
     if (decision.kind === 'reject') return decision
-    const focused = localNavigation !== undefined && hasFocusedPublicNavigation(assembly)
+    const focused = localNavigation !== undefined && this.inbox.nextStep.length === 0 && hasFocusedPublicNavigation(assembly)
     const admittedNavigation = focused ? knownLocalNavigation(decision.messages) : undefined
     return {
       ...decision,
@@ -668,6 +673,7 @@ export class ReactLoopAgent implements Agent {
     phase.turn = turn
     if (phase.step === 0) this.lastProgressUpdateAt = Date.now()
     let turnEnds: TurnEndReason | null = null
+    let deferPassiveNavigationInput = false
     let target: InboxTarget = 'next-turn'
     try {
       // Local image commands have no dependency on the LLM. Dispatch before
@@ -761,6 +767,7 @@ export class ReactLoopAgent implements Agent {
             stepEnd = await this.step(decision.assembly, decision.fastConversation)
           } else {
             const browserOffered = decision.assembly.tools.some(tool => tool.name === PUBLIC_BROWSER_NAVIGATE)
+            this.directNavigationTurn = true
             this.toolBoundaryActive = true
             try {
               await runLocalPublicNavigation(this.loopCtx, this.session, turn, step, decision.localNavigation, browserOffered, signal)
@@ -812,6 +819,12 @@ export class ReactLoopAgent implements Agent {
           this.session.append('step/end', { turn, step })
         }
         signal.throwIfAborted()
+        if (this.directNavigationTurn) {
+          await this.dispatch.serial('agent/turn-stopping', { turn, signal })
+          signal.throwIfAborted()
+          deferPassiveNavigationInput = true
+          break
+        }
         if (turnEnds && this.inbox.nextStep.length === 0) {
           await this.dispatch.serial('agent/turn-stopping', { turn, signal })
           signal.throwIfAborted()
@@ -839,8 +852,11 @@ export class ReactLoopAgent implements Agent {
         this.session.append('turn/end', { turn, reason: turnEnds! })
       } catch (error: unknown) {
         this.throwError(error)
+      } finally {
+        this.directNavigationTurn = false
       }
     }
+    if (deferPassiveNavigationInput && !phase.wakeRequested && this.inbox.nextTurn.length === 0) return false
     if (!this.inbox.hasPending) return false
     phase.abort = new AbortController()
     // A fresh controller makes a latch set on the old one stale: the live driver claims the queue itself.

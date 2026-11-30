@@ -14,6 +14,8 @@ Recognize polite standalone navigation in Spanish and English. For a known URL o
 
 Keep built-in guidance compact whenever native tool discovery is available, including on models with a wide declared context. Restore domain guidance as its tools are offered and retain custom policy.
 
+For Ollama models whose discovery metadata explicitly lists completion without native tools, send a bounded JSON Schema for compatible offered calls. Validate the complete envelope and each argument object before producing ordinary tool-call events. Models with native or unknown capability retain the native transport.
+
 Use the existing logged conversational-tail projection to send only the current human message on an exact standalone local greeting.
 
 ## Alternatives considered
