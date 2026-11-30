@@ -78,6 +78,11 @@ function jsonResponse(response: ServerResponse, statusCode: number, payload: unk
  * Preserve explicitly configured Ollama thinking levels while capping CPU
  * replies and retaining caller tool declarations and streaming flags.
  * The rewritten request never leaves 127.0.0.1.
+ * @param suffix - Route on the local OpenAI-compatible backend.
+ * @param body - Original encoded request body.
+ * @param model - Selected local catalog entry.
+ * @param thinking - Configured reasoning level from the runtime.
+ * @returns The original or adapted encoded body.
  */
 export function rewriteOllamaOpenAiBody(
   suffix: string,
@@ -88,8 +93,9 @@ export function rewriteOllamaOpenAiBody(
   if (body === undefined || model === undefined || model.backend === 'llama-server') return body
   if (model.backend === 'strata') {
     if (suffix.split('?')[0] !== '/chat/completions') throw new Error('Strata route supports chat completions only')
-    const value = JSON.parse(Buffer.from(body).toString('utf8')) as Record<string,unknown>
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Strata request')
+    const parsed: unknown = JSON.parse(Buffer.from(body).toString('utf8'))
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid Strata request')
+    const value = parsed as Record<string, unknown>
     const requested = value.max_tokens ?? value.max_completion_tokens
     value.model = model.strataModelName
     value.max_tokens = typeof requested === 'number' && Number.isFinite(requested) && requested > 0 ? Math.min(Math.floor(requested),model.maxTokens) : model.maxTokens

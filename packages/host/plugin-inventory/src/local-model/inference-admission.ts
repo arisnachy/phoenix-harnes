@@ -1,11 +1,13 @@
 import { freemem, totalmem } from 'node:os'
 
+/** Incremental memory estimate and identity for a local inference workload. */
 export interface LocalInferenceProfile {
   readonly key: string
   /** Estimated incremental memory needed by this request. Loaded model weights are not included. */
   readonly reservationBytes: number
 }
 
+/** Input used to reserve local inference capacity before starting work. */
 export interface InferenceAdmissionRequest {
   readonly profile: LocalInferenceProfile
   readonly signal: AbortSignal
@@ -13,16 +15,19 @@ export interface InferenceAdmissionRequest {
   readonly timeoutMs?: number
 }
 
+/** Idempotent lease returned when an inference request is admitted. */
 export interface InferenceAdmissionLease {
   /** Releases the active slot and memory reservation. Safe to call more than once. */
   release(): void
 }
 
+/** Host memory evidence used to check pressure at the start of an active batch. */
 export interface InferenceAdmissionMemory {
   readonly freeBytes: number
   readonly totalBytes: number
 }
 
+/** Limits and host-memory policy for an inference admission queue. */
 export interface InferenceAdmissionOptions {
   /** Maximum simultaneous local inference requests. Defaults to one shared model request. */
   readonly maxActive?: number
@@ -38,13 +43,16 @@ export interface InferenceAdmissionOptions {
   readonly sampleMemory?: () => InferenceAdmissionMemory
 }
 
+/** Typed outcomes returned when local inference capacity cannot be admitted. */
 export type InferenceAdmissionErrorCode =
   | 'queue-full'
   | 'wait-timeout'
   | 'memory-pressure'
   | 'aborted'
 
+/** Error produced when an inference request is cancelled or cannot be admitted. */
 export class LocalInferenceAdmissionError extends Error {
+  /** Machine-readable admission outcome for HTTP error mapping. */
   readonly code: InferenceAdmissionErrorCode
 
   constructor(code: InferenceAdmissionErrorCode, message: string) {
@@ -104,6 +112,10 @@ export class InferenceAdmission {
     this.#sampleMemory = options.sampleMemory ?? (() => ({ freeBytes: freemem(), totalBytes: totalmem() }))
   }
 
+  /** Queue an inference request and resolve when its reservation becomes active.
+   * @param request - Workload reservation and cancellation signal.
+   * @returns A lease that releases the active slot and reservation.
+   */
   acquire(request: InferenceAdmissionRequest): Promise<InferenceAdmissionLease> {
     if (request.signal.aborted) {
       return Promise.reject(new LocalInferenceAdmissionError('aborted', 'Inference request was cancelled before admission'))
@@ -217,6 +229,10 @@ export class InferenceAdmission {
   }
 }
 
+/** Create an independent admission queue with the supplied process policy.
+ * @param options - Active, waiting, timeout, and memory-pressure limits.
+ * @returns A FIFO queue that issues inference leases.
+ */
 export function createInferenceAdmission(options: InferenceAdmissionOptions = {}): InferenceAdmission {
   return new InferenceAdmission(options)
 }

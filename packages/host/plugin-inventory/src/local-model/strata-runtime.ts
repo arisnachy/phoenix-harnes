@@ -65,6 +65,7 @@ export async function checkStrataHealth(baseUrl: string, model: StrataEntry): Pr
   } catch { return false }
 }
 
+/** GPU fields copied from Strata's host report without aggregating unified memory. */
 export interface StrataGpuResourceProfile {
   name?: string
   vendor?: string
@@ -85,6 +86,7 @@ export interface StrataResourceProfile {
   gpus: StrataGpuResourceProfile[]
 }
 
+/** Read-only status for one verified managed Strata model and loopback port. */
 export interface StrataRuntimeStatus {
   backend: 'strata'
   status: 'running' | 'not-running' | 'identity-mismatch' | 'unavailable'
@@ -99,6 +101,7 @@ export interface StrataRuntimeStatus {
   error?: { code: string }
 }
 
+/** Bounded explicit benchmark result for one verified managed Strata model. */
 export interface StrataBenchmarkResult {
   backend: 'strata'
   status: 'completed' | 'busy' | 'not-running' | 'identity-mismatch' | 'failed'
@@ -182,7 +185,11 @@ async function readStrataStatus(
   return { value, row, health }
 }
 
-/** Read only the exact managed loopback process; does not start, stop, or benchmark it. */
+/** Read only the exact managed loopback process; does not start, stop, or benchmark it.
+ * @param model Exact installed Strata catalog entry selected by the Host.
+ * @param port Managed Strata loopback port.
+ * @returns A serializable status with verified identity and available host resources.
+ */
 export async function getStrataRuntimeStatus(model: StrataEntry, port: number): Promise<StrataRuntimeStatus> {
   const base = { backend: 'strata' as const, port, model: reportModel(model) }
   if (!validPort(port)) return { ...base, status: 'unavailable', error: { code: 'invalid_port' } }
@@ -209,7 +216,11 @@ export async function getStrataRuntimeStatus(model: StrataEntry, port: number): 
   }
 }
 
-/** Explicit, bounded probe of the already loaded exact Strata model. */
+/** Explicit, bounded probe of the already loaded exact Strata model.
+ * @param model Exact installed Strata catalog entry selected by the Host.
+ * @param port Managed Strata loopback port.
+ * @returns A serializable measured result or a typed busy/failure status.
+ */
 export async function runStrataBenchmark(model: StrataEntry, port: number): Promise<StrataBenchmarkResult> {
   const base = { backend: 'strata' as const, port, model: reportModel(model) }
   if (!validPort(port)) return { ...base, status: 'failed', error: { code: 'invalid_port' } }
