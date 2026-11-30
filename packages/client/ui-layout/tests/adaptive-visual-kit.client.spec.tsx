@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { exportVisualPage } from '../src/client/AdaptiveVisualExport.ts'
 import { AdaptiveVisualStudio } from '../src/client/AdaptiveVisualStudio.tsx'
 import { VISUAL_KINDS, readVisualBoard, applyVisualCommand, parseVisualCommand,
   preflightVisualCommand, restoreVisualBoard } from '../src/client/AdaptiveVisualKit.ts'
@@ -47,6 +48,26 @@ describe('PHOENIX Intelligent UI Kit',()=>{
     expect(readVisualBoard(appId,sectionId,store).revision).toBe(5)
     restoreVisualBoard(appId,sectionId,store)
     expect(readVisualBoard(appId,sectionId,store).revision).toBe(4)
+  })
+  it('exports portable markup without interpreting widget titles as HTML',()=>{
+    const store=fakeStore()
+    const board=applyVisualCommand({appId,sectionId,operation:'add-widget',widgetKind:'card',label:'<script>alert(1)</script>',span:'full',expectedRevision:0},store)
+    const html=exportVisualPage(board)
+    const doc=new DOMParser().parseFromString(html,'text/html')
+    expect(doc.querySelector('article.full h2')?.textContent).toBe('<script>alert(1)</script>')
+    expect(doc.querySelector('script,iframe,link')).toBeNull()
+    expect(doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content')).toContain("default-src 'none'")
+    expect(()=>exportVisualPage({...board,revision:-1})).toThrow('VISUAL_INVALID_BOARD')
+  })
+  it('offers preview sizes without changing stored layout',()=>{
+    const {container}=render(<AdaptiveVisualStudio appId={appId} sectionId={sectionId}/>)
+    expect((screen.getByRole('button',{name:'Exportar HTML'}) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button',{name:'Explorar componentes'}))
+    fireEvent.click(screen.getByRole('button',{name:'Añadir a pantalla'}))
+    fireEvent.click(screen.getByRole('button',{name:'Móvil'}))
+    expect(container.querySelector('[data-viewport="phone"]')).toBeTruthy()
+    expect(readVisualBoard(appId,sectionId).revision).toBe(1)
+    expect((screen.getByRole('button',{name:'Exportar HTML'}) as HTMLButtonElement).disabled).toBe(false)
   })
   it('renders editable responsive preview and preserves data-free placeholder states',()=>{
     render(<AdaptiveVisualStudio appId={appId} sectionId={sectionId}/>)

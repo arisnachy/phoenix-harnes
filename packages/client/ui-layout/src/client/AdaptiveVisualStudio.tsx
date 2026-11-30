@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { PhoenixUiIcon } from '@phoenix-ai/dsh-client-ui-primitives'
 import { applyVisualCommand, readVisualBoard, VISUAL_KINDS,
   type VisualBoard, type VisualKind, type VisualWidget, type VisualCommand } from './AdaptiveVisualKit.ts'
+import { exportVisualPage } from './AdaptiveVisualExport.ts'
 import css from './AdaptiveVisualStudio.module.css'
 
 const catalog = Object.entries(VISUAL_KINDS) as Array<[VisualKind, typeof VISUAL_KINDS[VisualKind]]>
@@ -20,6 +21,7 @@ function WidgetContent({widget}:{widget:VisualWidget}):ReactNode {
 export function AdaptiveVisualStudio({appId,sectionId}:{appId:string;sectionId:string}) {
   const [board,setBoard] = useState<VisualBoard>(()=>readVisualBoard(appId,sectionId))
   const [editing,setEditing]=useState(false)
+  const [viewport,setViewport]=useState<'auto'|'tablet'|'phone'>('auto')
   const [kind,setKind]=useState<VisualKind>('card')
   const [title,setTitle]=useState('Resumen')
   const [error,setError]=useState('')
@@ -41,14 +43,33 @@ export function AdaptiveVisualStudio({appId,sectionId}:{appId:string;sectionId:s
       setBoard(next);setError('')
     }catch{setError('No fue posible modificar la vista. El diseño anterior sigue disponible.')}
   }
+  const download=():void=>{
+    try {
+      const current=readVisualBoard(appId,sectionId)
+      const url=URL.createObjectURL(new Blob([exportVisualPage(current)],{type:'text/html;charset=utf-8'}))
+      const link=document.createElement('a')
+      link.href=url
+      link.download=appId+'-'+sectionId+'.html'
+      try { document.body.append(link);link.click();setError('') }
+      finally { link.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000) }
+    } catch {setError('No fue posible exportar el diseño. La pantalla sigue disponible.')}
+  }
   return <section className={css.studio} aria-label="Estudio visual de la aplicación" data-visual-revision={board.revision}>
     <header className={css.heading}>
-      <div><span className={css.eyebrow}>PHOENIX · INTELLIGENT UI KIT</span><h3>Diseño de pantalla</h3>
+      <div><span className={css.eyebrow}>PHOENIX · APP STUDIO</span><h3>Diseño de pantalla</h3>
         <p>Componentes editables. Los datos ilustrativos no representan información real ni ejecutan conectores.</p></div>
       <button type="button" className={css.switch} aria-pressed={editing} onClick={()=>setEditing(v=>!v)}>
         {editing?'Finalizar edición':'Personalizar diseño'}
       </button>
     </header>
+    <div className={css.studioToolbar}>
+      <div className={css.viewportGroup} role="group" aria-label="Tamaño de vista previa">
+        <button type="button" aria-pressed={viewport==='auto'} onClick={()=>setViewport('auto')}>Adaptable</button>
+        <button type="button" aria-pressed={viewport==='tablet'} onClick={()=>setViewport('tablet')}>Tableta</button>
+        <button type="button" aria-pressed={viewport==='phone'} onClick={()=>setViewport('phone')}>Móvil</button>
+      </div>
+      <button type="button" className={css.switch} disabled={board.widgets.length===0} onClick={download}>Exportar HTML</button>
+    </div>
     {editing&&<div className={css.catalog} aria-label="Catálogo visual">
       <label>Componente<select aria-label="Tipo de componente visual" value={kind} onChange={event=>{
         const selected=event.currentTarget.value as VisualKind
@@ -65,7 +86,7 @@ export function AdaptiveVisualStudio({appId,sectionId}:{appId:string;sectionId:s
       <strong>Tu pantalla está lista para diseñarse</strong>
       <p>Añade indicadores, tarjetas, avatares, tablas, gráficas, calendarios o alertas sin programar desde cero.</p>
       {!editing&&<button type="button" className={css.add} onClick={()=>setEditing(true)}>Explorar componentes</button>}
-    </div>:<div className={css.grid}>
+    </div>:<div className={css.preview} data-viewport={viewport}><div className={css.grid}>
       {board.widgets.map((widget,index)=><article key={widget.id}
         className={css.widget} data-visual-kind={widget.kind} data-span={widget.span}>
         <div className={css.widgetHeading}>
@@ -92,8 +113,8 @@ export function AdaptiveVisualStudio({appId,sectionId}:{appId:string;sectionId:s
             onKeyDown={event=>{if(event.key==='Enter')event.currentTarget.blur()}}/></label>}
         <footer className={css.widgetFooter}>Vista declarativa · sin datos conectados</footer>
       </article>)}
-    </div>}
+    </div></div>}
     {error&&<p className={css.error} role="alert">{error}</p>}
-    <p className={css.footnote}>El diseño guarda únicamente tipos, títulos y disposición en el navegador. No almacena expedientes, entradas de formularios, contraseñas ni claves API.</p>
+    <p className={css.footnote}>El diseño guarda tipos, títulos y disposición en el navegador. Exportar HTML crea una maqueta independiente, sin datos, conectores ni lógica de negocio.</p>
   </section>
 }
