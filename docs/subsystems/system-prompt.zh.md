@@ -8,11 +8,13 @@
 
 ## 组装上下文
 
-`AssembleContext` 标识一次组装所解析的作用域层，并可携带该请求的显式控制信号。它可合并扩展：`dsh-agent` 添加可选字段 `agent`，用于携带当前的 agent（智能体）实例；`assembleContextFor(agent, signal)` 则一起设置这些显式字段。`omitTools` 是面向已确定无需工具请求的显式优化提示：它跳过工具提供方求值，同时保留其余提示组装流程。`omitRuntimeContext` 则用于不会向模型发送运行时快照的请求，跳过动态运行时上下文提供方。裸组装既没有作用域、信号，也不会省略工具或运行时上下文。
+`AssembleContext` 标识一次组装所解析的作用域层，并可携带该请求的显式控制信号。它可合并扩展：`dsh-agent` 添加可选字段 `agent`，用于携带当前的 agent（智能体）实例；`assembleContextFor(agent, signal)` 则一起设置这些显式字段。`omitTools` 是面向已确定无需工具请求的显式优化提示：它跳过工具提供方求值，同时保留其余提示组装流程。`omitRuntimeContext` 则用于不会向模型发送运行时快照的请求，跳过动态运行时上下文提供方。`requestProvider` 仅用于显示适配路由后解析出的提供方，不作为授权依据。裸组装既没有作用域、信号，也不会省略工具或运行时上下文。
 
 ```ts type-equiv
 /** Merge-extensible context for one prompt assembly. */
 interface AssembleContext {
+  /** Provider resolved for this request after adaptive routing; presentation only, never authorization. */
+  requestProvider?: string
   /**
    * Scope whose providers and waterfall listeners participate. When absent,
    * only global providers and subject-less listeners participate.
