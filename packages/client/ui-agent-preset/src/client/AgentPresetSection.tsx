@@ -179,6 +179,8 @@ function CardDescription({ text }: { text: string }): ReactNode {
 export function AgentPresetSection(props: AgentPresetSectionProps): ReactNode {
   const { useAgentPresetSection, t, load } = props
   const state = useAgentPresetSection(snapshot => snapshot)
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLocaleLowerCase()
   const [sourceViewId, setSourceViewId] = useState<string | null>(null)
   const closeComposition = () => { setSourceViewId(null); props.closeView() }
   const viewedId = state.view?.id
@@ -235,11 +237,17 @@ export function AgentPresetSection(props: AgentPresetSectionProps): ReactNode {
     <div className={css.section}>
       <h2 className={css.title}>{t('nav')}</h2>
       <p className={css.intro}>{t('sectionIntro')}</p>
+      <div className={css.searchBar}>
+        <input type="search" className={css.input} aria-label={t('searchProfiles')} placeholder={t('searchProfiles')} value={search} onChange={event => setSearch(event.target.value)} />
+        <button type="button" className={css.secondaryButton} onClick={() => { void load() }}>{t('refreshProfiles')}</button>
+      </div>
+      {query !== '' && !state.rows.some(row => { const text = presetDisplayText(row, t); return `${row.id} ${text.name} ${text.description ?? ''}`.toLocaleLowerCase().includes(query) }) ? <p role="status">{t('noProfilesFound')}</p> : null}
       {state.error === null ? null : <p className={css.error} role="alert">{state.error}</p>}
       {([['system', t('builtInGroup')], ['user', t('customGroup')]] as const).map(([trust, heading]) => {
         const group = state.rows
           .filter(row => row.trust === trust)
           .map(row => ({ row, text: presetDisplayText(row, t) }))
+          .filter(({ row, text }) => query === '' || `${row.id} ${text.name} ${text.description ?? ''}`.toLocaleLowerCase().includes(query))
         // The custom group is where a preset of one's own will appear, so it
         // stays on screen even while empty: heading plus the creator entry.
         const tail = trust === 'user' ? creatorButton : null
@@ -266,12 +274,13 @@ export function AgentPresetSection(props: AgentPresetSectionProps): ReactNode {
                       type="button"
                       className={css.cardMain}
                       aria-pressed={row.isDefault}
-                      disabled={row.isDefault || row.broken !== undefined}
+                      disabled={row.broken !== undefined}
+                      aria-disabled={row.isDefault || row.broken !== undefined}
                       // Without this the name is the whole card read aloud —
                       // title, badge, description, id.
                       aria-label={`${row.broken !== undefined ? t('brokenBadge') : row.isDefault ? t('inUse') : t('setDefault')}: ${text.name}`}
                       title={row.broken ?? (row.isDefault ? t('inUse') : t('setDefault'))}
-                      onClick={() => { void props.makeDefault(row.id) }}
+                      onClick={() => { if (!row.isDefault && row.broken === undefined) void props.makeDefault(row.id) }}
                     >
                       <span className={css.cardHead}>
                         <span className={css.cardName}>{text.name}</span>
