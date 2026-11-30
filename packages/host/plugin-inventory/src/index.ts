@@ -20,6 +20,8 @@ import {
   type LocalModelRuntimeSnapshot,
 } from './local-model/index.ts'
 import { searchLocalLibrary } from './local-model/library.ts'
+import type { StrataOperation, StrataJob } from './types.ts'
+import { startStrataOperation, strataJobState } from './local-model/strata-manager.ts'
 import { searchOfficialMcpRegistry } from './mcp-registry.ts'
 import { readBlenderLocalState } from './blender-local.ts'
 import { readAnatomyConnectors, installAnatomyConnector } from './anatomy-connectors.ts'
@@ -130,6 +132,8 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
     selectedModelId: snapshot.selectedModelId,
     installedModelIds: [...snapshot.installedModelIds],
     ...(snapshot.ollamaInstalledModelIds === undefined ? {} : { ollamaInstalledModelIds: [...snapshot.ollamaInstalledModelIds] }),
+    ...(snapshot.strataInstalledModelIds === undefined ? {} : {strataInstalledModelIds:[...snapshot.strataInstalledModelIds]}),
+    ...(snapshot.strataActive === undefined ? {} : {strataActive:snapshot.strataActive}),
     thinking: snapshot.thinking ?? null,
     ...(snapshot.thinkingCapabilities === undefined ? {} : { thinkingCapabilities: snapshot.thinkingCapabilities }),
     phase: snapshot.phase,
@@ -403,6 +407,14 @@ export class PluginInventoryGateway extends TypertRemoteService {
   async searchLocalModelLibrary(request: LocalLibraryRequest): Promise<LocalLibrarySnapshot> {
     return searchLocalLibrary(request)
   }
+
+  /** Read the state of the Host-owned Strata maintenance operation. */
+  @Remote('strataMaintenanceState')
+  strataMaintenanceState(): StrataJob { return strataJobState() }
+
+  /** Explicit Settings maintenance action; no arbitrary command or path. */
+  @Remote('strataMaintenance')
+  strataMaintenance(request: { action: StrataOperation }): StrataJob { return startStrataOperation(request.action) }
 
   @Remote('localModelState')
   async localModelState(): Promise<PhoenixLocalModelSnapshot> {

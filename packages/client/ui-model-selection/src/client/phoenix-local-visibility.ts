@@ -8,7 +8,9 @@ export interface PhoenixLocalInstallState {
   selectedModelId: string
   installedModelIds: readonly string[]
   ollamaInstalledModelIds?: readonly string[]
-  catalog?: readonly { id: string; displayName: string; backend: 'ollama' | 'llama-server' }[]
+  catalog?: readonly { id: string; displayName: string; backend: 'ollama' | 'llama-server' | 'strata' }[]
+  strataInstalledModelIds?: readonly string[]
+  strataActive?: boolean
   mode?: 'off' | 'on-demand' | 'always-on'
   thinking?: boolean | string | null
   thinkingCapabilities?: { readonly values: readonly (boolean | string)[]; readonly default: boolean | string | null }
@@ -30,7 +32,7 @@ export function localThinkingValue(state: PhoenixLocalInstallState, id: string |
 function installedCandidates(state: PhoenixLocalInstallState) {
   const linked = new Set(state.installedModelIds)
   const ollama = state.ollamaInstalledModelIds === undefined ? undefined : new Set(state.ollamaInstalledModelIds)
-  return (state.catalog ?? []).filter(model => model.backend === 'ollama' && ollama !== undefined
+  return (state.catalog ?? []).filter(model => model.backend === 'strata' ? state.strataInstalledModelIds?.includes(model.id) === true : model.backend === 'ollama' && ollama !== undefined
     ? ollama.has(model.id)
     : linked.has(model.id))
 }
@@ -67,7 +69,7 @@ export function projectPhoenixLocalAvailability(
     const models = installedCandidates(state).map(model => ({
       id: model.id,
       name: model.displayName,
-      description: model.backend === 'ollama' ? 'Ollama · Local' : 'GGUF · Local',
+      description: model.backend === 'strata' ? 'Strata · Local' : model.backend === 'ollama' ? 'Ollama · Local' : 'GGUF · Local',
       ...(model.id === state.selectedModelId && state.thinkingCapabilities?.values.length
         ? { reasoning: { efforts: [...new Set(state.thinkingCapabilities.values)].map(value => ({
           id: localThinkingId(value),

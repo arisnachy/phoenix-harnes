@@ -467,7 +467,7 @@ export type PhoenixLocalModelPhase =
 export interface PhoenixLocalModelCatalogEntry {
   readonly id: string
   readonly displayName: string
-  readonly backend: 'ollama' | 'llama-server'
+  readonly backend: 'ollama' | 'llama-server' | 'strata'
   readonly sizeBytes: number
   readonly estimatedRamBytes: number
   readonly contextWindow: number
@@ -501,6 +501,8 @@ export interface PhoenixLocalModelSnapshot {
   readonly mode: PhoenixLocalModelMode
   readonly selectedModelId: string
   readonly installedModelIds: readonly string[]
+  readonly strataInstalledModelIds?: readonly string[]
+  readonly strataActive?: boolean
   readonly phase: PhoenixLocalModelPhase
   readonly progress?: PhoenixLocalModelProgress
   readonly error?: PhoenixLocalModelError
@@ -670,7 +672,7 @@ export interface OpenClawConversationSend {
 
 /** Public model-library discovery; no credentials or local machine data. */
 export interface LocalLibraryRequest {
-  readonly source: 'ollama' | 'huggingface'
+  readonly source: 'ollama' | 'huggingface' | 'strata'
   readonly query: string
   /** Exact Ollama family to enumerate instead of searching families. */
   readonly family?: string
@@ -684,9 +686,25 @@ export interface LocalLibraryEntry {
   readonly installId?: string
   readonly downloads?: number
   readonly updatedAt?: string
+  readonly strataId?: string
+  readonly strataInstalled?: boolean
+  readonly strataOffered?: boolean
+  readonly strataUpdate?: boolean
+  readonly downloadGb?: number
+  readonly memoryGb?: number
+  readonly fit?: string
 }
 /** Bounded, timestamped search results. */
 export interface LocalLibrarySnapshot {
   readonly entries: readonly LocalLibraryEntry[]
   readonly fetchedAt: string
+  readonly stale?: boolean
+}
+
+/** Browser-safe state of a Host-owned Strata maintenance operation. */
+export type StrataOperation = 'bootstrap' | 'check' | 'update'
+export interface StrataJob {
+  readonly phase: 'idle' | 'running' | 'success' | 'error'
+  readonly action?: StrataOperation
+  readonly message?: string
 }

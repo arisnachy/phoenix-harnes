@@ -257,7 +257,12 @@ function telegramBotClient(ctx: ClientContext): TelegramBotClient {
   }
 }
 
+type StrataOperation = 'bootstrap' | 'check' | 'update'
+interface StrataJob { readonly phase: 'idle' | 'running' | 'success' | 'error'; readonly action?: StrataOperation; readonly message?: string }
+
 type PluginInventoryLocalRemote = {
+  strataMaintenance(request: { action: StrataOperation }): Promise<PluginInventoryRemoteResult<StrataJob>>
+  strataMaintenanceState(): Promise<PluginInventoryRemoteResult<StrataJob>>
   searchLocalModelLibrary(request: LocalLibraryRequest): Promise<PluginInventoryRemoteResult<LocalLibrarySnapshot>>
   localModelState(): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
   installLocalModel(request: { modelId: string }): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
@@ -387,6 +392,8 @@ function localModelClient(ctx: ClientContext): PhoenixLocalModelClient {
   return {
     state: async () => unwrapPluginInventory('localModelState', await remote().localModelState()),
     searchLibrary: async request => unwrapPluginInventory('searchLocalModelLibrary', await remote().searchLocalModelLibrary(request)),
+    strataMaintenance: async action => unwrapPluginInventory('strataMaintenance', await remote().strataMaintenance({ action })),
+    strataMaintenanceState: async () => unwrapPluginInventory('strataMaintenanceState', await remote().strataMaintenanceState()),
     install: async modelId => unwrapPluginInventory('installLocalModel', await remote().installLocalModel({ modelId })),
     start: async () => unwrapPluginInventory('startLocalModel', await remote().startLocalModel()),
     stop: async () => unwrapPluginInventory('stopLocalModel', await remote().stopLocalModel()),
