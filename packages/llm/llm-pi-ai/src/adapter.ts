@@ -45,11 +45,13 @@ import {
   CONTEXT_WINDOW_EXCEEDED_CODE,
   contentHasFile,
   contentHasImage,
+  carryLocalToolProjection,
   errorChain,
   isContextWindowExceededError,
   LlmAdapter,
   LlmError,
   ReasoningEffortId,
+  recordLocalOfferedTools,
 } from '@phoenix-ai/dsh-llm'
 import type {
   GenerateOptions,
@@ -432,7 +434,7 @@ export class PiAiAdapter extends LlmAdapter {
     return {
       model: this.modelInfo(snapshot, provider, selected, liveReasoning, localModel),
       stream: options => this.streamWithSnapshot(
-        { ...options, model: selected }, snapshot, liveReasoning, false, false, localModel ?? null,
+        carryLocalToolProjection(options, { ...options, model: selected }), snapshot, liveReasoning, false, false, localModel ?? null,
       ),
     }
   }
@@ -460,7 +462,7 @@ export class PiAiAdapter extends LlmAdapter {
       const selected = this.config.preferredModel?.(options.provider, options.model, needsImage)
       if (selected !== undefined && selected !== options.model) {
         yield* this.streamWithSnapshot(
-          { ...options, model: selected },
+          carryLocalToolProjection(options, { ...options, model: selected }),
           this.current(),
           this.config.reasoningForModel?.(options.provider, selected),
           recoveredSchema,
@@ -634,10 +636,14 @@ export class PiAiAdapter extends LlmAdapter {
       const providerContext = requiresFunctionSchemaProjection
         ? normalizeOpenAiFunctionToolPayload(context, requiresMondayMembrane) as typeof context
         : context
+      if (options.provider === 'phoenix-local') {
+        recordLocalOfferedTools(options, providerContext.tools?.map(tool => tool.name) ?? [])
+      }
       const auditLocalWire = options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT === '1'
       // Codex /fast selects a serving tier, not a model or reasoning level.
       const codexFast = options.provider === CODEX_PROVIDER && options.serviceTier === 'fast'
-      const needsPayloadProjection = requiresFunctionSchemaProjection || codexWireReasoningEffort !== undefined || auditLocalWire || codexFast
+      const needsPayloadProjection = requiresFunctionSchemaProjection || codexWireReasoningEffort !== undefined
+        || auditLocalWire || codexFast
       const streamOptions: SimpleStreamOptions = {
         ...profileOptions(profile, reasoning, apiKey),
         ...needsPayloadProjection
@@ -735,7 +741,7 @@ export class PiAiAdapter extends LlmAdapter {
             )
             if (replacement !== undefined && replacement !== options.model) {
               yield* this.streamWithSnapshot(
-                { ...options, model: replacement },
+                carryLocalToolProjection(options, { ...options, model: replacement }),
                 this.current(),
                 this.config.reasoningForModel?.(options.provider, replacement),
                 recoveredSchema,
@@ -780,7 +786,7 @@ export class PiAiAdapter extends LlmAdapter {
         )
         if (replacement !== undefined && replacement !== options.model) {
           yield* this.streamWithSnapshot(
-            { ...options, model: replacement },
+            carryLocalToolProjection(options, { ...options, model: replacement }),
             this.current(),
             this.config.reasoningForModel?.(options.provider, replacement),
             recoveredSchema,
