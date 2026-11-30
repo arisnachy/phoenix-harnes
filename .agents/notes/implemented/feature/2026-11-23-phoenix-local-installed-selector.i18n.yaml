@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-23-phoenix-local-installed-selector.md
+2026-11-23-phoenix-local-installed-selector.md: f4b1aa4c66b55beb85a08f1594609c0355ad22de
+2026-11-23-phoenix-local-installed-selector.zh.md: d90378355e74b9bc2f687bf9efcbb0bc5d9f38ed

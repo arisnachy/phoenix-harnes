@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-23-phoenix-local-installed-selector.zh.md)
+
 ## Problem
 
 The generic local adapter row hides actual installed models and forces users into Settings to switch between them.
@@ -20,8 +22,4 @@ Project the Host inventory into concrete local rows. Verify and activate the cho
 
 The chat picker displays the active model and installed alternatives without navigating to Settings. Local runtime selection remains shared across sessions. Cloud selection behavior is unchanged.
 
-The local proxy bounds admission at the shared Host boundary. A queued turn must
-still target the selected model when it is admitted. A lifetime lease protects
-the model while forwarding. Disconnecting removes queued work and aborts
-stream forwarding.
-See [the local inference performance notes](../../../../docs/phoenix-local-adaptive-acceleration.md#measuring-local-inference).
+The local proxy bounds admission at the shared Host boundary. A queued turn must still target the selected model when it is admitted. A lifetime lease protects the model while forwarding. Disconnecting removes queued work and aborts stream forwarding. See [the local inference performance notes](../../../../docs/phoenix-local-adaptive-acceleration.md).
