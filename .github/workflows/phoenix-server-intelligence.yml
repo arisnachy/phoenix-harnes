@@ -1,0 +1,29 @@
+name: PHOENIX Server Intelligence
+on:
+  pull_request:
+    paths:
+      - 'scripts/phoenix-server*'
+      - '.github/workflows/phoenix-server-intelligence.yml'
+  push:
+    branches: [main, stable]
+    paths:
+      - 'scripts/phoenix-server*'
+      - '.github/workflows/phoenix-server-intelligence.yml'
+permissions:
+  contents: read
+jobs:
+  server-foundation:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test scripts/phoenix-server.test.mjs
+      - run: node scripts/phoenix-server.mjs doctor
+      - run: node scripts/phoenix-server.mjs plan-ip 10.0.0.50 24 10.0.0.1 1.1.1.1
