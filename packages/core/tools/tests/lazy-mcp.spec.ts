@@ -577,7 +577,8 @@ describe('PHOENIX Local public-navigation focus', () => {
       parameters: { type: 'object', properties: { url: { type: 'string' } } },
       execute: (args) => {
         const url = typeof args === 'object' && args !== null && 'url' in args ? args.url : undefined
-        calls.navigate.push(String(url ?? ''))
+        if (typeof url !== 'string') throw new Error('expected a browser URL')
+        calls.navigate.push(url)
         return Promise.resolve('opened')
       },
     })
@@ -616,9 +617,9 @@ describe('PHOENIX Local public-navigation focus', () => {
       expect(adapter.requests[0]?.system).toContain('https://listindiario.com/')
       expect(adapter.requests[1]?.system).toContain('Report the verified result')
       expect(adapter.requests[2]?.system).not.toContain('latest human request is to open a public website')
-      expect(localAgent.session.events.filter(event => event.type === 'tool/result')).toContainEqual(
-        expect.objectContaining({ data: expect.objectContaining({ error: expect.objectContaining({ code: 'TOOL_NOT_OFFERED' }) }) }),
-      )
+      const rejectedCalls = localAgent.session.events
+        .filter(event => event.type === 'tool/result' && event.data.error?.code === 'TOOL_NOT_OFFERED')
+      expect(rejectedCalls).toHaveLength(1)
       expect(calls).toEqual({ navigate: ['https://listindiario.com/'], search: 0, calendar: 0, inspect: 0, inventory: 0 })
       const cloudNames = cloudAssembly?.tools.map(item => item.name) ?? []
       expect(cloudNames).toHaveLength(4)
