@@ -114,10 +114,34 @@ export interface StrataJob {
 }
 let job: StrataJob = { phase: 'idle' }
 let lastCheck = 0
+let lifecycleHolds = 0
+/** Prevent an updater from replacing components during managed installation/inference. */
+export function holdStrataLifecycle(): () => void {
+  lifecycleHolds++
+  let released = false
+  return () => { if (!released) { released = true; lifecycleHolds-- } }
+}
+export async function waitForStrataMaintenance(timeoutMs = 20 * 60_000): Promise<void> {
+  const end = Date.now() + timeoutMs
+  while (job.phase === 'running') {
+    if (Date.now() >= end) throw new Error('Strata maintenance is still running')
+    await new Promise(resolve => setTimeout(resolve, 1000))
+  }
+}
+/** Opening the Strata library is an explicit request for the verified Terminal. */
+export async function ensureStrataControl(): Promise<StrataControl> {
+  try { return discoverStrata() } catch { /* bootstrap the official Terminal */ }
+  await waitForStrataMaintenance()
+  try { return discoverStrata() } catch { /* still absent */ }
+  startStrataOperation('bootstrap')
+  await waitForStrataMaintenance()
+  return discoverStrata()
+}
 export function strataJobState(): StrataJob { return job }
 export function startStrataOperation(action: StrataOperation): StrataJob {
   if (!['bootstrap', 'check', 'update'].includes(action)) throw new Error('Invalid Strata operation')
   if (job.phase === 'running') return job
+  if (lifecycleHolds > 0 && action !== 'check') return {phase:'error',action,message:'Strata is preparing or serving a model; maintenance was deferred.'}
   job = { phase: 'running', action }
   void (async () => {
     try {
@@ -134,8 +158,8 @@ export function startStrataOperation(action: StrataOperation): StrataJob {
 }
 /** Refresh the official signed feed on demand, at most once per six hours. Never interrupt an active Strata model. */
 export function refreshStrataFeedIfDue(): void {
-  if (job.phase === 'running' || Date.now() - lastCheck < 6 * 60 * 60_000) return
+  if (lifecycleHolds > 0 || job.phase === 'running' || Date.now() - lastCheck < 6 * 60 * 60_000) return
   try { if (!discoverStrata().packaged) return } catch { return }
   lastCheck = Date.now()
-  startStrataOperation(process.env.PHOENIX_STRATA_AUTO_UPDATE === '1' ? 'update' : 'check')
+  startStrataOperation(process.env.PHOENIX_STRATA_AUTO_UPDATE !== '0' ? 'update' : 'check')
 }

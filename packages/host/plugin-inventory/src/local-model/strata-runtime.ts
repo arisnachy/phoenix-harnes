@@ -1,7 +1,7 @@
 /** Exact Strata artifacts; never infer identity from Ollama names or quantization. */
 import { freemem } from 'node:os'
-import { callStrataTool } from './strata-library.ts'
-import { discoverStrata, strataJobState } from './strata-manager.ts'
+import { callStrataTool, invalidateStrataLibrary } from './strata-library.ts'
+import { discoverStrata, ensureStrataControl, holdStrataLifecycle, waitForStrataMaintenance } from './strata-manager.ts'
 import type { LocalModelCatalogEntry } from './types.js'
 
 type Row = Record<string, unknown>
@@ -66,8 +66,11 @@ export async function checkStrataHealth(baseUrl: string, model: StrataEntry): Pr
 }
 /** Start only the exact locally prepared variant. Never claim a foreign server or force-stop a model. */
 export async function startInstalledStrata(model: StrataEntry, port: number): Promise<{baseUrl:string;pid?:number;stop:()=>Promise<void>}> {
-  if (strataJobState().phase === 'running') throw new Error('Strata maintenance is running')
+  await waitForStrataMaintenance(180_000)
   if (freemem() < 2e9) throw new Error('Insufficient free host memory for Strata')
+  const release = holdStrataLifecycle()
+  let handedOff = false
+  try {
   const fresh = (await listInstalledStrataModels(true)).find(x => x.id === model.id)
   if (!fresh || fresh.contextWindow !== model.contextWindow || fresh.strataModelName !== model.strataModelName) {
     throw new Error('Strata compatibility or context changed; select the model again')
@@ -90,12 +93,60 @@ export async function startInstalledStrata(model: StrataEntry, port: number): Pr
       await new Promise(resolve => setTimeout(resolve, 1500))
     }
     const pid = positive(server.pid) ? server.pid : positive(loading.pid) ? loading.pid : undefined
+    handedOff = true
     return {baseUrl, ...(pid === undefined ? {} : {pid}), stop:async () => {
       // Official MCP owns PID/start-time validation; never use force.
       await callStrataTool('strata_stop', {port,force:false}, 120_000)
+      release()
     }}
   } catch (error) {
     if (owned) await callStrataTool('strata_stop', {port,force:false}, 120_000).catch(() => undefined)
     throw error
   }
+  } finally { if (!handedOff) release() }
+}
+
+/** Download only an explicitly selected official variant, after its live setup plan passes. */
+export async function installStrataArtifact(modelId: string): Promise<StrataEntry> {
+  const id = modelId.startsWith('strata:') ? modelId.slice(7) : ''
+  if (!idOk(id)) throw new Error('Invalid Strata variant')
+  await ensureStrataControl()
+  await waitForStrataMaintenance()
+  const release = holdStrataLifecycle()
+  try {
+    const existing = (await listInstalledStrataModels(true)).find(x => x.id === modelId)
+    if (existing) return existing
+    const catalog = obj(await callStrataTool('strata_models', {}))
+    const match = rows(catalog.families).flatMap(family => rows(family.sizes).filter(row => row.id === id)
+      .map(row => ({family,row}))).find(({family,row}) => family.available !== false && row.offered !== false)
+    if (!match || typeof match.family.family !== 'string' || typeof match.row.model !== 'string'
+      || !supported(match.row.on_this_pc) || freemem() < 2e9) throw new Error('Strata did not confirm that this variant fits this PC')
+    const args = {family:match.family.family,model:match.row.model}
+    const status = obj(await callStrataTool('strata_status',{hardware:false}))
+    if (rows(status.running).length || status.loading) throw new Error('A Strata model is running; installation did not interrupt it')
+    const job = obj(status.install)
+    if (job.running === true) {
+      if (job.family !== args.family || job.model !== args.model) throw new Error('Another Strata model is being installed')
+    } else {
+      // The library confirmation authorizes this exact variant only, not another model or an arbitrary command.
+      const plan = obj(obj(await callStrataTool('strata_install',{...args,confirm:false},60_000)).plan)
+      if (plan.family !== args.family || plan.model !== args.model || plan.disk_short || !positive(plan.context)) {
+        throw new Error('Official Strata setup plan was not safe or did not match the requested variant')
+      }
+      await callStrataTool('strata_install',{...args,context:plan.context,confirm:true},60_000)
+    }
+    const end = Date.now() + 4 * 60 * 60_000
+    while (Date.now() < end) {
+      await new Promise(resolve => setTimeout(resolve, 5000))
+      const current = obj(obj(await callStrataTool('strata_status',{hardware:false},60_000)).install)
+      if (current.running === true) {
+        if (current.family !== args.family || current.model !== args.model) throw new Error('Strata installation identity changed')
+        continue
+      }
+      const installed = (await listInstalledStrataModels(true)).find(x => x.id === modelId)
+      if (installed) { invalidateStrataLibrary(); return installed }
+      throw new Error('Strata setup did not produce a ready compatible configuration')
+    }
+    throw new Error('Strata setup is still running; reopen the same variant to resume checking its progress')
+  } finally { release() }
 }
