@@ -1,0 +1,10 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { doctor, launchSpec, networkPlan, portNumber, systemdUnit } from './phoenix-server.mjs'
+test('reject privileged, zero, injected and invalid ports',()=>{for(const x of ['0','22','65536','8080 --host 0.0.0.0','1e4'])assert.throws(()=>portNumber(x));assert.equal(portNumber('8080'),8080)})
+test('launch uses existing host and fixed loopback',()=>{const s=launchSpec(8080);assert.deepEqual(s.args.slice(-5),['--no-open','--host','127.0.0.1','--port','8080'])})
+test('network plan never applies settings',()=>{const p=networkPlan({address:'10.0.0.50',prefix:24,gateway:'10.0.0.1',dns:['1.1.1.1']});assert.equal(p.applied,false);assert.equal(p.status,'proposal')})
+test('reject invalid network proposals',()=>{for(const p of [{address:'10.0.0.0',prefix:24,gateway:'10.0.0.1'},{address:'10.0.0.50',prefix:24,gateway:'10.0.1.1'},{address:'10.0.0.50',prefix:24,gateway:'10.0.0.50'},{address:'10.0.0.50',prefix:31,gateway:'10.0.0.51'},{address:'10.0.0.50',prefix:24,gateway:'10.0.0.1',dns:['bad']}])assert.throws(()=>networkPlan(p))})
+test('systemd unit uses unprivileged user service and escapes paths',()=>{const u=systemdUnit({root:'/home/user/Phoenix %x',node:'/usr/bin/node'});assert.match(u,/Restart=on-failure/u);assert.match(u,/Phoenix %%x/u);assert.match(u,/127\.0\.0\.1/u);assert.throws(()=>systemdUnit({root:'/x\nExecStart=/bin/sh',node:'/usr/bin/node'}))})
+test('doctor reports missing probes as unavailable',async()=>{const d=await doctor(async()=>null,'linux');assert.equal(d.routes,null);assert.equal(d.overlayIPv4,null);assert.equal(d.gpu,null);assert.equal(d.status,'observed')})
+test('doctor uses bounded read-only probes',async()=>{const calls=[];const d=await doctor(async(f,a)=>{calls.push([f,a]);return f==='tailscale'?'100.80.20.15':f==='ip'?'[{"gateway":"10.0.0.1"}]':null},'linux');assert.equal(d.overlayIPv4,'100.80.20.15');assert.equal(d.routes[0].gateway,'10.0.0.1');assert.deepEqual(calls[0],['ip',['-j','route','show','default']])})
