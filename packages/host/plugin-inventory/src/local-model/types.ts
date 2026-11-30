@@ -91,9 +91,16 @@ export interface LocalModelRuntimeError {
   message: string
 }
 
+/** Host-owned receipt of the current or most recent installation. */
+export interface LocalInstallReceipt {
+  modelId: string
+  stage: 'preparing' | 'runtime-download' | 'runtime-extract' | 'model-download' | 'verifying' | 'strata-setup' | 'activating' | 'complete' | 'failed'
+}
+
 /** Public runtime snapshot combining persistent state with transient process state. */
 export interface LocalModelRuntimeSnapshot extends LocalModelPersistentState {
   phase: LocalModelPhase
+  installation?: LocalInstallReceipt
   progress?: LocalModelProgress
   pid?: number
   port?: number
