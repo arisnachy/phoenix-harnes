@@ -22,6 +22,7 @@ import { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, TOOL_RUNTIME_SCHEDULER, typ
 interface PlannedCall {
   block: ToolCallBlock
   exec: ToolExecutionInput
+  offered: boolean
 }
 
 /** Settled dispatch awaiting model-order finalization. */
@@ -51,6 +52,9 @@ const TOOL_FAILURE_RECOVERY_PROMPT = (toolName: string): string =>
   + 'objective and its acceptance evidence are verified.'
 
 
+const TOOL_NOT_OFFERED = 'TOOL_NOT_OFFERED'
+const TOOL_NOT_OFFERED_GUIDANCE = 'PHOENIX did not dispatch this call because the tool was not offered for this step. '
+  + 'Use an offered tool for the current user request, or use tool_search if offered to discover the needed capability.'
 // Bounded per-turn observations: unrelated tool outcomes cannot erase a failing fingerprint.
 const REPEATED_TOOL_FAILURE = 'PHOENIX_REPEATED_TOOL_FAILURE'
 const MAX_IDENTICAL_FAILURES = 3
@@ -86,7 +90,7 @@ function recordToolOutcome(session: Session, turn: number, block: ToolCallBlock,
     return
   }
   const code = result.error.info?.code
-  if (code === TOOL_ABORTED || code === TOOL_ABORTED_BEFORE_DISPATCH || code === REPEATED_TOOL_FAILURE) return
+  if (code === TOOL_NOT_OFFERED || code === TOOL_ABORTED || code === TOOL_ABORTED_BEFORE_DISPATCH || code === REPEATED_TOOL_FAILURE) return
   if (state?.turn !== turn) {
     state = { turn, counts: new Map() }
     failureStreaks.set(session, state)
@@ -130,6 +134,7 @@ const REPEATED_FAILURE_GUIDANCE = 'The same tool and arguments failed three time
  * @param toolCalls - assistant calls in model order.
  * @param signal - abort signal shared by the step.
  * @param acceptContext - accepts committed result context for the next step boundary.
+ * @param offeredTools - model-facing direct tools when the route enforces an offered set.
  */
 export async function executeToolCalls(
   ctx: Context,
@@ -138,6 +143,7 @@ export async function executeToolCalls(
   toolCalls: ToolCallBlock[],
   signal: AbortSignal,
   acceptContext: (context: UserMessage) => void,
+  offeredTools?: ReadonlySet<string>,
 ): Promise<{ concluded: boolean }> {
   const agent = ctx.agents.requireInitiator()
   const { session } = agent
@@ -145,6 +151,7 @@ export async function executeToolCalls(
   // Inputs are distinct because tools/execute wrappers may replace `exec.signal`.
   const planned: PlannedCall[] = toolCalls.map(block => ({
     block,
+    offered: offeredTools?.has(block.name) ?? true,
     exec: {
       callId: block.id,
       name: block.name,
@@ -160,7 +167,7 @@ export async function executeToolCalls(
     // Commit before classifying again so registry changes affect unstarted calls.
     // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
     const first = planned[next]!
-    const mode = ctx.tools.executionMode(first.exec).kind
+    const mode = first.offered ? ctx.tools.executionMode(first.exec).kind : 'parallel'
     const group = mode === 'parallel' ? planned.slice(next) : [first]
     const outcome = await runGroup(
       ctx, turn, step, group, mode, signal, acceptContext, concluded,
@@ -237,7 +244,8 @@ async function runGroup(
       recordToolOutcome(session, turn, call.block, result)
       for (const context of result.additionalContexts ?? []) acceptContext(context)
       concluded ||= result.concludesTurn === true
-      if (!concluded && result.isError && result.error.info?.code !== TOOL_ABORTED
+      if (!concluded && result.isError && result.error.info?.code !== TOOL_NOT_OFFERED
+        && result.error.info?.code !== TOOL_ABORTED
         && result.error.info?.code !== TOOL_ABORTED_BEFORE_DISPATCH) {
         acceptContext(createUserMessage({
           content: [{ type: 'text', text: result.error.info?.code === REPEATED_TOOL_FAILURE
@@ -264,6 +272,17 @@ async function runGroup(
       }
       // Already recorded the call; commit a truthful synthetic result in model order.
       slots[index] = { result, synthetic: true }
+      return
+    }
+    if (!call.offered) {
+      slots[index] = {
+        synthetic: true,
+        result: {
+          content: [{ type: 'text', text: TOOL_NOT_OFFERED_GUIDANCE }],
+          isError: true,
+          error: { message: TOOL_NOT_OFFERED_GUIDANCE, info: { name: 'ToolNotOffered', code: TOOL_NOT_OFFERED } },
+        },
+      }
       return
     }
     const prepared = await ctx.tools[TOOL_RUNTIME_SCHEDULER].prepare(call.exec)
@@ -300,7 +319,7 @@ async function runGroup(
       // Re-read later modes after ordered commits so registry changes can create a barrier.
       // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
       const nextCall = group[nextToStart]!
-      if (nextToStart > 0 && mode === 'parallel'
+      if (nextToStart > 0 && mode === 'parallel' && nextCall.offered
         && ctx.tools.executionMode(nextCall.exec).kind !== 'parallel') break
       await startCall(nextToStart)
       nextToStart++

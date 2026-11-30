@@ -12,6 +12,9 @@ import type { ReasoningEffortId } from './brand.ts'
 /** Process-local identities of request objects assembled by dsh-agent-loop. */
 const AGENT_LOOP_REQUESTS = new WeakSet<GenerateOptions>()
 
+// Adapter projections share this record with the loop-owned request.
+const localToolProjections = new WeakMap<GenerateOptions, { names?: ReadonlySet<string> }>()
+
 // TODO(call-config-shape): Revisit which fields are epoch-level for cache reuse
 // and where provider-specific request options belong.
 /**
@@ -68,6 +71,7 @@ export function callConfigEquals(a: LlmCallConfig, b: LlmCallConfig): boolean {
  */
 export function markAgentLoopRequest<T extends GenerateOptions>(request: T): T {
   AGENT_LOOP_REQUESTS.add(request)
+  if (request.provider === 'phoenix-local') localToolProjections.set(request, {})
   return request
 }
 
@@ -78,6 +82,39 @@ export function markAgentLoopRequest<T extends GenerateOptions>(request: T): T {
  */
 export function isAgentLoopRequest(request: GenerateOptions): boolean {
   return AGENT_LOOP_REQUESTS.has(request)
+}
+
+/**
+ * Share a loop-owned local request's tool projection with an adapter envelope.
+ * @param source - original request or an envelope already sharing its record.
+ * @param target - derived envelope.
+ * @returns the derived envelope.
+ */
+export function carryLocalToolProjection(source: GenerateOptions, target: GenerateOptions): GenerateOptions {
+  const record = localToolProjections.get(source)
+  if (record !== undefined) localToolProjections.set(target, record)
+  return target
+}
+
+/**
+ * Record the model-facing tool names after adapter fitting.
+ * @param request - dispatched envelope.
+ * @param names - final direct tool names, including an empty list.
+ */
+export function recordLocalOfferedTools(request: GenerateOptions, names: Iterable<string>): void {
+  const record = localToolProjections.get(request)
+  if (record !== undefined) record.names = new Set(names)
+}
+
+/**
+ * Read the tool names for this local step, falling back to the adapter input.
+ * @param request - loop-owned request.
+ * @returns tools offered to a local model, or undefined for other routes.
+ */
+export function localOfferedTools(request: GenerateOptions): ReadonlySet<string> | undefined {
+  const record = localToolProjections.get(request)
+  if (record === undefined) return undefined
+  return record.names ?? new Set(request.tools?.map(tool => tool.name))
 }
 
 /**
