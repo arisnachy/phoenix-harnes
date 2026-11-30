@@ -54,6 +54,12 @@ interface Config {
 
 通过配置创建的 agent 会自动启动。模型调用同时需要 `provider` 和 `model`；`agent/request` 可以在分发前补齐缺失的这一对值。可选的正数 `maxTokens` 会为每次对话请求提供初始输出上限，并记录在请求 header 中。`maxParallelToolCalls` 限制每个 agent 针对并行安全调用使用的滚动池，默认值为 `10`。`maxStepsPerTurn` 默认值为 `64`，会在第 65 步之前停止失控的模型／工具循环；用户可以在新轮次中显式继续。两个控制项都可通过 `agent-loop` Settings 段热重载，非正整数会在写入时被拒绝。`agents` 刻意不在该段中——它在服务启动时被消费一次，所以存储的改动只会看起来生效。`cwd` 仅应用于全新会话，而 `resumeSessionId` 保留持久化元数据。通过配置创建的 agent 使用部署 persona；编程式 setup 可以按 agent 遮蔽它。该插件为每个 agent 提供 `provider`、`model` 和 `cwd` 提示词变量；harness 身份与部署 persona 属于 `dsh-system-prompt`。
 
+### Phoenix 自动续答（短输出提供方）
+
+选定的模型路由返回真实的 `max-tokens` 结束状态时，Phoenix 保留截断的助手片段，并在下一步注入带标识的已记录续答指令。续答复用现有上下文和已验证的工具结果。被丢弃的部分工具调用不会被视为已执行。默认启用 `openrouter`、`deepseek` 和 `qwen` 路由，包括通过 OpenRouter 提供的 DeepSeek 和 Qwen 模型。OpenAI Codex 路由和模型 ID 均排除在外，即使通过 OpenRouter 访问也是如此。其他已完整结束的响应不受影响。
+
+`agent-loop` 设置提供 `autoContinueProviders`（精确的路由 ID）和 `autoContinueMaxSegments`（0–8，默认 3）。预算为零时停用。自最近一条用户消息以来记录的续答次数在内部检查点和重启后仍用于执行上限。连续相同文本会提前停止。用户引导中断或显式取消沿用原有的收件箱与中止规则。自动续答成功时以 `completed` 结束，仍被截断时保留 `max-tokens`。此行为在代理步骤边界读取持久化结束事件，并在轮次结束前将下一步入队。
+
 ### 包内部具体驱动器
 
 具体 `ReactLoopAgent`、其 inbox 与运行控制均为包内部实现。包根只导出插件／服务／配置约定，包导出映射不提供 `./src/*` 逃逸路径；生命周期拥有方通过 `ctx.agents` 创建 agent，而不是点名、构造或启动驱动器内部组件。一个准备完成的会话只能由一个具体驱动器认领；所有可观测行为都通过会话事件和 `agent/*` 事件分类体系发生。
@@ -84,6 +90,8 @@ interface Config {
 - subagent：在循环外部实现为 `ctx.subagents` 提供方；进程内提供方使用 `ctx.agents.create()` 创建 agent，并通过其拥有的 `AgentHandle` 执行 teardown，而通用的 [`ctx.jobs`](../../jobs/jobs/) 与 [`dsh-tool-subagent`](../../subagent/tool-subagent/) 负责后台收集。
 - 持久化：`session/event` 发生后立即安排延后写入；`session/flush` 是显式观测屏障
 - UI：`session/event`（assistant token 流、边界、工具活动）+ `agent/*` 控制事件（`agent/status`、`agent/created`/`agent/disposed`）
+
+Phoenix Local 在步骤获准后，通过限定范围的浏览器执行打开已知网站的独立请求。工具调度器记录调用和结果，浏览器返回已验证回执后才报告完成。地址未知或包含多个操作的请求使用模型发现工具。原生工具发现即使在模型报告大上下文窗口时也会精简内置指导，保留自定义策略，并在提供相关工具时恢复对应操作指南。
 
 社交和元对话步骤在 `step/start` 中记录可选的 `historyProjection`。请求构建器和重建不变量对该日志投影采用相同处理，因此简短的引导回复可以省略工具历史，同时保留严格的持久化请求校验。
 

@@ -50,9 +50,15 @@ import { executeToolCalls } from './tool-calls.ts'
 import { DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS, DEFAULT_AUTO_CONTINUE_PROVIDERS, DEFAULT_MAX_STEPS_PER_TURN } from './constants.ts'
 import { isExplicitUserStop } from './user-stop.ts'
 import { localImageDirectPrompt, runLocalImageDirect } from './local-image-direct.ts'
+import { parsePublicNavigation, PUBLIC_BROWSER_NAVIGATE } from '@phoenix-ai/dsh-tools'
+import { runLocalPublicNavigation, type KnownPublicNavigation } from './local-web-navigation.ts'
 
 // Provider-side caching is automatic; track repeatable prefixes without retaining text.
 const systemPrefixObserver = new SystemPrefixObserver()
+
+function hasFocusedPublicNavigation(assembly: PromptAssembly): boolean {
+  return assembly.sections.some(section => section.name === 'tools:local-public-navigation' && section.text.length > 0)
+}
 
 /** Use authored compact versions of built-in local instructions. The native
  * discovery gateway hydrates domain-specific guidance as tools become visible.
@@ -65,7 +71,7 @@ const systemPrefixObserver = new SystemPrefixObserver()
  */
 export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = '', fastConversation = false): string {
   const nativeDiscovery = assembly.tools.some(tool => tool.name === 'tool_search')
-  const focusedNavigation = assembly.sections.some(section => section.name === 'tools:local-public-navigation' && section.text.length > 0)
+  const focusedNavigation = hasFocusedPublicNavigation(assembly)
   const names = assembly.tools.map(tool => tool.name)
   const has = (pattern: RegExp): boolean => names.some(name => pattern.test(name))
   const intentText = userText.normalize('NFD').replace(/\p{Diacritic}/gu, '')
@@ -155,7 +161,7 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
   return renderCacheFriendlyPrompt({ ...assembly, sections })
 }
 
-/** Retain full scoped guidance when the prepared effective window can fit it.
+/** Compact native discovery before considering the reported local context window.
  * @param assembly - Scoped prompt and tools.
  * @param messages - Model-visible history.
  * @param contextWindow - Prepared effective context.
@@ -168,7 +174,8 @@ export function renderAdaptiveLocalHarnessPrompt(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined,
   maxTokens: number | undefined, userText: string, fastConversation: boolean,
 ): string {
-  if (!fastConversation && !isLocalCapabilityOverview(userText.normalize('NFD').replace(/\p{Diacritic}/gu, ''))
+  const nativeDiscovery = assembly.tools.some(tool => tool.name === 'tool_search')
+  if (!fastConversation && !nativeDiscovery && !hasFocusedPublicNavigation(assembly)
     && contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow >= 32_768) {
     const full = renderCacheFriendlyPrompt(assembly)
     const estimate = Math.ceil(tokenInputInventory(full, assembly.tools, messages).approximateInputTokens * 4 / 3.5)
@@ -287,7 +294,14 @@ const USER_STEER_RESUME_PROMPT = 'A human message interrupted active work. First
 
 type PreparedStep =
   | { kind: 'reject' }
-  | { kind: 'enter'; messages: UserMessage[]; assembly: PromptAssembly; fastConversation: boolean }
+  | {
+    kind: 'enter'
+    messages: UserMessage[]
+    assembly: PromptAssembly
+    fastConversation: boolean
+    localGreeting?: boolean
+    localNavigation?: KnownPublicNavigation
+  }
 
 const FAST_CONVERSATION_HISTORY_MAX_MESSAGES = 8
 const FAST_CONVERSATION_HISTORY_MAX_CHARS = 12_000
@@ -307,6 +321,21 @@ function isTextOnlyHumanBatch(messages: readonly UserMessage[]): boolean {
     message.source.kind === 'user'
     && message.content.length > 0
     && message.content.every(block => block.type === 'text'))
+}
+
+function knownLocalNavigation(messages: readonly UserMessage[]): KnownPublicNavigation | undefined {
+  const human = messages.filter(message => message.source.kind === 'user')
+  if (human.length !== 1 || !isTextOnlyHumanBatch(human)) return undefined
+  const request = parsePublicNavigation(directUserText(human))
+  if (request?.url === undefined) return undefined
+  return { ...request, url: request.url }
+}
+
+const standaloneGreeting = /^(?:hola|hi|hello|hey|buenos dias|buenas (?:tardes|noches))(?:[\s,]+(?:kira|phoenix|fenix))?$/iu
+
+function isStandaloneGreeting(text: string): boolean {
+  const normalized = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/^[¡!¿?\s]+|[.!?¡¿\s]+$/gu, '')
+  return standaloneGreeting.test(normalized)
 }
 
 /** Exact small talk can ignore only explicitly attributed passive time/tmux
@@ -567,6 +596,11 @@ export class ReactLoopAgent implements Agent {
       && !fastConversation
       && isContextualConversationFastPathText(directText)
     const toolFreeConversation = fastConversation || contextualConversation
+    const localNavigation = firstTurnBoundary && !resumeInterruptedWork && this.options.provider === 'phoenix-local'
+      ? knownLocalNavigation(entering)
+      : undefined
+    const localGreeting = fastConversation && this.options.provider === 'phoenix-local'
+      && isStandaloneGreeting(directText)
     // Decide both low-latency paths before prompt assembly. Strict small talk
     // skips tools and runtime context; contextual openers stay tool-free while
     // retaining memory/initiative context and full conversational continuity.
@@ -574,7 +608,7 @@ export class ReactLoopAgent implements Agent {
       ...assembleContextFor(this, signal),
       ...directText.length > 0 ? { incomingUserText: directText } : {},
       ...toolFreeConversation ? { omitTools: true } : {},
-      ...fastConversation ? { omitRuntimeContext: true } : {},
+      ...fastConversation || localNavigation !== undefined ? { omitRuntimeContext: true } : {},
     })
     signal.throwIfAborted()
     // A waterfall listener may deliberately add a schema even when providers
@@ -603,7 +637,18 @@ export class ReactLoopAgent implements Agent {
       }),
     )
     signal.throwIfAborted()
-    return decision.kind === 'reject' ? decision : { ...decision, assembly, fastConversation }
+    if (decision.kind === 'reject') return decision
+    const focused = localNavigation !== undefined && hasFocusedPublicNavigation(assembly)
+    const admittedNavigation = focused ? knownLocalNavigation(decision.messages) : undefined
+    return {
+      ...decision,
+      assembly,
+      fastConversation,
+      ...(localGreeting && isStandaloneGreeting(directUserText(decision.messages))
+        ? { localGreeting: true } : {}),
+      ...(admittedNavigation !== undefined && admittedNavigation.url === localNavigation?.url
+        ? { localNavigation: admittedNavigation } : {}),
+    }
   }
 
   /** Open one turn before claiming its first proposed step. */
@@ -700,7 +745,7 @@ export class ReactLoopAgent implements Agent {
           turn, step,
           ...(decision.fastConversation ? { historyProjection: {
             kind: 'conversational-tail' as const,
-            maxMessages: FAST_CONVERSATION_HISTORY_MAX_MESSAGES,
+            maxMessages: decision.localGreeting === true ? 1 : FAST_CONVERSATION_HISTORY_MAX_MESSAGES,
             maxChars: FAST_CONVERSATION_HISTORY_MAX_CHARS,
           } } : {}),
         })
@@ -711,7 +756,19 @@ export class ReactLoopAgent implements Agent {
           }
           const outputLimitContinuation = decision.messages.some(message =>
             message.source.kind === 'plugin' && message.source.plugin === OUTPUT_LIMIT_CONTINUATION_SOURCE)
-          const stepEnd = await this.step(decision.assembly, decision.fastConversation)
+          let stepEnd: StepEndReason | null
+          if (decision.localNavigation === undefined) {
+            stepEnd = await this.step(decision.assembly, decision.fastConversation)
+          } else {
+            const browserOffered = decision.assembly.tools.some(tool => tool.name === PUBLIC_BROWSER_NAVIGATE)
+            this.toolBoundaryActive = true
+            try {
+              await runLocalPublicNavigation(this.loopCtx, this.session, turn, step, decision.localNavigation, browserOffered, signal)
+            } finally {
+              this.toolBoundaryActive = false
+            }
+            stepEnd = { kind: 'completed' }
+          }
           if (stepEnd?.kind === 'max-tokens') {
             const { maxSegments, providers } = this.autoContinuePolicy()
             const events = this.session.events
