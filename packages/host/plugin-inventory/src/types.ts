@@ -670,7 +670,7 @@ export interface OpenClawConversationSend {
 
 /** Public model-library discovery; no credentials or local machine data. */
 export interface LocalLibraryRequest {
-  readonly source: 'ollama' | 'huggingface'
+  readonly source: 'ollama' | 'huggingface' | 'strata'
   readonly query: string
   /** Exact Ollama family to enumerate instead of searching families. */
   readonly family?: string
@@ -684,9 +684,17 @@ export interface LocalLibraryEntry {
   readonly installId?: string
   readonly downloads?: number
   readonly updatedAt?: string
+  readonly strataId?: string
+  readonly strataInstalled?: boolean
+  readonly strataOffered?: boolean
+  readonly strataUpdate?: boolean
+  readonly downloadGb?: number
+  readonly memoryGb?: number
+  readonly fit?: string
 }
 /** Bounded, timestamped search results. */
 export interface LocalLibrarySnapshot {
   readonly entries: readonly LocalLibraryEntry[]
   readonly fetchedAt: string
+  readonly stale?: boolean
 }
