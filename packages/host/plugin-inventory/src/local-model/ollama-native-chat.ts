@@ -62,10 +62,9 @@ export class NativeOllamaChatError extends Error {
 // counters are kept; no conversation content or cross-model assumptions.
 const promptRatios = new Map<string, { ratio: number; at: number }>()
 
-/** Conservative estimate adjusted by recent model-reported prompt evaluations.
+/** Conservative token-to-character ratio adjusted by recent model-reported prompt evaluations.
  * @param model - Exact Ollama model tag.
- * @param chars - Serialized prompt and schema length.
- * @returns Estimated prompt tokens, excluding separately reserved framing.
+ * @returns Estimated tokens per serialized prompt character.
  */
 export function nativePromptTokensPerChar(model: string): number {
   const observed = promptRatios.get(model)
@@ -73,6 +72,11 @@ export function nativePromptTokensPerChar(model: string): number {
     ? Math.max(1 / 3.5, observed.ratio) : 1 / 3.5
 }
 
+/** Estimate native prompt size using the model-specific calibrated ratio.
+ * @param model - Exact Ollama model tag.
+ * @param chars - Serialized prompt and schema length.
+ * @returns Estimated prompt tokens, excluding separately reserved framing.
+ */
 export function estimateNativePromptTokens(model: string, chars: number): number {
   return Math.ceil(Math.max(0, chars) * nativePromptTokensPerChar(model))
 }
