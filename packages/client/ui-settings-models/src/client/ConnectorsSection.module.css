@@ -282,3 +282,36 @@
 :global([data-phoenix-settings-page]) .intelligenceBanner { border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); background: transparent; border-radius: 0; padding: 12px 0; }
 :global([data-phoenix-settings-page]) .presetCard { background: transparent; border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); border-radius: 0; padding: 12px 0; }
 :global([data-phoenix-settings-page]) .filters { border: 0; border-bottom: 1px solid var(--dsw-alias-border-l2); border-radius: 0; background: transparent; padding: 0; }
+
+/* Connector Hub — scoped to the dedicated settings surface. */
+.connectorHub { max-width: 1120px; width: 100%; }
+.connectorHub .block { margin-top: 16px; gap: 8px; }
+.connectorHub .heading { flex-wrap: wrap; gap: 4px 12px; }
+.connectorHub .heading p { max-width: 70ch; }
+.intelligenceDisclosure, .runtimeDetails {
+  color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5;
+}
+.intelligenceDisclosure > summary, .runtimeDetails > summary { cursor: pointer; padding: 6px 0; }
+.intelligenceDisclosure > summary:focus-visible, .runtimeDetails > summary:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-l3); outline-offset: 3px;
+}
+.connectorHub .intelligenceBanner { background: transparent; border: 0; padding: 8px 0; }
+.connectorHub .toolbar { gap: 8px; }
+.categorySelect {
+  min-width: 0; max-width: 100%; min-height: 38px; padding: 0 10px; border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px;
+}
+.connectorHub .filters { flex: 1 0 100%; flex-wrap: wrap; padding: 4px; gap: 4px; }
+.connectorHub .filters button { font-size: 12px; min-height: 32px; }
+.filterCount { font-variant-numeric: tabular-nums; opacity: .8; margin-inline-start: 5px; }
+.connectorHub .logoShell { width: 34px; height: 34px; }
+.connectorHub .logoShell > * { width: 34px; height: 34px; border-radius: 9px; }
+.runtimeDetails { border-top: 1px solid var(--dsw-alias-border-l2); }
+.runtimeFacts { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 5px 12px; margin: 4px 0; }
+.runtimeFacts dd { margin: 0; overflow-wrap: anywhere; color: var(--dsw-alias-label-primary); }
+.toolNames { display: flex; flex-wrap: wrap; gap: 5px 16px; padding-inline-start: 18px; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .connectorHub .filters { width: 100%; }
+  .categorySelect { width: 100%; }
+}

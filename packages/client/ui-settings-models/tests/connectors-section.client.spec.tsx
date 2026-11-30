@@ -27,6 +27,28 @@ function renderHub(api: IApiClient['authorization'], extra: Partial<ConnectorsSe
 }
 
 describe('connectors settings section', () => {
+
+  it('filters failed installed MCPs separately from available connectors and exposes actual tools', async () => {
+    const api = {
+      list: vi.fn(async () => ok({ entries: [] })),
+      begin: vi.fn(), status: vi.fn(), answer: vi.fn(), cancel: vi.fn(),
+    } as unknown as IApiClient['authorization']
+    renderHub(api, { mcpRegistry: {
+      state: vi.fn(async () => ({
+        runtime: [{ serverName: 'memory', transport: 'stdio' as const, status: 'failed' as const, toolNames: [] }],
+        managed: [{ entryId: 'memory-installed', serverName: 'memory', url: 'https://example.com/mcp',
+          source: { kind: 'curated' as const, connectorId: 'memory' } }],
+      })),
+      search: vi.fn(), install: vi.fn(),
+    } })
+    await waitFor(() => expect(document.querySelector('[data-connector-id="memory"]')?.textContent).toContain(connectorEn.hubDetails))
+    fireEvent.click(screen.getByRole('button', { name: connectorEn.attention }))
+    expect(document.querySelector('[data-connector-id="memory"]')).toBeTruthy()
+    expect(document.querySelector('[data-connector-id="github"]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: connectorEn.available }))
+    expect(document.querySelector('[data-connector-id="memory"]')).toBeNull()
+  })
+
   it('shows explicit Binance authentication controls instead of generic MCP registry discovery', async () => {
     const api = {
       list: vi.fn(async () => ok({entries:[]})),
