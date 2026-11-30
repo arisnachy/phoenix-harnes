@@ -1,0 +1,47 @@
+/** Standalone public website requests. @module */
+
+/** Scoped browser tool that produces a canonical navigation receipt. */
+export const PUBLIC_BROWSER_NAVIGATE = 'mcp__phoenix_browser__navigate'
+
+/** A standalone browser request, optionally with a known address. */
+export interface PublicNavigationRequest {
+  readonly url?: string
+  readonly language: 'es' | 'en'
+}
+
+const spanishModal = /^(?:puedes|podr[ií]as|puede|podr[ií]a)\s+/iu
+const spanishNavigation = /^(?:(?:entr(?:a|ar)|ingres(?:a|ar)|ve|ir|naveg(?:a|ar))\s+al?|abre|abrir|visit(?:a|ar))\s+([^\r\n]+)$/iu
+const englishModal = /^(?:can|could|would)\s+you\s+/iu
+const englishNavigation = /^(?:(?:go|navigate)\s+to|open|visit)\s+([^\r\n]+)$/iu
+
+/**
+ * Recognize a standalone request to visit a site by exact URL or known name.
+ * @param text - Current human message.
+ * @returns A request and its language, or undefined for mixed or unclear tasks.
+ */
+export function parsePublicNavigation(text: string): PublicNavigationRequest | undefined {
+  const request = text.trim().replace(/^¿\s*/u, '').replace(/^(?:por favor|please)[,\s]+/iu, '')
+  const spanish = spanishNavigation.exec(request.replace(spanishModal, ''))
+  const match = spanish ?? englishNavigation.exec(request.replace(englishModal, ''))
+  const target = match?.[1]?.trim()
+  if (!target) return undefined
+  const language = spanish === null ? 'en' : 'es'
+  const label = target.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[.!?]+$/u, '').trim()
+  if (/^(?:(?:el|la|the) )?(?:(?:periodico|pagina web|sitio web|website) )?listin diario$/u.test(label)) {
+    return { url: 'https://listindiario.com/', language }
+  }
+  const question = spanishModal.test(request) || englishModal.test(request) || text.trimStart().startsWith('¿')
+  const address = question ? target.replace(/\?$/u, '') : target
+  if (/^(?:https?:\/\/\S+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#]\S*)?)$/iu.test(address)) {
+    try {
+      const url = new URL(/^https?:\/\//iu.test(address) ? address : 'https://' + address)
+      if (!url.username && !url.password) return { url: url.href, language }
+    } catch { /* Leave an invalid URL to the normal conversation flow. */ }
+  }
+  const hasAdditionalClause = /\b(?:y|and|luego|then|ademas|tambien|also|as well|while|mientras|despues)\b/u.test(label)
+  if (label.length <= 100 && !hasAdditionalClause
+    && /^(?:(?:el|la|the) )?(?:pagina web|sitio web|website|periodico|diario digital)\s+[\p{L}\p{N} .'-]+$/u.test(label)) {
+    return { language }
+  }
+  return undefined
+}

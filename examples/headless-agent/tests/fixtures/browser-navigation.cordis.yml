@@ -1,0 +1,42 @@
+- id: browser-receipt-mcp
+  name: '@phoenix-ai/dsh-mcp-client'
+  config:
+    transport: stdio
+    serverName: phoenix_browser
+    command: !!js process.execPath
+    args:
+      - !!js process.env.DSH_BROWSER_RECEIPT_SERVER
+    cwd: !!js process.cwd()
+    failOnStartupError: true
+    startupTimeoutMs: 10000
+    toolCallTimeoutMs: 10000
+
+- id: base
+  name: '@phoenix-ai/cordis-plugin-include'
+  config:
+    # Patch the concrete base entry directly so `provider: phoenix-local` is
+    # effective; patching through cli.cordis.yml's nested include is ignored.
+    path: ../../cordis.yml
+    patches:
+      - id: llm-deepseek
+        name: '@phoenix-ai/dsh-llm-deepseek'
+        disabled: true
+      - id: agent-spine
+        name: '@phoenix-ai/dsh-agent-spine-demo'
+        config:
+          agents:
+            - id: main
+              provider: phoenix-local
+              model: intentionally-unregistered-browser-fixture
+              cwd: !!js process.cwd()
+          workspaceContext: false
+          dshHome: './.dsh-home'
+          skills:
+            filesystem:
+              agentsHome: './.agents-home'
+          persona: 'Keyless browser navigation snapshot.'
+      - id: persistence
+        name: '@phoenix-ai/dsh-session-persistence-jsonl'
+        config:
+          root: './.sessions'
+          compression: none
