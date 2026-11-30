@@ -32,7 +32,10 @@ export interface LocalLibrarySnapshot {
   readonly fetchedAt: string
   readonly stale?: boolean
 }
+type MaintenanceState = { phase: 'idle' | 'running' | 'success' | 'error'; message?: string }
 interface Props {
+  maintenance?: (action: 'bootstrap' | 'check' | 'update') => Promise<MaintenanceState>
+  maintenanceState?: () => Promise<MaintenanceState>
   search: (request: LocalLibraryRequest) => Promise<LocalLibrarySnapshot>
   install: (id: string) => void
   disabled: boolean
@@ -44,7 +47,7 @@ interface Props {
  * @param props - Host-backed directory and existing install action.
  * @returns Model library explorer.
  */
-export function LocalLibraryExplorer({ search, install, disabled, installedIds, t }: Props): ReactNode {
+export function LocalLibraryExplorer({ search, install, disabled, installedIds, t, maintenance, maintenanceState }: Props): ReactNode {
   const [source, setSource] = useState<LocalLibraryRequest['source']>('ollama')
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<'popular' | 'recent'>('popular')
@@ -54,6 +57,19 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
   const [pending, setPending] = useState(false)
   const [choice, setChoice] = useState<LocalLibraryEntry>()
   const [quant, setQuant] = useState('')
+  const [job, setJob] = useState<MaintenanceState>({ phase: 'idle' })
+  useEffect(() => {
+    if (source !== 'strata' || !maintenanceState) return
+    let active = true
+    const refresh = (): void => { void maintenanceState().then(value => { if (active) setJob(value) }).catch(() => undefined) }
+    refresh(); const timer = setInterval(refresh, 2500)
+    return () => { active = false; clearInterval(timer) }
+  }, [source, maintenanceState])
+  const maintain = (action: 'bootstrap' | 'check' | 'update'): void => {
+    if (!maintenance || job.phase === 'running') return
+    setJob({ phase: 'running' })
+    void maintenance(action).then(setJob).catch(() => setJob({ phase: 'error' }))
+  }
   const generation = useRef(0)
   useEffect(() => () => { generation.current += 1 }, [])
   const reset = (): void => { generation.current += 1; setPending(false); setResult(undefined); setError(false); setChoice(undefined); setQuant(''); setFamily(undefined) }
@@ -78,6 +94,12 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
       <button type="button" aria-pressed={source === 'huggingface'} onClick={() => { if (source !== 'huggingface') { reset(); setSource('huggingface') } }}>Hugging Face</button>
       <button type="button" aria-pressed={source === 'strata'} onClick={() => { if (source !== 'strata') { reset(); setSource('strata') } }}>Strata</button>
     </div>
+    {source === 'strata' && maintenance && <div className={styles['actions']}>
+      <button type="button" className={styles['secondary']} disabled={disabled || job.phase === 'running'} onClick={() => maintain('bootstrap')}>Install Strata Terminal</button>
+      <button type="button" className={styles['secondary']} disabled={disabled || job.phase === 'running'} onClick={() => maintain('check')}>Check updates</button>
+      <button type="button" className={styles['secondary']} disabled={disabled || job.phase === 'running'} onClick={() => maintain('update')}>Update Strata</button>
+      <span role="status">{job.phase === 'idle' ? '' : job.phase}{job.message ? ' · ' + job.message : ''}</span>
+    </div>}
     <form className={styles['studioSearch']} onSubmit={event => { event.preventDefault(); void lookup() }}>
       <label className={styles['field']}><span className={styles['label']}>{t('studioSearch')}</span><input type="search" maxLength={100} value={query} placeholder="Qwen, Gemma, Llama…" onChange={event => setQuery(event.currentTarget.value)} /></label>
       {source === 'huggingface' && <label className={styles['field']}><span className={styles['label']}>{t('studioSort')}</span><select value={sort} onChange={event => setSort(event.currentTarget.value as 'popular' | 'recent')}><option value="popular">{t('studioPopular')}</option><option value="recent">{t('studioRecent')}</option></select></label>}
