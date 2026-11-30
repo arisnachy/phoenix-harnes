@@ -1213,6 +1213,15 @@ describe('local capability prompt hydration', () => {
       { name: 'phoenix_mail_identity', description: 'Inspect mailbox', parameters: {} }] })
     expect(withMail).toContain(mail)
     expect(withMail).not.toContain(connector)
+    const navigation = renderLocalHarnessPrompt({
+      ...assembly,
+      sections: [...assembly.sections, { name: 'tools:local-public-navigation', text: 'Open https://listindiario.com/.' }],
+      tools: [{ name: 'mcp__phoenix_browser__navigate', description: 'Open URL', parameters: {} }],
+    }, 'entra a Listín Diario')
+    expect(navigation).toContain('Open https://listindiario.com/.')
+    expect(navigation).toContain('External writes require approval; preserve this custom policy.')
+    expect(navigation).not.toContain(bulk)
+    expect(navigation).not.toContain('system_runtime_inspect')
     const codeOnly = renderLocalHarnessPrompt({ ...assembly, tools: [{ name: 'run_code', description: 'Code', parameters: {} }] })
     expect(codeOnly).toContain(sdk)
     const wideAssembly = { ...assembly, sections: [{ name: 'custom:policy', text: 'Preserve approval.' }, { name: 'tools:sdk', text: 'full SDK '.repeat(500) }] }

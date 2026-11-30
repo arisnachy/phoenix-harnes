@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@phoenix-ai/cordis'
 import { createScope } from '@phoenix-ai/dsh-scope'
-import type { Agent } from '@phoenix-ai/dsh-agent'
-import { CallId } from '@phoenix-ai/dsh-llm'
+import AgentRegistry, { type Agent } from '@phoenix-ai/dsh-agent'
+import AgentLoop from '@phoenix-ai/dsh-agent-loop'
+import LlmRuntime, { CallId, createUserMessage, LlmAdapter } from '@phoenix-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk } from '@phoenix-ai/dsh-llm'
 import { CodeRuntime } from '@phoenix-ai/dsh-code-runtime'
 import type { CodeRunRequest, CodeRunResult } from '@phoenix-ai/dsh-code-runtime'
+import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
 import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
 import ToolRuntime, { type ToolDefinition } from '@phoenix-ai/dsh-tools'
-import type { SessionId } from '@phoenix-ai/dsh-session'
 
 const signal = new AbortController().signal
 
@@ -62,6 +64,79 @@ async function mountCodeMode(): Promise<{ ctx: Context; agent: Agent }> {
     inject: ['tools', 'systemPrompt'],
   }))
   return { ctx, agent }
+}
+
+interface ScriptedResponse {
+  readonly text?: string
+  readonly tool?: { readonly name: string; readonly arguments?: Record<string, unknown> }
+  readonly extraTool?: string
+  readonly before?: () => Promise<void> | void
+}
+
+/** Drive real inbox claims and tool-result events through AgentLoop. */
+class NavigationAdapter extends LlmAdapter {
+  readonly requests: GenerateOptions[] = []
+
+  constructor(private readonly responses: readonly ScriptedResponse[]) {
+    super()
+  }
+
+  override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.requests.push(options)
+    const response = this.responses[this.requests.length - 1]
+    if (response === undefined) throw new Error('unexpected model request')
+    await response.before?.()
+    if (response.tool !== undefined) {
+      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+      yield { type: 'block-end', index: 0, block: {
+        type: 'tool-call',
+        id: CallId(`navigation-${this.requests.length}`),
+        name: response.tool.name,
+        arguments: JSON.stringify(response.tool.arguments ?? {}),
+      } }
+      if (response.extraTool !== undefined) {
+        yield { type: 'block-start', index: 1, blockType: 'tool-call' }
+        yield { type: 'block-end', index: 1, block: {
+          type: 'tool-call',
+          id: CallId('navigation-offered-violation'),
+          name: response.extraTool,
+          arguments: '{}',
+        } }
+      }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      return
+    }
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: response.text ?? 'Done.' } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+}
+
+async function mountAgentLoop(adapter: LlmAdapter): Promise<Context> {
+  const ctx = new Context()
+  await ctx.plugin(LlmRuntime)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime, { mcpToolLazyThreshold: 1 })
+  await ctx.plugin(AgentRegistry)
+  await ctx.plugin(AgentLoop, { agents: [] })
+  ctx.llm.registerAdapter(['phoenix-local'], adapter)
+  return ctx
+}
+
+function message(text: string, source: { kind: 'user' } | { kind: 'plugin'; plugin: string }) {
+  return createUserMessage({ content: [{ type: 'text', text }], source })
+}
+
+function waitForIdle(ctx: Context, agent: Agent): Promise<void> {
+  return new Promise((resolve) => {
+    const dispose = ctx.on('agent/status', ({ agent: subject, status }) => {
+      if (subject === agent && status === 'idle') {
+        dispose()
+        resolve()
+      }
+    })
+  })
 }
 
 describe('lazy MCP tool presentation', () => {
@@ -450,5 +525,150 @@ describe('PHOENIX Local capability-aware discovery', () => {
     const cloud = await addAgent(ctx, 'capability-cloud')
     const cloudAssembly = await ctx.systemPrompt.assemble({ scope: cloud })
     expect(cloudAssembly.tools.map(item => item.name)).toContain('spreadsheet_edit')
+  })
+})
+
+describe('PHOENIX Local public-navigation focus', () => {
+  it('opens a known public site, preserves focus across plugin context, then yields to a new calendar request', async () => {
+    const navigateName = 'mcp__phoenix_browser__navigate'
+    const inspectName = 'mcp__phoenix_browser__inspect_page'
+    const calendarName = 'google_calendar_list_events'
+    const calls = { navigate: [] as string[], search: 0, calendar: 0, inspect: 0, inventory: 0 }
+    let cloudAssembly: Awaited<ReturnType<Context['systemPrompt']['assemble']>> | undefined
+    const adapter = new NavigationAdapter([
+      {
+        tool: { name: navigateName, arguments: { url: 'https://listindiario.com/' } },
+        extraTool: calendarName,
+        before: async () => {
+          cloudAssembly = await ctx.systemPrompt.assemble({
+            scope: localAgent,
+            requestProvider: 'mock-cloud',
+          })
+        },
+      },
+      {
+        text: 'Listín Diario está abierto.',
+        before: () => {
+          localAgent.inject(message('Muéstrame mi agenda de hoy.', { kind: 'user' }))
+        },
+      },
+      { text: 'Aquí está tu agenda de hoy.' },
+      { text: 'La búsqueda encontró el sitio oficial.' , tool: { name: 'web_search', arguments: { queries: ['Ejemplo Diario sitio oficial'] } } },
+      { text: 'El sitio encontrado está abierto.', tool: { name: navigateName, arguments: { url: 'https://ejemplo.news/' } } },
+      { text: 'El sitio está abierto.' },
+      { text: 'El navegador está restringido.' , tool: { name: 'web_search', arguments: { queries: ['Listín Diario sitio oficial'] } } },
+      { text: 'No puedo abrir el sitio porque el navegador está restringido.' },
+      { text: 'Buscaré las herramientas para ambas peticiones.' },
+    ])
+
+    const ctx = await mountAgentLoop(adapter)
+    const registerCounted = (name: string, label: keyof typeof calls, description: string): void => {
+      ctx.tools.register({
+        ...tool(name, description),
+        execute: () => {
+          if (label === 'navigate') calls.navigate.push('executed')
+          else calls[label]++
+          return Promise.resolve(`ran:${name}`)
+        },
+      })
+    }
+    ctx.tools.register({
+      ...tool(navigateName, 'Navigate the Phoenix browser to a URL.'),
+      parameters: { type: 'object', properties: { url: { type: 'string' } } },
+      execute: (args) => {
+        const url = typeof args === 'object' && args !== null && 'url' in args ? args.url : undefined
+        calls.navigate.push(String(url ?? ''))
+        return Promise.resolve('opened')
+      },
+    })
+    registerCounted(inspectName, 'inspect', 'Inspect the current Phoenix browser page.')
+    ctx.tools.register({
+      ...tool('web_search', 'Search the public web for a website address.'),
+      execute: (args) => {
+        calls.search++
+        const query = JSON.stringify(args).toLowerCase()
+        const url = query.includes('listin') ? 'https://listindiario.com/' : 'https://ejemplo.news/'
+        return Promise.resolve(JSON.stringify({ results: [{ url }] }))
+      },
+    })
+    registerCounted(calendarName, 'calendar', 'List events from the connected personal calendar.')
+    registerCounted('system_runtime_inspect', 'inventory', 'Inspect available Phoenix tools and runtime.')
+
+    const localAgent = ctx.agentLoop.create(SessionId('public-navigation-focus'), {
+      provider: 'phoenix-local',
+      model: 'navigation-test',
+    })
+    // This queued plugin nudge is claimed on the step after the navigation
+    // call. It must not replace the human request that owns navigation focus.
+    localAgent.inject(message('Keep the response brief.', { kind: 'plugin', plugin: 'test-nudge' }))
+
+    try {
+      let idle = waitForIdle(ctx, localAgent)
+      localAgent.followup(message('entra a Listín Diario', { kind: 'user' }))
+      await idle
+
+      expect(adapter.requests[0]?.tools?.map(item => item.name)).toEqual([navigateName])
+      expect(adapter.requests[1]?.tools ?? []).toEqual([])
+      const calendarRequestTools = adapter.requests[2]?.tools?.map(item => item.name) ?? []
+      expect(calendarRequestTools).toContain('tool_search')
+      expect(calendarRequestTools).not.toContain(navigateName)
+      expect(calendarRequestTools).not.toContain(calendarName)
+      expect(adapter.requests[0]?.system).toContain('https://listindiario.com/')
+      expect(adapter.requests[1]?.system).toContain('Report the verified result')
+      expect(adapter.requests[2]?.system).not.toContain('latest human request is to open a public website')
+      expect(localAgent.session.events.filter(event => event.type === 'tool/result')).toContainEqual(
+        expect.objectContaining({ data: expect.objectContaining({ error: expect.objectContaining({ code: 'TOOL_NOT_OFFERED' }) }) }),
+      )
+      expect(calls).toEqual({ navigate: ['https://listindiario.com/'], search: 0, calendar: 0, inspect: 0, inventory: 0 })
+      const cloudNames = cloudAssembly?.tools.map(item => item.name) ?? []
+      expect(cloudNames).toHaveLength(4)
+      expect(cloudNames).toEqual(expect.arrayContaining([
+        'tool_search',
+        'web_search',
+        calendarName,
+        'system_runtime_inspect',
+      ]))
+      expect(cloudAssembly?.sections.find(section => section.name === 'tools:local-public-navigation')?.text ?? '')
+        .toBe('')
+
+      idle = waitForIdle(ctx, localAgent)
+      localAgent.followup(message('entra a la página web Ejemplo Diario', { kind: 'user' }))
+      await idle
+      expect(adapter.requests.slice(3, 6).map(request => request.tools?.map(item => item.name) ?? [])).toEqual([
+        ['web_search'],
+        [navigateName],
+        [],
+      ])
+      expect(adapter.requests[3]?.system).toContain('web_search')
+      expect(JSON.stringify(adapter.requests[4]?.messages)).toContain('https://ejemplo.news/')
+      expect(adapter.requests[5]?.system).toContain('Report the verified result')
+      expect(calls.search).toBe(1)
+      expect(calls.navigate).toEqual(['https://listindiario.com/', 'https://ejemplo.news/'])
+
+      const disposeRestriction = localAgent.ctx.tools.restrict({ deny: [navigateName] })
+      try {
+        idle = waitForIdle(ctx, localAgent)
+        localAgent.followup(message('entra a Listín Diario', { kind: 'user' }))
+        await idle
+      } finally {
+        disposeRestriction()
+      }
+      expect(adapter.requests.slice(6, 8).map(request => request.tools?.map(item => item.name) ?? [])).toEqual([
+        ['web_search'],
+        [],
+      ])
+      expect(adapter.requests[6]?.tools?.map(item => item.name)).not.toContain(navigateName)
+      expect(adapter.requests[7]?.system).toContain('explain the concrete blocker')
+      expect(calls.search).toBe(2)
+      expect(calls.navigate).toHaveLength(2)
+
+      idle = waitForIdle(ctx, localAgent)
+      localAgent.followup(message('Abre la página web Listín Diario además muéstrame mi agenda.', { kind: 'user' }))
+      await idle
+      expect(adapter.requests[8]?.tools?.map(item => item.name)).toContain('tool_search')
+      expect(adapter.requests[8]?.system).not.toContain('The latest human request is to open a public website.')
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 })

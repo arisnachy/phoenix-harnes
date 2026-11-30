@@ -9,7 +9,7 @@ import type {
   SaveImageAttachment,
   StoredImageAttachment,
 } from '@phoenix-ai/dsh-attachment'
-import LlmRuntime, { createUserMessage, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, ReasoningEffortId, userAgent } from '@phoenix-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, localOfferedTools, markAgentLoopRequest, ReasoningEffortId, userAgent } from '@phoenix-ai/dsh-llm'
 import * as LlmPiAi from '@phoenix-ai/dsh-llm-pi-ai'
 import { PiAiAdapter } from '@phoenix-ai/dsh-llm-pi-ai'
 import { MAX_TIMER_DELAY_MS } from '@phoenix-ai/dsh-timeout'
@@ -95,7 +95,7 @@ describe('PiAiAdapter provider routing', () => {
       content: [{ type: 'text', text: 'hola local' }],
       source: { kind: 'user' },
     })
-    const result = await assemble(ctx, {
+    const loopRequest = markAgentLoopRequest({
       provider: 'phoenix-local',
       model: 'phoenix-local',
       // Approximate the full harness to exercise the bounded text projection.
@@ -103,9 +103,14 @@ describe('PiAiAdapter provider routing', () => {
       tools: [{ name: 'lookup', description: 'lookup', parameters: { type: 'object' } }],
       messages: [latest],
     })
+    expect([...localOfferedTools(loopRequest) ?? []]).toEqual(['lookup'])
+    const chunks = []
+    for await (const chunk of ctx.llm.stream(loopRequest)) chunks.push(chunk)
 
-    expect(result.message.content).toEqual([{ type: 'text', text: 'hello' }])
-    expect(result.finish).toEqual({ kind: 'stop' })
+    expect(chunks).toContainEqual(expect.objectContaining({
+      type: 'block-end', block: { type: 'text', text: 'hello' },
+    }))
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: { kind: 'stop' } }))
     expect(server.paths).toEqual(['/chat/completions'])
     expect(server.headers[0]?.['x-phoenix-local-model-id']).toBe('qwen-2b')
 
@@ -113,6 +118,8 @@ describe('PiAiAdapter provider routing', () => {
     expect(request.max_tokens).toBe(768)
     expect(JSON.stringify(request.messages)).toContain('hola local')
     expect(JSON.stringify(request.messages)).not.toContain('Phoenix tools and instructions')
+    expect(request).not.toHaveProperty('tools')
+    expect(localOfferedTools(loopRequest)?.size).toBe(0)
 
     selection = { selectedModelId: 'gemma-4-e2b', contextWindow: 131_072, maxTokens: 2_048 }
     await expect(adapter.resolveModel('phoenix-local', 'phoenix-local')).resolves.toMatchObject({
