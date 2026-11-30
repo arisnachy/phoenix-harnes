@@ -27,7 +27,7 @@ export function parsePublicNavigation(text: string): PublicNavigationRequest | u
   if (!target) return undefined
   const language = spanish === null ? 'en' : 'es'
   const label = target.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[.!?]+$/u, '').trim()
-  if (/^(?:(?:el|la|the) )?(?:(?:periodico|pagina web|sitio web|website) )?listin diario$/u.test(label)) {
+  if (/^(?:(?:el|la|the) )?(?:(?:periodico|pagina web|sitio web|website) )?listin [dg]iario$/u.test(label)) {
     return { url: 'https://listindiario.com/', language }
   }
   const question = spanishModal.test(request) || englishModal.test(request) || text.trimStart().startsWith('¿')

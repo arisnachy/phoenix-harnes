@@ -529,7 +529,8 @@ describe('PHOENIX Local capability-aware discovery', () => {
 })
 
 describe('PHOENIX Local public-navigation focus', () => {
-  it('opens the exact known-site request without a local LLM adapter and keeps the next greeting bounded', async () => {
+  const knownRequests = ['puedes navegar a listin diario', 'entra a listin giario']
+  it.each(knownRequests)('opens a known URL without a local LLM adapter for %s', async (request) => {
     const navigateName = 'mcp__phoenix_browser__navigate'
     const requestedUrl = 'https://listindiario.com/'
     const ctx = await mountAgentLoop()
@@ -559,7 +560,7 @@ describe('PHOENIX Local public-navigation focus', () => {
 
     try {
       const navigationIdle = waitForIdle(ctx, agent)
-      agent.followup(message('puedes navegar a listin diario', { kind: 'user' }))
+      agent.followup(message(request, { kind: 'user' }))
       await navigationIdle
 
       expect(calls).toEqual([requestedUrl])
