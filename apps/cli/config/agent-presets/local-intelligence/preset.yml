@@ -1,0 +1,3 @@
+name: "Local intelligence"
+description: "CPU, GPU, RAM, context and accelerators."
+order: 13
