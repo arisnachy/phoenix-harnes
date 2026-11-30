@@ -487,3 +487,31 @@ describe('hot model removal', () => {
     expect(server.stop).not.toHaveBeenCalled()
   })
 })
+
+
+it('accepts a long install immediately, rejects duplicate requests, and publishes completion', async () => {
+  const { dependencies } = harness()
+  const id = 'gemma-4-e2b-it-q4-0'
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  vi.mocked(dependencies.downloadArtifact).mockImplementationOnce(async request => {
+    await gate
+    return { path: request.destinationPath, bytes: request.expectedSizeBytes ?? 0 }
+  })
+  const manager = await createLocalModelRuntimeManager(dependencies)
+  expect(manager.beginInstall!(id).phase).toBe('installing')
+  expect(() => manager.beginInstall!(id)).toThrow(/instalación/)
+  release()
+  await vi.waitFor(() => expect(manager.snapshot().phase).toBe('ready'))
+  expect(manager.snapshot().installedModelIds).toContain(id)
+})
+
+it('publishes a rejected queued install and allows retry', async () => {
+  const { dependencies } = harness()
+  const manager = await createLocalModelRuntimeManager(dependencies)
+  expect(manager.beginInstall!('unknown-model-id').phase).toBe('installing')
+  await vi.waitFor(() => expect(manager.snapshot().phase).toBe('error'))
+  expect(manager.snapshot().error?.code).toBe('unknown-model')
+  expect(manager.beginInstall!('gemma-4-e2b-it-q4-0').error).toBeUndefined()
+  await vi.waitFor(() => expect(manager.snapshot().phase).toBe('ready'))
+})

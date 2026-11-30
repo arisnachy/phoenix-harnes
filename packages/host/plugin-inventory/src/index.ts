@@ -419,6 +419,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
   @Remote('localModelState')
   async localModelState(): Promise<PhoenixLocalModelSnapshot> {
     const local = await this.localModel
+    const current = local.snapshot()
+    if (['installing', 'starting', 'stopping'].includes(current.phase)) return publicLocalSnapshot(current)
     await local.refreshCatalog()
     return publicLocalSnapshot(await local.refreshThinking())
   }
@@ -1018,7 +1020,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
    */
   @Remote('installLocalModel')
   async installLocalModel(request: PhoenixLocalModelRequest): Promise<PhoenixLocalModelSnapshot> {
-    return publicLocalSnapshot(await (await this.localModel).install(request.modelId))
+    const local = await this.localModel
+    return publicLocalSnapshot(local.beginInstall ? local.beginInstall(request.modelId) : await local.install(request.modelId))
   }
 
   /**

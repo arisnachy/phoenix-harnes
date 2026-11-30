@@ -56,6 +56,13 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
   const [error, setError] = useState(false)
   const [pending, setPending] = useState(false)
   const [choice, setChoice] = useState<LocalLibraryEntry>()
+  const confirmRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (choice !== undefined) {
+      confirmRef.current?.scrollIntoView?.({ block: 'nearest' })
+      confirmRef.current?.focus()
+    }
+  }, [choice])
   const [quant, setQuant] = useState('')
   const [job, setJob] = useState<MaintenanceState>({ phase: 'idle' })
   useEffect(() => {
@@ -108,6 +115,9 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
     {family !== undefined && <button type="button" className={styles['secondary']} disabled={pending} onClick={() => { void lookup() }}>← {t('studioFamilies')} · {family}</button>}
     {pending && <p role="status" className={styles['muted']}>{t('studioSearching')}</p>}
     {error && <p role="alert" className={styles['muted']}>{t('studioSearchError')}</p>}
+    {choice !== undefined && <div ref={confirmRef} tabIndex={-1} role="alertdialog" aria-label={t('studioConfirm')} className={styles['confirm']}><strong>{t('studioConfirm')} · {choice.name}</strong><p>{source === 'strata' ? 'Strata will verify this exact variant, prepare it if needed and activate it. ' + (choice.downloadGb === undefined ? '' : 'Download: up to ' + choice.downloadGb + ' GB.') : t('studioConfirmHint')}</p>
+      {source === 'huggingface' && <label className={styles['field']}><span className={styles['label']}>{t('studioQuant')}</span><input maxLength={40} value={quant} placeholder="Q4_K_M" onChange={event => setQuant(event.currentTarget.value)} /><span className={styles['muted']}>{t('studioQuantHint')}</span></label>}
+      <div className={styles['actions']}><button type="button" className={styles['secondary']} onClick={() => setChoice(undefined)}>{t('cancel')}</button><button type="button" className={styles['primary']} disabled={disabled || (quant !== '' && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/u.test(quant))} onClick={installChoice}>{t('studioConfirm')}</button></div></div>}
     {result !== undefined && <><div className={styles['directoryMeta']}><span>{result.entries.length} · {t('studioResults')}{result.stale ? ' · Offline / stale' : ''}</span><time dateTime={result.fetchedAt}>{new Date(result.fetchedAt).toLocaleString()}</time></div>
       {result.entries.length === 0 && <p className={styles['muted']}>{t('studioEmpty')}</p>}
       <div className={styles['directoryRows']}>{result.entries.map(entry => <div className={styles['directoryRow']} key={entry.strataId ?? entry.name}>
@@ -116,8 +126,6 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
         {entry.family !== undefined ? <button type="button" className={styles['secondary']} disabled={pending} onClick={() => { void lookup(entry.family) }}>{t('studioVariants')} ›</button>
           : entry.installId !== undefined && <button type="button" className={styles['secondary']} disabled={disabled || (source === 'strata' && result.stale === true)} onClick={() => { setChoice(entry); setQuant('') }}>{source === 'strata' && entry.strataInstalled ? 'Activate' : installedIds.includes(entry.installId) ? t('connectOllama') : t('install')}</button>}
       </div>)}</div></>}
-    {choice !== undefined && <div role="alertdialog" aria-label={t('studioConfirm')} className={styles['confirm']}><strong>{t('studioConfirm')} · {choice.name}</strong><p>{source === 'strata' ? 'Strata will verify this exact variant, prepare it if needed and activate it. ' + (choice.downloadGb === undefined ? '' : 'Download: up to ' + choice.downloadGb + ' GB.') : t('studioConfirmHint')}</p>
-      {source === 'huggingface' && <label className={styles['field']}><span className={styles['label']}>{t('studioQuant')}</span><input maxLength={40} value={quant} placeholder="Q4_K_M" onChange={event => setQuant(event.currentTarget.value)} /><span className={styles['muted']}>{t('studioQuantHint')}</span></label>}
-      <div className={styles['actions']}><button type="button" className={styles['secondary']} onClick={() => setChoice(undefined)}>{t('cancel')}</button><button type="button" className={styles['primary']} disabled={disabled || (quant !== '' && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/u.test(quant))} onClick={installChoice}>{t('studioConfirm')}</button></div></div>}
+
   </section>
 }

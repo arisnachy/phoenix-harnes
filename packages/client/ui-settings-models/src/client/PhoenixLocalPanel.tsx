@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PhoenixLocalKey } from './phoenix-local-locales.ts'
 import { LocalLibraryExplorer } from './LocalLibraryExplorer.tsx'
@@ -112,6 +112,9 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const [snapshot, setSnapshot] = useState<PhoenixLocalModelSnapshot | undefined>(undefined)
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
+  const operationInFlight = useRef(false)
+  const refreshGeneration = useRef(0)
+  const refreshInFlight = useRef(false)
   const [confirmUninstall, setConfirmUninstall] = useState(false)
   const [confirmOllamaDelete, setConfirmOllamaDelete] = useState(false)
   const [ollamaTag, setOllamaTag] = useState('')
@@ -121,13 +124,19 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const [installedSearch, setInstalledSearch] = useState('')
   const [removal, setRemoval] = useState<{ id: string; name: string; kind: 'uninstall' | 'unlink' | 'delete' }>()
 
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback(async (clearFailure = true): Promise<void> => {
+    if (refreshInFlight.current) return
+    refreshInFlight.current = true
+    const generation = refreshGeneration.current
     try {
-      setSnapshot(await client.state())
-      setFailure(undefined)
+      const next = await client.state()
+      if (generation === refreshGeneration.current) {
+        setSnapshot(next)
+        if (clearFailure) setFailure(undefined)
+      }
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error))
-    }
+      if (generation === refreshGeneration.current && clearFailure) setFailure(error instanceof Error ? error.message : String(error))
+    } finally { refreshInFlight.current = false }
   }, [client])
 
   useEffect(() => {
@@ -135,10 +144,10 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   }, [refresh])
 
   useEffect(() => {
-    if (snapshot === undefined || !TRANSIENT_PHASES.has(snapshot.phase)) return
-    const timer = window.setInterval(() => { void refresh() }, 750)
+    if (!busy && (snapshot === undefined || !TRANSIENT_PHASES.has(snapshot.phase))) return
+    const timer = window.setInterval(() => { void refresh(false) }, 1000)
     return () => { window.clearInterval(timer) }
-  }, [refresh, snapshot])
+  }, [refresh, busy, snapshot?.phase])
 
   const selected = useMemo(() => {
     if (snapshot === undefined) return undefined
@@ -190,21 +199,27 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
     operation: () => Promise<PhoenixLocalModelSnapshot>,
     optimistic?: PhoenixLocalModelPhase,
   ): Promise<void> => {
-    if (busy) return
+    if (operationInFlight.current) return
+    operationInFlight.current = true
+    refreshGeneration.current += 1
     setBusy(true)
     setFailure(undefined)
     if (optimistic !== undefined) {
       setSnapshot(current => current === undefined ? current : { ...current, phase: optimistic })
     }
     try {
-      setSnapshot(await operation())
+      const next = await operation()
+      refreshGeneration.current += 1
+      setSnapshot(next)
     } catch (error) {
-      await refresh()
+      refreshGeneration.current += 1
+      try { setSnapshot(await client.state()) } catch { /* preserve the actionable RPC error */ }
       setFailure(error instanceof Error ? error.message : String(error))
     } finally {
+      operationInFlight.current = false
       setBusy(false)
     }
-  }, [busy, refresh])
+  }, [client])
 
   if (snapshot === undefined) {
     return (
@@ -478,13 +493,13 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
       ) : null}
 
       </div>
-      {snapshot.phase === 'installing' && snapshot.progress !== undefined ? (
+      {snapshot.phase === 'installing' ? (
         <div className={styles['progressBlock']}>
           <div className={styles['progressLabel']}>
             <span>{t('progress')}</span>
-            <span>{percent === undefined ? formatBytes(snapshot.progress.receivedBytes) : `${percent}%`}</span>
+            <span>{percent === undefined ? snapshot.progress === undefined ? t('installing') : formatBytes(snapshot.progress.receivedBytes) : `${percent}%`}</span>
           </div>
-          {percent === undefined ? null : <progress value={percent} max={100} className={styles['progress']} />}
+          {percent === undefined ? <progress className={styles['progress']} /> : <progress value={percent} max={100} className={styles['progress']} />}
         </div>
       ) : null}
 
