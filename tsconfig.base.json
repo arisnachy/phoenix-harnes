@@ -28,6 +28,7 @@
     // not declaration path aliases, keep each package/vendor source compiled
     // under its own tsconfig boundary.
     "paths": {
+      "@phoenix-ai/dsh-tool-sports/src/nhl-lab-research-handoff.ts": ["./packages/core/tool-sports/src/nhl-lab-research-handoff.ts"],
       "@phoenix-ai/cordis": ["./vendor/cordis/src"],
       "@phoenix-ai/cosmokit": ["./vendor/cosmokit/src"],
       "@phoenix-ai/schemastery": ["./vendor/schemastery/src"],
