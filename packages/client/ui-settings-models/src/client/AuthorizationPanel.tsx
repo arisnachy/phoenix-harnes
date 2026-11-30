@@ -18,7 +18,7 @@ import type { ChatGptWebBridgeClient, ChatGptWebSettingsClient } from './chatgpt
 
 type AuthorizationClient = IApiClient['authorization']
 
-type ConnectorFilter = 'all' | 'connected' | 'available'
+type ConnectorFilter = 'all' | 'connected' | 'attention' | 'available'
 
 /** Sanitized Official MCP Registry candidate rendered by the Connectors page. */
 export interface McpRegistryCandidateView {
@@ -1053,6 +1053,20 @@ function CatalogCard({ definition, live, account, mcpRuntime, managed, blenderSt
           ) : null}
         </div>
       </div>
+      {mcpRuntime === undefined && managed === undefined ? null : (
+        <details className={hubStyles['runtimeDetails']}>
+          <summary>{t('hubDetails')}</summary>
+          <dl className={hubStyles['runtimeFacts']}>
+            <dt>{t('hubInstallation')}</dt><dd>{managed === undefined ? t('hubUnmanaged') : t('installedStatus')}</dd>
+            <dt>{t('hubRuntime')}</dt><dd>{mcpRuntime?.status ?? t('runtimeMissingStatus')}</dd>
+            <dt>{t('hubTransport')}</dt><dd>{mcpRuntime?.transport ?? '—'}</dd>
+            <dt>{t('hubTools')}</dt><dd>{mcpRuntime?.toolNames.length ?? '—'}</dd>
+          </dl>
+          {mcpRuntime?.toolNames.length ? <ul className={hubStyles['toolNames']}>
+            {mcpRuntime.toolNames.map(name => <li key={name}>{name}</li>)}
+          </ul> : null}
+        </details>
+      )}
       {authorizationProgress}
     </article>
   )
@@ -1300,6 +1314,7 @@ export function ConnectorsSettingsSection({ api,
   const [refresh, setRefresh] = useState(0)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<ConnectorFilter>('all')
+  const [category, setCategory] = useState('')
   const catalogSearch = useRef<HTMLInputElement>(null)
   useEffect(() => {
     if (launchContext === 'discover') {
@@ -1625,9 +1640,27 @@ export function ConnectorsSettingsSection({ api,
   const novelRegistryCandidates = (registrySnapshot?.candidates ?? []).filter(candidate =>
     !CONNECTOR_CATALOG.some(definition => definition.registryName === candidate.name))
 
-  const visibleRows = catalogRows.filter(({ definition, connected }) => {
+  // A saved installation or grant is not proof of an operational connector.
+  const needsAttention = (row: typeof catalogRows[number]): boolean => !row.connected && (
+    (row.mcpRuntime !== undefined && row.mcpRuntime.status !== 'starting')
+    || (row.managed !== undefined && row.mcpRuntime === undefined)
+    || row.account?.stored !== undefined
+    || row.openClaw?.phase === 'auth-required'
+    || row.openClaw?.phase === 'api-unavailable'
+  )
+  const categories = [...new Set(catalogRows.map(row => row.definition.category))].sort()
+  const counts: Record<ConnectorFilter, number> = {
+    all: catalogRows.length,
+    connected: catalogRows.filter(row => row.connected).length,
+    attention: catalogRows.filter(needsAttention).length,
+    available: catalogRows.filter(row => !row.connected && !needsAttention(row)).length,
+  }
+  const visibleRows = catalogRows.filter(row => {
+    const { definition, connected } = row
     if (filter === 'connected' && !connected) return false
-    if (filter === 'available' && connected) return false
+    if (filter === 'attention' && !needsAttention(row)) return false
+    if (filter === 'available' && (connected || needsAttention(row))) return false
+    if (category !== '' && definition.category !== category) return false
     const needle = query.trim().toLowerCase()
     if (needle.length === 0) return true
     return `${definition.name} ${(definition.aliases ?? []).join(' ')} ${definition.category} ${definition.description} ${definition.capabilities.join(' ')}`.toLowerCase().includes(needle)
@@ -1998,7 +2031,7 @@ export function ConnectorsSettingsSection({ api,
   }
 
   return (
-    <div className={styles['section']}>
+    <div className={`${styles['section']} ${hubStyles['connectorHub']}`} data-phoenix-connector-hub>
       <h2 className={styles['title']}>{connectorT('title')}</h2>
       <p className={styles['intro']}>{connectorT('intro')}</p>
       {authorizationHasVisibleCard || preparingKey === undefined ? null
@@ -2011,7 +2044,9 @@ export function ConnectorsSettingsSection({ api,
             submitAnswer={submitAnswer} cancel={cancel} t={t} />
         </section>
       )}
-      <div className={hubStyles['intelligenceBanner']}>
+      <details className={hubStyles['intelligenceDisclosure']}>
+        <summary>{connectorT('intelligenceTitle')}</summary>
+        <div className={hubStyles['intelligenceBanner']}>
         <div className={hubStyles['intelligenceIcon']} aria-hidden="true">✦</div>
         <div className={hubStyles['intelligenceCopy']}>
           <strong>{connectorT('intelligenceTitle')}</strong>
@@ -2021,8 +2056,9 @@ export function ConnectorsSettingsSection({ api,
           <span>✓ {connectorT('intelligenceAuth')}</span>
           <span>✓ {connectorT('intelligenceOfficial')}</span>
         </div>
-      </div>
-      <p className={hubStyles['safetyNote']}>{connectorT('setupHint')}</p>
+        </div>
+        <p className={hubStyles['safetyNote']}>{connectorT('setupHint')}</p>
+      </details>
       {assistantMail === undefined ? null : <AssistantMailPanel client={assistantMail} />}
 
       {chatGptWeb === undefined || settings === undefined ? null : (
@@ -2193,10 +2229,19 @@ export function ConnectorsSettingsSection({ api,
         </div>
         <div className={hubStyles['toolbar']}>
           <input ref={catalogSearch} className={hubStyles['search']} type="search" aria-label={connectorT('search')} placeholder={connectorT('searchRegistry')} value={query} onChange={(event) => { setQuery(event.target.value) }} />
-          <div className={hubStyles['filters']}>
-            {(['all', 'connected', 'available'] as const).map(value => (
-              <button key={value} type="button" aria-pressed={filter === value} className={filter === value ? hubStyles['filterActive'] : undefined} onClick={() => { setFilter(value) }}>
-                {connectorT(value)}
+          <select className={hubStyles['categorySelect']} aria-label={connectorT('hubCategory')} value={category}
+            onChange={event => { setCategory(event.target.value) }}>
+            <option value="">{connectorT('hubCategory')}</option>
+            {categories.map(value => <option key={value} value={value}>{value}</option>)}
+          </select>
+          <button type="button" className={hubStyles['compactButton']} onClick={() => {
+            setRefresh(current => current + 1); setRuntimeRefresh(current => current + 1)
+          }}>{connectorT('hubRefresh')}</button>
+          <div className={hubStyles['filters']} aria-label={connectorT('catalog')}>
+            {(['all', 'connected', 'attention', 'available'] as const).map(value => (
+              <button key={value} type="button" aria-label={connectorT(value)} aria-pressed={filter === value}
+                className={filter === value ? hubStyles['filterActive'] : undefined} onClick={() => { setFilter(value) }}>
+                {connectorT(value)} <span className={hubStyles['filterCount']} aria-hidden="true">{counts[value]}</span>
               </button>
             ))}
           </div>
