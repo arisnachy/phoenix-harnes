@@ -601,3 +601,21 @@
 :global([data-phoenix-settings-page]) .cardMain { padding: 12px 8px; gap: 5px; }
 :global([data-phoenix-settings-page]) .cardDesc { min-height: 0; }
 :global([data-phoenix-settings-page]) .cardFoot { border-top: 0; }
+
+/* Intelligence profiles — compact, responsive and legible in full settings. */
+:global([data-phoenix-settings-page]) .section { max-width: 1020px; }
+:global([data-phoenix-settings-page]) .cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr)); gap: 10px; grid-auto-rows: auto; }
+:global([data-phoenix-settings-page]) .card { min-height: 0; border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; background: var(--dsw-alias-bg-layer-3); box-shadow: none; }
+:global([data-phoenix-settings-page]) .cardActive { border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 5%, var(--dsw-alias-bg-layer-3)); }
+:global([data-phoenix-settings-page]) .cardActive::before { display: none; }
+:global([data-phoenix-settings-page]) .cardBroken { border-color: var(--dsw-alias-state-error-primary); }
+:global([data-phoenix-settings-page]) .cardMain { min-width: 0; padding: 12px 14px 8px; gap: 6px; }
+.cardActive .cardMain { opacity: 1; color: var(--dsw-alias-label-primary); cursor: default; }
+:global([data-phoenix-settings-page]) .cardHead { min-height: 0; flex-wrap: wrap; gap: 5px; }
+:global([data-phoenix-settings-page]) .cardName { font-size: 14px; }
+:global([data-phoenix-settings-page]) .cardDesc { font-size: 12.5px; line-height: 1.45; min-height: 0; -webkit-line-clamp: 3; }
+:global([data-phoenix-settings-page]) .cardId { padding: 0; background: transparent; font-size: 10px; }
+:global([data-phoenix-settings-page]) .cardFoot { min-height: 0; padding: 3px 8px; background: transparent; }
+:global([data-phoenix-settings-page]) .card:hover:not(.cardActive) { transform: none; box-shadow: none; }
+.searchBar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.searchBar .input { flex: 1; min-width: 160px; }
