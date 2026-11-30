@@ -176,7 +176,7 @@ export class InputHub implements SessionInputResolver {
     let finixTeam = false
     try {
       const preference = window.localStorage.getItem('phoenix.team.avatar-style.default.v1')
-      const selected = preference === 'kira' || preference === 'comic' || preference === 'finix'
+      const selected = preference === 'kira' || preference === 'comic' || preference === 'finix' || preference === 'aurora'
         ? preference : window.localStorage.getItem('phoenix.team.avatar-style.v2:' + sessionId)
       finixTeam = selected === 'finix'
     } catch { /* storage unavailable */ }

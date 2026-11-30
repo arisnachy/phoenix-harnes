@@ -50,6 +50,10 @@ describe('persistent team selection', () => {
       expect(readTeamAvatarStyle('team-persistence-new')).toBe('comic')
       expect(readTeamAvatarStyle('team-persistence-old')).toBe('comic')
       expect(window.localStorage.getItem(key)).toBe('comic')
+      setTeamAvatarStyle('aurora')
+      expect(readTeamAvatarStyle('another-future-chat')).toBe('aurora')
+      expect(readTeamAvatarStyle('team-persistence-old')).toBe('aurora')
+      expect(window.localStorage.getItem(key)).toBe('aurora')
       setTeamAvatarStyle('kira')
       expect(readTeamAvatarStyle('another-future-chat')).toBe('kira')
     } finally {

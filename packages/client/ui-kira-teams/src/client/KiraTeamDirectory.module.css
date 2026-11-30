@@ -102,3 +102,8 @@
 .comicTile{min-width:0;display:grid;place-items:center;padding:4px;border-radius:50%;aspect-ratio:1}
 .comicTile [data-avatar]{width:min(100%,78px);height:auto;aspect-ratio:1}
 @media(max-width:260px){.comicGallery{gap:6px;padding-inline:2px}}
+/* Aurora: quiet, small headshots with the native live status indicator. */
+.auroraGallery{gap:8px;padding:8px 5px 14px;grid-template-columns:repeat(3,minmax(0,1fr));scrollbar-width:thin}
+.auroraGallery .comicTile{padding:3px;border-radius:12px}
+.auroraGallery .comicTile [data-avatar]{width:min(100%,64px);height:auto;aspect-ratio:1}
+.teamSwitcher button{white-space:normal;line-height:1.25;overflow-wrap:anywhere}

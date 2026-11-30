@@ -4,6 +4,7 @@ import { readTeamPortrait, readTeamComicPortrait, subscribeTeamProfiles, type Li
 import type { KiraPortraitKey } from './KiraAgentPortraits.ts'
 import { KIRA_MODERN_STILL_PORTRAITS } from './KiraModernStillPortraits.ts'
 import { bundledComicPortrait } from './KiraComicPortraits.ts'
+import { bundledAuroraPortrait } from './KiraAuroraPortraits.ts'
 import { engineProviderMark } from './model-provider-mark.ts'
 import css from './ModelActivityAvatar.module.css'
 import { FinixFriend, friendFor, friendState, useTeamAvatarStyle } from './FinixFriends.tsx'
@@ -173,7 +174,8 @@ export function ModelEngineBadge({ model, provider, placement = 'avatar' }: {
 }
 
 /** Resolve one KIRA identity to its standalone public portrait asset. */
-export function portraitSrcForKind(kind: ModelAvatarKind, style: 'kira' | 'comic' = 'kira'): string {
+export function portraitSrcForKind(kind: ModelAvatarKind, style: 'kira' | 'comic' | 'aurora' = 'kira'): string {
+  if (style === 'aurora') return bundledAuroraPortrait(kind === 'kira' ? 'kira' : PORTRAIT_ALIAS[kind])
   if (style === 'comic') return bundledComicPortrait(kind === 'kira' ? 'kira' : PORTRAIT_ALIAS[kind])
   if (kind === 'kira') return KIRA_MODERN_STILL_PORTRAITS.kira
   return KIRA_MODERN_STILL_PORTRAITS[PORTRAIT_ALIAS[kind]]
@@ -194,7 +196,7 @@ export interface ModelActivityAvatarProps {
   /** Explicit board persona; wins over the agent-id/model fallbacks. */
   kind?: ModelAvatarKind
   /** Directory preview can pin the style without changing the session preference. */
-  avatarStyleOverride?: 'comic' | 'kira'
+  avatarStyleOverride?: 'comic' | 'kira' | 'aurora'
   /** A roster persona that is available but not currently occupied by a subagent. */
   ready?: boolean
   /** Compact is backward-compatible; card matches the approved board portrait scale. */
@@ -235,7 +237,7 @@ export function ModelActivityAvatar({
   const [personalPortrait, setPersonalPortrait] = useState<{ key: string; url: string }>()
   const portraitKey = avatarStyle + ':' + resolvedKind
   useEffect(() => {
-    if (finixStyle) return
+    if (finixStyle || avatarStyle === 'aurora') return
     const profile: LivingTeamKind = resolvedKind === 'kira' ? 'kira' : PORTRAIT_ALIAS[resolvedKind]
     let alive = true
     let owned: string | undefined
@@ -276,7 +278,7 @@ export function ModelActivityAvatar({
       <span className={css.ring} />
       {finixStyle ? <span className={css.portraitImage} style={{ background: 'transparent' }}><FinixFriend id={friendFor(resolvedKind)} state={friendState({ running, pending, phase, emotion, speaking, listening })} motion={motion !== 'off' && (running || pending || speaking === true || listening === true)} /></span> : <img
         className={css.portraitImage}
-        src={(personalPortrait?.key === portraitKey ? personalPortrait.url : undefined) ?? portraitSrcForKind(resolvedKind, avatarStyle === 'comic' ? 'comic' : 'kira')}
+        src={(personalPortrait?.key === portraitKey ? personalPortrait.url : undefined) ?? portraitSrcForKind(resolvedKind, avatarStyle === 'comic' || avatarStyle === 'aurora' ? avatarStyle : 'kira')}
         alt=""
         draggable={false}
         decoding="async"
