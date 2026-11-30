@@ -1222,6 +1222,19 @@ describe('local capability prompt hydration', () => {
     expect(navigation).toContain('External writes require approval; preserve this custom policy.')
     expect(navigation).not.toContain(bulk)
     expect(navigation).not.toContain('system_runtime_inspect')
+    const goal = { name: 'tool:goal', text: 'Detailed goal procedure. '.repeat(1_000) }
+    const team = { name: 'team:conversation', text: 'Detailed team procedure. '.repeat(1_000) }
+    const smallAssembly = { ...assembly, sections: [...assembly.sections, goal, team] }
+    const small = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 12_288, 3_072, 'Busca un dato público.', false)
+    expect(small.length).toBeLessThan(7_000)
+    expect(small).toContain('External writes require approval; preserve this custom policy.')
+    expect(small).toContain('tool_search')
+    expect(small).not.toContain('Detailed goal procedure.')
+    expect(small).not.toContain('Detailed team procedure.')
+    const goalActive = renderLocalHarnessPrompt({ ...smallAssembly, tools: [...smallAssembly.tools,
+      { name: 'goal_create', description: 'Set a goal', parameters: {} }] })
+    expect(goalActive).toContain(goal.text)
+    expect(goalActive).not.toContain(team.text)
     const codeOnly = renderLocalHarnessPrompt({ ...assembly, tools: [{ name: 'run_code', description: 'Code', parameters: {} }] })
     expect(codeOnly).toContain(sdk)
     const wideAssembly = { ...assembly, sections: [{ name: 'custom:policy', text: 'Preserve approval.' }, { name: 'tools:sdk', text: 'full SDK '.repeat(500) }] }

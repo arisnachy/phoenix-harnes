@@ -38,6 +38,8 @@ export interface Config {
    * variables. Empty text drops the section at render, matching the registry.
    */
   text: string
+  /** Authored persona for the Phoenix Local route. Other routes use text. */
+  localText?: string
   /** Make this persona the complete system prompt, suppressing every other section. */
   complete?: boolean
   /** Suppress dynamic runtime-context snapshots for this persona's agent scope. */
@@ -47,6 +49,7 @@ export interface Config {
 /** Runtime schema for the persona row. */
 export const Config: z<Config> = z.object({
   text: z.string().required(),
+  localText: z.string(),
   complete: z.boolean().default(false),
   includeRuntimeContext: z.boolean().default(true),
 })
@@ -61,7 +64,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.systemPrompt.section({
     name: PERSONA_SECTION,
     order: PERSONA_ORDER,
-    text: config.text,
+    text: ({ requestProvider }) => requestProvider === 'phoenix-local' ? config.localText ?? config.text : config.text,
     ...(config.complete ? { complete: true } : {}),
   }), 'persona.section()')
   if (!(config.includeRuntimeContext ?? true)) ctx.systemPrompt.suppressRuntimeContext()

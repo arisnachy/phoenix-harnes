@@ -18,6 +18,8 @@ For Ollama models whose discovery metadata explicitly lists completion without n
 
 Use the existing logged conversational-tail projection to send only the current human message on an exact standalone local greeting.
 
+The Kira Max preset provides an authored local persona at the resolved request route. It remains compact when the full persona changes. Native discovery defers unoffered built-in team, goal, filesystem, and Windows playbooks, restoring them for relevant requests or tools. The recorded 12,288-token route exposed the failure of recognizing the full persona by its opening phrase.
+
 ## Alternatives considered
 
 **Add more instructions to the local prompt.** Even a correct focused schema still requires a model round trip and depends on function-calling support for an exact operation already determined by the human request.
