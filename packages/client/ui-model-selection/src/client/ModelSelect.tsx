@@ -80,7 +80,7 @@ function ProviderLogo({ providerId, providerName, modelId, modelName }: {
  * @returns the trigger and, while open, the two-level menu.
  */
 export function ModelSelect(
-  { locked, available, directory, load, select, t }:
+  { locked, available, directory, load, select, readStrataActive, t }:
   ModelSelectInjected & { locked: boolean } & PropsLocale<'model'>,
 ) {
   const rawState = useSyncExternalStore(
@@ -89,6 +89,21 @@ export function ModelSelect(
   )
   const state = useMemo(() => projectAntigravitySelector(rawState), [rawState])
   const [open, setOpen] = useState(false)
+  const [activeStrataId, setActiveStrataId] = useState<string | null>(null)
+  const strataId = state.current?.provider === 'phoenix-local' && state.current.model.startsWith('strata:') ? state.current.model : null
+  useEffect(() => {
+    setActiveStrataId(null)
+    if (!available || !strataId || !readStrataActive) return
+    let alive = true, busy = false
+    const refresh = (): void => {
+      if (busy) return
+      busy = true
+      void readStrataActive(strataId).then(active => {if (alive) setActiveStrataId(active ? strataId : null)}).catch(() => {if(alive) setActiveStrataId(null)}).finally(() => {busy = false})
+    }
+    refresh()
+    const timer = setInterval(refresh, 5000)
+    return () => {alive = false; clearInterval(timer)}
+  }, [available,strataId,readStrataActive])
   const [pane, setPane] = useState<Pane>('root')
   const [modelQuery, setModelQuery] = useState('')
   const [effortDraftKey, setEffortDraftKey] = useState<string | null>(null)
@@ -420,6 +435,7 @@ export function ModelSelect(
       >
         {(displayedRoute?.provider === 'phoenix-local' || displayedRoute?.provider === 'phoenix-nexus') && <PhoenixLogo size={17} />}
         <span className={css.triggerLabel}>{modelLabel}</span>
+        {strataId !== null && activeStrataId === strataId && <span className={css.strataActive} title="Strata · active local engine" aria-label="Strata active" data-engine="strata">⚡ Strata</span>}
         {visibleEffort !== undefined && <span className={css.triggerEffort}>{visibleEffort}</span>}
         {codexSpeedAvailable && activeSpeed === 'fast' && <span className={css.triggerEffort}>{speedLabel}</span>}
         <IconChevronDownOutline14 className={clsx(css.chevron, open && css.chevronOpen)} />

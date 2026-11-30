@@ -48,6 +48,11 @@ export type LocalModelCatalogEntry = LocalModelMetadata & (
     ollamaModel: string
   }
   | {
+    backend: 'strata'
+    strataId: string
+    strataModelName: string
+  }
+  | {
     backend: 'llama-server'
     modelFileName: string
     sourceUrl: string
@@ -97,4 +102,6 @@ export interface LocalModelRuntimeSnapshot extends LocalModelPersistentState {
   thinkingCapabilities?: LocalThinkingCapabilities
   /** Models physically present in Ollama, independent of PHOENIX linkage. */
   ollamaInstalledModelIds?: string[]
+  strataInstalledModelIds?: string[]
+  strataActive?: boolean
 }

@@ -131,6 +131,8 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
     selectedModelId: snapshot.selectedModelId,
     installedModelIds: [...snapshot.installedModelIds],
     ...(snapshot.ollamaInstalledModelIds === undefined ? {} : { ollamaInstalledModelIds: [...snapshot.ollamaInstalledModelIds] }),
+    ...(snapshot.strataInstalledModelIds === undefined ? {} : {strataInstalledModelIds:[...snapshot.strataInstalledModelIds]}),
+    ...(snapshot.strataActive === undefined ? {} : {strataActive:snapshot.strataActive}),
     thinking: snapshot.thinking ?? null,
     ...(snapshot.thinkingCapabilities === undefined ? {} : { thinkingCapabilities: snapshot.thinkingCapabilities }),
     phase: snapshot.phase,

@@ -83,7 +83,7 @@ async function saveCache(snapshot: LocalLibrarySnapshot): Promise<void> {
 }
 
 /** Bounded stdio JSON-RPC client. No shell, model downloads or inference calls. */
-function readCatalog(): Promise<unknown> {
+export function callStrataTool(tool: 'strata_models' | 'strata_status' | 'strata_start' | 'strata_stop' | 'strata_install', args: object, timeoutMs = 30_000): Promise<unknown> {
   const control = discoverStrata()
   const root = control.root
   return new Promise((resolve, reject) => {
@@ -91,7 +91,7 @@ function readCatalog(): Promise<unknown> {
       [join(root, 'tools', 'strata_mcp.py'), '--src', root, '--root', control.installRoot],
       { cwd: root, env: controlEnv(control), shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     let buffer = '', bytes = 0, finished = false
-    const timer = setTimeout(() => finish(new Error('Strata catalog timed out')), 30_000)
+    const timer = setTimeout(() => finish(new Error('Strata control timed out')), timeoutMs)
     function finish(error?: Error, result?: unknown): void {
       if (finished) return
       finished = true; clearTimeout(timer)
@@ -123,7 +123,7 @@ function readCatalog(): Promise<unknown> {
           if (msg.id === 1) {
             if (object(result.serverInfo).name !== 'strata') throw new Error('Unexpected MCP server')
             send('notifications/initialized', {})
-            send('tools/call', { name: 'strata_models', arguments: {} }, 2)
+            send('tools/call', { name: tool, arguments: args }, 2)
           } else {
             if (result.isError === true) throw new Error('Strata models unavailable')
             const content = Array.isArray(result.content) ? result.content : []
@@ -141,7 +141,7 @@ export async function searchStrataLibrary(query: string): Promise<LocalLibrarySn
   refreshStrataFeedIfDue()
   if (!cached || cached.stale || Date.now() - Date.parse(cached.fetchedAt) >= ttl) {
     inflight ??= (async () => {
-      const entries = parseStrataLibrary(await readCatalog())
+      const entries = parseStrataLibrary(await callStrataTool('strata_models', {}))
       const snapshot = { entries, fetchedAt: new Date().toISOString() }
       await saveCache(snapshot)
       return snapshot

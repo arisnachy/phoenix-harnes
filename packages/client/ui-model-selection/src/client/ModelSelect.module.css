@@ -619,3 +619,6 @@
     transition: none;
   }
 }
+
+/* Compact, status-backed engine label; no new composer row. */
+.strataActive { display:inline-flex; align-items:center; flex:none; gap:2px; font-size:10px; line-height:1; color:var(--text-secondary, currentColor); white-space:nowrap; opacity:.85; }

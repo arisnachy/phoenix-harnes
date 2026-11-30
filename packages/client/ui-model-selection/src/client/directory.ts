@@ -235,6 +235,11 @@ export class ModelDirectory {
   }
 
   /** Read local state without letting an optional Host-Remote failure break cloud model selection. */
+  async readStrataActive(modelId: string): Promise<boolean> {
+    const state = await this.safeLocalModelState()
+    return state?.selectedModelId === modelId && state.strataActive === true && state.strataInstalledModelIds?.includes(modelId) === true
+  }
+
   private async safeLocalModelState(): Promise<PhoenixLocalInstallState | undefined> {
     if (this.readLocalModelState === undefined) return undefined
     try {
