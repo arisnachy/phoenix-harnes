@@ -16,7 +16,7 @@ export async function sportsEnvWithVaultKey(ctx: Context, env: NodeJS.ProcessEnv
     return env
   }
   if (vault === undefined) return env
-  const resolved = {...env}
+  let resolved: NodeJS.ProcessEnv | undefined
   // Keys are kept in the Host vault and resolved on each tool invocation.
   // No secret is persisted into the sport UI, logs, snapshots or model prompts.
   for (const ref of ['THE_ODDS_API_KEY','THEODDSAPI_API_KEY','THERUNDOWN_API_KEY','SPORTSGAMEODDS_API_KEY',
@@ -27,11 +27,12 @@ export async function sportsEnvWithVaultKey(ctx: Context, env: NodeJS.ProcessEnv
     try {
       const saved = await vault.resolve(ref)
       if (typeof saved?.value === 'string' && saved.value.trim()) {
+        resolved ??= { ...env }
         resolved[ref] = saved.value
       }
     } catch {
       // A missing single vendor credential never disables the other sources.
     }
   }
-  return resolved
+  return resolved ?? env
 }
