@@ -1232,7 +1232,7 @@ describe('local capability prompt hydration', () => {
     expect(small).not.toContain('Detailed goal procedure.')
     expect(small).not.toContain('Detailed team procedure.')
     const goalActive = renderLocalHarnessPrompt({ ...smallAssembly, tools: [...smallAssembly.tools,
-      { name: 'goal_create', description: 'Set a goal', parameters: {} }] })
+      { name: 'create_goal', description: 'Set a goal', parameters: {} }] })
     expect(goalActive).toContain(goal.text)
     expect(goalActive).not.toContain(team.text)
     const codeOnly = renderLocalHarnessPrompt({ ...assembly, tools: [{ name: 'run_code', description: 'Code', parameters: {} }] })
