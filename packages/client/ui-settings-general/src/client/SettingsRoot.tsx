@@ -25,7 +25,7 @@ const groups: readonly Group[] = ['personal', 'ai', 'ecosystem', 'system', 'othe
 const groupById: Readonly<Record<string, Group>> = {
   general: 'personal', profile: 'personal', appearance: 'personal', voice: 'personal', personalization: 'personal',
   models: 'ai', 'models-local': 'ai', 'agents-cli': 'ai', eclipse: 'ai', routing: 'ai', hardware: 'ai', memory: 'ai',
-  'agent-presets': 'ecosystem', connectors: 'ecosystem', plugins: 'ecosystem', tools: 'ecosystem', apps: 'ecosystem', finix: 'ecosystem',
+  'agent-presets': 'ecosystem', connectors: 'ecosystem', mail: 'ecosystem', 'connected-services': 'ecosystem', 'browser-models': 'ai', plugins: 'ecosystem', tools: 'ecosystem', apps: 'ecosystem', finix: 'ecosystem',
   versions: 'system', telemetry: 'system', diagnostics: 'system', security: 'system', storage: 'system', environment: 'system',
 }
 const aliases: Readonly<Record<string, string>> = {
@@ -36,6 +36,9 @@ const aliases: Readonly<Record<string, string>> = {
   'agents-cli': 'cli terminal agente agent account cuenta',
   eclipse: 'codex routing enrutamiento motor',
   connectors: 'mcp oauth openclaw clawhub gateway integración',
+  mail: 'gmail outlook agentmail correo email buzón oauth',
+  'connected-services': 'servicios cuentas oauth api integración',
+  'browser-models': 'chatgpt web navegador browser bridge',
   plugins: 'mcp tools herramientas skills',
   'agent-presets': 'kira agents agentes presets preajustes teams',
   versions: 'update actualización stable main versión runtime',
@@ -55,7 +58,9 @@ function navIcon(id: string) {
   if (id === 'agents-cli') return <svg className={css.navIcon} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 8 4 4-4 4m6 0h4" /></svg>
   if (id === 'models-local') return <svg className={css.navIcon} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" /><path d="M9 9h6v6H9zM8 2v3m8-3v3M8 19v3m8-3v3M2 8h3m-3 8h3m14-8h3m-3 8h3" /></svg>
   if (id === 'agent-presets') return <IconAgentPresetOutline16 className={css.navIcon} size={16} />
-  if (id === 'connectors' || id === 'plugins') return <IconPlugOutline16 className={css.navIcon} size={16} />
+  if (id === 'mail') return <svg className={css.navIcon} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m3 7 9 6 9-6"/></svg>
+  if (id === 'browser-models') return <IconDataOutline16 className={css.navIcon} size={16} />
+  if (id === 'connectors' || id === 'connected-services' || id === 'plugins') return <IconPlugOutline16 className={css.navIcon} size={16} />
   return <IconSettingsOutline16 className={css.navIcon} size={16} />
 }
 
