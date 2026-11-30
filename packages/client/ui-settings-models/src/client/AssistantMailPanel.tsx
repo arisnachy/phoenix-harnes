@@ -1,4 +1,4 @@
-/** Local email enrollment and secret-free job status in the existing Integrations page. */
+/** Agent mailbox enrollment and secret-free job status. */
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import styles from './AssistantMailPanel.module.css'
@@ -172,7 +172,7 @@ export function AssistantMailPanel({ client }: { readonly client: AssistantMailC
     ? READY_STATUS_LABELS[connection] ?? 'Correo verificado · Sin conexión'
     : pendingVerification ? ownerLinkConflict ? 'Vincula propietario' : 'Verifica una vez'
       : ambiguous ? 'Necesita recuperación' : 'Aún sin correo'
-  const statusClass = ready && !providerWarning
+  const statusClass = ready && !providerWarning && ['connected', 'connected-polling'].includes(connection)
     ? `${styles.status} ${styles.statusReady}`
     : pendingVerification || ambiguous || providerWarning
       ? `${styles.status} ${styles.statusWarn}`
@@ -441,12 +441,12 @@ export function AssistantMailPanel({ client }: { readonly client: AssistantMailC
 
   return <section className={styles.mailCard} aria-label="Correo de Kira">
     <div className={styles.hero}>
-      <div className={styles.avatar} aria-hidden="true">K</div>
+      <div className={styles.avatar} aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m4 7 8 6 8-6" /></svg></div>
       <div className={styles.heroCopy}>
         <h3>Correo de Kira</h3>
-        <p>Su buzón propio para recibir encargos y enviarte resultados.</p>
+        <p>Identidad de correo del agente · AgentMail</p>
       </div>
-      <span className={statusClass} role="status">{statusText}</span>
+      <span className={statusClass} role="status" data-connection={connection}>{snapshot === undefined ? 'Consultando estado…' : statusText}</span>
     </div>
 
     {kiraInbox === undefined ? null : <div className={styles.identity}>
@@ -464,6 +464,12 @@ export function AssistantMailPanel({ client }: { readonly client: AssistantMailC
         </button>
       </div>
     </div>}
+
+    {ready ? <div className={styles.mailMeta}>
+      <span>Proveedor: <strong>AgentMail</strong></span>
+      <span>Propietario: <strong>{snapshot?.account.ownerEmail ?? 'No informado'}</strong></span>
+      <span>Remitentes autorizados: <strong>{snapshot?.account.contacts.length ?? 0}</strong></span>
+    </div> : null}
 
     {providerIssue === undefined ? null : <div className={styles.setup}>
       <p className={styles.failure}>
@@ -611,29 +617,24 @@ export function AssistantMailPanel({ client }: { readonly client: AssistantMailC
     </div> : null}
 
     {ready ? <>
-      <p className={styles.help}>
-        Si la PC está apagada, el proveedor conserva los mensajes. Al volver a encender Phoenix,
-        Kira recupera los nuevos y evita volver a ejecutar los ya procesados.
-      </p>
-      <button type="button" className={styles.secondaryButton} disabled={busy}
-        onClick={() => { void operate('create-inbox') }}>
-        Crear otro buzón
-      </button>
-      <p className={styles.help}>
-        Creará otra dirección en la misma cuenta, si la cuota disponible lo permite. No borra el buzón anterior.
-      </p>
+      <div className={styles.mailActions}>
+        <button type="button" className={styles.button} disabled={busy}
+          onClick={() => { void operate('refresh') }}>Comprobar conexión</button>
+        <button type="button" className={styles.secondaryButton} disabled={busy}
+          title="Crea otra dirección si hay cupo. Conserva el buzón anterior."
+          onClick={() => { void operate('create-inbox') }}>Crear otro buzón</button>
+        {!recoveryRequired ? <button type="button" className={styles.secondaryButton}
+          disabled={busy || consoleOwnerConflict}
+          onClick={() => { void operate('recover') }}>Recuperar acceso</button> : null}
+      </div>
+      <p className={styles.help}>Los mensajes se conservan en AgentMail mientras Phoenix está apagado. Crear otro buzón no elimina el anterior.</p>
       {consoleOwnerConflict ? <p className={styles.help}>
         Tu correo ya pertenece a AgentMail Console. No repitas «Recuperar acceso»: confirma la API key validada
         en «API key de AgentMail · verificar o reemplazar» y pulsa «Guardar API y verificar acceso».
         Phoenix conservará el buzón actual si la clave puede leerlo.
       </p> : null}
-      <button type="button" className={styles.secondaryButton}
-        disabled={busy || consoleOwnerConflict}
-        onClick={() => { void operate('recover') }}>
-        Recuperar acceso
-      </button>
       <details className={styles.advanced}>
-        <summary>Opciones</summary>
+        <summary>Permisos y funcionamiento</summary>
         <div className={styles.advancedBody}>
           <label>
             <span className={styles.fieldLabel}>Remitentes autorizados</span>
@@ -711,9 +712,10 @@ export function AssistantMailPanel({ client }: { readonly client: AssistantMailC
     {claimNotice === undefined ? null : <p className={styles.help} role="status">{claimNotice}</p>}
     {failure === undefined ? null : <p className={styles.failure} role="alert">{failure}</p>}
 
-    {snapshot?.jobs.length === 0 ? null : <details className={styles.advanced}>
-      <summary>Actividad reciente</summary>
+    {snapshot === undefined ? null : <details className={styles.advanced}>
+      <summary>Actividad reciente ({snapshot.jobs.length})</summary>
       <div className={styles.jobs}>
+        {snapshot.jobs.length === 0 ? <p className={styles.help}>Todavía no hay encargos por correo.</p> : null}
         {snapshot?.jobs.slice(-5).reverse().map(job => <p className={styles.job} key={job.id}>
           <strong>{job.title}</strong> · {JOB_LABELS[job.state] ?? 'Necesita tu atención'}
           {job.error === undefined ? '' : ` · ${job.error}`}
