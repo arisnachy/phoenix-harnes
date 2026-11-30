@@ -201,6 +201,22 @@ const LOCAL_OVERVIEW_PLAYBOOKS = new Set([
 
 /** Product-owned capability playbooks. Custom sections and independent policies are retained. */
 const LOCAL_GUIDANCE_DOMAINS = [
+  { sections: ['tool:goal'], tools: /^(?:(?:get|create|update)_goal$|phoenix_goal_)/u,
+    intent: /\b(?:goal|objetivo persistente|mision persistente|hasta que se complete)\b/iu },
+  { sections: ['team:conversation'], tools: /^(?:team_|spawn_teammate|list_agents|wait_agent|interrupt_agent|fenix_consult)/u,
+    intent: /\b(?:team|equipo|agentes?|delegate|delega\w*|especialistas?|subagents?)\b/iu },
+  { sections: ['phoenix:windows-proprioception'], tools: /windows|computer|environment_inspect/u,
+    intent: /\b(?:windows|escritorio|desktop|dispositivo|equipo local|cpu|ram|vram|disco)\b/iu },
+  { sections: ['tool:jobs'], tools: /^(?:jobs?|phoenix_job)_/u,
+    intent: /\b(?:job|tarea en segundo plano|ejecutar (?:mi|la) tarea)\b/iu },
+  { sections: ['tool:ralph'], tools: /^ralph$/u, intent: /\bralph\b/iu },
+  { sections: ['app:web-surface'], tools: /browser|chrome|computer|artifact|ui_control/u,
+    intent: /\b(?:browser|naveg\w+|interfaz|pantalla|screenshot|captura)\b/iu },
+  { sections: ['tool:glob'], tools: /^glob$/u, intent: /\bglob\b/iu },
+  { sections: ['tool:grep'], tools: /^grep$/u, intent: /\bgrep\b/iu },
+  { sections: ['tool:read'], tools: /^read$/u, intent: /\b(?:read file|leer archivo)\b/iu },
+  { sections: ['tool:edit'], tools: /^edit$/u, intent: /\b(?:edit file|editar archivo)\b/iu },
+  { sections: ['tool:bash'], tools: /^bash$/u, intent: /\bbash\b/iu },
   { sections: ['tool:computer:embedded-browser'], tools: /browser|chrome|computer|inspect_page|fill_form/u,
     intent: /\b(?:browser|navegador|chrome|formulario|pantalla|screenshot|captura)\b/iu },
   { sections: ['tool:research_search', 'tool:research_federated'], tools: /^research_/u,
@@ -607,11 +623,13 @@ export class ReactLoopAgent implements Agent {
     const localGreeting = fastConversation && this.options.provider === 'phoenix-local'
       && isStandaloneGreeting(directText)
     const omitRuntimeContext = fastConversation || localNavigation !== undefined
+    const requestProvider = this.session.requestContext()?.provider ?? this.options.provider
     // Decide both low-latency paths before prompt assembly. Strict small talk
     // skips tools and runtime context; contextual openers stay tool-free while
     // retaining memory/initiative context and full conversational continuity.
     const assembled = await this.loopCtx.systemPrompt.assemble({
       ...assembleContextFor(this, signal),
+      ...(requestProvider === undefined ? {} : { requestProvider }),
       ...directText.length > 0 ? { incomingUserText: directText } : {},
       ...toolFreeConversation ? { omitTools: true } : {},
       ...omitRuntimeContext ? { omitRuntimeContext: true } : {},
@@ -1087,14 +1105,16 @@ export class ReactLoopAgent implements Agent {
     // Reassemble only the model-facing presentation on a local/cloud transition;
     // the already-committed runtime context and original permissions stay intact.
     const previousPresentation = session.requestContext()?.provider ?? this.options.provider
-    if (tools.length > 0 && (previousPresentation === 'phoenix-local') !== (config.provider === 'phoenix-local')) {
+    if ((previousPresentation === 'phoenix-local') !== (config.provider === 'phoenix-local')) {
+      const omitTools = tools.length === 0
       const latest = boundaryMessages.findLast(message => message.role === 'user' && message.source.kind === 'user')
       const incomingUserText = latest?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? ''
       assembly = await this.loopCtx.systemPrompt.assemble({
-        ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
+        ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true, omitTools,
         ...(incomingUserText === '' ? {} : { incomingUserText }),
       })
       signal.throwIfAborted()
+      if (omitTools && assembly.tools.length > 0) assembly = { ...assembly, tools: [] }
       tools = assembly.tools
       system = renderCacheFriendlyPrompt(assembly)
     }

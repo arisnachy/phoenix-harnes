@@ -12,8 +12,11 @@ async function harness(deploymentPersona: string): Promise<Context> {
 }
 
 /** The rendered text of the persona slot as one scope sees it. */
-async function personaText(ctx: Context, scope?: ScopeKey): Promise<string | undefined> {
-  const assembly = await ctx.systemPrompt.assemble(scope === undefined ? {} : { scope })
+async function personaText(ctx: Context, scope?: ScopeKey, requestProvider?: string): Promise<string | undefined> {
+  const assembly = await ctx.systemPrompt.assemble({
+    ...(scope === undefined ? {} : { scope }),
+    ...(requestProvider === undefined ? {} : { requestProvider }),
+  })
   return assembly.sections.find(section => section.name === PERSONA_SECTION)?.text
 }
 
@@ -34,6 +37,17 @@ describe('the persona row', () => {
 
     expect(await personaText(ctx, key)).toBe('preset identity')
     expect(await personaText(ctx)).toBe('deployment identity')
+  })
+
+  it('uses the authored local persona only for an explicitly local request', async () => {
+    const ctx = await harness('deployment identity')
+    const key: ScopeKey = { agent: 'profiles' }
+    const text = 'Perfiles integrados de inteligencia: ' + 'Detailed playbook. '.repeat(2_000)
+    await createScope(ctx, key).ctx.plugin(Persona, { text, localText: 'Local identity and permissions.' })
+
+    expect(await personaText(ctx, key, 'phoenix-local')).toBe('Local identity and permissions.')
+    expect(await personaText(ctx, key, 'deepseek')).toBe(text)
+    expect(await personaText(ctx, key)).toBe(text)
   })
 
   it('gives two scopes independent personas', async () => {
