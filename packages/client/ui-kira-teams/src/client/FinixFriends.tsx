@@ -16,7 +16,7 @@ export type FriendState = typeof FRIEND_GESTURES[number][0]
 const KEY = 'phoenix.team.avatar-style.v2:'
 const DEFAULT_KEY = 'phoenix.team.avatar-style.default.v1'
 const EVENT = 'phoenix:team-avatar-style'
-export type TeamAvatarStyle = 'kira' | 'comic' | 'finix'
+export type TeamAvatarStyle = 'kira' | 'comic' | 'finix' | 'aurora'
 let fallback: TeamAvatarStyle | undefined
 let activeSession: string | undefined
 export function setFinixActiveSession(id: string | undefined): void {
@@ -28,10 +28,10 @@ export function readTeamAvatarStyle(id = activeSession): TeamAvatarStyle {
   if (typeof window === 'undefined') return 'kira'
   try {
     const preferred = window.localStorage.getItem(DEFAULT_KEY)
-    if (preferred === 'kira' || preferred === 'comic' || preferred === 'finix') return preferred
+    if (preferred === 'kira' || preferred === 'comic' || preferred === 'finix' || preferred === 'aurora') return preferred
     // Preserve earlier per-chat choices until the user makes a new global choice.
     const value = id === undefined ? null : window.localStorage.getItem(KEY + id)
-    return value === 'finix' || value === 'comic' ? value : 'kira'
+    return value === 'finix' || value === 'comic' || value === 'aurora' ? value : 'kira'
   } catch { return fallback ?? 'kira' }
 }
 export function readFinixAvatarStyle(id = activeSession): boolean {
