@@ -2,8 +2,11 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
+import { getLocalModel } from '../src/local-model/catalog.js'
+import { createOllamaToolFallback } from '../src/local-model/ollama-tool-fallback.ts'
 import { startPhoenixLocalProxy } from '../src/local-model/proxy.js'
 import type { LocalModelRuntimeManager } from '../src/local-model/manager.js'
+import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const servers: Server[] = []
 
@@ -24,7 +27,7 @@ async function serve(handler: (request: IncomingMessage, response: ServerRespons
   return server
 }
 
-function manager(url: string, modelId = 'qwen3.5-2b-ollama-q4-k-m'): LocalModelRuntimeManager {
+function manager(url: string, modelId = 'qwen3.5-2b-ollama-q4-k-m', metadata?: LocalModelCatalogEntry): LocalModelRuntimeManager {
   return {
     ensureRunning: async () => url,
     snapshot: () => ({
@@ -33,12 +36,13 @@ function manager(url: string, modelId = 'qwen3.5-2b-ollama-q4-k-m'): LocalModelR
       mode: 'always-on',
       phase: 'running',
     }),
+    ...(metadata === undefined ? {} : { selectedModelMetadata: () => metadata }),
   } as LocalModelRuntimeManager
 }
 
-async function startProxy(ollama: Server, deadline = 2_000): Promise<Server> {
+async function startProxy(ollama: Server, deadline = 2_000, metadata?: LocalModelCatalogEntry): Promise<Server> {
   const proxy = await startPhoenixLocalProxy(Promise.resolve(manager(
-    `http://127.0.0.1:${port(ollama)}/v1`,
+    `http://127.0.0.1:${port(ollama)}/v1`, metadata?.id, metadata,
   )), { port: 0, ollamaDeadlineMs: deadline })
   servers.push(proxy)
   return proxy
@@ -53,6 +57,54 @@ async function captureRequest(request: IncomingMessage): Promise<Record<string, 
 function route(proxy: Server): string {
   return `http://127.0.0.1:${port(proxy)}/v1/chat/completions`
 }
+
+function explicitlyNonToolOllama(): LocalModelCatalogEntry {
+  const model = getLocalModel('qwen3.5-2b-ollama-q4-k-m')
+  if (model?.backend !== 'ollama') throw new Error('Expected installed Ollama fixture')
+  return { ...model, capabilities: ['completion'] }
+}
+
+describe('Phoenix Local constrained tool schema eligibility', () => {
+  it('accepts first-party tool_search, image_generation, skill_search and system_runtime_inspect schemas', () => {
+    const tools = [
+      { type: 'function', function: { name: 'tool_search', parameters: {
+        type: 'object', properties: {
+          query: { type: 'string' }, names: { type: 'array', items: { type: 'string' } },
+          limit: { type: 'integer', minimum: 1, maximum: 16, default: 16 },
+        }, additionalProperties: false,
+      } } },
+      { type: 'function', function: { name: 'image_generation', parameters: {
+        type: 'object', additionalProperties: false, properties: {
+          prompt: { type: 'string' }, brief: { type: 'string' }, objective: { type: 'string' },
+          size: { type: 'string', enum: ['auto', '1024x1024', '1536x1024', '1024x1536'] },
+          quality: { type: 'string', enum: ['auto', 'low', 'medium', 'high'] },
+          background: { type: 'string', enum: ['auto', 'opaque', 'transparent'] },
+          backend: { type: 'string', enum: ['auto', 'codex', 'local', 'free'] },
+        },
+      } } },
+      { type: 'function', function: { name: 'skill_search', parameters: {
+        type: 'object', properties: { query: { type: 'string' }, offset: { type: 'integer' } },
+      } } },
+      { type: 'function', function: { name: 'system_runtime_inspect', parameters: {
+        type: 'object', properties: { query: { type: 'string' }, offset: { type: 'integer' }, limit: { type: 'integer' } },
+      } } },
+    ]
+    const fallback = createOllamaToolFallback(tools)
+    expect(fallback?.tools.map(tool => tool.name)).toEqual([
+      'tool_search', 'image_generation', 'skill_search', 'system_runtime_inspect',
+    ])
+    expect((fallback?.format.properties as Record<string, { items?: { anyOf?: unknown[] } }>).calls?.items?.anyOf)
+      .toHaveLength(4)
+  })
+
+  it('excludes one unsupported tool schema while keeping other safe tools', () => {
+    const fallback = createOllamaToolFallback([
+      { type: 'function', function: { name: 'safe_tool', parameters: { type: 'object', properties: { query: { type: 'string' } } } } },
+      { type: 'function', function: { name: 'pattern_tool', parameters: { type: 'object', properties: { query: { type: 'string', pattern: '^safe' } } } } },
+    ])
+    expect(fallback?.tools.map(tool => tool.name)).toEqual(['safe_tool'])
+  })
+})
 
 afterEach(async () => {
   for (const server of servers.splice(0)) {
@@ -257,6 +309,116 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       ],
       think: false,
     })
+  })
+
+  it('buffers a constrained fallback and emits only a schema-valid offered tool call', async () => {
+    let forwarded: Record<string, unknown> | undefined
+    const ollama = await serve(async (request, response) => {
+      forwarded = await captureRequest(request)
+      const envelope = JSON.stringify({ kind: 'tools', calls: [{ name: 'sumar', arguments: { a: 17, b: 25 } }] })
+      const split = Math.floor(envelope.length / 2)
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      response.write(JSON.stringify({ message: { content: envelope.slice(0, split) }, done: false }) + '\n')
+      response.end(JSON.stringify({
+        message: { content: envelope.slice(split) }, done: true, done_reason: 'stop', prompt_eval_count: 30, eval_count: 20,
+      }) + '\n')
+    })
+    const proxy = await startProxy(ollama, 2_000, explicitlyNonToolOllama())
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: true, max_tokens: 64,
+        messages: [{ role: 'user', content: 'Suma 17 y 25.' }],
+        tools: [{ type: 'function', function: {
+          name: 'sumar', description: 'Sum two integers.',
+          parameters: { type: 'object', properties: { a: { type: 'integer' }, b: { type: 'integer' } }, required: ['a', 'b'], additionalProperties: false },
+        } }],
+      }),
+    })
+    expect(result.status).toBe(200)
+    const sse = await result.text()
+    expect(sse).toContain('"finish_reason":"tool_calls"')
+    expect(sse).toContain('"name":"sumar"')
+    expect(sse).toContain('"arguments":"{\\"a\\":17,\\"b\\":25}"')
+    expect(sse).not.toContain('kind')
+    expect(forwarded).not.toHaveProperty('tools')
+    expect(forwarded).toMatchObject({
+      format: { properties: { calls: { items: { anyOf: [{ properties: { name: { enum: ['sumar'] } } }] } } } },
+    })
+    const forwardedMessages = forwarded?.['messages'] as Array<{ role?: string; content?: string }> | undefined
+    expect(forwardedMessages?.[0]).toMatchObject({ role: 'system' })
+    expect(forwardedMessages?.[0]?.content).toContain('sumar')
+  })
+
+  it('rejects fallback calls whose arguments do not satisfy the offered schema', async () => {
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ message: {
+        role: 'assistant', content: JSON.stringify({ kind: 'tools', calls: [{ name: 'sumar', arguments: { a: '17', b: 25 } }] }),
+      }, done: true, done_reason: 'stop' }))
+    })
+    const proxy = await startProxy(ollama, 2_000, explicitlyNonToolOllama())
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: false, messages: [{ role: 'user', content: 'Suma 17 y 25.' }],
+        tools: [{ type: 'function', function: {
+          name: 'sumar', parameters: { type: 'object', properties: { a: { type: 'integer' }, b: { type: 'integer' } }, required: ['a', 'b'], additionalProperties: false },
+        } }],
+      }),
+    })
+    expect(result.status).toBe(502)
+    expect((await result.json() as { error: { type: string } }).error.type).toBe('invalid_tool_fallback')
+  })
+
+  it('returns validated structured final text without treating it as a tool call', async () => {
+    let forwarded: Record<string, unknown> | undefined
+    const ollama = await serve(async (request, response) => {
+      forwarded = await captureRequest(request)
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ message: {
+        role: 'assistant', content: JSON.stringify({ kind: 'final', text: '17 + 25 = 42' }),
+      }, done: true, done_reason: 'stop', prompt_eval_count: 30, eval_count: 8 }))
+    })
+    const proxy = await startProxy(ollama, 2_000, explicitlyNonToolOllama())
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', stream: false, messages: [{ role: 'user', content: 'Suma 17 y 25.' }],
+        tools: [{ type: 'function', function: { name: 'sumar', parameters: { type: 'object' } } }] }),
+    })
+    expect(result.status).toBe(200)
+    expect(await result.json()).toMatchObject({ choices: [{ message: { content: '17 + 25 = 42' }, finish_reason: 'stop' }] })
+    expect(forwarded).not.toHaveProperty('tools')
+  })
+
+  it('keeps tool_choice none out of the fallback and reports unsupported forced choices', async () => {
+    let forwarded: Record<string, unknown> | undefined
+    let calls = 0
+    const ollama = await serve(async (request, response) => {
+      calls++
+      forwarded = await captureRequest(request)
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ message: { role: 'assistant', content: 'Respuesta normal.' }, done: true, done_reason: 'stop' }))
+    })
+    const proxy = await startProxy(ollama, 2_000, explicitlyNonToolOllama())
+    const tools = [{ type: 'function', function: { name: 'sumar', parameters: { type: 'object' } } }]
+    const none = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', stream: false, tool_choice: 'none', tools,
+        messages: [{ role: 'user', content: 'Hola.' }] }),
+    })
+    expect(none.status).toBe(200)
+    expect(forwarded).not.toHaveProperty('tools')
+    expect(forwarded).not.toHaveProperty('format')
+    const forced = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', stream: false, tool_choice: 'required', tools,
+        messages: [{ role: 'user', content: 'Usa sumar.' }] }),
+    })
+    expect(forced.status).toBe(400)
+    expect((await forced.json() as { error: { type: string } }).error.type).toBe('tool_choice_unsupported')
+    expect(calls).toBe(1)
   })
 
   it('continues a normal local streaming answer once without changing the other providers', async () => {

@@ -60,6 +60,9 @@ const headlessOverlayPath = fileURLToPath(new URL('./fixtures/headless-profile.c
 const headlessSessionExpected = join(snapshotsDir, 'headless-profile', 'session.expected.jsonl')
 const headlessFailureExpected = join(snapshotsDir, 'headless-profile', 'stderr.expected.txt')
 const cliMockLlmPluginPath = fileURLToPath(new URL('./fixtures/cli-mock-llm.ts', import.meta.url))
+const browserNavigationDir = join(snapshotsDir, 'browser-navigation')
+const browserNavigationConfigPath = fileURLToPath(new URL('./fixtures/browser-navigation.cordis.yml', import.meta.url))
+const browserReceiptServerPath = fileURLToPath(new URL('./fixtures/browser-receipt-server.mjs', import.meta.url))
 const refreshing = process.env.DSH_SNAPSHOT === 'refresh'
 
 interface JsonObject {
@@ -303,6 +306,71 @@ describe('headless stream-json snapshots', () => {
     expect(result.stdout).toBe('CLI tool round trip complete: CLI_TOOL_ROUND_TRIP\n')
     expect(result.stderr).toBe('')
   }, LOADER_SMOKE_TEST_TIMEOUT_MS)
+
+  it('opens a known public URL through the real MCP boundary without resolving an LLM model', async () => {
+    const url = 'https://listindiario.com/'
+    const streamExpected = join(browserNavigationDir, 'stream-json.expected.jsonl')
+    let runCwd = ''
+    const result = await runLoaderSmoke({
+      label: 'known local browser navigation headless snapshot',
+      tempDirPrefix: 'headless-snapshot-browser-navigation-',
+      processTimeoutMs: LOADER_SMOKE_TEST_TIMEOUT_MS + 30_000,
+      binScript,
+      libBinScript: binScript,
+      configPath: browserNavigationConfigPath,
+      binArgs: [browserNavigationConfigPath, 'puedes navegar a listin diario'],
+      tsconfigPath,
+      env: {
+        DSH_BROWSER_RECEIPT_SERVER: browserReceiptServerPath,
+        DSH_TELEMETRY_DISABLED: '1',
+        NODE_OPTIONS: '--disable-warning=ExperimentalWarning',
+      },
+      prepare: (cwd) => { runCwd = cwd },
+    })
+
+    expect(result.stderr).toBe('')
+    const records = parseJsonl(result.stdout)
+    const events = records.slice(0, -1).map(record => record.event as JsonObject)
+    const calls = events.filter(event => event.type === 'tool/call')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({
+      type: 'tool/call',
+      data: { name: 'mcp__phoenix_browser__navigate', arguments: JSON.stringify({ url }) },
+    })
+    const toolResult = events.find(event => event.type === 'tool/result')
+    const resultMessage = toolResult?.data as JsonObject | undefined
+    const message = resultMessage?.message as JsonObject | undefined
+    const content = message?.content as JsonObject[] | undefined
+    const toolReceipt = content?.find(block => block.type === 'tool-result')
+    const receiptBlocks = toolReceipt?.content as JsonObject[] | undefined
+    const receiptText = receiptBlocks?.find(block => block.type === 'text')?.text
+    expect(typeof receiptText).toBe('string')
+    expect(JSON.parse(String(receiptText))).toMatchObject({
+      status: 'verified',
+      requestedUrl: url,
+      observedUrl: url,
+    })
+    expect(events.filter(event => event.type === 'assistant/chunk')).toHaveLength(0)
+    expect(events.filter(event => event.type === 'request/header')).toHaveLength(0)
+    expect(events.filter(event => event.type === 'request/context')).toHaveLength(0)
+    const assistantMessages = events.filter(event => event.type === 'assistant/message')
+    expect(assistantMessages).toHaveLength(2)
+    expect(assistantMessages.every((event) => {
+      const data = event.data as JsonObject | undefined
+      const assistant = data?.message as JsonObject | undefined
+      const source = assistant?.source as JsonObject | undefined
+      return source?.provider === 'phoenix-host' && source?.model === 'browser-navigation'
+    })).toBe(true)
+    expect(String(records.at(-1)?.output)).toContain(url)
+    expect(String(records.at(-1)?.output)).toContain('Abrí la página en el navegador y confirmé que cargó.')
+
+    const normalized = normalizeHeadlessStream(result.stdout, runCwd)
+    if (refreshing) {
+      await mkdir(browserNavigationDir, { recursive: true })
+      await writeFile(streamExpected, normalized)
+    }
+    expect(normalized).toBe(await readFile(streamExpected, 'utf8'))
+  }, LOADER_SMOKE_TEST_TIMEOUT_MS + 45_000)
 
   it('prints a terminal model failure through the product headless profile command', async () => {
     const result = await runLoaderSmoke({

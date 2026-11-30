@@ -27,6 +27,9 @@ import type { CodeSdkLanguage } from './code-mode.ts'
 import { renderToolsSdk } from './ts-types.ts'
 import type { ToolSdkSchema } from './ts-types.ts'
 import { renderToolsSdkPy } from './py-types.ts'
+import { parsePublicNavigation, PUBLIC_BROWSER_NAVIGATE } from './public-navigation.ts'
+
+export { parsePublicNavigation, PUBLIC_BROWSER_NAVIGATE, type PublicNavigationRequest } from './public-navigation.ts'
 
 /**
  * Language → SDK-section renderer. The registry looks up the loaded
@@ -140,32 +143,11 @@ function localInitialCapability(text: string): readonly string[] {
   return matched.length === 1 && first !== undefined ? first.preferred.slice(0, 1) : []
 }
 
-const PUBLIC_BROWSER_NAVIGATE = 'mcp__phoenix_browser__navigate'
 const PUBLIC_WEB_SEARCH = 'web_search'
 
 interface PublicNavigation {
   readonly url?: string
   phase: 'start' | 'address-found' | 'settled'
-}
-
-/** Recognize standalone navigation to a URL or an explicitly public website. */
-function publicNavigation(text: string): PublicNavigation | undefined {
-  const request = text.trim().replace(/^(?:por favor|please)[,\s]+/iu, '')
-  const target = /^(?:(?:entra|ingresa|ve|navega)\s+a(?:l)?|(?:go|navigate)\s+to|abre|visita|open|visit)\s+([^\r\n]+)$/iu
-    .exec(request)?.[1]?.trim()
-  if (!target) return undefined
-  const label = localDiscoveryText(target).replace(/[.!?]+$/u, '').trim()
-  if (/^(?:el )?(?:periodico )?listin diario$/u.test(label)) return { url: 'https://listindiario.com/', phase: 'start' }
-  if (/^(?:https?:\/\/\S+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#]\S*)?)$/iu.test(target)) {
-    try {
-      const url = new URL(/^https?:\/\//iu.test(target) ? target : 'https://' + target)
-      if (!url.username && !url.password) return { url: url.href, phase: 'start' }
-    } catch { /* Leave an invalid URL to the normal conversation flow. */ }
-  }
-  const hasAdditionalClause = /\b(?:y|and|luego|then|ademas|tambien|also|as well|while|mientras|despues)\b/u.test(label)
-  if (label.length <= 100 && !hasAdditionalClause
-    && /^(?:(?:el|la|the) )?(?:pagina web|sitio web|website|periodico|diario digital)\s+[\p{L}\p{N} .'-]+$/u.test(label)) return { phase: 'start' }
-  return undefined
 }
 
 /** Local discovery changes model presentation, never execution permissions. */
@@ -1107,9 +1089,9 @@ export class ToolRuntime extends Service {
       const text = message.content.every(block => block.type === 'text')
         ? message.content.map(block => block.text).join(' ')
         : ''
-      const navigation = this.nativeImageFirst.has(agent) ? undefined : publicNavigation(text)
+      const navigation = this.nativeImageFirst.has(agent) ? undefined : parsePublicNavigation(text)
       if (navigation === undefined) this.publicNavigationByScope.delete(agent)
-      else this.publicNavigationByScope.set(agent, navigation)
+      else this.publicNavigationByScope.set(agent, { ...navigation, phase: 'start' })
     })
     // image_generation owns Codex -> local -> free. Once the attempt settles,
     // restore the tools needed to inspect, integrate and publish its result.
