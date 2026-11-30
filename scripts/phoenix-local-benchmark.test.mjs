@@ -1,26 +1,180 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {localEndpoint,benchmarkLocal} from './phoenix-local-benchmark.mjs'
+import {benchmarkLocal, localEndpoint} from './phoenix-local-benchmark.mjs'
 
-test('only literal loopback /v1 endpoints accepted',()=>{
-  assert.equal(localEndpoint('http://127.0.0.1:8080/v1/'),'http://127.0.0.1:8080/v1')
-  for(const input of ['https://example.com/v1','http://localhost:8080/v1','http://127.0.0.1:8080/api','http://user@127.0.0.1/v1']) assert.throws(()=>localEndpoint(input))
+function jsonResponse(data, {status = 200, headers = {}} = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {'content-type': 'application/json', ...headers},
+  })
+}
+
+function streamResponse({text = 'Blue sky', tokens = 10, decodeTokensPerSecond, headers = {}} = {}) {
+  const encoder = new TextEncoder()
+  const body = encoder.encode([
+    ': keepalive\r\n\r\n',
+    'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}\r\n\r\n',
+    `data: {"choices":[{"delta":{"content":${JSON.stringify(text)}}}]}\r\n\r\n`,
+    `data: {"choices":[],"usage":{"completion_tokens":${tokens}}${decodeTokensPerSecond === undefined ? '' : `,"timings":{"predicted_per_second":${decodeTokensPerSecond}}`}}\r\n\r\n`,
+    'data: [DONE]\r\n\r\n',
+  ].join(''))
+  const splitA = Math.min(19, body.byteLength)
+  const splitB = Math.min(103, body.byteLength)
+  return new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(body.slice(0, splitA))
+      controller.enqueue(body.slice(splitA, splitB))
+      controller.enqueue(body.slice(splitB))
+      controller.close()
+    },
+  }), {headers: {'content-type': 'text/event-stream', ...headers}})
+}
+
+test('only literal loopback /v1 endpoints accepted', () => {
+  assert.equal(localEndpoint('http://127.0.0.1:8080/v1/'), 'http://127.0.0.1:8080/v1')
+  for (const input of ['https://example.com/v1', 'http://localhost:8080/v1', 'http://127.0.0.1:8080/api', 'http://user@127.0.0.1/v1']) {
+    assert.throws(() => localEndpoint(input))
+  }
 })
 
-test('synthetic benchmark validates a complete tool exchange without executing tools',async()=>{
-  const calls=[]
-  const responses=[
-    {choices:[{message:{content:'Blue sky'}}],usage:{completion_tokens:10}},
-    {choices:[{message:{content:'Blue sky'}}],usage:{completion_tokens:10}},
-    {choices:[{message:{content:null,tool_calls:[{id:'probe',type:'function',function:{name:'phoenix_probe',arguments:'{"value":7}'}}]}}]},
-    {choices:[{message:{content:'PHOENIX_PROBE_731'}}]},
+test('repeated short and long SSE chats measure TTFT and optional backend decode metrics', async () => {
+  const calls = []
+  const result = await benchmarkLocal({
+    baseURL: 'http://127.0.0.1:8080/v1',
+    model: 'test-model',
+    apiKey: 'local-test-key',
+    fetcher: async (url, options) => {
+      calls.push({url, options})
+      if (options.method === 'GET') {
+        assert.equal(url, 'http://127.0.0.1:8080/v1/phoenix-local/metadata')
+        assert.equal(options.headers.authorization, 'Bearer phoenix-local')
+        return jsonResponse({lastNativePass: {decodeTokensPerSecond: 42.5, observedAtMs: Date.now() + 1000}})
+      }
+      const request = JSON.parse(options.body)
+      assert.equal(options.redirect, 'error')
+      assert.equal(options.headers.authorization, 'Bearer local-test-key')
+      if (request.stream === true) {
+        const isFirstStream = calls.filter(call => call.options.method === 'POST' && call.options.body
+          && JSON.parse(call.options.body).stream === true).length === 1
+        const isSecondStream = calls.filter(call => call.options.method === 'POST' && call.options.body
+          && JSON.parse(call.options.body).stream === true).length === 2
+        return streamResponse({
+          decodeTokensPerSecond: isSecondStream ? 55.5 : undefined,
+          headers: isFirstStream ? {'x-phoenix-local-backend': 'ollama-native'} : {},
+        })
+      }
+      if (request.tools) {
+        if (request.messages.at(-1)?.role === 'tool') {
+          assert.equal(request.messages.at(-1).tool_call_id, 'probe')
+          return jsonResponse({choices: [{message: {content: 'PHOENIX_PROBE_731'}}]})
+        }
+        return jsonResponse({choices: [{message: {
+          content: null,
+          tool_calls: [{id: 'probe', type: 'function', function: {name: 'phoenix_probe', arguments: '{"value":7}'}}],
+        }}]})
+      }
+      throw new Error('Unexpected benchmark request')
+    },
+  })
+
+  assert.equal(result.synthetic, true)
+  assert.equal(result.samples.length, 3)
+  assert.deepEqual(Object.keys(result.samples[0]).sort(), ['elapsedMs', 'endToEndTokensPerSecond', 'outputTokens', 'visibleText'])
+  assert.equal(result.shortChat.samples.length, 3)
+  assert.equal(result.longChat.samples.length, 3)
+  assert.ok(result.longChat.samples.every(sample => sample.visibleText))
+  assert.ok(Number.isFinite(result.shortChat.samples[0].ttftMs))
+  assert.equal(result.shortChat.samples[0].lastNativePassDecodeTokensPerSecond, 42.5)
+  assert.equal(result.shortChat.samples[1].decodeMetricSource, 'response-timings')
+  assert.deepEqual(result.shortChat.summary.backendDecodeTokensPerSecond, {p50: 55.5, p95: 55.5})
+  assert.deepEqual(result.shortChat.summary.lastNativePassDecodeTokensPerSecond, {p50: 42.5, p95: 42.5})
+  assert.ok(result.shortChat.summary.elapsedMs.p50 <= result.shortChat.summary.elapsedMs.p95)
+  assert.ok(result.longChat.summary.ttftMs.p50 <= result.longChat.summary.ttftMs.p95)
+  assert.equal(result.toolRoundTrip, true)
+  assert.equal(calls.filter(call => call.options.method === 'POST').length, 8)
+  assert.equal(calls.filter(call => call.options.method === 'GET').length, 1)
+  const streamed = calls.filter(call => call.options.method === 'POST' && JSON.parse(call.options.body).stream === true)
+  assert.equal(streamed.length, 6)
+  assert.ok(JSON.parse(streamed[3].options.body).messages[0].content.length > 1000)
+})
+
+test('tool probe remains synthetic and does not execute the named tool', async () => {
+  const bodies = []
+  const responses = [
+    {choices: [{message: {tool_calls: [{id: 'probe', type: 'function', function: {name: 'phoenix_probe', arguments: '{"value":7}'}}]}}]},
+    {choices: [{message: {content: 'PHOENIX_PROBE_731'}}]},
   ]
-  const result=await benchmarkLocal({baseURL:'http://127.0.0.1:8080/v1',model:'test-model',fetcher:async(url,options)=>{
-    calls.push({url,options})
-    return {ok:true,json:async()=>responses.shift()}
-  }})
-  assert.equal(result.toolRoundTrip,true)
-  assert.equal(calls.length,4)
-  assert.equal(calls[0].options.redirect,'error')
-  assert.equal(JSON.parse(calls[3].options.body).messages[2].tool_call_id,'probe')
+  let streamed = 0
+  const result = await benchmarkLocal({
+    baseURL: 'http://127.0.0.1:8080/v1',
+    model: 'test-model',
+    repeats: 2,
+    fetcher: async (_url, options) => {
+      const body = JSON.parse(options.body)
+      bodies.push(body)
+      if (body.stream === true) {
+        streamed++
+        return streamResponse()
+      }
+      return jsonResponse(responses.shift())
+    },
+  })
+  assert.equal(result.toolRoundTrip, true)
+  assert.equal(streamed, 4)
+  const toolCalls = bodies.filter(body => body.tools)
+  assert.equal(toolCalls.length, 2)
+  assert.equal(toolCalls[1].messages[2].tool_call_id, 'probe')
+})
+
+test('bad repeat counts and failed local inference are rejected', async () => {
+  await assert.rejects(() => benchmarkLocal({baseURL: 'http://127.0.0.1:8080/v1', model: 'test', repeats: 1}), /Repeats/)
+  await assert.rejects(() => benchmarkLocal({
+    baseURL: 'http://127.0.0.1:8080/v1',
+    model: 'test',
+    repeats: 2,
+    fetcher: async () => new Response('unavailable', {status: 503}),
+  }), /HTTP 503/)
+})
+
+test('profile mode retains its quick non-streaming output contract', async () => {
+  const calls = []
+  const result = await benchmarkLocal({
+    baseURL: 'http://127.0.0.1:8080/v1',
+    model: 'test-model',
+    profile: true,
+    fetcher: async (_url, options) => {
+      const request = JSON.parse(options.body)
+      calls.push(request)
+      assert.equal(request.stream, undefined)
+      if (request.tools && request.messages.at(-1)?.role === 'tool') {
+        return jsonResponse({choices: [{message: {content: 'PHOENIX_PROBE_731'}}]})
+      }
+      if (request.tools) {
+        return jsonResponse({choices: [{message: {
+          content: null,
+          tool_calls: [{id: 'probe', type: 'function', function: {name: 'phoenix_probe', arguments: '{"value":7}'}}],
+        }}]})
+      }
+      return jsonResponse({choices: [{message: {content: 'Blue sky'}}], usage: {completion_tokens: 10}})
+    },
+  })
+  assert.deepEqual(Object.keys(result).sort(), ['endpoint', 'metricNote', 'model', 'samples', 'synthetic', 'toolRoundTrip'])
+  assert.equal(calls.length, 4)
+  assert.equal(result.samples.length, 2)
+  assert.equal(result.toolRoundTrip, true)
+})
+
+test('cancels an SSE response when event parsing fails', async () => {
+  let cancelled = false
+  const badStream = () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('data: not-json\n\n')) },
+    cancel() { cancelled = true },
+  }), {headers: {'content-type': 'text/event-stream'}})
+  await assert.rejects(() => benchmarkLocal({
+    baseURL: 'http://127.0.0.1:8080/v1',
+    model: 'test-model',
+    repeats: 2,
+    fetcher: async () => badStream(),
+  }), /Invalid local SSE event/)
+  assert.equal(cancelled, true)
 })

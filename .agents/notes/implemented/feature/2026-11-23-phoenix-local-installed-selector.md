@@ -19,3 +19,9 @@ Project the Host inventory into concrete local rows. Verify and activate the cho
 ## Consequences
 
 The chat picker displays the active model and installed alternatives without navigating to Settings. Local runtime selection remains shared across sessions. Cloud selection behavior is unchanged.
+
+The local proxy bounds admission at the shared Host boundary. A queued turn must
+still target the selected model when it is admitted. A lifetime lease protects
+the model while forwarding. Disconnecting removes queued work and aborts
+stream forwarding.
+See [the local inference performance notes](../../../../docs/phoenix-local-adaptive-acceleration.md#measuring-local-inference).

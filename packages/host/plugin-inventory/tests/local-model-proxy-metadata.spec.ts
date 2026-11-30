@@ -8,6 +8,8 @@ import {
   PHOENIX_LOCAL_METADATA_PATH,
   PHOENIX_LOCAL_MODEL_HEADER,
   PHOENIX_LOCAL_PROXY_AUTHORIZATION,
+  PHOENIX_LOCAL_STRATA_BENCHMARK_PATH,
+  PHOENIX_LOCAL_STRATA_STATUS_PATH,
   startPhoenixLocalProxy,
 } from '../src/local-model/proxy.js'
 
@@ -73,6 +75,54 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       maxTokens: getLocalModel(QWEN_ID)?.maxTokens,
     })
     expect(startCalls).toBe(0)
+  })
+
+  it('keeps Strata diagnostics authenticated and never wakes a backend for them', async () => {
+    let startCalls = 0
+    const proxy = await startProxy(runtimeManager(QWEN_ID, async () => {
+      startCalls += 1
+      return 'http://127.0.0.1:9/v1'
+    }))
+    const base = `http://127.0.0.1:${port(proxy)}/v1`
+    const headers = { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION }
+    expect((await fetch(base + PHOENIX_LOCAL_STRATA_STATUS_PATH)).status).toBe(401)
+    expect((await fetch(base + PHOENIX_LOCAL_STRATA_BENCHMARK_PATH, { headers })).status).toBe(405)
+    expect((await fetch(base + PHOENIX_LOCAL_STRATA_STATUS_PATH, { headers })).status).toBe(409)
+    expect((await fetch(base + PHOENIX_LOCAL_STRATA_BENCHMARK_PATH, { method: 'POST', headers })).status).toBe(409)
+    expect(startCalls).toBe(0)
+  })
+
+  it('holds a second completion at the proxy until the first stream ends', async () => {
+    let markStarted!: () => void
+    const started = new Promise<void>((resolve) => { markStarted = resolve })
+    let firstResponse: ServerResponse | undefined
+    let requestCount = 0
+    const backend = await serve((_req, response) => {
+      if (++requestCount === 1) {
+        firstResponse = response
+        response.writeHead(200, { 'content-type': 'text/event-stream' })
+        response.write('data: {"choices":[]}\n\n')
+        markStarted()
+        return
+      }
+      response.end('second request')
+    })
+    const proxy = await startProxy(runtimeManager(GEMMA_ID, async () => `http://127.0.0.1:${port(backend)}/v1`))
+    const url = `http://127.0.0.1:${port(proxy)}/v1/chat/completions`
+    const send = () => fetch(url, {
+      method: 'POST',
+      body: JSON.stringify({ messages: [], stream: true }),
+    })
+    const first = send()
+    await started
+    const second = send()
+    const active = await first
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(requestCount).toBe(1)
+    firstResponse?.end('data: [DONE]\n\n')
+    await active.text()
+    await expect((await second).text()).resolves.toBe('second request')
+    expect(requestCount).toBe(2)
   })
 
   it('returns 409 for an unknown selected model in metadata', async () => {
