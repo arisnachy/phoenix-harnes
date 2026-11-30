@@ -79,6 +79,10 @@ The official real-account MCP is the pinned Streamable HTTP server `https://agen
 
 Testing offers local PAPER and a separate authenticated Binance Spot Testnet adapter (`https://testnet.binance.vision`). For Spot Testnet, set dedicated `PHOENIX_BINANCE_TESTNET_API_KEY` and `PHOENIX_BINANCE_TESTNET_API_SECRET` in the Host (never in chat); `binance_testnet_account` verifies the test-funds account, and `binance_testnet_order` submits one capped fake-funds order only after specific user intent and one-shot Phoenix approval. Kira first asks the user to choose Testing or Real, then distinguishes PAPER from Spot Testnet.
 
+## Windows host probes
+
+Native Reality Context probes run from the user home directory. A probe that outlives a Host restart cannot hold its retired runtime as the working directory.
+
 ## Model Experience
 
 ### Projected capability metadata and operating protocol
@@ -145,7 +149,3 @@ The projected catalog and proactivity protocol are cache-friendly while source s
 - Durable mission tracing requires a live agent session; direct unit-level runner calls without one remain unrecorded and are not production proof.
 - Legacy scheduled email identities remain configuration references requiring authorized mail tools. The local assistant mailbox separately enrolls an included-domain AgentMail account; live signup and verification require the owner and provider availability. Incoming task text is bounded; attachments are not automatically executed.
 - Surprise visibility hides unrevealed content from ordinary task listings and compact tool presentation, but the durable ledger intentionally remains auditable to an authorized operator.
-
-## Windows host probes
-
-Native Reality Context probes run from the user home directory. A probe that outlives a Host restart cannot hold its retired runtime as the working directory.
