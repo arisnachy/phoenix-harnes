@@ -700,3 +700,11 @@ export interface LocalLibrarySnapshot {
   readonly fetchedAt: string
   readonly stale?: boolean
 }
+
+/** Browser-safe state of a Host-owned Strata maintenance operation. */
+export type StrataOperation = 'bootstrap' | 'check' | 'update'
+export interface StrataJob {
+  readonly phase: 'idle' | 'running' | 'success' | 'error'
+  readonly action?: StrataOperation
+  readonly message?: string
+}
