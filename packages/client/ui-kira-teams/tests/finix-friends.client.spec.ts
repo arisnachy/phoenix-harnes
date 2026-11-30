@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import { FRIENDS, FRIEND_GESTURES, friendFor, friendState, finixNameKey, finixFriendName, readTeamAvatarStyle, setTeamAvatarStyle } from '../src/client/FinixFriends.tsx'
 
