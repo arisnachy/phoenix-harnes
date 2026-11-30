@@ -18,7 +18,7 @@ export type PhoenixLocalModelPhase =
 export interface PhoenixLocalModelCatalogEntry {
   readonly id: string
   readonly displayName: string
-  readonly backend?: 'ollama' | 'llama-server'
+  readonly backend?: 'ollama' | 'llama-server' | 'strata'
   readonly sizeBytes: number
   readonly estimatedRamBytes: number
   readonly contextWindow: number

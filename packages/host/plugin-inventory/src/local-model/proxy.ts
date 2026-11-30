@@ -79,7 +79,19 @@ export function rewriteOllamaOpenAiBody(
   model: LocalModelCatalogEntry | undefined,
   thinking: LocalThinking = false,
 ): Uint8Array<ArrayBuffer> | undefined {
-  if (body === undefined || model?.backend !== 'ollama' || !model.ollamaModel) return body
+  if (body === undefined || model === undefined || model.backend === 'llama-server') return body
+  if (model.backend === 'strata') {
+    if (suffix.split('?')[0] !== '/chat/completions') throw new Error('Strata route supports chat completions only')
+    const value = JSON.parse(Buffer.from(body).toString('utf8')) as Record<string,unknown>
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Strata request')
+    const requested = value.max_tokens ?? value.max_completion_tokens
+    value.model = model.strataModelName
+    value.max_tokens = typeof requested === 'number' && Number.isFinite(requested) && requested > 0 ? Math.min(Math.floor(requested),model.maxTokens) : model.maxTokens
+    delete value.max_completion_tokens
+    delete value.max_output_tokens
+    return new Uint8Array(Buffer.from(JSON.stringify(value),'utf8'))
+  }
+  if (!model.ollamaModel) return body
   const route = suffix.split('?')[0]
   if (route !== '/chat/completions' && route !== '/responses') return body
   const original = JSON.parse(Buffer.from(body).toString('utf8')) as unknown
@@ -238,7 +250,7 @@ async function forward(
     response.once('close', () => { clientClosed.abort() })
     // Larger GGUF prompts need time for CPU prefill. Renew the idle deadline
     // on each nonempty upstream chunk. Nonstreaming cannot report progress.
-    const isGgufChat = selected.backend === 'llama-server' && request.method === 'POST'
+    const isGgufChat = (selected.backend === 'llama-server' || selected.backend === 'strata') && request.method === 'POST'
       && suffix.split('?')[0] === '/chat/completions' && body !== undefined
     const ggufStreaming = isGgufChat && (JSON.parse(Buffer.from(body).toString('utf8')) as { stream?: unknown } | null)?.stream === true
     const idleMs = nativeChat?.stream === true ? (options.ollamaDeadlineMs ?? OLLAMA_STREAM_IDLE_TIMEOUT_MS)
@@ -267,6 +279,7 @@ async function forward(
       : new URL('/api/chat', backendBaseUrl), {
       method: request.method ?? 'POST',
       headers: requestHeaders(request),
+      ...(selected.backend === 'strata' ? {redirect:'error' as const} : {}),
       ...(forwardedBody === undefined ? {} : { body: forwardedBody }),
       signal,
     })

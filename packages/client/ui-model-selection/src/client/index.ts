@@ -138,6 +138,7 @@ export function apply(ctx: ClientContext): void {
       return {
         available,
         directory: directory.store,
+        readStrataActive: modelId => directory.readStrataActive(modelId),
         load: () => {
           if (available) directory.load().catch(() => { /* surfaced on the store */ })
         },

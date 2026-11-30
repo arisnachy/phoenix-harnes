@@ -110,6 +110,12 @@ export interface OllamaDiscoveredModel {
 }
 
 const ollamaDiscovered = new Map<string, LocalModelCatalogEntry>()
+const strataDiscovered = new Map<string, LocalModelCatalogEntry>()
+export function synchronizeStrataCatalog(models: readonly LocalModelCatalogEntry[]): string[] {
+  strataDiscovered.clear()
+  for (const model of models) if (model.backend === 'strata') strataDiscovered.set(model.id,model)
+  return [...strataDiscovered.keys()]
+}
 
 export function validOllamaTag(tag: string): boolean {
   return tag.length > 0 && tag.length <= 160
@@ -183,7 +189,7 @@ export const DEFAULT_LOCAL_MODEL_ID = QWEN_35_2B_OLLAMA.id
  * @returns The supported Phoenix Local model catalog.
  */
 export function getLocalModelCatalog(): readonly LocalModelCatalogEntry[] {
-  return [...LOCAL_MODEL_CATALOG.map(model => ollamaDiscovered.get(model.id) ?? model),
+  return [...strataDiscovered.values(), ...LOCAL_MODEL_CATALOG.map(model => ollamaDiscovered.get(model.id) ?? model),
     ...[...ollamaDiscovered.values()].filter(model => !LOCAL_MODEL_CATALOG.some(staticModel => staticModel.id === model.id))]
 }
 
@@ -193,7 +199,7 @@ export function getLocalModelCatalog(): readonly LocalModelCatalogEntry[] {
  * @returns The matching catalog entry, when supported.
  */
 export function getLocalModel(modelId: string): LocalModelCatalogEntry | undefined {
-  return ollamaDiscovered.get(modelId) ?? LOCAL_MODEL_CATALOG.find(entry => entry.id === modelId)
+  return strataDiscovered.get(modelId) ?? ollamaDiscovered.get(modelId) ?? LOCAL_MODEL_CATALOG.find(entry => entry.id === modelId)
 }
 
 /**
