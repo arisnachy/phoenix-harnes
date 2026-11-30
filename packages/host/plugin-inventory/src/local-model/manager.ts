@@ -74,6 +74,8 @@ export interface LocalModelRuntimeManager {
   selectedModelMetadata?(): LocalModelCatalogEntry | undefined
   subscribe(listener: (snapshot: LocalModelRuntimeSnapshot) => void): () => void
   install(modelId: string): Promise<LocalModelRuntimeSnapshot>
+  /** Accept a long download without holding the client RPC open. */
+  beginInstall?(modelId: string): LocalModelRuntimeSnapshot
   start(): Promise<LocalModelRuntimeSnapshot>
   ensureRunning(): Promise<string>
   /** Hold a lease until the proxy finishes forwarding a request. */
@@ -128,6 +130,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private ensureRunningPromise: Promise<string> | undefined
   private inferenceCount = 0
   private strataInstallPromise: Promise<void> | undefined
+  private installJob: Promise<void> | undefined
   private removalInProgress = false
   private selectedRemoval = false
   private lastOllamaCatalogRead = 0
@@ -145,7 +148,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   snapshot(): LocalModelRuntimeSnapshot {
-    return cloneSnapshot(this.current)
+    const snapshot = cloneSnapshot(this.current)
+    return this.installJob !== undefined && snapshot.phase !== 'installing' && snapshot.phase !== 'starting' && snapshot.phase !== 'stopping'
+      ? { ...snapshot, phase: 'installing' } : snapshot
   }
 
   /** Effective metadata before either model fitting or managed server startup.
@@ -265,6 +270,12 @@ class RuntimeManager implements LocalModelRuntimeManager {
     for (const listener of this.listeners) listener(publicSnapshot)
   }
 
+  private installStage(stage: NonNullable<LocalModelRuntimeSnapshot['installation']>['stage']): void {
+    const { progress: _progress, ...rest } = this.current
+    if (rest.installation === undefined) return
+    this.publish({ ...rest, installation: { ...rest.installation, stage } })
+  }
+
   private publishPhase(phase: LocalModelRuntimeSnapshot['phase']): void {
     this.publish({ ...this.current, phase })
   }
@@ -313,8 +324,26 @@ class RuntimeManager implements LocalModelRuntimeManager {
     return { archivePath, runtimeDir, executablePath }
   }
 
+  beginInstall(modelId: string): LocalModelRuntimeSnapshot {
+    this.assertNoRemoval()
+    if (this.installJob !== undefined || this.strataInstallPromise !== undefined || this.ensureRunningPromise !== undefined || this.inferenceCount > 0 || ['installing', 'starting', 'stopping'].includes(this.current.phase)) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Ya hay una instalación, cambio de motor o respuesta en curso.')
+    }
+    const { error: _error, progress: _progress, ...clean } = this.current
+    this.current = { ...clean, installation: { modelId, stage: 'preparing' } }
+    const job = this.install(modelId).then(() => {
+      if (!modelId.startsWith('strata:')) this.installStage(this.current.phase === 'error' ? 'failed' : 'complete')
+    }, error => {
+      this.publishError(fault(error, 'install-failed', 'No se pudo instalar el modelo local.'))
+      this.installStage('failed')
+    }).finally(() => { if (this.installJob === job) { this.installJob = undefined; this.publish(this.current) } })
+    this.installJob = job
+    return this.snapshot()
+  }
+
   async install(modelId: string): Promise<LocalModelRuntimeSnapshot> {
     this.assertNoRemoval()
+    if (this.installJob !== undefined || this.inferenceCount > 0 || ['installing', 'starting', 'stopping'].includes(this.current.phase)) throw new LocalModelRuntimeFault('local-model-busy', 'El motor local está ocupado.')
     if (this.strataInstallPromise) throw new LocalModelRuntimeFault('local-model-busy','Strata ya está preparando un modelo.')
     if (modelId.startsWith('strata:')) return this.installStrata(modelId)
     const requested = getLocalModel(modelId)
@@ -334,11 +363,14 @@ class RuntimeManager implements LocalModelRuntimeManager {
           if (!(error instanceof LocalModelRuntimeFault)
             || error.code !== 'ollama-model-missing'
             || this.dependencies.pullOllamaModel === undefined) throw error
+          this.installStage('model-download')
           await this.dependencies.pullOllamaModel(model.ollamaModel, (progress) => {
             if (this.current.phase === 'installing') this.publish({ ...this.current, progress })
           })
+          this.installStage('verifying')
           await this.dependencies.probeOllamaModel(model.ollamaModel)
         }
+        this.installStage('verifying')
         this.lastOllamaCatalogRead = 0
         await this.refreshCatalog()
         const actual = getLocalModelCatalog().find(entry => entry.backend === 'ollama'
@@ -348,7 +380,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
         await this.savePersistent({ ...this.persistent, selectedModelId: modelId, installedModelIds })
         this.publishPhase('ready')
         await this.refreshThinking()
-        if (this.current.mode === 'always-on') await this.start()
+        if (this.current.mode === 'always-on') { this.installStage('activating'); await this.start() }
         return this.snapshot()
       } catch (error) {
         const runtimeError = fault(error, 'ollama-unavailable', 'No fue posible conectar con el Qwen instalado en Ollama.')
@@ -365,11 +397,13 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
     const { archivePath, runtimeDir, executablePath } = this.runtimePaths()
     const modelPath = this.modelPath(modelId)
+    if (this.current.phase === 'running' || this.server !== undefined) await this.stop()
     this.publish({ ...this.current, phase: 'installing', progress: { receivedBytes: 0 } })
     try {
       await this.dependencies.mkdir(this.dependencies.paths.downloadsDir, { recursive: true })
       await this.dependencies.mkdir(this.dependencies.paths.modelsDir, { recursive: true })
       await this.dependencies.mkdir(this.dependencies.paths.runtimesDir, { recursive: true })
+      this.installStage('runtime-download')
       await this.dependencies.downloadArtifact({
         sourceUrl: runtime.sourceUrl,
         destinationPath: archivePath,
@@ -379,11 +413,13 @@ class RuntimeManager implements LocalModelRuntimeManager {
           if (this.current.phase === 'installing') this.publish({ ...this.current, progress })
         },
       })
+      this.installStage('runtime-extract')
       await this.dependencies.remove(runtimeDir, { recursive: true, force: true })
       await this.dependencies.extractArchive(archivePath, runtimeDir)
       if (!await this.dependencies.pathExists(executablePath)) {
         throw new LocalModelRuntimeFault('runtime-invalid', 'llama-server no apareció después de extraer el runtime verificado.')
       }
+      this.installStage('model-download')
       await this.dependencies.downloadArtifact({
         sourceUrl: model.sourceUrl,
         destinationPath: modelPath,
@@ -393,10 +429,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
           if (this.current.phase === 'installing') this.publish({ ...this.current, progress })
         },
       })
+      this.installStage('verifying')
       const installedModelIds = [...new Set([...this.persistent.installedModelIds, modelId])]
       await this.savePersistent({ ...this.persistent, selectedModelId: modelId, installedModelIds })
       this.publish({ ...this.current, phase: 'ready' })
-      if (this.current.mode === 'always-on') await this.start()
+      if (this.current.mode === 'always-on') { this.installStage('activating'); await this.start() }
       return this.snapshot()
     } catch (error) {
       const runtimeError = fault(error, 'install-failed', 'No se pudo instalar Phoenix Local.')
@@ -411,17 +448,21 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
     if (this.current.phase === 'running' || this.server) await this.stop()
     this.publishPhase('installing')
+    this.installStage('strata-setup')
     const operation = (async () => {
       try {
         const model = await installStrataArtifact(modelId)
+        this.installStage('verifying')
         const ids = synchronizeStrataCatalog(await listInstalledStrataModels(true))
         if (!ids.includes(model.id)) throw new Error('Strata model disappeared after setup')
         await this.savePersistent({...this.persistent,selectedModelId:model.id,thinking:null,installedModelIds:[...new Set([...this.persistent.installedModelIds,model.id])]})
         const {thinkingCapabilities:_old,error:_error,progress:_progress,...rest} = this.current
         this.publish({...rest,phase:'ready',strataInstalledModelIds:ids,strataActive:false})
-        if (this.persistent.mode !== 'off') await this.ensureRunning()
+        if (this.persistent.mode !== 'off') { this.installStage('activating'); await this.ensureRunning() }
+        this.installStage('complete')
       } catch (error) {
         this.publishError(fault(error,'strata-install-failed','Strata no pudo preparar la variante seleccionada; consulta el diagnóstico oficial.'))
+        this.installStage('failed')
       }
     })()
     this.strataInstallPromise = operation
@@ -611,7 +652,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async ensureRunning(): Promise<string> {
-    if (this.selectedRemoval) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
+    if (this.selectedRemoval || (this.installJob !== undefined && this.current.phase !== 'ready' && this.current.phase !== 'running')) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
     if (this.persistent.mode === 'off') {
       throw new LocalModelRuntimeFault('local-model-disabled', 'Phoenix Local está apagado en Settings.')
     }
@@ -675,7 +716,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   acquireInference(modelId: string): () => void {
-    if (this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
+    if (this.installJob !== undefined || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está cambiando. Reintenta la solicitud.')
     }
     this.inferenceCount++
@@ -698,7 +739,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   private async removeModel(modelId: string, physicalOllama: boolean): Promise<LocalModelRuntimeSnapshot> {
     this.assertNoRemoval()
-    if (['installing', 'starting', 'stopping'].includes(this.current.phase) || this.ensureRunningPromise !== undefined) {
+    if (this.installJob !== undefined || ['installing', 'starting', 'stopping'].includes(this.current.phase) || this.ensureRunningPromise !== undefined) {
       throw new LocalModelRuntimeFault('local-model-busy', 'Espera a que termine el cambio de estado del motor.')
     }
     const model = getLocalModel(modelId)
@@ -771,7 +812,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   async setDefaultModel(modelId: string, installedOnly = false): Promise<LocalModelRuntimeSnapshot> {
     this.assertNoRemoval()
-    if (this.strataInstallPromise) throw new LocalModelRuntimeFault('local-model-busy','Strata está preparando un modelo.')
+    if (this.strataInstallPromise || this.installJob) throw new LocalModelRuntimeFault('local-model-busy','Hay una instalación de modelo en curso.')
     if (getLocalModel(modelId) === undefined) await this.refreshCatalog()
     const model = getLocalModel(modelId)
     if (model === undefined) throw new LocalModelRuntimeFault('unknown-model', `Modelo local desconocido: ${modelId}`)

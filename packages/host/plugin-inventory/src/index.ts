@@ -137,6 +137,7 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
     thinking: snapshot.thinking ?? null,
     ...(snapshot.thinkingCapabilities === undefined ? {} : { thinkingCapabilities: snapshot.thinkingCapabilities }),
     phase: snapshot.phase,
+    ...(snapshot.installation === undefined ? {} : { installation: { ...snapshot.installation } }),
     ...snapshot.progress === undefined ? {} : { progress: { ...snapshot.progress } },
     ...snapshot.error === undefined ? {} : { error: { ...snapshot.error } },
     catalog: getLocalModelCatalog().map(model => ({
@@ -419,6 +420,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
   @Remote('localModelState')
   async localModelState(): Promise<PhoenixLocalModelSnapshot> {
     const local = await this.localModel
+    const current = local.snapshot()
+    if (['installing', 'starting', 'stopping'].includes(current.phase)) return publicLocalSnapshot(current)
     await local.refreshCatalog()
     return publicLocalSnapshot(await local.refreshThinking())
   }
@@ -1018,7 +1021,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
    */
   @Remote('installLocalModel')
   async installLocalModel(request: PhoenixLocalModelRequest): Promise<PhoenixLocalModelSnapshot> {
-    return publicLocalSnapshot(await (await this.localModel).install(request.modelId))
+    const local = await this.localModel
+    return publicLocalSnapshot(local.beginInstall ? local.beginInstall(request.modelId) : await local.install(request.modelId))
   }
 
   /**

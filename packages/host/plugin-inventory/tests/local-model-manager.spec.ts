@@ -487,3 +487,43 @@ describe('hot model removal', () => {
     expect(server.stop).not.toHaveBeenCalled()
   })
 })
+
+
+it('accepts a long install immediately, rejects duplicate requests, and publishes completion', async () => {
+  const { dependencies } = harness()
+  const id = 'gemma-4-e2b-it-q4-0'
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  vi.mocked(dependencies.downloadArtifact).mockImplementationOnce(async request => {
+    await gate
+    return { path: request.destinationPath, bytes: request.expectedSizeBytes ?? 0 }
+  })
+  const manager = await createLocalModelRuntimeManager(dependencies)
+  expect(manager.beginInstall!(id).phase).toBe('installing')
+  expect(() => manager.beginInstall!(id)).toThrow(/instalación/)
+  release()
+  await vi.waitFor(() => expect(manager.snapshot().phase).toBe('ready'))
+  expect(manager.snapshot().installedModelIds).toContain(id)
+})
+
+it('publishes a rejected queued install and allows retry', async () => {
+  const { dependencies } = harness()
+  const manager = await createLocalModelRuntimeManager(dependencies)
+  expect(manager.beginInstall!('unknown-model-id').phase).toBe('installing')
+  await vi.waitFor(() => expect(manager.snapshot().phase).toBe('error'))
+  expect(manager.snapshot().error?.code).toBe('unknown-model')
+  expect(manager.beginInstall!('gemma-4-e2b-it-q4-0').error).toBeUndefined()
+  await vi.waitFor(() => expect(manager.snapshot().phase).toBe('ready'))
+})
+
+
+it('publishes the exact installation target and stage, then the completed receipt', async () => {
+  const { dependencies } = harness()
+  const manager = await createLocalModelRuntimeManager(dependencies)
+  const id = 'gemma-4-e2b-it-q4-0'
+  const stages: string[] = []
+  manager.subscribe(value => { if (value.installation) stages.push(value.installation.stage) })
+  expect(manager.beginInstall!(id).installation?.modelId).toBe(id)
+  await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe('complete'))
+  expect(stages).toEqual(expect.arrayContaining(['runtime-download', 'runtime-extract', 'model-download', 'verifying', 'complete']))
+})
