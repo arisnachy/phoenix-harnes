@@ -201,7 +201,7 @@ const LOCAL_OVERVIEW_PLAYBOOKS = new Set([
 
 /** Product-owned capability playbooks. Custom sections and independent policies are retained. */
 const LOCAL_GUIDANCE_DOMAINS = [
-  { sections: ['tool:goal'], tools: /^(?:goal|phoenix_goal)_/u,
+  { sections: ['tool:goal'], tools: /^(?:(?:get|create|update)_goal$|phoenix_goal_)/u,
     intent: /\b(?:goal|objetivo persistente|mision persistente|hasta que se complete)\b/iu },
   { sections: ['team:conversation'], tools: /^(?:team_|spawn_teammate|list_agents|wait_agent|interrupt_agent|fenix_consult)/u,
     intent: /\b(?:team|equipo|agentes?|delegate|delega\w*|especialistas?|subagents?)\b/iu },
@@ -209,7 +209,7 @@ const LOCAL_GUIDANCE_DOMAINS = [
     intent: /\b(?:windows|escritorio|desktop|dispositivo|equipo local|cpu|ram|vram|disco)\b/iu },
   { sections: ['tool:jobs'], tools: /^(?:jobs?|phoenix_job)_/u,
     intent: /\b(?:job|tarea en segundo plano|ejecutar (?:mi|la) tarea)\b/iu },
-  { sections: ['tool:ralph'], tools: /^ralph_/u, intent: /\bralph\b/iu },
+  { sections: ['tool:ralph'], tools: /^ralph$/u, intent: /\bralph\b/iu },
   { sections: ['app:web-surface'], tools: /browser|chrome|computer|artifact|ui_control/u,
     intent: /\b(?:browser|naveg\w+|interfaz|pantalla|screenshot|captura)\b/iu },
   { sections: ['tool:glob'], tools: /^glob$/u, intent: /\bglob\b/iu },
