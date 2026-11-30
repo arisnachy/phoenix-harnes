@@ -5,7 +5,7 @@ import { discoverStrata, ensureStrataControl, holdStrataLifecycle, waitForStrata
 import type { LocalModelCatalogEntry } from './types.js'
 
 type Row = Record<string, unknown>
-type StrataEntry = Extract<LocalModelCatalogEntry, {backend:'strata'}>
+type StrataEntry = Extract<LocalModelCatalogEntry, { backend:'strata' }>
 const obj = (v: unknown): Row => v && typeof v === 'object' && !Array.isArray(v) ? v as Row : {}
 const rows = (v: unknown): Row[] => Array.isArray(v) ? v.map(obj) : []
 const idOk = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/u.test(v)
@@ -34,7 +34,7 @@ export function parseInstalledStrata(catalog: unknown, status: unknown): StrataE
   return result
 }
 
-let cache: {at:number; entries:StrataEntry[]} | undefined
+let cache: { at:number; entries:StrataEntry[] } | undefined
 let pending: Promise<StrataEntry[]> | undefined
 /** No install side effects from the general model selector; a missing engine is harmless. */
 export async function listInstalledStrataModels(fresh = false): Promise<StrataEntry[]> {
@@ -44,9 +44,9 @@ export async function listInstalledStrataModels(fresh = false): Promise<StrataEn
   pending = (async () => {
     try {
       const catalog = await callStrataTool('strata_models', {})
-      const status = await callStrataTool('strata_status', {hardware:false})
+      const status = await callStrataTool('strata_status', { hardware:false })
       const entries = parseInstalledStrata(catalog, status)
-      cache = {at:Date.now(), entries}
+      cache = { at:Date.now(), entries }
       return entries
     } catch { cache = undefined; return [] }
   })().finally(() => { pending = undefined })
@@ -60,49 +60,253 @@ export function strataHealthMatches(value: unknown, model: StrataEntry): boolean
 export async function checkStrataHealth(baseUrl: string, model: StrataEntry): Promise<boolean> {
   if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u.test(baseUrl)) return false
   try {
-    const response = await fetch(new URL('/health', baseUrl), {signal:AbortSignal.timeout(3000), redirect:'error'})
+    const response = await fetch(new URL('/health', baseUrl), { signal:AbortSignal.timeout(3000), redirect:'error' })
     return response.ok && strataHealthMatches(await response.json(), model)
   } catch { return false }
 }
+
+/** GPU fields copied from Strata's host report without aggregating unified memory. */
+export interface StrataGpuResourceProfile {
+  name?: string
+  vendor?: string
+  index?: number
+  vramGb?: number
+  unifiedGb?: number
+  uma?: boolean
+}
+
+/** Values are copied from Strata's host report; RAM and GPU memory stay separate. */
+export interface StrataResourceProfile {
+  os?: string
+  machine?: string
+  hostRamGb?: number
+  pageFileGb?: number
+  diskFreeGb?: number
+  cpu?: { name?: string; cores?: number; threads?: number }
+  gpus: StrataGpuResourceProfile[]
+}
+
+/** Read-only status for one verified managed Strata model and loopback port. */
+export interface StrataRuntimeStatus {
+  backend: 'strata'
+  status: 'running' | 'not-running' | 'identity-mismatch' | 'unavailable'
+  port: number
+  model: { id: string; name: string; contextWindow: number }
+  engineVersion?: string
+  engineBackend?: string
+  engineVendor?: string
+  busy?: boolean
+  queued?: number
+  resourceProfile?: StrataResourceProfile
+  error?: { code: string }
+}
+
+/** Bounded explicit benchmark result for one verified managed Strata model. */
+export interface StrataBenchmarkResult {
+  backend: 'strata'
+  status: 'completed' | 'busy' | 'not-running' | 'identity-mismatch' | 'failed'
+  port: number
+  model: { id: string; name: string; contextWindow: number }
+  benchmark?: {
+    maxTokens: number
+    promptTokens?: number
+    outputTokens?: number
+    wallSeconds?: number
+    promptTokensPerSecond?: number
+    outputTokensPerSecond?: number
+    wallTokensPerSecond?: number
+    finishReason?: string
+  }
+  error?: { code: string }
+}
+
+const finite = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+const shortText = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.length > 0 && value.length <= 120 ? value : undefined
+const reportModel = (model: StrataEntry) => ({ id: model.id, name: model.strataModelName, contextWindow: model.contextWindow })
+function validPort(port: number): boolean { return Number.isSafeInteger(port) && port >= 1024 && port <= 65535 }
+function runtimeRow(value: unknown, port: number): Row | undefined {
+  return rows(obj(value).running).find(row => row.port === port && row.other !== true)
+}
+function queuedCount(row: Row): number | undefined {
+  const value = finite(obj(row.activity).queued)
+  return value === undefined ? undefined : Math.floor(value)
+}
+function resourceProfile(value: unknown): StrataResourceProfile | undefined {
+  const hardware = obj(value)
+  if (!Object.keys(hardware).length) return undefined
+  const os = shortText(hardware.os)
+  const machine = shortText(hardware.machine)
+  const hostRamGb = finite(hardware.ram_gb)
+  const pageFileGb = finite(hardware.page_file_gb)
+  const diskFreeGb = finite(hardware.disk_free_gb)
+  const cpu = obj(hardware.cpu)
+  const name = shortText(cpu.name)
+  const cores = finite(cpu.cores)
+  const threads = finite(cpu.threads)
+  const gpus = rows(hardware.gpus).slice(0, 16).map((gpu) => {
+    const name = shortText(gpu.name)
+    const vendor = shortText(gpu.vendor)
+    const index = finite(gpu.index)
+    const vramGb = finite(gpu.vram_gb)
+    const unifiedGb = finite(gpu.unified_gb)
+    return {
+      ...(name === undefined ? {} : { name }),
+      ...(vendor === undefined ? {} : { vendor }),
+      ...(index === undefined ? {} : { index }),
+      ...(vramGb === undefined ? {} : { vramGb }),
+      ...(unifiedGb === undefined ? {} : { unifiedGb }),
+      ...(typeof gpu.uma === 'boolean' ? { uma: gpu.uma } : {}),
+    }
+  })
+  return {
+    ...(os === undefined ? {} : { os }),
+    ...(machine === undefined ? {} : { machine }),
+    ...(hostRamGb === undefined ? {} : { hostRamGb }),
+    ...(pageFileGb === undefined ? {} : { pageFileGb }),
+    ...(diskFreeGb === undefined ? {} : { diskFreeGb }),
+    ...(Object.keys(cpu).length ? { cpu: {
+      ...(name === undefined ? {} : { name }),
+      ...(cores === undefined ? {} : { cores }),
+      ...(threads === undefined ? {} : { threads }),
+    } } : {}),
+    gpus,
+  }
+}
+
+async function readStrataStatus(
+  model: StrataEntry,
+  port: number,
+  hardware: boolean,
+): Promise<{ value: Row; row: Row | undefined; health: boolean }> {
+  const value = obj(await callStrataTool('strata_status', { port, hardware }))
+  const row = runtimeRow(value, port)
+  const health = row ? await checkStrataHealth(`http://127.0.0.1:${port}/v1`, model) : false
+  return { value, row, health }
+}
+
+/** Read only the exact managed loopback process; does not start, stop, or benchmark it.
+ * @param model Exact installed Strata catalog entry selected by the Host.
+ * @param port Managed Strata loopback port.
+ * @returns A serializable status with verified identity and available host resources.
+ */
+export async function getStrataRuntimeStatus(model: StrataEntry, port: number): Promise<StrataRuntimeStatus> {
+  const base = { backend: 'strata' as const, port, model: reportModel(model) }
+  if (!validPort(port)) return { ...base, status: 'unavailable', error: { code: 'invalid_port' } }
+  try {
+    const { value, row, health } = await readStrataStatus(model, port, true)
+    if (!row) return { ...base, status: 'not-running' }
+    if (!health) return { ...base, status: 'identity-mismatch' }
+    const queued = queuedCount(row)
+    const profile = resourceProfile(value.hardware)
+    const engineVersion = shortText(row.engine_version)
+    const engineBackend = shortText(row.engine_backend)
+    const engineVendor = shortText(obj(value.hardware).engine_vendor)
+    return {
+      ...base, status: 'running',
+      ...(engineVersion ? { engineVersion } : {}),
+      ...(engineBackend ? { engineBackend } : {}),
+      ...(engineVendor ? { engineVendor } : {}),
+      ...(typeof row.busy === 'boolean' ? { busy: row.busy } : {}),
+      ...(queued === undefined ? {} : { queued }),
+      ...(profile ? { resourceProfile: profile } : {}),
+    }
+  } catch {
+    return { ...base, status: 'unavailable', error: { code: 'status_unavailable' } }
+  }
+}
+
+/** Explicit, bounded probe of the already loaded exact Strata model.
+ * @param model Exact installed Strata catalog entry selected by the Host.
+ * @param port Managed Strata loopback port.
+ * @returns A serializable measured result or a typed busy/failure status.
+ */
+export async function runStrataBenchmark(model: StrataEntry, port: number): Promise<StrataBenchmarkResult> {
+  const base = { backend: 'strata' as const, port, model: reportModel(model) }
+  if (!validPort(port)) return { ...base, status: 'failed', error: { code: 'invalid_port' } }
+  try {
+    const preflight = await readStrataStatus(model, port, false)
+    if (!preflight.row) return { ...base, status: 'not-running' }
+    if (!preflight.health) return { ...base, status: 'identity-mismatch' }
+    if (preflight.row.busy === true || (queuedCount(preflight.row) ?? 0) > 0) return { ...base, status: 'busy' }
+    const result = obj(await callStrataTool('strata_benchmark', { port, max_tokens: 64 }, 120_000))
+    const after = await readStrataStatus(model, port, false)
+    if (!after.row) return { ...base, status: 'not-running' }
+    if (!after.health) return { ...base, status: 'identity-mismatch' }
+    const promptTokens = finite(result.prompt_tokens)
+    const outputTokens = finite(result.output_tokens)
+    const wallSeconds = finite(result.wall_s)
+    const promptTokensPerSecond = finite(result.prompt_tok_s)
+    const outputTokensPerSecond = finite(result.output_tok_s)
+    const wallTokensPerSecond = finite(result.wall_tok_s)
+    const finishReason = shortText(result.finish_reason)
+    return {
+      ...base, status: 'completed',
+      benchmark: {
+        maxTokens: 64,
+        ...(promptTokens === undefined ? {} : { promptTokens }),
+        ...(outputTokens === undefined ? {} : { outputTokens }),
+        ...(wallSeconds === undefined ? {} : { wallSeconds }),
+        ...(promptTokensPerSecond === undefined ? {} : { promptTokensPerSecond }),
+        ...(outputTokensPerSecond === undefined ? {} : { outputTokensPerSecond }),
+        ...(wallTokensPerSecond === undefined ? {} : { wallTokensPerSecond }),
+        ...(finishReason === undefined ? {} : { finishReason }),
+      },
+    }
+  } catch {
+    // Strata reports MCP ToolError for a busy benchmark, so re-read its status
+    // to distinguish that expected refusal from an unavailable benchmark.
+    try {
+      const current = await readStrataStatus(model, port, false)
+      if (!current.row) return { ...base, status: 'not-running' }
+      if (!current.health) return { ...base, status: 'identity-mismatch' }
+      if (current.row.busy === true || (queuedCount(current.row) ?? 0) > 0) return { ...base, status: 'busy' }
+    } catch { /* keep the sanitized failure below */ }
+    return { ...base, status: 'failed', error: { code: 'benchmark_failed' } }
+  }
+}
 /** Start only the exact locally prepared variant. Never claim a foreign server or force-stop a model. */
-export async function startInstalledStrata(model: StrataEntry, port: number): Promise<{baseUrl:string;pid?:number;stop:()=>Promise<void>}> {
+export async function startInstalledStrata(
+  model: StrataEntry,
+  port: number,
+): Promise<{ baseUrl: string; pid?: number; stop: () => Promise<void> }> {
   await waitForStrataMaintenance(180_000)
   if (freemem() < 2e9) throw new Error('Insufficient free host memory for Strata')
   const release = holdStrataLifecycle()
   let handedOff = false
   try {
-  const fresh = (await listInstalledStrataModels(true)).find(x => x.id === model.id)
-  if (!fresh || fresh.contextWindow !== model.contextWindow || fresh.strataModelName !== model.strataModelName) {
-    throw new Error('Strata compatibility or context changed; select the model again')
-  }
-  const status = obj(await callStrataTool('strata_status', {hardware:false}))
-  if (rows(status.running).length || status.loading || obj(status.install).running === true) {
-    throw new Error('Another Strata process is running or being installed; no process was stopped')
-  }
-  const baseUrl = 'http://127.0.0.1:' + port + '/v1'
-  let owned = false
-  try {
-    const result = obj(await callStrataTool('strata_start', {model:model.strataId, port, wait_seconds:180}, 200_000))
-    const server = obj(result.server)
-    const loading = obj(result.loading)
-    owned = (positive(server.pid) && server.port === port) || (positive(loading.pid) && loading.port === port)
-    if (!owned) throw new Error('Strata did not confirm a new managed process')
-    const end = Date.now() + 60_000
-    while (!(await checkStrataHealth(baseUrl,model))) {
-      if (Date.now() >= end) throw new Error('Strata did not report the expected loaded model and context')
-      await new Promise(resolve => setTimeout(resolve, 1500))
+    const fresh = (await listInstalledStrataModels(true)).find(x => x.id === model.id)
+    if (!fresh || fresh.contextWindow !== model.contextWindow || fresh.strataModelName !== model.strataModelName) {
+      throw new Error('Strata compatibility or context changed; select the model again')
     }
-    const pid = positive(server.pid) ? server.pid : positive(loading.pid) ? loading.pid : undefined
-    handedOff = true
-    return {baseUrl, ...(pid === undefined ? {} : {pid}), stop:async () => {
+    const status = obj(await callStrataTool('strata_status', { hardware:false }))
+    if (rows(status.running).length || status.loading || obj(status.install).running === true) {
+      throw new Error('Another Strata process is running or being installed; no process was stopped')
+    }
+    const baseUrl = 'http://127.0.0.1:' + port + '/v1'
+    let owned = false
+    try {
+      const result = obj(await callStrataTool('strata_start', { model:model.strataId, port, wait_seconds:180 }, 200_000))
+      const server = obj(result.server)
+      const loading = obj(result.loading)
+      owned = (positive(server.pid) && server.port === port) || (positive(loading.pid) && loading.port === port)
+      if (!owned) throw new Error('Strata did not confirm a new managed process')
+      const end = Date.now() + 60_000
+      while (!(await checkStrataHealth(baseUrl,model))) {
+        if (Date.now() >= end) throw new Error('Strata did not report the expected loaded model and context')
+        await new Promise(resolve => setTimeout(resolve, 1500))
+      }
+      const pid = positive(server.pid) ? server.pid : positive(loading.pid) ? loading.pid : undefined
+      handedOff = true
+      return { baseUrl, ...(pid === undefined ? {} : { pid }), stop:async () => {
       // Official MCP owns PID/start-time validation; never use force.
-      await callStrataTool('strata_stop', {port,force:false}, 120_000)
-      release()
-    }}
-  } catch (error) {
-    if (owned) await callStrataTool('strata_stop', {port,force:false}, 120_000).catch(() => undefined)
-    throw error
-  }
+        await callStrataTool('strata_stop', { port,force:false }, 120_000)
+        release()
+      } }
+    } catch (error) {
+      if (owned) await callStrataTool('strata_stop', { port,force:false }, 120_000).catch(() => undefined)
+      throw error
+    }
   } finally { if (!handedOff) release() }
 }
 
@@ -118,27 +322,27 @@ export async function installStrataArtifact(modelId: string): Promise<StrataEntr
     if (existing) return existing
     const catalog = obj(await callStrataTool('strata_models', {}))
     const match = rows(catalog.families).flatMap(family => rows(family.sizes).filter(row => row.id === id)
-      .map(row => ({family,row}))).find(({family,row}) => family.available !== false && row.offered !== false)
+      .map(row => ({ family,row }))).find(({ family,row }) => family.available !== false && row.offered !== false)
     if (!match || typeof match.family.family !== 'string' || typeof match.row.model !== 'string'
       || !supported(match.row.on_this_pc) || freemem() < 2e9) throw new Error('Strata did not confirm that this variant fits this PC')
-    const args = {family:match.family.family,model:match.row.model}
-    const status = obj(await callStrataTool('strata_status',{hardware:false}))
+    const args = { family:match.family.family,model:match.row.model }
+    const status = obj(await callStrataTool('strata_status',{ hardware:false }))
     if (rows(status.running).length || status.loading) throw new Error('A Strata model is running; installation did not interrupt it')
     const job = obj(status.install)
     if (job.running === true) {
       if (job.family !== args.family || job.model !== args.model) throw new Error('Another Strata model is being installed')
     } else {
       // The library confirmation authorizes this exact variant only, not another model or an arbitrary command.
-      const plan = obj(obj(await callStrataTool('strata_install',{...args,confirm:false},60_000)).plan)
+      const plan = obj(obj(await callStrataTool('strata_install',{ ...args,confirm:false },60_000)).plan)
       if (plan.family !== args.family || plan.model !== args.model || plan.disk_short || !positive(plan.context)) {
         throw new Error('Official Strata setup plan was not safe or did not match the requested variant')
       }
-      await callStrataTool('strata_install',{...args,context:plan.context,confirm:true},60_000)
+      await callStrataTool('strata_install',{ ...args,context:plan.context,confirm:true },60_000)
     }
     const end = Date.now() + 4 * 60 * 60_000
     while (Date.now() < end) {
       await new Promise(resolve => setTimeout(resolve, 5000))
-      const current = obj(obj(await callStrataTool('strata_status',{hardware:false},60_000)).install)
+      const current = obj(obj(await callStrataTool('strata_status',{ hardware:false },60_000)).install)
       if (current.running === true) {
         if (current.family !== args.family || current.model !== args.model) throw new Error('Strata installation identity changed')
         continue

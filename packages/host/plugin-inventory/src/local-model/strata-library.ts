@@ -44,7 +44,7 @@ export function parseStrataLibrary(value: unknown): LocalLibraryEntry[] {
       const fit = label(row.on_this_pc)
       entries.set(id, { name: title + ' · ' + model, url: upstream,
         strataId: id, strataInstalled: row.installed === true, strataOffered: offered,
-        ...((fit === 'fits' || fit === 'may run slower') && (offered || row.installed === true) ? {installId:'strata:' + id} : {}),
+        ...((fit === 'fits' || fit === 'may run slower') && (offered || row.installed === true) ? { installId:'strata:' + id } : {}),
         strataUpdate: row.update_available === true,
         ...(downloadGb === undefined ? {} : { downloadGb }),
         ...(memoryGb === undefined ? {} : { memoryGb }),
@@ -63,7 +63,7 @@ async function loadCache(): Promise<LocalLibrarySnapshot | undefined> {
     if (info.size > maxOutput) return undefined
     const raw = object(JSON.parse(await readFile(cachePath, 'utf8')))
     if (typeof raw.fetchedAt !== 'string' || !Number.isFinite(Date.parse(raw.fetchedAt)) || !Array.isArray(raw.entries)) return undefined
-    const entries = raw.entries.slice(0, 1000).flatMap(item => {
+    const entries = raw.entries.slice(0, 1000).flatMap((item) => {
       const row = object(item); const id = label(row.strataId); const name = label(row.name)
       if (!id || !name || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/u.test(id)) return []
       const downloadGb = size(row.downloadGb); const memoryGb = size(row.memoryGb)
@@ -85,7 +85,7 @@ async function saveCache(snapshot: LocalLibrarySnapshot): Promise<void> {
 }
 
 /** Bounded official stdio JSON-RPC client. No shell or arbitrary tool names. */
-export function callStrataTool(tool: 'strata_models' | 'strata_status' | 'strata_start' | 'strata_stop' | 'strata_install', args: object, timeoutMs = 30_000): Promise<unknown> {
+export function callStrataTool(tool: 'strata_models' | 'strata_status' | 'strata_benchmark' | 'strata_start' | 'strata_stop' | 'strata_install', args: object, timeoutMs = 30_000): Promise<unknown> {
   const control = discoverStrata()
   const root = control.root
   return new Promise((resolve, reject) => {
