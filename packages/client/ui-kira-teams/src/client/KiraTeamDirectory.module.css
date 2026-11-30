@@ -94,3 +94,11 @@
 .person{gap:12px}
 @media(max-width:280px){.friendsGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.teamSwitcher button{font-size:11px}}
 @media(prefers-reduced-motion:reduce){.friendTile{transition:none}}
+
+/* Comic gallery: one scroll region, no import instructions or duplicate biographies. */
+.comicGallery{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+ scrollbar-width:thin;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;
+ gap:12px;padding:8px 5px 16px}
+.comicTile{min-width:0;display:grid;place-items:center;padding:4px;border-radius:50%;aspect-ratio:1}
+.comicTile [data-avatar]{width:min(100%,78px);height:auto;aspect-ratio:1}
+@media(max-width:260px){.comicGallery{gap:6px;padding-inline:2px}}
