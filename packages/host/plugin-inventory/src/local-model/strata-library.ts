@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { discoverStrata, controlEnv, refreshStrataFeedIfDue } from './strata-manager.ts'
+import { discoverStrata, controlEnv, refreshStrataFeedIfDue, ensureStrataControl } from './strata-manager.ts'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { LocalLibraryEntry, LocalLibrarySnapshot } from '../types.ts'
@@ -10,6 +10,7 @@ const upstream = 'https://github.com/Niko1221/Strata'
 const maxOutput = 4_000_000
 const ttl = 5 * 60_000
 let cached: LocalLibrarySnapshot | undefined
+export function invalidateStrataLibrary(): void { cached = undefined }
 let inflight: Promise<LocalLibrarySnapshot> | undefined
 
 function object(value: unknown): Record<string, unknown> {
@@ -43,6 +44,7 @@ export function parseStrataLibrary(value: unknown): LocalLibraryEntry[] {
       const fit = label(row.on_this_pc)
       entries.set(id, { name: title + ' · ' + model, url: upstream,
         strataId: id, strataInstalled: row.installed === true, strataOffered: offered,
+        ...((fit === 'fits' || fit === 'may run slower') && (offered || row.installed === true) ? {installId:'strata:' + id} : {}),
         strataUpdate: row.update_available === true,
         ...(downloadGb === undefined ? {} : { downloadGb }),
         ...(memoryGb === undefined ? {} : { memoryGb }),
@@ -82,7 +84,7 @@ async function saveCache(snapshot: LocalLibrarySnapshot): Promise<void> {
   finally { await rm(temp, { force: true }).catch(() => undefined) }
 }
 
-/** Bounded stdio JSON-RPC client. No shell, model downloads or inference calls. */
+/** Bounded official stdio JSON-RPC client. No shell or arbitrary tool names. */
 export function callStrataTool(tool: 'strata_models' | 'strata_status' | 'strata_start' | 'strata_stop' | 'strata_install', args: object, timeoutMs = 30_000): Promise<unknown> {
   const control = discoverStrata()
   const root = control.root
@@ -138,6 +140,7 @@ export function callStrataTool(tool: 'strata_models' | 'strata_status' | 'strata
 }
 
 export async function searchStrataLibrary(query: string): Promise<LocalLibrarySnapshot> {
+  await ensureStrataControl()
   refreshStrataFeedIfDue()
   if (!cached || cached.stale || Date.now() - Date.parse(cached.fetchedAt) >= ttl) {
     inflight ??= (async () => {

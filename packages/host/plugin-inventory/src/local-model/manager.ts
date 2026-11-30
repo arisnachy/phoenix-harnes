@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { synchronizeStrataCatalog } from './catalog.js'
-import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata } from './strata-runtime.ts'
+import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact } from './strata-runtime.ts'
 import { managedRequiredMemory } from './context-plan.js'
 import { availableParallelism } from 'node:os'
 import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, type OllamaDiscoveredModel } from './catalog.js'
@@ -123,6 +123,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private contextPlan: { modelId: string; contextWindow: number } | undefined
   private ensureRunningPromise: Promise<string> | undefined
   private inferenceCount = 0
+  private strataInstallPromise: Promise<void> | undefined
   private removalInProgress = false
   private selectedRemoval = false
   private lastOllamaCatalogRead = 0
@@ -310,12 +311,14 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   async install(modelId: string): Promise<LocalModelRuntimeSnapshot> {
     this.assertNoRemoval()
+    if (this.strataInstallPromise) throw new LocalModelRuntimeFault('local-model-busy','Strata ya está preparando un modelo.')
+    if (modelId.startsWith('strata:')) return this.installStrata(modelId)
     const requested = getLocalModel(modelId)
     const model = requested ?? (modelId.startsWith('ollama:')
       ? registerOllamaCandidate(modelId.slice('ollama:'.length)) : undefined)
     if (model === undefined) throw new LocalModelRuntimeFault('unknown-model', `Modelo local desconocido: ${modelId}`)
     modelId = model.id
-    if (model.backend === 'strata') return this.setDefaultModel(modelId, true)
+    if (model.backend === 'strata') throw new LocalModelRuntimeFault('invalid-model','Selecciona la variante exacta de Strata.')
     if (model.backend === 'ollama') {
       if (this.current.phase === 'running') await this.stop()
       this.publishPhase('installing')
@@ -396,6 +399,30 @@ class RuntimeManager implements LocalModelRuntimeManager {
       this.publishError(runtimeError)
       throw runtimeError
     }
+  }
+
+  private async installStrata(modelId: string): Promise<LocalModelRuntimeSnapshot> {
+    if (!this.dependencies.enableStrata || this.inferenceCount > 0 || ['installing','starting','stopping'].includes(this.current.phase)) {
+      throw new LocalModelRuntimeFault('local-model-busy','No se puede preparar Strata durante otro cambio de modelo o una respuesta.')
+    }
+    if (this.current.phase === 'running' || this.server) await this.stop()
+    this.publishPhase('installing')
+    const operation = (async () => {
+      try {
+        const model = await installStrataArtifact(modelId)
+        const ids = synchronizeStrataCatalog(await listInstalledStrataModels(true))
+        if (!ids.includes(model.id)) throw new Error('Strata model disappeared after setup')
+        await this.savePersistent({...this.persistent,selectedModelId:model.id,thinking:null,installedModelIds:[...new Set([...this.persistent.installedModelIds,model.id])]})
+        const {thinkingCapabilities:_old,error:_error,progress:_progress,...rest} = this.current
+        this.publish({...rest,phase:'ready',strataInstalledModelIds:ids,strataActive:false})
+        if (this.persistent.mode !== 'off') await this.ensureRunning()
+      } catch (error) {
+        this.publishError(fault(error,'strata-install-failed','Strata no pudo preparar la variante seleccionada; consulta el diagnóstico oficial.'))
+      }
+    })()
+    this.strataInstallPromise = operation
+    void operation.finally(() => {if (this.strataInstallPromise === operation) this.strataInstallPromise = undefined})
+    return this.snapshot()
   }
 
   async start(): Promise<LocalModelRuntimeSnapshot> {
@@ -608,24 +635,34 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async stop(): Promise<LocalModelRuntimeSnapshot> {
+    if (getLocalModel(this.persistent.selectedModelId)?.backend === 'strata' && this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy','Strata está respondiendo; no se detuvo el motor.')
     const handle = this.server
     if (handle === undefined) {
       // Ollama is an external user-owned service: disconnect without killing it.
       const phase = this.persistent.installedModelIds.includes(this.persistent.selectedModelId) ? 'ready' : 'not-installed'
       const { pid: _pid, port: _port, baseUrl: _baseUrl, error: _error, progress: _progress, ...rest } = this.current
-      this.publish({ ...rest, phase, strataActive:false })
+      const {strataActive:_active,...stopped} = rest
+      this.publish({ ...stopped, phase })
       return this.snapshot()
     }
+    const strata = getLocalModel(this.persistent.selectedModelId)?.backend === 'strata'
     this.publishPhase('stopping')
-    this.server = undefined
+    if (!strata) this.server = undefined
     try {
       await handle.stop()
+      this.server = undefined
       // Replan at the next cold start, never resize a live prepared call.
       this.contextPlan = undefined
+    } catch (error) {
+      if (strata) { this.publish({...this.current,phase:'running'}); throw error }
+      throw error
     } finally {
+      if (!strata || this.server === undefined) {
       const phase = this.persistent.installedModelIds.includes(this.persistent.selectedModelId) ? 'ready' : 'not-installed'
       const { pid: _pid, port: _port, baseUrl: _baseUrl, error: _error, progress: _progress, ...rest } = this.current
-      this.publish({ ...rest, phase, strataActive:false })
+      const {strataActive:_active,...stopped} = rest
+      this.publish({ ...stopped, phase })
+      }
     }
     return this.snapshot()
   }
@@ -727,6 +764,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   async setDefaultModel(modelId: string, installedOnly = false): Promise<LocalModelRuntimeSnapshot> {
     this.assertNoRemoval()
+    if (this.strataInstallPromise) throw new LocalModelRuntimeFault('local-model-busy','Strata está preparando un modelo.')
     if (getLocalModel(modelId) === undefined) await this.refreshCatalog()
     const model = getLocalModel(modelId)
     if (model === undefined) throw new LocalModelRuntimeFault('unknown-model', `Modelo local desconocido: ${modelId}`)
@@ -758,8 +796,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
     const phase = this.persistent.installedModelIds.includes(modelId) ? 'ready' : 'not-installed'
     // exactOptionalPropertyTypes: removing an optional capability is not the
     // same as assigning undefined to its property.
-    const { thinkingCapabilities: _oldCapabilities, ...withoutCapabilities } = this.current
-    this.publish({ ...withoutCapabilities, phase, strataActive:false })
+    const { thinkingCapabilities: _oldCapabilities, strataActive:_oldStrata, ...withoutCapabilities } = this.current
+    this.publish({ ...withoutCapabilities, phase })
     await this.refreshThinking()
     if ((this.persistent.mode === 'always-on' || (model.backend === 'strata' && installedOnly)) && phase === 'ready') { await this.ensureRunning(); return this.snapshot() }
     return this.snapshot()

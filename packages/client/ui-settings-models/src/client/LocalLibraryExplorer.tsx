@@ -73,11 +73,11 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
   const generation = useRef(0)
   useEffect(() => () => { generation.current += 1 }, [])
   const reset = (): void => { generation.current += 1; setPending(false); setResult(undefined); setError(false); setChoice(undefined); setQuant(''); setFamily(undefined) }
-  const lookup = async (nextFamily?: string): Promise<void> => {
+  const lookup = async (nextFamily?: string, nextSource = source): Promise<void> => {
     const requestId = ++generation.current
     setFamily(nextFamily); setPending(true); setError(false); setChoice(undefined); setResult(undefined)
     try {
-      const response = await search({ source, query, sort, ...(nextFamily === undefined ? {} : { family: nextFamily }) })
+      const response = await search({ source:nextSource, query, sort, ...(nextFamily === undefined ? {} : { family: nextFamily }) })
       if (generation.current === requestId) setResult(response)
     } catch { if (generation.current === requestId) setError(true) }
     finally { if (generation.current === requestId) setPending(false) }
@@ -92,7 +92,7 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
     <div className={styles['sourceTabs']} role="group" aria-label={t('studioSource')}>
       <button type="button" aria-pressed={source === 'ollama'} onClick={() => { if (source !== 'ollama') { reset(); setSource('ollama') } }}>Ollama</button>
       <button type="button" aria-pressed={source === 'huggingface'} onClick={() => { if (source !== 'huggingface') { reset(); setSource('huggingface') } }}>Hugging Face</button>
-      <button type="button" aria-pressed={source === 'strata'} onClick={() => { if (source !== 'strata') { reset(); setSource('strata') } }}>Strata</button>
+      <button type="button" aria-pressed={source === 'strata'} onClick={() => { if (source !== 'strata') { reset(); setSource('strata'); void lookup(undefined,'strata') } }}>Strata</button>
     </div>
     {source === 'strata' && maintenance && <div className={styles['actions']}>
       <button type="button" className={styles['secondary']} disabled={disabled || job.phase === 'running'} onClick={() => maintain('bootstrap')}>Install Strata Terminal</button>
@@ -114,9 +114,9 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
         <div className={styles['modelGlyph']} aria-hidden="true">{entry.name.split('/').at(-1)?.slice(0,1).toUpperCase()}</div>
         <div className={styles['directoryIdentity']}><strong>{entry.name}</strong><span>{source === 'strata' ? 'Strata' : source === 'ollama' ? 'Ollama' : 'Hugging Face · GGUF'}{entry.downloads === undefined ? '' : ' · ↓ ' + entry.downloads.toLocaleString()}{entry.strataInstalled ? ' · Installed' : ''}{entry.strataUpdate ? ' · Update available' : ''}{entry.strataOffered === false ? ' · Retired' : ''}{entry.downloadGb === undefined ? '' : ' · ' + entry.downloadGb + ' GB'}{entry.fit ? ' · ' + entry.fit : ''}</span><a href={entry.url} target="_blank" rel="noopener noreferrer">{t('studioDetails')}</a></div>
         {entry.family !== undefined ? <button type="button" className={styles['secondary']} disabled={pending} onClick={() => { void lookup(entry.family) }}>{t('studioVariants')} ›</button>
-          : entry.installId !== undefined && <button type="button" className={styles['secondary']} disabled={disabled} onClick={() => { setChoice(entry); setQuant('') }}>{installedIds.includes(entry.installId) ? t('connectOllama') : t('install')}</button>}
+          : entry.installId !== undefined && <button type="button" className={styles['secondary']} disabled={disabled || (source === 'strata' && result.stale === true)} onClick={() => { setChoice(entry); setQuant('') }}>{source === 'strata' && entry.strataInstalled ? 'Activate' : installedIds.includes(entry.installId) ? t('connectOllama') : t('install')}</button>}
       </div>)}</div></>}
-    {choice !== undefined && <div role="alertdialog" aria-label={t('studioConfirm')} className={styles['confirm']}><strong>{t('studioConfirm')} · {choice.name}</strong><p>{t('studioConfirmHint')}</p>
+    {choice !== undefined && <div role="alertdialog" aria-label={t('studioConfirm')} className={styles['confirm']}><strong>{t('studioConfirm')} · {choice.name}</strong><p>{source === 'strata' ? 'Strata will verify this exact variant, prepare it if needed and activate it. ' + (choice.downloadGb === undefined ? '' : 'Download: up to ' + choice.downloadGb + ' GB.') : t('studioConfirmHint')}</p>
       {source === 'huggingface' && <label className={styles['field']}><span className={styles['label']}>{t('studioQuant')}</span><input maxLength={40} value={quant} placeholder="Q4_K_M" onChange={event => setQuant(event.currentTarget.value)} /><span className={styles['muted']}>{t('studioQuantHint')}</span></label>}
       <div className={styles['actions']}><button type="button" className={styles['secondary']} onClick={() => setChoice(undefined)}>{t('cancel')}</button><button type="button" className={styles['primary']} disabled={disabled || (quant !== '' && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/u.test(quant))} onClick={installChoice}>{t('studioConfirm')}</button></div></div>}
   </section>
