@@ -2446,7 +2446,7 @@ export function ConnectorsSettingsSection({ api,
         )}
       </section>}
 
-      {mcpRegistry === undefined || query.trim().length < 2 || (pageScope !== 'all' && pageScope !== 'mcp') ? null : (
+      {mcpRegistry === undefined || query.trim().length < 2 || (pageScope === 'mail' || pageScope === 'browser') ? null : (
         <section className={hubStyles['block']} aria-label={connectorT('officialRegistry')}>
           <div className={hubStyles['heading']}>
             <h3>{connectorT('officialRegistry')}</h3>
