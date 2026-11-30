@@ -291,3 +291,14 @@ it('focuses the library confirmation instead of hiding it below the catalog', as
   fireEvent.click(within(confirmation).getByRole('button', {name:localEn.studioConfirm}))
   await waitFor(() => expect(local.calls.install).toHaveBeenCalledWith('ollama:gemma4:e2b'))
 })
+
+
+it('shows real installation progress for the target in all studio tabs', async () => {
+  const local = client(snapshot({ phase: 'installing', installation: { modelId: 'qwen3.5-4b-q4-k-m', stage: 'model-download' }, progress: { receivedBytes: 50, totalBytes: 100 } }))
+  render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
+  await screen.findByText(localEn.installModelDownload)
+  expect(screen.getByRole('progressbar', {name:localEn.progress}).getAttribute('value')).toBe('50')
+  fireEvent.click(screen.getByRole('button', {name:localEn.studioTabExplore}))
+  expect(screen.getByText(localEn.installModelDownload)).toBeTruthy()
+  expect(screen.getByText('50%')).toBeTruthy()
+})
