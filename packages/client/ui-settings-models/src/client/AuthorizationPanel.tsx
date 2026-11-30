@@ -2044,6 +2044,7 @@ export function ConnectorsSettingsSection({ api,
             submitAnswer={submitAnswer} cancel={cancel} t={t} />
         </section>
       )}
+      {assistantMail === undefined ? null : <AssistantMailPanel client={assistantMail} />}
       <details className={hubStyles['intelligenceDisclosure']}>
         <summary>{connectorT('intelligenceTitle')}</summary>
         <div className={hubStyles['intelligenceBanner']}>
@@ -2059,7 +2060,6 @@ export function ConnectorsSettingsSection({ api,
         </div>
         <p className={hubStyles['safetyNote']}>{connectorT('setupHint')}</p>
       </details>
-      {assistantMail === undefined ? null : <AssistantMailPanel client={assistantMail} />}
 
       {chatGptWeb === undefined || settings === undefined ? null : (
         <section className={hubStyles['block']} aria-label={connectorT('chatgptWebTitle')}>
