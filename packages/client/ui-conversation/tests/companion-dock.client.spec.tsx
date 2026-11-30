@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { CompanionDock } from '../src/client/skeleton/CompanionDock.tsx'
@@ -13,8 +14,8 @@ describe('Finix output', () => {
     expect(toggle).toHaveBeenCalledOnce()
   })
   it('anchors the output outside the composer and uses the spare gutter', () => {
-    const root = readFileSync(new URL('../src/client/skeleton/ConversationRoot.tsx', import.meta.url), 'utf8')
-    const styles = readFileSync(new URL('../src/client/skeleton/CompanionDock.module.css', import.meta.url), 'utf8')
+    const root = readFileSync(resolve(process.cwd(), 'packages/client/ui-conversation/src/client/skeleton/ConversationRoot.tsx'), 'utf8')
+    const styles = readFileSync(resolve(process.cwd(), 'packages/client/ui-conversation/src/client/skeleton/CompanionDock.module.css'), 'utf8')
     expect(root.indexOf('<CompanionDock')).toBeGreaterThan(root.indexOf('{composerSeat}'))
     expect(styles).toContain('min-width: 1760px')
     expect(styles).toContain('flex-basis: clamp(260px, 28cqw, 340px)')
