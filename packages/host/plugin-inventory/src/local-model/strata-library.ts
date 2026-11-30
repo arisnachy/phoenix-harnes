@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { discoverStrata, controlEnv, refreshStrataFeedIfDue } from './strata-manager.ts'
 import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { LocalLibraryEntry, LocalLibrarySnapshot } from '../types.ts'
 
 const upstream = 'https://github.com/Niko1221/Strata'
@@ -52,28 +54,42 @@ export function parseStrataLibrary(value: unknown): LocalLibraryEntry[] {
   return [...entries.values()]
 }
 
-/** Use only a local administrator-selected checkout or known user installation locations. */
-function sourceRoot(): string {
-  const configured = process.env.PHOENIX_STRATA_SOURCE
-  if (configured && !isAbsolute(configured)) throw new Error('Strata source must be absolute')
-  const roots = configured ? [configured] : [join(homedir(), 'Strata'), join(homedir(), 'Documents', 'Strata'),
-    ...(process.env.LOCALAPPDATA ? [join(process.env.LOCALAPPDATA, 'Strata', 'install')] : []),
-    join(homedir(), '.local', 'share', 'strata', 'install')]
-  for (const root of roots) for (const folder of [root, join(root, 'terminal')]) {
-    if (existsSync(join(folder, 'setup.py')) && existsSync(join(folder, 'tools', 'strata_mcp.py'))) return folder
-  }
-  throw new Error('Strata control not found; configure PHOENIX_STRATA_SOURCE to the official local checkout')
+const cachePath = join(homedir(), '.phoenix', 'strata', 'catalog-v1.json')
+async function loadCache(): Promise<LocalLibrarySnapshot | undefined> {
+  try {
+    const info = await stat(cachePath)
+    if (info.size > maxOutput) return undefined
+    const raw = object(JSON.parse(await readFile(cachePath, 'utf8')))
+    if (typeof raw.fetchedAt !== 'string' || !Number.isFinite(Date.parse(raw.fetchedAt)) || !Array.isArray(raw.entries)) return undefined
+    const entries = raw.entries.slice(0, 1000).flatMap(item => {
+      const row = object(item); const id = label(row.strataId); const name = label(row.name)
+      if (!id || !name || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/u.test(id)) return []
+      const downloadGb = size(row.downloadGb); const memoryGb = size(row.memoryGb)
+      return [{ name, url: upstream, strataId: id, strataOffered: row.strataOffered !== false,
+        ...(downloadGb === undefined ? {} : { downloadGb }), ...(memoryGb === undefined ? {} : { memoryGb }) }]
+    })
+    return { entries, fetchedAt: raw.fetchedAt, stale: true }
+  } catch { return undefined }
+}
+async function saveCache(snapshot: LocalLibrarySnapshot): Promise<void> {
+  const folder = dirname(cachePath)
+  const temp = join(folder, 'catalog-' + randomUUID() + '.tmp')
+  try {
+    await mkdir(folder, { recursive: true, mode: 0o700 })
+    await writeFile(temp, JSON.stringify(snapshot), { mode: 0o600, flag: 'wx' })
+    await rename(temp, cachePath)
+  } catch { /* the live catalog remains usable */ }
+  finally { await rm(temp, { force: true }).catch(() => undefined) }
 }
 
 /** Bounded stdio JSON-RPC client. No shell, model downloads or inference calls. */
 function readCatalog(): Promise<unknown> {
-  const root = sourceRoot()
-  const configured = process.env.PHOENIX_STRATA_PYTHON
-  if (configured && !isAbsolute(configured)) throw new Error('Strata Python path must be absolute')
+  const control = discoverStrata()
+  const root = control.root
   return new Promise((resolve, reject) => {
-    const child = spawn(configured || (process.platform === 'win32' ? 'python' : 'python3'),
-      [join(root, 'tools', 'strata_mcp.py'), '--src', root],
-      { cwd: root, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(control.python,
+      [join(root, 'tools', 'strata_mcp.py'), '--src', root, '--root', control.installRoot],
+      { cwd: root, env: controlEnv(control), shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     let buffer = '', bytes = 0, finished = false
     const timer = setTimeout(() => finish(new Error('Strata catalog timed out')), 30_000)
     function finish(error?: Error, result?: unknown): void {
@@ -122,12 +138,16 @@ function readCatalog(): Promise<unknown> {
 }
 
 export async function searchStrataLibrary(query: string): Promise<LocalLibrarySnapshot> {
-  if (!cached || Date.now() - Date.parse(cached.fetchedAt) >= ttl) {
+  refreshStrataFeedIfDue()
+  if (!cached || cached.stale || Date.now() - Date.parse(cached.fetchedAt) >= ttl) {
     inflight ??= (async () => {
       const entries = parseStrataLibrary(await readCatalog())
-      return { entries, fetchedAt: new Date().toISOString() }
+      const snapshot = { entries, fetchedAt: new Date().toISOString() }
+      await saveCache(snapshot)
+      return snapshot
     })().finally(() => { inflight = undefined })
     try { cached = await inflight } catch (error) {
+      cached ??= await loadCache()
       if (!cached) throw error
       cached = { ...cached, stale: true }
     }
