@@ -30,9 +30,8 @@ On Windows, install the pinned LocalAI executable explicitly:
     powershell -File scripts/phoenix-localai-install.ps1
 
 The installer checks the official SHA-256 and size and does not launch a
-service, install model weights, or replace existing versions. Strata has
-no verified Windows binary in its inspected tagged release; install it
-using its upstream instructions.
+service, install model weights, or replace existing versions. The Strata
+library in Local Studio offers the managed Strata installation path.
 
 ## Measurement and cache
 
@@ -62,7 +61,29 @@ PHOENIX_LOCAL_DFLASH_SHA256. No speed is guaranteed.
 Terminal compaction keeps bounded exact diagnostic lines and preserves the
 original event. Streaming backpressure is bounded; external tool actions
 are never automatically replayed. Full tool-side-effect reconciliation,
-LLMLingua-2, RTK binary integration, automatic Strata installation,
-LocalAI multimodal wiring, VRAM-aware context tuning and continuous thermal
+LLMLingua-2, RTK binary integration, LocalAI multimodal wiring, VRAM-aware context tuning and continuous thermal
 control remain unverified or unimplemented. Actual Windows hardware and
 quality benchmarks remain release gates.
+
+## Measuring local inference
+
+The benchmark keeps the synthetic tool round-trip and adds repeated short and
+long streaming chat samples, including visible time to first token. Report
+engine decode throughput only when the endpoint supplies backend timing data.
+Use identical prompts, model weights, context, output budgets, temperature,
+hardware and engine versions when comparing direct Strata with the Phoenix
+proxy. Record cold startup separately from repeated requests. A benchmark against
+one model or backend does not establish performance on other configurations.
+
+For an already active managed Strata model, the Phoenix Local proxy accepts
+GET at `/v1/phoenix-local/strata/status` and an explicit POST at
+`/v1/phoenix-local/strata/benchmark`. Both require the built-in loopback
+provider authorization. These routes do not select, install or start a model.
+The benchmark performs inference and competes for the same admission as chat.
+The official Strata engine controls how weights and KV cache are placed across
+its supported devices. Phoenix does not change those settings during a turn.
+
+The shared local inference queue bounds concurrent work and waiting time.
+Model startup retains the backend's existing fit checks and RAM safeguards.
+This queue covers the Phoenix Local proxy. External clients of the same engine
+and separate media workers retain their own resource lifecycle.

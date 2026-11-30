@@ -6,9 +6,10 @@ const providers={
   strata:{id:'strata-local',name:'Strata Local',credential:'STRATA_LOCAL_API_KEY'},
   localai:{id:'localai-local',name:'LocalAI Local',credential:'LOCALAI_LOCAL_API_KEY'},
 }
+const quickProfileProbe=options=>benchmarkLocal({...options,profile:true})
 
 /** Discover installed models and build a validated existing pi-ai provider profile. */
-export async function prepareLocalProfile({engine,baseURL,model,contextWindow,maxTokens,env=process.env,fetcher=fetch,probe=benchmarkLocal}) {
+export async function prepareLocalProfile({engine,baseURL,model,contextWindow,maxTokens,env=process.env,fetcher=fetch,probe=quickProfileProbe}) {
   if (!Object.hasOwn(providers,engine)) throw new Error('Engine must be strata or localai')
   const provider=providers[engine]
   const endpoint=localEndpoint(baseURL)

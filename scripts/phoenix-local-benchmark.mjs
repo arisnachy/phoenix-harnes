@@ -2,6 +2,11 @@
 import { performance } from 'node:perf_hooks'
 import { pathToFileURL } from 'node:url'
 
+const DEFAULT_REPEATS = 3
+const MAX_REPEATS = 10
+const MAX_STREAM_BYTES = 4_000_000
+const REQUEST_TIMEOUT_MS = 180_000
+
 /** Only literal loopback addresses are accepted; redirects are forbidden. */
 export function localEndpoint(input) {
   const url = new URL(input)
@@ -11,51 +16,292 @@ export function localEndpoint(input) {
   return url.href.replace(/\/$/, '')
 }
 
-export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch}) {
-  const base = localEndpoint(baseURL)
-  if (typeof model !== 'string' || !model.trim()) throw new Error('An exact installed model ID is required')
-  const headers = {'content-type':'application/json', ...(apiKey ? {authorization:'Bearer '+apiKey} : {})}
-  const request = async body => {
-    const started = performance.now()
-    const response = await fetcher(base+'/chat/completions', {
-      method:'POST', headers, redirect:'error', signal:AbortSignal.timeout(180000),
-      body:JSON.stringify({model, temperature:0, max_tokens:128, ...body}),
-    })
-    if (!response.ok) throw new Error('Local inference HTTP '+response.status)
-    const data = await response.json()
-    const elapsedMs = performance.now()-started
-    return {data, elapsedMs:Math.round(elapsedMs)}
-  }
-  const messages = [{role:'user',content:'Write a concise paragraph explaining why the sky appears blue.'}]
-  const results = []
-  for (let i=0;i<2;i++) {
-    const {data, elapsedMs} = await request({messages})
-    const count = data.usage?.completion_tokens
-    results.push({elapsedMs, outputTokens:Number.isFinite(count)?count:null,
-      endToEndTokensPerSecond:Number.isFinite(count)&&elapsedMs>0?Math.round(count*10000/elapsedMs)/10:null,
-      visibleText:typeof data.choices?.[0]?.message?.content==='string'&&data.choices[0].message.content.trim().length>0})
-  }
-  const tool = {type:'function',function:{name:'phoenix_probe',description:'Return a synthetic test result',parameters:{type:'object',properties:{value:{type:'integer'}},required:['value'],additionalProperties:false}}}
-  let toolRoundTrip = false
-  try {
-    const first = await request({messages:[{role:'user',content:'Call phoenix_probe with value 7. Do not answer until its result arrives.'}],tools:[tool]})
-    const message = first.data.choices?.[0]?.message
-    const call = message?.tool_calls?.[0]
-    if (call?.id && call.function?.name==='phoenix_probe' && JSON.parse(call.function.arguments).value===7) {
-      // No actual host tool or side effect is executed.
-      const follow = await request({messages:[{role:'user',content:'Call phoenix_probe with value 7. Do not answer until its result arrives.'},
-        {role:'assistant',content:message.content??null,tool_calls:[call]},
-        {role:'tool',tool_call_id:call.id,content:'PHOENIX_PROBE_731'}],tools:[tool]})
-      toolRoundTrip = String(follow.data.choices?.[0]?.message?.content??'').includes('PHOENIX_PROBE_731')
-    }
-  } catch { /* incompatible tool transport is a failed probe */ }
-  return {model, endpoint:base, synthetic:true, samples:results, toolRoundTrip,
-    metricNote:'End-to-end tokens/s includes prefill and transport; not a GPU generation-only measurement.'}
+function percentile(values, fraction) {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b)
+  if (sorted.length === 0) return null
+  const position = (sorted.length - 1) * fraction
+  const lower = Math.floor(position)
+  const upper = Math.ceil(position)
+  return Math.round((sorted[lower] + (sorted[upper] - sorted[lower]) * (position - lower)) * 10) / 10
 }
 
-if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const [baseURL,model]=process.argv.slice(2)
+function responseHeader(response, name) {
+  return typeof response.headers?.get === 'function' ? response.headers.get(name) : null
+}
+
+function finiteMetric(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+}
+
+function decodeMetricFrom(value) {
+  const timings = value?.timings ?? value?.metrics?.timings
+  for (const candidate of [timings?.predicted_per_second, timings?.decode_tokens_per_second, timings?.decodeTokensPerSecond]) {
+    const metric = finiteMetric(candidate)
+    if (metric !== null) return metric
+  }
+  return null
+}
+
+function visibleDelta(event) {
+  if (!Array.isArray(event?.choices)) return ''
+  return event.choices.map(choice => choice?.delta?.content)
+    .filter(value => typeof value === 'string')
+    .join('')
+}
+
+/** Read OpenAI-compatible SSE events and measure the first visible text delta. */
+async function readCompletionStream(response, started) {
+  if (response.body === null || response.body === undefined) throw new Error('Local SSE response has no body')
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let bytes = 0
+  let pendingData = []
+  let ttftMs = null
+  let outputTokens = null
+  let visibleText = ''
+  let decodeTokensPerSecond = null
+
+  const dispatch = () => {
+    if (pendingData.length === 0) return
+    const data = pendingData.join('\n')
+    pendingData = []
+    if (data.length === 0 || data === '[DONE]') return
+    let event
+    try { event = JSON.parse(data) } catch { throw new Error('Invalid local SSE event') }
+    const delta = visibleDelta(event)
+    if (delta.length > 0) {
+      ttftMs ??= performance.now() - started
+      visibleText += delta
+    }
+    outputTokens = finiteMetric(event?.usage?.completion_tokens) ?? outputTokens
+    decodeTokensPerSecond = decodeMetricFrom(event) ?? decodeTokensPerSecond
+  }
+
+  const line = value => {
+    const current = value.endsWith('\r') ? value.slice(0, -1) : value
+    if (current === '') { dispatch(); return }
+    if (current.startsWith(':')) return
+    if (current.startsWith('data:')) {
+      const data = current.slice(5)
+      pendingData.push(data.startsWith(' ') ? data.slice(1) : data)
+    }
+  }
+
+  let completed = false
   try {
-    console.log(JSON.stringify(await benchmarkLocal({baseURL,model,apiKey:process.env.PHOENIX_LOCAL_BENCHMARK_KEY}),null,2))
-  } catch (error) { console.error(error instanceof Error?error.message:'Local benchmark failed'); process.exitCode=1 }
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) { completed = true; break }
+      bytes += value.byteLength
+      if (bytes > MAX_STREAM_BYTES) throw new Error('Local SSE response exceeded 4 MiB')
+      buffer += decoder.decode(value, { stream: true })
+      for (;;) {
+        const newline = buffer.indexOf('\n')
+        if (newline < 0) break
+        line(buffer.slice(0, newline))
+        buffer = buffer.slice(newline + 1)
+      }
+    }
+    buffer += decoder.decode()
+    if (buffer.length > 0) line(buffer)
+    dispatch()
+  } finally {
+    if (!completed) {
+      try { await reader.cancel() } catch { /* The stream source may already be errored. */ }
+    }
+    reader.releaseLock()
+  }
+
+  return {ttftMs, outputTokens, visibleText, decodeTokensPerSecond}
+}
+
+async function backendDecodeMetric({base, response, fetcher, requestStartedAtMs}) {
+  const rawHeaderMetric = responseHeader(response, 'x-phoenix-local-decode-tokens-per-second')
+  const headerMetric = rawHeaderMetric === null || rawHeaderMetric.trim() === ''
+    ? null : finiteMetric(Number(rawHeaderMetric))
+  if (headerMetric !== null) return {value: headerMetric, source: 'response-header'}
+  if (responseHeader(response, 'x-phoenix-local-backend') !== 'ollama-native') return null
+
+  try {
+    const metadata = await fetcher(base + '/phoenix-local/metadata', {
+      method: 'GET',
+      headers: {authorization: 'Bearer phoenix-local'},
+      redirect: 'error',
+      signal: AbortSignal.timeout(5_000),
+    })
+    if (!metadata.ok) return null
+    const body = await metadata.json()
+    const pass = body?.lastNativePass
+    const value = finiteMetric(pass?.decodeTokensPerSecond)
+    const observedAtMs = finiteMetric(pass?.observedAtMs)
+    if (value === null || observedAtMs === null || observedAtMs < requestStartedAtMs) return null
+    return {lastNativePassValue: value, lastNativePassObservedAtMs: observedAtMs}
+  } catch {
+    // Direct backends and older Phoenix Hosts do not expose native pass metrics.
+    return null
+  }
+}
+
+function summarize(samples) {
+  const measure = key => {
+    const values = samples.map(sample => sample[key]).filter(Number.isFinite)
+    return values.length === 0 ? null : {p50: percentile(values, 0.5), p95: percentile(values, 0.95)}
+  }
+  return {
+    sampleCount: samples.length,
+    elapsedMs: measure('elapsedMs'),
+    ttftMs: measure('ttftMs'),
+    outputTokens: measure('outputTokens'),
+    endToEndTokensPerSecond: measure('endToEndTokensPerSecond'),
+    backendDecodeTokensPerSecond: measure('decodeTokensPerSecond'),
+    lastNativePassDecodeTokensPerSecond: measure('lastNativePassDecodeTokensPerSecond'),
+  }
+}
+
+function longPrompt() {
+  const observations = Array.from({length: 64}, (_, index) =>
+    `Record ${String(index + 1).padStart(2, '0')}: the sensor was stable, the device stayed within its normal range, and no action was required.`)
+  return 'Read these observations and answer in one concise sentence with their common result.\n' + observations.join('\n')
+}
+
+export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, repeats = DEFAULT_REPEATS, profile = false}) {
+  const base = localEndpoint(baseURL)
+  if (typeof model !== 'string' || !model.trim()) throw new Error('An exact installed model ID is required')
+  if (!Number.isSafeInteger(repeats) || repeats < 2 || repeats > MAX_REPEATS) {
+    throw new Error(`Repeats must be an integer from 2 to ${MAX_REPEATS}`)
+  }
+  const headers = {'content-type': 'application/json', ...(apiKey ? {authorization: 'Bearer ' + apiKey} : {})}
+
+  const request = async (messages, stream, extra = {}, includeResponse = false) => {
+    const started = performance.now()
+    const requestStartedAtMs = Date.now()
+    const response = await fetcher(base + '/chat/completions', {
+      method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      body: JSON.stringify({model, temperature: 0, max_tokens: 128, messages, ...extra, ...(stream ? {stream: true} : {})}),
+    })
+    if (!response.ok) throw new Error('Local inference HTTP ' + response.status)
+    if (stream) {
+      const completion = await readCompletionStream(response, started)
+      const elapsedMs = performance.now() - started
+      const backendMetric = await backendDecodeMetric({base, response, fetcher, requestStartedAtMs})
+      const count = completion.outputTokens
+      return {
+        elapsedMs: Math.round(elapsedMs),
+        ttftMs: completion.ttftMs === null ? null : Math.round(completion.ttftMs * 10) / 10,
+        outputTokens: count,
+        endToEndTokensPerSecond: count !== null && elapsedMs > 0 ? Math.round(count * 10_000 / elapsedMs) / 10 : null,
+        decodeTokensPerSecond: completion.decodeTokensPerSecond
+          ?? (backendMetric?.source === 'response-header' ? backendMetric.value : null),
+        decodeMetricSource: completion.decodeTokensPerSecond !== null ? 'response-timings'
+          : backendMetric?.source ?? null,
+        lastNativePassDecodeTokensPerSecond: backendMetric?.lastNativePassValue ?? null,
+        lastNativePassObservedAtMs: backendMetric?.lastNativePassObservedAtMs ?? null,
+        visibleText: completion.visibleText.trim().length > 0,
+      }
+    }
+    const data = await response.json()
+    const elapsedMs = performance.now() - started
+    const count = finiteMetric(data.usage?.completion_tokens)
+    const decodeTokensPerSecond = decodeMetricFrom(data)
+    return {
+      elapsedMs: Math.round(elapsedMs),
+      outputTokens: count,
+      endToEndTokensPerSecond: count !== null && elapsedMs > 0 ? Math.round(count * 10_000 / elapsedMs) / 10 : null,
+      visibleText: typeof data.choices?.[0]?.message?.content === 'string' && data.choices[0].message.content.trim().length > 0,
+      decodeTokensPerSecond,
+      decodeMetricSource: decodeTokensPerSecond === null ? null : 'response-timings',
+      ...(includeResponse ? {responseData: data} : {}),
+    }
+  }
+
+  if (profile) {
+    const shortMessages = [{role: 'user', content: 'Write a concise paragraph explaining why the sky appears blue.'}]
+    const samples = []
+    for (let index = 0; index < 2; index++) {
+      const {responseData: _responseData, decodeTokensPerSecond: _decode, decodeMetricSource: _source, ...sample} =
+        await request(shortMessages, false)
+      samples.push(sample)
+    }
+    const tool = {type: 'function', function: {name: 'phoenix_probe', description: 'Return a synthetic test result', parameters: {type: 'object', properties: {value: {type: 'integer'}}, required: ['value'], additionalProperties: false}}}
+    let toolRoundTrip = false
+    try {
+      const userPrompt = 'Call phoenix_probe with value 7. Do not answer until its result arrives.'
+      const first = await request([{role: 'user', content: userPrompt}], false, {tools: [tool]}, true)
+      const message = first.responseData?.choices?.[0]?.message
+      const call = message?.tool_calls?.[0]
+      if (call?.id && call.function?.name === 'phoenix_probe' && JSON.parse(call.function.arguments).value === 7) {
+        const follow = await request([
+          {role: 'user', content: userPrompt},
+          {role: 'assistant', content: message.content ?? null, tool_calls: [call]},
+          {role: 'tool', tool_call_id: call.id, content: 'PHOENIX_PROBE_731'},
+        ], false, {tools: [tool]}, true)
+        toolRoundTrip = String(follow.responseData?.choices?.[0]?.message?.content ?? '').includes('PHOENIX_PROBE_731')
+      }
+    } catch {
+      // Incompatible tool transport is a failed probe.
+    }
+    return {
+      model,
+      endpoint: base,
+      synthetic: true,
+      samples,
+      toolRoundTrip,
+      metricNote: 'End-to-end tokens/s includes prefill and transport; not a GPU generation-only measurement.',
+    }
+  }
+
+  const runProfile = async prompt => {
+    const messages = [{role: 'user', content: prompt}]
+    const samples = []
+    for (let index = 0; index < repeats; index++) samples.push(await request(messages, true))
+    return {samples, summary: summarize(samples)}
+  }
+
+  const shortPrompt = 'Write a concise paragraph explaining why the sky appears blue.'
+  const shortChat = await runProfile(shortPrompt)
+  const longChat = await runProfile(longPrompt())
+
+  const tool = {type: 'function', function: {name: 'phoenix_probe', description: 'Return a synthetic test result', parameters: {type: 'object', properties: {value: {type: 'integer'}}, required: ['value'], additionalProperties: false}}}
+  let toolRoundTrip = false
+  try {
+    const userPrompt = 'Call phoenix_probe with value 7. Do not answer until its result arrives.'
+    const first = await request([{role: 'user', content: userPrompt}], false, {tools: [tool]}, true)
+    const message = first.responseData?.choices?.[0]?.message
+    const call = message?.tool_calls?.[0]
+    if (call?.id && call.function?.name === 'phoenix_probe' && JSON.parse(call.function.arguments).value === 7) {
+      // No actual host tool or side effect is executed.
+      const follow = await request([
+        {role: 'user', content: userPrompt},
+        {role: 'assistant', content: message.content ?? null, tool_calls: [call]},
+        {role: 'tool', tool_call_id: call.id, content: 'PHOENIX_PROBE_731'},
+      ], false, {tools: [tool]}, true)
+      toolRoundTrip = String(follow.responseData?.choices?.[0]?.message?.content ?? '').includes('PHOENIX_PROBE_731')
+    }
+  } catch {
+    // Incompatible tool transport is a failed probe.
+  }
+  return {
+    model,
+    endpoint: base,
+    synthetic: true,
+    // Keep the existing short-chat profile field and per-sample fields intact.
+    samples: shortChat.samples.map(({elapsedMs, outputTokens, endToEndTokensPerSecond, visibleText}) => ({
+      elapsedMs, outputTokens, endToEndTokensPerSecond, visibleText,
+    })),
+    toolRoundTrip,
+    metricNote: 'TTFT is the first visible SSE text delta. Per-response decode timing is separate from Phoenix’s timestamped latest native pass, which may belong to a concurrent client.',
+    shortChat,
+    longChat,
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [baseURL, model] = process.argv.slice(2)
+  try {
+    console.log(JSON.stringify(await benchmarkLocal({baseURL, model, apiKey: process.env.PHOENIX_LOCAL_BENCHMARK_KEY}), null, 2))
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'Local benchmark failed')
+    process.exitCode = 1
+  }
 }

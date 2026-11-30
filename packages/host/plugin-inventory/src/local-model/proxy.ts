@@ -2,6 +2,8 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
+import { LocalInferenceAdmissionError, localInferenceAdmission, type InferenceAdmissionLease } from './inference-admission.js'
+import { getStrataRuntimeStatus, runStrataBenchmark } from './strata-runtime.ts'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
 import { NativeOllamaChatError, nativePromptTokensPerChar, relayNativeOllamaChat, toNativeOllamaChat, getNativeLocalMetrics } from './ollama-native-chat.js'
 
@@ -15,6 +17,10 @@ export const PHOENIX_LOCAL_PROXY_BASE_URL = `http://127.0.0.1:${String(PHOENIX_L
 export const PHOENIX_LOCAL_MODEL_HEADER = 'x-phoenix-local-model-id'
 /** Loopback-only endpoint that reports the selected model without starting it. */
 export const PHOENIX_LOCAL_METADATA_PATH = '/phoenix-local/metadata'
+/** Inspect the already running managed Strata process. */
+export const PHOENIX_LOCAL_STRATA_STATUS_PATH = '/phoenix-local/strata/status'
+/** Run an explicit bounded probe against the already running managed Strata process. */
+export const PHOENIX_LOCAL_STRATA_BENCHMARK_PATH = '/phoenix-local/strata/benchmark'
 /** Marker required by the built-in Phoenix Local provider on loopback. */
 export const PHOENIX_LOCAL_PROXY_AUTHORIZATION = 'Bearer phoenix-local'
 
@@ -149,9 +155,13 @@ async function forward(
   response: ServerResponse,
   options: LocalProxyOptions,
 ): Promise<void> {
+  let admission: InferenceAdmissionLease | undefined
   let releaseInference: (() => void) | undefined
   let clearIdleTimer: (() => void) | undefined
-  let isOllama = false
+  let backendName = 'motor local'
+  const clientClosed = new AbortController()
+  const onClientClose = (): void => { clientClosed.abort() }
+  response.once('close', onClientClose)
   try {
     const incomingPath = request.url ?? '/v1'
     const suffix = incomingPath.startsWith('/v1') ? incomingPath.slice(3) : incomingPath
@@ -185,6 +195,45 @@ async function forward(
       })
       return
     }
+    const route = suffix.split('?')[0]
+    const isStrataStatus = route === PHOENIX_LOCAL_STRATA_STATUS_PATH
+    const isStrataBenchmark = route === PHOENIX_LOCAL_STRATA_BENCHMARK_PATH
+    if (isStrataStatus || isStrataBenchmark) {
+      if (request.headers.authorization !== PHOENIX_LOCAL_PROXY_AUTHORIZATION) {
+        jsonResponse(response, 401, { error: { type: 'phoenix_local_unauthorized' } })
+        return
+      }
+      if (request.method !== (isStrataBenchmark ? 'POST' : 'GET')) {
+        jsonResponse(response, 405, { error: { type: 'phoenix_local_method_not_allowed' } })
+        return
+      }
+      const runtime = manager.snapshot()
+      const model = manager.selectedModelMetadata?.() ?? getLocalModel(runtime.selectedModelId)
+      if (model?.backend !== 'strata' || model.id !== runtime.selectedModelId
+        || runtime.phase !== 'running' || runtime.port === undefined
+        || runtime.baseUrl !== `http://127.0.0.1:${runtime.port}/v1`) {
+        jsonResponse(response, 409, { error: { type: 'phoenix_local_strata_not_running' } })
+        return
+      }
+      if (isStrataBenchmark) {
+        admission = await localInferenceAdmission.acquire({
+          profile: { key: model.id, reservationBytes: 0 },
+          signal: clientClosed.signal,
+        })
+        const current = manager.snapshot()
+        if (current.selectedModelId !== model.id || current.phase !== 'running' || current.baseUrl !== runtime.baseUrl) {
+          jsonResponse(response, 409, { error: { type: 'phoenix_local_strata_not_running' } })
+          return
+        }
+      }
+      clientClosed.signal.throwIfAborted()
+      releaseInference = manager.acquireInference?.(model.id)
+      const measurement = isStrataBenchmark
+        ? await runStrataBenchmark(model, runtime.port)
+        : await getStrataRuntimeStatus(model, runtime.port)
+      if (!response.destroyed) jsonResponse(response, 200, measurement)
+      return
+    }
     const body = await readBody(request)
     const runtime = manager.snapshot()
     const selected = manager.selectedModelMetadata?.() ?? getLocalModel(runtime.selectedModelId)
@@ -210,6 +259,25 @@ async function forward(
       })
       return
     }
+    if (request.method === 'POST' && (route === '/chat/completions' || route === '/responses')) {
+      admission = await localInferenceAdmission.acquire({
+        profile: { key: selected.id, reservationBytes: body?.byteLength ?? 0 },
+        signal: clientClosed.signal,
+      })
+    }
+    clientClosed.signal.throwIfAborted()
+    const admittedModelId = manager.snapshot().selectedModelId
+    if (admittedModelId !== selected.id) {
+      jsonResponse(response, 409, {
+        error: {
+          message: 'Phoenix Local cambió de modelo mientras esperaba. Reintenta la solicitud.',
+          type: 'phoenix_local_model_mismatch',
+          expected_model: admittedModelId,
+          requested_model: selected.id,
+        },
+      })
+      return
+    }
     releaseInference = manager.acquireInference?.(runtime.selectedModelId)
     const backendBaseUrl = await manager.ensureRunning()
     if (response.destroyed) return
@@ -230,7 +298,8 @@ async function forward(
       return
     }
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
-    isOllama = selected.backend === 'ollama'
+    const isOllama = selected.backend === 'ollama'
+    backendName = isOllama ? 'Ollama' : selected.backend === 'strata' ? 'Strata' : 'llama-server'
     // Native Ollama /api/chat is the authoritative way to disable Qwen
     // reasoning. Its /v1 compatibility route has produced 64/64 hidden
     // reasoning tokens with an empty visible answer on some Ollama versions.
@@ -246,8 +315,6 @@ async function forward(
         copy.set(encoded)
         return copy
       })()
-    const clientClosed = new AbortController()
-    response.once('close', () => { clientClosed.abort() })
     // Larger GGUF prompts need time for CPU prefill. Renew the idle deadline
     // on each nonempty upstream chunk. Nonstreaming cannot report progress.
     const isGgufChat = (selected.backend === 'llama-server' || selected.backend === 'strata') && request.method === 'POST'
@@ -279,7 +346,7 @@ async function forward(
       : new URL('/api/chat', backendBaseUrl), {
       method: request.method ?? 'POST',
       headers: requestHeaders(request),
-      ...(selected.backend === 'strata' ? {redirect:'error' as const} : {}),
+      ...(selected.backend === 'strata' ? { redirect:'error' as const } : {}),
       ...(forwardedBody === undefined ? {} : { body: forwardedBody }),
       signal,
     })
@@ -322,8 +389,15 @@ async function forward(
     }
     response.end()
   } catch (error) {
+    if (response.destroyed) return
     if (response.headersSent) {
       response.destroy(error instanceof Error ? error : new Error(String(error)))
+      return
+    }
+    if (error instanceof LocalInferenceAdmissionError) {
+      jsonResponse(response, error.code === 'wait-timeout' ? 504 : 429, {
+        error: { message: error.message, type: 'phoenix_local_' + error.code.replaceAll('-', '_') },
+      })
       return
     }
     const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
@@ -333,14 +407,16 @@ async function forward(
     response.end(JSON.stringify({
       error: {
         message: timedOut
-          ? `Phoenix Local: ${isOllama ? 'Ollama' : 'llama-server'} dejó de responder a tiempo. Puedes reintentar con el modelo local seleccionado.`
+          ? `Phoenix Local: ${backendName} dejó de responder a tiempo. Puedes reintentar con el modelo local seleccionado.`
           : error instanceof Error ? error.message : String(error),
         type: nativeError?.code ?? (timedOut ? 'phoenix_local_timeout' : 'phoenix_local_unavailable'),
       },
     }))
   } finally {
+    response.off('close', onClientClose)
     clearIdleTimer?.()
     releaseInference?.()
+    admission?.release()
   }
 }
 

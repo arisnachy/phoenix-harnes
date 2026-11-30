@@ -27,8 +27,7 @@ KV 用量的测量。NVIDIA 启动温度检查不是持续温控器。
     powershell -File scripts/phoenix-localai-install.ps1
 
 安装器验证官方 SHA-256 和大小，不启动服务、不安装模型权重，
-也不替换现有版本。已检查的 Strata 标签版本没有可验证的 Windows
-二进制文件；请按照其上游说明安装。
+也不替换现有版本。Local Studio 的 Strata 模型库提供托管安装入口。
 
 ## 测量与缓存
 
@@ -54,6 +53,25 @@ PHOENIX_LOCAL_DFLASH_DRAFT、PHOENIX_LOCAL_DFLASH_SHA256
 
 终端压缩保留有界的原始诊断行并保留原始事件。流式背压受到限制；
 绝不自动重放外部工具操作。完整工具副作用协调、LLMLingua-2、
-RTK 二进制集成、Strata 自动安装、LocalAI 多模态接入、基于 VRAM
+RTK 二进制集成、LocalAI 多模态接入、基于 VRAM
 的上下文调优及持续温控仍未验证或实现。实际 Windows 硬件和
 质量基准测试仍是发布门槛。
+
+## 测量本地推理
+
+基准测试保留合成工具往返测试，并为短、长流式对话重复采样，包括首个可见
+令牌的延迟。只有端点提供后端计时时，才报告引擎解码吞吐量。比较直接调用
+Strata 与使用 PHOENIX 代理时，应采用相同的提示、权重、上下文、输出预算、
+温度、硬件和引擎。冷启动与重复请求应分别记录。单个配置的结果仅适用于
+相应环境。
+
+对于已经启动的托管 Strata 模型，PHOENIX Local 代理接受
+`/v1/phoenix-local/strata/status` 的 GET 请求和
+`/v1/phoenix-local/strata/benchmark` 的显式 POST 请求。两个路由都需要
+内置环回提供商授权，不会选择、安装或启动模型。基准测试会执行推理，并与
+对话共享准入。官方 Strata 引擎负责将在支持的设备上放置权重和 KV 缓存。
+PHOENIX 在同一轮请求期间保持这些设置。
+
+本地推理队列限制同时执行的请求和等待时长。模型启动保留后端的兼容性和
+内存保护检查。该队列覆盖 PHOENIX Local 代理。引擎的外部客户端以及独立
+的媒体进程各自管理资源。
