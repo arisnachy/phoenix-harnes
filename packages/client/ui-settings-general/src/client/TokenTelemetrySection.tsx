@@ -262,7 +262,6 @@ export function TokenTelemetrySection({
                 ['telemetry.trainingBaseline', training.baselineLoss],
                 ['telemetry.trainingEval', training.evalLoss],
                 ['telemetry.trainingVram', training.peakVramMiB],
-                ['telemetry.trainingDelta', lossChange],
                 ['telemetry.trainingExamples', training.trainedExamples],
                 ['telemetry.trainingTokens', training.trainedTokens],
                 ['telemetry.trainingRate', trainingRate],
