@@ -18,6 +18,7 @@ on:
       - 'packages/client/ui-settings-general/src/client/locales.ts'
       - 'packages/client/ui-settings-general/src/client/TokenTelemetrySection.module.css'
       - 'scripts/phoenix-local-learning.py'
+      - 'scripts/phoenix-local-fsdp.py'
       - 'scripts/test_phoenix_local_learning.py'
       - '.github/workflows/phoenix-token-telemetry.yml'
 
@@ -39,7 +40,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Validate offline Academy data boundaries
-        run: python3 -m unittest discover -s scripts -p 'test_phoenix_local_learning.py'
+        run: |
+          python3 -m py_compile scripts/phoenix-local-learning.py scripts/phoenix-local-fsdp.py
+          python3 -m unittest discover -s scripts -p 'test_phoenix_local_learning.py'
       - name: Confirm token telemetry collection and interactive Settings behavior
         run: >-
           pnpm exec vitest run
