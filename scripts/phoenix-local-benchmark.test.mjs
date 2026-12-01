@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {benchmarkLocal, localEndpoint} from './phoenix-local-benchmark.mjs'
+import {benchmarkLocal, localEndpoint, profileLocalCapabilities} from './phoenix-local-benchmark.mjs'
 
 function jsonResponse(data, {status = 200, headers = {}} = {}) {
   return new Response(JSON.stringify(data), {
@@ -177,4 +177,40 @@ test('cancels an SSE response when event parsing fails', async () => {
     fetcher: async () => badStream(),
   }), /Invalid local SSE event/)
   assert.equal(cancelled, true)
+})
+
+
+test('capability probes classify synthetic quality and transport separately', async () => {
+  const responses = ['316', '{"count":"3","ready":true}', null, '3', 'UNKNOWN']
+  const calls = []
+  const report = await profileLocalCapabilities({
+    baseURL: 'http://127.0.0.1:8080/v1', model: 'test', apiKey: 'test-secret',
+    fetcher: async (url, options) => {
+      calls.push(url)
+      assert.equal(options.redirect, 'error')
+      assert.equal(JSON.parse(options.body).model, 'test')
+      assert.equal(options.headers.authorization, 'Bearer test-secret')
+      const answer = responses.shift()
+      if (answer === null) throw new Error('unavailable')
+      return jsonResponse({choices:[{message:{content:answer}}]})
+    },
+  })
+  assert.equal(report.passed, 2)
+  assert.equal(report.failed, 2)
+  assert.equal(report.unavailable, 1)
+  assert.deepEqual(report.suggestedAssistance, ['deterministic-calculation', 'schema-validation'])
+  assert.equal(calls.length, 5)
+  assert.ok(calls.every(url => url === 'http://127.0.0.1:8080/v1/chat/completions'))
+  assert.ok(!JSON.stringify(report).includes('test-secret'))
+})
+
+test('capability probes accept correct answers and reject cloud endpoints', async () => {
+  const answers = ['315', '{"ready":true,"count":3}', '73', '3', 'UNKNOWN']
+  const report = await profileLocalCapabilities({
+    baseURL: 'http://127.0.0.1:8080/v1', model: 'test',
+    fetcher: async () => jsonResponse({choices:[{message:{content:answers.shift()}}]}),
+  })
+  assert.equal(report.passed, 5)
+  assert.deepEqual(report.suggestedAssistance, [])
+  await assert.rejects(profileLocalCapabilities({baseURL:'https://example.com/v1', model:'test'}), /loopback/)
 })
