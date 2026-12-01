@@ -83,6 +83,17 @@ describe('HARDNESS cognitive workflow catalog', () => {
     }
   })
 
+  it('recalls scoped experience after a failed attempt without assuming verified learning', () => {
+    const initial = selectCognitiveWorkflow(mission())
+    const failed = adaptCognitiveWorkflow(initial, 'execution-failed')
+    expect(initial.selected).not.toContain('experience-recall')
+    expect(failed.selected).toContain('context-recovery')
+    expect(failed.selected).toContain('experience-recall')
+    expect(failed.selected.indexOf('experience-recall')).toBeLessThan(failed.selected.indexOf('systematic-debugging'))
+    expect(failed.selected).not.toContain('procedural-learning')
+    expect(failed.executionMode).toBe('deep')
+  })
+
   it('uses deep thresholds and budget for high-risk failed work', () => {
     const plan = selectCognitiveWorkflow(mission({ kind: 'debug', complexity: 'high', risk: 'high', previousFailure: true }))
 
@@ -378,4 +389,16 @@ describe('HARDNESS cognitive workflow model guide', () => {
     expect(rendered).toContain('cadena de pensamiento privada')
     expect(rendered).toContain('no concede permisos ni autoridad de ejecución')
   })
+})
+
+describe('native cognitive methods guidance', () => {
+  for (const locale of ['en', 'es'] as const) {
+    it('keeps cognitive methods bounded and evidence-based in ' + locale, () => {
+      const guide = renderCognitiveWorkflowGuide(locale)
+      expect(guide).toContain('memory_search')
+      expect(guide).toContain('experience-consolidation')
+      expect(guide).toContain('baseline')
+      expect(guide).toContain('FAST')
+    })
+  }
 })
