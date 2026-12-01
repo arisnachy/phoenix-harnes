@@ -1,0 +1,98 @@
+name: PHOENIX isolated semantic reconciliation
+on:
+  push:
+    branches: ['integration/phoenix-unified-20261201']
+    paths:
+      - '.github/phoenix-unification/**'
+      - '.github/workflows/phoenix-unification-reconcile.yml'
+permissions:
+  contents: read
+concurrency:
+  group: phoenix-isolated-reconciliation
+  cancel-in-progress: true
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Apply reviewed resolutions to a disposable three-way merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_NOSYSTEM=1
+          export GIT_CONFIG_GLOBAL=/dev/null
+          out="$RUNNER_TEMP/phoenix-reconciliation"
+          work="$RUNNER_TEMP/phoenix-merge-worktree"
+          mkdir -p "$out"
+          cp .github/phoenix-unification/resolutions.json "$out/"
+          python3 - "$out" "$work" <<'PY'
+          import collections, hashlib, json, os, pathlib, re, subprocess, sys
+          out, work = map(pathlib.Path, sys.argv[1:])
+          manifest = json.loads((out / 'resolutions.json').read_text())
+          main, stable = manifest['main'], manifest['stable']
+          def git(*args, cwd=None, check=True):
+              return subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'rerere.enabled=false', *args], cwd=cwd, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+          for ref in (main, stable):
+              if not re.fullmatch(r'[0-9a-f]{40}', ref): raise ValueError('invalid pinned commit')
+              git('cat-file', '-e', ref+'^{commit}')
+          git('worktree', 'add', '--detach', str(work), main)
+          def run(*args, check=True):
+              return git(*args, cwd=work, check=check)
+          merged = run('-c', 'merge.conflictStyle=diff3', '-c', 'user.name=PHOENIX CI', '-c', 'user.email=ci@example.invalid', 'merge', '--no-commit', '--no-ff', stable, check=False)
+          (out/'merge.log').write_bytes(merged.stdout+merged.stderr)
+          if merged.returncode not in (0,1): raise RuntimeError(merged.stderr.decode(errors='replace'))
+          def unmerged():
+              stages = collections.defaultdict(dict)
+              for line in run('ls-files','-u','-z').stdout.split(b'\0'):
+                  if not line: continue
+                  meta, path = line.split(b'\t',1)
+                  mode, sha, stage = meta.decode().split()
+                  stages[os.fsdecode(path)][stage] = {'mode':mode,'sha':sha}
+              return dict(stages)
+          before = unmerged()
+          if merged.returncode and not before: raise RuntimeError('merge failed without unmerged entries')
+          applied = []
+          seen = set()
+          for item in manifest['resolutions']:
+              path = item['path']
+              if path in seen or path not in before: raise RuntimeError('unexpected or repeated resolution: '+path)
+              seen.add(path)
+              stages = before[path]
+              if stages.get('2',{}).get('sha') != item['main'] or stages.get('3',{}).get('sha') != item['stable']:
+                  raise RuntimeError('source blob mismatch: '+path)
+              if item['choose'] not in ('main','stable'): raise RuntimeError('invalid choice')
+              stage = '2' if item['choose']=='main' else '3'
+              chosen = stages[stage]
+              if chosen['mode'] != '100644' or not path.endswith('.md'): raise RuntimeError('only explicitly reviewed text documentation is allowed in this first pass')
+              run('checkout','--ours' if stage=='2' else '--theirs','--',path)
+              run('add','--',path)
+              resolved_blob = run('rev-parse', ':'+path).stdout.decode().strip()
+              if resolved_blob != chosen['sha']: raise RuntimeError('resolution bytes changed: '+path)
+              applied.append({'path':path,'blob':resolved_blob,'reason':item['reason']})
+          remaining = unmerged()
+          report = {'baseline':{'main':main,'stable':stable},'initial_conflicts':len(before),'applied':applied,'remaining_count':len(remaining),'remaining':remaining,'release_allowed':False}
+          (out/'progress.json').write_text(json.dumps(report,indent=2,ensure_ascii=True)+'\n')
+          (out/'remaining-conflicts.diff').write_bytes(run('diff','--cc','--no-ext-diff').stdout)
+          (out/'staged-changes.stat').write_bytes(run('diff','--cached','--stat').stdout)
+          # Preserve reviewed candidates and exact conflict-stage text for the next semantic pass.
+          for index,(path,stages) in enumerate(sorted(remaining.items())):
+              folder = out/'conflicts'/f'{index+1:03d}'
+              folder.mkdir(parents=True,exist_ok=True)
+              (folder/'path.txt').write_text(path)
+              for stage,blob in stages.items():
+                  if blob['mode'] in ('100644','100755'):
+                      (folder/f'stage-{stage}.txt').write_bytes(run('cat-file','blob',blob['sha']).stdout)
+              if (work/path).is_file() and not (work/path).is_symlink():
+                  (folder/'conflicted.txt').write_bytes((work/path).read_bytes())
+          print(json.dumps(report,indent=2,ensure_ascii=True))
+          # No commit, push, release, install or production secrets in this diagnostic job.
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-semantic-reconciliation
+          path: ${{ runner.temp }}/phoenix-reconciliation
+          retention-days: 14
