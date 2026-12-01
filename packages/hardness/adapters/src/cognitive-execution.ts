@@ -7,9 +7,19 @@ type Worker = (prompt: string, signal: AbortSignal) => Promise<string>
 type Runtime = Pick<SubagentRuntime, 'getProvider' | 'start'>
 type CognitiveOperationResult =
   | GroundedResult
+  | SolveResult
   | { operation: 'analyze'; status: 'completed'; calls: number; leaves: Array<{ id: string; finding: string }>; synthesis: string; sourceCoverage: string[]; independentTruthVerification: false; nativeContextExtended: false }
   | { operation: 'experiment' | 'optimize'; candidate?: string; status: 'completed'; calls: number; cases: Array<{ id: string; baselinePass: boolean; candidatePass: boolean }>; baselinePasses: number; candidatePasses: number; regressions: string[]; verdict: 'candidate-improved-on-supplied-cases' | 'retain-baseline'; promoted: false; independentDatasetVerified: false; metric: 'trimmed-exact-match' }
 
+
+
+type SolveResult = {
+  operation: 'solve'; status: 'completed'; calls: number; budget: number;
+  answer: string; passed: string[]; failed: string[];
+  attempts: Array<{ strategy: string; passed: string[]; accepted: boolean }>;
+  verdict: 'all-supplied-checks-passed' | 'unresolved-checks';
+  independentTruthVerification: false
+}
 
 type GroundedClaim = { statement: string; sourceId: string; quote: string }
 type GroundedResult = {
@@ -73,6 +83,54 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
     return text(answer, limit)
   }
 
+
+  if (operation === 'solve') {
+    const task = text(input.task, 1000)
+    const checks = distinct(list(input.checks, 1, 8, value => {
+      const row = object(value)
+      const kind = row.kind
+      if (kind !== 'exact' && kind !== 'contains' && kind !== 'excludes') throw new Error('COGNITIVE_INVALID_CHECK')
+      return { id: id(row.id), kind, expected: text(row.expected, 240) }
+    }))
+    const maxCalls = input.maxCalls ?? (checks.length > 3 ? 3 : 2)
+    if (typeof maxCalls !== 'number' || !Number.isInteger(maxCalls) || maxCalls < 1 || maxCalls > 4) throw new Error('COGNITIVE_INVALID_BUDGET')
+    const strategies = ['direct', 'decompose', 'alternative', 'revise']
+    const instructions = [
+      'Solve the task directly and check your answer before returning.',
+      'Decompose the task into smaller verifiable parts and solve each. Return the final answer only.',
+      'Try a materially different approach, checking assumptions and edge cases. Return the final answer only.',
+      'Revise the strongest previous answer, correcting its weaknesses without losing correct parts. Return the final answer only.',
+    ]
+    const evaluate = (answer: string) => checks.filter(check => {
+      if (check.kind === 'exact') return answer.trim() === check.expected.trim()
+      if (check.kind === 'contains') return answer.includes(check.expected)
+      return !answer.includes(check.expected)
+    }).map(check => check.id)
+    let best = ''
+    let passed: string[] = []
+    const attempts: SolveResult['attempts'] = []
+    for (let step = 0; step < maxCalls; step++) {
+      const strategy = strategies[step] ?? 'revise'
+      // Reference values stay in the deterministic evaluator, not in model prompts.
+      const prompt = (instructions[step] ?? instructions[0]) + ' At most 1000 characters. ' + JSON.stringify({
+        task, ...(step === 3 ? { previous: best } : {}),
+      })
+      const answer = await ask(prompt, 1200)
+      const observed = evaluate(answer)
+      const accepted = step === 0 || (observed.length > passed.length && passed.every(key => observed.includes(key)))
+      if (accepted) {
+        best = answer
+        passed = observed
+      }
+      attempts.push({ strategy, passed: observed, accepted })
+      if (passed.length === checks.length) break
+    }
+    return { operation, status: 'completed', calls, budget: maxCalls, answer: best, passed,
+      failed: checks.filter(check => !passed.includes(check.id)).map(check => check.id), attempts,
+      verdict: passed.length === checks.length ? 'all-supplied-checks-passed' : 'unresolved-checks',
+      independentTruthVerification: false }
+  }
+
   if (operation === 'ground') {
     const task = text(input.task, 800)
     const effort = input.effort ?? 'adaptive'
@@ -113,7 +171,8 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
       } catch {
         rejected += 1
       }
-      if (accepted.length > best.length || (accepted.length === best.length && rejected < bestRejected)) {
+      if ((rejected === 0 && accepted.length > 0 && bestRejected !== 0) ||
+        (bestRejected !== 0 || rejected === 0 || best.length === 0) && (accepted.length > best.length || (accepted.length === best.length && rejected < bestRejected))) {
         best = accepted
         bestRejected = rejected
         rejectedClaims = rejected
@@ -230,11 +289,11 @@ export function createCognitiveWorker(runtime: Runtime, parent: Agent): Worker {
 export function createCognitiveExecutionTool(runtime?: Runtime): ToolDefinition {
   return defineTool({
     name: 'phoenix_cognitive_execute',
-    description: 'Run actual sequential fresh-model analysis of 2-6 authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate one candidate from separate training examples and evaluate it on held-out cases. Ground: select up to three supplied fragments and check literal evidence with bounded retries. Inherited tools filtered; no automatic promotion or provider fallback. Results are observations, not independent truth verification.',
+    description: 'Run actual sequential fresh-model analysis of 2-6 authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate one candidate from separate training examples and evaluate it on held-out cases. Ground: select up to three supplied fragments and check literal evidence with bounded retries. Solve: explore up to four sequential solution strategies, score against supplied deterministic checks, and reject regressions. Inherited tools filtered; no automatic promotion or provider fallback. Results are observations, not independent truth verification.',
     parameters: {
-      operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize', 'ground'], required: true },
+      operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize', 'ground', 'solve'], required: true },
       request: { type: 'object', required: true, additionalProperties: true,
-        description: 'analyze: {task,units:[{id,content}]}; experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}]}. ground: {task,units:[{id,content}],effort?:instant|adaptive|deep|expert}; Use non-sensitive authorized data only; a fresh worker is not global-memory isolation.' },
+        description: 'analyze: {task,units:[{id,content}]}; experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}]}. ground: {task,units:[{id,content}],effort?:instant|adaptive|deep|expert}; solve: {task,checks:[{id,kind:exact|contains|excludes,expected}],maxCalls?:1-4}; use only genuinely known reference values, not invented answers. Use non-sensitive authorized data only; a fresh worker is not global-memory isolation.' },
     },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text' as const, text: value }] },
     isConcurrencySafe: () => false,
