@@ -1234,3 +1234,21 @@
 
 /* Keep the compact character planted; eyes, wings and objects still animate. */
 .livingMascot:not([data-large='true']) .mascotBody { animation: none; transform: none; }
+
+/* Compact computer scenes. Only props move; the viewport and body never scale. */
+.finixScreenFlight { transform-box: fill-box; transform-origin: center; animation: finix-screen-flight 4.6s ease-in-out 1 both; }
+.finixSiteFlight { transform-box: fill-box; transform-origin: center; animation: finix-site-flight 4.6s ease-in-out 1 both; }
+@keyframes finix-screen-flight {
+  0%,12% { opacity:0; transform:translate(-38px,40px) scale(.25); }
+  32% { opacity:1; }
+  55%,82% { opacity:1; transform:translate(0,0) scale(1); }
+  100% { opacity:.9; transform:none; }
+}
+@keyframes finix-site-flight {
+  0%,24% { opacity:0; transform:translate(-41px,62px) scale(.2); }
+  48% { opacity:1; }
+  78%,100% { opacity:1; transform:none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .finixScreenFlight, .finixSiteFlight { animation: none !important; }
+}

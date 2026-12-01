@@ -979,7 +979,7 @@ function ToolActivityGroup({
 }
 
 /** Turn-level model activity label retained across first-token, tool, and streaming phases. */
-function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false }: {
+function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, observedUrl }: {
   /** The running turn's logged `turn/start` time; null falls back to mount
    *  time when that boundary is outside the window. */
   readonly startTime: number | null
@@ -989,6 +989,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false }
   readonly expiresAfterMs: number | null
   /** Use the reference hero-like position only for the first unfinished reply. */
   readonly centered?: boolean
+  readonly observedUrl?: string | undefined
   /** The owning view's locale seat. */
   readonly t: ChatViewSlotProps['t']
 }) {
@@ -1038,7 +1039,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false }
         data-activity="generating-image"
         role="status" aria-label={label}>
         <div className={chatCss.imageGenerationPreview} aria-hidden="true">
-          <LivingMascot pose="paint" />
+          <LivingMascot pose="paint" activity={progress.activity} toolName={progress.detail} />
         </div>
         <div className={chatCss.imageGenerationContent}>
           <div className={chatCss.imageGenerationHeader}>
@@ -1068,7 +1069,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false }
       aria-live="polite"
       title={technicalTitle}
     >
-      <LivingMascot pose={mascotPose(progress)} />
+      <LivingMascot pose={mascotPose(progress)} activity={progress.activity} toolName={progress.detail} observedUrl={observedUrl} />
       <span className={chatCss.turnStatusText}>
         {label.startsWith('Phoenix ') || label.startsWith('PHOENIX ')
           ? <><strong className={chatCss.turnStatusBrand}>{label.split(' ')[0]}</strong>{label.slice(label.indexOf(' '))}</>
@@ -1311,7 +1312,7 @@ function BrowserWorkspace({
           ))}
           {turnStatus?.progress != null && (
             <TurnStatus startTime={turnStatus.startTime} progress={turnStatus.progress}
-              expiresAfterMs={turnStatus.expiresAfterMs} t={seatProps.t} />
+              expiresAfterMs={turnStatus.expiresAfterMs} t={seatProps.t} observedUrl={live && active ? page?.url : undefined} />
           )}
         </div>
         {!following && <button type="button" className={css.followLatest}
