@@ -57,11 +57,11 @@ describe('PHOENIX Living Mascot', () => {
 
 
 describe('Long thinking gesture variety', () => {
-  it('offers eight decorative variants without immediately repeating one', () => {
-    expect(THINKING_GESTURES).toHaveLength(8)
+  it('offers sixteen decorative variants without immediately repeating one', () => {
+    expect(THINKING_GESTURES).toHaveLength(16)
     for (const gesture of THINKING_GESTURES) {
-      for (let i = 0; i < 7; i++) {
-        const next = nextThinkingGesture(gesture, (i + .5) / 7)
+      for (let i = 0; i < THINKING_GESTURES.length - 1; i++) {
+        const next = nextThinkingGesture(gesture, (i + .5) / (THINKING_GESTURES.length - 1))
         expect(THINKING_GESTURES).toContain(next)
         expect(next).not.toBe(gesture)
       }
