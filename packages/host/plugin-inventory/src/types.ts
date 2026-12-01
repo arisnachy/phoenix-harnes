@@ -148,11 +148,14 @@ export interface LocalTrainingTelemetry {
   readonly runId?: string
   readonly model?: string
   readonly configId?: string
-  readonly backend?: 'qlora' | 'airllm'
+  readonly backend?: 'qlora' | 'airllm' | 'fsdp'
   readonly trainableParameters?: number
   readonly trainedTokens?: number
   readonly trainedExamples?: number
   readonly evalExamples?: number
+  readonly contractCases?: number
+  readonly baselineContractPass?: number
+  readonly candidateContractPass?: number
   readonly trainingSeconds?: number
   readonly elapsedSeconds?: number
   readonly curve?: readonly { readonly step: number; readonly loss: number }[]
