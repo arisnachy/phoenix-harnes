@@ -6,6 +6,7 @@ import { defineTool, type ObjectJsonSchema, type ToolDefinition } from '@phoenix
 type Worker = (prompt: string, signal: AbortSignal) => Promise<string>
 type Runtime = Pick<SubagentRuntime, 'getProvider' | 'start'>
 type CognitiveOperationResult =
+  | { operation: 'evolve'; status: 'completed'; calls: number; trainingScores: Array<{ variant: string; pass: boolean }>; candidate: string; cases: Array<{ id: string; baselinePass: boolean; candidatePass: boolean }>; baselinePasses: number; candidatePasses: number; regressions: string[]; verdict: 'candidate-improved-on-supplied-cases' | 'retain-baseline'; promoted: false; independentDatasetVerified: false; metric: 'trimmed-exact-match' }
   | { operation: 'search' | 'reflect'; status: 'completed'; calls: number; candidates: Array<{ id: string; parent: string | null; answer: string; score: number; feedback: string }>; selected: string; answer: string; improved: boolean; metric: 'model-rubric-judgment'; independentTruthVerification: false; promoted: false }
   | { operation: 'analyze'; status: 'completed'; calls: number; leaves: Array<{ id: string; finding: string }>; synthesis: string; sourceCoverage: string[]; independentTruthVerification: false; nativeContextExtended: false }
   | { operation: 'experiment' | 'optimize'; candidate?: string; status: 'completed'; calls: number; cases: Array<{ id: string; baselinePass: boolean; candidatePass: boolean }>; baselinePasses: number; candidatePasses: number; regressions: string[]; verdict: 'candidate-improved-on-supplied-cases' | 'retain-baseline'; promoted: false; independentDatasetVerified: false; metric: 'trimmed-exact-match' }
@@ -119,6 +120,48 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
       verdict: candidatePasses > baselinePasses && regressions.length === 0 ? 'candidate-improved-on-supplied-cases' : 'retain-baseline',
       promoted: false, independentDatasetVerified: false, metric: 'trimmed-exact-match' }
   }
+  if (operation === 'evolve') {
+    const baseline = text(input.baseline, 1000)
+    const parseCase = (value: unknown) => {
+      const row = object(value)
+      return { id: id(row.id), input: text(row.input, 800), expected: text(row.expected, 400) }
+    }
+    const training = list(input.training, 1, 1, parseCase)
+    const train = training[0]!
+    const cases = distinct(list(input.cases, 2, 2, parseCase))
+    if (new Set(cases.map(row => row.input.trim())).size !== cases.length) throw new Error('COGNITIVE_DUPLICATE_CASE')
+    if (cases.some(row => row.id === train.id || row.input.trim() === train.input.trim())) throw new Error('COGNITIVE_TRAIN_TEST_OVERLAP')
+    const run = (variant: string, item: typeof train) => ask('Apply this task instruction to the input. Return only the exact answer, at most 400 characters. ' + JSON.stringify({ variant, input: item.input }), 600)
+    const basePass = (await run(baseline, train)).trim() === train.expected.trim()
+    const trainingScores = [{ variant: 'baseline', pass: basePass }]
+    const seen = new Set([baseline.trim()])
+    let candidate = baseline
+    // Never select or revise a variant using held-out examples.
+    for (const strategy of ['simplify ambiguous instructions', 'clarify reasoning and edge cases']) {
+      const variant = await ask('Draft a reusable instruction using this strategy and training example. Do not encode the example answer as a lookup rule. Return only the instruction. ' + JSON.stringify({ baseline, strategy, training: train }), 1000)
+      if (seen.has(variant.trim())) continue
+      seen.add(variant.trim())
+      const pass = (await run(variant, train)).trim() === train.expected.trim()
+      trainingScores.push({ variant: strategy, pass })
+      if (!basePass && pass && candidate === baseline) candidate = variant
+    }
+    const results: Array<{ id: string; baselinePass: boolean; candidatePass: boolean }> = []
+    // Do not spend or expose the test split if no variant improves training.
+    if (candidate !== baseline) {
+      for (const item of cases) {
+        const before = await run(baseline, item)
+        const after = await run(candidate, item)
+        results.push({ id: item.id, baselinePass: before.trim() === item.expected.trim(), candidatePass: after.trim() === item.expected.trim() })
+      }
+    }
+    const baselinePasses = results.filter(row => row.baselinePass).length
+    const candidatePasses = results.filter(row => row.candidatePass).length
+    const regressions = results.filter(row => row.baselinePass && !row.candidatePass).map(row => row.id)
+    return { operation, status: 'completed', calls, trainingScores, candidate, cases: results, baselinePasses, candidatePasses, regressions,
+      verdict: candidatePasses > baselinePasses && regressions.length === 0 ? 'candidate-improved-on-supplied-cases' : 'retain-baseline',
+      promoted: false, independentDatasetVerified: false, metric: 'trimmed-exact-match' }
+  }
+
   if (operation === 'search' || operation === 'reflect') {
     const task = text(input.task, 800)
     const rubric = text(input.rubric, 600)
@@ -198,11 +241,11 @@ export function createCognitiveWorker(runtime: Runtime, parent: Agent): Worker {
 export function createCognitiveExecutionTool(runtime?: Runtime): ToolDefinition {
   return defineTool({
     name: 'phoenix_cognitive_execute',
-    description: 'Run actual sequential fresh-model analysis of 2-6 authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, generate one candidate from separate training examples and evaluate it on held-out cases, or run bounded alternative search and evaluator-guided reflection on a supplied baseline. Inherited tools filtered; no automatic promotion or provider fallback. Results are observations, not independent truth verification.',
+    description: 'Run actual sequential fresh-model analysis of 2-6 authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, generate one candidate from separate training examples and evaluate it on held-out cases, or run bounded alternative search, evaluator-guided reflection, and train-selected instruction evolution. Inherited tools filtered; no automatic promotion or provider fallback. Results are observations, not independent truth verification.',
     parameters: {
-      operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize', 'search', 'reflect'], required: true },
+      operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize', 'search', 'reflect', 'evolve'], required: true },
       request: { type: 'object', required: true, additionalProperties: true,
-        description: 'analyze: {task,units:[{id,content}]}; experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}]}. search/reflect: {task,rubric,baseline}. Model rubric scores are not independent truth verification. Use non-sensitive authorized data only; a fresh worker is not global-memory isolation.' },
+        description: 'analyze: {task,units:[{id,content}]}; experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}]}. search/reflect: {task,rubric,baseline}; evolve: {baseline,training:[one case],cases:[two held-out cases]}. Model rubric scores are not independent truth verification. Use non-sensitive authorized data only; a fresh worker is not global-memory isolation.' },
     },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text' as const, text: value }] },
     isConcurrencySafe: () => false,
