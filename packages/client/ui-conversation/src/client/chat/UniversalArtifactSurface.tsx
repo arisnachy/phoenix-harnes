@@ -109,8 +109,8 @@ export function UniversalArtifactSurface({ artifact, t, renderMessageImages, loa
     if (!canCopy || typeof clipboard?.writeText !== 'function') return
     setCopyStatus('')
     void clipboard.writeText(serialized).then(
-      () => setCopyStatus(label('artifact.copied')),
-      () => setCopyStatus(label('artifact.copyError')),
+      () => { setCopyStatus(label('artifact.copied')) },
+      () => { setCopyStatus(label('artifact.copyError')) },
     )
   }
   const attachment = imageAttachment(typeof artifact.data === 'string' ? undefined : artifact.data.attachment)

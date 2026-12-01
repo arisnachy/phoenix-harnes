@@ -37,7 +37,7 @@ export function ArtifactActions({
     }
     // A portaled menu measures itself in its layout effect before becoming visible.
     const frame = requestAnimationFrame(focus)
-    return () => cancelAnimationFrame(frame)
+    return () => { cancelAnimationFrame(frame) }
   }, [listId, open])
 
   const close = () => {
@@ -78,7 +78,7 @@ export function ArtifactActions({
       items={items.map(({ id, label: itemLabel, disabled }) => ({
         id, label: itemLabel, ...(disabled ? { disabled } : {}),
       }))}
-      onClose={() => setOpen(false)}
+      onClose={() => { setOpen(false) }}
       onSelect={(id) => {
         close()
         items.find(item => item.id === id)?.onSelect()

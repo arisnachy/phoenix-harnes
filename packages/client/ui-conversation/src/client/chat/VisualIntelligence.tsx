@@ -135,7 +135,7 @@ function ChartExplorer({ labels, series, id }: {
   const hitWidth=440/Math.max(1,data.length-1)
   return <section className={css.chartExplorer} aria-label="Gráfico exploratorio">
     <div className={css.chartWrap}>
-      <svg viewBox="0 0 500 220" role="img" aria-label={'Gráfico '+chosen.label+' de '+labelsView.length+' puntos'}>
+      <svg viewBox="0 0 500 220" role="img" aria-label={`Gráfico ${chosen.label} de ${labelsView.length} puntos`}>
         {[35,107.5,180].map(y=><line key={y} x1="40" y1={y} x2="480" y2={y} className={css.gridLine}/>)}
         {style==='line'?<path d={path} className={css.line}/>:xy.map((point,i)=>
           <rect key={i} x={point.x-4} y={Math.min(point.y,180)} width="8" height={Math.max(1,Math.abs(180-point.y))} className={css.bar}/>)}
@@ -144,14 +144,14 @@ function ChartExplorer({ labels, series, id }: {
         <g aria-hidden="true">{xy.map((point,i)=>{
           const left=Math.max(0,point.x-hitWidth/2)
           return <rect key={i} x={left} y={15} width={Math.min(500-left,hitWidth)} height={185}
-            fill="transparent" className={css.pointHit} onClick={()=>setSelected(start+i)}/>
+            fill="transparent" className={css.pointHit} onClick={()=>{setSelected(start+i)}}/>
         })}</g>
       </svg>
     </div>
     <div className={css.chartSelection}>
       <label>
         <select aria-label="Elegir punto del gráfico" value={selectedIndex}
-          onChange={event=>setSelected(Number(event.target.value))}>
+          onChange={(event)=>{setSelected(Number(event.target.value))}}>
           {labelsView.map((label,i)=><option key={start+i} value={start+i}>{label}</option>)}
         </select>
       </label>
@@ -164,15 +164,15 @@ function ChartExplorer({ labels, series, id }: {
           onChange={(event)=>{setIndex(Number(event.target.value));setSelected(null)}}>
           {series.map((item,i)=><option key={item.label} value={i}>{item.label}</option>)}
         </select></label>}
-        <label>Tipo<select aria-label="Tipo de gráfico" value={style} onChange={event=>setStyle(event.target.value as 'line'|'bar')}>
+        <label>Tipo<select aria-label="Tipo de gráfico" value={style} onChange={(event)=>{setStyle(event.target.value as 'line'|'bar')}}>
           <option value="line">Línea</option><option value="bar">Barras</option>
         </select></label>
         {labels.length>2&&<label>Ventana ({windowSize})<input type="range" min={2} max={labels.length} step={1} value={windowSize}
           onChange={(event)=>{setWindowSize(Number(event.target.value));setEnd(labels.length)}}/></label>}
         {windowSize<labels.length&&<label>Desplazar<input aria-label="Desplazar gráfico" type="range" min={windowSize} max={labels.length}
-          step={1} value={Math.max(windowSize,end)} onChange={event=>setEnd(Number(event.target.value))}/></label>}
-        <button type="button" onClick={()=>download(id+'-'+index+'.csv',visualCsv(['Etiqueta',chosen.label],
-          labels.map((label,i)=>[label,chosen.values[i]??null])), 'text/csv;charset=utf-8')}>Descargar CSV</button>
+          step={1} value={Math.max(windowSize,end)} onChange={(event)=>{setEnd(Number(event.target.value))}}/></label>}
+        <button type="button" onClick={()=>{download(`${id}-${index}.csv`,visualCsv(['Etiqueta',chosen.label],
+          labels.map((label,i)=>[label,chosen.values[i]??null])), 'text/csv;charset=utf-8')}}>Descargar CSV</button>
       </div>
     </details>
   </section>
@@ -230,7 +230,7 @@ function DocumentEditor({ doc,onUpdate,onAction }: {
       }}
       rows={Math.min(18,Math.max(6,body.split('\n').length))} maxLength={20000}/>
     {selection&&onAction&&<button type="button" className={css.selectionAction}
-      onClick={()=>onAction('Ayúdame a revisar este fragmento del borrador:\n\n'+selection,'draft')}>
+      onClick={()=>{onAction(`Ayúdame a revisar este fragmento del borrador:\n\n${selection}`,'draft')}}>
       Pedir un cambio a Kira
     </button>}
     <details className={css.details}>
@@ -240,7 +240,7 @@ function DocumentEditor({ doc,onUpdate,onAction }: {
           setVersions(previous=>[...previous,body])
           setRevision(revision+1)
           onUpdate(body,revision+1)
-          setMessage('Versión '+(revision+1)+' guardada en esta sesión.')
+          setMessage(`Versión ${revision+1} guardada en esta sesión.`)
         }}>Guardar versión</button>
         <button type="button" disabled={versions.length<2} onClick={()=>{
           const previous=versions.at(-2)
@@ -495,7 +495,7 @@ export function VisualIntelligence({ spec:initial,onAction,conversationId }:Prop
   if(p.places)available.push('map')
   const [view,setView]=useState<VisualMode>(initial.props.view??'auto')
   const distinctViews=[...new Set(available)]
-  const resolved=view==='auto'||!distinctViews.includes(view as Exclude<VisualMode,'auto'>)?auto:view
+  const resolved=view==='auto'||!distinctViews.includes(view)?auto:view
   const warnings=auditVisualIntelligence(spec)
   useLayoutEffect(()=>{
     const root=rootRef.current
@@ -537,7 +537,7 @@ export function VisualIntelligence({ spec:initial,onAction,conversationId }:Prop
       expandedFocus.current=null
     }
   },[expanded])
-  const downloadJson=()=>download(p.id+'.visual.json',JSON.stringify(spec,null,2),'application/json')
+  const downloadJson=()=>{download(`${p.id}.visual.json`,JSON.stringify(spec,null,2),'application/json')}
   const modeLabel:Record<Exclude<VisualMode,'auto'>,string>={
     table:'Tabla',comparison:'Comparación',chart:'Gráfico',gallery:'Galería',bento:'Vista Bento',
     dashboard:'Panel',document:'Documento',form:'Formulario',map:'Mapa',
@@ -547,28 +547,28 @@ export function VisualIntelligence({ spec:initial,onAction,conversationId }:Prop
   const clipboard=typeof navigator==='undefined'?undefined:navigator.clipboard
   const actionItems=[
     ...(distinctViews.length>1?[
-      { id:'view:auto',label:'Automática · '+modeLabel[auto],onSelect:()=>setView('auto') },
-      ...distinctViews.map(mode=>({ id:'view:'+mode,label:modeLabel[mode],onSelect:()=>setView(mode) })),
+      { id:'view:auto',label:`Automática · ${modeLabel[auto]}`,onSelect:()=>{setView('auto')} },
+      ...distinctViews.map(mode=>({ id:`view:${mode}`,label:modeLabel[mode],onSelect:()=>{setView(mode)} })),
     ]:[]),
-    ...(canExpand?[{ id:expanded?'collapse':'expand',label:expanded?'Cerrar vista ampliada':'Ampliar vista',onSelect:()=>setExpanded(value=>!value) }]:[]),
+    ...(canExpand?[{ id:expanded?'collapse':'expand',label:expanded?'Cerrar vista ampliada':'Ampliar vista',onSelect:()=>{setExpanded(value=>!value)} }]:[]),
     ...(draft?[{
       id:'export-markdown',label:'Exportar Markdown',
-      onSelect:()=>download(p.id+'-v'+(draft.version??1)+'.md',draft.content,'text/markdown;charset=utf-8'),
+      onSelect:()=>{download(`${p.id}-v${draft.version??1}.md`,draft.content,'text/markdown;charset=utf-8')},
     }]:[]),
     ...(draft&&typeof clipboard?.writeText==='function'?[{
       id:'copy-draft',label:'Copiar borrador',onSelect:()=>{
         void clipboard.writeText(draft.content).then(
-          ()=>setCopyMessage('Borrador copiado'),
-          ()=>setCopyMessage('No se pudo copiar el borrador'),
+          ()=>{setCopyMessage('Borrador copiado')},
+          ()=>{setCopyMessage('No se pudo copiar el borrador')},
         )
       },
     }]:[]),
     { id:'export-json',label:'Exportar JSON',onSelect:downloadJson },
-    { id:'print-report',label:'Imprimir informe',onSelect:()=>openPrintPdf(spec,liveSnapshot??undefined) },
-    { id:'download-pdf',label:'Descargar PDF profesional',onSelect:()=>downloadPdf(spec,liveSnapshot??undefined) },
+    { id:'print-report',label:'Imprimir informe',onSelect:()=>{openPrintPdf(spec,liveSnapshot??undefined)} },
+    { id:'download-pdf',label:'Descargar PDF profesional',onSelect:()=>{downloadPdf(spec,liveSnapshot??undefined)} },
   ]
   const selectedAction=distinctViews.length>1
-    ? view==='auto'||!distinctViews.includes(view as Exclude<VisualMode,'auto'>)?'view:auto':'view:'+view
+    ? view==='auto'||!distinctViews.includes(view)?'view:auto':`view:${view}`
     : undefined
   return <dialog ref={rootRef} open role={expanded?'dialog':'region'} aria-modal={expanded?true:undefined}
     aria-label={p.title} className={css.surface}
@@ -581,7 +581,7 @@ export function VisualIntelligence({ spec:initial,onAction,conversationId }:Prop
         <ArtifactActions label="Acciones del resultado" items={actionItems} selectedId={selectedAction}
           portal={!expanded}/>
         {expanded&&<button ref={closeExpandedRef} type="button" className={css.closeExpanded}
-          aria-label="Cerrar vista ampliada" onClick={()=>setExpanded(false)}>×</button>}
+          aria-label="Cerrar vista ampliada" onClick={()=>{setExpanded(false)}}>×</button>}
       </div>
     </header>
     {resolved==='table'&&p.rows&&p.columns&&<TableExplorer id={p.id} rows={p.rows} columns={p.columns}/>}
@@ -589,11 +589,14 @@ export function VisualIntelligence({ spec:initial,onAction,conversationId }:Prop
     {resolved==='chart'&&p.series&&p.labels&&<ChartExplorer id={p.id} labels={p.labels} series={p.series}/>}
     {(resolved==='gallery'||resolved==='bento')&&p.media&&<Gallery key={resolved} items={p.media} initialBento={resolved==='bento'}/>}
     {draft&&<DocumentEditor doc={draft} onAction={onAction}
-      onUpdate={(content,version)=>setSpec((previous)=>{
-        const document=previous.props.document
-        if(!document)return previous
-        return { ...previous,props:{ ...previous.props,document:{ ...document,content,version } } }
-      })}/>}
+      onUpdate={(content,version)=>{
+        setSpec((previous)=>{
+          const document=previous.props.document
+          if(!document)return previous
+          return { ...previous,props:{ ...previous.props,document:{ ...document,content,version } } }
+        })
+      }}/>
+    }
     {resolved==='form'&&p.form&&<SmartFormWorkspace initial={p.form} onAction={onAction}/>}
     {resolved==='map'&&p.places&&<ConnectedMap places={p.places} title={p.title}
       id={p.id} sources={p.sources} onAction={onAction}/>}
@@ -605,7 +608,7 @@ export function VisualIntelligence({ spec:initial,onAction,conversationId }:Prop
     {p.actions&&p.actions.length>0&&<div className={css.toolbar} aria-label="Acciones autorizadas">
       {p.actions.map((a,i)=><button key={i} type="button" disabled={!onAction}
         title={!onAction?'Esta conversación no ofrece acciones externas.':undefined}
-        onClick={()=>onAction?.(a.prompt,a.mode??'draft')}>{a.label}</button>)}
+        onClick={()=>{onAction?.(a.prompt,a.mode??'draft')}}>{a.label}</button>)}
     </div>}
     <Evidence sources={p.sources??[]} issues={[...warnings,...layoutIssues]}/>
     <Library spec={spec} onRestore={(next)=>{setSpec(next);setView(next.props.view??'auto')}}/>
