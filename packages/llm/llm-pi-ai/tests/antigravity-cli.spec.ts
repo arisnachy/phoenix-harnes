@@ -177,4 +177,25 @@ describe('Google account Antigravity CLI adapter', () => {
     expect(() => parseGoogleResult('{"event":"step_update"}'))
       .toThrow(/sin respuesta/u)
   })
+  it('preserves a complete visual fence before the concatenated final envelope', async () => {
+    const fence = String.fromCharCode(96).repeat(3)
+    const ui = fence + 'generative-ui\n' + JSON.stringify({
+      component: 'visual_intelligence', version: 1,
+      props: { id: 'test_table', title: 'Demo', columns: ['A'], rows: [[1]] },
+    }) + '\n' + fence
+    const request: GenerateOptions = {
+      provider: ANTIGRAVITY_MODEL_PROVIDER,
+      model: 'gemini-4-hydrogen-low',
+      messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'dame una tabla interactiva' }] })],
+      tools: [{ name: 'phoenix_canvas', description: 'Publish HTML', parameters: { type: 'object' } }],
+    }
+    const execute = vi.fn(async () => JSON.stringify({ event: 'result', result: {
+      status: 'SUCCESS', response: ui + '\n' + JSON.stringify({ kind: 'final', text: 'Aquí está la tabla.' }),
+    } }))
+    const chunks = []
+    for await (const chunk of new GoogleAccountCliAdapter(ANTIGRAVITY_MODEL_PROVIDER, execute).stream(request)) chunks.push(chunk)
+    expect(chunks).toContainEqual({ type: 'text-delta', index: 0, text: 'Aquí está la tabla.\n\n' + ui })
+    expect(execute).toHaveBeenCalledTimes(1)
+  })
+
 })
