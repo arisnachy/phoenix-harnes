@@ -1,2 +1,6 @@
-phoenix-cognitive-execution.md: a38fa778ca8087832e208c2c95e74eb525c81a90
-phoenix-cognitive-execution.zh.md: ac63d95cbd4cefcf8b1a023f910ff4ddcf80551e
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/phoenix-cognitive-execution.md
+phoenix-cognitive-execution.md: 67f7f73346ebe68cde2a452c3482bf5845a31f6b
+phoenix-cognitive-execution.zh.md: 1949a0043199333b99827891a288682d404a1e30
