@@ -110,6 +110,48 @@ function hasText(data: AssistantChatData): data is FinalAssistantChatData {
     && data.blocks.some(block => block.kind === 'text' && block.text.trim() !== '')
 }
 
+/** A settled, self-contained visual is a valid terminal answer without prose.
+ * Use the durable tool call and its successful append result, not a title,
+ * arbitrary JSON or an earlier intermediate artifact. Also handles old logs.
+ */
+function terminalVisual(context: ConversationNodeContext<TurnTailState>): boolean {
+  const events = context.matches.map(match => match.event)
+  const last = events.findLast(event => event.type === 'tool/call'
+    || event.type === 'tool/result' || event.type === 'assistant/message'
+    || event.type === 'assistant/chunk' || event.type === 'llm/retry')
+  if (last?.type !== 'tool/result' || !isAppendSurfaceEvent(last)) return false
+  const result = last.data.message
+  if (!result.content.some(block => block.type === 'tool-result' && block.isError === false)) return false
+  // A failed sibling in the same terminal step is not a complete visual delivery.
+  if (events.some(event => event.type === 'tool/result' && event.data.step === last.data.step
+    && event.data.message.content.some(block => block.type === 'tool-result' && block.isError === true))) return false
+  const call = events.findLast(event => event.type === 'tool/call'
+    && event.seq < last.seq && event.data.callId === result.source.callId)
+  if (call?.type !== 'tool/call') return false
+  const record = (value: unknown): Record<string, unknown> | undefined =>
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? value as Record<string, unknown> : undefined
+  let args: Record<string, unknown> | undefined
+  try {
+    args = record(typeof call.data.arguments === 'string'
+      ? JSON.parse(call.data.arguments) : call.data.arguments)
+  } catch { return false }
+  if (args === undefined || args.continueAfterDisplay === true) return false
+  const artifact = record(record(last.data.meta)?.artifact)
+  if (artifact === undefined || typeof artifact.id !== 'string' || artifact.id.trim() === '') return false
+  if (call.data.name === 'phoenix_visualize') {
+    return artifact.mime === 'application/vnd.phoenix.visual+json'
+      && artifact.id === `phoenix-visual:${String(call.data.callId)}`
+      && record(artifact.data) !== undefined
+  }
+  if (call.data.name === 'phoenix_canvas') {
+    return artifact.mime === 'application/vnd.phoenix.canvas+html'
+      && artifact.id === `phoenix-canvas:${String(call.data.callId)}`
+      && typeof artifact.data === 'string' && artifact.data.trim() !== ''
+  }
+  return false
+}
+
 function tailData(context: ConversationNodeContext<TurnTailState>): TurnTailChatData | null {
   const end = context.state?.end
     ?? context.matches.find(match => match.event.type === 'turn/end')
@@ -143,6 +185,7 @@ function tailData(context: ConversationNodeContext<TurnTailState>): TurnTailChat
     seq: end.event.seq,
     time: end.event.time,
     closing,
+    ...(end.event.data.reason.kind === 'completed' && terminalVisual(context) ? { terminalVisual: true } : {}),
     branchUnavailable: closing === null || latestTranscriptSeq !== closing.finalNode.seq,
     ...metrics?.ttftMs === undefined ? {} : { ttftMs: metrics.ttftMs },
     ...metrics?.tokensPerSecond === undefined ? {} : { tokensPerSecond: metrics.tokensPerSecond },

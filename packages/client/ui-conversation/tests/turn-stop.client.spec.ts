@@ -17,3 +17,9 @@ it('describes a user-kind abort without falsely asserting who pressed stop', () 
   expect(es['message.stop.user']).toContain('Se detuvo este turno')
   expect(es['message.stop.user']).not.toMatch(/Detuviste|Tú detuviste/u)
 })
+
+it('accepts terminal visuals without prose but preserves real interruptions', () => {
+  expect(turnStopNotice({ kind: 'completed' }, false, true)).toBeUndefined()
+  expect(turnStopNotice({ kind: 'interrupted' }, false, true)).toBe('message.stop.interrupted')
+  expect(turnStopNotice({ kind: 'error', error: { code: 'UNKNOWN', message: 'failure' } }, false, true)).toBe('message.stop.error')
+})
