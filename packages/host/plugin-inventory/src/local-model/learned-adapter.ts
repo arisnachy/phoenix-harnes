@@ -68,3 +68,28 @@ export async function rejectLearnedAdapter(id: string, adapter: string): Promise
     await writeFileAtomic(file, JSON.stringify({ ...receipt, enabled: false, rejectedAt: Date.now() }), { mode: 0o600, dirMode: 0o700 })
   } catch { /* The base fallback must not depend on persistence. */ }
 }
+
+/** Read a measured, non-regressing CPU configuration for this exact base. */
+export async function resolveLearnedThreads(id: string, modelPath: string, logicalCpus: number): Promise<number | undefined> {
+  if (!/^[A-Za-z0-9_.-]{1,100}$/u.test(id)) return undefined
+  try {
+    const receipt = await read(dshHomePath('local-learning', 'tuning', id + '.json'))
+    if (!receipt || receipt.enabled !== true || receipt.modelId !== id
+      || receipt.logicalCpus !== logicalCpus || typeof receipt.model !== 'string'
+      || resolve(receipt.model) !== resolve(modelPath) || !await matches(modelPath, receipt.baseFingerprint)
+      || typeof receipt.threads !== 'number' || !Number.isSafeInteger(receipt.threads)
+      || receipt.threads < 1 || receipt.threads > Math.min(16, Math.max(1, logicalCpus - 1))) return undefined
+    const baseline = object(receipt.base)
+    const first = object(receipt.first)
+    const second = object(receipt.second)
+    if (!baseline || !first || !second || typeof baseline.cases !== 'number' || baseline.cases < 8
+      || typeof baseline.passed !== 'number' || typeof baseline.seconds !== 'number'
+      || !Number.isFinite(baseline.seconds) || baseline.seconds <= 0) return undefined
+    for (const trial of [first, second]) {
+      if (trial.cases !== baseline.cases || typeof trial.passed !== 'number' || trial.passed < baseline.passed
+        || trial.passed > baseline.cases || typeof trial.seconds !== 'number' || !Number.isFinite(trial.seconds)
+        || trial.seconds <= 0 || trial.seconds > baseline.seconds * .9) return undefined
+    }
+    return receipt.threads
+  } catch { return undefined }
+}
