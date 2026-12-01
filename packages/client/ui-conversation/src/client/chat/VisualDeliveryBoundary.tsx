@@ -36,7 +36,10 @@ function VisualFallback({ spec, retry }: { spec: VisualIntelligenceSpec; retry: 
   </section>
 }
 
-/** Observe a committed DOM node, without interpreting offscreen content as failure. */
+/** Observe a committed DOM node, without interpreting offscreen content as failure.
+ * @param identity - Stable visual identifier.
+ * @returns Ref to attach to the rendered dialog.
+ */
 export function useVisualDeliveryReceipt(identity: string) {
   const root = useRef<HTMLDialogElement | null>(null)
   useLayoutEffect(() => {
