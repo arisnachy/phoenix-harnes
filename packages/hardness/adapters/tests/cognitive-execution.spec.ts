@@ -175,3 +175,45 @@ describe('bounded hierarchical reduction and prompt improvement', () => {
     expect(worker).not.toHaveBeenCalled()
   })
 })
+
+describe('bounded source retrieval and literal evidence checks', () => {
+  const units = [
+    { id: 'a', content: 'Unrelated garden plants.' },
+    { id: 'b', content: 'The GPU has twelve gigabytes of memory.' },
+    { id: 'c', content: 'Storage is available.' },
+    { id: 'd', content: 'Unrelated device.' },
+  ]
+  const claim = { statement: 'GPU memory is twelve gigabytes', sourceId: 'b', quote: 'twelve gigabytes of memory' }
+  it('selects relevant context and explicitly reports omitted sources', async () => {
+    const worker = vi.fn(async () => JSON.stringify([claim]))
+    const result = await executeCognitiveOperation('ground', { task: 'GPU memory', units }, worker, signal())
+    expect(result).toMatchObject({ calls: 1, claims: [claim], selectedSourceIds: ['b', 'a', 'c'], omittedSourceIds: ['d'],
+      evidenceStatus: 'literal-matches-only', independentTruthVerification: false, nativeContextExtended: false })
+  })
+  it('retries fabricated quotes within adaptive budget', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce(JSON.stringify([{ ...claim, quote: 'invented quotation' }]))
+      .mockResolvedValueOnce(JSON.stringify([claim]))
+    expect(await executeCognitiveOperation('ground', { task: 'GPU memory', units }, worker, signal()))
+      .toMatchObject({ calls: 2, claims: [claim], rejectedClaims: 0, evidenceStatus: 'literal-matches-only' })
+  })
+  it('does not accept a quote from an omitted source or exceed instant budget', async () => {
+    const worker = vi.fn(async () => JSON.stringify([{ ...claim, sourceId: 'd', quote: 'Unrelated device.' }]))
+    expect(await executeCognitiveOperation('ground', { task: 'GPU memory', units, effort: 'instant' }, worker, signal()))
+      .toMatchObject({ calls: 1, claims: [], rejectedClaims: 1, evidenceStatus: 'insufficient-evidence' })
+  })
+  it('bounds malformed responses and rejects invalid effort before inference', async () => {
+    const worker = vi.fn(async () => 'not JSON')
+    expect(await executeCognitiveOperation('ground', { task: 'GPU memory', units, effort: 'deep' }, worker, signal()))
+      .toMatchObject({ calls: 3, claims: [], evidenceStatus: 'insufficient-evidence' })
+    await expect(executeCognitiveOperation('ground', { task: 'GPU memory', units, effort: 'unlimited' }, worker, signal()))
+      .rejects.toThrow('COGNITIVE_INVALID_EFFORT')
+    expect(worker).toHaveBeenCalledTimes(3)
+  })
+  it('stops on cancellation before retry', async () => {
+    const controller = new AbortController()
+    const worker = vi.fn(async () => { controller.abort(); return 'invalid' })
+    await expect(executeCognitiveOperation('ground', { task: 'GPU memory', units }, worker, controller.signal)).rejects.toThrow()
+    expect(worker).toHaveBeenCalledTimes(1)
+  })
+})
