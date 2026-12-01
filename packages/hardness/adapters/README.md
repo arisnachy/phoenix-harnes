@@ -10,6 +10,8 @@ The capability index does not execute tools, load skill bodies, or grant permiss
 
 The adapter separates host-owned indexing from model-facing tools. The host composition mounts `modelTools: false` to index capabilities and install the shared mission runtime once. Full agent presets mount `modelTools: true` to expose `hardness_run`, `connector_list`, and durable scheduled-task tools in their own scope without duplicating the shared HARDNESS registry. Minimal presets can therefore keep a deliberately small catalog.
 
+Model-facing scopes adapt cognitive guidance to the selected route and task. Local workers can return plain text, and the cognitive tool can analyze supplied evidence in fragments or score explicit strategies on reserved cases. See the [cognitive execution guide](../../../docs/phoenix-cognitive-execution.md) for inputs and limits.
+
 ## HumanOS grounded self-model
 
 Full agent presets add a read-only `hardness:humanos-self-model` runtime context beside the existing Kira presence and initiative context. It observes the registered HARDNESS capability statuses and visible current-agent/global durable task counts without I/O, provider calls, new memory stores or permission changes. The projection separates declared verified capability metadata from live tool availability, excludes other agents' tasks and unrevealed surprises, and never exposes task text, identities, model names or credentials. Kira uses the observation only when relevant, then resolves and verifies actual capabilities before making claims. This is operational self-knowledge, not sentience, autonomous self-modification or permission to execute.
@@ -79,6 +81,10 @@ The official real-account MCP is the pinned Streamable HTTP server `https://agen
 
 Testing offers local PAPER and a separate authenticated Binance Spot Testnet adapter (`https://testnet.binance.vision`). For Spot Testnet, set dedicated `PHOENIX_BINANCE_TESTNET_API_KEY` and `PHOENIX_BINANCE_TESTNET_API_SECRET` in the Host (never in chat); `binance_testnet_account` verifies the test-funds account, and `binance_testnet_order` submits one capped fake-funds order only after specific user intent and one-shot Phoenix approval. Kira first asks the user to choose Testing or Real, then distinguishes PAPER from Spot Testnet.
 
+## Windows host probes
+
+Native Reality Context probes run from the user home directory. A probe that outlives a Host restart cannot hold its retired runtime as the working directory.
+
 ## Model Experience
 
 ### Projected capability metadata and operating protocol
@@ -145,7 +151,3 @@ The projected catalog and proactivity protocol are cache-friendly while source s
 - Durable mission tracing requires a live agent session; direct unit-level runner calls without one remain unrecorded and are not production proof.
 - Legacy scheduled email identities remain configuration references requiring authorized mail tools. The local assistant mailbox separately enrolls an included-domain AgentMail account; live signup and verification require the owner and provider availability. Incoming task text is bounded; attachments are not automatically executed.
 - Surprise visibility hides unrevealed content from ordinary task listings and compact tool presentation, but the durable ledger intentionally remains auditable to an authorized operator.
-
-## Windows host probes
-
-Native Reality Context probes run from the user home directory. A probe that outlives a Host restart cannot hold its retired runtime as the working directory.
