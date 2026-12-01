@@ -139,6 +139,23 @@ export interface TokenTelemetryRecord {
 export interface TokenTelemetrySnapshot {
   readonly enabled: boolean
   readonly records: readonly TokenTelemetryRecord[]
+  /** Durable memory writes, not changes to model weights or proof of quality. */
+  readonly learning?: readonly {
+    readonly at: number
+    readonly action: 'recorded' | 'reinforced'
+    readonly procedural: boolean
+  }[]
+  /** Latest explicitly launched local training job, if a worker has reported it. */
+  readonly training?: {
+    readonly at: number
+    readonly state: 'running' | 'completed' | 'failed'
+    readonly step: number
+    readonly totalSteps: number
+    readonly loss?: number
+    readonly baselineLoss?: number
+    readonly evalLoss?: number
+    readonly peakVramMiB?: number
+  }
 }
 
 /** Explicit Settings preference update, validated at the Host boundary. */
