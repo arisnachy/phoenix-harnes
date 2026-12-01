@@ -53,6 +53,8 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
   })
   if (!hasVisible) return null
   const rendered: ReactNode[] = []
+  let hasInlineVisual = false
+  let hasRejectedVisual = false
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i]
     if (block === undefined) continue
@@ -80,7 +82,9 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
         for (let index = 0; index < segments.length; index++) {
           const segment = segments[index]
           if (!segment) continue
+          if (segment.kind === 'notice') hasRejectedVisual = true
           if (segment.kind === 'ui') {
+            if (segment.block.component === 'visual_intelligence' || segment.block.component === 'ui_canvas') hasInlineVisual = true
             rendered.push(<GenerativeUi key={first+':ui:'+index} block={segment.block}
               onAction={onUiAction} allowArtifactAuto={allowArtifactAuto===true&&!streaming&&!interrupted} allowArtifactOpen={allowArtifactOpen===true&&!interrupted} {...(conversationId === undefined ? {} : { conversationId })} />)
             continue
@@ -167,6 +171,9 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
     && splitGenerativeUiText(block.text, { streaming: false }).some(segment =>
       segment.kind === 'ui' && segment.block.component === 'diagram'))
   const missingDiagram = claimsPublishedDiagram && !containsNativeDiagram
+  const claimsInlineVisual = blocks.some(block => block.kind === 'text'
+    && /(?:ya tienes|listo|he generado|he creado|gener[eé]|cre[eé]|here is|i created|i generated).{0,160}(?:visual_intelligence|ui inteligente|tabla interactiva|interactive table|interactive ui)/iu.test(block.text))
+  const missingVisual = !streaming && !interrupted && !hasInlineVisual && (claimsInlineVisual || hasRejectedVisual)
   return (
     <div className={css.root} data-assistant-body="" data-streaming={streaming || undefined}>
       <div className={css.body}>
@@ -190,6 +197,13 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
               'draft',
             )
           }} style={{ display: 'block', marginTop: 8, cursor: 'pointer' }}>Solicitar diagrama visible</button>}
+        </p>}
+        {missingVisual && <p role="alert" data-phoenix-missing-visual="">
+          La interfaz no se ha verificado en este mensaje. Si no aparece en un visor independiente, recupera la entrega.
+          {onUiAction && <button type="button" onClick={() => onUiAction(
+            'Recupera la última interfaz solicitada con sus datos originales y un bloque generative-ui válido. No repitas acciones externas ni inventes datos; informa cualquier bloqueo real.',
+            'submit',
+          )}>Recuperar interfaz</button>}
         </p>}
         {interrupted && <span className={css.stopped}>{t('message.stopped')}</span>}
       </div>
