@@ -17,6 +17,7 @@ import type { InputSubmitMode } from '../contract/composer-submission.ts'
 import type { PopupDismissFace } from './facade.ts'
 import { SessionInputShell } from './facade.ts'
 import { resolveFinixMessage, setFinixRecipient } from './finix-channel.ts'
+import { ambientCommand, applyAmbientPreference } from '../skeleton/AmbientLiving.tsx'
 import type { ConnectionHandle } from '@phoenix-ai/dsh-api-remotes/client'
 
 /** Structural command face for per-session popup resolution. */
@@ -173,6 +174,12 @@ export class InputHub implements SessionInputResolver {
   ): Promise<SubmitOutcome> {
     if (text === '' && imageIds.length === 0) return Promise.resolve({ kind: 'success' })
     const sessionId = String(session.sessionId)
+    const ambient = imageIds.length === 0 ? ambientCommand(text) : undefined
+    if (ambient !== undefined) {
+      signal.throwIfAborted()
+      applyAmbientPreference(ambient)
+      return { kind: 'success' }
+    }
     let finixTeam = false
     try {
       const preference = window.localStorage.getItem('phoenix.team.avatar-style.default.v1')
