@@ -413,11 +413,53 @@ def update_history(path, sample):
     write_json(path, [sample] + prior[:31])
 
 
+def learning_home():
+    return Path(os.environ.get("DSH_HOME", "").strip() or Path.home() / ".dsh").expanduser().resolve() / "local-learning"
+
+
+def schedule_idle(args):
+    root = learning_home()
+    schedule = root / "schedule.json"
+    if not args.enabled:
+        write_json(schedule, {"enabled": False})
+        return
+    if not args.reviewed_data or not all(
+            path is not None for path in (args.model, args.train, args.eval)):
+        raise ValueError("Explicit reviewed data and local paths required")
+    if not (300 <= args.idle_seconds <= 86400 and 1 <= args.steps <= 100):
+        raise ValueError("Idle training schedule is outside resource bounds")
+    train, train_keys = read_examples(args.train)
+    heldout, eval_keys = read_examples(args.eval)
+    if train_keys & eval_keys or len(heldout) < 2 or not train:
+        raise ValueError("Separate evaluation dataset required")
+    model = args.model.resolve()
+    if not (model / "config.json").is_file() or not list(model.glob("*.safetensors")):
+        raise ValueError("Local Hugging Face checkpoint required")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", args.model_label):
+        raise ValueError("Public model label required")
+    job = {"id": uuid.uuid4().hex, "enabled": True, "reviewedData": True,
+           "model": str(model), "train": str(args.train.resolve()),
+           "eval": str(args.eval.resolve()), "modelLabel": args.model_label,
+           "backend": args.backend, "steps": args.steps, "idleSeconds": args.idle_seconds}
+    write_json(schedule, job)
+    print(json.dumps({"scheduled": True, "id": job["id"], "idleSeconds": args.idle_seconds}))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     academy_parser = commands.add_parser("academy")
     academy_parser.add_argument("output", type=Path)
+    idle_parser = commands.add_parser("schedule")
+    idle_parser.add_argument("--enabled", action=argparse.BooleanOptionalAction, default=True)
+    idle_parser.add_argument("--model", type=Path)
+    idle_parser.add_argument("--train", type=Path)
+    idle_parser.add_argument("--eval", type=Path)
+    idle_parser.add_argument("--reviewed-data", action="store_true")
+    idle_parser.add_argument("--model-label", default="local-model")
+    idle_parser.add_argument("--backend", choices=("qlora", "airllm"), default="qlora")
+    idle_parser.add_argument("--steps", type=int, default=20)
+    idle_parser.add_argument("--idle-seconds", type=int, default=600)
     for command in ("probe", "train"):
         child = commands.add_parser(command)
         child.add_argument("--model", type=Path, required=True)
@@ -437,6 +479,9 @@ def main():
     args = parser.parse_args()
     if args.command == "academy":
         academy(args.output)
+        return
+    if args.command == "schedule":
+        schedule_idle(args)
         return
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
