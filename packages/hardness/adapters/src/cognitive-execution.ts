@@ -392,8 +392,9 @@ export function inspectCognitiveReceipts(raw: unknown, events: readonly SessionE
       const key = String(event.data.message.source.callId)
       if (!selected.has(key)) continue
       if (results.has(key)) ambiguous.add(key)
+      const content = Array.from(event.data.message.content)
       results.set(key, { seq: event.seq, time: event.time,
-        failed: event.data.error !== undefined || event.data.message.content.length === 0 || event.data.message.content.some(block => block.isError === true) })
+        failed: event.data.error !== undefined || content.length === 0 || content.some(block => block.isError === true) })
     }
   }
   const receipts = ids.map(callId => {
