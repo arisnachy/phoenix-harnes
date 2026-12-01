@@ -71,22 +71,20 @@ describe('HARDNESS inline artifact renderer', () => {
     expect(screen.getByText(/Results/)).toBeTruthy()
     expect(screen.getByRole('table')).toBeTruthy()
     expect(document.querySelector('header')).toBeNull()
-    const expand = screen.getByRole('button', { name: 'Expand' })
-    expect(expand.getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(expand)
+    fireEvent.click(screen.getByRole('button', { name: 'Acciones del resultado' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ampliar' }))
 
     const dialog = screen.getByRole('dialog', { name: 'Vista ampliada: Results' })
     expect((dialog as HTMLDialogElement).open).toBe(true)
     expect(dialog.getAttribute('aria-modal')).toBe('true')
     expect(dialog.querySelector('table')).toBeTruthy()
     expect(document.querySelector('[data-artifact-height="expanded"]')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Collapse' }).getAttribute('aria-expanded')).toBe('true')
     expect(screen.getAllByRole('table')).toHaveLength(1)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar vista ampliada' }))
     expect((dialog as HTMLDialogElement).open).toBe(false)
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Expand' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Acciones del resultado' })).toBeTruthy()
     expect(screen.getByRole('table')).toBeTruthy()
   })
 
@@ -105,14 +103,16 @@ describe('HARDNESS inline artifact renderer', () => {
       },
     })} />)
     expect(screen.getByRole('img', { name: 'donut chart' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Expand' }))
+    const trigger = screen.getByRole('button', { name: 'Acciones del resultado' })
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ampliar' }))
     const dialog = screen.getByRole('dialog', { name: /Vista ampliada: Gráfico de pastel/i })
     expect(dialog.querySelector('[data-phoenix-chart-type="donut"]')).toBeTruthy()
     expect(dialog.querySelectorAll('[data-phoenix-visual-mark="donut-slice"]')).toHaveLength(4)
     expect(screen.getAllByRole('img', { name: 'donut chart' })).toHaveLength(1)
     fireEvent(dialog, new Event('cancel', { bubbles: true, cancelable: true }))
     expect((dialog as HTMLDialogElement).open).toBe(false)
-    expect(screen.getByRole('button', { name: 'Expand' })).toBeTruthy()
+    expect(document.activeElement).toBe(trigger)
     expect(screen.getByRole('img', { name: 'donut chart' })).toBeTruthy()
   })
 
@@ -443,7 +443,7 @@ describe('HARDNESS inline artifact renderer', () => {
       data: '<img src="https://images.example.test/hero.webp" alt="Hero"><script>document.body.dataset.live="1"</script>',
     })} />)
     const frame = screen.getByTitle('Landing page')
-    expect(frame.getAttribute('srcdoc')).toContain("img-src data: blob:")
+    expect(frame.getAttribute('srcdoc')).toContain('img-src data: blob:')
     expect(frame.getAttribute('srcdoc')).not.toContain('img-src data: blob: https: http:')
     const enable = screen.getByRole('button', { name: 'Cargar imágenes externas' })
     expect(enable.getAttribute('aria-pressed')).toBe('false')
@@ -553,7 +553,7 @@ describe('HARDNESS inline artifact renderer', () => {
     expect(screen.queryByRole('button', { name: /Reload preview/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /Copy/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /Download/i })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Expand|Collapse/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Acciones del resultado' })).toBeNull()
   })
 
   it('lets an HTML preview size itself to reported content height without a compact cap', () => {

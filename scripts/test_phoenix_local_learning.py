@@ -32,6 +32,37 @@ class AcademyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 learning.read_examples(path)
 
+    def test_contract_scoring_is_exact_and_rejects_missing_fields(self):
+        expected = '{"tool":"read","required":["path"],"arguments":["path","limit"]}'
+        good = 'result: {"tool":"read","required":["path"],"arguments":["limit","path"]}'
+        wrong = '{"tool":"read","required":[],"arguments":["path","limit"]}'
+        self.assertEqual(learning.contract_fields(expected), learning.contract_fields(good))
+        self.assertNotEqual(learning.contract_fields(expected), learning.contract_fields(wrong))
+        self.assertIsNone(learning.contract_fields('{"tool":"read"}'))
+        self.assertEqual(len(learning.contract_cases([("a", expected), ("b", "plain")], 8)), 1)
+
+    def test_history_replaces_run_and_keeps_32(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "history.json"
+            for index in range(34):
+                learning.update_history(path, {"runId": str(index), "step": 0})
+            learning.update_history(path, {"runId": "33", "step": 2})
+            rows = json.loads(path.read_text())
+            self.assertEqual(len(rows), 32)
+            self.assertEqual(rows[0], {"runId": "33", "step": 2})
+            self.assertEqual(len({row["runId"] for row in rows}), 32)
+
+    def test_adapter_promotion_requires_real_improvement(self):
+        adapter_spec = importlib.util.spec_from_file_location(
+            "adapter", Path(__file__).with_name("phoenix-local-adapter.py"))
+        adapter = importlib.util.module_from_spec(adapter_spec)
+        adapter_spec.loader.exec_module(adapter)
+        base = {"cases": 8, "passed": 4, "seconds": 20}
+        self.assertTrue(adapter.eligible(base, {"cases": 8, "passed": 6, "seconds": 25}))
+        self.assertFalse(adapter.eligible(base, {"cases": 8, "passed": 4, "seconds": 10}))
+        self.assertFalse(adapter.eligible(base, {"cases": 8, "passed": 8, "seconds": 35}))
+        self.assertFalse(adapter.eligible(base, {"cases": 7, "passed": 7, "seconds": 15}))
+
     def test_status_write_is_valid_json(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "status.json"

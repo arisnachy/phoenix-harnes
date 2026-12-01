@@ -2,6 +2,8 @@
 
 English | [中文](README.zh.md)
 
+Inline result frames place available commands such as expand, copy and export in a single overflow menu. The expanded dialog fills narrow screens and returns keyboard focus to the result when it closes.
+
 Passive HTML pages show remote images in a script-disabled iframe; executable HTML requests image-network consent per document and cannot use script network connections.
 
 Comic Studio artifacts expose an expandable static reader and a self-contained `.html` download. Closing the reader restores the inline edition; neither view enables scripts. Downloaded editions carry a Content Security Policy that blocks scripts and remote resources outside the iframe as well. Native map artifacts retain their interactive selection and export controls.
