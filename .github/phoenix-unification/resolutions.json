@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "main": "f6424312f21d444efc19cac04f4e5961d0fd8b7d",
+  "stable": "56262c26afae454c7453f8c63f3cab5dd0ea7c33",
+  "resolutions": [
+    {
+      "path": "README.es.md",
+      "main": "950934f73c30932d91395dabd7e11d5b86c860e4",
+      "stable": "37708ddf238b47c34bf3d6037e813eaeb76b62a9",
+      "choose": "main",
+      "reason": "All nonempty stable lines occur in order in main; main adds release guidance."
+    },
+    {
+      "path": "README.md",
+      "main": "147610184da5a420cd1e43e09e9e507462720da8",
+      "stable": "0c38c4c7c78cc4759f7f4db2e82e14a61e6a0f25",
+      "choose": "main",
+      "reason": "All nonempty stable lines occur in order in main; main adds release guidance."
+    },
+    {
+      "path": "README.zh.md",
+      "main": "64043cdf96a80dbf4d80c6d6037d5a4a2bad4da9",
+      "stable": "4d0c2dd43fb577ce0b78c763097c61dece105211",
+      "choose": "main",
+      "reason": "All nonempty stable lines occur in order in main; main adds release guidance."
+    },
+    {
+      "path": "docs/nexus-adaptive-routing.md",
+      "main": "cce763d2d877ff2dc56a874a035405814d83af62",
+      "stable": "cfe2d4b1fff0f0b713b8bdb3d80950b93a532bca",
+      "choose": "stable",
+      "reason": "Stable retains main technical content, updates public ORION naming and adds compatibility limitations."
+    },
+    {
+      "path": "packages/client/ui-settings-models/README.md",
+      "main": "847f8057ef86a983740dfba60597bc41d4ce534c",
+      "stable": "2189ce0dee5c1a82f2b25b8b448a4561cb68edf3",
+      "choose": "main",
+      "reason": "Identical multiset of nonempty lines; main places Codex methods before limitations."
+    },
+    {
+      "path": "packages/core/tool-oracle/README.md",
+      "main": "0101d538c7485ab166fac989289aad81872f3726",
+      "stable": "c6cc1a9cf41a5960af35ffcdda63a3c1fb9be653",
+      "choose": "stable",
+      "reason": "Stable retains all nonempty main lines and adds headings and token/cache documentation."
+    }
+  ]
+}
