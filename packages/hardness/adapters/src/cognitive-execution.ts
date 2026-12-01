@@ -6,8 +6,23 @@ import { defineTool, type ObjectJsonSchema, type ToolDefinition } from '@phoenix
 type Worker = (prompt: string, signal: AbortSignal) => Promise<string>
 type Runtime = Pick<SubagentRuntime, 'getProvider' | 'start'>
 type CognitiveOperationResult =
+  | GroundedResult
   | { operation: 'analyze'; status: 'completed'; calls: number; leaves: Array<{ id: string; finding: string }>; synthesis: string; sourceCoverage: string[]; independentTruthVerification: false; nativeContextExtended: false }
   | { operation: 'experiment' | 'optimize'; candidate?: string; status: 'completed'; calls: number; cases: Array<{ id: string; baselinePass: boolean; candidatePass: boolean }>; baselinePasses: number; candidatePasses: number; regressions: string[]; verdict: 'candidate-improved-on-supplied-cases' | 'retain-baseline'; promoted: false; independentDatasetVerified: false; metric: 'trimmed-exact-match' }
+
+
+type GroundedClaim = { statement: string; sourceId: string; quote: string }
+type GroundedResult = {
+  operation: 'ground'; status: 'completed'; calls: number; effort: string;
+  selectedSourceIds: string[]; omittedSourceIds: string[];
+  claims: GroundedClaim[]; rejectedClaims: number;
+  evidenceStatus: 'literal-matches-only' | 'insufficient-evidence';
+  independentTruthVerification: false; nativeContextExtended: false
+}
+
+function terms(value: string): Set<string> {
+  return new Set(value.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])
+}
 
 const OUTPUT: ObjectJsonSchema = {
   type: 'object',
@@ -56,6 +71,59 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
     const answer = await worker(PREFIX + prompt, signal)
     signal.throwIfAborted()
     return text(answer, limit)
+  }
+
+  if (operation === 'ground') {
+    const task = text(input.task, 800)
+    const effort = input.effort ?? 'adaptive'
+    if (effort !== 'instant' && effort !== 'adaptive' && effort !== 'deep' && effort !== 'expert') throw new Error('COGNITIVE_INVALID_EFFORT')
+    const budget = { instant: 1, adaptive: 2, deep: 3, expert: 4 }[effort]
+    const sources = distinct(list(input.units, 1, 12, value => {
+      const row = object(value)
+      return { id: id(row.id), content: text(row.content, 1200) }
+    }))
+    const query = terms(task)
+    const selected = sources.map((unit, index) => ({
+      unit, index, score: [...terms(unit.content)].filter(term => query.has(term)).length,
+    })).sort((a, b) => b.score - a.score || a.index - b.index).slice(0, 3).map(row => row.unit)
+    const selectedSourceIds = selected.map(unit => unit.id)
+    const omittedSourceIds = sources.filter(unit => !selectedSourceIds.includes(unit.id)).map(unit => unit.id)
+    let best: GroundedClaim[] = []
+    let rejectedClaims = 0
+    let bestRejected = Number.POSITIVE_INFINITY
+    let feedback = ''
+    for (let attempt = 0; attempt < budget; attempt++) {
+      const answer = await ask('Return a JSON array (no Markdown), zero to four objects with statement (max 200 chars), sourceId, quote (8-180 chars copied literally from that source). Include only claims relevant to the task supported by the quote. If evidence is absent return []. Prior feedback: ' + JSON.stringify(feedback) + ' Data: ' + JSON.stringify({ task, sources: selected }), 1200)
+      const accepted: GroundedClaim[] = []
+      let rejected = 0
+      try {
+        const rows: unknown = JSON.parse(answer)
+        if (!Array.isArray(rows) || rows.length > 4) throw new Error('invalid claim array')
+        for (const value of rows) {
+          try {
+            const row = object(value)
+            const claim = { statement: text(row.statement, 200), sourceId: id(row.sourceId), quote: text(row.quote, 180) }
+            const unit = selected.find(item => item.id === claim.sourceId)
+            if (claim.quote.trim().length < 8 || !unit?.content.includes(claim.quote) || accepted.some(item => item.statement === claim.statement)) throw new Error('invalid evidence')
+            accepted.push(claim)
+          } catch {
+            rejected += 1
+          }
+        }
+      } catch {
+        rejected += 1
+      }
+      if (accepted.length > best.length || (accepted.length === best.length && rejected < bestRejected)) {
+        best = accepted
+        bestRejected = rejected
+        rejectedClaims = rejected
+      }
+      if (rejected === 0 && accepted.length > 0) break
+      feedback = 'Previous attempt had ' + rejected + ' invalid or duplicate claims and ' + accepted.length + ' literal matches. Recheck exact quotes and source IDs; do not invent evidence.'
+    }
+    return { operation, status: 'completed', calls, effort, selectedSourceIds, omittedSourceIds, claims: best, rejectedClaims,
+      evidenceStatus: best.length > 0 && rejectedClaims === 0 ? 'literal-matches-only' : 'insufficient-evidence',
+      independentTruthVerification: false, nativeContextExtended: false }
   }
   if (operation === 'analyze') {
     const task = text(input.task, 800)
@@ -162,11 +230,11 @@ export function createCognitiveWorker(runtime: Runtime, parent: Agent): Worker {
 export function createCognitiveExecutionTool(runtime?: Runtime): ToolDefinition {
   return defineTool({
     name: 'phoenix_cognitive_execute',
-    description: 'Run actual sequential fresh-model analysis of 2-6 authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate one candidate from separate training examples and evaluate it on held-out cases. Inherited tools filtered; no automatic promotion or provider fallback. Results are observations, not independent truth verification.',
+    description: 'Run actual sequential fresh-model analysis of 2-6 authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate one candidate from separate training examples and evaluate it on held-out cases. Ground: select up to three supplied fragments and check literal evidence with bounded retries. Inherited tools filtered; no automatic promotion or provider fallback. Results are observations, not independent truth verification.',
     parameters: {
-      operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize'], required: true },
+      operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize', 'ground'], required: true },
       request: { type: 'object', required: true, additionalProperties: true,
-        description: 'analyze: {task,units:[{id,content}]}; experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}]}. Use non-sensitive authorized data only; a fresh worker is not global-memory isolation.' },
+        description: 'analyze: {task,units:[{id,content}]}; experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}]}. ground: {task,units:[{id,content}],effort?:instant|adaptive|deep|expert}; Use non-sensitive authorized data only; a fresh worker is not global-memory isolation.' },
     },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text' as const, text: value }] },
     isConcurrencySafe: () => false,
