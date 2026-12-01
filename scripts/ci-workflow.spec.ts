@@ -41,15 +41,20 @@ describe('CI workflow', () => {
     }
     expect(workflow.on.push).toBeUndefined()
     expect(workflow.on.workflow_run).toMatchObject({
-      workflows: ['PHOENIX main guard'], types: ['completed'], branches: ['main', 'stable'],
+      workflows: ['PHOENIX main guard'], types: ['completed'], branches: ['stable'],
     })
     const job = workflow.jobs.publish
     expect(String(job.if)).toContain("github.event.workflow_run.conclusion == 'success'")
     expect(String(job.if)).toContain("github.event.workflow_run.event == 'push'")
+    expect(String(job.if)).toContain("github.event.workflow_run.head_branch == 'stable'")
     if (!Array.isArray(job.steps)) throw new TypeError('Stable publishing steps are missing')
     const commands = job.steps.filter((step): step is Record<string, unknown> & { run: string } =>
       isRecord(step) && typeof step.run === 'string').map(step => step.run)
     expect(commands.some(command => command.includes('head_sha=$target&status=success'))).toBe(true)
+    expect(job.steps.find((step: unknown) => isRecord(step) && step.uses === 'actions/checkout@v4')).toMatchObject({ with: { ref: 'stable', 'fetch-depth': 1, 'fetch-tags': false } })
+    expect(commands.some(command => command.includes('git checkout --detach "$target"') && command.includes('git rev-parse HEAD'))).toBe(true)
+    expect(commands.some(command => command.includes('refs/remotes/origin/phoenix/update-channel') && command.includes('--depth=1'))).toBe(true)
+    expect(commands.some(command => command.includes('skip superseded publication') && command.includes('git push origin HEAD:phoenix/update-channel'))).toBe(true)
     expect(commands.some(command => command.includes('TRIGGER_SHA') && command.includes('promote=false'))).toBe(true)
     expect(commands.some(command => command.includes('git rev-parse origin/stable') && command.includes('TRIGGER_SHA'))).toBe(true)
     expect(commands.some(command => command.includes('git rev-parse origin/stable') && command.includes('TARGET_SHA'))).toBe(true)
