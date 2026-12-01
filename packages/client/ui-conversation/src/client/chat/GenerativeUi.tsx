@@ -15,6 +15,7 @@ import { SceneMap, parseSceneMapSpec, type SceneMapSpec } from './SceneMap.tsx'
 import { DiagramSurface, parseDiagramSpec, type DiagramSpec } from './DiagramSurface.tsx'
 import { GenerativeCanvas, parseCanvasSpec, type CanvasAction, type CanvasSpec } from './GenerativeCanvas.tsx'
 import { VisualIntelligence } from './VisualIntelligence.tsx'
+import { VisualDeliveryBoundary } from './VisualDeliveryBoundary.tsx'
 import { parseVisualIntelligence, type VisualIntelligenceSpec } from './VisualIntelligenceContract.ts'
 import css from './GenerativeUi.module.css'
 import { SportsLiveProvider,SportsLiveFacts,SportsLiveStamp } from './SportsLive.tsx'
@@ -1196,8 +1197,9 @@ function SportsTicketResearchNarrative({value,index}:{value:SportsTicketNarrativ
 export function GenerativeUi({ block, onAction, conversationId, allowArtifactAuto=false, allowArtifactOpen=false }: { block: GenerativeUiBlock; onAction?: CanvasAction | undefined; conversationId?: string; allowArtifactAuto?:boolean; allowArtifactOpen?:boolean }): ReactNode {
   switch (block.component) {
     case 'ui_canvas': return <GenerativeCanvas spec={block} onAction={onAction} />
-    case 'visual_intelligence': return <VisualIntelligence key={block.props.id} spec={block}
-      onAction={onAction} conversationId={conversationId} />
+    case 'visual_intelligence': return <VisualDeliveryBoundary key={block.props.id} spec={block}>
+      <VisualIntelligence spec={block} onAction={onAction} conversationId={conversationId} />
+    </VisualDeliveryBoundary>
     case 'scale_form': {
       const resolved=resolveGeneratedAssessment(block)
       return <ScaleForm spec={resolved.spec} onAction={onAction}
