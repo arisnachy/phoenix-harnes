@@ -97,28 +97,6 @@ The model-facing `hardness_run` result makes recovery explicit. A blocked result
 
 The loopback `artifact/run` endpoint executes a code artifact only through the mounted isolated `CodeRuntime`. A successful or failed structured result is appended as `hardness/artifact` with the artifact and tool-call identities, so reopening the session replays the latest sandbox result. The universal client surface forwards cancellation to that runtime and reports missing or incompatible runtimes as errors; it never falls back to browser evaluation for code.
 
-Inspect the need, resolve a verified capability, plan the operation, obtain approval, execute through the governed runtime, verify the artifact, present it, and record evidence before claiming completion.
-```
-
-##### Connector inventory
-
-```markdown
-The model also receives the read-only connector_list tool when the authorization or MCP connector seam is mounted. Authorization rows report registered flows, provider telemetry, and sanitized callable service metadata. MCP rows report server identity, transport, lifecycle status, stable reason code, and public tool names. The tool never begins authorization, grants permission, invokes a connection, or exposes credentials or transport configuration. Full model-tool scopes also expose `connector_discover` and the approval-gated `connector_install`: registry installs accept only the exact Official MCP Registry identity re-resolved by the Host, while `connectorId=devpost` selects the Host-pinned official Devpost Hackathons MCP without registry discovery. Neither path accepts arbitrary executable URLs or repositories.
-```
-
-##### X MCP activation
-
-```markdown
-Full model-tool scopes also expose `x_mcp_activate`. It is usable only after an explicit user request and one-shot medium-risk approval. The user identity maps to `x-api`; the Phoenix-owned identity maps to `x-api-phoenix`, so their OAuth sessions stay separate. If the Phoenix-owned account does not exist yet, activation returns `setup-required`, defers an instruction to continue through Computer Use at `https://x.com/signup`, and stops for required human verification before connecting the resulting username. Setup never posts, follows, DMs, or performs another social action.
-```
-
-#### Token effect
-
-The protocol sections, task-tool schemas, and capability metadata contribute model tokens; indexing source registries alone does not add prompt text.
-
-#### KV Cache effect
-
-The projected catalog and proactivity protocol are cache-friendly while source schemas, extension metadata, verification state, and visible tool definitions remain unchanged.
 
 ## Model Experience
 
@@ -142,6 +120,29 @@ Tool projections may subscribe to `tools/change`; this keeps dynamically connect
 Each live mission appends a secret-free `hardness/mission` trace to the calling session. The trace records terminal protocol states, capability identity, artifact/evidence references, and stable reason codes; `replayHardnessMissionAudit` reconstructs one call without replaying arguments, credentials, or provider error text.
 
 The runner exposes an optional `HardnessMissionTelemetry` observer derived from those same audit rows. Its snapshot reports attempts, completed and blocked missions, recovery attempts, per-step outcomes, bounded latency totals/maxima, and stable blocked reason counts; `replayHardnessMissionTelemetry` rebuilds the metrics from durable rows. Telemetry is best-effort and cannot block a mission.
+
+Inspect the need, resolve a verified capability, plan the operation, obtain approval, execute through the governed runtime, verify the artifact, present it, and record evidence before claiming completion.
+```
+
+##### Connector inventory
+
+```markdown
+The model also receives the read-only connector_list tool when the authorization or MCP connector seam is mounted. Authorization rows report registered flows, provider telemetry, and sanitized callable service metadata. MCP rows report server identity, transport, lifecycle status, stable reason code, and public tool names. The tool never begins authorization, grants permission, invokes a connection, or exposes credentials or transport configuration. Full model-tool scopes also expose `connector_discover` and the approval-gated `connector_install`: registry installs accept only the exact Official MCP Registry identity re-resolved by the Host, while `connectorId=devpost` selects the Host-pinned official Devpost Hackathons MCP without registry discovery. Neither path accepts arbitrary executable URLs or repositories.
+```
+
+##### X MCP activation
+
+```markdown
+Full model-tool scopes also expose `x_mcp_activate`. It is usable only after an explicit user request and one-shot medium-risk approval. The user identity maps to `x-api`; the Phoenix-owned identity maps to `x-api-phoenix`, so their OAuth sessions stay separate. If the Phoenix-owned account does not exist yet, activation returns `setup-required`, defers an instruction to continue through Computer Use at `https://x.com/signup`, and stops for required human verification before connecting the resulting username. Setup never posts, follows, DMs, or performs another social action.
+```
+
+#### Token effect
+
+The protocol sections, task-tool schemas, and capability metadata contribute model tokens; indexing source registries alone does not add prompt text.
+
+#### KV Cache effect
+
+The projected catalog and proactivity protocol are cache-friendly while source schemas, extension metadata, verification state, and visible tool definitions remain unchanged.
 
 ## Known Limitations and Deferred Work
 
