@@ -51,7 +51,7 @@ def request(url, body=None, timeout=120):
         return json.loads(response.read(2 * 1024 * 1024))
 
 
-def evaluate(server, model, adapter, rows, context):
+def evaluate(server, model, adapter, rows, context, threads=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -59,6 +59,8 @@ def evaluate(server, model, adapter, rows, context):
     command = [str(server), "--model", str(model), "--host", "127.0.0.1",
                "--port", str(port), "--ctx-size", str(context), "--parallel", "1",
                "--n-gpu-layers", "0"]
+    if threads is not None:
+        command += ["--threads", str(threads), "--threads-batch", str(threads)]
     if adapter:
         command += ["--lora", str(adapter)]
     process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -118,6 +120,12 @@ def main():
     promote.add_argument("--model-id", required=True)
     promote.add_argument("--reviewed-data", action="store_true", required=True)
     promote.add_argument("--context", type=int, default=2048)
+    tune = commands.add_parser("tune")
+    for key in ("server", "model", "eval"):
+        tune.add_argument("--" + key, type=Path, required=True)
+    tune.add_argument("--model-id", required=True)
+    tune.add_argument("--reviewed-data", action="store_true", required=True)
+    tune.add_argument("--context", type=int, default=2048)
     rollback = commands.add_parser("rollback")
     rollback.add_argument("--model-id", required=True)
     args = parser.parse_args()
@@ -131,6 +139,41 @@ def main():
         return
     if not 1024 <= args.context <= 8192:
         raise ValueError("Context outside evaluation bounds")
+    if args.command == "tune":
+        model, server = args.model.resolve(), args.server.resolve()
+        gguf(model)
+        if not server.is_file():
+            raise ValueError("Local executable required")
+        rows, _ = learning.read_examples(args.eval)
+        cases = learning.contract_cases(rows, 8)
+        if len(cases) < 8:
+            raise ValueError("At least eight held-out contracts required")
+        cpus = os.cpu_count() or 1
+        baseline_threads = min(16, max(1, cpus - 1), max(1, cpus // 2))
+        options = sorted({baseline_threads, min(16, max(1, cpus - 1)), max(1, baseline_threads // 2)})
+        before = fingerprint(model)
+        base = evaluate(server, model, None, cases, args.context, baseline_threads)
+        trials = []
+        for threads in options:
+            if threads == baseline_threads:
+                continue
+            first = evaluate(server, model, None, cases, args.context, threads)
+            second = evaluate(server, model, None, cases, args.context, threads)
+            if first["passed"] >= base["passed"] and second["passed"] >= base["passed"]:
+                trials.append((max(first["seconds"], second["seconds"]), threads, first, second))
+        winner = min(trials, default=None, key=lambda row: row[0])
+        if fingerprint(model) != before:
+            raise ValueError("Model changed during tuning")
+        promoted = bool(winner and winner[0] <= base["seconds"] * 0.9)
+        receipt = {"enabled": promoted, "at": int(time.time() * 1000),
+                   "modelId": args.model_id, "model": str(model), "baseFingerprint": before,
+                   "logicalCpus": cpus, "baseThreads": baseline_threads, "base": base}
+        if winner:
+            receipt.update({"threads": winner[1], "first": winner[2], "second": winner[3]})
+        destination = learning.learning_home() / "tuning" / (args.model_id + ".json")
+        learning.write_json(destination, receipt)
+        print(json.dumps({"promoted": promoted, "threads": winner[1] if winner else None}))
+        return
     model, adapter, server = (args.model.resolve(), args.adapter.resolve(), args.server.resolve())
     if model == adapter or not server.is_file():
         raise ValueError("Independent base, adapter and executable required")
