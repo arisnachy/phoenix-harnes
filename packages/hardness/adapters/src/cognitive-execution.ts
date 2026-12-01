@@ -1,5 +1,6 @@
 /** Bounded, provider-native cognitive execution using the existing subagent runtime. */
 import type { Agent } from '@phoenix-ai/dsh-agent'
+import type { SessionEvent } from '@phoenix-ai/dsh-session'
 import type { SubagentRuntime } from '@phoenix-ai/dsh-subagent'
 import { defineTool, type ObjectJsonSchema, type ToolDefinition } from '@phoenix-ai/dsh-tools'
 
@@ -363,6 +364,51 @@ export function createCognitiveWorker(runtime: Runtime, parent: Agent): Worker {
   }
 }
 
+/** Inspect exact tool-call receipts from the owning session's canonical log.
+ * @param raw - Reference-only request; no model-authored receipt payloads.
+ * @param events - Host-owned session events (not model input).
+ * @param seedLength - Inherited history boundary.
+ * @param signal - Cancellation signal.
+ * @returns Bounded transport outcome evidence, not proof of an external effect.
+ */
+export function inspectCognitiveReceipts(raw: unknown, events: readonly SessionEvent[], seedLength: number, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const input = object(raw)
+  const ids = list(input.callIds, 1, 24, id)
+  if (new Set(ids).size !== ids.length) throw new Error('COGNITIVE_DUPLICATE_ID')
+  const selected = new Set(ids)
+  const calls = new Map<string, { name: string; seq: number; time: number }>()
+  const results = new Map<string, { seq: number; time: number; failed: boolean }>()
+  const ambiguous = new Set<string>()
+  const recent = events.slice(-512).filter(event => event.seq >= seedLength)
+  for (const event of recent) {
+    signal.throwIfAborted()
+    if (event.type === 'tool/call') {
+      const key = String(event.data.callId)
+      if (!selected.has(key)) continue
+      if (calls.has(key)) ambiguous.add(key)
+      calls.set(key, { name: event.data.name, seq: event.seq, time: event.time })
+    } else if (event.type === 'tool/result') {
+      const key = String(event.data.message.source.callId)
+      if (!selected.has(key)) continue
+      if (results.has(key)) ambiguous.add(key)
+      results.set(key, { seq: event.seq, time: event.time,
+        failed: event.data.error !== undefined || event.data.message.content.length === 0 || event.data.message.content.some(block => block.isError === true) })
+    }
+  }
+  const receipts = ids.map(callId => {
+    const call = calls.get(callId)
+    const result = results.get(callId)
+    if (ambiguous.has(callId) || (call !== undefined && result !== undefined && (result.seq <= call.seq || result.time < call.time))) return { callId, state: 'ambiguous' }
+    if (call === undefined) return { callId, state: 'not-observed' }
+    if (result === undefined) return { callId, tool: call.name, state: 'pending-or-unobserved', callSeq: call.seq }
+    return { callId, tool: call.name, state: result.failed ? 'tool-error' : 'tool-returned',
+      callSeq: call.seq, resultSeq: result.seq, durationMs: result.time - call.time }
+  })
+  return { operation: 'receipts', calls: 0, receipts, inspectedEvents: recent.length,
+    truncated: events.length > 512, canonicalSessionLog: true, externalEffectVerified: false, executionAuthorized: false }
+}
+
 /** Mount the bounded cognitive execution surface, not a new orchestrator.
  * @param runtime - existing PHOENIX subagent service, if mounted.
  * @returns Registry-ready tool.
@@ -370,16 +416,21 @@ export function createCognitiveWorker(runtime: Runtime, parent: Agent): Worker {
 export function createCognitiveExecutionTool(runtime?: Runtime): ToolDefinition {
   return defineTool({
     name: 'phoenix_cognitive_execute',
-    description: 'Run actual sequential fresh-model analysis of 2-6 authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate one candidate from separate training examples and evaluate it on held-out cases. Ground: select up to three supplied fragments and check literal evidence with bounded retries. Solve: explore up to four sequential solution strategies, score against supplied deterministic checks, and reject regressions. Schedule: deterministically validate a task dependency graph, identify ready tasks and reject cycles with zero extra inference calls. Observe: reconcile caller-supplied timestamped observations, flag stale/missing/conflicting state and never attest live access. Inherited tools filtered; no automatic promotion or provider fallback. Results are observations, not independent truth verification.',
+    description: 'Run actual sequential fresh-model analysis of 2-6 authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate one candidate from separate training examples and evaluate it on held-out cases. Ground: select up to three supplied fragments and check literal evidence with bounded retries. Solve: explore up to four sequential solution strategies, score against supplied deterministic checks, and reject regressions. Schedule: deterministically validate a task dependency graph, identify ready tasks and reject cycles with zero extra inference calls. Observe: reconcile caller-supplied timestamped observations, flag stale/missing/conflicting state and never attest live access. Receipts: inspect actual owning-session tool call/result events without revealing arguments or payloads. Inherited tools filtered; no automatic promotion or provider fallback. Results are observations, not independent truth verification.',
     parameters: {
-      operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize', 'ground', 'solve', 'schedule', 'observe'], required: true },
+      operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize', 'ground', 'solve', 'schedule', 'observe', 'receipts'], required: true },
       request: { type: 'object', required: true, additionalProperties: true,
-        description: 'analyze: {task,units:[{id,content}]}; experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}]}. ground: {task,units:[{id,content}],effort?:instant|adaptive|deep|expert}; solve: {task,checks:[{id,kind:exact|contains|excludes,expected}],maxCalls?:1-4}; use only genuinely known reference values, not invented answers. schedule: {tasks:[{id,dependencies:[id]}],completed?:[{id,evidence}]}; caller-supplied completion references are not verified; never use this as execution authorization. observe: {keys:[id],observations:[{id,key,source,value,observedAt}],maxAgeMs?:1000-3600000}; timestamps are Unix milliseconds, only real read-back receipts, not predictions. Use non-sensitive authorized data only; a fresh worker is not global-memory isolation.' },
+        description: 'analyze: {task,units:[{id,content}]}; experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}]}. ground: {task,units:[{id,content}],effort?:instant|adaptive|deep|expert}; solve: {task,checks:[{id,kind:exact|contains|excludes,expected}],maxCalls?:1-4}; use only genuinely known reference values, not invented answers. schedule: {tasks:[{id,dependencies:[id]}],completed?:[{id,evidence}]}; caller-supplied completion references are not verified; never use this as execution authorization. observe: {keys:[id],observations:[{id,key,source,value,observedAt}],maxAgeMs?:1000-3600000}; timestamps are Unix milliseconds, only real read-back receipts, not predictions. receipts: {callIds:[id]}; checks host session log, not external effects. Use non-sensitive authorized data only; a fresh worker is not global-memory isolation.' },
     },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text' as const, text: value }] },
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(120_000)])
+      if (args.operation === 'receipts') {
+        const session = exec.agent?.session
+        if (session === undefined) throw new Error('COGNITIVE_SESSION_UNAVAILABLE')
+        return JSON.stringify(inspectCognitiveReceipts(args.request, session.events, session.header.seedLength ?? 0, signal))
+      }
       if (args.operation === 'schedule' || args.operation === 'observe') return JSON.stringify(await executeCognitiveOperation(args.operation, args.request, async () => { throw new Error('COGNITIVE_DETERMINISTIC_MUST_NOT_INFER') }, signal))
       if (runtime === undefined || exec.agent === undefined) throw new Error('COGNITIVE_RUNTIME_UNAVAILABLE')
       return JSON.stringify(await executeCognitiveOperation(args.operation, args.request, createCognitiveWorker(runtime, exec.agent), signal))
