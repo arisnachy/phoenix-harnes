@@ -74,7 +74,10 @@ describe('adaptive cognitive-execution guidance', () => {
       agent: agent({ events: [
         { type: 'turn/start', data: { turn: 3 } },
         { type: 'user/message', data: {
-          source: { kind: 'user' }, content: [{ type: 'text', text: 'Fix the broken workspace test.' }],
+          source: { kind: 'user' }, content: [
+            { type: 'image', data: 'ignored attachment' },
+            { type: 'text', text: 'Fix the broken workspace test.' },
+          ],
         } },
       ] }),
     }, true)
@@ -102,9 +105,72 @@ describe('adaptive cognitive-execution guidance', () => {
       { type: 'turn/end', data: { turn: 3, reason: { kind: 'error' } } },
       { type: 'turn/start', data: { turn: 4 } },
     ] })
+    const toolFlagFailure = agent({ events: [
+      { type: 'turn/start', data: { turn: 4 } },
+      { type: 'tool/result', data: {
+        turn: 4,
+        message: { content: [{ type: 'tool-result', isError: true }] },
+      } },
+    ] })
+    const successfulTool = agent({ events: [
+      { type: 'turn/start', data: { turn: 4 } },
+      { type: 'tool/result', data: {
+        turn: 4,
+        message: { content: [{ type: 'tool-result', isError: false }] },
+      } },
+    ] })
+    const assistantFailure = agent({ events: [
+      { type: 'turn/start', data: { turn: 4 } },
+      { type: 'assistant/chunk', data: {
+        turn: 4,
+        step: 1,
+        chunk: { type: 'finish', reason: { kind: 'error', failure: { message: 'failed', code: 'FAILED' } } },
+      } },
+    ] })
+    const assistantSuccess = agent({ events: [
+      { type: 'turn/start', data: { turn: 4 } },
+      { type: 'assistant/chunk', data: {
+        turn: 4,
+        step: 1,
+        chunk: { type: 'finish', reason: { kind: 'stop' } },
+      } },
+    ] })
 
     expect(render('Check this workspace file.', { agent: currentFailure })).toContain('A current-turn operation failed')
     expect(render('Check this workspace file.', { agent: previousFailure })).not.toContain('current-turn operation failed')
+    expect(render('Check this workspace file.', { agent: toolFlagFailure })).toContain('A current-turn operation failed')
+    expect(render('Check this workspace file.', { agent: successfulTool })).not.toContain('current-turn operation failed')
+    expect(render('Check this workspace file.', { agent: assistantFailure })).toContain('A current-turn operation failed')
+    expect(render('Check this workspace file.', { agent: assistantSuccess })).not.toContain('current-turn operation failed')
+  })
+
+  it('selects only the matching brief local guidance and adapts recovery to current failure state', () => {
+    const local = { requestProvider: 'phoenix-local' }
+    const facts = render('What is the latest price?', local)
+    const verification = render('Create a poem.', local)
+    const diagnosis = render('Debug this issue.', local)
+    const prior = render('Find a previous case.', local)
+    const failed = render('Debug this issue.', {
+      ...local,
+      agent: agent({ events: [
+        { type: 'turn/start', data: { turn: 4 } },
+        { type: 'assistant/chunk', data: {
+          turn: 4,
+          step: 1,
+          chunk: { type: 'finish', reason: { kind: 'error', failure: { message: 'failed', code: 'FAILED' } } },
+        } },
+      ] }),
+    })
+    const experiment = render('Run an offline prompt experiment on one candidate.', local)
+
+    expect(facts).toContain('Use the narrowest authorized source')
+    expect(facts).not.toContain('Verify changes')
+    expect(verification).toContain('Verify changes with fresh evidence')
+    expect(verification).not.toContain('Use the narrowest authorized source')
+    expect(diagnosis).toContain('Diagnose the failure from evidence before a bounded different attempt')
+    expect(failed).toContain('On a current-turn failure, inspect its result')
+    expect(prior).toContain('Search prior cases only when needed')
+    expect(experiment).toContain('operation "experiment"')
   })
 
   it('keeps prior-case search and prompt exploration conditional on explicit intent', () => {
@@ -123,10 +189,12 @@ describe('adaptive cognitive-execution guidance', () => {
   it('keeps optional tool guidance out when subagents are unavailable', () => {
     const explore = render('Explore two prompt strategies for this task.', {}, false)
     const recovery = render('Recover context from prior source fragments.', {}, false)
+    const experiment = render('Run an offline prompt experiment on one candidate.', {}, false)
     const general = render('Update the workspace config.', {}, false)
 
     expect(explore).toBe('')
     expect(recovery).not.toContain('phoenix_cognitive_execute')
+    expect(experiment).not.toContain('phoenix_cognitive_execute')
     expect(general).toContain('Verify requested changes against fresh evidence')
     expect(general).not.toContain('phoenix_cognitive_execute')
   })
