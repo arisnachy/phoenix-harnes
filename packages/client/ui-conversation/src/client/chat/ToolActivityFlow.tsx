@@ -1038,7 +1038,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false }
         data-activity="generating-image"
         role="status" aria-label={label}>
         <div className={chatCss.imageGenerationPreview} aria-hidden="true">
-          <LivingMascot pose="paint" large />
+          <LivingMascot pose="paint" />
         </div>
         <div className={chatCss.imageGenerationContent}>
           <div className={chatCss.imageGenerationHeader}>
