@@ -475,3 +475,37 @@ describe('regression: focused reading of marked medical studies',()=>{
     await ctx.fiber.dispose()
   })
 })
+
+
+describe('managed local vision isolation', () => {
+  const current = { provider: 'phoenix-local', model: 'text-only' }
+
+  it('refuses cloud pins and discovery without consulting external catalogs', async () => {
+    const { ctx } = await harness()
+    try {
+      ctx.llm.registerAdapter(['phoenix-local'], new StubAdapter('Local', [], ['text']))
+      const list = vi.spyOn(ctx.llm, 'listModels')
+      const pin = { enabled: true, provider: 'eyes', model: 'see-1' }
+      expect(await resolveVisionFallbackRoute(ctx, current, pin)).toBeUndefined()
+      expect(await resolveVisionFallbackRoute(ctx, current, pin, true)).toBeUndefined()
+      expect(list.mock.calls.map(call => call[0])).toEqual(['phoenix-local', 'phoenix-local'])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('permits a documented same-provider visual model and a same-provider pin', async () => {
+    const { ctx } = await harness()
+    try {
+      ctx.llm.registerAdapter(['phoenix-local'], new StubAdapter('Local', [
+        { provider: 'phoenix-local', id: 'local-vision', name: 'Local vision', inputModalities: ['text', 'image'] },
+      ], ['text']))
+      const expected = { provider: 'phoenix-local', model: 'local-vision' }
+      expect(await resolveVisionFallbackRoute(ctx, current, { enabled: true })).toEqual(expected)
+      expect(await resolveVisionFallbackRoute(ctx, current, { enabled: true }, true)).toEqual(expected)
+      expect(await resolveVisionFallbackRoute(ctx, current, { enabled: true, ...expected })).toEqual(expected)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})
