@@ -32,8 +32,15 @@ export const TurnTailNodeView = memo(function TurnTailNodeView({
   }, [closing, data.branchUnavailable, data.reason.kind, node.key, responseText, sessionId])
   if (turn === undefined) return null
   const owner: TurnTailOwnerProps = { turn, seq: closing?.finalNode.seq ?? data.seq, openFile }
-  const key = turnStopNotice(data.reason, closing !== null)
-  const notice = key === undefined ? null : <p role="status" data-turn-stop={data.turn}>{t(key)}</p>
+  // Dedicated error and token-limit nodes already show the actual failure.
+  const key = data.reason.kind === 'error' || data.reason.kind === 'max-tokens'
+    ? undefined : turnStopNotice(data.reason, closing !== null, data.terminalVisual === true)
+  const notice = key === undefined ? null : (
+    <div className={css.notice} role="status" data-turn-stop={data.turn}>
+      <span className={css.noticeDot} aria-hidden="true" />
+      <span>{t(key)}</span>
+    </div>
+  )
   const featureTail = renderSlotChain('conversation.chat.turnTail', owner)
   const tail = <>{notice}{featureTail}</>
   if (closing === null) return notice === null && featureTail === null ? null : <div className={css.root}>{tail}</div>
