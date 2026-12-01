@@ -10,6 +10,7 @@ import { createLocalModelPaths } from './paths.js'
 import { prepareWindowsVulkan } from './accelerator.js'
 import { planManagedContext } from './context-plan.js'
 import { prepareDflashDraft } from './dflash-draft.js'
+import { resolveLearnedAdapter, rejectLearnedAdapter } from './learned-adapter.js'
 import { comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext, parseOllamaResidency, type OllamaDiscoveredModel } from './catalog.js'
 import { createLocalModelStateStore } from './state.js'
 import { downloadVerifiedArtifact } from './download.js'
@@ -358,6 +359,8 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     remove: (target, options) => rm(target, options),
     allocatePort: allocateLoopbackPort,
     spawnServer: spawnLocalServer,
+    resolveLearnedAdapter,
+    rejectLearnedAdapter,
     probeHealth,
     probeOllamaModel: probeInstalledOllamaModel,
     listOllamaModels: listInstalledOllamaModels,
