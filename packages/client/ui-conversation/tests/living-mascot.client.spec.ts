@@ -98,3 +98,9 @@ it('shuffles the full decorative repertoire without repeating until the deck is 
   expect(rig).toContain('css.mascotSceneGrip')
   expect(rig).toContain('css.mascotSceneEffect')
 })
+
+
+it('keeps the entertainment repertoire related to thinking', () => {
+  expect(THINKING_GESTURES).toEqual(expect.arrayContaining(["weigh-options","timeline","connect-ideas","revise-draft","compare-cards","chart","question-cards","evidence-files","calculator"]))
+  for (const offTopic of ["coffee","hourglass","orbit","paper","flower","top","bubbles","watering","music-box"]) expect(THINKING_GESTURES).not.toContain(offTopic)
+})
