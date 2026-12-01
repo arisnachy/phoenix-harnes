@@ -27,6 +27,7 @@ import { cloudBrandSvg } from './brand-assets-cloud.ts'
 import { localBrandSvg } from './brand-assets-local.ts'
 import { mediaBrandSvg } from './brand-assets-media.ts'
 import { extraBrandSvg } from './brand-assets-extra.ts'
+import { runtimeBrandSvg } from './brand-assets-runtime.ts'
 
 /**
  * Fénix Eclipse is the display name; phoenix-auto remains the stable orchestration route ID.
@@ -110,7 +111,7 @@ const PROVIDER_MARKS: readonly ProviderMark[] = [
   providerMark(['vercel'], siVercel),
 ]
 
-const svgAssets = { ...coreBrandSvg, ...cloudBrandSvg, ...localBrandSvg, ...mediaBrandSvg, ...extraBrandSvg }
+const svgAssets = { ...coreBrandSvg, ...cloudBrandSvg, ...localBrandSvg, ...mediaBrandSvg, ...extraBrandSvg, ...runtimeBrandSvg }
 const bundledMark = (slug: string, aliases: readonly string[], assetKey: string, fallbackSlug = slug): ProviderMark => {
   const fallback = PROVIDER_MARKS.find(mark => mark.slug === fallbackSlug)
   const svg = svgAssets[assetKey]
@@ -163,6 +164,14 @@ const EXTENDED_MARKS: readonly ProviderMark[] = [
   bundledMark('nvidia', ['nvidia', 'nim', 'nvidia-nim'], 'nvidia-color'),
   bundledMark('mistralai', ['mistral', 'mistral-ai'], 'mistral-color'),
   bundledMark('deepseek', ['deepseek'], 'deepseek-color'),
+  bundledMark('vllm', ['vllm', 'v-llm'], 'vllm-color'),
+  bundledMark('omlx', ['omlx'], 'omlx'),
+  bundledMark('ai2', ['ai2', 'allenai', 'allen-ai'], 'ai2-color'),
+  bundledMark('ibm', ['ibm', 'watsonx', 'ibm-watsonx'], 'ibm'),
+  bundledMark('rwkv', ['rwkv'], 'rwkv-color'),
+  bundledMark('yi', ['yi', '01ai', '01-ai'], 'yi-color'),
+  bundledMark('arcee', ['arcee', 'arcee-ai'], 'arcee-color'),
+  bundledMark('stability', ['stability', 'stability-ai'], 'stability-color'),
 ]
 const ALL_BRAND_MARKS = [...EXTENDED_MARKS, ...PROVIDER_MARKS]
 const normalizeBrand = (value: string): string =>
@@ -286,20 +295,24 @@ const FAMILY_MARKS: readonly [RegExp, string][] = [
   [/^(?:command|aya)(?:\d|$)/u, 'cohere'],
   [/^flux(?:\d|$)/u, 'flux'],
   [/^kling(?:\d|$)/u, 'kling'],
+  [/^olmo(?:\d|$)/u, 'ai2'],
+  [/^granite(?:\d|$)/u, 'ibm'],
+  [/^rwkv(?:\d|$)/u, 'rwkv'],
+  [/^yi(?:\d|$)/u, 'yi'],
+  [/^(?:arcee|trinity)(?:\d|$)/u, 'arcee'],
+  [/^(?:sdxl|sd3)(?:\d|$)/u, 'stability'],
 ]
 const gemmaMark: ProviderMark = {
   ...providerMark(['gemma'], siGoogle), slug: 'gemma', asset: new URL('./gemma-mark.png', import.meta.url).href,
 }
 function modelFamily(value: string): ProviderMark | undefined {
-  const tokens = value.toLowerCase().split(/[^a-z0-9]+/u).filter(Boolean)
-  // Prefer the first specific family in the model identifier, not a base family
-  // casually mentioned later in the description.
-  for (const token of tokens) {
-    const family = FAMILY_MARKS.find(([pattern]) => pattern.test(token))?.[1]
-    if (family === 'gemma') return gemmaMark
-    if (family === 'google') return providerMark(['gemini'], siGoogle)
-    if (family !== undefined) return brandBySlug(family)
-  }
+  const artifact = value.toLowerCase().replace(/^(?:strata|ollama|lmstudio|localai|vllm|omlx|llama\.cpp):/u, '').split('/').at(-1) ?? ''
+  const token = artifact.split(/[^a-z0-9]+/u).find(Boolean) ?? ''
+  const family = FAMILY_MARKS.find(([pattern]) => pattern.test(token))?.[1]
+  if (family === 'gemma') return gemmaMark
+  if (family === 'google') return providerMark(['gemini'], siGoogle)
+  if (family !== undefined) return brandBySlug(family)
+  if (/^stable[-_ ]diffusion/u.test(artifact)) return brandBySlug('stability')
   return undefined
 }
 
@@ -314,7 +327,7 @@ const AGGREGATORS = new Set(['openrouter', 'opencode', 'huggingface', 'nvidia', 
 export function modelBrandMark(providerId: string, providerName: string, modelId?: string, modelName?: string): ProviderMark | undefined {
   const route = providerBrandMark(providerId, providerName)
   if (modelId === undefined && modelName === undefined) return route
-  if (providerId === 'phoenix-local' || route?.slug === 'lmstudio' || route?.slug === 'ollama') {
+  if (providerId === 'phoenix-local' || route?.slug === 'lmstudio' || route?.slug === 'ollama' || route?.slug === 'vllm' || route?.slug === 'omlx') {
     const family = localModelBrandMark(modelId ?? '', modelName ?? '')
     if (family !== undefined) return family
     // Local engine fallback must be explicit in the catalog identifier.
@@ -324,7 +337,7 @@ export function modelBrandMark(providerId: string, providerName: string, modelId
   if (route !== undefined && AGGREGATORS.has(route.slug)) {
     const author = (modelId ?? '').split('/')[0] ?? ''
     const authorMark = (modelId ?? '').includes('/') ? exactBrand(author) : undefined
-    return authorMark ?? modelFamily(modelId ?? '') ?? route
+    return modelFamily(modelId ?? '') ?? authorMark ?? route
   }
   if (route?.slug === 'antigravity') return modelFamily(modelId ?? '') ?? route
   return route
