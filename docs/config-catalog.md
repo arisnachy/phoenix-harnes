@@ -100,7 +100,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/core/agent-default-model/src/index.ts:137`](../packages/core/agent-default-model/src/index.ts)
+Source: [`packages/core/agent-default-model/src/index.ts:146`](../packages/core/agent-default-model/src/index.ts)
 
 <a id="phoenix-aidsh-agent-instructions"></a>
 
@@ -799,7 +799,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/hardness/adapters/src/index.ts:205`](../packages/hardness/adapters/src/index.ts)
+Source: [`packages/hardness/adapters/src/index.ts:215`](../packages/hardness/adapters/src/index.ts)
 
 <a id="phoenix-aidsh-headless"></a>
 
@@ -1181,6 +1181,8 @@ export interface Config {
    * and registers them the moment a settings section supplies profiles.
    */
   providers?: Record<string, PiAiProviderProfile>
+  /** Optional bounded attestations for additional providers; never inferred from a model name. */
+  nexusFreeRoutes?: NexusFreeRoutePolicy[]
 }
 
 /** Configuration for one pi-ai provider route; the `providers` dict key IS the route. */
@@ -1274,6 +1276,28 @@ export interface PiAiProviderProfile {
   maxInlineFileBytes?: number
   /** Provider-owned model-request retry policy; omission uses normal mode with two retries. */
   retryPolicy?: RetryPolicyConfig
+}
+
+/** Explicit operator attestation of a zero-overage, zero-cost provider model. */
+export interface NexusFreeRoutePolicy {
+  /** Exact provider identifier of the authorized route; never inferred from display text. */
+  provider: string
+  /** Exact model identifier whose billing and tool capabilities were independently verified. */
+  model: string
+  /** HTTPS endpoint to which this attestation is bound, not a general provider-wide grant. */
+  baseURL: string
+  /** Unix epoch milliseconds at which the operator verified this particular route. */
+  verifiedAt: number
+  /** Unix epoch milliseconds after which this attestation must be rejected. */
+  expiresAt: number
+  /** Explicit operator confirmation that every applicable charge dimension is zero. */
+  allChargesZero: boolean
+  /** Explicit operator confirmation that this route cannot incur paid overage. */
+  noOverage: boolean
+  /** Explicit operator confirmation that this exact model supports tool calls. */
+  supportsTools: boolean
+  /** Verified positive context capacity in tokens for preflight admission checks. */
+  contextWindow: number
 }
 
 /** One configured model entry: an id plus the catalog fields it overrides. */
@@ -1420,7 +1444,7 @@ export type PiAiThinkingFormat = NonNullable<OpenAICompletionsCompat['thinkingFo
 
 Depends on: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`)
 
-Source: [`packages/llm/llm-pi-ai/src/config.ts:283`](../packages/llm/llm-pi-ai/src/config.ts)
+Source: [`packages/llm/llm-pi-ai/src/config.ts:308`](../packages/llm/llm-pi-ai/src/config.ts)
 
 <a id="phoenix-aidsh-llm-replay"></a>
 
@@ -1718,6 +1742,8 @@ export interface Config {
    * variables. Empty text drops the section at render, matching the registry.
    */
   text: string
+  /** Authored persona for the Phoenix Local route. Other routes use text. */
+  localText?: string
   /** Make this persona the complete system prompt, suppressing every other section. */
   complete?: boolean
   /** Suppress dynamic runtime-context snapshots for this persona's agent scope. */
@@ -1741,7 +1767,7 @@ export interface PlanModeConfig {
 }
 ```
 
-Source: [`packages/plan/plan-mode/src/index.ts:70`](../packages/plan/plan-mode/src/index.ts)
+Source: [`packages/plan/plan-mode/src/index.ts:71`](../packages/plan/plan-mode/src/index.ts)
 
 <a id="phoenix-aidsh-pwsh-local"></a>
 
@@ -2664,7 +2690,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/core/system-prompt/src/index.ts:208`](../packages/core/system-prompt/src/index.ts)
+Source: [`packages/core/system-prompt/src/index.ts:222`](../packages/core/system-prompt/src/index.ts)
 
 <a id="phoenix-aidsh-terminal-bash"></a>
 
@@ -3105,7 +3131,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/session-learning/tool-session-learning/src/index.ts:29`](../packages/session-learning/tool-session-learning/src/index.ts)
+Source: [`packages/session-learning/tool-session-learning/src/index.ts:33`](../packages/session-learning/tool-session-learning/src/index.ts)
 
 <a id="phoenix-aidsh-tool-session-query"></a>
 
@@ -3143,7 +3169,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/skill/tool-skill/src/index.ts:70`](../packages/skill/tool-skill/src/index.ts)
+Source: [`packages/skill/tool-skill/src/index.ts:71`](../packages/skill/tool-skill/src/index.ts)
 
 <a id="phoenix-aidsh-tool-str-replace-editor"></a>
 
@@ -3396,7 +3422,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:797`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:879`](../packages/core/tools/src/index.ts)
 
 <a id="phoenix-aidsh-typert-loader"></a>
 
@@ -3485,7 +3511,7 @@ export interface VoiceRuntimeConfig {
 }
 ```
 
-Source: [`packages/voice/voice/src/index.ts:143`](../packages/voice/voice/src/index.ts)
+Source: [`packages/voice/voice/src/index.ts:147`](../packages/voice/voice/src/index.ts)
 
 <a id="phoenix-aidsh-voice-local"></a>
 
@@ -3575,7 +3601,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/bundle/web-app/src/index.ts:45`](../packages/bundle/web-app/src/index.ts)
+Source: [`packages/bundle/web-app/src/index.ts:47`](../packages/bundle/web-app/src/index.ts)
 
 <a id="phoenix-aidsh-web-fetch-http"></a>
 

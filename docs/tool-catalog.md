@@ -20,7 +20,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@phoenix-ai/dsh-plan-mode` | `exit_plan_mode` | `ctx.tools`, `ctx.systemPrompt`, `ctx.userQuestions (execution time, opportunistic)` | `tool/call`, `plan/mode inactive on an approved review`, `tool/result` | - | exit_plan_mode stays in the model-facing schema while planning is inactive so transitions add no tool-catalog churn on top of the plan-policy change. Its execute path rejects calls outside plan mode; in plan mode it presents the plan over the user-questions seam (approve / keep planning with feedback), and approval logs plan mode inactive at the step boundary. |
 | `@phoenix-ai/dsh-tool-bash` | `bash` | `ctx.tools`, `ctx.shell`, `ctx.systemPrompt`, `ctx.shellEnv`, `ctx.jobs at call time for run_in_background` | `tool/call`, `tool/result` | - | The bash tool is the model-facing consumer of the bash executor seam. A `run_in_background` run registers with the generic `ctx.jobs` runtime and is collected/stopped through the `job_*` tools from `@phoenix-ai/dsh-tool-jobs`; the `enableRunInBackground` config (default true) removes the parameter entirely when disabled. |
 | `@phoenix-ai/dsh-tool-pwsh` | `pwsh` | `ctx.tools`, `ctx.shell`, `ctx.systemPrompt`, `ctx.shellEnv`, `ctx.jobs at call time for run_in_background` | `tool/call`, `tool/result` | - | The pwsh tool is the PowerShell-dialect consumer of the bash executor seam for Windows compositions (a PowerShell executor such as `@phoenix-ai/dsh-pwsh-local` backs `ctx.shell`); it mirrors the bash tool call-for-call minus sandbox controls — `run_in_background` runs register with the generic `ctx.jobs` runtime and are collected/stopped through the `job_*` tools, and the managed `DSH_*` environment comes from `@phoenix-ai/dsh-shell-env`. Each call runs in a fresh process (no persistent PTY session), with native `C:\...` paths and `$env:NAME` variables. |
-| `@phoenix-ai/dsh-tool-cordis` | `cordis_define`, `cordis_inspect_list`, `cordis_inspect_query`, `cordis_inspect_self`, `cordis_run`, `cordis_stop`, `cordis_undefine` | `ctx.tools`, `ctx.dynamicCordisRunner` | `tool/call`, `tool/result`, `process-local dynamic package lifecycle` | - | Not in any shipped tree (a deliberate opt-in — dynamic package code reaches the real runtime, see .agents/notes/implemented/feature/2026-07-08-self-referential-cordis-toolset.md). The toolset injects `ctx.dynamicCordisRunner` from `@phoenix-ai/dsh-cordis-host-runner`, which owns the definition registry and the vm sandbox; a composition missing it never activates the tools. A running package may register ADDITIONAL model-visible tools until it is stopped, undefined, or PHOENIX restarts; a full changed request header logs those tool-set changes. |
+| `@phoenix-ai/dsh-tool-cordis` | `cordis_define`, `cordis_inspect_list`, `cordis_inspect_query`, `cordis_inspect_self`, `cordis_run`, `cordis_stop`, `cordis_undefine`, `phoenix_self_tool_library` | `ctx.tools`, `ctx.dynamicCordisRunner` | `tool/call`, `tool/result`, `process-local dynamic package lifecycle` | - | Not in any shipped tree (a deliberate opt-in — dynamic package code reaches the real runtime, see .agents/notes/implemented/feature/2026-07-08-self-referential-cordis-toolset.md). The toolset injects `ctx.dynamicCordisRunner` from `@phoenix-ai/dsh-cordis-host-runner`, which owns the definition registry and the vm sandbox; a composition missing it never activates the tools. A running package may register ADDITIONAL model-visible tools until it is stopped, undefined, or PHOENIX restarts; a full changed request header logs those tool-set changes. |
 | `@phoenix-ai/dsh-tool-bash-persistent` | `bash` | `ctx.tools`, `ctx.terminals`, `an owning Agent at execution time` | `tool/call`, `PTY shell state`, `tool/result` | - | One owner-isolated persistent bash tool; deployment composition supplies the PTY backend and may override the model-facing environment description. |
 | `@phoenix-ai/dsh-tool-pwsh-persistent` | `pwsh` | `ctx.tools`, `ctx.terminals`, `an owning Agent at execution time` | `tool/call`, `PTY shell state`, `tool/result` | - | One owner-isolated persistent pwsh tool, the Windows counterpart of the persistent bash tool; deployment composition supplies a pwsh-dialect PTY backend and may override the model-facing environment description. |
 | `@phoenix-ai/dsh-tool-str-replace-editor` | `str_replace_editor` | `ctx.tools`, `ctx.fs` | `tool/call`, `fs/observed after view presence/absence, edit absence, or successful mutation`, `tool/result` | - | Standalone view/create/unique literal replace/line insert tool over the filesystem seam; it composes with any shell or terminal API. |
@@ -32,15 +32,15 @@ This table connects model-visible tool names to the plugin package and service s
 | `@phoenix-ai/dsh-tool-home-gateway` | `home_control`, `home_list_devices` | `ctx.tools`, `ctx.home`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `Home Assistant request at execution time` | - | The schema harvest uses a private fake endpoint and never performs a request. Live deployments remain disabled until the operator supplies a private endpoint, token variable, and both allowlists. |
 | `@phoenix-ai/dsh-schedule` | `schedule_create`, `schedule_delete`, `schedule_list` | `ctx.tools`, `ctx.sessions`, `Session persistence`, `a future live root Agent` | `tool/call`, `schedule/change create or delete`, `tool/result` | - | Registered only inside live root Agent scopes created after the opt-in Schedule plugin loads. Version 1 accepts after_seconds, explicit absolute at, and bounded fixed-rate every_seconds, and discloses session-local delivery; management reads and mutations require the shared Session persistence barrier. |
 | `@phoenix-ai/dsh-tool-business` | `business_plan_mission` | `ctx.tools`, `ctx.systemPrompt`, `ctx.mcpConnectors (optional at execution)` | `tool/call`, `tool/result` | - | Read-only intent and live MCP capability planning. Tool names and connection status never confer publication rights. |
-| `@phoenix-ai/dsh-tool-living` | `living_act`, `living_forget_creation`, `living_get_connector_kit`, `living_inspect_creation`, `living_list_creations`, `living_read_state`, `living_register_creation`, `living_verify_creation` | `ctx.tools`, `ctx.living`, `ctx.systemPrompt` | `tool/call`, `durable living creation manifest`, `live creation state/actions/events through ctx.living`, `tool/result` | - | Universal domain-neutral control surface: arbitrary future creation kinds describe their own state, actions, events, resources, actors, and target integration level; verification refuses delivery below that target. |
+| `@phoenix-ai/dsh-tool-living` | `adaptive_app_action_plan`, `adaptive_app_execute_approved`, `antigravity_quota_inspect`, `codex_quota_inspect`, `living_act`, `living_forget_creation`, `living_get_connector_kit`, `living_inspect_creation`, `living_list_creations`, `living_read_state`, `living_register_creation`, `living_verify_creation`, `phoenix_amplifier`, `phoenix_device_adapters`, `phoenix_device_doctor`, `phoenix_device_network`, `phoenix_evolution_analyze`, `phoenix_network_intelligence`, `phoenix_recipe`, `phoenix_self_assess`, `phoenix_tool_factory`, `phoenix_windows_inspect`, `system_app_search`, `system_environment_inspect`, `system_runtime_inspect` | `ctx.tools`, `ctx.living`, `ctx.systemPrompt` | `tool/call`, `durable living creation manifest`, `live creation state/actions/events through ctx.living`, `tool/result` | - | Universal domain-neutral control surface: arbitrary future creation kinds describe their own state, actions, events, resources, actors, and target integration level; verification refuses delivery below that target. |
 | `@phoenix-ai/dsh-tool-health` | `health_anatomy_connectors`, `health_anatomy_models`, `health_anatomy_prepare`, `health_anatomy_status`, `health_anatomy_workflow`, `health_clinical_evidence_audit`, `health_clinical_twin_scene`, `health_copilot_ask`, `health_diagnostic_catalog`, `health_diagnostic_concordance`, `health_diagnostic_protocol`, `health_diagnostic_visual_plan`, `health_ecg_preexcitation_review`, `health_interview_plan`, `health_kira_mail_requirements` | `ctx.tools`, `ctx.systemPrompt`, `ctx.userQuestions` | `tool/call`, `tool/result` | - | Clinician-driven sensitive ASK prompts and de-identified planning; no patient data, signing, or clinical record writes. |
 | `@phoenix-ai/dsh-tool-healthia` | `healthia_activate` | `ctx.tools`, `ctx.systemPrompt`, `ctx.healthia (real provider at execution time)` | `tool/call`, `healthia agent-scoped registration after explicit activation`, `tool/result` | - | Only the explicit clinical activator is global. Real patient tools are scoped to an authorized agent and require a live provider; this catalog never opens one. |
-| `@phoenix-ai/dsh-tool-oracle` | `oracle_audit_prediction`, `oracle_calibration_report`, `oracle_forecast_due`, `oracle_forecast_history`, `oracle_forecast_public_csv`, `oracle_forecast_public_event_csv`, `oracle_forecast_scorecard`, `oracle_fuse_series`, `oracle_plan_research`, `oracle_publish_research`, `oracle_research_forecast`, `oracle_revision_prediction`, `oracle_scientific_forecast`, `oracle_weather_daily_forecast` | `ctx.tools`, `ctx.systemPrompt`, `ctx.web`, `owner-local forecast ledger at execution time` | `tool/call`, `tool/result`, `forecast ledger only on invocation` | - | Research-first forecasting; a published percentage requires measurable evidence and calibration. Schema collection performs no forecasting or external requests. |
-| `@phoenix-ai/dsh-tool-sports` | `sports_chat_basketball_intelligence_slate`, `sports_chat_bet_rules`, `sports_chat_calibration_audit`, `sports_chat_catalog`, `sports_chat_community_opinions`, `sports_chat_credential_ask`, `sports_chat_daily_market_shortlist`, `sports_chat_daily_research_cache`, `sports_chat_daily_scan`, `sports_chat_deep_research`, `sports_chat_discover`, `sports_chat_editorial_discovery`, `sports_chat_espn_core`, `sports_chat_espn_core_catalog`, `sports_chat_espn_explore`, `sports_chat_espn_extended`, `sports_chat_espn_extended_catalog`, `sports_chat_espn_historical_odds`, `sports_chat_espn_injuries`, `sports_chat_espn_route_audit`, `sports_chat_event_market_menu`, `sports_chat_follow_receipts`, `sports_chat_free_sources_probe`, `sports_chat_games`, `sports_chat_historical_odds`, `sports_chat_hockey_slate`, `sports_chat_market_intelligence`, `sports_chat_market_source_catalog`, `sports_chat_matchup_factors`, `sports_chat_mlb_investigate`, `sports_chat_mlb_pitchers`, `sports_chat_nba_intelligence`, `sports_chat_nba_research`, `sports_chat_nfl_investigate`, `sports_chat_nfl_slate`, `sports_chat_nhl_investigate`, `sports_chat_odds`, `sports_chat_odds_keyless`, `sports_chat_odds_scan`, `sports_chat_predict`, `sports_chat_public_odds_pages`, `sports_chat_register_receipt`, `sports_chat_research`, `sports_chat_research_provider_status`, `sports_chat_soccer_daily`, `sports_chat_soccer_investigate`, `sports_chat_soccer_leagues`, `sports_chat_soccer_players`, `sports_chat_soccer_world_scan`, `sports_chat_source_resilience`, `sports_chat_sources_health`, `sports_chat_sources_repair`, `sports_chat_tennis_investigate`, `sports_chat_tennis_slate`, `sports_chat_ticket`, `sports_chat_ticket_evidence_auto`, `sports_chat_ticket_evidence_priced_auto`, `sports_chat_ticket_research`, `sports_chat_ticket_research_auto`, `sports_chat_ticket_track`, `sports_chat_wnba_intelligence` | `ctx.tools`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | Read-only sports market and game context with inline chat cards. Tickets simulate returns, never transact or promise wins. |
+| `@phoenix-ai/dsh-tool-oracle` | `oracle_analyze_experiment`, `oracle_audit_prediction`, `oracle_calibration_report`, `oracle_forecast_due`, `oracle_forecast_history`, `oracle_forecast_public_csv`, `oracle_forecast_public_event_csv`, `oracle_forecast_scorecard`, `oracle_fuse_series`, `oracle_plan_research`, `oracle_publish_research`, `oracle_research_forecast`, `oracle_revision_prediction`, `oracle_scientific_forecast`, `oracle_weather_daily_forecast` | `ctx.tools`, `ctx.systemPrompt`, `ctx.web`, `owner-local forecast ledger at execution time` | `tool/call`, `tool/result`, `forecast ledger only on invocation` | - | Research-first forecasting; a published percentage requires measurable evidence and calibration. Schema collection performs no forecasting or external requests. |
+| `@phoenix-ai/dsh-tool-sports` | `sports_chat_autonomous_sources`, `sports_chat_basketball_intelligence_slate`, `sports_chat_bet_rules`, `sports_chat_calibration_audit`, `sports_chat_catalog`, `sports_chat_community_opinions`, `sports_chat_credential_ask`, `sports_chat_daily_market_shortlist`, `sports_chat_daily_research_cache`, `sports_chat_daily_scan`, `sports_chat_deep_research`, `sports_chat_discover`, `sports_chat_editorial_discovery`, `sports_chat_espn_core`, `sports_chat_espn_core_catalog`, `sports_chat_espn_explore`, `sports_chat_espn_extended`, `sports_chat_espn_extended_catalog`, `sports_chat_espn_historical_odds`, `sports_chat_espn_injuries`, `sports_chat_espn_route_audit`, `sports_chat_event_market_menu`, `sports_chat_follow_receipts`, `sports_chat_free_sources_probe`, `sports_chat_games`, `sports_chat_historical_odds`, `sports_chat_hockey_slate`, `sports_chat_market_intelligence`, `sports_chat_market_source_catalog`, `sports_chat_matchup_factors`, `sports_chat_mlb_investigate`, `sports_chat_mlb_pitchers`, `sports_chat_nba_intelligence`, `sports_chat_nba_research`, `sports_chat_nfl_investigate`, `sports_chat_nfl_slate`, `sports_chat_nhl_investigate`, `sports_chat_odds`, `sports_chat_odds_keyless`, `sports_chat_odds_scan`, `sports_chat_portfolio_plan`, `sports_chat_predict`, `sports_chat_public_odds_pages`, `sports_chat_register_receipt`, `sports_chat_research`, `sports_chat_research_provider_status`, `sports_chat_research_stage`, `sports_chat_soccer_daily`, `sports_chat_soccer_investigate`, `sports_chat_soccer_leagues`, `sports_chat_soccer_players`, `sports_chat_soccer_world_scan`, `sports_chat_source_resilience`, `sports_chat_sources_health`, `sports_chat_sources_repair`, `sports_chat_tennis_investigate`, `sports_chat_tennis_slate`, `sports_chat_ticket`, `sports_chat_ticket_dossier_recheck`, `sports_chat_ticket_evidence_auto`, `sports_chat_ticket_evidence_priced_auto`, `sports_chat_ticket_model_chosen`, `sports_chat_ticket_research`, `sports_chat_ticket_research_auto`, `sports_chat_ticket_track`, `sports_chat_wnba_intelligence` | `ctx.tools`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | Read-only sports market and game context with inline chat cards. Tickets simulate returns, never transact or promise wins. |
 | `@phoenix-ai/dsh-tool-lsp` | `lsp` | `ctx.tools`, `ctx.lsp`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | The lsp tool keeps provider selection and language-server subprocesses behind ctx.lsp, so its model-visible schema stays stable across providers. Requires a registered provider (e.g. `@phoenix-ai/dsh-lsp-stdio`) at runtime; without one, a query returns the structured `LSP_UNAVAILABLE` error rather than changing the schema. |
 | `@phoenix-ai/dsh-tool-ralph` | `ralph` | `ctx.tools`, `ctx.workflowEngine`, `ctx.subagents`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents every fresh round)` | `tool/call`, `tool/result`, `workflow and child session events during execution` | - | A fixed foreground workflow starts one fresh structured child per round; the model selects only the immutable objective and an optional round cap. |
-| `@phoenix-ai/dsh-tool-skill` | `openclaw_plugin_catalog`, `openclaw_plugin_invoke`, `skill` | `ctx.tools`, `ctx.agents`, `ctx.skills` | `tool/call`, `tool/result`, `user/message replacement catalogs via agent.inject()` | - | - |
-| `@phoenix-ai/dsh-tool-session-learning` | `memory_remember`, `memory_search`, `memory_teach` | `ctx.tools`, `ctx.systemPrompt`, `ctx.learningMemory` | `tool/call`, `tool/result`, `bounded learning context` | - | memory_search and memory_remember expose only bounded, provenance-preserving learning records; they never grant permissions or modify trusted instructions. |
+| `@phoenix-ai/dsh-tool-skill` | `openclaw_plugin_catalog`, `openclaw_plugin_invoke`, `skill`, `skill_search` | `ctx.tools`, `ctx.agents`, `ctx.skills` | `tool/call`, `tool/result`, `user/message replacement catalogs via agent.inject()` | - | - |
+| `@phoenix-ai/dsh-tool-session-learning` | `memory_remember`, `memory_search`, `memory_teach`, `phoenix_cognitive_review`, `phoenix_gnosis_memory` | `ctx.tools`, `ctx.systemPrompt`, `ctx.learningMemory` | `tool/call`, `tool/result`, `bounded learning context` | - | memory_search and memory_remember expose only bounded, provenance-preserving learning records; they never grant permissions or modify trusted instructions. |
 | `@phoenix-ai/dsh-tool-session-query` | `session_event_read`, `session_event_search`, `session_event_trace`, `session_search`, `session_trace` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `a calling Agent for workspace authority` | `tool/call`, `tool/result` | - | The five read-only tools hide provider cursors and authorize every result from the immutable calling agent session. The package is opt-in; compositions that need enforced deadlines or bounded inline output also mount the generic timeout or spill policies. |
 | `@phoenix-ai/dsh-tool-subagent` | `subagent` | `ctx.tools`, `ctx.subagents`, `ctx.systemPrompt` | `tool/call`, `tool/result`, `child session events through the chosen provider` | `subagent`, `subagent_fork` | The registered tool name is the load-time `toolName` config (default `subagent`); the schema above is that default. The shipped compositions load this package once per subagent backend, so the model additionally sees `subagent_fork` bound to the fork backend. Each instance's description, `run_in_background` parameter, and system-prompt policy follow its own `backgroundMode` and `enableRunInBackground`, so the two shipped schemas are not identical: `subagent` is `continuable` and defaults omitted calls to background with automatic settlement delivery, while `subagent_fork` stays `one-shot` and defaults them to foreground — see `packages/bundle/base/cordis.patch.yml` and `examples/acp-agent/cordis.yml`. |
 | `@phoenix-ai/dsh-tool-subagent-control` | `interrupt_agent`, `list_agents`, `send_message` | `ctx.tools`, `ctx.subagents`, `ctx.agents and ctx.sessionProjections (list_agents only)` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The globally named control tools over continuable background subagents: provider-bound `tool-subagent` instances register distinct delegation tools, while this package registers `send_message` and `interrupt_agent` once, plus `list_agents` from its separately loaded `/list-agents` plugin (whose catalog rows use the sessionProjections and live Agent registries). |
@@ -49,7 +49,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@phoenix-ai/dsh-tool-agent-team` | `fenix_consult`, `followup_task`, `interrupt_agent`, `list_agents`, `send_message`, `spawn_teammate`, `team_chat_answer`, `team_chat_react`, `team_chat_read`, `team_chat_reply_to_peer`, `team_react`, `team_task_create`, `team_task_get`, `team_task_list`, `team_task_update`, `wait_agent` | `ctx.tools`, `ctx.systemPrompt`, `ctx.agentTeams`, `an exact live Team member Agent` | `tool/call`, `team/member`, `team/message/queued`, `team/message/delivered`, `team/task`, `tool/result` | - | The Team tools are scoped to implicit Team Leads and durable teammates. The shipped dsh-base bundle keeps the package disabled; the documented Agent Teams profile patch enables it while disabling the legacy continuable-child control names. |
 | `@phoenix-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`, `owning Agent session` | `tool/call`, `todo/write`, `tool/result` | - | todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task. |
 | `@phoenix-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`, `ctx.workflowEngine`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents the script children)` | `tool/call`, `tool/result` | - | - |
-| `@phoenix-ai/dsh-tool-voice` | `phoenix_audio_file_listen`, `phoenix_audio_listen`, `phoenix_audio_status`, `phoenix_senses_status`, `phoenix_voice_speak`, `phoenix_voice_status` | `ctx.tools`, `ctx.systemPrompt`, `ctx.voice` | `tool/call`, `Host speech synthesis or Codex Live output acceptance`, `tool/result` | - | Speech is an explicit user-requested output side channel. A provider receipt is not proof that speakers were audible; this catalog boot never plays audio. |
+| `@phoenix-ai/dsh-tool-voice` | `phoenix_audio_file_listen`, `phoenix_audio_listen`, `phoenix_audio_status`, `phoenix_codex_live_control`, `phoenix_senses_status`, `phoenix_ui_control`, `phoenix_voice_speak`, `phoenix_voice_status` | `ctx.tools`, `ctx.systemPrompt`, `ctx.voice` | `tool/call`, `Host speech synthesis or Codex Live output acceptance`, `tool/result` | - | Speech is an explicit user-requested output side channel. A provider receipt is not proof that speakers were audible; this catalog boot never plays audio. |
 | `@phoenix-ai/dsh-tool-web` | `research_catalog`, `research_federated`, `research_health_series`, `research_investigate`, `research_scholar`, `research_search`, `research_sources`, `web_fetch`, `web_search` | `ctx.tools`, `ctx.web`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | web_search and web_fetch keep provider selection behind ctx.web so model-visible schemas stay stable across backend swaps. |
 
 <a id="phoenix-aidsh-tool-ask-user"></a>
@@ -172,7 +172,7 @@ Owned by the tool registry as a reserved transport outside filterable capability
 
 ### `exit_plan_mode`
 
-Use in plan mode to present your plan for the user's review and, on approval, leave plan mode. If plan mode is already inactive, this call is ignored and execution should continue. Send the COMPLETE plan as markdown, starting with a # heading that names it. The user may approve (carry out the plan from your next step) or keep planning — their feedback comes back in the tool result; revise and present again.
+Use in plan mode to present your plan for the user's review and, on approval, leave plan mode. If plan mode is already inactive, this call is ignored and execution should continue. Send the COMPLETE plan as markdown, starting with a # heading that names it. For complex plans, include a fenced phoenix-plan JSON appendix: goal, requirements (array of IDs), tasks (array of id, requirementIds, dependsOn, action, acceptance, verification). Compare feasible alternatives, inspect evidence, declare risks and fallback in the readable plan; never fabricate verification. Simple plans may remain plain Markdown. The user may approve (carry out the plan from your next step) or keep planning — their feedback comes back in the tool result; revise and present again.
 
 ```json
 {
@@ -511,6 +511,36 @@ Permanently remove a dynamic Plugin owned by the current Session. If it is runni
   },
   "required": [
     "pluginId"
+  ]
+}
+```
+
+Source: [`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/tool-cordis/src/index.ts)
+
+### `phoenix_self_tool_library`
+
+Persistent local library of tested declarative numeric tools, shared across sessions. operation list: input_json {}; inspect: {id,revision?}; save: {recipe:{id,name,inputs:[id],steps:[{id,op,args:[number or earlier input/step ID]}],output},fixtures:[{values:{inputId:number},expected:number}],expectedRevision:0 for new or current revision for update}; run: {id,values,revision?}. Ops add/subtract/multiply/divide/min/max are binary; abs/round unary. At least two distinct synthetic fixtures must pass before saving. To use an older immutable version supply revision. No arbitrary code, external APIs, file access by recipe, credentials, clinical records or persistence of run inputs.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "enum": [
+        "list",
+        "inspect",
+        "save",
+        "run"
+      ]
+    },
+    "input_json": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation",
+    "input_json"
   ]
 }
 ```
@@ -1989,9 +2019,90 @@ Read-only intent and live MCP capability planning. Tool names and connection sta
 
 ## `@phoenix-ai/dsh-tool-living`
 
+### `adaptive_app_action_plan`
+
+Read-only preflight for an installed PHOENIX Living connector. Reports whether a named nonclinical action is declared and the creation is online. Does not execute anything or grant permission.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "action": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "action"
+  ]
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `adaptive_app_execute_approved`
+
+Execute one declared action of an ONLINE, NONCLINICAL PHOENIX Living connector ONLY after the user confirms this precise action and JSON input in ASK. Fail closed on missing ASK provider, timeout, denial, disconnected connector, or changed manifest. Never send patient information, secrets, raw shell commands or untrusted URLs. The general living_act tool remains separate.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "Exact existing Living creation ID."
+    },
+    "action": {
+      "type": "string",
+      "description": "Exact action declared by that creation."
+    },
+    "input_json": {
+      "type": "string",
+      "description": "JSON input for the creation, at most 2,000 characters and no personal/clinical data."
+    }
+  },
+  "required": [
+    "id",
+    "action",
+    "input_json"
+  ]
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `antigravity_quota_inspect`
+
+Read official Antigravity CLI quota groups and live reset/pacing facts, without a model prompt or credentials. Unknown data stays unknown.
+
+```json
+{
+  "type": "object",
+  "properties": {}
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `codex_quota_inspect`
+
+Read native Codex account five-hour and seven-day usage percentages, remaining time and reset timestamps with freshness, forecast basis, estimated reserve/exhaustion time and conservation guidance. No tokens, credentials, email, exact unreported balance or authorization change.
+
+```json
+{
+  "type": "object",
+  "properties": {}
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
 ### `living_act`
 
-Execute one action declared by a connected creation. The call fails when the creation is offline or the action was not declared.
+Legacy Living action entry. Enforces the same explicit human confirmation and clinical safety boundary as adaptive_app_execute_approved; no direct unapproved execution.
 
 ```json
 {
@@ -2199,6 +2310,390 @@ Fail unless a creation has reached its declared target integration level. Use on
   "required": [
     "id"
   ]
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `phoenix_amplifier`
+
+Read-only deterministic structured verification (max 32 KiB JSON). logos: {variables:{id:number},expression:number|{var:id}|{op:add|sub|mul|div|min|max,args:[expr,expr]},constraints:[{op:eq|lt|le|gt|ge,value:number}]}; compression: {variables,steps:[{output,expression}]}; compile: {steps:[{id,dependsOn,requires?,produces?}]}; epistemic: {at:epochMs,evidence:[{id,claim,source,observed,expires,stance:supports|opposes}]}; counterfactual: {baseline,interventions,equations:[{output,expression}],outcome}; analogy: {source,target,mapping:[{source,target}],sourceEdges,targetEdges:[{from,to,relation}]}; mentor: {skills,attempts:[{skill,exercise,correct}]}; babel: {translation,glossary:[{target}],placeholders}; sentinel: {origin:user|external|tool,effect:read|write|external|permission,revisionVerified}; morphogenesis: {before,after,preserved} (field IDs). Use only non-sensitive inputs. No external execution, storage, authority, source authentication or semantic correctness guarantee. compile-run: {program:{inputs:[id],steps:[{id,dependsOn,output,expression}]},inputs:{id:number}}; recipe-test: {program,fixtures:[{inputs,expected}]} (3–8 distinct cases). analogy-find: {source,target,sourceEdges,targetEdges} (max 8 nodes each). mentor-grade: {skills,exercises:[{id,skill,answer,expected}]}; babel-segments: {segments:[{id,source,translation}],glossary:[{source,target}]}.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "enum": [
+        "logos",
+        "compression",
+        "compile",
+        "epistemic",
+        "counterfactual",
+        "analogy",
+        "mentor",
+        "babel",
+        "sentinel",
+        "morphogenesis",
+        "compile-run",
+        "recipe-test",
+        "analogy-find",
+        "mentor-grade",
+        "babel-segments"
+      ]
+    },
+    "input_json": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation",
+    "input_json"
+  ]
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `phoenix_device_adapters`
+
+Local device service adapters: inventory, capabilities, diagnose opaque target, host-diagnose, passive network cache, official recovery guidance, or one-time approved restart of paired iOS or Windows audio/print endpoint. No firmware writes, password bypass or remote scanning.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "enum": [
+        "inventory",
+        "capabilities",
+        "diagnose",
+        "host-diagnose",
+        "network",
+        "recovery",
+        "restart"
+      ]
+    },
+    "target": {
+      "type": "string",
+      "description": "Opaque current target ID for diagnose/restart."
+    },
+    "vendor": {
+      "type": "string",
+      "description": "Vendor for official recovery guidance.",
+      "enum": [
+        "android",
+        "pixel",
+        "samsung",
+        "apple",
+        "windows"
+      ]
+    }
+  },
+  "required": [
+    "operation"
+  ]
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `phoenix_device_doctor`
+
+Local device inventory, authorized Android model/OS/battery diagnostics and explicitly approved normal Android reboot. Inventory shows Windows USB/Bluetooth/audio/monitor/other PnP groups and ADB states. Target is the opaque current inventory ID. No arbitrary commands, network scans, credential bypass, firmware writes or factory reset.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "enum": [
+        "inventory",
+        "android-diagnose",
+        "android-reboot"
+      ]
+    },
+    "target": {
+      "type": "string",
+      "description": "Opaque ID from current Android inventory; required for diagnose or reboot."
+    }
+  },
+  "required": [
+    "operation"
+  ]
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `phoenix_device_network`
+
+Detect existing private IPv4 ADB connections, read model/OS/TV classification, detect Samsung Download Mode or Apple Recovery/DFU, approved Android/TV restart, or approved read-only Linux SSH diagnostics. No remote writes, new pairings, public host access or firmware flashing.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "enum": [
+        "inventory",
+        "android-diagnose",
+        "android-restart",
+        "recovery-modes",
+        "remote-linux"
+      ]
+    },
+    "target": {
+      "type": "string",
+      "description": "Opaque network ADB target ID from current inventory."
+    },
+    "host": {
+      "type": "string",
+      "description": "Explicit user-supplied private IPv4 address for SSH."
+    },
+    "user": {
+      "type": "string",
+      "description": "Explicit user-supplied SSH login name."
+    }
+  },
+  "required": [
+    "operation"
+  ]
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `phoenix_evolution_analyze`
+
+Bounded read-only operational analysis. input_json is a JSON object (max 32 KiB, 128 entries per array). dreaming/metrics: use {} for actual recent calling-session events, or observations [{id,kind(timeout|resource|tool|verification|routing),strategy,fixture,ok,ms}]. causal/lab/skill: same plus baseline,candidate. twin: nodes,edges [{dependent,dependency}],remove. handoff: missionRef,sourceModel,targetModel,pending,completed,evidenceRefs. intent: goal(debugging|planning|switching|learning). homeostasis: requestedBytes. IDs use lowercase letters, digits, dot, dash or underscore, max 64. Never pass personal data, secrets or raw transcripts. No automatic actions, storage, verified causal proof or model switching.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "enum": [
+        "dreaming",
+        "metrics",
+        "causal",
+        "lab",
+        "skill",
+        "twin",
+        "handoff",
+        "intent",
+        "homeostasis"
+      ]
+    },
+    "input_json": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation",
+    "input_json"
+  ]
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `phoenix_network_intelligence`
+
+Observe private local Windows network topology and neighbor cache, measure local host traffic deltas, approved bounded ICMP discovery, or authorized OpenWrt router inspection, reboot and Wi-Fi reload. Uses trusted SSH host keys and existing keys; no passwords, arbitrary commands, external network scans or settings writes.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "enum": [
+        "inventory",
+        "monitor",
+        "discover",
+        "router-inspect",
+        "router-reboot",
+        "router-wifi-reload"
+      ]
+    },
+    "user": {
+      "type": "string",
+      "description": "Explicit user-supplied SSH login name for the current verified gateway."
+    }
+  },
+  "required": [
+    "operation"
+  ]
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `phoenix_recipe`
+
+Save a reusable numeric DAG after 3–8 distinct passing supplied fixtures and exact human ASK approval, or run a saved recipe by its returned SHA-256 id. Same project or exact session only; never pass sensitive or personal information. save input_json={program:{inputs:[id],steps:[{id,dependsOn,output,expression}]},fixtures:[{inputs,expected}]}; run input_json={id,inputs}. No external actions or automatic skill promotion.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "enum": [
+        "save",
+        "run"
+      ]
+    },
+    "input_json": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation",
+    "input_json"
+  ]
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `phoenix_self_assess`
+
+Choose a grounded next self-management step from actual recent calling-session event counts and currently registered tool names. Use proactively when a task is blocked, adaptation is useful, resources are uncertain, or tool selection is unclear. Read-only; does not execute repairs or confer authorization.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "goal": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "diagnose",
+        "adapt",
+        "capability",
+        "resource",
+        "verify"
+      ]
+    }
+  },
+  "required": [
+    "goal"
+  ]
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `phoenix_tool_factory`
+
+Create and reuse temporary fixture-tested numerical tools in the current session. create input_json={id,title,program:{inputs:[id],steps:[{id,dependsOn,output,expression}]},fixtures:[{inputs,expected}]}; run={id,inputs}; list={}; remove={id}. Expressions use numbers, {var:id}, or {op:add|sub|mul|div|min|max,args:[expr,expr]}. No eval, code installation, I/O, credentials or clinical data. Fixtures are supplied by the caller, not independent semantic validation. Tools expire after 24 hours or host restart. Persistent recipes require phoenix_recipe.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "operation": {
+      "type": "string",
+      "enum": [
+        "create",
+        "run",
+        "list",
+        "remove"
+      ]
+    },
+    "input_json": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation",
+    "input_json"
+  ]
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `phoenix_windows_inspect`
+
+Fast Windows proprioception. Read cached actual Start-menu app names, process names with visible main windows, fresh RAM and registered computer/pwsh capabilities. Optional query filters locally. No window titles, document text, paths, credentials or permissions. Use proactively for desktop tasks; inventory is refreshed after 30 seconds and coalesces concurrent requests. Use computer windows/focus/screenshot for actual target confirmation.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "Optional application or process name filter."
+    }
+  }
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `system_app_search`
+
+Find installed Windows Start-menu programs that match a user-provided name. Returns up to 16 safe application names only. Does not expose AppIDs, paths, devices, hidden apps or credentials, and never grants launch or execution permissions. Use when the user asks which applications or graphical tools are available.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "App name or category to look up, between 2 and 48 letters/numbers/spaces."
+    }
+  },
+  "required": [
+    "query"
+  ]
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `system_environment_inspect`
+
+Read current PHOENIX Host, Windows/macOS/Linux identification, aggregate CPU/RAM/GPU, PC/laptop classification and allowlisted software/tool presence. Includes local WinApp CLI, ODR, OCR, Windows ML and App Actions API evidence; prefer local no-billing tools for Windows tasks. Agent registration and actual execution require separate verification and authorization. Never automate personal Microsoft Copilot or activate paid services. Use only for user-requested device/OS/tool availability questions or app capability planning. Read-only; detected does NOT mean authorized, usable, healthy, or installed. No paths, secrets, serials, process lists or patient data.
+
+```json
+{
+  "type": "object",
+  "properties": {}
+}
+```
+
+Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/src/index.ts)
+
+### `system_runtime_inspect`
+
+Read scoped PHOENIX tool registration and nonclinical Living connector metadata. Optional query filters tool names/descriptions; offset and limit page the matching names. Local models receive a small page by default and can discover exact schemas with tool_search. Registration is not execution, authorization, login or health. No secrets or clinical records.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "Optional short capability keyword or exact tool name."
+    },
+    "offset": {
+      "type": "integer",
+      "description": "Optional tool-page offset, initially zero."
+    },
+    "limit": {
+      "type": "integer",
+      "description": "Optional maximum tool names in this page, from 1 to 160."
+    }
+  }
 }
 ```
 
@@ -2822,6 +3317,27 @@ Only the explicit clinical activator is global. Real patient tools are scoped to
 
 ## `@phoenix-ai/dsh-tool-oracle`
 
+### `oracle_analyze_experiment`
+
+Analyze two independent numeric groups with a reproducible seeded two-sided permutation test of mean difference. Only non-sensitive numeric measurements; supplied observations are not authenticated. Requires independence and exchangeability; no automatic causal or clinical conclusion.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "inputJson": {
+      "type": "string",
+      "description": "JSON {control:number[],intervention:number[],seed:integer}; 5–250 measurements per group."
+    }
+  },
+  "required": [
+    "inputJson"
+  ]
+}
+```
+
+Source: [`packages/core/tool-oracle/src/index.ts`](../packages/core/tool-oracle/src/index.ts)
+
 ### `oracle_audit_prediction`
 
 Evalúa un pronóstico numérico registrado cuando existe observación posterior; NO verifica por sí mismo la autenticidad de la evidencia.
@@ -3203,6 +3719,45 @@ Research-first forecasting; a published percentage requires measurable evidence 
 
 ## `@phoenix-ai/dsh-tool-sports`
 
+### `sports_chat_autonomous_sources`
+
+Kira decide de forma autónoma qué noticia o dato falta (lesiones, titulares, jugadores, viajes, entrenadores, táctica) y busca publicaciones públicas de CUALQUIER medio indexado, más allá de ESPN y las páginas sugeridas. Devuelve enlaces y fechas para contrastar; no interpreta titulares como hechos verificados ni inventa información.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "home": {
+      "type": "string",
+      "description": "Equipo local real del partido previamente verificado."
+    },
+    "away": {
+      "type": "string",
+      "description": "Equipo visitante real del partido previamente verificado."
+    },
+    "question": {
+      "type": "string",
+      "description": "La pregunta precisa que Kira ha identificado: jugador, lesión, alineación, entrenamiento, táctica, portero, QB, etc."
+    },
+    "league": {
+      "type": "string",
+      "description": "Liga exacta de ESPN: nhl, nba, wnba, mlb, mens-college-basketball o liga de fútbol."
+    },
+    "date": {
+      "type": "string",
+      "description": "Fecha del partido en Santo Domingo YYYY-MM-DD."
+    }
+  },
+  "required": [
+    "home",
+    "away",
+    "question"
+  ]
+}
+```
+
+Source: [`packages/core/tool-sports/src/index.ts`](../packages/core/tool-sports/src/index.ts)
+
 ### `sports_chat_basketball_intelligence_slate`
 
 Cartelera verificable NBA o WNBA por fecha, con IDs, sedes, estatus y ausencia de juegos en offseason; sin favoritos preseleccionados.
@@ -3414,7 +3969,7 @@ Barrido rápido con plazo por fuente de NBA, WNBA, MLB, NFL, NHL, fútbol y teni
     },
     "limit": {
       "type": "integer",
-      "description": "Máximo 1-36 eventos para investigar; por defecto 30 para cubrir más candidatos del ticket de 4-6 patas."
+      "description": "Máximo 1-128 eventos verificables; por defecto 30 en vista rápida, 120 en búsqueda integral para 5-6 patas."
     },
     "sports": {
       "type": "array",
@@ -4341,7 +4896,7 @@ Source: [`packages/core/tool-sports/src/index.ts`](../packages/core/tool-sports/
 
 ### `sports_chat_nba_research`
 
-Investiga la forma NBA con marcadores FINALIZADOS de las últimas fechas: últimos resultados, márgenes de puntos, descanso, calidad de muestra y evidencia ausente. No infiere lesiones, cuotas ni probabilidades.
+Investiga NBA con marcadores FINALIZADOS y expedientes bilaterales de ambos equipos: 22 pasos auditables, lesiones ESPN, estadísticas, rosters, quintetos, fuentes alternativas y endpoints consultados. Marca explícitamente las métricas pendientes; no inventa cuotas ni probabilidades.
 
 ```json
 {
@@ -4357,7 +4912,7 @@ Investiga la forma NBA con marcadores FINALIZADOS de las últimas fechas: últim
     },
     "lookbackDays": {
       "type": "integer",
-      "description": "Histórico diario, 1-21 días; por defecto 14. Una consulta por fecha compartida entre los encuentros."
+      "description": "Histórico diario, 1-21 días; por defecto 14. El dossier especializado intenta cubrir 5/10/20 sin atribuir datos ausentes."
     }
   }
 }
@@ -4460,7 +5015,7 @@ Source: [`packages/core/tool-sports/src/index.ts`](../packages/core/tool-sports/
 
 ### `sports_chat_odds`
 
-Consulta cuotas ESPN Scoreboard/Core/Summary. Si sourcePolicy=all y se aportan eventId ESPN + fecha exacta, investiga además proveedores autorizados y solo acepta precios que coinciden en ambos equipos, hora y mercado. Mantiene IDs propios de cada fuente. Sin bookmaker ni timestamp no hay cuota cotizable.
+Consulta cuotas ESPN Scoreboard/Core/Summary. Si sourcePolicy=all y se aportan eventId ESPN + fecha exacta, investiga además proveedores autorizados y solo acepta precios que coinciden en ambos equipos, hora y mercado. Mantiene IDs propios de cada fuente. Una cuota ESPN necesita casa, precio y observedAt de consulta; updatedAt del bookmaker es opcional.
 
 ```json
 {
@@ -4550,6 +5105,137 @@ Comprueba sistemáticamente los 11 deportes de OddsHarvester sin omitir tenis, s
       "description": "Fecha AAAA-MM-DD de los partidos, por defecto hoy en República Dominicana."
     }
   }
+}
+```
+
+Source: [`packages/core/tool-sports/src/index.ts`](../packages/core/tool-sports/src/index.ts)
+
+### `sports_chat_portfolio_plan`
+
+SIMULADOR DE CARTERA DEPORTIVA: después de investigar eventos, Kira elige EXPLÍCITAMENTE dos partidos centrales y esta función coteja de nuevo sus cuotas ESPN contra el evento exacto. Muestra dos individuales, una doble y 25% de reserva, con combinada de cinco/seis opcional. Nunca apuesta, asigna probabilidades imaginarias ni asegura ganancia.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "budget": {
+      "type": "number",
+      "description": "Presupuesto TOTAL hipotético en pesos dominicanos, defecto 1000. No es dinero apostado."
+    },
+    "fullTicketPercent": {
+      "type": "number",
+      "description": "Porcentaje adicional de 0 a 10 para combinada 5/6 verificada, tomado de la reserva. Defecto 0."
+    },
+    "coreEventIds": {
+      "type": "array",
+      "description": "Dos eventId ESPN distintos elegidos por Kira DESPUÉS del expediente bilateral, no automáticamente por precio.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "legs": {
+      "type": "array",
+      "description": "Dos a seis decisiones ya investigadas por Kira; se vuelven a cotizar de ESPN, nunca enviar cuotas creadas por el modelo.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sport": {
+            "type": "string"
+          },
+          "league": {
+            "type": "string"
+          },
+          "eventId": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "home": {
+            "type": "string"
+          },
+          "away": {
+            "type": "string"
+          },
+          "kickoff": {
+            "type": "string"
+          },
+          "pick": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Fundamento contrastado del pick, no un porcentaje implícito."
+          },
+          "sourceUrls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "counterEvidence": {
+            "type": "string"
+          },
+          "criticalPending": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "researchEvidence": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "eventId": {
+                "type": "string"
+              },
+              "homeRosterCount": {
+                "type": "integer"
+              },
+              "awayRosterCount": {
+                "type": "integer"
+              },
+              "reviewedStages": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "observedFacts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "eventId",
+              "homeRosterCount",
+              "awayRosterCount",
+              "reviewedStages",
+              "observedFacts"
+            ]
+          }
+        },
+        "required": [
+          "sport",
+          "league",
+          "eventId",
+          "date",
+          "home",
+          "away",
+          "kickoff",
+          "pick",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "coreEventIds",
+    "legs"
+  ]
 }
 ```
 
@@ -4775,6 +5461,74 @@ Muestra por deporte qué estadística requiere el expediente y las fuentes gratu
       "description": "Filtrar basketball, hockey, baseball, football, soccer o tennis; vacío para todas las disciplinas."
     }
   }
+}
+```
+
+Source: [`packages/core/tool-sports/src/index.ts`](../packages/core/tool-sports/src/index.ts)
+
+### `sports_chat_research_stage`
+
+INVESTIGACIÓN VISIBLE EN CHAT, UNA ETAPA POR LLAMADA: muestra una TABLA COMPARATIVA SIN TARJETA de ambos equipos, logos y avatares ESPN publicados. Las 6 etapas son teams (equipos/sede), rosters (plantillas completas y estadísticas individuales), availability (lesiones, porteros, pitchers, quintetos y onces), context (forma local/visita, H2H, clima, estadio y umpires cuando se publiquen), news (prensa y expertos, con enlaces y advertencias), odds (cuotas ESPN auténticas cotejadas). Kira narra lo investigado de cada tabla ANTES de pedir la siguiente etapa; ella decide al terminar, no la función.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "sport": {
+      "type": "string",
+      "description": "basketball, baseball, hockey, soccer o football: ESPN verificado."
+    },
+    "league": {
+      "type": "string",
+      "description": "NBA= nba, WNBA=wnba, MLB=mlb, NHL=nhl; fútbol liga ESPN identificada."
+    },
+    "eventId": {
+      "type": "string",
+      "description": "ID exacto de partido ESPN, nunca ID de banca."
+    },
+    "date": {
+      "type": "string",
+      "description": "Fecha AAAA-MM-DD local."
+    },
+    "home": {
+      "type": "string",
+      "description": "Nombre oficial equipo local."
+    },
+    "away": {
+      "type": "string",
+      "description": "Nombre oficial equipo visitante."
+    },
+    "kickoff": {
+      "type": "string",
+      "description": "Inicio ISO original verificado de ESPN."
+    },
+    "stage": {
+      "type": "string",
+      "description": "teams | rosters | availability | context | news | odds"
+    },
+    "playerOffset": {
+      "type": "integer",
+      "description": "Solo en rosters. Empieza en 0 y sigue el nextPlayerOffset devuelto hasta terminar ambas plantillas."
+    },
+    "fullPlayerHistory": {
+      "type": "boolean",
+      "description": "Solo en rosters: devuelve el historial y desgloses publicados de una fila de jugadores. Usa playerOffset para analizar el jugador decisivo."
+    },
+    "question": {
+      "type": "string",
+      "description": "Solo para news: pregunta autónoma de Kira sobre lesión, estrellas, opiniones, entrenadores, portero, estadio, etc."
+    }
+  },
+  "required": [
+    "sport",
+    "league",
+    "eventId",
+    "date",
+    "home",
+    "away",
+    "kickoff",
+    "stage"
+  ]
 }
 ```
 
@@ -5078,7 +5832,7 @@ Source: [`packages/core/tool-sports/src/index.ts`](../packages/core/tool-sports/
 
 ### `sports_chat_ticket`
 
-COTIZADOR MANUAL de selecciones ya dadas por el usuario, NO generador de pronósticos: verifica 1-10 precios auténticos y una sola casa, pero NO investiga equipos, bajas, quarterbacks ni modelos. Para pedir ticket ganador usa sports_chat_ticket_evidence_priced_auto o sports_chat_daily_market_shortlist(deep=true), nunca esta vía de cotización.
+COTIZADOR MANUAL de selecciones ya dadas por el usuario, NO generador de pronósticos: verifica 1-10 precios auténticos y una sola casa, pero NO investiga equipos, bajas, quarterbacks ni modelos. Para un ticket investigado, sigue sports_chat_daily_scan y sports_chat_research_stage antes de elegir y cotizar.
 
 ```json
 {
@@ -5143,6 +5897,70 @@ COTIZADOR MANUAL de selecciones ya dadas por el usuario, NO generador de pronós
 
 Source: [`packages/core/tool-sports/src/index.ts`](../packages/core/tool-sports/src/index.ts)
 
+### `sports_chat_ticket_dossier_recheck`
+
+RECUPERACIÓN DIRIGIDA O INVESTIGACIÓN AUTÓNOMA DE ALTERNATIVAS: Kira solicita datos originales de cualquier partido futuro verificado con ID, ambos equipos y horario ESPN, incluso si no estaba en el primer ticket. Devuelve rosters bilaterales, estadísticas por jugador, calendario, lesiones, evidencia y fuentes sin puntuar equipos. No vuelve a explorar toda la cartelera ni fabrica cuotas.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "fixtures": {
+      "type": "array",
+      "description": "De 1 a 6 fixtures VERIFICADOS mediante researchFixtures, modelComparisonBriefs o sports_chat_games; se permiten reemplazos elegidos por Kira, no partidos ni IDs inventados.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sport": {
+            "type": "string",
+            "description": "basketball o hockey, entre otras disciplinas soportadas."
+          },
+          "league": {
+            "type": "string",
+            "description": "Liga ESPN real: nba, nhl, etc."
+          },
+          "eventId": {
+            "type": "string",
+            "description": "ID ESPN original del ticket."
+          },
+          "date": {
+            "type": "string",
+            "description": "Fecha de evento AAAA-MM-DD en Santo Domingo."
+          },
+          "home": {
+            "type": "string",
+            "description": "Equipo local verificado por ESPN."
+          },
+          "away": {
+            "type": "string",
+            "description": "Equipo visitante verificado por ESPN."
+          },
+          "kickoff": {
+            "type": "string",
+            "description": "Hora ISO exacta que devolvió ESPN."
+          }
+        },
+        "required": [
+          "sport",
+          "league",
+          "eventId",
+          "date",
+          "home",
+          "away",
+          "kickoff"
+        ]
+      }
+    }
+  },
+  "required": [
+    "fixtures"
+  ]
+}
+```
+
+Source: [`packages/core/tool-sports/src/index.ts`](../packages/core/tool-sports/src/index.ts)
+
 ### `sports_chat_ticket_evidence_auto`
 
 PRESELECCIÓN HISTÓRICA sin expediente completo del especialista. Ticket multideporte de 1 a 6 patas, obtenido de marcadores finales verificables de varias ligas (no solo récords). Selecciones independientes por partido; sin probabilidades calibradas ni precios inventados. Incompleto si no hay suficientes.
@@ -5174,7 +5992,7 @@ Source: [`packages/core/tool-sports/src/index.ts`](../packages/core/tool-sports/
 
 ### `sports_chat_ticket_evidence_priced_auto`
 
-Investiga de 4 a 6 eventos y recupera cuotas por ESPN Site/Core con consulta exacta por evento y fecha UTC; si faltan precios consulta páginas públicas ESPN/Oddschecker/ScoresAndOdds y añade referencias web claramente no cotizables. Solo arma cuota combinada de una misma casa con updatedAt real; entrega borrador condicional si no se comprueba. No repetir mensajes vacíos de progreso.
+BORRADOR RÁPIDO solicitado explícitamente, para 1-6 patas: descubre candidatos, recoge expedientes bilaterales de rosters y estadísticas y coteja cuotas. La lista automática es PROVISIONAL; Kira compara los datos y determina su propia elección, sin puntuar o sumar factores. Deja modelComparisonBriefs y selectedBilateralDossiers para su juicio; valida las selecciones finales de un ticket cotizado con sports_chat_ticket_model_chosen; usa sports_chat_ticket_research para un pronóstico sin cuotas. Nunca constituye apuesta aceptada.
 
 ```json
 {
@@ -5182,7 +6000,7 @@ Investiga de 4 a 6 eventos y recupera cuotas por ESPN Site/Core con consulta exa
   "properties": {
     "count": {
       "type": "integer",
-      "description": "Patas deseadas: objetivo diario 5, rango preferente 4-6 (admite 1 a 6)."
+      "description": "Número exacto solicitado: 5 o 6 en un ticket diario, o 1 a 4 si el usuario pide un borrador corto."
     },
     "date": {
       "type": "string",
@@ -5203,6 +6021,135 @@ Investiga de 4 a 6 eventos y recupera cuotas por ESPN Site/Core con consulta exa
   },
   "required": [
     "count"
+  ]
+}
+```
+
+Source: [`packages/core/tool-sports/src/index.ts`](../packages/core/tool-sports/src/index.ts)
+
+### `sports_chat_ticket_model_chosen`
+
+TICKET FINAL TRAS RAZONAMIENTO: Kira entrega las 5-6 selecciones que ELLA eligió después de ver tablas originales de ambos equipos. La herramienta NO elige favoritos, NO asigna pesos ni calcula probabilidades: busca para cada evento EXACTO las cuotas ESPN de ganador publicadas y solo forma combinada con la MISMA casa. Si falta una cuota, devuelve borrador incompleto y datos faltantes, nunca rellena patas.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "requestedCount": {
+      "type": "integer",
+      "description": "Conteo original solicitado. Pásalo aunque hayas justificado menos selecciones."
+    },
+    "legs": {
+      "type": "array",
+      "description": "1-6 decisiones expresas de Kira con ambos equipos oficiales, ID ESPN y explicación individual fundamentada en investigación; 5-6 para boleto diario.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sport": {
+            "type": "string"
+          },
+          "league": {
+            "type": "string"
+          },
+          "eventId": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "home": {
+            "type": "string"
+          },
+          "away": {
+            "type": "string"
+          },
+          "kickoff": {
+            "type": "string"
+          },
+          "pick": {
+            "type": "string",
+            "description": "home o away: elección de Kira, no de algoritmo"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Explicar datos reales y contradicciones de roster, forma, lesiones y noticias para cada elección."
+          },
+          "sourceUrls": {
+            "type": "array",
+            "description": "URLs HTTPS de artículos originales realmente leídos, idealmente dos editores independientes",
+            "items": {
+              "type": "string"
+            }
+          },
+          "counterEvidence": {
+            "type": "string",
+            "description": "Argumento verificable a favor del adversario: por qué el pick puede perder."
+          },
+          "criticalPending": {
+            "type": "array",
+            "description": "Riesgos decisivos que siguen sin resolver; [] solo tras revisión explícita de fuentes.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "researchEvidence": {
+            "type": "object",
+            "description": "Comprobante cualitativo de que Kira leyó el expediente bilateral de esta pata antes de decidir; no contiene puntajes ni probabilidades.",
+            "additionalProperties": false,
+            "properties": {
+              "eventId": {
+                "type": "string",
+                "description": "Debe coincidir exactamente con el eventId de esta pata."
+              },
+              "homeRosterCount": {
+                "type": "integer",
+                "description": "Cantidad de jugadores del roster local observado."
+              },
+              "awayRosterCount": {
+                "type": "integer",
+                "description": "Cantidad de jugadores del roster visitante observado."
+              },
+              "reviewedStages": {
+                "type": "array",
+                "description": "Etapas leídas: teams, rosters, availability, context y news.",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "observedFacts": {
+                "type": "array",
+                "description": "Al menos tres hechos cualitativos observados, con sus contradicciones; nunca fórmulas o rankings.",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "eventId",
+              "homeRosterCount",
+              "awayRosterCount",
+              "reviewedStages",
+              "observedFacts"
+            ]
+          }
+        },
+        "required": [
+          "sport",
+          "league",
+          "eventId",
+          "date",
+          "home",
+          "away",
+          "kickoff",
+          "pick",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "legs"
   ]
 }
 ```
@@ -5571,6 +6518,28 @@ Load the full instructions for an available skill. Call this with the exact skil
 
 Source: [`packages/skill/tool-skill/src/index.ts`](../packages/skill/tool-skill/src/index.ts)
 
+### `skill_search`
+
+Find available task skills by exact name or keywords. Returns a small page of names and summaries; use skill to load instructions.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "Skill name or task keywords. Empty lists the next page."
+    },
+    "offset": {
+      "type": "integer",
+      "description": "Page offset (default 0)."
+    }
+  }
+}
+```
+
+Source: [`packages/skill/tool-skill/src/index.ts`](../packages/skill/tool-skill/src/index.ts)
+
 <a id="phoenix-aidsh-tool-session-learning"></a>
 
 ## `@phoenix-ai/dsh-tool-session-learning`
@@ -5718,6 +6687,40 @@ Persist an explicit user-taught durable procedure as structured, secret-free pro
     "trigger",
     "steps",
     "evidence"
+  ]
+}
+```
+
+Source: [`packages/session-learning/tool-session-learning/src/index.ts`](../packages/session-learning/tool-session-learning/src/index.ts)
+
+### `phoenix_cognitive_review`
+
+Read evidence-backed cognitive review of the current task: consolidation, recurring friction, historical cost regression, candidate strategy and autobiographical counts. No live quotas, emotion inference or autonomous action.
+
+```json
+{
+  "type": "object",
+  "properties": {}
+}
+```
+
+Source: [`packages/session-learning/tool-session-learning/src/index.ts`](../packages/session-learning/tool-session-learning/src/index.ts)
+
+### `phoenix_gnosis_memory`
+
+Inspect stored technical memory relations and source event references in the owning conversation. Read-only, requires a specific query; no cross-session export, no raw memory text, no independent truth certification.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "Specific concept or technical relationship to retrieve."
+    }
+  },
+  "required": [
+    "query"
   ]
 }
 ```
@@ -6897,6 +7900,37 @@ Consulta si PHOENIX Desktop en Windows puede escuchar la salida WASAPI del equip
 
 Source: [`packages/voice/tool-voice/src/index.ts`](../packages/voice/tool-voice/src/index.ts)
 
+### `phoenix_codex_live_control`
+
+Controla Codex Live en la conversación actual: open inicia solo altavoz sin micrófono; speak abre y habla; close libera la conexión; authorize solicita el diálogo oficial si falta iniciar sesión; status consulta el recibo real del último control. Respeta el perfil femenino, masculino o neutro configurado. No concede OAuth ni confirma audibilidad. Solo abre, autoriza o reproduce Codex cuando el usuario lo pida expresamente; las alertas proactivas usan voz local.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "open",
+        "close",
+        "speak",
+        "authorize",
+        "status"
+      ]
+    },
+    "text": {
+      "type": "string",
+      "description": "Solo para speak: frase breve, máximo 300 caracteres."
+    }
+  },
+  "required": [
+    "action"
+  ]
+}
+```
+
+Source: [`packages/voice/tool-voice/src/index.ts`](../packages/voice/tool-voice/src/index.ts)
+
 ### `phoenix_senses_status`
 
 Informa el estado real de los sentidos digitales de PHOENIX: voz y proveedor, dispositivos de audio de Windows, visores nativos Desktop Live/MiniBrowser e identidad de origen de observaciones. No activa microfono, grabacion o pantalla. No confundir visor visible con fotograma recibido.
@@ -6910,14 +7944,61 @@ Informa el estado real de los sentidos digitales de PHOENIX: voz y proveedor, di
 
 Source: [`packages/voice/tool-voice/src/index.ts`](../packages/voice/tool-voice/src/index.ts)
 
-### `phoenix_voice_speak`
+### `phoenix_ui_control`
 
-REPRODUCIR AUDIO AHORA. Kira debe llamar esta herramienta cuando el usuario le diga habla, di algo, lee en voz alta, quiero escucharte, prueba tu voz o ¿me escuchas bien?; usa Codex Live si hay sesión autorizada y activa; si no, sintetiza audio real usando voz local de PHOENIX en el idioma seleccionado. Responde con el proveedor y resultado verificables. No requiere micrófono. No usar para narrar cada paso ni simular reproducción.
+Live PHOENIX presentation control. inspect reads actual current sidebar, center, details and revision. compact/expand changes sidebar; open-details/close-details controls the right panel; focus-chat maximizes the conversation by collapsing both panels; expand-panels opens both using their existing controls. highlight-sidebar/highlight-composer/highlight-details points to an existing visible area; clear-highlight removes it. For every change, pass the exact revision from a fresh inspect. status reads the last UI receipt. No microphone, file, account, clinical data, arbitrary selectors or executable code.
 
 ```json
 {
   "type": "object",
   "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "inspect",
+        "compact",
+        "expand",
+        "highlight-sidebar",
+        "highlight-composer",
+        "highlight-details",
+        "clear-highlight",
+        "open-details",
+        "close-details",
+        "focus-chat",
+        "expand-panels",
+        "status"
+      ]
+    },
+    "revision": {
+      "type": "string",
+      "description": "Exact revision from inspect. Required except inspect/status."
+    }
+  },
+  "required": [
+    "action"
+  ]
+}
+```
+
+Source: [`packages/voice/tool-voice/src/index.ts`](../packages/voice/tool-voice/src/index.ts)
+
+### `phoenix_voice_speak`
+
+REPRODUCIR AUDIO AHORA. Kira debe llamar esta herramienta cuando el usuario le diga habla, di algo, lee en voz alta, quiero escucharte, prueba tu voz o ¿me escuchas bien?; usa voz local por defecto (también para iniciativa propia); usa engine=codex exclusivamente si el usuario pide Codex de forma explícita. No sustituyas por otra voz en una prueba Codex. Responde con el proveedor y resultado verificables. No requiere micrófono. No usar para narrar cada paso ni simular reproducción.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "engine": {
+      "type": "string",
+      "description": "local (predeterminado) y auto usan voz local sin abrir Live. codex solo cuando el usuario lo pide expresamente.",
+      "enum": [
+        "auto",
+        "local",
+        "codex"
+      ]
+    },
     "text": {
       "type": "string",
       "description": "Frase corta, natural y pronunciable en el idioma configurado, máximo 300 caracteres. No incluir identificadores ni secretos."
