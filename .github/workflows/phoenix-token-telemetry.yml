@@ -18,6 +18,12 @@ on:
       - 'packages/client/ui-settings-general/src/client/locales.ts'
       - 'packages/client/ui-settings-general/src/client/TokenTelemetrySection.module.css'
       - 'scripts/phoenix-local-learning.py'
+      - 'scripts/phoenix-local-fsdp.py'
+      - 'scripts/phoenix-local-adapter.py'
+      - 'packages/host/plugin-inventory/src/local-learning-scheduler.ts'
+      - 'packages/host/plugin-inventory/src/local-model/learned-adapter.ts'
+      - 'packages/host/plugin-inventory/src/local-model/manager.ts'
+      - 'packages/host/plugin-inventory/tests/local-learning-scheduler.spec.ts'
       - 'scripts/test_phoenix_local_learning.py'
       - '.github/workflows/phoenix-token-telemetry.yml'
 
@@ -39,12 +45,16 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Validate offline Academy data boundaries
-        run: python3 -m unittest discover -s scripts -p 'test_phoenix_local_learning.py'
+        run: |
+          python3 -m py_compile scripts/phoenix-local-learning.py scripts/phoenix-local-fsdp.py scripts/phoenix-local-adapter.py
+          python3 -m unittest discover -s scripts -p 'test_phoenix_local_learning.py'
       - name: Confirm token telemetry collection and interactive Settings behavior
         run: >-
           pnpm exec vitest run
           packages/core/agent-loop/tests/cache-prefix.spec.ts
           packages/host/plugin-inventory/tests/telemetry.spec.ts
+          packages/host/plugin-inventory/tests/local-learning-scheduler.spec.ts
+          packages/host/plugin-inventory/tests/local-model-manager.spec.ts
           packages/client/ui-settings-general/tests/token-telemetry.client.spec.tsx
           packages/client/ui-settings-general/tests/telemetry-remote-inject.client.spec.tsx
       - name: Compile Host Remote and client contracts
