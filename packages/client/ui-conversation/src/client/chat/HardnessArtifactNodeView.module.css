@@ -110,14 +110,8 @@
 
 .body {
   position: relative;
-  min-height: 220px;
+  min-width: 0;
   margin: 0 0 14px;
-  padding: 22px;
-  overflow: hidden;
-  border: 1px solid var(--dsw-alias-border-subtle, #e2dcd5);
-  border-radius: 22px;
-  background: color-mix(in srgb, var(--dsw-alias-surface-primary, #faf8f5) 92%, var(--dsw-alias-interactive-bg-hover, #efeae4) 8%);
-  box-shadow: 0 5px 22px color-mix(in srgb, currentColor 5%, transparent);
 }
 
 .card[data-artifact-mime='application/vnd.phoenix.visual+json'] .body,
@@ -131,8 +125,11 @@
 }
 
 .bodyHtml {
-  min-height: 0;
   padding: 16px;
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-subtle, #e2dcd5);
+  border-radius: 18px;
+  background: var(--dsw-alias-surface-primary, #faf8f5);
 }
 
 .bodyExpanded {
@@ -337,11 +334,10 @@
 }
 
 @media (max-width: 520px) {
-  .body { min-height: 180px; padding: 16px; border-radius: 18px; }
   .expandButton { right: 12px; bottom: 12px; width: 34px; height: 34px; }
   .barRow { grid-template-columns: 70px minmax(70px, 1fr); }
   .barRow > :last-child { grid-column: 2; }
-  .bodyHtml { min-height: 0; padding: 12px; }
+  .bodyHtml { padding: 12px; }
 }
 
 
