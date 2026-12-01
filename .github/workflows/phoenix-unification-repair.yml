@@ -1,0 +1,166 @@
+name: PHOENIX isolated candidate repair gates
+on:
+  push:
+    branches: ['integration/phoenix-unified-20261201']
+    paths: ['.github/workflows/phoenix-unification-repair.yml']
+permissions:
+  contents: read
+concurrency:
+  group: phoenix-isolated-repair
+  cancel-in-progress: false
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      changed: ${{ steps.regenerate.outputs.changed }}
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Regenerate official catalogs from merged source
+        id: regenerate
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in gen-doc-graphs gen-cordis-catalog gen-client-catalog gen-tool-catalog gen-config-catalog gen-persistence-catalog gen-module-graph; do
+            pnpm run "$script"
+          done
+          python3 - <<'PY'
+          import pathlib, re, subprocess
+          allowed = re.compile(r'(?:apps/cli/composition\.md|docs/(?:event-producer-consumer|tool-catalog|config-catalog|persistence-catalog|module-graph)\.md|docs/cordis-api/inherited\.md|docs/subsystems/(?:core|credentials|extensions|session)(?:\.zh\.md|\.md|\.i18n\.yaml)|packages/extensions/tool-cordis/src/api-catalog\.ts|packages/extensions/cordis-client-runner/src/client/slot-catalog\.ts)')
+          paths=subprocess.check_output(['git','diff','--name-only','-z']).decode().split('\0')
+          for p in filter(None,paths):
+              if not allowed.fullmatch(p): raise RuntimeError('unexpected generated file: '+p)
+          PY
+          mkdir -p "$RUNNER_TEMP/phoenix-repair"
+          git diff --binary > "$RUNNER_TEMP/phoenix-repair/generated.patch"
+          git diff --stat
+          if git diff --quiet; then echo 'changed=false' >> "$GITHUB_OUTPUT"; else echo 'changed=true' >> "$GITHUB_OUTPUT"; fi
+      - name: Verify regenerated artifacts
+        run: |
+          set -e
+          for script in verify-doc-graphs verify-cordis-catalog verify-client-catalog verify-tool-catalog verify-config-catalog verify-persistence-catalog verify-module-graph; do pnpm run "$script"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phoenix-repair-generated
+          path: ${{ runner.temp }}/phoenix-repair
+          if-no-files-found: warn
+  publish-isolated:
+    needs: regenerate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      candidate: ${{ steps.commit.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: phoenix-repair-generated
+          path: ${{ runner.temp }}/phoenix-repair
+      - name: Commit reviewed generator outputs on the isolated ref only
+        id: commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          START: ${{ github.sha }}
+          CHANGED: ${{ needs.regenerate.outputs.changed }}
+        run: |
+          set -euo pipefail
+          ref=refs/heads/integration/phoenix-unified-20261201
+          test "$GITHUB_REF" = "$ref"
+          test "$(git rev-parse HEAD)" = "$START"
+          test "$(git ls-remote origin "$ref" | cut -f1)" = "$START"
+          if [ "$CHANGED" = true ]; then
+            git apply --check "$RUNNER_TEMP/phoenix-repair/generated.patch"
+            git apply --index "$RUNNER_TEMP/phoenix-repair/generated.patch"
+            python3 - <<'PY'
+          import re, subprocess
+          allow=re.compile(r'(?:apps/cli/composition\.md|docs/(?:event-producer-consumer|tool-catalog|config-catalog|persistence-catalog|module-graph)\.md|docs/cordis-api/inherited\.md|docs/subsystems/(?:core|credentials|extensions|session)(?:\.zh\.md|\.md|\.i18n\.yaml)|packages/extensions/tool-cordis/src/api-catalog\.ts|packages/extensions/cordis-client-runner/src/client/slot-catalog\.ts)')
+          rows=subprocess.check_output(['git','diff','--cached','--name-status']).decode().splitlines()
+          if not rows or any(not row.startswith('M\t') or not allow.fullmatch(row.split('\t')[1]) for row in rows):
+              raise RuntimeError('unapproved generator output '+repr(rows))
+          PY
+            git -c core.hooksPath=/dev/null -c user.name='PHOENIX CI' -c user.email='ci@example.invalid' commit -m 'fix: regenerate unified PHOENIX catalogs from actual source'
+            auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+            echo "::add-mask::$auth"
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "HEAD:$ref"
+          fi
+          echo "candidate=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run packages/host/plugin-inventory/tests/local-model-manager.spec.ts packages/client/ui-model-selection/tests/model-select.client.spec.tsx packages/llm/llm-pi-ai/tests/nexus-runtime.spec.ts packages/core/tools/tests/code-mode.spec.ts scripts/phoenix-windows-supervisor.spec.ts
+      - run: pnpm run test:adaptive:os
+      - run: pnpm run verify-package-readme-model-experience
+  static:
+    needs: publish-isolated
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+      DSH_GATE_CONCURRENCY: '2'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.publish-isolated.outputs.candidate }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check:ci:static
+      - run: pnpm run test:adaptive:all
+      - run: pnpm run check:ci:snapshot
+  windows:
+    needs: publish-isolated
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+      DSH_GATE_CONCURRENCY: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.publish-isolated.outputs.candidate }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm run build
+      - run: pnpm run check:ci:windows-blocking
+      - run: pnpm run check:ci:windows-complete
