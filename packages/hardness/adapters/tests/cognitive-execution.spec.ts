@@ -175,3 +175,51 @@ describe('bounded hierarchical reduction and prompt improvement', () => {
     expect(worker).not.toHaveBeenCalled()
   })
 })
+
+describe('bounded alternative search and evaluator revision', () => {
+  const request = { task: 'Solve a problem', rubric: 'Correctness and evidence', baseline: 'original' }
+  const judge = (score: number, feedback = 'check evidence') => JSON.stringify({ score, feedback })
+
+  it('expands the strongest candidate and retains evidence and parentage', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce(judge(40))
+      .mockResolvedValueOnce('better').mockResolvedValueOnce(judge(80))
+      .mockResolvedValueOnce('worse').mockResolvedValueOnce(judge(20))
+      .mockResolvedValueOnce('best').mockResolvedValueOnce(judge(90))
+    const result = await executeCognitiveOperation('search', request, worker, signal())
+    expect(result).toMatchObject({ calls: 7, selected: 'repair', answer: 'best', improved: true, promoted: false, independentTruthVerification: false,
+      candidates: [{ id: 'baseline', parent: null, score: 40 }, { id: 'alternative', parent: 'baseline', score: 80 },
+        { id: 'contrast', parent: 'baseline', score: 20 }, { id: 'repair', parent: 'alternative', score: 90 }] })
+    expect(worker.mock.calls[5]?.[0]).toContain('better')
+    expect(worker.mock.calls[6]?.[0]).not.toContain('alternative')
+  })
+
+  it('keeps baseline on ties and regressions and runs two bounded revisions', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce(judge(80))
+      .mockResolvedValueOnce('tied').mockResolvedValueOnce(judge(80))
+      .mockResolvedValueOnce('regression').mockResolvedValueOnce(judge(70))
+    await expect(executeCognitiveOperation('reflect', request, worker, signal())).resolves.toMatchObject({ calls: 5, selected: 'baseline', answer: 'original', improved: false })
+  })
+
+  it('skips duplicate answers without extra judgment', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce(judge(80)).mockResolvedValue('original')
+    await expect(executeCognitiveOperation('search', request, worker, signal())).resolves.toMatchObject({ calls: 4, selected: 'baseline', candidates: [{ id: 'baseline' }] })
+  })
+
+  it('fails closed on invalid judgment and invalid input', async () => {
+    const worker = vi.fn(async () => judge(101))
+    await expect(executeCognitiveOperation('reflect', request, worker, signal())).rejects.toThrow('COGNITIVE_INVALID_SCORE')
+    expect(worker).toHaveBeenCalledTimes(1)
+    await expect(executeCognitiveOperation('search', { ...request, rubric: '' }, worker, signal())).rejects.toThrow('COGNITIVE_INVALID_TEXT')
+    expect(worker).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels alternative search during inference', async () => {
+    const controller = new AbortController()
+    const worker = vi.fn(async () => { controller.abort(); return judge(80) })
+    await expect(executeCognitiveOperation('search', request, worker, controller.signal)).rejects.toThrow()
+    expect(worker).toHaveBeenCalledTimes(1)
+  })
+})
