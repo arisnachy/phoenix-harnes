@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import type { EventEmitter } from 'node:events'
 import { join } from 'node:path'
@@ -64,6 +64,27 @@ describe('Settings token telemetry collector', () => {
     await collector.clear()
     expect(collector.snapshot().records).toHaveLength(0)
     expect(collector.snapshot().enabled).toBe(false)
+  })
+
+  it('records and clears sanitized learning metadata and reads worker metrics', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'phoenix-telemetry-'))
+    roots.push(folder)
+    const filename = join(folder, 'usage.json')
+    const training = join(folder, 'training.json')
+    const collector = new TokenTelemetryCollector(filename, training)
+    instances.push(collector)
+    telemetryEvents.emit('phoenix:telemetry:learning', { at: 10, action: 'recorded', procedural: true, text: 'SECRET' })
+    telemetryEvents.emit('phoenix:telemetry:learning', { at: 20, action: 'invalid', procedural: false })
+    expect(collector.snapshot().learning).toEqual([{ at: 10, action: 'recorded', procedural: true }])
+    await writeFile(training, JSON.stringify({ at: 20, state: 'completed', step: 2, totalSteps: 2, evalLoss: 0.5, secret: 'SECRET' }))
+    expect(collector.snapshot().training).toEqual({ at: 20, state: 'completed', step: 2, totalSteps: 2, evalLoss: 0.5 })
+    await collector.setEnabled(false)
+    expect(collector.snapshot().training).toBeUndefined()
+    telemetryEvents.emit('phoenix:telemetry:learning', { at: 30, action: 'reinforced', procedural: false })
+    expect(collector.snapshot().learning).toHaveLength(1)
+    expect(await readFile(filename, 'utf8')).not.toContain('SECRET')
+    await collector.clear()
+    expect(collector.snapshot().learning).toEqual([])
   })
 
   it('restores the persisted OFF switch and does not interfere with a new Host session', async () => {
