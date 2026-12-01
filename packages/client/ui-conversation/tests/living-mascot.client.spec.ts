@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { mascotPose, nextThinkingGesture, THINKING_GESTURES } from '../src/client/chat/LivingMascot.tsx'
+import { mascotPose, nextThinkingGesture, THINKING_GESTURES, isCognitivePose, cognitiveVisualPose } from '../src/client/chat/LivingMascot.tsx'
 import type { TurnActivity, TurnProgress } from '../src/client/chat/turn-progress.ts'
 
 describe('PHOENIX Living Mascot', () => {
@@ -29,7 +29,8 @@ describe('PHOENIX Living Mascot', () => {
   it('uses the mascot in the real shared status and image card without an animated logo', () => {
     const flow = readFileSync(new URL('../src/client/chat/ToolActivityFlow.tsx', import.meta.url), 'utf8')
     expect(flow).toContain('<LivingMascot pose={mascotPose(progress)} />')
-    expect(flow).toContain('<LivingMascot pose="paint" large />')
+    expect(flow).toContain('<LivingMascot pose="paint" />')
+    expect(flow).not.toContain('<LivingMascot pose="paint" large />')
     expect(flow).not.toContain('<PhoenixLogo')
     const css = readFileSync(new URL('../src/client/chat/ChatView.module.css', import.meta.url), 'utf8')
     expect(css).toContain(".livingStatus[data-centered='true']")
@@ -67,11 +68,13 @@ describe('Long thinking gesture variety', () => {
       }
     }
   })
-  it('keeps variations isolated to thinking and cleans up local scheduling', () => {
+  it('keeps variations isolated to cognitive activity and cleans up local scheduling', () => {
     const rig = readFileSync(new URL('../src/client/chat/LivingMascot.tsx', import.meta.url), 'utf8')
     const css = readFileSync(new URL('../src/client/chat/ChatView.module.css', import.meta.url), 'utf8')
     expect(rig).toContain("data-thinking-gesture={pose === 'thinking' ? gesture : undefined}")
-    expect(rig).toContain("if (pose !== 'thinking') return")
+    expect(rig).toContain("if (!active) { setGesture('ponder'); return }")
+    expect(rig).toContain('useThinkingGesture(isCognitivePose(observedPose))')
+    expect(rig).toContain('}, [active])')
     expect(rig).toContain('clearTimeout(timer)')
     expect(rig).toContain('prefers-reduced-motion: reduce')
     for (const gesture of THINKING_GESTURES.filter(value => value !== 'ponder')) expect(css).toContain("[data-thinking-gesture='" + gesture + "']")
@@ -110,7 +113,8 @@ it('keeps thinking the same standard size as verification and reserves large siz
   const css = readFileSync(new URL('../src/client/chat/ChatView.module.css', import.meta.url), 'utf8')
   expect(css).toMatch(/\.livingMascot\s*\{[^}]*width:\s*58px;[^}]*height:\s*52px;/)
   expect(css).not.toMatch(/\.livingMascot\[data-mascot-pose='thinking'\][^{]*\{[^}]*\b(?:width|height):/)
-  expect(css).toContain(".livingMascot[data-mascot-pose='thinking']:not([data-large='true']) { overflow: hidden; }")
+  expect(css).toMatch(/\.livingMascot\s*\{[^}]*overflow:\s*hidden;/)
+  expect(css).toContain(".livingMascot:not([data-large='true']) .mascotBody { animation: none; transform: none; }")
   expect(css).toContain(".livingMascot[data-large='true']")
 })
 
@@ -119,5 +123,18 @@ it('adds ten object-based cognitive mini-scenes', () => {
   for (const scene of ["sort-notes","decision-tree","highlight-text","test-tubes","measure","sort-evidence","debug","sequence","cross-reference","assemble-model"]) {
     expect(THINKING_GESTURES).toContain(scene)
     expect(rig).toContain("gesture === '" + scene + "'")
+  }
+})
+
+
+it('shares the cognitive deck without changing real tool poses', () => {
+  for (const pose of ['ready', 'thinking', 'verify', 'plan', 'search', 'browse', 'read'] as const) {
+    expect(isCognitivePose(pose)).toBe(true)
+    expect(cognitiveVisualPose(pose, 'ponder')).toBe(pose)
+    expect(cognitiveVisualPose(pose, 'book')).toBe('thinking')
+  }
+  for (const pose of ['paint', 'code', 'tools', 'listen', 'talk', 'settled', 'welcome'] as const) {
+    expect(isCognitivePose(pose)).toBe(false)
+    expect(cognitiveVisualPose(pose, 'book')).toBe(pose)
   }
 })
