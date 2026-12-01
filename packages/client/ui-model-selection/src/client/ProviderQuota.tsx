@@ -37,7 +37,10 @@ export function projectProviderQuota(entries: readonly QuotaEntry[], provider: s
   const route = canonicalRoute(provider)
   const result: Projection = { scope: 'Account', meters: [], groups: [], local: route === 'phoenix-local' }
   if (result.local) return result
-  const matches = entries.filter(entry => canonicalRoute(entry.key.split('/').at(-1) ?? '') === route && entry.telemetry !== undefined)
+  const nativeCodex = route === 'openai-codex' ? entries.find(entry => entry.key === 'subagent-codex/account' && entry.telemetry !== undefined) : undefined
+  const matches = nativeCodex === undefined
+    ? entries.filter(entry => canonicalRoute(entry.key.split('/').at(-1) ?? '') === route && entry.telemetry !== undefined)
+    : [nativeCodex]
   if (matches.length !== 1) return result
   const telemetry = matches[0]?.telemetry
   if (telemetry === undefined) return result
