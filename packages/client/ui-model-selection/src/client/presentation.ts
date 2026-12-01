@@ -53,6 +53,8 @@ export interface ProviderMark {
   readonly hex: string
   readonly path: string
   readonly slug: string
+  readonly asset?: string
+  readonly transform?: string
 }
 
 const openAiMark: ProviderMark = {
@@ -74,6 +76,14 @@ const PROVIDER_MARKS: readonly ProviderMark[] = [
   openAiMark,
   providerMark(['openrouter'], siOpenrouter),
   providerMark(['deepseek'], siDeepseek),
+  // Antigravity silhouette from the public Paseo icon; see https://antigravity.google/press.
+  {
+    aliases: ['antigravity'],
+    slug: 'antigravity',
+    hex: '4285F4',
+    path: 'M89.6992 93.695C94.3659 97.195 101.366 94.8617 94.9492 88.445C75.6992 69.7783 79.7825 18.445 55.8659 18.445C31.9492 18.445 36.0325 69.7783 16.7825 88.445C9.78251 95.445 17.3658 97.195 22.0325 93.695C40.1159 81.445 38.9492 59.8617 55.8659 59.8617C72.7825 59.8617 71.6159 81.445 89.6992 93.695Z',
+    transform: 'translate(12 12) scale(0.24) translate(-55.738 -56.945)',
+  },
   providerMark(['google', 'gemini', 'vertex'], siGooglegemini),
   providerMark(['anthropic', 'claude'], siAnthropic),
   providerMark(['mistral'], siMistralai),
@@ -200,7 +210,9 @@ export function providerInitial(providerName: string): string {
  */
 export function localModelBrandMark(modelId: string, modelName: string): ProviderMark | undefined {
   const label = `${modelId} ${modelName}`.toLowerCase()
-  if (/gemma|gemini/u.test(label)) return providerMark(['gemma'], siGoogle)
+  // Original Gemma icon: google-deepmind/gemma@92a84b68456f73221f881860892beaed06d6e895 docs/images/favicon.png.
+  if (/gemma/u.test(label)) return { ...providerMark(['gemma'], siGoogle), slug: 'gemma', asset: new URL('./gemma-mark.png', import.meta.url).href }
+  if (/gemini/u.test(label)) return providerMark(['gemini'], siGoogle)
   if (/qwen/u.test(label)) return providerMark(['qwen'], siQwen)
   if (/deepseek/u.test(label)) return providerMark(['deepseek'], siDeepseek)
   if (/llama/u.test(label)) return providerMark(['llama'], siMeta)

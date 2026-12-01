@@ -698,7 +698,7 @@ describe('Phoenix Local installed model branding', () => {
     expect(group.textContent).not.toContain('🔥')
     const gemma = screen.getByRole('menuitemradio', { name: 'Gemma 4 E2B' })
     const qwen = screen.getByRole('menuitemradio', { name: 'Qwen 3.5 2B' })
-    expect(gemma.querySelector('svg[data-provider-mark="google"]')).not.toBeNull()
+    expect(gemma.querySelector('svg[data-provider-mark="gemma"] image')).not.toBeNull()
     expect(qwen.querySelector('svg[data-provider-mark="qwen"]')).not.toBeNull()
     expect(gemma.getAttribute('aria-checked')).toBe('true')
     fireEvent.click(qwen)
@@ -785,7 +785,7 @@ describe('model presentation routing and local marks', () => {
   })
 
   it('uses the concrete local family rather than the shared provider mark', () => {
-    expect(localModelBrandMark('gemma-4', '')?.slug).toBe('google')
+    expect(localModelBrandMark('gemma-4', '')?.slug).toBe('gemma')
     expect(localModelBrandMark('local', 'Gemini')?.slug).toBe('google')
     expect(localModelBrandMark('qwen3.5', '')?.slug).toBe('qwen')
     expect(localModelBrandMark('deepseek-r1', '')?.slug).toBe('deepseek')

@@ -76,7 +76,7 @@ function ProviderLogo({ providerId, providerName, modelId, modelName }: {
             aria-hidden="true"
             style={{ color: `#${mark.hex}` }}
           >
-            <path d={mark.path} fill="currentColor" />
+            {mark.asset === undefined ? <path d={mark.path} transform={mark.transform} fill="currentColor" /> : <image href={mark.asset} width="24" height="24" />}
           </svg>
         )}
     </span>
