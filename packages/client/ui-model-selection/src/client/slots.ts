@@ -7,11 +7,13 @@
 import type { ModelSelection } from '@phoenix-ai/dsh-api-remotes/client'
 import type { SnapshotStore } from '@phoenix-ai/dsh-client-runtime/client'
 import type { ModelDirectoryState } from './directory.ts'
+import type { QuotaAuthorization } from './ProviderQuota.tsx'
 
 /** Injected business face of the composer model seat. */
 export interface ModelSelectInjected {
   /** Whether this session supports Agent-bound model inspection and selection. */
   available: boolean
+  authorization?: QuotaAuthorization
   readStrataActive?: (modelId:string) => Promise<boolean>
   /** The session's shared directory store (same instance the /model popup reads). */
   directory: SnapshotStore<ModelDirectoryState>

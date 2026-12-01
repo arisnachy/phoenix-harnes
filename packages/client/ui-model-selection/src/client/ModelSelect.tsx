@@ -33,6 +33,7 @@ import {
   isPhoenixAutoRouting, localModelBrandMark, presentModel, providerBrandMark, providerInitial, type ModelPresentation,
 } from './presentation.ts'
 import css from './ModelSelect.module.css'
+import { projectProviderQuota, QuotaHint, useProviderQuota } from './ProviderQuota.tsx'
 import { projectAntigravitySelector } from './antigravity-visibility.ts'
 import { OrionMark } from './OrionMark.tsx'
 
@@ -89,7 +90,7 @@ function ProviderLogo({ providerId, providerName, modelId, modelName }: {
  * @returns the trigger and, while open, the two-level menu.
  */
 export function ModelSelect(
-  { locked, available, directory, load, select, readStrataActive, t }:
+  { locked, available, directory, load, select, readStrataActive, authorization, t }:
   ModelSelectInjected & { locked: boolean } & PropsLocale<'model'>,
 ) {
   const rawState = useSyncExternalStore(
@@ -98,6 +99,7 @@ export function ModelSelect(
   )
   const state = useMemo(() => projectAntigravitySelector(rawState), [rawState])
   const [open, setOpen] = useState(false)
+  const { entries: quotaEntries, clock: quotaClock } = useProviderQuota(authorization, open)
   const [activeStrataId, setActiveStrataId] = useState<string | null>(null)
   const strataId = state.current?.provider === 'phoenix-local' && state.current.model.startsWith('strata:') ? state.current.model : null
   useEffect(() => {
@@ -468,9 +470,7 @@ export function ModelSelect(
           }
         }}
       >
-        {displayedRoute?.provider === 'phoenix-nexus' && displayedRoute.model === 'nexus-auto'
-          ? <OrionMark size={17} active />
-          : (displayedRoute?.provider === 'phoenix-local' || displayedRoute?.provider === 'phoenix') && <PhoenixLogo size={17} />}
+        {displayedRoute !== null && <span className={css.compactLogo} aria-hidden="true"><ProviderLogo providerId={displayedRoute.provider} providerName={currentChoice?.group.name ?? displayedRoute.provider} modelId={displayedRoute.model} modelName={modelLabel} /></span>}
         <span className={css.triggerLabel}>{modelLabel}</span>
         {strataId !== null && activeStrataId === strataId && <span className={css.strataActive} title="Strata · active local engine" aria-label="Strata active" data-engine="strata">⚡ Strata</span>}
         {visibleEffort !== undefined && <span className={css.triggerEffort}>{visibleEffort}</span>}
@@ -573,8 +573,9 @@ export function ModelSelect(
                         onClick={() => { toggleGroup(group.id) }}
                       >
                         <IconChevronRightOutline14 className={clsx(css.groupChevron, expanded && css.groupChevronOpen)} />
-                        {(group.id === 'phoenix-local' || group.id === 'phoenix') && <PhoenixLogo size={18} />}
+                        <span className={css.compactLogo} aria-hidden="true"><ProviderLogo providerId={group.id} providerName={group.name} /></span>
                         <span className={css.groupName}>{group.id === 'phoenix-local' ? group.name.replace(/^🔥\s*/u, '') : group.name}</span>
+                        {authorization !== undefined && <QuotaHint quota={projectProviderQuota(quotaEntries, group.id, '', quotaClock)} />}
                         <span className={css.groupCount} aria-hidden="true">{group.models.length}</span>
                       </button>
                       {expanded && group.models.map((model) => {
@@ -610,6 +611,7 @@ export function ModelSelect(
                               )}
                             </span>
                             <span className={css.optionTrail}>
+                              {authorization !== undefined && (group.id === 'google-antigravity' || group.id === 'google-account') && <QuotaHint quota={projectProviderQuota(quotaEntries, group.id, model.id, quotaClock)} />}
                               {presentation.badge !== undefined && (
                                 <span className={css.badge} aria-hidden="true">{presentation.badge}</span>
                               )}
