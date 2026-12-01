@@ -172,20 +172,39 @@ export function LivingMascot({ pose, large = false }: { readonly pose: MascotPos
         {pose === 'listen' && <g fill="#8495a5" stroke="#8495a5" strokeWidth="4"><path d="M26 47a34 34 0 0 1 68 0" fill="none"/><rect x="22" y="42" width="9" height="18" rx="4"/><rect x="89" y="42" width="9" height="18" rx="4"/></g>}
         {pose === 'talk' && <g className={css.mascotProp} fill="none" stroke="#d68d40" strokeWidth="2.5" strokeLinecap="round"><path d="M99 43q10 8 0 16M106 38q15 13 0 26"/></g>}
         {(pose === 'idea' || (pose === 'thinking' && gesture === 'spark')) && <g className={css.mascotProp}><circle cx="105" cy="18" r="9" fill="#ffce52"/><path d="M102 26h6m-5 3h4" stroke="#9e7850" strokeWidth="2" strokeLinecap="round"/></g>}
-        {(pose === 'coffee' || (pose === 'thinking' && gesture === 'coffee')) && <g><path d="M84 75q14-2 12 8-1 7-12 7" fill="none" stroke="#b78960" strokeWidth="3"/><rect x="64" y="72" width="23" height="22" rx="5" fill="#fff5df"/><ellipse cx="75.5" cy="73" rx="10" ry="3" fill="#98633c"/><path className={css.mascotProp} d="M72 66q-4-5 0-10M80 66q-4-5 0-10" fill="none" stroke="#ac9887" strokeWidth="1.8" strokeLinecap="round"/></g>}
+        {pose === 'coffee' && <g><path d="M84 75q14-2 12 8-1 7-12 7" fill="none" stroke="#b78960" strokeWidth="3"/><rect x="64" y="72" width="23" height="22" rx="5" fill="#fff5df"/><ellipse cx="75.5" cy="73" rx="10" ry="3" fill="#98633c"/><path className={css.mascotProp} d="M72 66q-4-5 0-10M80 66q-4-5 0-10" fill="none" stroke="#ac9887" strokeWidth="1.8" strokeLinecap="round"/></g>}
+        {pose === 'thinking' && gesture === 'coffee' && <g className={css.mascotThoughtAction}>
+          <path d="M93 79Q82 93 67 87" fill="none" stroke="#df7029" strokeWidth="12" strokeLinecap="round"/>
+          <path d="M93 77Q82 87 72 84" fill="none" stroke="#ffab36" strokeWidth="8" strokeLinecap="round"/>
+          <path d="M83 68h5a7 7 0 0 1 0 14h-5" fill="none" stroke="#9b704f" strokeWidth="3"/>
+          <rect x="59" y="64" width="25" height="24" rx="6" fill="#fff5df" stroke="#b78960" strokeWidth="1.5"/>
+          <ellipse cx="71.5" cy="65" rx="11" ry="3.5" fill="#98633c"/>
+          <path className={css.mascotSipSteam} d="M66 57q-5-5 0-11M76 57q-5-5 0-11" fill="none" stroke="#ac9887" strokeWidth="2" strokeLinecap="round"/>
+        </g>}
         {pose === 'thinking' && gesture === 'notes' && <g>
-          <rect x="34" y="72" width="50" height="29" rx="3" fill="#fff5df" stroke="#ad8054" strokeWidth="2"/>
-          <path d="M42 80h28m-28 7h19m-19 7h24" stroke="#c6a88a" strokeWidth="2" strokeLinecap="round"/>
-          <g className={css.mascotThoughtAction}><path d="M76 68l-17 23" stroke="#8a6c50" strokeWidth="4" strokeLinecap="round"/><path d="M57 94l2-6 4 3Z" fill="#4c3d31"/></g>
+          <rect x="24" y="72" width="68" height="29" rx="3" fill="#fff5df" stroke="#ad8054" strokeWidth="2"/>
+          <path d="M32 79h48m-48 8h48m-48 8h48" stroke="#dfcfb8" strokeWidth="1.2"/>
+          <path className={css.mascotInk} pathLength="1" d="M33 79l5-3 4 3 5-3 4 3 5-3 4 3 5-3 4 3 5-3" fill="none" stroke="#546d85" strokeWidth="2" strokeLinecap="round"/>
+          <g className={css.mascotThoughtAction}>
+            <path d="M81 65l-29 23" stroke="#c38a3e" strokeWidth="6" strokeLinecap="round"/><path d="M50 91l2-7 5 5Z" fill="#4c3d31"/>
+            <path d="M86 72Q78 80 68 76" fill="none" stroke="#df7029" strokeWidth="10" strokeLinecap="round"/>
+            <path d="M85 71Q77 77 69 75" fill="none" stroke="#ffac36" strokeWidth="6" strokeLinecap="round"/>
+          </g>
         </g>}
         {pose === 'thinking' && gesture === 'puzzle' && <g>
-          <rect x="35" y="77" width="22" height="22" rx="4" fill="#79a9c6"/><circle cx="57" cy="88" r="5" fill="#79a9c6"/>
-          <g className={css.mascotThoughtAction}><path d="M63 77h22v22H63v-7a5 5 0 0 0 0-10Z" fill="#f6bd56"/></g>
+          <path d="M26 79h27v8a5 5 0 1 1 0 10v4H26Z" fill="#79a9c6" stroke="#547e9b" strokeWidth="1.4"/>
+          <g className={css.mascotThoughtAction}>
+            <path d="M53 79h27v22H53v-4a5 5 0 1 0 0-10Z" fill="#f6bd56" stroke="#c58b39" strokeWidth="1.4"/>
+            <path d="M82 73q-6-6-13 5" stroke="#e8792b" strokeWidth="11" fill="none" strokeLinecap="round"/>
+            <path d="M81 72q-5-3-10 5" stroke="#ffb443" strokeWidth="6" fill="none" strokeLinecap="round"/>
+          </g>
+          <g className={css.mascotContactSpark} stroke="#e0a533" strokeWidth="2" strokeLinecap="round"><path d="M54 73v-5m-7 7-5-4m19 4 5-4"/></g>
         </g>}
-        {pose === 'thinking' && gesture === 'hourglass' && <g>
-          <rect x="48" y="70" width="28" height="4" rx="2" fill="#98633c"/><rect x="48" y="98" width="28" height="4" rx="2" fill="#98633c"/>
-          <path d="M51 74h22L62 86l11 12H51l11-12Z" fill="#e6f0ef" stroke="#a6b1be" strokeWidth="1.5"/>
-          <path className={css.mascotThoughtAction} d="M55 78h14l-7 8Z" fill="#e6ae4d"/><path d="M55 96l7-6 7 6Z" fill="#e6ae4d"/><path d="M62 86v6" stroke="#e6ae4d"/>
+        {pose === 'thinking' && gesture === 'hourglass' && <g className={css.mascotThoughtAction}>
+          <path d="M87 79q-10 10-16 3" stroke="#ed7027" strokeWidth="12" fill="none" strokeLinecap="round"/>
+          <rect x="45" y="61" width="31" height="5" rx="2" fill="#98633c"/><rect x="45" y="96" width="31" height="5" rx="2" fill="#98633c"/>
+          <path d="M48 66h25L60 81l13 15H48l12-15Z" fill="#e6f0ef" stroke="#a6b1be" strokeWidth="1.5"/>
+          <path className={css.mascotSand} d="M52 69h17l-9 10Z" fill="#e6ae4d"/><path d="M52 94l8-7 9 7Z" fill="#e6ae4d"/><path d="M60 81v8" stroke="#e6ae4d" strokeWidth="1.6"/>
         </g>}
         {pose === 'thinking' && gesture === 'orbit' && <g transform="translate(91 18)">
           <circle r="3" fill="#f6bd56"/><ellipse rx="13" ry="6" fill="none" stroke="#a7b7bf" strokeWidth="1.2"/>
@@ -193,20 +212,20 @@ export function LivingMascot({ pose, large = false }: { readonly pose: MascotPos
         </g>}
         {pose === 'thinking' && gesture === 'paper' && <g>
           <path d="M35 75h37v25H35Z" fill="#fff5df" stroke="#c5a27b" strokeWidth="1.5"/><path d="M41 82h23m-23 5h17" stroke="#b9a58c" strokeWidth="1.5"/>
-          <g className={css.mascotThoughtAction}><path d="M72 69l32-10-14 27-7-11Z" fill="#d7e7ec" stroke="#83a6b7" strokeWidth="1.3"/><path d="M83 75l21-16" stroke="#83a6b7" strokeWidth="1.3"/></g>
+          <g className={css.mascotThrowWing}><path d="M89 72q-10 9-19 4" stroke="#ed7027" strokeWidth="12" strokeLinecap="round" fill="none"/></g><g className={css.mascotThoughtAction}><path d="M72 69l32-10-14 27-7-11Z" fill="#d7e7ec" stroke="#83a6b7" strokeWidth="1.3"/><path d="M83 75l21-16" stroke="#83a6b7" strokeWidth="1.3"/></g>
         </g>}
         {pose === 'thinking' && gesture === 'abacus' && <g>
           <rect x="36" y="73" width="49" height="28" rx="4" fill="#fff0cd" stroke="#98633c" strokeWidth="2"/>
           <path d="M43 81h35m-35 8h35m-35 8h35" stroke="#b9a58c" strokeWidth="1.5"/>
-          <g className={css.mascotThoughtAction} fill="#75a9be"><circle cx="49" cy="81" r="3.5"/><circle cx="58" cy="89" r="3.5"/><circle cx="49" cy="97" r="3.5"/></g><g fill="#ed902f"><circle cx="73" cy="81" r="3.5"/><circle cx="73" cy="97" r="3.5"/></g>
+          <g className={css.mascotThoughtAction} fill="#75a9be"><circle cx="49" cy="81" r="4.5"/><circle cx="58" cy="89" r="4.5"/><circle cx="49" cy="97" r="4.5"/><path d="M76 69Q68 76 58 81" stroke="#ed7027" strokeWidth="9" fill="none" strokeLinecap="round"/></g><g fill="#ed902f"><circle cx="73" cy="81" r="3.5"/><circle cx="73" cy="97" r="3.5"/></g>
         </g>}
         {pose === 'thinking' && gesture === 'idea-board' && <g>
           <rect x="34" y="70" width="52" height="31" rx="4" fill="#fff5df" stroke="#ad8054" strokeWidth="1.5"/>
           <path d="M46 82h27M46 91h27" stroke="#c6a88a" strokeWidth="1.5"/>
-          <g className={css.mascotThoughtAction} fill="none" stroke="#64a78b" strokeWidth="2.5" strokeLinecap="round"><path d="M39 80l3 3 4-6m-7 13 3 3 4-6"/></g>
+          <path className={css.mascotInk} pathLength="1" d="M39 80l3 3 4-6m-7 13 3 3 4-6" fill="none" stroke="#64a78b" strokeWidth="2.5" strokeLinecap="round"/><g className={css.mascotThoughtAction}><path d="M71 66L43 83" stroke="#547e9b" strokeWidth="5" strokeLinecap="round"/><path d="M80 67q-9 9-20 6" stroke="#ed7027" strokeWidth="10" strokeLinecap="round" fill="none"/></g>
         </g>}
         {pose === 'thinking' && gesture === 'flower' && <g>
-          <path d="M84 94Q82 76 94 61" fill="none" stroke="#729e6f" strokeWidth="2.5"/><path d="M86 84q-11-9-13 0 6 5 13 0" fill="#83b17a"/>
+          <path d="M89 78q-10 12-5 16" fill="none" stroke="#ed7027" strokeWidth="11" strokeLinecap="round"/><path d="M84 94Q82 76 94 61" fill="none" stroke="#729e6f" strokeWidth="2.5"/><path d="M86 84q-11-9-13 0 6 5 13 0" fill="#83b17a"/>
           <g className={css.mascotThoughtAction} fill="#ffd05b"><circle cx="94" cy="54" r="5"/><circle cx="101" cy="61" r="5"/><circle cx="94" cy="68" r="5"/><circle cx="87" cy="61" r="5"/><circle cx="94" cy="61" r="4" fill="#d98838"/></g>
         </g>}
         {pose === 'sleep' && <g className={css.mascotProp} fill="#c09469" fontSize="10" fontWeight="bold"><text x="95" y="27">z</text><text x="105" y="16">z</text></g>}
