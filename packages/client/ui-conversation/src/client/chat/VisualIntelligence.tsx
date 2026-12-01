@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useVisualDeliveryReceipt } from './VisualDeliveryBoundary.tsx'
 import { PhoenixUiIcon, choosePhoenixUiIcon, choosePhoenixUiTone } from '@phoenix-ai/dsh-client-ui-primitives'
 import { SmartFormWorkspace } from './SmartFormSurface.tsx'
 import { GeoMap, type GeoLayer, type GeoMapSpec } from './GeoMap.tsx'
@@ -474,7 +475,7 @@ function Library({ spec,onRestore }:{ spec:VisualIntelligenceSpec;onRestore:(s:V
 }
 export function VisualIntelligence({ spec:initial,onAction,conversationId }:Props):ReactNode {
   const [spec,setSpec]=useState(initial)
-  const rootRef=useRef<HTMLDialogElement|null>(null)
+  const rootRef=useVisualDeliveryReceipt(initial.props.id)
   const [layoutIssues,setLayoutIssues]=useState<string[]>([])
   const [liveSnapshot,setLiveSnapshot]=useState<VisualPdfSnapshot|null>(null)
   const [expanded,setExpanded]=useState(false)
