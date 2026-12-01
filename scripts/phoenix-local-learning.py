@@ -228,7 +228,8 @@ def run_qlora(args, torch, report):
     started = time.monotonic()
     optimizer = torch.optim.AdamW(trainable, lr=1e-4)
     model.train()
-    report("running", 0, args.steps, baselineLoss=baseline)
+    report("running", 0, args.steps, baselineLoss=baseline, evalExamples=len(testing),
+           trainableParameters=trainable_count)
     for step in range(args.steps):
         optimizer.zero_grad(set_to_none=True)
         total_loss = 0.0
@@ -252,7 +253,7 @@ def run_qlora(args, torch, report):
     final = heldout_loss(model, testing, torch)
     model.save_pretrained(str(args.output / "candidate"), safe_serialization=True)
     write_json(args.output / "evaluation.json", {
-        "baselineLoss": baseline, "evalLoss": final,
+        "baselineLoss": baseline, "evalLoss": final, "evalExamples": len(testing),
         "candidateOnly": True, "activationApproved": False,
         "lossImproved": final < baseline,
     })
@@ -365,7 +366,7 @@ def main():
             child.add_argument("--steps", type=int, default=20)
             child.add_argument("--seq-len", type=int, default=512)
             child.add_argument("--rank", type=int, default=8)
-            child.add_argument("--accumulation", type=int, default=4)
+            child.add_argument("--accumulation", type=int, default=None)
     args = parser.parse_args()
     if args.command == "academy":
         academy(args.output)
@@ -390,6 +391,8 @@ def main():
     if plan["freeDiskGiB"] < 4 or not (
             plan["residentQLoRAAdmitted"] if backend == "qlora" else plan["streamedLoRAAdmitted"]):
         raise ValueError("No admitted training backend. Use memory learning or a validated distributed backend.")
+    if args.accumulation is None:
+        args.accumulation = 1 if backend == "airllm" else 4
     if backend == "airllm" and args.accumulation != 1:
         raise ValueError("Streamed LoRA uses one example per optimizer step; set --accumulation 1")
     if not (1 <= args.steps <= 1000 and 128 <= args.seq_len <= 2048
