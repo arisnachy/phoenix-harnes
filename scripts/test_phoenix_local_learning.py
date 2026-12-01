@@ -52,6 +52,17 @@ class AcademyTests(unittest.TestCase):
             self.assertEqual(rows[0], {"runId": "33", "step": 2})
             self.assertEqual(len({row["runId"] for row in rows}), 32)
 
+    def test_adapter_promotion_requires_real_improvement(self):
+        adapter_spec = importlib.util.spec_from_file_location(
+            "adapter", Path(__file__).with_name("phoenix-local-adapter.py"))
+        adapter = importlib.util.module_from_spec(adapter_spec)
+        adapter_spec.loader.exec_module(adapter)
+        base = {"cases": 8, "passed": 4, "seconds": 20}
+        self.assertTrue(adapter.eligible(base, {"cases": 8, "passed": 6, "seconds": 25}))
+        self.assertFalse(adapter.eligible(base, {"cases": 8, "passed": 4, "seconds": 10}))
+        self.assertFalse(adapter.eligible(base, {"cases": 8, "passed": 8, "seconds": 35}))
+        self.assertFalse(adapter.eligible(base, {"cases": 7, "passed": 7, "seconds": 15}))
+
     def test_status_write_is_valid_json(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "status.json"
