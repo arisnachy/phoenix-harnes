@@ -1,4 +1,4 @@
-name: PHOENIX isolated semantic reconciliation
+name: PHOENIX unified candidate and regression gates
 on:
   push:
     branches: ['integration/phoenix-unified-20261201']
@@ -9,90 +9,200 @@ permissions:
   contents: read
 concurrency:
   group: phoenix-isolated-reconciliation
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   reconcile:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    outputs:
+      candidate: ${{ steps.make.outputs.candidate }}
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Apply reviewed resolutions to a disposable three-way merge
+      - name: Construct a true merge commit with both histories
+        id: make
         shell: bash
+        env:
+          START_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          export GIT_CONFIG_NOSYSTEM=1
-          export GIT_CONFIG_GLOBAL=/dev/null
-          out="$RUNNER_TEMP/phoenix-reconciliation"
-          work="$RUNNER_TEMP/phoenix-merge-worktree"
-          mkdir -p "$out"
-          cp .github/phoenix-unification/resolutions.json "$out/"
-          python3 - "$out" "$work" <<'PY'
-          import collections, hashlib, json, os, pathlib, re, subprocess, sys
-          out, work = map(pathlib.Path, sys.argv[1:])
-          manifest = json.loads((out / 'resolutions.json').read_text())
-          main, stable = manifest['main'], manifest['stable']
-          def git(*args, cwd=None, check=True):
-              return subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'rerere.enabled=false', *args], cwd=cwd, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-          for ref in (main, stable):
-              if not re.fullmatch(r'[0-9a-f]{40}', ref): raise ValueError('invalid pinned commit')
-              git('cat-file', '-e', ref+'^{commit}')
-          git('worktree', 'add', '--detach', str(work), main)
-          def run(*args, check=True):
-              return git(*args, cwd=work, check=check)
-          merged = run('-c', 'merge.conflictStyle=diff3', '-c', 'user.name=PHOENIX CI', '-c', 'user.email=ci@example.invalid', 'merge', '--no-commit', '--no-ff', stable, check=False)
-          (out/'merge.log').write_bytes(merged.stdout+merged.stderr)
-          if merged.returncode not in (0,1): raise RuntimeError(merged.stderr.decode(errors='replace'))
-          def unmerged():
-              stages = collections.defaultdict(dict)
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          python3 - <<'PY'
+          import collections, json, os, pathlib, re, subprocess
+          source=pathlib.Path.cwd()
+          out=pathlib.Path(os.environ['RUNNER_TEMP'])/'phoenix-reconciliation'
+          work=pathlib.Path(os.environ['RUNNER_TEMP'])/'phoenix-merge-worktree'
+          out.mkdir()
+          manifest=json.loads((source/'.github/phoenix-unification/resolutions.json').read_text())
+          main,stable=manifest['main'],manifest['stable']
+          start=os.environ['START_SHA']
+          allowed={'.github/workflows/phoenix-unification-audit.yml','.github/workflows/phoenix-unification-reconcile.yml','.github/phoenix-unification/resolutions.json','.github/phoenix-unification/resolutions/espn-intelligence.txt'}
+          def git(*args,cwd=source,check=True):
+              return subprocess.run(['git','-c','core.hooksPath=/dev/null','-c','rerere.enabled=false',*args],cwd=cwd,check=check,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+          for sha in (main,stable,start):
+              if not re.fullmatch(r'[0-9a-f]{40}',sha): raise ValueError('invalid pinned commit')
+              git('cat-file','-e',sha+'^{commit}')
+          git('merge-base','--is-ancestor',main,start)
+          changed=set(git('diff','--name-only',main,start).stdout.decode().splitlines())
+          if changed!=allowed: raise RuntimeError('unexpected changes to integration control branch: '+repr(changed))
+          git('worktree','add','--detach',str(work),start)
+          def run(*args,check=True): return git(*args,cwd=work,check=check)
+          merge=run('-c','merge.conflictStyle=diff3','-c','user.name=PHOENIX CI','-c','user.email=ci@example.invalid','merge','--no-commit','--no-ff',stable,check=False)
+          (out/'merge.log').write_bytes(merge.stdout+merge.stderr)
+          if merge.returncode not in (0,1): raise RuntimeError(merge.stderr.decode(errors='replace'))
+          def unresolved():
+              stages=collections.defaultdict(dict)
               for line in run('ls-files','-u','-z').stdout.split(b'\0'):
-                  if not line: continue
-                  meta, path = line.split(b'\t',1)
-                  mode, sha, stage = meta.decode().split()
-                  stages[os.fsdecode(path)][stage] = {'mode':mode,'sha':sha}
+                  if line:
+                      meta,path=line.split(b'\t',1)
+                      mode,sha,stage=meta.decode().split()
+                      stages[os.fsdecode(path)][stage]=(mode,sha)
               return dict(stages)
-          before = unmerged()
-          if merged.returncode and not before: raise RuntimeError('merge failed without unmerged entries')
-          applied = []
-          seen = set()
-          for item in manifest['resolutions']:
-              path = item['path']
-              if path in seen or path not in before: raise RuntimeError('unexpected or repeated resolution: '+path)
-              seen.add(path)
-              stages = before[path]
-              if stages.get('2',{}).get('sha') != item['main'] or stages.get('3',{}).get('sha') != item['stable']:
-                  raise RuntimeError('source blob mismatch: '+path)
-              if item['choose'] not in ('main','stable'): raise RuntimeError('invalid choice')
-              stage = '2' if item['choose']=='main' else '3'
-              chosen = stages[stage]
-              if chosen['mode'] != '100644' or not path.endswith('.md'): raise RuntimeError('only explicitly reviewed text documentation is allowed in this first pass')
-              run('checkout','--ours' if stage=='2' else '--theirs','--',path)
-              run('add','--',path)
-              resolved_blob = run('rev-parse', ':'+path).stdout.decode().strip()
-              if resolved_blob != chosen['sha']: raise RuntimeError('resolution bytes changed: '+path)
-              applied.append({'path':path,'blob':resolved_blob,'reason':item['reason']})
-          remaining = unmerged()
-          report = {'baseline':{'main':main,'stable':stable},'initial_conflicts':len(before),'applied':applied,'remaining_count':len(remaining),'remaining':remaining,'release_allowed':False}
-          (out/'progress.json').write_text(json.dumps(report,indent=2,ensure_ascii=True)+'\n')
-          (out/'remaining-conflicts.diff').write_bytes(run('diff','--cc','--no-ext-diff').stdout)
-          (out/'staged-changes.stat').write_bytes(run('diff','--cached','--stat').stdout)
-          # Preserve reviewed candidates and exact conflict-stage text for the next semantic pass.
-          for index,(path,stages) in enumerate(sorted(remaining.items())):
-              folder = out/'conflicts'/f'{index+1:03d}'
-              folder.mkdir(parents=True,exist_ok=True)
-              (folder/'path.txt').write_text(path)
-              for stage,blob in stages.items():
-                  if blob['mode'] in ('100644','100755'):
-                      (folder/f'stage-{stage}.txt').write_bytes(run('cat-file','blob',blob['sha']).stdout)
-              if (work/path).is_file() and not (work/path).is_symlink():
-                  (folder/'conflicted.txt').write_bytes((work/path).read_bytes())
-          print(json.dumps(report,indent=2,ensure_ascii=True))
-          # No commit, push, release, install or production secrets in this diagnostic job.
+          initial=unresolved()
+          entries=manifest['resolutions']
+          if len(entries)!=32 or len(initial)!=32 or set(initial)!={r['path'] for r in entries}:
+              raise RuntimeError('unexpected conflict inventory, refusing candidate')
+          applied=[]
+          for r in entries:
+              p=r['path']
+              stages=initial[p]
+              if stages.get('2')!=('100644',r['main']) or stages.get('3')!=('100644',r['stable']):
+                  raise RuntimeError('unreviewed source blob: '+p)
+              if r['choose'] in ('main','stable'):
+                  stage='2' if r['choose']=='main' else '3'
+                  run('checkout','--ours' if stage=='2' else '--theirs','--',p)
+                  run('add','--',p)
+                  if run('rev-parse',':'+p).stdout.decode().strip()!=stages[stage][1]:
+                      raise RuntimeError('unexpected resolution bytes: '+p)
+              elif r['choose']=='custom' and p=='packages/core/tool-sports/tests/espn-intelligence.test.mjs' and r['source']=='.github/phoenix-unification/resolutions/espn-intelligence.txt':
+                  (work/p).write_bytes((source/r['source']).read_bytes())
+                  run('add','--',p)
+              else: raise RuntimeError('unapproved resolution mode')
+              applied.append({'path':p,'blob':run('rev-parse',':'+p).stdout.decode().strip(),'reason':r['reason']})
+          remaining=unresolved()
+          if remaining: raise RuntimeError('unresolved paths: '+repr(remaining))
+          # Remove only our temporary controls from the candidate product tree.
+          run('rm','--',*sorted(allowed))
+          whitespace=run('diff','--cached','--check',check=False)
+          (out/'diff-check.txt').write_bytes(whitespace.stdout+whitespace.stderr)
+          # Whitespace debt is recorded; no unresolved Git conflict is permitted.
+          if re.search(rb'leftover conflict marker',whitespace.stdout+whitespace.stderr,re.I):
+              raise RuntimeError('leftover conflict marker')
+          run('-c','user.name=PHOENIX CI','-c','user.email=ci@example.invalid','commit','--no-gpg-sign','-m','Merge MAIN and STABLE preserving reviewed capabilities (isolated candidate)')
+          candidate=run('rev-parse','HEAD').stdout.decode().strip()
+          parents=run('show','-s','--format=%P',candidate).stdout.decode().split()
+          if parents!=[start,stable]: raise RuntimeError('unexpected merge parents')
+          for base in (main,stable): run('merge-base','--is-ancestor',base,candidate)
+          report={'candidate':candidate,'parents':parents,'initial_conflicts':len(initial),'resolved':applied,'remaining_count':0,'diff_check_exit':whitespace.returncode,'release_allowed':False}
+          (out/'progress.json').write_text(json.dumps(report,indent=2)+'\n')
+          for base,name in ((main,'main'),(stable,'stable')):
+              (out/(name+'-candidate-stat.txt')).write_bytes(run('diff','--stat',base,candidate).stdout)
+          print(json.dumps(report,indent=2))
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('candidate='+candidate+'\n')
           PY
+      - name: Publish candidate only to isolated integration ref
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          START_SHA: ${{ github.sha }}
+          CANDIDATE: ${{ steps.make.outputs.candidate }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/phoenix-merge-worktree"
+          ref='refs/heads/integration/phoenix-unified-20261201'
+          test "$GITHUB_REF" = "$ref"
+          test "$(git -C "$work" rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git ls-remote origin "$ref" | cut -f1)" = "$START_SHA"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = f6424312f21d444efc19cac04f4e5961d0fd8b7d
+          test "$(git ls-remote origin refs/heads/stable | cut -f1)" = 56262c26afae454c7453f8c63f3cab5dd0ea7c33
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          git -C "$work" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "$CANDIDATE:$ref"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: phoenix-semantic-reconciliation
+          name: phoenix-unified-candidate-evidence
           path: ${{ runner.temp }}/phoenix-reconciliation
           retention-days: 14
+  focused-regressions:
+    needs: reconcile
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [main, stable, candidate]
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.target == 'main' && 'f6424312f21d444efc19cac04f4e5961d0fd8b7d' || matrix.target == 'stable' && '56262c26afae454c7453f8c63f3cab5dd0ea7c33' || needs.reconcile.outputs.candidate }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Sports regression cases
+        run: node --experimental-strip-types --test packages/core/tool-sports/tests/espn-intelligence.test.mjs packages/core/tool-sports/tests/espn-roster-odds-recovery.test.mjs packages/core/tool-sports/tests/nfl-evidence-research.test.mjs
+      - name: AI engine and user interface regression cases
+        run: pnpm exec vitest run packages/client/ui-model-selection/tests/model-select.client.spec.tsx packages/host/plugin-inventory/tests/local-model-manager.spec.ts packages/llm/llm-pi-ai/tests/nexus-runtime.spec.ts packages/core/tools/tests/code-mode.spec.ts scripts/phoenix-windows-supervisor.spec.ts
+      - name: Cognitive and persistent workspace regressions
+        run: pnpm run test:adaptive:os
+  static-candidate:
+    needs: reconcile
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+      DSH_GATE_CONCURRENCY: '2'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.reconcile.outputs.candidate }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check:ci:static
+      - run: pnpm run test:adaptive:all
+      - run: pnpm run check:ci:snapshot
+  windows-candidate:
+    needs: reconcile
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+      DSH_GATE_CONCURRENCY: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.reconcile.outputs.candidate }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm run build
+      - run: pnpm run check:ci:windows-blocking
+      - run: pnpm run check:ci:windows-complete
