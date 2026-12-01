@@ -1,8 +1,9 @@
+import type { SessionEvent } from '@phoenix-ai/dsh-session'
 import { describe, expect, it, vi } from 'vitest'
 import { CallId } from '@phoenix-ai/dsh-llm'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { ToolRunContext } from '@phoenix-ai/dsh-tools'
-import { createCognitiveExecutionTool, createCognitiveWorker, executeCognitiveOperation } from '../src/cognitive-execution.ts'
+import { createCognitiveExecutionTool, createCognitiveWorker, executeCognitiveOperation, inspectCognitiveReceipts } from '../src/cognitive-execution.ts'
 
 const signal = () => new AbortController().signal
 
@@ -358,5 +359,44 @@ describe('bounded environment observation reconciliation', () => {
     controller.abort()
     await expect(executeCognitiveOperation('observe', { keys: ['focus'], observations }, worker, controller.signal)).rejects.toThrow()
     expect(worker).not.toHaveBeenCalled()
+  })
+})
+
+describe('canonical cognitive receipt inspection', () => {
+  function call(callId: string, seq: number): SessionEvent {
+    return { type: 'tool/call', seq, time: 1000 + seq * 10, data: { callId, name: 'computer', arguments: 'private-arguments' } } as unknown as SessionEvent
+  }
+  function result(callId: string, seq: number, failed = false): SessionEvent {
+    return { type: 'tool/result', seq, time: 1000 + seq * 10, data: {
+      message: { source: { callId }, content: [{ type: 'text', text: 'private-payload', isError: failed }] },
+    } } as unknown as SessionEvent
+  }
+  it('distinguishes actual returns, errors, missing receipts and unfinished calls', () => {
+    const events = [call('ok', 1), result('ok', 2), call('bad', 3), result('bad', 4, true), call('pending', 5)]
+    const output = inspectCognitiveReceipts({ callIds: ['ok', 'bad', 'pending', 'missing'] }, events, 0, signal())
+    expect(output).toMatchObject({ calls: 0, canonicalSessionLog: true, externalEffectVerified: false, receipts: [
+      { callId: 'ok', state: 'tool-returned', durationMs: 10 },
+      { callId: 'bad', state: 'tool-error' },
+      { callId: 'pending', state: 'pending-or-unobserved' },
+      { callId: 'missing', state: 'not-observed' },
+    ] })
+    expect(JSON.stringify(output)).not.toContain('private-')
+  })
+  it('excludes inherited events and rejects ambiguous duplicated receipts', () => {
+    const events = [call('inherited', 1), result('inherited', 2), call('dup', 3), result('dup', 4), result('dup', 5)]
+    expect(inspectCognitiveReceipts({ callIds: ['inherited', 'dup'] }, events, 3, signal())).toMatchObject({
+      receipts: [{ state: 'not-observed' }, { state: 'ambiguous' }],
+    })
+  })
+  it('does not accept model-supplied receipts or expose old unobserved calls', () => {
+    const events = [call('old', 0), result('old', 1), ...Array.from({ length: 512 }, (_, i) => call('other-' + i, i + 2))]
+    expect(inspectCognitiveReceipts({ callIds: ['old'], receipts: [{ callId: 'old', state: 'tool-returned' }] }, events, 0, signal()))
+      .toMatchObject({ inspectedEvents: 512, truncated: true, receipts: [{ state: 'not-observed' }] })
+  })
+  it('rejects duplicate requests and respects cancellation', () => {
+    expect(() => inspectCognitiveReceipts({ callIds: ['a', 'a'] }, [], 0, signal())).toThrow('COGNITIVE_DUPLICATE_ID')
+    const controller = new AbortController()
+    controller.abort()
+    expect(() => inspectCognitiveReceipts({ callIds: ['a'] }, [], 0, controller.signal)).toThrow()
   })
 })
