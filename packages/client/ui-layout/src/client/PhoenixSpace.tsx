@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import css from './PhoenixSpace.module.css'
+import { SpaceCodeEditor } from './SpaceCodeEditor.tsx'
 import { parseSheetRecipe, replaySheetRecipe, type SheetStep } from './SheetDemonstration.ts'
 import { UniversalFileViewer } from './UniversalFileEngine.tsx'
 import type { SpaceSpecializedProps } from './index.ts'
@@ -824,8 +825,7 @@ export function PhoenixSpace({onClose,renderSpecialized}:{onClose:()=>void;rende
         {htmlItem&&htmlSource!==undefined&&!showSource&&
           <SpaceHtmlViewer key={editor.item.id} html={spaceHtmlSource(htmlSource)} title={editor.title} game={editor.item.kind==='game'}/>}
         {htmlItem&&htmlSource!==undefined&&showSource&&
-          <div className={css.textEditor}><textarea aria-label="Código fuente HTML" spellCheck={false}
-            value={htmlSource} onChange={e=>mutate({content:e.currentTarget.value})}/></div>}
+          <SpaceCodeEditor key={editor.item.id} label="Código fuente HTML" value={htmlSource} onChange={content=>mutate({content})}/>}
         {godotItem&&!showSource&&<SpaceGodotViewer source={editor.content} title={editor.title}/>}
         {sceneItem&&!showSource&&(renderSpecialized?.({format:'scene',data:editor.content,title:editor.title})??<p>Motor 3D no disponible en esta sesión.</p>)}
         {markdownItem&&!showSource&&<article aria-label="Vista visual del documento" style={{background:'var(--dsw-alias-bg-layer-1,#fff)',border:'1px solid #8883',borderRadius:12,padding:'clamp(18px,4vw,48px)',lineHeight:1.65,overflowWrap:'anywhere'}}>
@@ -838,8 +838,10 @@ export function PhoenixSpace({onClose,renderSpecialized}:{onClose:()=>void;rende
           })}
         </article>}
         {!binaryItem&&!htmlItem&&(!(markdownItem||godotItem||sceneItem)||showSource)&&editor.item.kind!=='slides'&&editor.item.kind!=='sheet'&&editor.item.kind!=='file'&&editor.item.kind!=='image'&&
-          <div className={css.textEditor}><textarea aria-label="Contenido editable" spellCheck={editor.item.kind==='document'}
-            value={editor.content} onChange={e=>mutate({content:e.currentTarget.value})}/></div>}
+          (editor.item.kind==='code'||editor.item.kind==='app'||editor.item.kind==='game'
+            ? <SpaceCodeEditor key={editor.item.id} label="Contenido editable" value={editor.content} onChange={content=>mutate({content})}/>
+            : <div className={css.textEditor}><textarea aria-label="Contenido editable" spellCheck={editor.item.kind==='document'}
+            value={editor.content} onChange={e=>mutate({content:e.currentTarget.value})}/></div>)}
       </>}
     </div>
   </section>
