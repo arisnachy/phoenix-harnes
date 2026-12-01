@@ -289,3 +289,20 @@ describe('model-authored JSON recovery and view routing', () => {
       sources:[{ title:'Evidencia',url:'https://user:password@evil.example/a',checkedAt:undefined }] } })).toBeNull()
   })
 })
+
+describe('finalized visual delivery recovery', () => {
+  const fence = String.fromCharCode(96).repeat(3)
+  it('recovers a complete validated UI without the closing fence', () => {
+    const source = fence + 'generative-ui\n' + JSON.stringify(base)
+    expect(splitGenerativeUiText(source).some(segment => segment.kind === 'ui')).toBe(true)
+    expect(splitGenerativeUiText(source, { streaming: true })).toEqual([])
+  })
+  it('does not expose truncated generative payloads as raw machine text', () => {
+    const source = fence + 'generative-ui\n{"component":"visual_intelligence",'
+    expect(splitGenerativeUiText(source).map(segment => segment.kind)).toEqual(['notice'])
+  })
+  it('does not render unsafe payloads when repairing a missing closing fence', () => {
+    const source = fence + 'generative-ui\n' + JSON.stringify({ ...base, props: { ...base.props, onclick: 'unsafe' } })
+    expect(splitGenerativeUiText(source).map(segment => segment.kind)).toEqual(['notice'])
+  })
+})
