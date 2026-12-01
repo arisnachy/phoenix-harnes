@@ -127,7 +127,8 @@ export function pickFocusedVisionReader(
  * first and then catalog discovery. A text-only current route never
  * transcribes itself: an explicit override equal to it falls back to
  * discovery so a misconfiguration degrades to refusal instead of a doomed
- * side call.
+ * side call. The managed local route only discovers and accepts pins within
+ * that same provider; it never consults a cloud vision catalog.
  * @param ctx - host context carrying the `llm` service.
  * @param current - the session's active (text-only) selection.
  * @param config - the deployment's fallback configuration.
@@ -141,13 +142,17 @@ export async function resolveVisionFallbackRoute(
   focusedClinical = false,
 ): Promise<VisionRoute | undefined> {
   if (config.enabled !== true) return undefined
+  // The managed local route is an explicit on-device selection. A globally
+  // configured vision pin must not silently export its attachments.
+  const managedLocal = current.provider === 'phoenix-local'
   const sameAsCurrent = (provider: string, model: string): boolean =>
     provider === current.provider && model === current.model
   const explicit = config.provider !== undefined && config.model !== undefined
+    && (!managedLocal || config.provider === current.provider)
     && !sameAsCurrent(config.provider, config.model)
     ? { provider: config.provider, model: config.model }
     : undefined
-  const providers = ctx.llm.listProviders().map(info => info.id)
+  const providers = managedLocal ? [current.provider] : ctx.llm.listProviders().map(info => info.id)
   // An explicit pin is honored verbatim: deployments name routes catalogs may
   // not advertise (adapters accept unlisted ids), and re-validating here would
   // silently downgrade every pin to discovery.
