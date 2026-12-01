@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { mascotPose } from '../src/client/chat/LivingMascot.tsx'
+import { mascotPose, nextThinkingGesture, THINKING_GESTURES } from '../src/client/chat/LivingMascot.tsx'
 import type { TurnActivity, TurnProgress } from '../src/client/chat/turn-progress.ts'
 
 describe('PHOENIX Living Mascot', () => {
@@ -53,4 +53,48 @@ describe('PHOENIX Living Mascot', () => {
     expect(css).toContain('.livingMascot, .livingMascot * { animation: none !important; }')
     expect(css).toContain('.mascotPage { opacity: 0; }')
   })
+})
+
+
+describe('Long thinking gesture variety', () => {
+  it('offers thirty decorative variants without immediately repeating one', () => {
+    expect(THINKING_GESTURES).toHaveLength(30)
+    for (const gesture of THINKING_GESTURES) {
+      for (let i = 0; i < THINKING_GESTURES.length - 1; i++) {
+        const next = nextThinkingGesture(gesture, (i + .5) / (THINKING_GESTURES.length - 1))
+        expect(THINKING_GESTURES).toContain(next)
+        expect(next).not.toBe(gesture)
+      }
+    }
+  })
+  it('keeps variations isolated to thinking and cleans up local scheduling', () => {
+    const rig = readFileSync(new URL('../src/client/chat/LivingMascot.tsx', import.meta.url), 'utf8')
+    const css = readFileSync(new URL('../src/client/chat/ChatView.module.css', import.meta.url), 'utf8')
+    expect(rig).toContain("data-thinking-gesture={pose === 'thinking' ? gesture : undefined}")
+    expect(rig).toContain("if (pose !== 'thinking') return")
+    expect(rig).toContain('clearTimeout(timer)')
+    expect(rig).toContain('prefers-reduced-motion: reduce')
+    for (const gesture of THINKING_GESTURES.filter(value => value !== 'ponder')) expect(css).toContain("[data-thinking-gesture='" + gesture + "']")
+  })
+})
+
+
+it('choreographs object contact rather than only rocking the mascot', () => {
+  const css = readFileSync(new URL('../src/client/chat/ChatView.module.css', import.meta.url), 'utf8')
+  const rig = readFileSync(new URL('../src/client/chat/LivingMascot.tsx', import.meta.url), 'utf8')
+  for (const motion of ['finix-lift-cup', 'finix-write-line', 'finix-fit-piece', 'finix-launch-plane', 'finix-slide-beads']) expect(css).toContain('@keyframes ' + motion)
+  expect(rig).toContain('css.mascotInk')
+  expect(rig).toContain('css.mascotContactSpark')
+  expect(css).toContain('stroke-dashoffset: 0')
+})
+
+
+it('shuffles the full decorative repertoire without repeating until the deck is exhausted', () => {
+  const rig = readFileSync(new URL('../src/client/chat/LivingMascot.tsx', import.meta.url), 'utf8')
+  expect(rig).toContain('remaining.splice(index, 1)')
+  expect(rig).toContain('remaining = THINKING_GESTURES.filter(value => value !== previous)')
+  expect(rig).toContain('schedule(3500)')
+  expect(rig).toContain('schedule(5500 + Math.floor(Math.random() * 2500))')
+  expect(rig).toContain('css.mascotSceneGrip')
+  expect(rig).toContain('css.mascotSceneEffect')
 })
