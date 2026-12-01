@@ -1216,3 +1216,42 @@ describe('helpers', () => {
     expect(grouped).toBe('b.ts\nLine 2: x\nLine 5: z\n\na.ts\nLine 1: y')
   })
 })
+
+
+describe('bounded code discovery', () => {
+  it('prioritizes probable exact declarations for a capped identifier query and keeps every match', async () => {
+    const { ctx, subprocess, spill } = await setup({ config: { grepMaxMatches: 2 }, spill: true })
+    subprocess.handler = () => runResult([
+      matchLine('use.ts', 1, 'call(parseThing)'),
+      matchLine('other.ts', 2, 'const parseThingElse = 1'),
+      matchLine('source.ts', 3, 'export async function parseThing() {}'),
+      matchLine('source.py', 4, 'def parseThing():'),
+      matchLine('comment.ts', 5, '// function parseThing()'),
+      '',
+    ].join('\n'))
+    const result = await call(ctx, 'grep', { pattern: 'parseThing' }, { agent: agent('/w') })
+    if (result.isError) throw new Error('expected grep success')
+    expect(result.value).toMatchObject({ matches: [
+      { path: 'source.ts' }, { path: 'source.py' }, { path: 'use.ts' }, { path: 'other.ts' }, { path: 'comment.ts' },
+    ] })
+    expect(text(result)).toContain('Line 3: export async function parseThing() {}')
+    expect(text(result)).toContain('Line 4: def parseThing():')
+    expect(spill?.saves[0]?.content).toContain('// function parseThing()')
+  })
+  it('keeps original order for regular expressions and uncapped searches', async () => {
+    const { ctx, subprocess } = await setup({ config: { grepMaxMatches: 2 } })
+    subprocess.handler = () => runResult([
+      matchLine('use.ts', 1, 'call(parseThing)'),
+      matchLine('source.ts', 2, 'function parseThing() {}'),
+      matchLine('other.ts', 3, 'parseThing()'), '',
+    ].join('\n'))
+    const regex = await call(ctx, 'grep', { pattern: 'parse.*' })
+    expect(regex.value).toMatchObject({ matches: [{ path: 'use.ts' }, { path: 'source.ts' }, { path: 'other.ts' }] })
+    subprocess.handler = () => runResult([
+      matchLine('use.ts', 1, 'call(parseThing)'),
+      matchLine('source.ts', 2, 'function parseThing() {}'), '',
+    ].join('\n'))
+    const uncapped = await call(ctx, 'grep', { pattern: 'parseThing' })
+    expect(uncapped.value).toMatchObject({ matches: [{ path: 'use.ts' }, { path: 'source.ts' }] })
+  })
+})
