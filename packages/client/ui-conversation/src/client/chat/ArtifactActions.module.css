@@ -1,0 +1,35 @@
+.root {
+  display: inline-flex;
+  flex: none;
+}
+
+.trigger {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  cursor: pointer;
+}
+
+.trigger:hover,
+.trigger[aria-expanded='true'] {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(100, 88, 76, .09));
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+.trigger:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+@media (pointer: coarse) {
+  .trigger {
+    inline-size: 44px;
+    block-size: 44px;
+  }
+}

@@ -291,14 +291,20 @@ export function isPrematureAuthorizedTaskRefusal(text: string): boolean {
 
 
 
-/** Narrow inline UI intent; ordinary explanations and code requests stay untouched. */
+/** Narrow inline UI intent; ordinary explanations and code requests stay untouched.
+ * @param text - Direct user request.
+ * @returns Whether a native inline visual is requested.
+ */
 export function requestsInlineVisual(text: string): boolean {
   const normalized = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
   if (/\b(?:como funciona|que es|explica|explain|what is|codigo fuente|source code|implementa|implement)\b/u.test(normalized)) return false
   return /\b(?:tabla\s+interactiva|interactive\s+table|ui\s+inteligente|interfaz\s+interactiva|interactive\s+ui|visual_intelligence)\b/u.test(normalized)
 }
 
-/** Transport evidence only; the browser still owns full schema and render validation. */
+/** Transport evidence only; the browser still owns full schema and render validation.
+ * @param text - Assistant output.
+ * @returns Whether a complete candidate was emitted.
+ */
 export function hasInlineVisualCandidate(text: string): boolean {
   const fence = /\x60{3}[ \t]*(?:generative-ui|json)[ \t]*\r?\n([\s\S]*?)\x60{3}/gi
   for (const match of text.matchAll(fence)) {

@@ -40,10 +40,10 @@ export function nextThinkingGesture(previous: ThinkingGesture, sample = Math.ran
 }
 
 /** Vary long thinking animations locally, without model calls or a new activity event. */
-function useThinkingGesture(pose: MascotPose): ThinkingGesture {
+function useThinkingGesture(active: boolean): ThinkingGesture {
   const [gesture, setGesture] = useState<ThinkingGesture>('ponder')
   useEffect(() => {
-    if (pose !== 'thinking') return
+    if (!active) { setGesture('ponder'); return }
     const motion = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let remaining: ThinkingGesture[] = []
@@ -69,16 +69,27 @@ function useThinkingGesture(pose: MascotPose): ThinkingGesture {
     reset()
     motion?.addEventListener?.('change', reset)
     return () => { clear(); motion?.removeEventListener?.('change', reset) }
-  }, [pose])
+  }, [active])
   return gesture
 }
 
+/** Share decorative gestures across related observed activities, not tool execution. */
+export function isCognitivePose(pose: MascotPose): boolean {
+  return pose === 'ready' || pose === 'thinking' || pose === 'verify' || pose === 'plan'
+    || pose === 'search' || pose === 'browse' || pose === 'read'
+}
+
+export function cognitiveVisualPose(observed: MascotPose, gesture: ThinkingGesture): MascotPose {
+  return isCognitivePose(observed) && gesture !== 'ponder' ? 'thinking' : observed
+}
+
 /** Local SVG rig: fixed canvas and independent eyes, head, wings, tail and props. */
-export function LivingMascot({ pose, large = false }: { readonly pose: MascotPose; readonly large?: boolean }) {
-  const gesture = useThinkingGesture(pose)
+export function LivingMascot({ pose: observedPose, large = false }: { readonly pose: MascotPose; readonly large?: boolean }) {
+  const gesture = useThinkingGesture(isCognitivePose(observedPose))
+  const pose = cognitiveVisualPose(observedPose, gesture)
   const ambient = useAmbientSeason()
   return (
-    <svg viewBox="0 0 120 108" className={css.livingMascot} data-mascot-pose={pose}
+    <svg viewBox="0 0 120 108" className={css.livingMascot} data-mascot-pose={pose} data-observed-pose={observedPose}
       data-thinking-gesture={pose === 'thinking' ? gesture : undefined}
       data-large={large ? 'true' : undefined} aria-hidden="true" focusable="false">
       <ellipse className={css.mascotShadow} cx="60" cy="101" rx="32" ry="3" fill="#9d582d" opacity=".12" />

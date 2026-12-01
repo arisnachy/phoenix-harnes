@@ -57,6 +57,7 @@ function decodePhoenixResponse(response: string): unknown {
     if (final?.kind !== 'final' || typeof final.text !== 'string') return undefined
     // Never lose a complete declarative UI emitted before the trailing frame.
     // Only preserve explicit UI fences; the client remains the schema boundary.
+    const finalText = final.text
     const prefix = text.slice(0, lastLine)
     const ui = [...prefix.matchAll(/\x60{3}generative-ui[ \t]*\r?\n([\s\S]*?)\x60{3}/gi)]
       .filter(match => {
@@ -65,8 +66,8 @@ function decodePhoenixResponse(response: string): unknown {
           return value?.version === 1 && typeof value.component === 'string'
         } catch { return false }
       })
-      .map(match => match[0]).filter(block => !final.text!.includes(block))
-    return ui.length ? { ...final, text: [final.text, ...ui].join('\n\n') } : final
+      .map(match => match[0]).filter(block => !finalText.includes(block))
+    return ui.length ? { ...final, text: [finalText, ...ui].join('\n\n') } : final
   } catch { return undefined }
 }
 

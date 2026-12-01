@@ -8,18 +8,31 @@ import { clampArtifactHeight, normalizeHardnessArtifact } from '../src/client/co
 describe('universal artifact surface', () => {
   afterEach(() => { cleanup() })
 
-  it('opens and closes the comic reader without enabling scripts and offers a download', () => {
+  it('opens and closes the comic reader without enabling scripts and offers a download', async () => {
     render(<UniversalArtifactSurface artifact={normalizeHardnessArtifact({
       id: 'comic-reader', title: 'Edición de prueba', mime: 'application/vnd.phoenix.comic+html',
       data: '<!doctype html><html><head></head><body><p>Página de prueba</p><input type="checkbox" disabled></body></html>', executable: false,
     })} onStop={() => {}} />)
-    expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Expand' }))
+    const trigger = screen.getByRole('button', { name: 'Acciones del resultado' })
+    expect(screen.queryByRole('menuitem', { name: 'Descargar' })).toBeNull()
+    trigger.focus()
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    const expand = screen.getByRole('menuitem', { name: 'Ampliar' })
+    await waitFor(() => { expect(document.activeElement).toBe(expand) })
+    expect(screen.getByRole('menuitem', { name: 'Descargar' })).toBeTruthy()
+    fireEvent.keyDown(expand, { key: 'End' })
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Descargar' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(document.activeElement).toBe(trigger)
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ampliar' }))
     const dialog = screen.getByRole('dialog', { name: 'Vista ampliada: Edición de prueba' })
     expect(dialog.hasAttribute('open')).toBe(true)
     expect(dialog.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-same-origin')
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar vista ampliada' }))
     expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
     expect(screen.getByTitle('Edición de prueba')).toBeTruthy()
   })
 
@@ -85,8 +98,9 @@ describe('universal artifact surface', () => {
     if (surface === null) throw new Error('artifact surface was not rendered')
     expect(screen.getByText('Python check')).toBeTruthy()
     expect(screen.getByText('print("ready")')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Run' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Acciones del resultado' }))
+    expect(screen.getByRole('menuitem', { name: 'Ejecutar' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Detener' })).toBeNull()
     expect(surface.style.height).toBe('')
     expect(surface.style.maxHeight).toBe('')
   })
@@ -111,7 +125,8 @@ describe('universal artifact surface', () => {
       onStop={() => {}}
     />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Download' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Acciones del resultado' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Descargar' }))
 
     await waitFor(() => { expect(loadImage).toHaveBeenCalledWith(attachment) })
     expect(click).toHaveBeenCalled()
@@ -145,6 +160,6 @@ describe('universal artifact surface', () => {
     expect(frame.getAttribute('srcdoc')).not.toContain('img-src data: blob: https: http:')
     // Inline HTML mini-apps size themselves via their own iframe height report.
     // A native Expand dialog is reserved for visual/3D artifacts.
-    expect(screen.queryByRole('button', { name: 'Expand' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Acciones del resultado' })).toBeNull()
   })
 })
