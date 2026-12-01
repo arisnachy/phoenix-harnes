@@ -57,8 +57,8 @@ describe('PHOENIX Living Mascot', () => {
 
 
 describe('Long thinking gesture variety', () => {
-  it('offers thirty decorative variants without immediately repeating one', () => {
-    expect(THINKING_GESTURES).toHaveLength(30)
+  it('offers forty decorative variants without immediately repeating one', () => {
+    expect(THINKING_GESTURES).toHaveLength(40)
     for (const gesture of THINKING_GESTURES) {
       for (let i = 0; i < THINKING_GESTURES.length - 1; i++) {
         const next = nextThinkingGesture(gesture, (i + .5) / (THINKING_GESTURES.length - 1))
@@ -103,4 +103,21 @@ it('shuffles the full decorative repertoire without repeating until the deck is 
 it('keeps the entertainment repertoire related to thinking', () => {
   expect(THINKING_GESTURES).toEqual(expect.arrayContaining(["weigh-options","timeline","connect-ideas","revise-draft","compare-cards","chart","question-cards","evidence-files","calculator"]))
   for (const offTopic of ["coffee","hourglass","orbit","paper","flower","top","bubbles","watering","music-box"]) expect(THINKING_GESTURES).not.toContain(offTopic)
+})
+
+
+it('keeps thinking the same standard size as verification and reserves large sizing for explicit large cards', () => {
+  const css = readFileSync(new URL('../src/client/chat/ChatView.module.css', import.meta.url), 'utf8')
+  expect(css).toMatch(/\.livingMascot\s*\{[^}]*width:\s*58px;[^}]*height:\s*52px;/)
+  expect(css).not.toMatch(/\.livingMascot\[data-mascot-pose='thinking'\][^{]*\{[^}]*\b(?:width|height):/)
+  expect(css).toContain(".livingMascot[data-mascot-pose='thinking']:not([data-large='true']) { overflow: hidden; }")
+  expect(css).toContain(".livingMascot[data-large='true']")
+})
+
+it('adds ten object-based cognitive mini-scenes', () => {
+  const rig = readFileSync(new URL('../src/client/chat/LivingMascot.tsx', import.meta.url), 'utf8')
+  for (const scene of ["sort-notes","decision-tree","highlight-text","test-tubes","measure","sort-evidence","debug","sequence","cross-reference","assemble-model"]) {
+    expect(THINKING_GESTURES).toContain(scene)
+    expect(rig).toContain("gesture === '" + scene + "'")
+  }
 })
