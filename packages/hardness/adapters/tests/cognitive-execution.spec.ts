@@ -217,3 +217,49 @@ describe('bounded source retrieval and literal evidence checks', () => {
     expect(worker).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('bounded cognitive strategy search', () => {
+  const checks = [
+    { id: 'a', kind: 'contains', expected: 'oracle-alpha' },
+    { id: 'b', kind: 'contains', expected: 'oracle-beta' },
+  ]
+  it('accepts a strictly better solution and stops on all supplied checks', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce('oracle-alpha').mockResolvedValueOnce('oracle-alpha oracle-beta')
+    expect(await executeCognitiveOperation('solve', { task: 'solve the task', checks, maxCalls: 4 }, worker, signal()))
+      .toMatchObject({ calls: 2, answer: 'oracle-alpha oracle-beta', passed: ['a', 'b'], failed: [],
+        verdict: 'all-supplied-checks-passed', independentTruthVerification: false })
+    for (const [prompt] of worker.mock.calls) {
+      expect(prompt).not.toContain('oracle-alpha')
+      expect(prompt).not.toContain('oracle-beta')
+    }
+  })
+  it('keeps the baseline when alternatives regress or tie', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce('oracle-alpha').mockResolvedValueOnce('oracle-beta').mockResolvedValueOnce('wrong')
+    expect(await executeCognitiveOperation('solve', { task: 'solve', checks, maxCalls: 3 }, worker, signal()))
+      .toMatchObject({ calls: 3, answer: 'oracle-alpha', passed: ['a'], failed: ['b'], verdict: 'unresolved-checks',
+        attempts: [{ accepted: true }, { accepted: false }, { accepted: false }] })
+  })
+  it('supports exact and exclusion checks and a one-call budget', async () => {
+    const worker = vi.fn(async () => 'yes')
+    expect(await executeCognitiveOperation('solve', { task: 'decide', maxCalls: 1, checks: [
+      { id: 'exact', kind: 'exact', expected: 'yes' }, { id: 'exclude', kind: 'excludes', expected: 'no' },
+    ] }, worker, signal())).toMatchObject({ calls: 1, passed: ['exact', 'exclude'] })
+    await expect(executeCognitiveOperation('solve', { task: 'decide', checks, maxCalls: 5 }, worker, signal()))
+      .rejects.toThrow('COGNITIVE_INVALID_BUDGET')
+    expect(worker).toHaveBeenCalledTimes(1)
+  })
+  it('rejects invalid and duplicate checks before inference', async () => {
+    const worker = vi.fn(async () => 'unused')
+    await expect(executeCognitiveOperation('solve', { task: 'solve', checks: [checks[0], checks[0]] }, worker, signal())).rejects.toThrow('COGNITIVE_DUPLICATE_ID')
+    await expect(executeCognitiveOperation('solve', { task: 'solve', checks: [{ id: 'bad', kind: 'regex', expected: 'x' }] }, worker, signal())).rejects.toThrow('COGNITIVE_INVALID_CHECK')
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('stops on cancellation without declaring a successful solution', async () => {
+    const controller = new AbortController()
+    const worker = vi.fn(async () => { controller.abort(); return 'oracle-alpha' })
+    await expect(executeCognitiveOperation('solve', { task: 'solve', checks }, worker, controller.signal)).rejects.toThrow()
+    expect(worker).toHaveBeenCalledTimes(1)
+  })
+})
