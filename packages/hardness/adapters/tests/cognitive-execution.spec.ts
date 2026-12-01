@@ -145,7 +145,7 @@ describe('cognitive worker and tool integration boundary', () => {
 describe('bounded hierarchical reduction and prompt improvement', () => {
   it('reduces two groups of source observations before a final synthesis', async () => {
     const worker = vi.fn(async () => 'bounded finding')
-    const units = Array.from({ length: 6 }, (_, i) => ({ id: 'source-' + i, content: 'text-' + i }))
+    const units = Array.from({ length: 6 }, (_, i) => ({ id: `source-${i}`, content: `text-${i}` }))
     const result = await executeCognitiveOperation('analyze', { task: 'compare', units }, worker, signal())
     expect(result).toMatchObject({ calls: 9, sourceCoverage: units.map(unit => unit.id), nativeContextExtended: false })
     expect(worker.mock.calls).toHaveLength(9)
@@ -389,7 +389,7 @@ describe('canonical cognitive receipt inspection', () => {
     })
   })
   it('does not accept model-supplied receipts or expose old unobserved calls', () => {
-    const events = [call('old', 0), result('old', 1), ...Array.from({ length: 512 }, (_, i) => call('other-' + i, i + 2))]
+    const events = [call('old', 0), result('old', 1), ...Array.from({ length: 512 }, (_, i) => call(`other-${i}`, i + 2))]
     expect(inspectCognitiveReceipts({ callIds: ['old'], receipts: [{ callId: 'old', state: 'tool-returned' }] }, events, 0, signal()))
       .toMatchObject({ inspectedEvents: 512, truncated: true, receipts: [{ state: 'not-observed' }] })
   })
@@ -398,5 +398,44 @@ describe('canonical cognitive receipt inspection', () => {
     const controller = new AbortController()
     controller.abort()
     expect(() => inspectCognitiveReceipts({ callIds: ['a'] }, [], 0, controller.signal)).toThrow()
+  })
+})
+
+describe('cognitive regression edge cases', () => {
+  it('uses the fourth strategy and the automatic larger-check budget', async () => {
+    const checks = Array.from({ length: 4 }, (_, i) => ({ id: String(i), kind: 'contains', expected: String(i) }))
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce('none').mockResolvedValueOnce('0').mockResolvedValueOnce('0 1')
+      .mockResolvedValueOnce('0 1 2 3')
+    expect(await executeCognitiveOperation('solve', { task: 'solve', checks, maxCalls: 4 }, worker, signal()))
+      .toMatchObject({ calls: 4, verdict: 'all-supplied-checks-passed' })
+    expect(worker.mock.calls[3]?.[0]).toContain('0 1')
+    const limited = vi.fn(async () => 'none')
+    expect(await executeCognitiveOperation('solve', { task: 'solve', checks }, limited, signal()))
+      .toMatchObject({ calls: 3, budget: 3, verdict: 'unresolved-checks' })
+  })
+
+  it('rejects duplicate observation keys and duplicate training cases before inference', async () => {
+    const worker = vi.fn(async () => 'unused')
+    await expect(executeCognitiveOperation('observe', { keys: ['focus', 'focus'], observations: [] }, worker, signal()))
+      .rejects.toThrow('COGNITIVE_DUPLICATE_ID')
+    await expect(executeCognitiveOperation('optimize', {
+      baseline: 'old',
+      cases: [{ id: 'a', input: 'one', expected: '1' }, { id: 'b', input: 'two', expected: '2' }],
+      training: [{ id: 'c', input: 'three', expected: '3' }, { id: 'd', input: 'three', expected: '3' }],
+    }, worker, signal())).rejects.toThrow('COGNITIVE_DUPLICATE_CASE')
+    expect(worker).not.toHaveBeenCalled()
+  })
+
+  it('rejects non-array output and duplicate claims, and prefers a clean grounded answer', async () => {
+    const claim = { statement: 'confirmed', sourceId: 'a', quote: 'actual evidence' }
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce('{}')
+      .mockResolvedValueOnce(JSON.stringify([claim, claim]))
+      .mockResolvedValueOnce(JSON.stringify([claim]))
+    const result = await executeCognitiveOperation('ground', {
+      task: '?', effort: 'expert', units: [{ id: 'a', content: 'actual evidence' }],
+    }, worker, signal())
+    expect(result).toMatchObject({ calls: 3, claims: [claim], rejectedClaims: 0, evidenceStatus: 'literal-matches-only' })
   })
 })
