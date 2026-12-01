@@ -1,5 +1,6 @@
 /** Privacy-safe token telemetry visible inside Settings, never a provider call. */
 import { readFileSync, statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { EventEmitter } from 'node:events'
 import { writeFileAtomic } from '@phoenix-ai/dsh-atomic-write'
 import { dshHomePath } from '@phoenix-ai/dsh-home-paths'
@@ -61,21 +62,54 @@ function parseLearning(raw: unknown): LearningSample | undefined {
   return { at: value.at, action: value.action, procedural: value.procedural }
 }
 
+function parseTraining(raw: unknown): TrainingSample | undefined {
+  const value = asRecord(raw)
+  if (!value || typeof value.at !== 'number' || !Number.isSafeInteger(value.at) || value.at < 0
+    || (value.state !== 'running' && value.state !== 'completed' && value.state !== 'failed')
+    || typeof value.step !== 'number' || !Number.isSafeInteger(value.step) || value.step < 0
+    || typeof value.totalSteps !== 'number' || !Number.isSafeInteger(value.totalSteps)
+    || value.totalSteps < value.step) return undefined
+  const metrics = Object.fromEntries([
+    'loss', 'baselineLoss', 'evalLoss', 'peakVramMiB', 'trainedTokens', 'trainedExamples',
+    'evalExamples', 'trainableParameters', 'trainingSeconds', 'elapsedSeconds',
+  ].flatMap(key => {
+    const metric = value[key]
+    return typeof metric === 'number' && Number.isFinite(metric) && metric >= 0 ? [[key, metric]] : []
+  }))
+  const runId = typeof value.runId === 'string' && /^[a-f0-9]{32}$/u.test(value.runId) ? value.runId : undefined
+  const configId = typeof value.configId === 'string' && /^[a-f0-9]{64}$/u.test(value.configId) ? value.configId : undefined
+  const model = typeof value.model === 'string' && /^[A-Za-z0-9_.-]{1,100}$/u.test(value.model) ? value.model : undefined
+  const backend = value.backend === 'qlora' || value.backend === 'airllm' ? value.backend : undefined
+  const curve = Array.isArray(value.curve) ? value.curve.slice(-60).flatMap(rawPoint => {
+    const point = asRecord(rawPoint)
+    return point && typeof point.step === 'number' && Number.isSafeInteger(point.step) && point.step >= 0
+      && point.step <= Number(value.step) && typeof point.loss === 'number'
+      && Number.isFinite(point.loss) && point.loss >= 0 ? [{ step: point.step, loss: point.loss }] : []
+  }) : undefined
+  return {
+    at: value.at, state: value.state, step: value.step, totalSteps: value.totalSteps, ...metrics,
+    ...runId === undefined ? {} : { runId },
+    ...configId === undefined ? {} : { configId },
+    ...model === undefined ? {} : { model },
+    ...backend === undefined ? {} : { backend },
+    ...curve === undefined ? {} : { curve },
+  }
+}
+
 function readTraining(path: string): TrainingSample | undefined {
   try {
-    if (statSync(path).size > 4096) return undefined
-    const value = asRecord(JSON.parse(readFileSync(path, 'utf8')) as unknown)
-    if (!value || typeof value.at !== 'number' || !Number.isSafeInteger(value.at) || value.at < 0
-      || (value.state !== 'running' && value.state !== 'completed' && value.state !== 'failed')
-      || typeof value.step !== 'number' || !Number.isSafeInteger(value.step) || value.step < 0
-      || typeof value.totalSteps !== 'number' || !Number.isSafeInteger(value.totalSteps)
-      || value.totalSteps < value.step) return undefined
-    const metrics = Object.fromEntries(['loss', 'baselineLoss', 'evalLoss', 'peakVramMiB'].flatMap(key => {
-      const metric = value[key]
-      return typeof metric === 'number' && Number.isFinite(metric) && metric >= 0 ? [[key, metric]] : []
-    }))
-    return { at: value.at, state: value.state, step: value.step, totalSteps: value.totalSteps, ...metrics }
+    if (statSync(path).size > 65_536) return undefined
+    return parseTraining(JSON.parse(readFileSync(path, 'utf8')) as unknown)
   } catch { return undefined }
+}
+
+function readTrainingHistory(path: string): TrainingSample[] {
+  try {
+    if (statSync(path).size > 1_048_576) return []
+    const raw: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    return Array.isArray(raw) ? raw.slice(0, 32).map(parseTraining)
+      .filter((item): item is TrainingSample => item !== undefined && item.runId !== undefined) : []
+  } catch { return [] }
 }
 
 /** One bounded, Host-owned observer. Stores counters only, never prompts or credentials. */
@@ -163,11 +197,13 @@ export class TokenTelemetryCollector {
    */
   snapshot(): TokenTelemetrySnapshot {
     const training = this.enabled ? readTraining(this.trainingPath) : undefined
+    const trainingHistory = this.enabled ? readTrainingHistory(join(dirname(this.trainingPath), 'local-training-history.json')) : []
     return {
       enabled: this.enabled,
       records: this.records.map(({ id: _id, ...record }) => record).reverse(),
       learning: [...this.learning].reverse(),
       ...training === undefined ? {} : { training },
+      ...trainingHistory.length === 0 ? {} : { trainingHistory },
     }
   }
 
