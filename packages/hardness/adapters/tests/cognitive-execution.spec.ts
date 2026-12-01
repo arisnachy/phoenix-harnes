@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createCognitiveExecutionTool, executeCognitiveOperation } from '../src/cognitive-execution.ts'
+import { CallId } from '@phoenix-ai/dsh-llm'
+import type { Agent } from '@phoenix-ai/dsh-agent'
+import type { ToolRunContext } from '@phoenix-ai/dsh-tools'
+import { createCognitiveExecutionTool, createCognitiveWorker, executeCognitiveOperation } from '../src/cognitive-execution.ts'
 
 const signal = () => new AbortController().signal
 
@@ -57,5 +60,83 @@ describe('native cognitive execution', () => {
 
   it('publishes the actual tool surface', () => {
     expect(createCognitiveExecutionTool().name).toBe('phoenix_cognitive_execute')
+  })
+})
+
+describe('cognitive worker and tool integration boundary', () => {
+  const parent = { options: { provider: 'local', model: 'test-model' } } as unknown as Agent
+  const capabilities = { outputSchema: true, toolFilter: true, depthLimit: true, persona: true }
+  const fresh = { inheritsParentContext: false, capabilities }
+  function runtime(result: unknown = { stopReason: 'completed', structured: { answer: 'finding' } }) {
+    const dispose = vi.fn(async () => {})
+    const start = vi.fn(async () => ({ result: Promise.resolve(result), dispose }))
+    const getProvider = vi.fn<() => unknown>(() => fresh)
+    return { service: { start, getProvider } as unknown as Parameters<typeof createCognitiveWorker>[0], start, getProvider, dispose }
+  }
+  const input = { task: 'compare', units: [{ id: 'a', content: 'x' }, { id: 'b', content: 'y' }] }
+  function execution(agent?: Agent): ToolRunContext {
+    return { callId: CallId('cognitive-test'), rootCallId: CallId('cognitive-test'), name: 'phoenix_cognitive_execute',
+      arguments: {}, token: Symbol('tool-token') as never, signal: signal(), deferContext: () => {}, concludeTurn: () => {},
+      ...(agent === undefined ? {} : { agent }) }
+  }
+
+  it('dispatches the current route with no callable tools and disposes the child', async () => {
+    const r = runtime()
+    await expect(createCognitiveWorker(r.service, parent)('assignment', signal())).resolves.toBe('finding')
+    expect(r.start).toHaveBeenCalledWith('spawn', expect.objectContaining({
+      parent, agentOptions: { provider: 'local', model: 'test-model' }, maxDepth: 1, toolFilter: { allow: [] },
+      prompt: [{ type: 'text', text: 'assignment' }],
+    }))
+    expect(r.dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails closed when route or fresh provider capabilities are unavailable', async () => {
+    for (const options of [{}, { provider: 'local' }, { model: 'test-model' }]) {
+      const r = runtime()
+      await expect(createCognitiveWorker(r.service, { options } as unknown as Agent)('assignment', signal())).rejects.toThrow('COGNITIVE_MODEL_ROUTE_UNAVAILABLE')
+      expect(r.start).not.toHaveBeenCalled()
+    }
+    for (const provider of [undefined, { ...fresh, inheritsParentContext: true },
+      ...(['outputSchema', 'toolFilter', 'depthLimit'] as const).map(key => ({ ...fresh, capabilities: { ...capabilities, [key]: false } }))]) {
+      const r = runtime()
+      r.getProvider.mockReturnValue(provider)
+      await expect(createCognitiveWorker(r.service, parent)('assignment', signal())).rejects.toThrow('COGNITIVE_FRESH_WORKER_UNAVAILABLE')
+      expect(r.start).not.toHaveBeenCalled()
+    }
+  })
+
+  it('cleans up incomplete or malformed worker results', async () => {
+    for (const result of [{ stopReason: 'error' }, { stopReason: 'completed', structured: null }, { stopReason: 'completed', structured: { answer: '' } }]) {
+      const r = runtime(result)
+      await expect(createCognitiveWorker(r.service, parent)('assignment', signal())).rejects.toThrow()
+      expect(r.dispose).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('executes through the registered tool, and rejects unavailable runtime or agent', async () => {
+    const r = runtime()
+    const tool = createCognitiveExecutionTool(r.service)
+    const args = { operation: 'analyze', request: input }
+    await expect(createCognitiveExecutionTool().execute(args, execution(parent))).rejects.toThrow('COGNITIVE_RUNTIME_UNAVAILABLE')
+    await expect(tool.execute(args, execution())).rejects.toThrow('COGNITIVE_RUNTIME_UNAVAILABLE')
+    const output = await tool.execute(args, execution(parent))
+    expect(JSON.parse(String(output))).toMatchObject({ calls: 3, status: 'completed' })
+    expect(r.dispose).toHaveBeenCalledTimes(3)
+    expect(tool.presentCall?.(args)).toMatchObject({ kind: 'read' })
+    expect(tool.isConcurrencySafe?.(args)).toBe(false)
+  })
+
+  it('rejects malformed inputs, duplicate cases, identical variants and unknown operations', async () => {
+    const worker = vi.fn(async () => 'unused')
+    const cases = [{ id: 'a', input: 'x', expected: '1' }, { id: 'b', input: 'x', expected: '2' }]
+    for (const [operation, raw, error] of [
+      ['analyze', null, 'COGNITIVE_INVALID_OBJECT'],
+      ['analyze', { task: 'compare', units: [] }, 'COGNITIVE_INVALID_LIST'],
+      ['analyze', { task: 'compare', units: [{ id: 'a b', content: 'x' }, { id: 'b', content: 'y' }] }, 'COGNITIVE_INVALID_ID'],
+      ['experiment', { baseline: 'same', candidate: 'same', cases }, 'COGNITIVE_IDENTICAL_VARIANTS'],
+      ['experiment', { baseline: 'old', candidate: 'new', cases }, 'COGNITIVE_DUPLICATE_CASE'],
+      ['unknown', {}, 'COGNITIVE_UNKNOWN_OPERATION'],
+    ] as const) await expect(executeCognitiveOperation(operation, raw, worker, signal())).rejects.toThrow(error)
+    expect(worker).not.toHaveBeenCalled()
   })
 })
