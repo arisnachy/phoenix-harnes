@@ -877,6 +877,21 @@ export function splitGenerativeUiText(
     const unfinishedFence = Math.max(tail.lastIndexOf('```generative-ui'), relevantJson)
     if (unfinishedFence >= 0) tail = tail.slice(0, unfinishedFence)
   }
+  if (options.streaming !== true) {
+    // A complete JSON object may arrive without its final Markdown delimiter.
+    // Recover only schema-valid UI; incomplete machine text is never a success.
+    const unfinished = /\x60{3}[ \t]*generative-ui[ \t]*\r?\n([\s\S]*)$/i.exec(tail)
+    if (unfinished?.index !== undefined) {
+      appendMarkdown(segments, tail.slice(0, unfinished.index))
+      let block: GenerativeUiBlock | null = null
+      if (rendered < MAX_UI_BLOCKS) {
+        try { block = parseGenerativeUiBlock(JSON.parse(unfinished[1] ?? '')) } catch { /* invalid UI */ }
+      }
+      if (block) segments.push({ kind: 'ui', block })
+      else segments.push({ kind: 'notice', text: 'La interfaz llegó incompleta. Pide a Kira que la actualice.' })
+      tail = ''
+    }
+  }
   appendMarkdown(segments, tail)
 
   const normalized = expandRawCanvases(segments, options.streaming === true)
