@@ -57,8 +57,8 @@ describe('PHOENIX Living Mascot', () => {
 
 
 describe('Long thinking gesture variety', () => {
-  it('offers sixteen decorative variants without immediately repeating one', () => {
-    expect(THINKING_GESTURES).toHaveLength(16)
+  it('offers thirty decorative variants without immediately repeating one', () => {
+    expect(THINKING_GESTURES).toHaveLength(30)
     for (const gesture of THINKING_GESTURES) {
       for (let i = 0; i < THINKING_GESTURES.length - 1; i++) {
         const next = nextThinkingGesture(gesture, (i + .5) / (THINKING_GESTURES.length - 1))
@@ -86,4 +86,15 @@ it('choreographs object contact rather than only rocking the mascot', () => {
   expect(rig).toContain('css.mascotInk')
   expect(rig).toContain('css.mascotContactSpark')
   expect(css).toContain('stroke-dashoffset: 0')
+})
+
+
+it('shuffles the full decorative repertoire without repeating until the deck is exhausted', () => {
+  const rig = readFileSync(new URL('../src/client/chat/LivingMascot.tsx', import.meta.url), 'utf8')
+  expect(rig).toContain('remaining.splice(index, 1)')
+  expect(rig).toContain('remaining = THINKING_GESTURES.filter(value => value !== previous)')
+  expect(rig).toContain('schedule(3500)')
+  expect(rig).toContain('schedule(5500 + Math.floor(Math.random() * 2500))')
+  expect(rig).toContain('css.mascotSceneGrip')
+  expect(rig).toContain('css.mascotSceneEffect')
 })
