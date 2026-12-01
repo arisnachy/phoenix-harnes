@@ -79,6 +79,25 @@ The official real-account MCP is the pinned Streamable HTTP server `https://agen
 
 Testing offers local PAPER and a separate authenticated Binance Spot Testnet adapter (`https://testnet.binance.vision`). For Spot Testnet, set dedicated `PHOENIX_BINANCE_TESTNET_API_KEY` and `PHOENIX_BINANCE_TESTNET_API_SECRET` in the Host (never in chat); `binance_testnet_account` verifies the test-funds account, and `binance_testnet_order` submits one capped fake-funds order only after specific user intent and one-shot Phoenix approval. Kira first asks the user to choose Testing or Real, then distinguishes PAPER from Spot Testnet.
 
+## Windows host probes
+
+Native Reality Context probes run from the user home directory. A probe that outlives a Host restart cannot hold its retired runtime as the working directory.
+
+## Mission Persistence Kernel
+
+`MissionPersistenceKernel` keeps mission state separate from disposable work. Attempt, plan, tool, and strategy failures are recorded with a bounded fingerprint and never become a mission-level `FAILED` state. A blocked dependency opens `WALL_PROTOCOL`, persists the exact missing dependency, proposes bounded alternative routes, and leaves the mission `WAITING_EXTERNAL` until `resume()` is durable.
+
+At start, the kernel locks the objective, deliverables, mandatory acceptance criteria, and quality requirements. Each criterion must advance through `PENDING`, `IMPLEMENTED`, `TESTED`, and `VERIFIED`. The kernel rejects repeated strategies, stores root causes and reusable solutions as `hardness/kernel` session events, and enters `VERIFYING` before review. Only an independent judge with criterion evidence and a passing quality gate can transition a mission to `DONE`; an explicit `cancel()` is the only alternative terminal action. A successful capability execution therefore remains progress evidence, not permission to close the mission.
+
+The kernel resolves protocol disputes with the immutable order `safety > approval > goal > judge > router > executor > presentation`. Distinct authorities record the higher layer without bypassing that layer's own gate; equal authorities fail closed in `WAITING_EXTERNAL`. Each resolution is appended as an `authority-conflict` event and replay restores both the conflict record and resulting status. Approval denial records `approval` versus `executor` before the blocked result, so a late executor outcome cannot override the broker. The shipped rationale is recorded in the [mission authority precedence Agent Note](../../../.agents/notes/implemented/architecture/2026-09-15-hardness-mission-authority-precedence.md).
+
+The runner always has a local deterministic judge. It mechanically verifies artifact identity, rendering, durable evidence, and mandatory criteria in `TESTED` or `VERIFIED`; it returns `needs_changes` rather than passing incomplete evidence. When the base profile supplies the `spawn` subagent provider, the stronger semantic judge is used instead. That child receives a bounded candidate summary, uses only read-only inspection tools, returns the structured verdict and evidence, and is disposed after every review. `needs_changes` keeps the mission active and exposes the required repair list; an unavailable semantic judge leaves it blocked instead of silently accepting the artifact.
+
+The model-facing `hardness_run` result makes recovery explicit. A blocked result is non-terminal and always includes `mission_status` (`ACTIVE`, `RECOVERING`, or `WAITING_EXTERNAL`) and `next_action` (`repair_and_replan`, `retry_with_alternative`, or `wait_for_dependency`). The adapter also defers a durable recovery instruction into the next model request, so a tool failure cannot be mistaken for mission completion or justify a new plan-mode approval loop.
+
+The loopback `artifact/run` endpoint executes a code artifact only through the mounted isolated `CodeRuntime`. A successful or failed structured result is appended as `hardness/artifact` with the artifact and tool-call identities, so reopening the session replays the latest sandbox result. The universal client surface forwards cancellation to that runtime and reports missing or incompatible runtimes as errors; it never falls back to browser evaluation for code.
+
+
 ## Model Experience
 
 ### Projected capability metadata and operating protocol
@@ -101,20 +120,6 @@ Tool projections may subscribe to `tools/change`; this keeps dynamically connect
 Each live mission appends a secret-free `hardness/mission` trace to the calling session. The trace records terminal protocol states, capability identity, artifact/evidence references, and stable reason codes; `replayHardnessMissionAudit` reconstructs one call without replaying arguments, credentials, or provider error text.
 
 The runner exposes an optional `HardnessMissionTelemetry` observer derived from those same audit rows. Its snapshot reports attempts, completed and blocked missions, recovery attempts, per-step outcomes, bounded latency totals/maxima, and stable blocked reason counts; `replayHardnessMissionTelemetry` rebuilds the metrics from durable rows. Telemetry is best-effort and cannot block a mission.
-
-## Mission Persistence Kernel
-
-`MissionPersistenceKernel` keeps mission state separate from disposable work. Attempt, plan, tool, and strategy failures are recorded with a bounded fingerprint and never become a mission-level `FAILED` state. A blocked dependency opens `WALL_PROTOCOL`, persists the exact missing dependency, proposes bounded alternative routes, and leaves the mission `WAITING_EXTERNAL` until `resume()` is durable.
-
-At start, the kernel locks the objective, deliverables, mandatory acceptance criteria, and quality requirements. Each criterion must advance through `PENDING`, `IMPLEMENTED`, `TESTED`, and `VERIFIED`. The kernel rejects repeated strategies, stores root causes and reusable solutions as `hardness/kernel` session events, and enters `VERIFYING` before review. Only an independent judge with criterion evidence and a passing quality gate can transition a mission to `DONE`; an explicit `cancel()` is the only alternative terminal action. A successful capability execution therefore remains progress evidence, not permission to close the mission.
-
-The kernel resolves protocol disputes with the immutable order `safety > approval > goal > judge > router > executor > presentation`. Distinct authorities record the higher layer without bypassing that layer's own gate; equal authorities fail closed in `WAITING_EXTERNAL`. Each resolution is appended as an `authority-conflict` event and replay restores both the conflict record and resulting status. Approval denial records `approval` versus `executor` before the blocked result, so a late executor outcome cannot override the broker. The shipped rationale is recorded in the [mission authority precedence Agent Note](../../../.agents/notes/implemented/architecture/2026-09-15-hardness-mission-authority-precedence.md).
-
-The runner always has a local deterministic judge. It mechanically verifies artifact identity, rendering, durable evidence, and mandatory criteria in `TESTED` or `VERIFIED`; it returns `needs_changes` rather than passing incomplete evidence. When the base profile supplies the `spawn` subagent provider, the stronger semantic judge is used instead. That child receives a bounded candidate summary, uses only read-only inspection tools, returns the structured verdict and evidence, and is disposed after every review. `needs_changes` keeps the mission active and exposes the required repair list; an unavailable semantic judge leaves it blocked instead of silently accepting the artifact.
-
-The model-facing `hardness_run` result makes recovery explicit. A blocked result is non-terminal and always includes `mission_status` (`ACTIVE`, `RECOVERING`, or `WAITING_EXTERNAL`) and `next_action` (`repair_and_replan`, `retry_with_alternative`, or `wait_for_dependency`). The adapter also defers a durable recovery instruction into the next model request, so a tool failure cannot be mistaken for mission completion or justify a new plan-mode approval loop.
-
-The loopback `artifact/run` endpoint executes a code artifact only through the mounted isolated `CodeRuntime`. A successful or failed structured result is appended as `hardness/artifact` with the artifact and tool-call identities, so reopening the session replays the latest sandbox result. The universal client surface forwards cancellation to that runtime and reports missing or incompatible runtimes as errors; it never falls back to browser evaluation for code.
 
 Inspect the need, resolve a verified capability, plan the operation, obtain approval, execute through the governed runtime, verify the artifact, present it, and record evidence before claiming completion.
 ```
@@ -145,7 +150,3 @@ The projected catalog and proactivity protocol are cache-friendly while source s
 - Durable mission tracing requires a live agent session; direct unit-level runner calls without one remain unrecorded and are not production proof.
 - Legacy scheduled email identities remain configuration references requiring authorized mail tools. The local assistant mailbox separately enrolls an included-domain AgentMail account; live signup and verification require the owner and provider availability. Incoming task text is bounded; attachments are not automatically executed.
 - Surprise visibility hides unrevealed content from ordinary task listings and compact tool presentation, but the durable ledger intentionally remains auditable to an authorized operator.
-
-## Windows host probes
-
-Native Reality Context probes run from the user home directory. A probe that outlives a Host restart cannot hold its retired runtime as the working directory.
