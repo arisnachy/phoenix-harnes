@@ -1006,3 +1006,36 @@
 @keyframes finix-thinking-spark { 0%,100% { transform: none; } 45% { transform: rotate(-7deg) translateY(-2px); } }
 @keyframes finix-thinking-sip { 0%,100% { transform: none; } 45%,65% { transform: translate(2px,3px) rotate(7deg); } }
 @media (prefers-reduced-motion: reduce) { .livingMascot, .livingMascot * { animation: none !important; } }
+
+/* Thinking is a planted character performance, not a rocking loop. */
+.livingMascot[data-mascot-pose='thinking'] .mascotBody,
+.livingMascot[data-mascot-pose='thinking'] .mascotHead,
+.livingMascot[data-mascot-pose='thinking'] .mascotTail,
+.livingMascot[data-mascot-pose='thinking'] .mascotCrest,
+.livingMascot[data-mascot-pose='thinking'] .mascotFootLeft,
+.livingMascot[data-mascot-pose='thinking'] .mascotFootRight { animation: none; transform: none; }
+.livingMascot[data-mascot-pose='thinking'] :is(.mascotWingLeft,.mascotWingRight) { animation: none; }
+.livingMascot[data-thinking-gesture='chin'] .mascotWingRight { animation: finix-chin 3s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='scratch'] .mascotWingRight { animation: finix-thinking-scratch 3s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='stretch'] .mascotWingLeft { animation: finix-thinking-wing-left 2.5s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='stretch'] .mascotWingRight { animation: finix-thinking-wing-right 2.5s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='coffee'] .mascotWingRight { animation: finix-hold 3s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='spark'] .mascotWingRight { animation: finix-gesture 2s ease-in-out 1 both; }
+.mascotThoughtAction { transform-box: fill-box; transform-origin: center; }
+.livingMascot[data-thinking-gesture='notes'] .mascotThoughtAction { animation: finix-note-action 2.4s ease-in-out 2 both; }
+.livingMascot[data-thinking-gesture='puzzle'] .mascotThoughtAction { animation: finix-puzzle-action 2.5s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='hourglass'] .mascotThoughtAction { animation: finix-sand-action 4s linear 1 both; }
+.livingMascot[data-thinking-gesture='orbit'] .mascotThoughtAction { animation: finix-orbit-action 4s linear 1 both; }
+.livingMascot[data-thinking-gesture='paper'] .mascotThoughtAction { animation: finix-paper-action 2.7s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='abacus'] .mascotThoughtAction { animation: finix-beads-action 2s ease-in-out 2 both; }
+.livingMascot[data-thinking-gesture='idea-board'] .mascotThoughtAction { animation: finix-check-action 2.2s ease-out 1 both; }
+.livingMascot[data-thinking-gesture='flower'] .mascotThoughtAction { animation: finix-flower-action 2s ease-out 1 both; }
+@keyframes finix-note-action { 0%,100% { transform: translate(0,0); } 25% { transform: translate(-7px,1px); } 50% { transform: translate(2px,4px); } 75% { transform: translate(-5px,5px); } }
+@keyframes finix-puzzle-action { 0% { transform: translate(9px,-12px) rotate(12deg); } 70%,100% { transform: none; } }
+@keyframes finix-sand-action { from { opacity: 1; } to { opacity: .12; } }
+@keyframes finix-orbit-action { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+@keyframes finix-paper-action { 0% { transform: translate(-7px,8px) rotate(-12deg); } 75%,100% { transform: none; } }
+@keyframes finix-beads-action { 0%,100% { transform: none; } 50% { transform: translateX(12px); } }
+@keyframes finix-check-action { 0% { opacity: 0; } 35%,100% { opacity: 1; } }
+@keyframes finix-flower-action { 0% { transform: scale(.2); opacity: .2; } 80%,100% { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .livingMascot, .livingMascot * { animation: none !important; } }
