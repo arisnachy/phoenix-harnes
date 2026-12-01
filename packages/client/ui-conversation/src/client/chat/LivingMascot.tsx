@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { TurnProgress } from './turn-progress.ts'
 import css from './ChatView.module.css'
+import { AmbientHat, useAmbientSeason } from '../skeleton/AmbientLiving.tsx'
 
 export type MascotPose = 'ready' | 'thinking' | 'search' | 'browse' | 'read' | 'code' | 'tools' | 'verify' | 'paint' | 'calculate' | 'plan' | 'listen' | 'talk' | 'settled' | 'welcome' | 'idea' | 'coffee' | 'sleep' | 'celebrate' | 'respectful'
 
@@ -75,6 +76,7 @@ function useThinkingGesture(pose: MascotPose): ThinkingGesture {
 /** Local SVG rig: fixed canvas and independent eyes, head, wings, tail and props. */
 export function LivingMascot({ pose, large = false }: { readonly pose: MascotPose; readonly large?: boolean }) {
   const gesture = useThinkingGesture(pose)
+  const ambient = useAmbientSeason()
   return (
     <svg viewBox="0 0 120 108" className={css.livingMascot} data-mascot-pose={pose}
       data-thinking-gesture={pose === 'thinking' ? gesture : undefined}
@@ -125,6 +127,7 @@ export function LivingMascot({ pose, large = false }: { readonly pose: MascotPos
           <ellipse cx="85" cy="55" rx="7" ry="3.5" fill="#ed9778" opacity=".8"/>
           <path className={css.mascotBeak} d="M53 55Q60 68 67 55Z" fill="#86351c"/>
           <path d="M51 55Q60 45 69 55 60 60 51 55" fill="#ffb931"/>
+          <AmbientHat season={ambient} />
         </g>
         {(pose === 'ready' || (pose === 'thinking' && ['ponder', 'glance', 'chin', 'focus', 'scratch', 'stretch', 'spark'].includes(gesture))) && <g className={css.mascotProp}>
           <path d="M77 71Q85 52 71 61L65 68" fill="#ffad36"/>
