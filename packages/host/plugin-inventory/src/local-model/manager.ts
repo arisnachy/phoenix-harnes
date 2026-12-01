@@ -62,6 +62,7 @@ export interface LocalModelRuntimeManagerDependencies {
   /** Explicitly verified draft candidate for this exact target model. */
   prepareDflashDraft?(modelId: string): Promise<string | undefined>
   resolveLearnedAdapter?(modelId: string, modelPath: string): Promise<string | undefined>
+  resolveLearnedThreads?(modelId: string, modelPath: string, logicalCpus: number): Promise<number | undefined>
   rejectLearnedAdapter?(modelId: string, adapter: string): Promise<void>
   availableCpuThreads?(): number
   /** Prepare a verified GPU runtime candidate. */
@@ -544,7 +545,12 @@ class RuntimeManager implements LocalModelRuntimeManager {
     this.publishPhase('starting')
     const port = await this.dependencies.allocatePort()
     const base = `http://127.0.0.1:${String(port)}`
-    const cpu = localCpuThreadProfile(this.dependencies.availableCpuThreads?.() ?? availableParallelism())
+    const logicalCpus = this.dependencies.availableCpuThreads?.() ?? availableParallelism()
+    const defaultCpu = localCpuThreadProfile(logicalCpus)
+    const learnedThreads = await this.dependencies.resolveLearnedThreads?.(model.id, modelPath, logicalCpus).catch(() => undefined)
+    const cpu = learnedThreads !== undefined && Number.isSafeInteger(learnedThreads) && learnedThreads >= 1
+      && learnedThreads <= Math.min(16, Math.max(1, logicalCpus - 1))
+      ? { generation: learnedThreads, prefill: learnedThreads } : defaultCpu
     const args = [
       '--model', modelPath,
       '--host', '127.0.0.1',
