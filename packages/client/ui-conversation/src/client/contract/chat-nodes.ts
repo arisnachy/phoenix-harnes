@@ -93,6 +93,8 @@ export interface TurnTailChatData {
   readonly time: number
   /** Last finalized content-bearing Assistant in this Turn. */
   readonly closing: FinalAssistantChatData | null
+  /** Settled self-contained visual output deliberately ending this turn without prose. */
+  readonly terminalVisual?: boolean
   /** Whether non-rendered later evidence makes the closing seq non-tail. */
   readonly branchUnavailable: boolean
   readonly ttftMs?: number
