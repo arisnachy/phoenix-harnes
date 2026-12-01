@@ -10,3 +10,12 @@ describe('PHOENIX VS Code extension manifest', () => {
     expect(manifest.contributes.views.explorer.map(row => row.id)).toContain('phoenix.control')
   })
 })
+
+
+describe('local editor completion manifest', () => {
+  it('packages the local client and defaults completion to off', () => {
+    expect(manifest.activationEvents).toContain('onStartupFinished')
+    expect(manifest.files).toContain('local-completion.cjs')
+    expect(manifest.contributes.configuration.properties['phoenix.localInlineCompletion']).toMatchObject({ default: false, scope: 'application' })
+  })
+})
