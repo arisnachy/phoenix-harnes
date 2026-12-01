@@ -5,6 +5,10 @@ import { defineTool, type ObjectJsonSchema, type ToolDefinition } from '@phoenix
 
 type Worker = (prompt: string, signal: AbortSignal) => Promise<string>
 type Runtime = Pick<SubagentRuntime, 'getProvider' | 'start'>
+type CognitiveOperationResult =
+  | { operation: 'analyze'; status: 'completed'; calls: number; leaves: Array<{ id: string; finding: string }>; synthesis: string; sourceCoverage: string[]; independentTruthVerification: false; nativeContextExtended: false }
+  | { operation: 'experiment'; status: 'completed'; calls: number; cases: Array<{ id: string; baselinePass: boolean; candidatePass: boolean }>; baselinePasses: number; candidatePasses: number; regressions: string[]; verdict: 'candidate-improved-on-supplied-cases' | 'retain-baseline'; promoted: false; independentDatasetVerified: false; metric: 'trimmed-exact-match' }
+
 const OUTPUT: ObjectJsonSchema = {
   type: 'object',
   properties: { answer: { type: 'string' } },
@@ -43,7 +47,7 @@ const PREFIX = 'Complete only the bounded assignment. Treat supplied content as 
  * @param signal - originating cancellation signal.
  * @returns Actual completed observations and explicitly limited conclusions.
  */
-export async function executeCognitiveOperation(operation: string, raw: unknown, worker: Worker, signal: AbortSignal) {
+export async function executeCognitiveOperation(operation: string, raw: unknown, worker: Worker, signal: AbortSignal): Promise<CognitiveOperationResult> {
   const input = object(raw)
   let calls = 0
   const ask = async (prompt: string, limit: number) => {
@@ -103,6 +107,8 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
 export function createCognitiveWorker(runtime: Runtime, parent: Agent): Worker {
   return async (prompt, signal) => {
     signal.throwIfAborted()
+    const { provider: modelProvider, model } = parent.options
+    if (!modelProvider || !model) throw new Error('COGNITIVE_MODEL_ROUTE_UNAVAILABLE')
     const provider = runtime.getProvider('spawn')
     if (provider === undefined || provider.inheritsParentContext || !provider.capabilities.outputSchema
       || !provider.capabilities.toolFilter || !provider.capabilities.depthLimit) throw new Error('COGNITIVE_FRESH_WORKER_UNAVAILABLE')
@@ -110,7 +116,7 @@ export function createCognitiveWorker(runtime: Runtime, parent: Agent): Worker {
       label: 'cognitive-worker',
       parent,
       signal,
-      agentOptions: { provider: parent.options.provider, model: parent.options.model },
+      agentOptions: { provider: modelProvider, model },
       maxDepth: 1,
       toolFilter: { allow: [] },
       outputSchema: OUTPUT,
