@@ -17,6 +17,7 @@ import { CompanionDock } from './CompanionDock.tsx'
 import { FINIX_RECIPIENT_EVENT, isFinixRecipient, setFinixRecipient } from '../input/finix-channel.ts'
 import { readCompanionName } from './companion-name.ts'
 import { LivingMascot } from '../chat/LivingMascot.tsx'
+import { AmbientStatus, AmbientWelcome, useAmbientSeason } from './AmbientLiving.tsx'
 
 interface AppMenuEntry { readonly id: string; readonly title: string }
 interface AppMenuPreset { readonly id: string; readonly label: string; readonly readiness: 'shell-ready' | 'preview-only' }
@@ -54,6 +55,7 @@ export function ConversationRoot({
   sessionId, useSession, useSessions, useWorkspaces, useInput, inputActions, useComposerBlock, useUserProfile,
   useProactivityAttention, recordAttention, setSidebarFocus, loadFinixOutput, renderSlot, renderSlotChain, selectWorkspace, t,
 }: ConversationRootProps) {
+  const ambient = useAmbientSeason()
   const openState = useSession(s => s.openState)
   const composerPhase = useSession(s => s.composerPhase)
   const pending = useSession(s => s.pending) ?? []
@@ -462,6 +464,7 @@ export function ConversationRoot({
   // end off-screen when the user is not pinned to the floor.
   const composerSeat = (
     <div ref={seatResizeRef} className={css.composerSeat} data-composer-seat="">
+      <AmbientStatus />
       {composer}
     </div>
   )
@@ -560,7 +563,8 @@ export function ConversationRoot({
           </button>
         </div>
       </div>
-      <div className={css.finixWorkspace}>
+      <div className={css.finixWorkspace} style={{ position: 'relative' }}>
+        {hero && activeApplication === 'general' && !visualActive && <AmbientWelcome season={ambient} />}
         <div className={css.scrollBody} data-conversation-scroll="">
           {/* This is the ONLY in-chat app host. The Host portals Healthia/App Studio
               here, above the composer; opening an app never splits AppFrame. */}
