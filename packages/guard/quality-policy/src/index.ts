@@ -133,6 +133,7 @@ interface QualityState {
   failureNudged: boolean
   handoffNudged: boolean
   toolAttempts: number
+  visualRequested: boolean
   domains: Set<QualityDomain>
   signals: QualitySignals
 }
@@ -179,6 +180,7 @@ function newState(signals: QualitySignals = {
     failureNudged: false,
     handoffNudged: false,
     toolAttempts: 0,
+    visualRequested: false,
     domains: new Set<QualityDomain>(),
     signals,
   }
@@ -289,6 +291,27 @@ export function isPrematureAuthorizedTaskRefusal(text: string): boolean {
 
 
 
+/** Narrow inline UI intent; ordinary explanations and code requests stay untouched. */
+export function requestsInlineVisual(text: string): boolean {
+  const normalized = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  if (/\b(?:como funciona|que es|explica|explain|what is|codigo fuente|source code|implementa|implement)\b/u.test(normalized)) return false
+  return /\b(?:tabla\s+interactiva|interactive\s+table|ui\s+inteligente|interfaz\s+interactiva|interactive\s+ui|visual_intelligence)\b/u.test(normalized)
+}
+
+/** Transport evidence only; the browser still owns full schema and render validation. */
+export function hasInlineVisualCandidate(text: string): boolean {
+  const fence = /\x60{3}[ \t]*(?:generative-ui|json)[ \t]*\r?\n([\s\S]*?)\x60{3}/gi
+  for (const match of text.matchAll(fence)) {
+    try {
+      const value = JSON.parse(match[1] ?? '') as { component?: unknown; version?: unknown; props?: unknown } | null
+      if (value?.version === 1 && typeof value.component === 'string'
+        && /^(?:visual_intelligence|ui_canvas)$/u.test(value.component)
+        && value.props !== null && typeof value.props === 'object' && !Array.isArray(value.props)) return true
+    } catch { /* Missing or malformed payload is not evidence. */ }
+  }
+  return false
+}
+
 function assistantTextInTurn(agent: Agent, turn: number): string {
   const last = agent.session.events.findLast(event =>
     event.type === 'assistant/message' && event.data.turn === turn)
@@ -369,7 +392,12 @@ export function apply(ctx: Context, config: Config = {}): void {
   const states = new WeakMap<Agent, QualityState>()
 
   ctx.on('agent/inbox/claimed', ({ agent, message }) => {
-    if (message.source.kind === 'user') states.set(agent, newState(inferQualitySignals(messageText(message))))
+    if (message.source.kind === 'user') {
+      const text = messageText(message)
+      const state = newState(inferQualitySignals(text))
+      state.visualRequested = requestsInlineVisual(text)
+      states.set(agent, state)
+    }
   })
 
   ctx.on('tools/post-execute', async (exec: ToolExecution, result: Readonly<ToolExecutionResult>, next): Promise<PostToolDecision> => {
@@ -404,6 +432,21 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (maxStopNudges === 0) return
     const state = states.get(agent)
     if (state === undefined || state.stopNudges >= maxStopNudges) return
+    if (state.visualRequested && state.toolAttempts === 0
+      && !agent.session.events.some(event => event.type === 'assistant/message' && event.data.turn === turn
+        && hasInlineVisualCandidate(event.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('')))) {
+      state.stopNudges += 1
+      state.visualRequested = false
+      agent.steer(pluginMessage(
+        'The user requested an actual inline interactive UI. No complete native UI payload was observed. '
+          + 'Do not claim it was shown. Emit a complete generative-ui fenced JSON object using visual_intelligence version 1, '
+          + 'with props.id, title, view and the relevant dataset (for a table: columns and matching rows). '
+          + 'Use fictitious data only if requested; otherwise preserve evidence or state the exact blocker. '
+          + 'Do not repeat external actions or claim browser visibility.',
+        'missing inline visual delivery',
+      ))
+      return
+    }
     if (!evidenceFresh(state)) {
       if (state.nudgedGeneration === state.generation) return
       state.stopNudges += 1
