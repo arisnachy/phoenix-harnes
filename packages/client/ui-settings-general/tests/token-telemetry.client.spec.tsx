@@ -35,6 +35,27 @@ describe('Settings → Telemetría', () => {
     expect(screen.getByText(new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(0.25))).toBeTruthy()
   })
 
+  it('filters actual training runs by model and displays recorded loss curves', async () => {
+    const completed = {
+      at: Date.now(), state: 'completed', step: 4, totalSteps: 4,
+      runId: 'a'.repeat(32), configId: 'b'.repeat(64), model: 'Qwen-32B',
+      backend: 'qlora', baselineLoss: 2, evalLoss: 1.5,
+      contractCases: 8, baselineContractPass: 2, candidateContractPass: 5,
+      curve: [{ step: 1, loss: 2 }, { step: 4, loss: 1 }],
+    }
+    mount({
+      readTelemetry: vi.fn().mockResolvedValue({ enabled: true, records: [], trainingHistory: [completed, {
+        ...completed, runId: 'c'.repeat(32), configId: 'd'.repeat(64), model: 'Qwen-70B',
+        candidateContractPass: 6,
+      }] }),
+      setTelemetry: vi.fn(), clearTelemetry: vi.fn(),
+    })
+    await screen.findByText('5 / 8')
+    expect(screen.getByRole('img', { name: es['telemetry.trainingCurve'] })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(es['telemetry.trainingModel']), { target: { value: 'd'.repeat(64) } })
+    await screen.findByText('6 / 8')
+  })
+
   it('lets the user activate collection even when the initial Host read fails', async () => {
     const readTelemetry = vi.fn().mockRejectedValue(new Error('TELEMETRY_HOST_UPDATE_REQUIRED'))
     const setTelemetry = vi.fn().mockResolvedValue(EMPTY)
