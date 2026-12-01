@@ -8,10 +8,18 @@ type Runtime = Pick<SubagentRuntime, 'getProvider' | 'start'>
 type CognitiveOperationResult =
   | GroundedResult
   | SolveResult
+  | ScheduleResult
   | { operation: 'analyze'; status: 'completed'; calls: number; leaves: Array<{ id: string; finding: string }>; synthesis: string; sourceCoverage: string[]; independentTruthVerification: false; nativeContextExtended: false }
   | { operation: 'experiment' | 'optimize'; candidate?: string; status: 'completed'; calls: number; cases: Array<{ id: string; baselinePass: boolean; candidatePass: boolean }>; baselinePasses: number; candidatePasses: number; regressions: string[]; verdict: 'candidate-improved-on-supplied-cases' | 'retain-baseline'; promoted: false; independentDatasetVerified: false; metric: 'trimmed-exact-match' }
 
 
+
+type ScheduleResult = {
+  operation: 'schedule'; status: 'completed'; calls: 0;
+  waves: string[][]; ready: string[]; blocked: string[];
+  completed: string[]; completionEvidenceVerified: false;
+  executionAuthorized: false
+}
 
 type SolveResult = {
   operation: 'solve'; status: 'completed'; calls: number; budget: number;
@@ -83,6 +91,42 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
     return text(answer, limit)
   }
 
+
+  if (operation === 'schedule') {
+    signal.throwIfAborted()
+    const tasks = distinct(list(input.tasks, 1, 24, value => {
+      const row = object(value)
+      const dependencies = list(row.dependencies, 0, 24, id)
+      if (new Set(dependencies).size !== dependencies.length) throw new Error('COGNITIVE_DUPLICATE_DEPENDENCY')
+      return { id: id(row.id), dependencies }
+    }))
+    const known = new Set(tasks.map(task => task.id))
+    if (tasks.some(task => task.dependencies.some(dependency => !known.has(dependency)))) throw new Error('COGNITIVE_UNKNOWN_DEPENDENCY')
+    const observed = list(input.completed ?? [], 0, 24, value => {
+      const row = object(value)
+      return { id: id(row.id), evidence: text(row.evidence, 240) }
+    })
+    const completed = new Set(distinct(observed).map(item => item.id))
+    if ([...completed].some(key => !known.has(key))) throw new Error('COGNITIVE_UNKNOWN_COMPLETION')
+    if (tasks.some(task => completed.has(task.id) && task.dependencies.some(key => !completed.has(key)))) throw new Error('COGNITIVE_INCONSISTENT_COMPLETION')
+    const waves: string[][] = []
+    const visited = new Set<string>()
+    // Validate the entire graph, including tasks already reported complete.
+    while (visited.size < tasks.length) {
+      signal.throwIfAborted()
+      const wave = tasks.filter(task => !visited.has(task.id) && task.dependencies.every(key => visited.has(key))).map(task => task.id)
+      if (wave.length === 0) throw new Error('COGNITIVE_DEPENDENCY_CYCLE')
+      for (const key of wave) visited.add(key)
+      const pending = wave.filter(key => !completed.has(key))
+      if (pending.length > 0) waves.push(pending)
+    }
+    const ready = tasks.filter(task => !completed.has(task.id) && task.dependencies.every(key => completed.has(key))).map(task => task.id)
+    const readySet = new Set(ready)
+    return { operation, status: 'completed', calls: 0, waves, ready,
+      blocked: tasks.filter(task => !completed.has(task.id) && !readySet.has(task.id)).map(task => task.id),
+      completed: tasks.filter(task => completed.has(task.id)).map(task => task.id),
+      completionEvidenceVerified: false, executionAuthorized: false }
+  }
 
   if (operation === 'solve') {
     const task = text(input.task, 1000)
@@ -171,8 +215,9 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
       } catch {
         rejected += 1
       }
-      if ((rejected === 0 && accepted.length > 0 && bestRejected !== 0) ||
-        (bestRejected !== 0 || rejected === 0 || best.length === 0) && (accepted.length > best.length || (accepted.length === best.length && rejected < bestRejected))) {
+      const clean = rejected === 0 && accepted.length > 0
+      const bestClean = bestRejected === 0 && best.length > 0
+      if ((clean && !bestClean) || (clean === bestClean && (accepted.length > best.length || (accepted.length === best.length && rejected < bestRejected)))) {
         best = accepted
         bestRejected = rejected
         rejectedClaims = rejected
@@ -289,17 +334,18 @@ export function createCognitiveWorker(runtime: Runtime, parent: Agent): Worker {
 export function createCognitiveExecutionTool(runtime?: Runtime): ToolDefinition {
   return defineTool({
     name: 'phoenix_cognitive_execute',
-    description: 'Run actual sequential fresh-model analysis of 2-6 authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate one candidate from separate training examples and evaluate it on held-out cases. Ground: select up to three supplied fragments and check literal evidence with bounded retries. Solve: explore up to four sequential solution strategies, score against supplied deterministic checks, and reject regressions. Inherited tools filtered; no automatic promotion or provider fallback. Results are observations, not independent truth verification.',
+    description: 'Run actual sequential fresh-model analysis of 2-6 authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate one candidate from separate training examples and evaluate it on held-out cases. Ground: select up to three supplied fragments and check literal evidence with bounded retries. Solve: explore up to four sequential solution strategies, score against supplied deterministic checks, and reject regressions. Schedule: deterministically validate a task dependency graph, identify ready tasks and reject cycles with zero extra inference calls. Inherited tools filtered; no automatic promotion or provider fallback. Results are observations, not independent truth verification.',
     parameters: {
-      operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize', 'ground', 'solve'], required: true },
+      operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize', 'ground', 'solve', 'schedule'], required: true },
       request: { type: 'object', required: true, additionalProperties: true,
-        description: 'analyze: {task,units:[{id,content}]}; experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}]}. ground: {task,units:[{id,content}],effort?:instant|adaptive|deep|expert}; solve: {task,checks:[{id,kind:exact|contains|excludes,expected}],maxCalls?:1-4}; use only genuinely known reference values, not invented answers. Use non-sensitive authorized data only; a fresh worker is not global-memory isolation.' },
+        description: 'analyze: {task,units:[{id,content}]}; experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}]}. ground: {task,units:[{id,content}],effort?:instant|adaptive|deep|expert}; solve: {task,checks:[{id,kind:exact|contains|excludes,expected}],maxCalls?:1-4}; use only genuinely known reference values, not invented answers. schedule: {tasks:[{id,dependencies:[id]}],completed?:[{id,evidence}]}; caller-supplied completion references are not verified; never use this as execution authorization. Use non-sensitive authorized data only; a fresh worker is not global-memory isolation.' },
     },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text' as const, text: value }] },
     isConcurrencySafe: () => false,
     async execute(args, exec) {
-      if (runtime === undefined || exec.agent === undefined) throw new Error('COGNITIVE_RUNTIME_UNAVAILABLE')
       const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(120_000)])
+      if (args.operation === 'schedule') return JSON.stringify(await executeCognitiveOperation(args.operation, args.request, async () => { throw new Error('COGNITIVE_SCHEDULE_MUST_NOT_INFER') }, signal))
+      if (runtime === undefined || exec.agent === undefined) throw new Error('COGNITIVE_RUNTIME_UNAVAILABLE')
       return JSON.stringify(await executeCognitiveOperation(args.operation, args.request, createCognitiveWorker(runtime, exec.agent), signal))
     },
     presentCall: args => ({ card: 'generic', title: 'PHOENIX · Cognitive ' + args.operation, kind: 'read' }),
