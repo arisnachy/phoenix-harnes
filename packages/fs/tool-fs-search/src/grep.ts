@@ -182,9 +182,22 @@ export function parseGrepMatches(stdout: string): GrepMatch[] {
  * All matches remain in the canonical value and recoverable spill.
  */
 function prioritizeDeclarations(matches: GrepMatch[], pattern: string, maxMatches: number): GrepMatch[] {
-  // Only a plain identifier is safe to interpret as a symbol name.
-  if (matches.length <= maxMatches || !/^[A-Za-z_$][A-Za-z0-9_$]{2,127}$/u.test(pattern)) return matches
-  const symbol = pattern.replace(/\$/gu, '\\
+  if (matches.length <= maxMatches || !/^[A-Za-z_][A-Za-z0-9_]{2,127}$/u.test(pattern)) return matches
+  const declaration = new RegExp(
+    '^\\s*(?:(?:export|default|declare|abstract|async|public|private|protected|static|readonly|final|pub|unsafe)\\s+)*'
+    + '(?:function\\*?|class|interface|type|enum|const|let|var|def|struct|trait|fn|func|record|namespace|module)\\s+'
+    + pattern + '(?![A-Za-z0-9_$])', 'u',
+  )
+  const definitions: GrepMatch[] = []
+  const other: GrepMatch[] = []
+  for (const match of matches) {
+    if (declaration.test(match.line)) definitions.push(match)
+    else other.push(match)
+  }
+  return [...definitions, ...other]
+}
+
+/** `match` / `matches` for a count. */
 function matchNoun(count: number): string {
   return count === 1 ? 'match' : 'matches'
 }
@@ -541,7 +554,7 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
         }
         all.push(match)
       }
-      return { matches: all }
+      return { matches: prioritizeDeclarations(all, input.pattern, caps.maxMatches) }
     },
     presentCall: presentGrepCall,
     presentResult: presentGrepResult,
