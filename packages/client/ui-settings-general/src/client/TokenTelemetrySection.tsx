@@ -119,6 +119,20 @@ export function TokenTelemetrySection({
       b[1].input + b[1].output - a[1].input - a[1].output)
   }, [selected])
 
+  const learning = (snapshot?.learning ?? []).filter(item => item.at >= now - PERIOD_MS[period] && item.at <= now + 60_000)
+  const training = snapshot?.training
+  const bins = Array.from({ length: 10 }, (_, index) => {
+    const start = now - PERIOD_MS[period] + PERIOD_MS[period] * index / 10
+    const end = now - PERIOD_MS[period] + PERIOD_MS[period] * (index + 1) / 10
+    return {
+      start,
+      requests: selected.filter(item => item.at >= start && (index === 9 ? item.at <= now + 60_000 : item.at < end)).length,
+      writes: learning.filter(item => item.at >= start && (index === 9 ? item.at <= now + 60_000 : item.at < end)).length,
+    }
+  })
+  const metric = (value: number | undefined): string => value === undefined ? '—'
+    : new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(value)
+
   return (
     <section className={css.root} data-phoenix-telemetry="true" aria-label={t('telemetry.nav')}>
       <div className={css.heading}>
@@ -180,6 +194,54 @@ export function TokenTelemetrySection({
       </div>
       <p className={css.note}>{t('telemetry.actualNote')}</p>
       <div className={css.panel}>
+        <h3>{t('telemetry.trend')}</h3>
+        {bins.map(bin => (
+          <div className={css.breakdownRow} key={bin.start}>
+            <div className={css.rowLabel}><span>{new Date(bin.start).toLocaleString()}</span><span>{bin.requests} {t('telemetry.requests')}</span></div>
+            <div className={css.track}><div className={css.fill} style={{ width: `${100 * bin.requests / Math.max(1, ...bins.map(value => value.requests))}%` }} /></div>
+          </div>
+        ))}
+      </div>
+      <div className={css.panel}>
+        <h3>{t('telemetry.learningHeading')}</h3>
+        <div className={css.stats}>
+          {([
+            ['telemetry.learnRecorded', learning.filter(item => item.action === 'recorded').length],
+            ['telemetry.learnReinforced', learning.filter(item => item.action === 'reinforced').length],
+            ['telemetry.learnProcedural', learning.filter(item => item.procedural).length],
+          ] as const).map(([label, value]) => (
+            <div className={css.stat} key={label}><span>{t(label)}</span><strong>{snapshot?.learning === undefined ? '—' : number(value)}</strong></div>
+          ))}
+        </div>
+        {learning.length > 0 ? bins.map(bin => (
+          <div className={css.breakdownRow} key={bin.start}>
+            <div className={css.rowLabel}><span>{new Date(bin.start).toLocaleString()}</span><span>{bin.writes}</span></div>
+            <div className={css.track}><div className={css.fill} style={{ width: `${100 * bin.writes / Math.max(1, ...bins.map(value => value.writes))}%` }} /></div>
+          </div>
+        )) : null}
+        <p className={css.note}>{t('telemetry.learnNote')}</p>
+      </div>
+      <div className={css.panel}>
+        <h3>{t('telemetry.trainingHeading')}</h3>
+        {training === undefined ? <p className={css.notice}>{t('telemetry.trainingEmpty')}</p> : (
+          <>
+            <p className={css.diagnosis}>{t(training.state === 'completed' ? 'telemetry.trainingCompleted' : training.state === 'failed' ? 'telemetry.trainingFailed' : 'telemetry.trainingRunning')} · {t('telemetry.lastReport')}: {new Date(training.at).toLocaleString()}</p>
+            <div className={css.rowLabel}><span>{t('telemetry.trainingProgress')}</span><span>{training.step}/{training.totalSteps}</span></div>
+            <div className={css.track}><div className={css.fill} style={{ width: `${training.totalSteps > 0 ? 100 * training.step / training.totalSteps : 0}%` }} /></div>
+            <div className={css.stats}>
+              {([
+                ['telemetry.trainingLoss', training.loss],
+                ['telemetry.trainingBaseline', training.baselineLoss],
+                ['telemetry.trainingEval', training.evalLoss],
+                ['telemetry.trainingVram', training.peakVramMiB],
+              ] as const).map(([label, value]) => (
+                <div className={css.stat} key={label}><span>{t(label)}</span><strong>{metric(value)}</strong></div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+      <div className={css.panel}>
         <h3>{t('telemetry.cachePrefix')}</h3>
         <p className={css.diagnosis}>
           {prefixReusePercent === undefined ? t('telemetry.cachePrefixPending')
@@ -229,7 +291,7 @@ export function TokenTelemetrySection({
         <span>{selected.length} {t('telemetry.requests')} · {completed.length} {t('telemetry.reported')}</span>
         <button
           className={css.button}
-          disabled={busy || snapshot === undefined || snapshot.records.length === 0}
+          disabled={busy || snapshot === undefined || (snapshot.records.length === 0 && (snapshot.learning?.length ?? 0) === 0)}
           type="button"
           onClick={() => { void mutate(clearTelemetry) }}
         >{t('telemetry.clear')}</button>
