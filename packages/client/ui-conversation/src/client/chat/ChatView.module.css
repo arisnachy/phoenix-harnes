@@ -976,3 +976,176 @@
     font-size: 15px;
   }
 }
+
+/* Long thinking turns: decorative, randomized gesture variants on the existing rig.
+   The activity label, timer, canvas size and actual tool poses never change. */
+.livingMascot[data-thinking-gesture='glance'] .mascotHead { animation: finix-thinking-glance 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='glance'] .mascotPupils { animation: finix-thinking-eyes 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='chin'] .mascotHead { animation: finix-thinking-tilt 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='chin'] .mascotWingRight { animation: finix-chin 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='focus'] .mascotHead { animation: finix-thinking-focus 3.8s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='focus'] .mascotPupils { animation: finix-read-look 3s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='scratch'] .mascotWingRight { animation: finix-thinking-scratch 3s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='scratch'] .mascotHead { animation: finix-thinking-tilt 3s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='stretch'] .mascotBody { animation: finix-thinking-stretch 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='stretch'] .mascotWingLeft { animation: finix-thinking-wing-left 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='stretch'] .mascotWingRight { animation: finix-thinking-wing-right 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='spark'] .mascotHead { animation: finix-thinking-spark 3.6s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='spark'] .mascotPupils { transform: translate(2px,-3px); animation: none; }
+.livingMascot[data-thinking-gesture='spark'] .mascotWingRight { animation: finix-gesture 3.6s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='coffee'] .mascotHead { animation: finix-thinking-sip 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='coffee'] .mascotWingRight { animation: finix-hold 4s ease-in-out infinite; }
+@keyframes finix-thinking-glance { 0%,100% { transform: none; } 28% { transform: rotate(-10deg); } 70% { transform: rotate(9deg); } }
+@keyframes finix-thinking-eyes { 0%,100% { transform: none; } 28% { transform: translate(-3px,-2px); } 70% { transform: translate(3px,-2px); } }
+@keyframes finix-thinking-tilt { 0%,100% { transform: none; } 40%,65% { transform: rotate(-12deg); } }
+@keyframes finix-thinking-focus { 0%,100% { transform: none; } 45% { transform: translateY(3px) rotate(3deg); } }
+@keyframes finix-thinking-scratch { 0%,100% { transform: none; } 30%,65% { transform: translate(-3px,-11px) rotate(-42deg); } 45%,55% { transform: translate(-2px,-9px) rotate(-34deg); } }
+@keyframes finix-thinking-stretch { 0%,100% { transform: none; } 45% { transform: translateY(-3px) scale(.98,1.045); } }
+@keyframes finix-thinking-wing-left { 0%,100% { transform: none; } 45% { transform: rotate(32deg); } }
+@keyframes finix-thinking-wing-right { 0%,100% { transform: none; } 45% { transform: rotate(-32deg); } }
+@keyframes finix-thinking-spark { 0%,100% { transform: none; } 45% { transform: rotate(-7deg) translateY(-2px); } }
+@keyframes finix-thinking-sip { 0%,100% { transform: none; } 45%,65% { transform: translate(2px,3px) rotate(7deg); } }
+@media (prefers-reduced-motion: reduce) { .livingMascot, .livingMascot * { animation: none !important; } }
+
+/* Thinking is a planted character performance, not a rocking loop. */
+.livingMascot[data-mascot-pose='thinking'] .mascotBody,
+.livingMascot[data-mascot-pose='thinking'] .mascotHead,
+.livingMascot[data-mascot-pose='thinking'] .mascotTail,
+.livingMascot[data-mascot-pose='thinking'] .mascotCrest,
+.livingMascot[data-mascot-pose='thinking'] .mascotFootLeft,
+.livingMascot[data-mascot-pose='thinking'] .mascotFootRight { animation: none; transform: none; }
+.livingMascot[data-mascot-pose='thinking'] :is(.mascotWingLeft,.mascotWingRight) { animation: none; }
+.livingMascot[data-thinking-gesture='chin'] .mascotWingRight { animation: finix-chin 3s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='scratch'] .mascotWingRight { animation: finix-thinking-scratch 3s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='stretch'] .mascotWingLeft { animation: finix-thinking-wing-left 2.5s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='stretch'] .mascotWingRight { animation: finix-thinking-wing-right 2.5s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='coffee'] .mascotWingRight { animation: finix-hold 3s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='spark'] .mascotWingRight { animation: finix-gesture 2s ease-in-out 1 both; }
+.mascotThoughtAction { transform-box: fill-box; transform-origin: center; }
+.livingMascot[data-thinking-gesture='notes'] .mascotThoughtAction { animation: finix-note-action 2.4s ease-in-out 2 both; }
+.livingMascot[data-thinking-gesture='puzzle'] .mascotThoughtAction { animation: finix-puzzle-action 2.5s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='hourglass'] .mascotThoughtAction { animation: finix-sand-action 4s linear 1 both; }
+.livingMascot[data-thinking-gesture='orbit'] .mascotThoughtAction { animation: finix-orbit-action 4s linear 1 both; }
+.livingMascot[data-thinking-gesture='paper'] .mascotThoughtAction { animation: finix-paper-action 2.7s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='abacus'] .mascotThoughtAction { animation: finix-beads-action 2s ease-in-out 2 both; }
+.livingMascot[data-thinking-gesture='idea-board'] .mascotThoughtAction { animation: finix-check-action 2.2s ease-out 1 both; }
+.livingMascot[data-thinking-gesture='flower'] .mascotThoughtAction { animation: finix-flower-action 2s ease-out 1 both; }
+@keyframes finix-note-action { 0%,100% { transform: translate(0,0); } 25% { transform: translate(-7px,1px); } 50% { transform: translate(2px,4px); } 75% { transform: translate(-5px,5px); } }
+@keyframes finix-puzzle-action { 0% { transform: translate(9px,-12px) rotate(12deg); } 70%,100% { transform: none; } }
+@keyframes finix-sand-action { from { opacity: 1; } to { opacity: .12; } }
+@keyframes finix-orbit-action { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+@keyframes finix-paper-action { 0% { transform: translate(-7px,8px) rotate(-12deg); } 75%,100% { transform: none; } }
+@keyframes finix-beads-action { 0%,100% { transform: none; } 50% { transform: translateX(12px); } }
+@keyframes finix-check-action { 0% { opacity: 0; } 35%,100% { opacity: 1; } }
+@keyframes finix-flower-action { 0% { transform: scale(.2); opacity: .2; } 80%,100% { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .livingMascot, .livingMascot * { animation: none !important; } }
+
+/* Choreographed contact: the grip and the object move together; a visible
+   consequence (ink, fitting pieces, bead travel) completes each action. */
+.livingMascot[data-mascot-pose='thinking'] { width: 72px; height: 65px; }
+.livingMascot[data-mascot-pose='thinking'][data-large='true'] { width: min(100%,104px); height: 94px; }
+.livingMascot:is([data-thinking-gesture='coffee'],[data-thinking-gesture='notes'],[data-thinking-gesture='puzzle'],[data-thinking-gesture='hourglass'],[data-thinking-gesture='paper'],[data-thinking-gesture='abacus'],[data-thinking-gesture='idea-board'],[data-thinking-gesture='flower']) .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot:is([data-thinking-gesture='notes'],[data-thinking-gesture='puzzle'],[data-thinking-gesture='abacus'],[data-thinking-gesture='idea-board']) .mascotPupils { animation: finix-watch-hands 4.4s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='coffee'] .mascotThoughtAction { animation: finix-lift-cup 4.8s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='notes'] .mascotThoughtAction { animation: finix-write-line 4.4s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='puzzle'] .mascotThoughtAction { animation: finix-fit-piece 4.2s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='hourglass'] .mascotThoughtAction { animation: finix-turn-glass 4.7s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='paper'] .mascotThoughtAction { animation: finix-launch-plane 4.2s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='paper'] .mascotThrowWing { transform-origin: 88px 72px; animation: finix-release-wing 4.2s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='abacus'] .mascotThoughtAction { animation: finix-slide-beads 4.4s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='idea-board'] .mascotThoughtAction { animation: finix-check-pen 4.4s ease-in-out 1 both; }
+.livingMascot .mascotInk { stroke-dasharray: 1; stroke-dashoffset: 1; animation: finix-draw-ink 4.4s linear 1 both; }
+.livingMascot .mascotContactSpark { animation: finix-contact-spark 4.2s ease-out 1 both; }
+.livingMascot .mascotSand { transform-box: fill-box; transform-origin: bottom; animation: finix-drain-sand 4.7s linear 1 both; }
+.livingMascot .mascotSipSteam { animation: finix-steam 1.5s ease-in-out infinite; }
+@keyframes finix-watch-hands { 0%,100% { transform: none; } 15%,85% { transform: translate(1px,4px); } }
+@keyframes finix-lift-cup { 0%,10%,85%,100% { transform: none; } 35%,65% { transform: translate(-11px,-20px) rotate(-10deg); } 48% { transform: translate(-12px,-22px) rotate(-17deg); } }
+@keyframes finix-write-line { 0%,8% { transform: translate(-19px,-10px); } 15% { transform: translate(-19px,-12px); } 30% { transform: translate(-7px,-12px); } 45% { transform: translate(5px,-12px); } 60% { transform: translate(17px,-12px); } 76% { transform: translate(23px,-12px); } 85%,100% { transform: translate(23px,-20px); } }
+@keyframes finix-draw-ink { 0%,15% { stroke-dashoffset: 1; } 76%,100% { stroke-dashoffset: 0; } }
+@keyframes finix-fit-piece { 0%,10% { transform: translate(23px,-25px) rotate(22deg); } 40% { transform: translate(7px,-17px) rotate(-10deg); } 62%,100% { transform: none; } }
+@keyframes finix-contact-spark { 0%,57%,100% { opacity: 0; } 63%,73% { opacity: 1; } }
+@keyframes finix-turn-glass { 0%,10%,100% { transform: none; } 35% { transform: translate(-3px,-13px) rotate(180deg); } 60%,85% { transform: rotate(180deg); } }
+@keyframes finix-drain-sand { 0%,50% { transform: scaleY(1); } 100% { transform: scaleY(.15); } }
+@keyframes finix-launch-plane { 0%,20% { transform: translate(-12px,7px) rotate(-14deg); } 42% { transform: translate(-2px,-6px) rotate(-8deg); } 76%,100% { transform: translate(35px,-43px) rotate(-18deg); opacity: 0; } }
+@keyframes finix-release-wing { 0%,20%,100% { transform: none; } 42% { transform: rotate(-55deg); } 70% { transform: rotate(-12deg); } }
+@keyframes finix-slide-beads { 0%,15%,100% { transform: none; } 40%,75% { transform: translateX(23px); } }
+@keyframes finix-check-pen { 0%,10% { transform: translate(-3px,-9px); } 30% { transform: translate(-4px,-2px); } 48% { transform: translate(1px,-6px); } 62% { transform: translate(-4px,7px); } 78% { transform: translate(1px,3px); } 100% { transform: translate(14px,-12px); } }
+@keyframes finix-steam { 0%,100% { opacity:.25; } 50% { opacity:.9; } }
+@media (prefers-reduced-motion: reduce) { .livingMascot, .livingMascot * { animation: none !important; } .livingMascot .mascotInk { stroke-dashoffset: 0; } .livingMascot .mascotContactSpark { opacity: 0; } }
+
+/* Mini-scenes: anchored shoulder, visible object motion and a consequence.
+   The character's feet, body and head remain planted. */
+.mascotObjectScene { animation: finix-scene-enter .35s ease-out both; }
+.mascotSceneGrip { transform-origin: 84px 70px; }
+.mascotSceneEffect { transform-box: fill-box; transform-origin: center; }
+.livingMascot[data-thinking-gesture='book'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='book'] .mascotSceneGrip { animation: finix-book-hand 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='book'] .mascotSceneEffect { animation: finix-page-turn 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='magnifier'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='magnifier'] .mascotSceneGrip { animation: finix-lens-scan 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='blocks'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='blocks'] .mascotSceneGrip { animation: finix-block-place 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='blocks'] .mascotSceneEffect { animation: finix-block-spark 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='globe'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='globe'] .mascotSceneGrip { animation: finix-globe-hand 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='globe'] .mascotSceneEffect { animation: finix-globe-spin 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='top'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='top'] .mascotSceneGrip { animation: finix-top-release 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='top'] .mascotSceneEffect { animation: finix-top-spin 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='bubbles'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='bubbles'] .mascotSceneGrip { animation: finix-wand-lift 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='bubbles'] .mascotSceneEffect { animation: finix-bubbles-rise 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='watering'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='watering'] .mascotSceneGrip { animation: finix-can-tilt 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='watering'] .mascotSceneEffect { animation: finix-water-fall 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='telescope'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='telescope'] .mascotSceneGrip { animation: finix-scope-adjust 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='telescope'] .mascotSceneEffect { animation: finix-star-discover 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='lantern'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='lantern'] .mascotSceneGrip { animation: finix-lantern-lift 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='lantern'] .mascotSceneEffect { animation: finix-lantern-glow 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='gears'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='gears'] .mascotSceneGrip { animation: finix-crank-turn 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='gears'] .mascotSceneEffect { animation: finix-gear-turn 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='stamp'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='stamp'] .mascotSceneGrip { animation: finix-stamp-press 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='stamp'] .mascotSceneEffect { animation: finix-stamp-mark 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='compass'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='compass'] .mascotSceneGrip { animation: finix-compass-hand 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='compass'] .mascotSceneEffect { animation: finix-compass-needle 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='paint-doodle'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='paint-doodle'] .mascotSceneGrip { animation: finix-doodle-brush 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='paint-doodle'] .mascotSceneEffect { animation: finix-doodle-ink 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='music-box'] .mascotWingRight { opacity: 0; animation: none; }
+.livingMascot[data-thinking-gesture='music-box'] .mascotSceneGrip { animation: finix-music-crank 4.6s ease-in-out 1 both; }
+.livingMascot[data-thinking-gesture='music-box'] .mascotSceneEffect { animation: finix-notes-rise 4.6s ease-in-out 1 both; }
+
+@keyframes finix-scene-enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes finix-page-turn { 0%,20% { transform: scaleX(1); opacity:1; transform-origin:left; } 48% { transform: scaleX(.1); opacity:1; transform-origin:left; } 75%,100% { transform: scaleX(-1); opacity:0; transform-origin:left; } }
+@keyframes finix-book-hand { 0%,15%,100% { transform:none; } 35%,65% { transform: rotate(24deg); } }
+@keyframes finix-lens-scan { 0%,10%,100% { transform:none; } 32% { transform: rotate(25deg); } 65%,80% { transform: rotate(-18deg); } }
+@keyframes finix-block-place { 0%,10% { transform: rotate(44deg); } 50%,100% { transform:none; } }
+@keyframes finix-block-spark { 0%,49%,100% { opacity:0; } 60%,74% { opacity:1; } }
+@keyframes finix-globe-spin { 0%,15% { transform:none; } 80%,100% { transform: rotate(170deg); } }
+@keyframes finix-globe-hand { 0%,20%,100% { transform:none; } 45%,70% { transform:rotate(35deg); } }
+@keyframes finix-top-spin { 0%,20% { transform:none; } 35%,55%,75% { transform:scaleX(.3); } 45%,65%,85%,100% { transform:scaleX(1); } }
+@keyframes finix-top-release { 0%,20% { transform:none; } 36%,100% { transform:rotate(-42deg); } }
+@keyframes finix-bubbles-rise { 0%,25% { transform:translate(-16px,20px) scale(.3); opacity:0; } 45% { opacity:1; } 85%,100% { transform:translate(0,-12px) scale(1.1); opacity:0; } }
+@keyframes finix-wand-lift { 0%,15%,90%,100% { transform:none; } 30%,70% { transform:rotate(-20deg); } }
+@keyframes finix-water-fall { 0%,30%,90%,100% { opacity:0; } 40% { opacity:1; transform:translateY(-6px); } 70% { opacity:1; transform:translateY(8px); } }
+@keyframes finix-can-tilt { 0%,15%,90%,100% { transform:none; } 35%,75% { transform:rotate(-28deg); } }
+@keyframes finix-star-discover { 0%,45% { opacity:0; transform:scale(.2); } 75%,100% { opacity:1; transform:none; } }
+@keyframes finix-scope-adjust { 0%,15%,100% { transform:none; } 35%,75% { transform:rotate(-22deg); } }
+@keyframes finix-lantern-glow { 0%,20%,100% { opacity:0; } 40%,75% { opacity:.5; } }
+@keyframes finix-lantern-lift { 0%,15%,90%,100% { transform:none; } 35%,70% { transform:rotate(-42deg); } }
+@keyframes finix-gear-turn { 0%,15% { transform:none; } 70%,100% { transform:rotate(55deg); } }
+@keyframes finix-crank-turn { 0%,100% { transform:none; } 25%,65% { transform:rotate(16deg); } 45%,85% { transform:rotate(-16deg); } }
+@keyframes finix-stamp-mark { 0%,45% { opacity:0; } 55%,100% { opacity:1; } }
+@keyframes finix-stamp-press { 0%,15%,85%,100% { transform:rotate(-24deg); } 40%,60% { transform:rotate(10deg); } }
+@keyframes finix-compass-needle { 0%,15% { transform:rotate(105deg); } 35% { transform:rotate(-50deg); } 60% { transform:rotate(18deg); } 85%,100% { transform:none; } }
+@keyframes finix-compass-hand { 0%,100% { transform:none; } 20%,40% { transform:rotate(18deg); } }
+@keyframes finix-doodle-ink { 0%,15% { stroke-dasharray:1; stroke-dashoffset:1; } 78%,100% { stroke-dasharray:1; stroke-dashoffset:0; } }
+@keyframes finix-doodle-brush { 0%,15% { transform:rotate(-20deg); } 35% { transform:rotate(5deg); } 50% { transform:rotate(15deg); } 75%,100% { transform:rotate(33deg); } }
+@keyframes finix-notes-rise { 0%,20% { opacity:0; transform:translateY(12px); } 40%,65% { opacity:1; } 95%,100% { opacity:0; transform:translateY(-13px); } }
+@keyframes finix-music-crank { 0%,100% { transform:none; } 25%,65% { transform:rotate(14deg); } 45%,85% { transform:rotate(-13deg); } }
+@media (prefers-reduced-motion: reduce) { .livingMascot, .livingMascot * { animation: none !important; } }
