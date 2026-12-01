@@ -79,6 +79,7 @@ import { createResearchJournalTool } from './research-journal-profiles.ts'
 import { createResearchDeliverTool } from './research-delivery.ts'
 import { PHOENIX_3D_ROUTING_PROTOCOL } from './scene3d-routing.ts'
 import { createCognitiveWorkflowTool } from './cognitive-workflow-tool.ts'
+import { createCognitiveExecutionTool } from './cognitive-execution.ts'
 import { createEvolutionStatusTool } from './evolution-status-tool.ts'
 import { createGnosisTool, GNOSIS_PROTOCOL } from './gnosis.ts'
 import { projectGnosisReality } from './gnosis-reality.ts'
@@ -526,7 +527,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
       // Capability projections and the mission/proactivity runtimes are host-owned.
       // Do not repeat them when several sessions mount full presets in one process.
       disposers.push(indexOpenClawExtensions(hardness))
-      disposers.push(indexTools(tools, hardness, { events: ctx, exclude: ['hardness_run', 'hardness_workflow', 'hardness_evolution_status', 'phoenix_visualize', 'phoenix_scene_map', 'phoenix_geo_map', 'phoenix_diagram', 'phoenix_canvas', 'phoenix_game', 'phoenix_comic', 'phoenix_studio3d'] }))
+      disposers.push(indexTools(tools, hardness, { events: ctx, exclude: ['hardness_run', 'hardness_workflow', 'phoenix_cognitive_execute', 'hardness_evolution_status', 'phoenix_visualize', 'phoenix_scene_map', 'phoenix_geo_map', 'phoenix_diagram', 'phoenix_canvas', 'phoenix_game', 'phoenix_comic', 'phoenix_studio3d'] }))
       disposers.push(await indexSkills(skills, hardness))
     } else if (authorization !== undefined || mcpConnectors !== undefined) {
       // A preset contributes only its scoped connector inventory/discovery
@@ -575,6 +576,9 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
         }))
       }
       disposers.push(ctx.tools.register(createCognitiveWorkflowTool()))
+      if (subagents !== undefined) disposers.push(ctx.tools.register(createCognitiveExecutionTool(subagents)))
+      disposers.push(systemPrompt.section({ name: 'phoenix:cognitive-execution', order: 157,
+        text: 'For non-FAST selected context-recovery flows with authorized non-sensitive source fragments, call phoenix_cognitive_execute analyze only when fresh model calls materially help and ORION budget permits; use scoped read/search to obtain slices and preserve source IDs. For an explicitly requested offline prompt experiment, use experiment with independently authored held-out exact-answer cases; use optimize to generate one candidate from separate training cases before testing. Larger authorized fragment sets can use bounded hierarchical reduction. Each call runs real sequential workers; no automatic prompt promotion, no unlimited context claim, and no private data. Skip for simple tasks or when the tool or budget is unavailable.' }))
       disposers.push(ctx.tools.register(createMetaScenarioTool()))
       disposers.push(systemPrompt.section({ name: 'phoenix:meta-counterfactual', order: 156,
         text: 'For material competing strategies, causal disputes or conflicting evaluations, use phoenix_meta_compare when a structured scenario audit improves the decision. Hold the original criteria and constraints fixed, distinguish declared observations from hypotheses, and test disconfirming alternatives. The tool checks structure, not truth; never claim its input sources were independently verified. Skip this on straightforward tasks and reuse existing evidence.' }))
