@@ -223,3 +223,39 @@ describe('bounded alternative search and evaluator revision', () => {
     expect(worker).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('bounded instruction evolution', () => {
+  const request = { baseline: 'old', training: [{ id: 'train', input: 'train input', expected: 'train oracle' }],
+    cases: [{ id: 'a', input: 'test input A', expected: 'test oracle A' }, { id: 'b', input: 'test input B', expected: 'test oracle B' }] }
+
+  it('selects on training only and evaluates the winner once on the untouched test split', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce('wrong').mockResolvedValueOnce('variant A').mockResolvedValueOnce('train oracle')
+      .mockResolvedValueOnce('variant B').mockResolvedValueOnce('wrong')
+      .mockResolvedValueOnce('wrong').mockResolvedValueOnce('test oracle A')
+      .mockResolvedValueOnce('test oracle B').mockResolvedValueOnce('test oracle B')
+    await expect(executeCognitiveOperation('evolve', request, worker, signal())).resolves.toMatchObject({
+      candidate: 'variant A', calls: 9, baselinePasses: 1, candidatePasses: 2, regressions: [], promoted: false,
+      verdict: 'candidate-improved-on-supplied-cases',
+    })
+    for (const [prompt] of worker.mock.calls.slice(0, 5)) expect(prompt).not.toContain('test input')
+    for (const [prompt] of worker.mock.calls) expect(prompt).not.toContain('test oracle')
+    expect(worker.mock.calls[6]?.[0]).toContain('variant A')
+    expect(worker.mock.calls[6]?.[0]).not.toContain('variant B')
+  })
+
+  it('does not consult the test split if training does not improve', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce('train oracle').mockResolvedValueOnce('variant A').mockResolvedValueOnce('train oracle')
+      .mockResolvedValueOnce('variant B').mockResolvedValueOnce('train oracle')
+    await expect(executeCognitiveOperation('evolve', request, worker, signal())).resolves.toMatchObject({
+      calls: 5, candidate: 'old', cases: [], verdict: 'retain-baseline', promoted: false,
+    })
+  })
+
+  it('rejects train/test overlap before any model call', async () => {
+    const worker = vi.fn(async () => 'unused')
+    await expect(executeCognitiveOperation('evolve', { ...request, training: [request.cases[0]] }, worker, signal())).rejects.toThrow('COGNITIVE_TRAIN_TEST_OVERLAP')
+    expect(worker).not.toHaveBeenCalled()
+  })
+})
