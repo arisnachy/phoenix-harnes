@@ -79,7 +79,16 @@ function parseTraining(raw: unknown): TrainingSample | undefined {
   const runId = typeof value.runId === 'string' && /^[a-f0-9]{32}$/u.test(value.runId) ? value.runId : undefined
   const configId = typeof value.configId === 'string' && /^[a-f0-9]{64}$/u.test(value.configId) ? value.configId : undefined
   const model = typeof value.model === 'string' && /^[A-Za-z0-9_.-]{1,100}$/u.test(value.model) ? value.model : undefined
-  const backend = value.backend === 'qlora' || value.backend === 'airllm' ? value.backend : undefined
+  const backend = value.backend === 'qlora' || value.backend === 'airllm' || value.backend === 'fsdp' ? value.backend : undefined
+  const cases = typeof value.contractCases === 'number' && Number.isSafeInteger(value.contractCases)
+    && value.contractCases > 0 && value.contractCases <= 32 ? value.contractCases : undefined
+  const contract = cases === undefined ? {} : {
+    contractCases: cases,
+    ...typeof value.baselineContractPass === 'number' && Number.isSafeInteger(value.baselineContractPass)
+      && value.baselineContractPass >= 0 && value.baselineContractPass <= cases ? { baselineContractPass: value.baselineContractPass } : {},
+    ...typeof value.candidateContractPass === 'number' && Number.isSafeInteger(value.candidateContractPass)
+      && value.candidateContractPass >= 0 && value.candidateContractPass <= cases ? { candidateContractPass: value.candidateContractPass } : {},
+  }
   const curve = Array.isArray(value.curve) ? value.curve.slice(-60).flatMap(rawPoint => {
     const point = asRecord(rawPoint)
     return point && typeof point.step === 'number' && Number.isSafeInteger(point.step) && point.step >= 0
@@ -87,7 +96,7 @@ function parseTraining(raw: unknown): TrainingSample | undefined {
       && Number.isFinite(point.loss) && point.loss >= 0 ? [{ step: point.step, loss: point.loss }] : []
   }) : undefined
   return {
-    at: value.at, state: value.state, step: value.step, totalSteps: value.totalSteps, ...metrics,
+    at: value.at, state: value.state, step: value.step, totalSteps: value.totalSteps, ...metrics, ...contract,
     ...runId === undefined ? {} : { runId },
     ...configId === undefined ? {} : { configId },
     ...model === undefined ? {} : { model },
