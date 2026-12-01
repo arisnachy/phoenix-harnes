@@ -35,12 +35,14 @@ export function planUniversalMedia(devices) {
   }).sort((a, b) => b.freeMiB - a.freeMiB || a.uuid.localeCompare(b.uuid))
   const choose = (requiredMiB) => candidates.find(d => d.freeMiB >= requiredMiB + reserve)?.uuid ?? null
   const haru = choose(profiles.haru)
+  // A nominal 12 GiB GPU can be tested in isolation, but never auto-admitted from this estimate.
+  const haruTrial = candidates.find(d => d.totalMiB >= 12000 && d.freeMiB >= 11000)?.uuid ?? null
   const imageFull = choose(profiles.zImageFull)
   const imageQ4 = choose(profiles.zImageQ4)
   return {
     policy: 'local-only',
     voice: { candidate: haru ? 'haru-4b' : 'kokoro-with-streaming-asr',
-      gpu: haru, haruVerified: false },
+      gpu: haru, isolatedTrialGpu: haruTrial, haruVerified: false },
     image: { candidate: imageFull ? 'z-image-turbo-full' : imageQ4 ? 'z-image-turbo-q4' : null,
       gpu: imageFull ?? imageQ4, verified: false },
     concurrentGpuExecutionAuthorized: false,
@@ -72,6 +74,7 @@ async function selfTest() {
   ])
   assert.equal(planUniversalMedia([]).voice.gpu, null)
   assert.equal(planUniversalMedia([d(12000, 50, 12288)]).voice.gpu, null)
+  assert.equal(planUniversalMedia([d(12000, 50, 12288)]).voice.isolatedTrialGpu, 'GPU-a')
   assert.equal(planUniversalMedia([d(15000)]).voice.candidate, 'haru-4b')
   assert.equal(planUniversalMedia([d(9000)]).image.candidate, 'z-image-turbo-q4')
   assert.equal(planUniversalMedia([d(20000)]).image.candidate, 'z-image-turbo-full')
