@@ -174,7 +174,26 @@ describe('bounded hierarchical reduction and prompt improvement', () => {
       training: [{ id: 'train', input: 'same ', expected: '1' }],
       cases: [{ id: 'a', input: 'same', expected: '1' }, { id: 'b', input: 'another', expected: '2' }],
     }, worker, signal())).rejects.toThrow('COGNITIVE_TRAIN_TEST_OVERLAP')
+    await expect(executeCognitiveOperation('optimize', { baseline: 'old',
+      training: [{ id: 'train-a', input: 'repeat', expected: '1' }, { id: 'train-b', input: 'repeat', expected: '2' }],
+      cases: [{ id: 'a', input: 'held a', expected: '1' }, { id: 'b', input: 'held b', expected: '2' }],
+    }, worker, signal())).rejects.toThrow('COGNITIVE_DUPLICATE_CASE')
+    await expect(executeCognitiveOperation('optimize', { baseline: 'old',
+      training: [{ id: 'a', input: 'train input', expected: '1' }],
+      cases: [{ id: 'a', input: 'held a', expected: '1' }, { id: 'b', input: 'held b', expected: '2' }],
+    }, worker, signal())).rejects.toThrow('COGNITIVE_TRAIN_TEST_OVERLAP')
     expect(worker).not.toHaveBeenCalled()
+  })
+
+  it('rejects a proposal that repeats the baseline instruction', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce('baseline').mockResolvedValueOnce('different candidate')
+    await expect(executeCognitiveOperation('optimize', {
+      baseline: 'baseline', training: [{ id: 'train', input: 'train', expected: 'answer' }],
+      cases: [{ id: 'a', input: 'held a', expected: 'A' }, { id: 'b', input: 'held b', expected: 'B' }],
+      explore: { strategies: [{ id: 'first', direction: 'first' }, { id: 'second', direction: 'second' }] },
+    }, worker, signal())).rejects.toThrow('COGNITIVE_IDENTICAL_VARIANTS')
+    expect(worker).toHaveBeenCalledTimes(2)
   })
 
   it('explores two explicit strategies within eleven calls and ranks them using held-out evidence', async () => {

@@ -48,16 +48,11 @@ interface CognitiveNeeds {
 
 function activeTurnSignals(agent: Pick<Agent, 'session'> | undefined): TurnSignals {
   if (agent === undefined) return { text: '', currentTurnFailed: false }
-  const events = agent.session.events
-  let hasCurrentTurn = false
   let text: string | undefined
   let failed = false
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]
-    if (event === undefined) break
+  const hasCurrentTurn = agent.session.events.findLast((event) => {
     if (event.type === 'turn/start') {
-      hasCurrentTurn = true
-      break
+      return true
     }
     if (text === undefined && event.type === 'user/message' && event.data.source.kind === 'user') {
       text = event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
@@ -68,7 +63,8 @@ function activeTurnSignals(agent: Pick<Agent, 'session'> | undefined): TurnSigna
     if (!failed && event.type === 'assistant/chunk') {
       failed = event.data.chunk.type === 'finish' && event.data.chunk.reason.kind === 'error'
     }
-  }
+    return false
+  }) !== undefined
   return hasCurrentTurn ? { text: text ?? '', currentTurnFailed: failed } : { text: '', currentTurnFailed: false }
 }
 
