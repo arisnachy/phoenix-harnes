@@ -77,3 +77,13 @@ describe('Long thinking gesture variety', () => {
     for (const gesture of THINKING_GESTURES.filter(value => value !== 'ponder')) expect(css).toContain("[data-thinking-gesture='" + gesture + "']")
   })
 })
+
+
+it('choreographs object contact rather than only rocking the mascot', () => {
+  const css = readFileSync(new URL('../src/client/chat/ChatView.module.css', import.meta.url), 'utf8')
+  const rig = readFileSync(new URL('../src/client/chat/LivingMascot.tsx', import.meta.url), 'utf8')
+  for (const motion of ['finix-lift-cup', 'finix-write-line', 'finix-fit-piece', 'finix-launch-plane', 'finix-slide-beads']) expect(css).toContain('@keyframes ' + motion)
+  expect(rig).toContain('css.mascotInk')
+  expect(rig).toContain('css.mascotContactSpark')
+  expect(css).toContain('stroke-dashoffset: 0')
+})
