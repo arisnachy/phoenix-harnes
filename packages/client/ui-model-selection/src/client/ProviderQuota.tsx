@@ -4,7 +4,8 @@ import type { IApiClient } from '@phoenix-ai/dsh-api-remotes/client'
 import type { SnapshotStore } from '@phoenix-ai/dsh-client-runtime/client'
 import type { ModelDirectoryState } from './directory.ts'
 import { formatResetCountdown } from './CodexQuotaRemaining.tsx'
-import { providerBrandMark } from './presentation.ts'
+import { modelBrandMark } from './presentation.ts'
+import { BrandGlyph } from './BrandGlyph.tsx'
 import css from './ModelSelect.module.css'
 
 export type QuotaAuthorization = IApiClient['authorization']
@@ -124,12 +125,12 @@ export function ActiveProviderQuota({ wide, directory, authorization }: {
   if (!route) return null
   const group = state?.groups.find(candidate => candidate.id === route.provider)
   const name = group?.name ?? route.provider
-  const mark = providerBrandMark(route.provider, name)
+  const mark = modelBrandMark(route.provider, name, route.model, group?.models.find(model => model.id === route.model)?.name)
   const quota = projectProviderQuota(entries, route.provider, route.model, clock)
   const detail = `${name} · ${route.model} · ${quota.scope}${quota.groups.length ? ' · ' + quota.groups.join(', ') : ''}`
   return <span className={wide ? css.activeQuotaWide : css.activeQuotaRail} title={detail} role="group" aria-label={detail}>
     <span className={css.activeQuotaIdentity}>
-      {mark && <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" style={{ color: '#' + mark.hex }}><path d={mark.path} transform={mark.transform} fill="currentColor" /></svg>}
+      <span className={css.compactLogo} aria-hidden="true"><BrandGlyph mark={mark} name={name} /></span>
       <span>{wide ? name : route.provider === 'google-antigravity' || route.provider === 'google-account' ? 'AGY' : route.provider === 'openai-codex' ? 'Codex' : route.provider === 'phoenix-local' ? 'Local' : name.split(/[\s-]+/u)[0]}</span>
     </span>
     {quota.meters.length === 0 ? <QuotaHint quota={quota} /> : <span className={css.activeQuotaMeters}>
