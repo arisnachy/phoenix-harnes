@@ -273,7 +273,17 @@ export function TokenTelemetrySection({
                 <div className={css.stat} key={label}><span>{t(label)}</span><strong>{metric(value)}</strong></div>
               ))}
             </div>
+            {lossChange !== undefined ? <p className={css.note}>{t('telemetry.trainingDelta')}: {metric(lossChange)}%</p> : null}
             <p className={css.note}>{t('telemetry.trainingDeltaNote')}</p>
+            {training.contractCases !== undefined ? (
+              <>
+                <div className={css.stats}>
+                  <div className={css.stat}><span>{t('telemetry.contractBase')}</span><strong>{training.baselineContractPass ?? '—'} / {training.contractCases}</strong></div>
+                  <div className={css.stat}><span>{t('telemetry.contractCandidate')}</span><strong>{training.candidateContractPass ?? '—'} / {training.contractCases}</strong></div>
+                </div>
+                <p className={css.note}>{t('telemetry.contractNote')}</p>
+              </>
+            ) : null}
             {training.model !== undefined ? <p className={css.note}>{t('telemetry.trainingModel')}: {training.model} · {t('telemetry.trainingBackend')}: {training.backend ?? '—'} · {t('telemetry.trainingConfig')}: {training.configId?.slice(0, 12) ?? '—'}</p> : null}
             {curve.length > 0 ? (
               <div>
