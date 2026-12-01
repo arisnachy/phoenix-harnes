@@ -4,7 +4,8 @@ on:
   workflow_run:
     workflows: [PHOENIX main guard]
     types: [completed]
-    branches: [main, stable]
+    # MAIN guards never authorize a STABLE release; avoid redundant publication jobs.
+    branches: [stable]
   workflow_dispatch:
 
 permissions:
@@ -21,13 +22,15 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'stable' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           ref: stable
-          fetch-depth: 0
+          fetch-depth: 1
+          fetch-tags: false
 
       - name: Resolve verified and current stable commit
         id: target
@@ -38,7 +41,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch origin main stable --quiet
+          git fetch --quiet --no-tags --depth=1 origin '+refs/heads/stable:refs/remotes/origin/stable'
           target="$(git rev-parse origin/stable)"
           if [[ ! "$target" =~ ^[0-9a-f]{40}$ ]]; then
             echo "Invalid stable SHA" >&2
@@ -57,6 +60,9 @@ jobs:
               exit 1
             fi
           fi
+          # The branch may have advanced since checkout. Test the exact authorized tree.
+          git checkout --detach "$target" --quiet
+          test "$(git rev-parse HEAD)" = "$target"
           echo "sha=$target" >> "$GITHUB_OUTPUT"
           echo "promote=true" >> "$GITHUB_OUTPUT"
 
@@ -69,7 +75,7 @@ jobs:
           TARGET_SHA: ${{ steps.target.outputs.sha }}
         run: |
           set -euo pipefail
-          git fetch origin stable --quiet
+          git fetch --quiet --no-tags --depth=1 origin '+refs/heads/stable:refs/remotes/origin/stable'
           test "$(git rev-parse origin/stable)" = "$TARGET_SHA"
 
       - name: Verify updater contract
@@ -83,7 +89,9 @@ jobs:
           TARGET_SHA: ${{ steps.target.outputs.sha }}
         run: |
           set -euo pipefail
-          git fetch origin phoenix/update-channel stable --quiet
+          git fetch --quiet --no-tags --depth=1 origin \
+            '+refs/heads/stable:refs/remotes/origin/stable' \
+            '+refs/heads/phoenix/update-channel:refs/remotes/origin/phoenix/update-channel'
           if [[ "$(git rev-parse origin/stable)" != "$TARGET_SHA" ]]; then
             echo "stable does not match verified target SHA" >&2
             exit 1
@@ -95,6 +103,12 @@ jobs:
           }
           trap cleanup EXIT
           git worktree add --detach "$channel_dir" origin/phoenix/update-channel
+          # Avoid writing the manifest again if this exact release is already published.
+          manifest="$channel_dir/.phoenix/channel/stable.json"
+          if [[ -f "$manifest" ]] && node -e 'const fs=require("node:fs"); try { const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); const p=m.policy; process.exit(m.schema===1 && m.product==="PHOENIX" && m.channel==="stable" && m.sourceBranch==="stable" && m.sourceCommit===process.argv[2] && m.minimumNode==="22.19.0" && p?.installMode==="auto" && p.requireCleanWorktree===true && p.requireFastForward===true && p.preflightBuild===true && p.rollbackOnFailure===true ? 0 : 1) } catch { process.exit(1) }' "$manifest" "$TARGET_SHA"; then
+            echo "Stable channel already points to $TARGET_SHA"
+            exit 0
+          fi
           mkdir -p "$channel_dir/.phoenix/channel"
           PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           cat > "$channel_dir/.phoenix/channel/stable.json" <<JSON
@@ -124,6 +138,12 @@ jobs:
           git config user.email "phoenix-update-bot@users.noreply.github.com"
           git add .phoenix/channel/stable.json
           git commit -m "chore(update): publish stable $TARGET_SHA"
+          # Recheck after preparing the manifest; never force-push either branch.
+          git fetch --quiet --no-tags --depth=1 origin '+refs/heads/stable:refs/remotes/origin/stable'
+          if [[ "$(git rev-parse origin/stable)" != "$TARGET_SHA" ]]; then
+            echo "A newer stable commit exists; skip superseded publication."
+            exit 0
+          fi
           git push origin HEAD:phoenix/update-channel
 
       - name: Stable channel summary
