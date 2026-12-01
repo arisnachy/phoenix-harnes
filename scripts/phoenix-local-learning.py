@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Owner-launched, offline PHOENIX Academy and local adapter training.
+
+Uses only the public generated tool catalog or explicitly reviewed JSONL.
+No conversation export, downloads, automatic adapter activation or base-weight
+mutation. QLoRA requires an installed compatible torch/transformers/peft/
+bitsandbytes environment. The probe is advisory; hardware tests are required.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+import time
+
+GIB = 1024 ** 3
+ROOT = Path(__file__).resolve().parents[1]
+CATALOG = ROOT / "docs" / "tool-catalog.md"
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".learning-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(value, handle, allow_nan=False)
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def catalog_examples(text):
+    """Extract real published contracts; never invent availability or execution."""
+    pattern = r"^### \x60([A-Za-z0-9_-]+)\x60\s*\n([\s\S]*?)(?=^### |^## |\Z)"
+    records = []
+    seen = set()
+    for match in re.finditer(pattern, text, re.M):
+        name, body = match.groups()
+        schema_match = re.search(r"\x60\x60\x60json\s*\n([\s\S]*?)\n\x60\x60\x60", body)
+        if not schema_match or name in seen:
+            continue
+        try:
+            schema = json.loads(schema_match.group(1))
+        except ValueError:
+            continue
+        if not isinstance(schema, dict):
+            continue
+        seen.add(name)
+        description = body[:schema_match.start()].strip()[:1400]
+        required = schema.get("required", [])
+        properties = schema.get("properties", {})
+        if not isinstance(required, list) or not isinstance(properties, dict):
+            continue
+        contract = {
+            "tool": name, "required": required, "arguments": list(properties),
+            "description": description,
+        }
+        records.append({
+            "prompt": f"Describe the published PHOENIX tool contract for {name}.",
+            "completion": json.dumps(contract, ensure_ascii=False) +
+            "\nCheck the current registered schema, permissions and availability before executing. "
+            "A published contract is not a successful tool receipt.",
+        })
+    return records
+
+
+def academy(out):
+    text = CATALOG.read_text(encoding="utf-8")
+    records = catalog_examples(text)
+    if len(records) < 10:
+        raise ValueError("Insufficient published tool contracts")
+    out.mkdir(parents=True, exist_ok=False)
+    records.sort(key=lambda row: hashlib.sha256(row["prompt"].encode()).digest())
+    n = max(2, len(records) // 5)
+    for name, rows in [("eval.jsonl", records[:n]), ("train.jsonl", records[n:])]:
+        with (out / name).open("x", encoding="utf-8") as handle:
+            for row in rows:
+                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    write_json(out / "manifest.json", {
+        "catalogSha256": hashlib.sha256(text.encode()).hexdigest(),
+        "train": len(records) - n, "eval": n, "source": "published-tool-catalog",
+    })
+
+
+def read_examples(path):
+    if path.stat().st_size > 32 * 1024 * 1024:
+        raise ValueError("Dataset exceeds 32 MiB")
+    result = []
+    seen = set()
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if not isinstance(row, dict) or set(row) != {"prompt", "completion"}:
+                raise ValueError("Expected only prompt and completion fields")
+            prompt, completion = row["prompt"], row["completion"]
+            if not all(isinstance(x, str) and 0 < len(x.strip()) <= 16000
+                       for x in (prompt, completion)):
+                raise ValueError("Invalid example length")
+            key = " ".join(prompt.casefold().split())
+            if key in seen:
+                raise ValueError("Duplicate prompt")
+            seen.add(key)
+            result.append((prompt, completion))
+            if len(result) > 10000:
+                raise ValueError("Too many examples")
+    if not result:
+        raise ValueError("Empty dataset")
+    return result, seen
+
+
+def probe(model, torch, output):
+    if not model.is_dir():
+        raise ValueError("Use a local Hugging Face checkpoint directory, not GGUF or a URL")
+    config = json.loads((model / "config.json").read_text(encoding="utf-8"))
+    weights = sum(p.stat().st_size for p in model.glob("*.safetensors"))
+    if not weights:
+        raise ValueError("Local safetensors required")
+    free = total = 0
+    if torch.cuda.is_available():
+        free, total = torch.cuda.mem_get_info(0)
+    # Deliberately conservative, advisory estimate for unquantized checkpoints.
+    # Not a capability claim for already quantized or sparse models.
+    required = int(weights * 0.35) + 3 * GIB
+    resident = (not config.get("quantization_config") and
+                free >= required + 2 * GIB and total > 2 * GIB)
+    return {
+        "architecture": config.get("model_type", "unknown"),
+        "checkpointGiB": round(weights / GIB, 2),
+        "freeVramGiB": round(free / GIB, 2),
+        "totalVramGiB": round(total / GIB, 2),
+        "estimatedResidentGiB": round(required / GIB, 2),
+        "freeDiskGiB": round(shutil.disk_usage(output).free / GIB, 2),
+        "residentQLoRAAdmitted": resident,
+        "alternatives": ["streamed LoRA for explicitly supported architectures",
+                         "FSDP QLoRA with multiple compatible GPUs",
+                         "ZeRO CPU/NVMe offload with validated backend",
+                         "existing PHOENIX memory and skills without weight updates"],
+    }
+
+
+def encode_rows(tokenizer, rows, seq_len, torch):
+    encoded = []
+    for prompt, completion in rows:
+        if tokenizer.chat_template:
+            prefix = tokenizer.apply_chat_template(
+                [{"role": "user", "content": prompt}], tokenize=False,
+                add_generation_prompt=True)
+        else:
+            prefix = "Question: " + prompt + "\nAnswer: "
+        ids = tokenizer.encode(prefix, add_special_tokens=False)
+        answer = tokenizer.encode(completion, add_special_tokens=False)
+        if tokenizer.eos_token_id is not None:
+            answer.append(tokenizer.eos_token_id)
+        # Refuse truncation instead of silently changing a tool contract.
+        if not ids or not answer or len(ids) + len(answer) > seq_len:
+            raise ValueError("Example exceeds sequence budget; shorten reviewed examples or adjust --seq-len")
+        encoded.append((
+            torch.tensor([ids + answer], dtype=torch.long),
+            torch.tensor([[-100] * len(ids) + answer], dtype=torch.long),
+        ))
+    return encoded
+
+
+def heldout_loss(model, rows, torch):
+    model.eval()
+    losses = []
+    with torch.no_grad():
+        for ids, labels in rows:
+            value = model(input_ids=ids.to("cuda:0"), labels=labels.to("cuda:0")).loss
+            losses.append(float(value.detach().cpu()))
+    average = sum(losses) / len(losses)
+    if not math.isfinite(average):
+        raise ValueError("Non-finite validation loss")
+    return average
+
+
+def run_qlora(args, torch, report):
+    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+    from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+
+    train, train_keys = read_examples(args.train)
+    heldout, eval_keys = read_examples(args.eval)
+    if train_keys & eval_keys:
+        raise ValueError("Train/evaluation prompts overlap")
+    if len(heldout) < 2:
+        raise ValueError("At least two held-out examples are required")
+    free, total = torch.cuda.mem_get_info(0)
+    budget = min(int(total * 0.85), free - 2 * GIB)
+    if budget <= 0:
+        raise ValueError("GPU reserve unavailable")
+    torch.cuda.set_per_process_memory_fraction(budget / total, 0)
+    torch.manual_seed(42)
+    dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    tokenizer = AutoTokenizer.from_pretrained(
+        str(args.model), local_files_only=True, trust_remote_code=False)
+    training = encode_rows(tokenizer, train, args.seq_len, torch)
+    testing = encode_rows(tokenizer, heldout, args.seq_len, torch)
+    quant = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
+                               bnb_4bit_use_double_quant=True,
+                               bnb_4bit_compute_dtype=dtype)
+    model = AutoModelForCausalLM.from_pretrained(
+        str(args.model), quantization_config=quant, device_map={"": 0},
+        local_files_only=True, trust_remote_code=False, use_safetensors=True)
+    model.config.use_cache = False
+    model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+    baseline = heldout_loss(model, testing, torch)
+    model = get_peft_model(model, LoraConfig(
+        r=args.rank, lora_alpha=2 * args.rank, lora_dropout=0.05,
+        target_modules="all-linear", bias="none", task_type="CAUSAL_LM"))
+    trainable = [parameter for parameter in model.parameters() if parameter.requires_grad]
+    optimizer = torch.optim.AdamW(trainable, lr=1e-4)
+    model.train()
+    report("running", 0, args.steps, baselineLoss=baseline)
+    for step in range(args.steps):
+        optimizer.zero_grad(set_to_none=True)
+        total_loss = 0.0
+        for offset in range(args.accumulation):
+            ids, labels = training[(step * args.accumulation + offset) % len(training)]
+            loss = model(input_ids=ids.to("cuda:0"), labels=labels.to("cuda:0")).loss
+            value = float(loss.detach().cpu())
+            if not math.isfinite(value):
+                raise ValueError("Non-finite training loss")
+            (loss / args.accumulation).backward()
+            total_loss += value / args.accumulation
+        torch.nn.utils.clip_grad_norm_(trainable, 1.0, error_if_nonfinite=True)
+        optimizer.step()
+        report("running", step + 1, args.steps, loss=total_loss, baselineLoss=baseline,
+               peakVramMiB=torch.cuda.max_memory_allocated(0) / (1024 ** 2))
+    final = heldout_loss(model, testing, torch)
+    model.save_pretrained(str(args.output / "candidate"), safe_serialization=True)
+    write_json(args.output / "evaluation.json", {
+        "baselineLoss": baseline, "evalLoss": final,
+        "candidateOnly": True, "activationApproved": False,
+        "lossImproved": final < baseline,
+    })
+    report("completed", args.steps, args.steps, baselineLoss=baseline,
+           evalLoss=final, peakVramMiB=torch.cuda.max_memory_allocated(0) / (1024 ** 2))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    academy_parser = commands.add_parser("academy")
+    academy_parser.add_argument("output", type=Path)
+    for command in ("probe", "train"):
+        child = commands.add_parser(command)
+        child.add_argument("--model", type=Path, required=True)
+        child.add_argument("--output", type=Path, required=True)
+        if command == "train":
+            child.add_argument("--train", type=Path, required=True)
+            child.add_argument("--eval", type=Path, required=True)
+            child.add_argument("--reviewed-data", action="store_true", required=True)
+            child.add_argument("--report-telemetry", action="store_true")
+            child.add_argument("--steps", type=int, default=20)
+            child.add_argument("--seq-len", type=int, default=512)
+            child.add_argument("--rank", type=int, default=8)
+            child.add_argument("--accumulation", type=int, default=4)
+    args = parser.parse_args()
+    if args.command == "academy":
+        academy(args.output)
+        return
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    import torch
+    args.model = args.model.resolve()
+    args.output = args.output.resolve()
+    if args.output == args.model or args.model in args.output.parents:
+        raise ValueError("Output must be separate from the base checkpoint")
+    parent = args.output.parent
+    if not parent.is_dir():
+        raise ValueError("Output parent must already exist")
+    plan = probe(args.model, torch, parent)
+    print(json.dumps(plan, indent=2))
+    if args.command == "probe":
+        return
+    if not plan["residentQLoRAAdmitted"] or plan["freeDiskGiB"] < 4:
+        raise ValueError("Resident QLoRA not admitted. Use a validated streaming/distributed backend or memory learning.")
+    if not (1 <= args.steps <= 1000 and 128 <= args.seq_len <= 2048
+            and 1 <= args.rank <= 32 and 1 <= args.accumulation <= 16):
+        raise ValueError("Training limits exceeded")
+    home = Path(os.environ.get("DSH_HOME", "").strip() or Path.home() / ".dsh").expanduser().resolve()
+    telemetry = home / "telemetry" / "local-training.json"
+    lock = home / "telemetry" / "local-training.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Never launch competing workers. Stale locks require explicit owner inspection.
+    fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(str(os.getpid()))
+    last = {"step": 0, "totalSteps": args.steps}
+
+    def report(state, step, total, **metrics):
+        last.update(metrics, step=step, totalSteps=total, state=state,
+                    at=int(time.time() * 1000))
+        write_json(args.output / "status.json", last)
+        if args.report_telemetry:
+            write_json(telemetry, last)
+
+    try:
+        args.output.mkdir(exist_ok=False, mode=0o700)
+        report("running", 0, args.steps)
+        try:
+            run_qlora(args, torch, report)
+        except BaseException:
+            report("failed", last["step"], args.steps)
+            raise
+    finally:
+        lock.unlink()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(f"Local learning stopped: {type(exc).__name__}", file=sys.stderr)
+        sys.exit(1)
