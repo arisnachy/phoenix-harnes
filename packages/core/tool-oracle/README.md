@@ -2,6 +2,16 @@
 
 Model-facing, offline mathematical nucleus for bounded scientific forecasts and causal what-if scenarios. It **does not** claim to predict every possible future. Kira may invoke the tools after fetching evidence with existing research tools. The research and source-backed forecasting tools use the existing PHOENIX web provider. Source discovery/retrieval is not independent scientific authentication.
 
+## Forecast and audit inputs
+
+- oracle_scientific_forecast receives a JSON object containing a required source and mode.
+- free-fall calculates time for an ideal body initially at rest, ignoring drag.
+- rgb-light performs explicitly linear additive RGB channel mixing, **not** pigment mixing.
+- time-series takes equispaced numeric history, an integer horizon (1–30 steps), stepHours, lastObservedAt and unit; compares persistence with linear drift using walk-forward tests and an empirical 80% nominal interval. The model selection and interval are **not an independent holdout**.
+- causal-scenario evaluates a user-supplied acyclic graph of linear structural equations and optionally a do-style intervention. Coefficients are **not** learned or causally identified.
+- oracle_audit_prediction accepts numeric observed outcomes after the target horizon; returns an absolute error, labeled as **unverified report**, never certified truth.
+- oracle_forecast_scorecard reads local append-only records.
+
 ## Example
 
 Use oracle_scientific_forecast with inputJson:
@@ -14,6 +24,7 @@ Model-supplied sources are **not verified**; do not pass personal health records
 ## Checks
 
 node --experimental-strip-types --test packages/core/tool-oracle/tests/*.mjs
+
 
 ## Investigación universal y porcentaje fundamentado
 - `oracle_research_forecast(question,targetAt)` usa el proveedor web real de PHOENIX para investigar cualquier pregunta sobre un acontecimiento futuro: aporta fuentes, fechas y tareas de verificación. No autentica fuentes ni inventa probabilidades.
@@ -38,6 +49,7 @@ The focused CI suite exercises the actual CSV parser, source retrieval adapter, 
 The additional `oracle_forecast_public_event_csv` tool accepts a HTTPS CSV with five explicitly mapped columns: unique case identifier, signal timestamp, resolved outcome timestamp, binary prior signal (0/1 or true/false), and binary realized outcome. A measurable future question, target timestamp, and CURRENT observed binary signal are also required. At least 80 prior cases are needed; the engine uses 70/30 chronology, purges training cases whose outcome was unresolved when holdout began, evaluates Brier against a simple base rate, and abstains if the model does not beat it. Resolutions must occur after the signal and not be in the future; datasets are hashed and provenance is displayed beside the probability in the same native chat card. The engine cannot independently certify data authenticity, cohort comparability, or causal identification. A published CSV is evidence of retrieval, not conclusive proof of source truth.
 
 For one-off events, questions without repeatable historical outcomes, or cases with insufficient/poorly calibrated data, ORÁCULO explicitly abstains from printing a numeric probability.
+
 
 ## ORÁCULO · Universal scientific intelligence and elegant charts
 
@@ -64,13 +76,19 @@ All first-party UI is schema-bounded and rendered through PHOENIX GenerativeCanv
 
 ## Model Experience
 
-- oracle_scientific_forecast receives a JSON object containing a required source and mode.
-- free-fall calculates time for an ideal body initially at rest, ignoring drag.
-- rgb-light performs explicitly linear additive RGB channel mixing, **not** pigment mixing.
-- time-series takes equispaced numeric history, an integer horizon (1–30 steps), stepHours, lastObservedAt and unit; compares persistence with linear drift using walk-forward tests and an empirical 80% nominal interval. The model selection and interval are **not an independent holdout**.
-- causal-scenario evaluates a user-supplied acyclic graph of linear structural equations and optionally a do-style intervention. Coefficients are **not** learned or causally identified.
-- oracle_audit_prediction accepts numeric observed outcomes after the target horizon; returns an absolute error, labeled as **unverified report**, never certified truth.
-- oracle_forecast_scorecard reads local append-only records.
+### Scientific forecasting and audit tools
+
+#### What the model sees
+
+The model calls `oracle_scientific_forecast` with a mode and evidence source and receives a bounded result with assumptions, uncertainty and explicit limitations; `oracle_audit_prediction` records unverified observations and `oracle_forecast_scorecard` returns local audit summaries.
+
+#### Token effect
+
+Tool definitions and returned forecast evidence contribute request and result tokens; source data should be bounded to the task rather than repeated in conversation.
+
+#### KV Cache effect
+
+Stable tool definitions may reuse a provider's cached prefix; new source observations and forecast results change the dynamic request content, and this package does not control provider cache retention.
 
 ## Known Limitations and Deferred Work
 
