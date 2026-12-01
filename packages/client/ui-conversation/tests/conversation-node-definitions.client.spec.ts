@@ -504,6 +504,30 @@ describe('built-in conversation node Definitions', () => {
     expect(tail.reason).toEqual(reason)
   })
 
+  it.each([
+    { args: {}, isError: false, mime: 'application/vnd.phoenix.visual+json', expected: true },
+    { args: { continueAfterDisplay: true }, isError: false, mime: 'application/vnd.phoenix.visual+json', expected: false },
+    { args: {}, isError: true, mime: 'application/vnd.phoenix.visual+json', expected: false },
+    { args: {}, isError: false, mime: 'text/plain', expected: false },
+  ])('only recognizes a successful self-contained chart as terminal: $expected', ({ args, isError, mime, expected }) => {
+    const message = toolResult('chart-1', 'chart ready')
+    message.content[0]!.isError = isError
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'tool/call', { turn: 1, step: 1, callId: 'chart-1', name: 'phoenix_visualize', arguments: JSON.stringify(args) }),
+      at(4, 'tool/result', { turn: 1, step: 1, message,
+        meta: { artifact: { id: 'phoenix-visual:chart-1', mime, title: 'Chart',
+          data: { visualType: 'chart', chartType: 'line', data: [{ month: 'Jan', value: 1 }] }, executable: false } },
+      }, { surfaceOp: 'append' }),
+      at(5, 'step/end', { turn: 1, step: 1 }),
+      at(6, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ])
+    const tail = node(snapshot(value), 'turn-tail')?.data as TurnTailChatData
+    expect(tail.closing).toBeNull()
+    expect(tail.terminalVisual === true).toBe(expected)
+  })
+
   it('keeps branching unavailable when a tool result follows the closing Assistant', () => {
     const value = assembler([
       at(1, 'turn/start', { turn: 1 }),
