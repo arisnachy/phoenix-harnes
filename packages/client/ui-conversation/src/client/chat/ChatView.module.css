@@ -976,3 +976,33 @@
     font-size: 15px;
   }
 }
+
+/* Long thinking turns: decorative, randomized gesture variants on the existing rig.
+   The activity label, timer, canvas size and actual tool poses never change. */
+.livingMascot[data-thinking-gesture='glance'] .mascotHead { animation: finix-thinking-glance 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='glance'] .mascotPupils { animation: finix-thinking-eyes 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='chin'] .mascotHead { animation: finix-thinking-tilt 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='chin'] .mascotWingRight { animation: finix-chin 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='focus'] .mascotHead { animation: finix-thinking-focus 3.8s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='focus'] .mascotPupils { animation: finix-read-look 3s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='scratch'] .mascotWingRight { animation: finix-thinking-scratch 3s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='scratch'] .mascotHead { animation: finix-thinking-tilt 3s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='stretch'] .mascotBody { animation: finix-thinking-stretch 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='stretch'] .mascotWingLeft { animation: finix-thinking-wing-left 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='stretch'] .mascotWingRight { animation: finix-thinking-wing-right 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='spark'] .mascotHead { animation: finix-thinking-spark 3.6s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='spark'] .mascotPupils { transform: translate(2px,-3px); animation: none; }
+.livingMascot[data-thinking-gesture='spark'] .mascotWingRight { animation: finix-gesture 3.6s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='coffee'] .mascotHead { animation: finix-thinking-sip 4s ease-in-out infinite; }
+.livingMascot[data-thinking-gesture='coffee'] .mascotWingRight { animation: finix-hold 4s ease-in-out infinite; }
+@keyframes finix-thinking-glance { 0%,100% { transform: none; } 28% { transform: rotate(-10deg); } 70% { transform: rotate(9deg); } }
+@keyframes finix-thinking-eyes { 0%,100% { transform: none; } 28% { transform: translate(-3px,-2px); } 70% { transform: translate(3px,-2px); } }
+@keyframes finix-thinking-tilt { 0%,100% { transform: none; } 40%,65% { transform: rotate(-12deg); } }
+@keyframes finix-thinking-focus { 0%,100% { transform: none; } 45% { transform: translateY(3px) rotate(3deg); } }
+@keyframes finix-thinking-scratch { 0%,100% { transform: none; } 30%,65% { transform: translate(-3px,-11px) rotate(-42deg); } 45%,55% { transform: translate(-2px,-9px) rotate(-34deg); } }
+@keyframes finix-thinking-stretch { 0%,100% { transform: none; } 45% { transform: translateY(-3px) scale(.98,1.045); } }
+@keyframes finix-thinking-wing-left { 0%,100% { transform: none; } 45% { transform: rotate(32deg); } }
+@keyframes finix-thinking-wing-right { 0%,100% { transform: none; } 45% { transform: rotate(-32deg); } }
+@keyframes finix-thinking-spark { 0%,100% { transform: none; } 45% { transform: rotate(-7deg) translateY(-2px); } }
+@keyframes finix-thinking-sip { 0%,100% { transform: none; } 45%,65% { transform: translate(2px,3px) rotate(7deg); } }
+@media (prefers-reduced-motion: reduce) { .livingMascot, .livingMascot * { animation: none !important; } }

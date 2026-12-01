@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import type { TurnProgress } from './turn-progress.ts'
 import css from './ChatView.module.css'
 
@@ -27,10 +28,48 @@ export function mascotPose(progress: TurnProgress): MascotPose {
   }
 }
 
+/** Decorative gestures only: never change the observed activity or tool pose. */
+export const THINKING_GESTURES = ['ponder', 'glance', 'chin', 'focus', 'scratch', 'stretch', 'spark', 'coffee'] as const
+export type ThinkingGesture = typeof THINKING_GESTURES[number]
+
+/** Choose a different gesture, even with a repeated random sample. */
+export function nextThinkingGesture(previous: ThinkingGesture, sample = Math.random()): ThinkingGesture {
+  const choices = THINKING_GESTURES.filter(gesture => gesture !== previous)
+  return choices[Math.max(0, Math.min(choices.length - 1, Math.floor(sample * choices.length)))] ?? 'ponder'
+}
+
+/** Vary long thinking animations locally, without model calls or a new activity event. */
+function useThinkingGesture(pose: MascotPose): ThinkingGesture {
+  const [gesture, setGesture] = useState<ThinkingGesture>('ponder')
+  useEffect(() => {
+    if (pose !== 'thinking') return
+    const motion = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const clear = (): void => { if (timer !== undefined) clearTimeout(timer); timer = undefined }
+    const schedule = (delay: number): void => {
+      timer = setTimeout(() => {
+        setGesture(previous => nextThinkingGesture(previous))
+        schedule(6000 + Math.floor(Math.random() * 5000))
+      }, delay)
+    }
+    const reset = (): void => {
+      clear()
+      setGesture('ponder')
+      if (!motion?.matches) schedule(5000)
+    }
+    reset()
+    motion?.addEventListener?.('change', reset)
+    return () => { clear(); motion?.removeEventListener?.('change', reset) }
+  }, [pose])
+  return gesture
+}
+
 /** Local SVG rig: fixed canvas and independent eyes, head, wings, tail and props. */
 export function LivingMascot({ pose, large = false }: { readonly pose: MascotPose; readonly large?: boolean }) {
+  const gesture = useThinkingGesture(pose)
   return (
     <svg viewBox="0 0 120 108" className={css.livingMascot} data-mascot-pose={pose}
+      data-thinking-gesture={pose === 'thinking' ? gesture : undefined}
       data-large={large ? 'true' : undefined} aria-hidden="true" focusable="false">
       <ellipse className={css.mascotShadow} cx="60" cy="101" rx="32" ry="3" fill="#9d582d" opacity=".12" />
       <g className={css.mascotBody}>
@@ -79,9 +118,9 @@ export function LivingMascot({ pose, large = false }: { readonly pose: MascotPos
           <path className={css.mascotBeak} d="M53 55Q60 68 67 55Z" fill="#86351c"/>
           <path d="M51 55Q60 45 69 55 60 60 51 55" fill="#ffb931"/>
         </g>
-        {(pose === 'ready' || pose === 'thinking') && <g className={css.mascotProp}>
+        {(pose === 'ready' || (pose === 'thinking' && gesture !== 'coffee')) && <g className={css.mascotProp}>
           <path d="M77 71Q85 52 71 61L65 68" fill="#ffad36"/>
-          <g fill="#df8b39"><circle cx="95" cy="19" r="2"/><circle cx="103" cy="13" r="3"/><circle cx="113" cy="8" r="3.5"/></g>
+          <g opacity={pose === 'thinking' && gesture === 'spark' ? 0 : 1} fill="#df8b39"><circle cx="95" cy="19" r="2"/><circle cx="103" cy="13" r="3"/><circle cx="113" cy="8" r="3.5"/></g>
         </g>}
         {(pose === 'code' || pose === 'browse') && <g>
           <rect x="29" y="65" width="63" height="34" rx="4" fill="#8e9baa"/>
@@ -132,8 +171,8 @@ export function LivingMascot({ pose, large = false }: { readonly pose: MascotPos
         </g>}
         {pose === 'listen' && <g fill="#8495a5" stroke="#8495a5" strokeWidth="4"><path d="M26 47a34 34 0 0 1 68 0" fill="none"/><rect x="22" y="42" width="9" height="18" rx="4"/><rect x="89" y="42" width="9" height="18" rx="4"/></g>}
         {pose === 'talk' && <g className={css.mascotProp} fill="none" stroke="#d68d40" strokeWidth="2.5" strokeLinecap="round"><path d="M99 43q10 8 0 16M106 38q15 13 0 26"/></g>}
-        {pose === 'idea' && <g className={css.mascotProp}><circle cx="105" cy="18" r="9" fill="#ffce52"/><path d="M102 26h6m-5 3h4" stroke="#9e7850" strokeWidth="2" strokeLinecap="round"/></g>}
-        {pose === 'coffee' && <g><path d="M84 75q14-2 12 8-1 7-12 7" fill="none" stroke="#b78960" strokeWidth="3"/><rect x="64" y="72" width="23" height="22" rx="5" fill="#fff5df"/><ellipse cx="75.5" cy="73" rx="10" ry="3" fill="#98633c"/><path className={css.mascotProp} d="M72 66q-4-5 0-10M80 66q-4-5 0-10" fill="none" stroke="#ac9887" strokeWidth="1.8" strokeLinecap="round"/></g>}
+        {(pose === 'idea' || (pose === 'thinking' && gesture === 'spark')) && <g className={css.mascotProp}><circle cx="105" cy="18" r="9" fill="#ffce52"/><path d="M102 26h6m-5 3h4" stroke="#9e7850" strokeWidth="2" strokeLinecap="round"/></g>}
+        {(pose === 'coffee' || (pose === 'thinking' && gesture === 'coffee')) && <g><path d="M84 75q14-2 12 8-1 7-12 7" fill="none" stroke="#b78960" strokeWidth="3"/><rect x="64" y="72" width="23" height="22" rx="5" fill="#fff5df"/><ellipse cx="75.5" cy="73" rx="10" ry="3" fill="#98633c"/><path className={css.mascotProp} d="M72 66q-4-5 0-10M80 66q-4-5 0-10" fill="none" stroke="#ac9887" strokeWidth="1.8" strokeLinecap="round"/></g>}
         {pose === 'sleep' && <g className={css.mascotProp} fill="#c09469" fontSize="10" fontWeight="bold"><text x="95" y="27">z</text><text x="105" y="16">z</text></g>}
         {(pose === 'settled' || pose === 'celebrate') && <g className={css.mascotProp} fill="#fbc34c"><path d="M99 10l3 8 8 3-8 3-3 8-3-8-8-3 8-3Z"/><path d="M13 25l2 5 5 2-5 2-2 5-2-5-5-2 5-2Z"/></g>}
       </g>
