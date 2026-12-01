@@ -71,7 +71,7 @@ export class IdleLearningScheduler {
     this.idleSince = Date.now()
     if (this.child !== undefined) {
       this.interrupted = true
-      this.child.kill()
+      this.child.kill('SIGKILL')
     }
   }
 
@@ -130,6 +130,25 @@ export class IdleLearningScheduler {
             }
             const status = object(readSmall(resolve(output, 'status.json')))
             const state = interrupted ? 'interrupted' : code === 0 && status?.state === 'completed' ? 'completed' : 'failed'
+            if (state !== 'completed' && status?.state === 'running') {
+              const updated = { ...status, state: 'failed', at: Date.now() }
+              await writeFileAtomic(resolve(output, 'status.json'), JSON.stringify(updated), { mode: 0o600, dirMode: 0o700 })
+              const latestPath = dshHomePath('telemetry', 'local-training.json')
+              const latest = object(readSmall(latestPath))
+              if (typeof status.runId === 'string' && latest?.runId === status.runId) {
+                await writeFileAtomic(latestPath, JSON.stringify(updated), { mode: 0o600, dirMode: 0o700 })
+              }
+              const historyPath = dshHomePath('telemetry', 'local-training-history.json')
+              try {
+                if (statSync(historyPath).size <= 1_048_576) {
+                  const history: unknown = JSON.parse(readFileSync(historyPath, 'utf8'))
+                  if (Array.isArray(history)) {
+                    const rows = history.slice(0, 32).map(row => object(row)?.runId === status.runId ? updated : row)
+                    await writeFileAtomic(historyPath, JSON.stringify(rows), { mode: 0o600, dirMode: 0o700 })
+                  }
+                }
+              } catch { /* Preserve unrelated history if the report cannot be reconciled. */ }
+            }
             await writeFileAtomic(receiptPath, JSON.stringify({ state, at: Date.now() }), { mode: 0o600, dirMode: 0o700 })
           } finally {
             this.child = undefined
