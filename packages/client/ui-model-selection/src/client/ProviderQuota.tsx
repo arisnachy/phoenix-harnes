@@ -129,7 +129,7 @@ export function ActiveProviderQuota({ wide, directory, authorization }: {
   const detail = `${name} · ${route.model} · ${quota.scope}${quota.groups.length ? ' · ' + quota.groups.join(', ') : ''}`
   return <span className={wide ? css.activeQuotaWide : css.activeQuotaRail} title={detail} role="group" aria-label={detail}>
     <span className={css.activeQuotaIdentity}>
-      {mark && <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" style={{ color: '#' + mark.hex }}><path d={mark.path} fill="currentColor" /></svg>}
+      {mark && <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" style={{ color: '#' + mark.hex }}><path d={mark.path} transform={mark.transform} fill="currentColor" /></svg>}
       <span>{wide ? name : route.provider === 'google-antigravity' || route.provider === 'google-account' ? 'AGY' : route.provider === 'openai-codex' ? 'Codex' : route.provider === 'phoenix-local' ? 'Local' : name.split(/[\s-]+/u)[0]}</span>
     </span>
     {quota.meters.length === 0 ? <QuotaHint quota={quota} /> : <span className={css.activeQuotaMeters}>

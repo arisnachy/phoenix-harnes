@@ -4,7 +4,7 @@ import { localModelBrandMark, providerBrandMark } from '../src/client/presentati
 
 describe('provider identity and quota routing', () => {
   const entries = [
-    { key: 'llm-pi-ai/openai-codex', telemetry: { provider: 'Codex', primaryLimit: { usedPercent: 100, windowDurationMins: 300 } } },
+    { key: 'subagent-codex/account', telemetry: { provider: 'Codex', primaryLimit: { usedPercent: 100, windowDurationMins: 300 } } },
     { key: 'llm-pi-ai/google-account', telemetry: { provider: 'Google Antigravity CLI', quotaGroups: [
       { name: 'Gemini Models', buckets: [{ id: 'gemini-5h', remainingPercent: 78, durationMinutes: 300 }] },
       { name: 'Claude Models', buckets: [{ id: 'claude-5h', remainingPercent: 12, durationMinutes: 300 }] },
@@ -29,5 +29,7 @@ describe('provider identity and quota routing', () => {
     expect(localModelBrandMark('kimi-k2', '')?.slug).toBe('kimi')
     expect(localModelBrandMark('minimax-m2', '')?.slug).toBe('minimax')
     expect(providerBrandMark('chatgpt-web', 'ChatGPT Web')?.slug).toBe('openai')
+    expect(providerBrandMark('google-antigravity', 'Google Antigravity')?.slug).toBe('antigravity')
+    expect(localModelBrandMark('gemma-4', '')?.asset).toContain('gemma-mark.png')
   })
 })
