@@ -47,18 +47,33 @@ function diagnosticMiddle(text: string, head: number, tail: number, budget: numb
   const heading = '\n[Exact terminal diagnostics from omitted middle]\n'
   if (budget <= codePointLength(heading)) return ''
   const points = Array.from(text)
-  const middle = points.slice(head, points.length - tail).join('')
-  // Drop boundary fragments so every retained diagnostic is a complete line.
-  const lines = middle.split(/\r?\n/u).slice(1, -1)
+  const end = points.length - tail
+  const lines = points.slice(head, end).join('').split(/\r?\n/u)
+  // Retain boundary lines only when they are complete in the original output.
+  if (head > 0 && points[head - 1] !== '\n') lines.shift()
+  if (end < points.length && points[end] !== '\n' && !(points[end] === '\r' && points[end + 1] === '\n')) lines.pop()
+  const precise: string[] = []
+  const general: string[] = []
   const seen = new Set<string>()
-  let output = heading
   for (const line of lines) {
-    if (!/\b(?:error|fatal|failed|exception|traceback|panic|out of memory|assertion)\b/iu.test(line) || seen.has(line)) continue
-    if (codePointLength(line) > 512 || codePointLength(output) + codePointLength(line) + 1 > budget) continue
+    if (seen.has(line) || codePointLength(line) > 512) continue
+    if (/\b(?:0 errors?|0 failures?|0 failed)\b/iu.test(line) && !/\b(?:fatal|exception|panic|traceback)\b/iu.test(line)) continue
+    if (/\b(?:error\s+[A-Z]+\d+|[A-Z][A-Za-z]*Error:|fatal|panic|out of memory)\b/iu.test(line)
+      || /(?:\(\d+,\d+\)|:\d+:\d+).*?\b(?:error|failed|warning)\b/iu.test(line)
+      || /^\s*(?:at\s+.+:\d+:\d+\)?|File ".+", line \d+)/u.test(line)) precise.push(line)
+    else if (/\b(?:error|fatal|failed|exception|traceback|panic|out of memory|assertion)\b/iu.test(line)) general.push(line)
+    else continue
     seen.add(line)
-    output += line + '\n'
   }
-  return seen.size > 0 ? output : ''
+  let output = heading
+  let remaining = budget - codePointLength(heading)
+  for (const line of [...precise, ...general]) {
+    const cost = codePointLength(line) + 1
+    if (cost > remaining) continue
+    output += line + '\n'
+    remaining -= cost
+  }
+  return output === heading ? '' : output
 }
 
 /** Deterministic head/middle/tail pruning for current tool-result surface nodes. */
