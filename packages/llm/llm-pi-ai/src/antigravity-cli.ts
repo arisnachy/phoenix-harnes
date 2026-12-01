@@ -54,7 +54,19 @@ function decodePhoenixResponse(response: string): unknown {
   // Recover only text from a trailing frame. Tool calls require a whole envelope.
   try {
     const final = JSON.parse(text.slice(lastLine + 1).trim()) as { kind?: unknown; text?: unknown } | null
-    return final?.kind === 'final' && typeof final.text === 'string' ? final : undefined
+    if (final?.kind !== 'final' || typeof final.text !== 'string') return undefined
+    // Never lose a complete declarative UI emitted before the trailing frame.
+    // Only preserve explicit UI fences; the client remains the schema boundary.
+    const prefix = text.slice(0, lastLine)
+    const ui = [...prefix.matchAll(/\x60{3}generative-ui[ \t]*\r?\n([\s\S]*?)\x60{3}/gi)]
+      .filter(match => {
+        try {
+          const value = JSON.parse(match[1] ?? '') as { component?: unknown; version?: unknown } | null
+          return value?.version === 1 && typeof value.component === 'string'
+        } catch { return false }
+      })
+      .map(match => match[0]).filter(block => !final.text!.includes(block))
+    return ui.length ? { ...final, text: [final.text, ...ui].join('\n\n') } : final
   } catch { return undefined }
 }
 
