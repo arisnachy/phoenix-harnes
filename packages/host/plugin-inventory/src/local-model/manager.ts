@@ -61,6 +61,9 @@ export interface LocalModelRuntimeManagerDependencies {
   speculativeNgram?: boolean
   /** Explicitly verified draft candidate for this exact target model. */
   prepareDflashDraft?(modelId: string): Promise<string | undefined>
+  resolveLearnedAdapter?(modelId: string, modelPath: string): Promise<string | undefined>
+  resolveLearnedThreads?(modelId: string, modelPath: string, logicalCpus: number): Promise<number | undefined>
+  rejectLearnedAdapter?(modelId: string, adapter: string): Promise<void>
   /** Prepare a verified GPU runtime candidate. */
   prepareAcceleratedRuntime?(): Promise<string | undefined>
   /** Available logical CPUs, honoring OS affinity where supported. */
@@ -546,7 +549,12 @@ class RuntimeManager implements LocalModelRuntimeManager {
     this.publishPhase('starting')
     const port = await this.dependencies.allocatePort()
     const base = `http://127.0.0.1:${String(port)}`
-    const cpu = localCpuThreadProfile(this.dependencies.availableCpuThreads?.() ?? availableParallelism())
+    const logicalCpus = this.dependencies.availableCpuThreads?.() ?? availableParallelism()
+    const defaultCpu = localCpuThreadProfile(logicalCpus)
+    const learnedThreads = await this.dependencies.resolveLearnedThreads?.(model.id, modelPath, logicalCpus).catch(() => undefined)
+    const cpu = learnedThreads !== undefined && Number.isSafeInteger(learnedThreads) && learnedThreads >= 1
+      && learnedThreads <= Math.min(16, Math.max(1, logicalCpus - 1))
+      ? { generation: learnedThreads, prefill: learnedThreads } : defaultCpu
     const args = [
       '--model', modelPath,
       '--host', '127.0.0.1',
@@ -599,10 +607,18 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
     const speculativeFlags = draft !== undefined ? ['--spec-type', 'draft-dflash', '--spec-draft-model', draft]
       : roomForSpeculation && this.dependencies.speculativeNgram === true ? ['--spec-type', 'ngram-simple'] : []
-    const launchCandidates = speculativeFlags.length > 0
+    const ordinaryCandidates = speculativeFlags.length > 0
       ? candidates.flatMap(candidate => [
         { ...candidate, flags: [...candidate.flags, ...speculativeFlags] }, candidate,
       ]) : candidates
+    const learned = await this.dependencies.resolveLearnedAdapter?.(model.id, modelPath).catch(() => undefined)
+    // LoRA and speculative decoding are not assumed interoperable. Try the
+    // evaluated candidate without speculation, then the unmodified base.
+    const launchCandidates = learned === undefined ? ordinaryCandidates : [
+      ...candidates.map(candidate => ({ ...candidate, flags: [...candidate.flags, '--lora', learned] })),
+      ...ordinaryCandidates,
+    ]
+    let triedLearned = false
     let lastError: unknown
     for (const candidate of launchCandidates) {
       if (!await admit(candidate) || (candidate.flags.includes('--spec-type') && this.dependencies.freeMemoryBytes() < required + MEMORY_HEADROOM_BYTES)) {
@@ -610,6 +626,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
         continue
       }
       let handle: LocalServerHandle | undefined
+      const usingLearned = learned !== undefined && candidate.flags.includes('--lora')
+      if (usingLearned) triedLearned = true
       try {
         this.publishPhase('starting')
         handle = this.dependencies.spawnServer(candidate.executable, [...args, ...candidate.flags], (processError) => {
@@ -623,6 +641,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
           const publicError: LocalModelRuntimeError = { code: exitFault.code, message: exitFault.message }
           const { pid: _pid, port: _port, baseUrl: _baseUrl, progress: _progress, ...rest } = this.current
           this.publish({ ...rest, phase: 'error', error: publicError })
+          if (usingLearned && learned !== undefined) void this.dependencies.rejectLearnedAdapter?.(model.id, learned).catch(() => undefined)
         })
         this.server = handle
         await this.dependencies.probeHealth(base, HEALTH_TIMEOUT_MS)
@@ -636,6 +655,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
           baseUrl: `${base}/v1`,
           ...(pid === undefined ? {} : { pid }),
         })
+        if (!usingLearned && triedLearned && learned !== undefined) {
+          await this.dependencies.rejectLearnedAdapter?.(model.id, learned).catch(() => undefined)
+        }
         return this.snapshot()
       } catch (error) {
         lastError = error

@@ -34,6 +34,8 @@ import { prepareLocalOpenClawGateway } from './openclaw-gateway-setup.ts'
 import { readClawHubCatalog } from './clawhub-catalog.ts'
 import { clawHubInstall, clawHubState, prepareClawHubCli } from './clawhub-marketplace.ts'
 import { TokenTelemetryCollector } from './telemetry.ts'
+import { IdleLearningScheduler } from './local-learning-scheduler.ts'
+import type {} from '@phoenix-ai/dsh-agent'
 import { PluginEnablementStore } from './plugin-enablement.ts'
 import { readTelegramBotState, saveTelegramBot, removeTelegramBot, TelegramInbox } from './telegram-bot.ts'
 import { theOddsApiConnectorState, configureTheOddsApiConnector, disconnectTheOddsApiConnector } from './odds-api-connector.ts'
@@ -206,6 +208,22 @@ export class PluginInventoryGateway extends TypertRemoteService {
     ctx.effect(() => () => { this.openClawChat.cancel() }, 'OpenClaw conversation cleanup')
     // One receiver owned by this Host service, shared by all Settings RPCs.
     this.telemetry = new TokenTelemetryCollector()
+    const idleLearning = new IdleLearningScheduler(async () => {
+      // Missing agent registry is not evidence of inactivity.
+      const agents = (ctx.get as (key: string) => unknown)('agents') as {
+        list(): readonly { readonly status: string }[]
+      } | undefined
+      if (agents === undefined || agents.list().some(agent => agent.status !== 'idle')) return false
+      const local = (await this.localModel).snapshot()
+      return local.phase === 'ready' || local.phase === 'not-installed' || local.phase === 'error'
+    })
+    ctx.on('agent/status', ({ status }) => {
+      if (status !== 'idle') idleLearning.activity()
+    }, { global: true })
+    ctx.effect(() => {
+      idleLearning.start()
+      return async () => { await idleLearning.stop() }
+    }, 'owner-opt-in idle local learning')
     void ctx.effect(() => {
       this.schedulePluginRestore()
       return () => undefined
