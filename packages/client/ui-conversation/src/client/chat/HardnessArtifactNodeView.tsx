@@ -6,7 +6,7 @@ import styles from './HardnessArtifactNodeView.module.css'
 
 /** ChatGPT-style inline artifact card. It never owns or replaces the conversation surface. */
 export const HardnessArtifactNodeView = memo(function HardnessArtifactNodeView({
-  node, runArtifact, renderMessageImages, loadImage,
+  node, runArtifact, renderMessageImages, loadImage, t,
 }: ChatNodeViewProps<'hardness-artifact'>) {
   const artifact = node.data
   const [result, setResult] = useState<Readonly<Record<string, unknown>> | undefined>(artifact.result)
@@ -29,7 +29,7 @@ export const HardnessArtifactNodeView = memo(function HardnessArtifactNodeView({
       data-hardness-artifact={artifact.artifactId}
       data-artifact-mime={artifact.mime}
     >
-      <div className={`${styles.body} ${universal.kind === 'html' ? styles.bodyHtml : ''}`}>
+      <div className={`${styles.body} ${universal.kind === 'html' && universal.mime !== 'application/vnd.phoenix.comic+html' ? styles.bodyHtml : ''}`}>
         <span className={styles.visuallyHidden}>{artifact.mime}</span>
         <UniversalArtifactSurface
           artifact={{ ...universal, executable: artifact.executable, ...result === undefined ? {} : { result } }}
@@ -47,6 +47,7 @@ export const HardnessArtifactNodeView = memo(function HardnessArtifactNodeView({
             : {}}
           onStop={() => {}}
           renderMessageImages={renderMessageImages}
+          t={t}
           {...loadImage === undefined ? {} : { loadImage }}
         />
       </div>
