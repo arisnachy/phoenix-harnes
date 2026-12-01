@@ -171,3 +171,17 @@ describe('adaptive independent design review guidance', () => {
     })
   }
 })
+
+
+describe('local-first engineering guidance', () => {
+  it('preserves local routing, bounded evidence and real verification in both languages', () => {
+    const english = renderHardnessProtocol('en')
+    const spanish = renderHardnessProtocol('es')
+    expect(english).toContain('bounded local search, LSP when available')
+    expect(english).toContain('never escalate to cloud or send code to third parties')
+    expect(english).toContain('Run targeted tests, inspect the diff')
+    expect(spanish).toContain('búsqueda local acotada, LSP si está disponible')
+    expect(spanish).toContain('no escales a cloud ni envíes código a terceros')
+    expect(spanish).toContain('Ejecuta pruebas dirigidas, revisa el diff')
+  })
+})
