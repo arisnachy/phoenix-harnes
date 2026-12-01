@@ -7,6 +7,8 @@ mutation. QLoRA requires an installed compatible torch/transformers/peft/
 bitsandbytes environment. The probe is advisory; hardware tests are required.
 """
 import argparse
+from importlib.metadata import version
+import uuid
 import hashlib
 import json
 import math
@@ -131,8 +133,12 @@ def probe(model, torch, output):
     required = int(weights * 0.35) + 3 * GIB
     resident = (not config.get("quantization_config") and
                 free >= required + 2 * GIB and total > 2 * GIB)
+    architecture = config.get("model_type", "unknown")
+    streamed = architecture in ("qwen3_5", "qwen4_exp") and not config.get("quantization_config")
     return {
-        "architecture": config.get("model_type", "unknown"),
+        "architecture": architecture,
+        "streamedLoRAAdmitted": bool(streamed and free >= 4 * GIB and shutil.disk_usage(output).free >= weights * 1.2 + 4 * GIB),
+        "architectureSupportedForStreaming": bool(streamed),
         "checkpointGiB": round(weights / GIB, 2),
         "freeVramGiB": round(free / GIB, 2),
         "totalVramGiB": round(total / GIB, 2),
@@ -216,6 +222,10 @@ def run_qlora(args, torch, report):
         r=args.rank, lora_alpha=2 * args.rank, lora_dropout=0.05,
         target_modules="all-linear", bias="none", task_type="CAUSAL_LM"))
     trainable = [parameter for parameter in model.parameters() if parameter.requires_grad]
+    trainable_count = sum(p.numel() for p in trainable)
+    processed_tokens = 0
+    processed_examples = 0
+    started = time.monotonic()
     optimizer = torch.optim.AdamW(trainable, lr=1e-4)
     model.train()
     report("running", 0, args.steps, baselineLoss=baseline)
@@ -229,10 +239,15 @@ def run_qlora(args, torch, report):
             if not math.isfinite(value):
                 raise ValueError("Non-finite training loss")
             (loss / args.accumulation).backward()
+            processed_tokens += int((labels[:, 1:] != -100).sum().item())
+            processed_examples += 1
             total_loss += value / args.accumulation
         torch.nn.utils.clip_grad_norm_(trainable, 1.0, error_if_nonfinite=True)
         optimizer.step()
         report("running", step + 1, args.steps, loss=total_loss, baselineLoss=baseline,
+               trainableParameters=trainable_count, trainedTokens=processed_tokens,
+               trainedExamples=processed_examples, evalExamples=len(testing),
+               trainingSeconds=time.monotonic() - started,
                peakVramMiB=torch.cuda.max_memory_allocated(0) / (1024 ** 2))
     final = heldout_loss(model, testing, torch)
     model.save_pretrained(str(args.output / "candidate"), safe_serialization=True)
@@ -243,6 +258,92 @@ def run_qlora(args, torch, report):
     })
     report("completed", args.steps, args.steps, baselineLoss=baseline,
            evalLoss=final, peakVramMiB=torch.cuda.max_memory_allocated(0) / (1024 ** 2))
+
+
+def streamed_loss(trainer, rows, torch):
+    # AirLLM 4.0.1 exposes training but no public loss-only method. Use the
+    # version-matched streaming forward path, never train_step on holdout.
+    from airllm.chunked_ce import chunked_linear_cross_entropy
+    values = []
+    with torch.no_grad():
+        for ids, labels in rows:
+            ids = ids.to(trainer.device)
+            labels = labels.to(trainer.device)
+            mask = torch.ones_like(ids)
+            hidden, extras = trainer._embed_and_context(ids, mask)
+            for layer in range(trainer._n_decoder_layers()):
+                hidden = trainer._run_streamed(("decoder", layer), hidden, extras, grad=False)
+            hidden = trainer._run_streamed(("norm",), hidden, extras, grad=False)
+            value = float(chunked_linear_cross_entropy(
+                hidden[:, :-1, :], trainer.layers[-1].weight, labels[:, 1:],
+                chunk_size=trainer.ce_chunk_size).detach().cpu())
+            if not math.isfinite(value):
+                raise ValueError("Non-finite streamed validation loss")
+            values.append(value)
+    return sum(values) / len(values)
+
+
+def run_streamed(args, torch, report, architecture):
+    # Explicitly restricted to the API and architectures inspected upstream.
+    if version("airllm") != "4.0.1":
+        raise ValueError("Install the reviewed AirLLM 4.0.1 backend")
+    from airllm.airllm_lora import AirLLMLoRA, AirLLMLoRAQwen4Exp
+    train, train_keys = read_examples(args.train)
+    heldout, eval_keys = read_examples(args.eval)
+    if train_keys & eval_keys or len(heldout) < 2:
+        raise ValueError("Separate evaluation dataset required")
+    from transformers import AutoTokenizer
+    tokenizer = AutoTokenizer.from_pretrained(
+        str(args.model), local_files_only=True, trust_remote_code=False)
+    training = encode_rows(tokenizer, train, args.seq_len, torch)
+    testing = encode_rows(tokenizer, heldout, args.seq_len, torch)
+    free, total = torch.cuda.mem_get_info(0)
+    budget = min(int(total * 0.85), free - 2 * GIB)
+    if budget <= 0:
+        raise ValueError("GPU reserve unavailable")
+    torch.cuda.set_per_process_memory_fraction(budget / total, 0)
+    torch.manual_seed(42)
+    cls = AirLLMLoRAQwen4Exp if architecture == "qwen4_exp" else AirLLMLoRA
+    trainer = cls(str(args.model), device="cuda:0", max_seq_len=args.seq_len,
+                  lora_r=args.rank, lora_alpha=2 * args.rank,
+                  delete_original=False, prefetching=False,
+                  layer_shards_saving_path=str(args.output / "shards"))
+    baseline = streamed_loss(trainer, testing, torch)
+    started = time.monotonic()
+    processed = 0
+    report("running", 0, args.steps, baselineLoss=baseline, evalExamples=len(testing))
+    for index in range(args.steps):
+        ids, labels = training[index % len(training)]
+        value = trainer.train_step(ids, labels=labels, attention_mask=torch.ones_like(ids))
+        if not math.isfinite(value):
+            raise ValueError("Non-finite streamed training loss")
+        processed += int((labels[:, 1:] != -100).sum().item())
+        report("running", index + 1, args.steps, loss=value, baselineLoss=baseline,
+               trainedTokens=processed, trainedExamples=index + 1,
+               trainingSeconds=time.monotonic() - started,
+               peakVramMiB=torch.cuda.max_memory_allocated(0) / (1024 ** 2))
+    final = streamed_loss(trainer, testing, torch)
+    trainer.save_adapter(str(args.output / "candidate.pt"))
+    write_json(args.output / "evaluation.json", {
+        "baselineLoss": baseline, "evalLoss": final, "evalExamples": len(testing),
+        "candidateOnly": True, "activationApproved": False, "lossImproved": final < baseline,
+    })
+    report("completed", args.steps, args.steps, baselineLoss=baseline, evalLoss=final,
+           peakVramMiB=torch.cuda.max_memory_allocated(0) / (1024 ** 2))
+
+
+def update_history(path, sample):
+    """Persist a bounded series of actual worker receipts; never raw examples."""
+    prior = []
+    try:
+        if path.stat().st_size <= 1024 * 1024:
+            prior = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    if not isinstance(prior, list):
+        prior = []
+    prior = [row for row in prior if isinstance(row, dict) and row.get("runId") != sample["runId"]]
+    write_json(path, [sample] + prior[:31])
 
 
 def main():
@@ -259,6 +360,8 @@ def main():
             child.add_argument("--eval", type=Path, required=True)
             child.add_argument("--reviewed-data", action="store_true", required=True)
             child.add_argument("--report-telemetry", action="store_true")
+            child.add_argument("--backend", choices=("auto", "qlora", "airllm"), default="auto")
+            child.add_argument("--model-label", default=None, help="Optional public model label, never an absolute path")
             child.add_argument("--steps", type=int, default=20)
             child.add_argument("--seq-len", type=int, default=512)
             child.add_argument("--rank", type=int, default=8)
@@ -281,8 +384,14 @@ def main():
     print(json.dumps(plan, indent=2))
     if args.command == "probe":
         return
-    if not plan["residentQLoRAAdmitted"] or plan["freeDiskGiB"] < 4:
-        raise ValueError("Resident QLoRA not admitted. Use a validated streaming/distributed backend or memory learning.")
+    backend = args.backend
+    if backend == "auto":
+        backend = "qlora" if plan["residentQLoRAAdmitted"] else "airllm"
+    if plan["freeDiskGiB"] < 4 or not (
+            plan["residentQLoRAAdmitted"] if backend == "qlora" else plan["streamedLoRAAdmitted"]):
+        raise ValueError("No admitted training backend. Use memory learning or a validated distributed backend.")
+    if backend == "airllm" and args.accumulation != 1:
+        raise ValueError("Streamed LoRA uses one example per optimizer step; set --accumulation 1")
     if not (1 <= args.steps <= 1000 and 128 <= args.seq_len <= 2048
             and 1 <= args.rank <= 32 and 1 <= args.accumulation <= 16):
         raise ValueError("Training limits exceeded")
@@ -294,20 +403,35 @@ def main():
     fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     with os.fdopen(fd, "w") as handle:
         handle.write(str(os.getpid()))
-    last = {"step": 0, "totalSteps": args.steps}
+    # Local label and configuration fingerprint, not a hash of every base weight.
+    config_digest = hashlib.sha256((args.model / "config.json").read_bytes()).hexdigest()
+    label = args.model_label or plan["architecture"]
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", label):
+        label = "local-model"
+    last = {"step": 0, "totalSteps": args.steps, "runId": uuid.uuid4().hex,
+            "model": label, "configId": config_digest, "backend": backend, "curve": []}
+    start = time.monotonic()
 
     def report(state, step, total, **metrics):
         last.update(metrics, step=step, totalSteps=total, state=state,
-                    at=int(time.time() * 1000))
+                    elapsedSeconds=time.monotonic() - start, at=int(time.time() * 1000))
+        if state == "running" and "loss" in metrics:
+            points = last["curve"]
+            points.append({"step": step, "loss": metrics["loss"]})
+            last["curve"] = points[-60:]
         write_json(args.output / "status.json", last)
         if args.report_telemetry:
             write_json(telemetry, last)
+            update_history(telemetry.with_name("local-training-history.json"), last)
 
     try:
         args.output.mkdir(exist_ok=False, mode=0o700)
         report("running", 0, args.steps)
         try:
-            run_qlora(args, torch, report)
+            if backend == "airllm":
+                run_streamed(args, torch, report, plan["architecture"])
+            else:
+                run_qlora(args, torch, report)
         except BaseException:
             report("failed", last["step"], args.steps)
             raise
