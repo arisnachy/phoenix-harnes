@@ -9,10 +9,17 @@ type CognitiveOperationResult =
   | GroundedResult
   | SolveResult
   | ScheduleResult
+  | ObservationResult
   | { operation: 'analyze'; status: 'completed'; calls: number; leaves: Array<{ id: string; finding: string }>; synthesis: string; sourceCoverage: string[]; independentTruthVerification: false; nativeContextExtended: false }
   | { operation: 'experiment' | 'optimize'; candidate?: string; status: 'completed'; calls: number; cases: Array<{ id: string; baselinePass: boolean; candidatePass: boolean }>; baselinePasses: number; candidatePasses: number; regressions: string[]; verdict: 'candidate-improved-on-supplied-cases' | 'retain-baseline'; promoted: false; independentDatasetVerified: false; metric: 'trimmed-exact-match' }
 
 
+
+type ObservationResult = {
+  operation: 'observe'; status: 'completed'; calls: 0;
+  observations: Array<{ key: string; state: 'missing' | 'stale' | 'conflicting' | 'reported'; value?: string; sourceIds: string[] }>;
+  independentTruthVerification: false; executionAuthorized: false
+}
 
 type ScheduleResult = {
   operation: 'schedule'; status: 'completed'; calls: 0;
@@ -91,6 +98,35 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
     return text(answer, limit)
   }
 
+
+  if (operation === 'observe') {
+    signal.throwIfAborted()
+    const now = Date.now()
+    const maxAgeMs = input.maxAgeMs ?? 60_000
+    if (typeof maxAgeMs !== 'number' || !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1000 || maxAgeMs > 3_600_000) throw new Error('COGNITIVE_INVALID_OBSERVATION_AGE')
+    const keys = list(input.keys, 1, 24, id)
+    if (new Set(keys).size !== keys.length) throw new Error('COGNITIVE_DUPLICATE_ID')
+    const rows = distinct(list(input.observations, 0, 48, value => {
+      const row = object(value)
+      const observedAt = row.observedAt
+      if (typeof observedAt !== 'number' || !Number.isSafeInteger(observedAt) || observedAt < 0 || observedAt > now) throw new Error('COGNITIVE_INVALID_OBSERVATION_TIME')
+      return { id: id(row.id), key: id(row.key), source: id(row.source), value: text(row.value, 240), observedAt }
+    }))
+    if (rows.some(row => !keys.includes(row.key))) throw new Error('COGNITIVE_UNKNOWN_OBSERVATION_KEY')
+    const observations: ObservationResult['observations'] = keys.map(key => {
+      const matching = rows.filter(row => row.key === key)
+      const fresh = matching.filter(row => now - row.observedAt <= maxAgeMs)
+      if (fresh.length === 0) return { key, state: matching.length === 0 ? 'missing' : 'stale', sourceIds: matching.map(row => row.id) }
+      // Older values from the same observer are superseded; equal-time conflicts remain visible.
+      const latest = fresh.filter(row => !fresh.some(other => other.source === row.source && other.observedAt > row.observedAt))
+      const values = new Set(latest.map(row => row.value))
+      const sourceIds = latest.map(row => row.id)
+      const value = latest[0]?.value
+      if (values.size !== 1 || value === undefined) return { key, state: 'conflicting', sourceIds }
+      return { key, state: 'reported', value, sourceIds }
+    })
+    return { operation, status: 'completed', calls: 0, observations, independentTruthVerification: false, executionAuthorized: false }
+  }
 
   if (operation === 'schedule') {
     signal.throwIfAborted()
@@ -334,17 +370,17 @@ export function createCognitiveWorker(runtime: Runtime, parent: Agent): Worker {
 export function createCognitiveExecutionTool(runtime?: Runtime): ToolDefinition {
   return defineTool({
     name: 'phoenix_cognitive_execute',
-    description: 'Run actual sequential fresh-model analysis of 2-6 authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate one candidate from separate training examples and evaluate it on held-out cases. Ground: select up to three supplied fragments and check literal evidence with bounded retries. Solve: explore up to four sequential solution strategies, score against supplied deterministic checks, and reject regressions. Schedule: deterministically validate a task dependency graph, identify ready tasks and reject cycles with zero extra inference calls. Inherited tools filtered; no automatic promotion or provider fallback. Results are observations, not independent truth verification.',
+    description: 'Run actual sequential fresh-model analysis of 2-6 authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate one candidate from separate training examples and evaluate it on held-out cases. Ground: select up to three supplied fragments and check literal evidence with bounded retries. Solve: explore up to four sequential solution strategies, score against supplied deterministic checks, and reject regressions. Schedule: deterministically validate a task dependency graph, identify ready tasks and reject cycles with zero extra inference calls. Observe: reconcile caller-supplied timestamped observations, flag stale/missing/conflicting state and never attest live access. Inherited tools filtered; no automatic promotion or provider fallback. Results are observations, not independent truth verification.',
     parameters: {
-      operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize', 'ground', 'solve', 'schedule'], required: true },
+      operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize', 'ground', 'solve', 'schedule', 'observe'], required: true },
       request: { type: 'object', required: true, additionalProperties: true,
-        description: 'analyze: {task,units:[{id,content}]}; experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}]}. ground: {task,units:[{id,content}],effort?:instant|adaptive|deep|expert}; solve: {task,checks:[{id,kind:exact|contains|excludes,expected}],maxCalls?:1-4}; use only genuinely known reference values, not invented answers. schedule: {tasks:[{id,dependencies:[id]}],completed?:[{id,evidence}]}; caller-supplied completion references are not verified; never use this as execution authorization. Use non-sensitive authorized data only; a fresh worker is not global-memory isolation.' },
+        description: 'analyze: {task,units:[{id,content}]}; experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}]}. ground: {task,units:[{id,content}],effort?:instant|adaptive|deep|expert}; solve: {task,checks:[{id,kind:exact|contains|excludes,expected}],maxCalls?:1-4}; use only genuinely known reference values, not invented answers. schedule: {tasks:[{id,dependencies:[id]}],completed?:[{id,evidence}]}; caller-supplied completion references are not verified; never use this as execution authorization. observe: {keys:[id],observations:[{id,key,source,value,observedAt}],maxAgeMs?:1000-3600000}; timestamps are Unix milliseconds, only real read-back receipts, not predictions. Use non-sensitive authorized data only; a fresh worker is not global-memory isolation.' },
     },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text' as const, text: value }] },
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(120_000)])
-      if (args.operation === 'schedule') return JSON.stringify(await executeCognitiveOperation(args.operation, args.request, async () => { throw new Error('COGNITIVE_SCHEDULE_MUST_NOT_INFER') }, signal))
+      if (args.operation === 'schedule' || args.operation === 'observe') return JSON.stringify(await executeCognitiveOperation(args.operation, args.request, async () => { throw new Error('COGNITIVE_DETERMINISTIC_MUST_NOT_INFER') }, signal))
       if (runtime === undefined || exec.agent === undefined) throw new Error('COGNITIVE_RUNTIME_UNAVAILABLE')
       return JSON.stringify(await executeCognitiveOperation(args.operation, args.request, createCognitiveWorker(runtime, exec.agent), signal))
     },
