@@ -263,3 +263,46 @@ describe('bounded cognitive strategy search', () => {
     expect(worker).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('deterministic cognitive dependency scheduling', () => {
+  const tasks = [
+    { id: 'publish', dependencies: ['test', 'review'] },
+    { id: 'review', dependencies: ['build'] },
+    { id: 'build', dependencies: [] },
+    { id: 'test', dependencies: ['build'] },
+  ]
+  it('orders dependent tasks and identifies only currently ready work without model calls', async () => {
+    const worker = vi.fn(async () => 'unused')
+    expect(await executeCognitiveOperation('schedule', { tasks }, worker, signal())).toMatchObject({
+      calls: 0, waves: [['build'], ['review', 'test'], ['publish']], ready: ['build'],
+      blocked: ['publish', 'review', 'test'], completionEvidenceVerified: false, executionAuthorized: false,
+    })
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('recomputes ready work from reported completion references, not assumed success', async () => {
+    const worker = vi.fn(async () => 'unused')
+    expect(await executeCognitiveOperation('schedule', { tasks, completed: [{ id: 'build', evidence: 'receipt-1' }] }, worker, signal()))
+      .toMatchObject({ ready: ['review', 'test'], blocked: ['publish'], completed: ['build'], completionEvidenceVerified: false })
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('rejects cycles, missing dependencies, duplicate dependencies and inconsistent completions', async () => {
+    const worker = vi.fn(async () => 'unused')
+    for (const [raw, error] of [
+      [{ tasks: [{ id: 'a', dependencies: ['b'] }, { id: 'b', dependencies: ['a'] }] }, 'COGNITIVE_DEPENDENCY_CYCLE'],
+      [{ tasks: [{ id: 'a', dependencies: ['missing'] }] }, 'COGNITIVE_UNKNOWN_DEPENDENCY'],
+      [{ tasks: [{ id: 'a', dependencies: ['a', 'a'] }] }, 'COGNITIVE_DUPLICATE_DEPENDENCY'],
+      [{ tasks, completed: [{ id: 'publish', evidence: 'claim' }] }, 'COGNITIVE_INCONSISTENT_COMPLETION'],
+      [{ tasks, completed: [{ id: 'missing', evidence: 'claim' }] }, 'COGNITIVE_UNKNOWN_COMPLETION'],
+    ] as const) await expect(executeCognitiveOperation('schedule', raw, worker, signal())).rejects.toThrow(error)
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('honors cancellation and handles all tasks reported complete', async () => {
+    const worker = vi.fn(async () => 'unused')
+    const controller = new AbortController()
+    controller.abort()
+    await expect(executeCognitiveOperation('schedule', { tasks }, worker, controller.signal)).rejects.toThrow()
+    expect(await executeCognitiveOperation('schedule', { tasks, completed: tasks.map(task => ({ id: task.id, evidence: 'receipt-' + task.id })) }, worker, signal()))
+      .toMatchObject({ ready: [], blocked: [], waves: [], calls: 0 })
+    expect(worker).not.toHaveBeenCalled()
+  })
+})
