@@ -291,3 +291,36 @@ describe('terminal diagnostic retention', () => {
     expect(prune.pruneSession(session).pruned).toHaveLength(0)
   })
 })
+
+
+describe('local-first diagnostic selection', () => {
+  it('prioritizes exact compiler locations over repeated generic errors, within budget', () => {
+    const prune = service({ thresholdChars: 180, headChars: 0, tailChars: 0 })
+    const exact = 'src/app.ts(42,7): error TS2322: invalid type'
+    const text = ['0 errors', ...Array.from({ length: 20 }, (_, i) => 'error generic retry ' + i), exact, exact].join('\n')
+    const session = Session.create(SessionId('local-evidence'))
+    appendToolStep(session, 1, 'priority', [{ type: 'text', text }])
+    session.append('turn/start', { turn: 2 })
+    const result = prune.pruneSession(session)
+    const projected = JSON.stringify(session.deriveMessages())
+    expect(projected).toContain(exact)
+    expect(projected.split(exact)).toHaveLength(2)
+    expect(projected).not.toContain('0 errors')
+    expect(result.pruned[0]?.charsAfter).toBeLessThanOrEqual(180)
+    expect(Session.create(session.id, [...session.events]).deriveMessages()).toEqual(session.deriveMessages())
+  })
+
+  it('preserves exact stack locations and rejects incomplete boundary fragments', () => {
+    const prune = service({ thresholdChars: 200, headChars: 7, tailChars: 8 })
+    const stack = '    at compile (src/app.ts:42:7)'
+    const text = 'prefix error TS1234: partial\n' + 'x'.repeat(300) + '\n' + stack + '\n' + 'y'.repeat(300) + '\nerror TS9999: suffix cut'
+    const session = Session.create(SessionId('local-boundaries'))
+    appendToolStep(session, 1, 'boundary', [{ type: 'text', text }])
+    session.append('turn/start', { turn: 2 })
+    prune.pruneSession(session)
+    const projected = JSON.stringify(session.deriveMessages())
+    expect(projected).toContain(stack)
+    expect(projected).not.toContain('TS1234')
+    expect(projected).not.toContain('TS9999')
+  })
+})
