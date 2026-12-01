@@ -2,7 +2,6 @@ name: PHOENIX isolated candidate repair gates
 on:
   push:
     branches: ['integration/phoenix-unified-20261201']
-    paths: ['.github/workflows/phoenix-unification-repair.yml']
 permissions:
   contents: read
 concurrency:
@@ -102,6 +101,7 @@ jobs:
           fi
           echo "candidate=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
   focused:
+    needs: publish-isolated
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -109,6 +109,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ needs.publish-isolated.outputs.candidate }}
           persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
@@ -164,3 +165,29 @@ jobs:
       - run: pnpm run build
       - run: pnpm run check:ci:windows-blocking
       - run: pnpm run check:ci:windows-complete
+  promotion-evidence:
+    needs: [publish-isolated, focused, static, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.publish-isolated.outputs.candidate }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify candidate still contains both current production histories
+        shell: bash
+        env:
+          CANDIDATE: ${{ needs.publish-isolated.outputs.candidate }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main refs/heads/stable:refs/remotes/origin/stable refs/heads/integration/phoenix-unified-20261201:refs/remotes/origin/integration/phoenix-unified-20261201
+          git merge-base --is-ancestor origin/main "$CANDIDATE"
+          git merge-base --is-ancestor origin/stable "$CANDIDATE"
+          test "$(git rev-parse origin/integration/phoenix-unified-20261201)" = "$CANDIDATE"
+          echo "Candidate: $CANDIDATE" >> "$GITHUB_STEP_SUMMARY"
+          echo "MAIN: $(git rev-parse origin/main)" >> "$GITHUB_STEP_SUMMARY"
+          echo "STABLE: $(git rev-parse origin/stable)" >> "$GITHUB_STEP_SUMMARY"
+          echo "All isolated gates passed; no production ref was changed." >> "$GITHUB_STEP_SUMMARY"
