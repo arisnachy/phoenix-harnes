@@ -412,8 +412,8 @@ describe('ModelSelect reasoning effort', () => {
     ] as const
     for (const [name, slug] of expectedMarks) {
       const logos = screen.getAllByRole('img', { name: `${name} logo` })
-      const mark = logos.flatMap(logo => [...logo.querySelectorAll(`svg[data-provider-mark="${slug}"]`)]).at(0)
-      expect(mark?.querySelector('path')?.getAttribute('d')).toBeTruthy()
+      const mark = logos.flatMap(logo => [...logo.querySelectorAll(`[data-provider-mark="${slug}"]`)]).at(0)
+      expect(mark?.getAttribute('src') ?? mark?.querySelector('path')?.getAttribute('d')).toBeTruthy()
     }
     expect(screen.queryByRole('alert')).toBeNull()
 
@@ -698,8 +698,8 @@ describe('Phoenix Local installed model branding', () => {
     expect(group.textContent).not.toContain('🔥')
     const gemma = screen.getByRole('menuitemradio', { name: 'Gemma 4 E2B' })
     const qwen = screen.getByRole('menuitemradio', { name: 'Qwen 3.5 2B' })
-    expect(gemma.querySelector('svg[data-provider-mark="gemma"] image')).not.toBeNull()
-    expect(qwen.querySelector('svg[data-provider-mark="qwen"]')).not.toBeNull()
+    expect(gemma.querySelector('img[data-provider-mark="gemma"]')).not.toBeNull()
+    expect(qwen.querySelector('[data-provider-mark="qwen"]')).not.toBeNull()
     expect(gemma.getAttribute('aria-checked')).toBe('true')
     fireEvent.click(qwen)
     await waitFor(() => { expect(select).toHaveBeenCalledWith({ provider: 'phoenix-local', model: 'ollama:qwen3.5:2b' }) })

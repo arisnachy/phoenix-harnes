@@ -22,6 +22,11 @@ import {
   siXiaomi,
   siZdotai,
 } from 'simple-icons'
+import { coreBrandSvg } from './brand-assets-core.ts'
+import { cloudBrandSvg } from './brand-assets-cloud.ts'
+import { localBrandSvg } from './brand-assets-local.ts'
+import { mediaBrandSvg } from './brand-assets-media.ts'
+import { extraBrandSvg } from './brand-assets-extra.ts'
 
 /**
  * Fénix Eclipse is the display name; phoenix-auto remains the stable orchestration route ID.
@@ -105,6 +110,69 @@ const PROVIDER_MARKS: readonly ProviderMark[] = [
   providerMark(['vercel'], siVercel),
 ]
 
+const svgAssets = { ...coreBrandSvg, ...cloudBrandSvg, ...localBrandSvg, ...mediaBrandSvg, ...extraBrandSvg }
+const bundledMark = (slug: string, aliases: readonly string[], assetKey: string, fallbackSlug = slug): ProviderMark => {
+  const fallback = PROVIDER_MARKS.find(mark => mark.slug === fallbackSlug)
+  const svg = svgAssets[assetKey]
+  return {
+    aliases, slug, hex: fallback?.hex ?? '53565A', path: fallback?.path ?? '',
+    ...(fallback?.transform === undefined ? {} : { transform: fallback.transform }),
+    ...(svg === undefined ? {} : { asset: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg) }),
+  }
+}
+
+// The source revision and license are pinned in the brand-assets modules.
+// Monochrome vectors remain available when a multicolor asset fails to decode.
+const EXTENDED_MARKS: readonly ProviderMark[] = [
+  bundledMark('antigravity', ['google-antigravity', 'google-account', 'antigravity'], 'antigravity-color'),
+  bundledMark('codex', ['openai-codex', 'codex'], 'codex-color', 'openai'),
+  bundledMark('anthropic', ['anthropic', 'claude', 'claude-code'], 'claude-color'),
+  bundledMark('googlegemini', ['google', 'gemini', 'vertex', 'google-vertex', 'gemini-cli'], 'gemini-color'),
+  bundledMark('qwen', ['qwen', 'qwen-code'], 'qwen-color'),
+  bundledMark('groq', ['groq'], 'groq'),
+  bundledMark('grok', ['grok'], 'grok'),
+  bundledMark('xai', ['xai', 'x.ai', 'x-ai'], 'xai'),
+  bundledMark('azureai', ['azure', 'azure-ai', 'azure-openai', 'azure-ai-foundry'], 'azureai-color'),
+  bundledMark('bedrock', ['bedrock', 'amazon-bedrock', 'aws-bedrock'], 'bedrock-color'),
+  bundledMark('cerebras', ['cerebras'], 'cerebras-color'),
+  bundledMark('cohere', ['cohere'], 'cohere-color'),
+  bundledMark('deepinfra', ['deepinfra'], 'deepinfra-color'),
+  bundledMark('fireworks', ['fireworks', 'fireworks-ai'], 'fireworks-color'),
+  bundledMark('together', ['together', 'together-ai'], 'together-color'),
+  bundledMark('replicate', ['replicate'], 'replicate'),
+  bundledMark('openrouter', ['openrouter'], 'openrouter'),
+  bundledMark('lmstudio', ['lmstudio', 'lm-studio'], 'lmstudio'),
+  bundledMark('dolphin', ['dolphin'], 'dolphin'),
+  bundledMark('microsoft', ['microsoft', 'phi'], 'microsoft-color'),
+  bundledMark('internlm', ['internlm'], 'internlm-color'),
+  bundledMark('hunyuan', ['hunyuan', 'tencent-hunyuan'], 'hunyuan-color'),
+  bundledMark('baichuan', ['baichuan'], 'baichuan-color'),
+  bundledMark('huggingface', ['huggingface', 'hugging-face', 'hf'], 'huggingface-color'),
+  bundledMark('fal', ['fal', 'fal-ai'], 'fal-color'),
+  bundledMark('elevenlabs', ['elevenlabs'], 'elevenlabs'),
+  bundledMark('flux', ['flux', 'black-forest-labs', 'bfl'], 'flux'),
+  bundledMark('kling', ['kling', 'kling-ai'], 'kling-color'),
+  bundledMark('runway', ['runway'], 'runway'),
+  bundledMark('suno', ['suno'], 'suno'),
+  bundledMark('comfyui', ['comfyui', 'comfy-ui'], 'comfyui-color'),
+  bundledMark('midjourney', ['midjourney'], 'midjourney'),
+  bundledMark('sambanova', ['sambanova', 'samba-nova'], 'sambanova-color'),
+  bundledMark('chutes', ['chutes'], 'chutes'),
+  bundledMark('siliconcloud', ['siliconflow', 'siliconcloud', 'silicon-flow'], 'siliconcloud-color'),
+  bundledMark('openai', ['openai', 'chatgpt', 'chatgpt-web'], 'openai'),
+  bundledMark('nvidia', ['nvidia', 'nim', 'nvidia-nim'], 'nvidia-color'),
+  bundledMark('mistralai', ['mistral', 'mistral-ai'], 'mistral-color'),
+  bundledMark('deepseek', ['deepseek'], 'deepseek-color'),
+]
+const ALL_BRAND_MARKS = [...EXTENDED_MARKS, ...PROVIDER_MARKS]
+const normalizeBrand = (value: string): string =>
+  value.trim().toLowerCase().replace(/[_.\s/]+/gu, '-').replace(/-+/gu, '-')
+const brandBySlug = (slug: string): ProviderMark | undefined => ALL_BRAND_MARKS.find(mark => mark.slug === slug)
+const exactBrand = (value: string): ProviderMark | undefined => {
+  const normalized = normalizeBrand(value)
+  return ALL_BRAND_MARKS.find(mark => mark.aliases.some(alias => normalizeBrand(alias) === normalized))
+}
+
 const canonicalToken = (token: string): string => {
   const lower = token.toLowerCase()
   if (lower === 'deepseek') return 'DeepSeek'
@@ -174,54 +242,90 @@ export function presentModel(name: string, description?: string): ModelPresentat
   }
 }
 
-const providerHaystack = (providerId: string, providerName: string): string =>
-  `${providerId} ${providerName}`.toLowerCase().replace(/[_./-]+/g, ' ')
-
-const providerAliasMatches = (haystack: string, alias: string): boolean => {
-  const tokens = haystack.split(/\s+/)
-  return alias.toLowerCase().split(/\s+/).every(token => tokens.includes(token))
-}
-
 /**
- * Resolve a provider id/name to its packaged official mark, if known.
- * @param providerId Adapter-provided provider id.
- * @param providerName Adapter-provided provider display name.
- * @returns Packaged provider mark, or undefined for an unknown provider.
+ * Resolve route identity first, then an exact display name. Never match an arbitrary
+ * substring such as "openai-compatible" in an unrelated gateway.
  */
 export function providerBrandMark(providerId: string, providerName: string): ProviderMark | undefined {
-  const haystack = providerHaystack(providerId, providerName)
-  return PROVIDER_MARKS.find(candidate => candidate.aliases.some(alias => providerAliasMatches(haystack, alias)))
+  const id = normalizeBrand(providerId)
+  const route = exactBrand(id)
+  if (route !== undefined) return route
+  const variant = id.replace(/-(?:official|api|oauth|cli|cloud|free|web|local)$/u, '')
+  if (variant !== id) {
+    const mark = exactBrand(variant)
+    if (mark !== undefined) return mark
+  }
+  return exactBrand(providerName)
 }
 
-/**
- * Return the offline fallback glyph for an unknown provider.
- * @param providerName Provider display name.
- * @returns The first alphanumeric character, or '?' when none exists.
- */
+/** A stable neutral glyph when neither a verified model nor provider mark exists. */
 export function providerInitial(providerName: string): string {
   return providerName.match(/[\p{L}\p{N}]/u)?.[0]?.toUpperCase() ?? '?'
 }
 
-/**
- * Resolve known local model families independently of the shared local route.
- * @param modelId - Stable local model identifier.
- * @param modelName - Adapter-provided model label.
- * @returns The packaged family mark, or undefined for an unknown family.
- */
-export function localModelBrandMark(modelId: string, modelName: string): ProviderMark | undefined {
-  const label = `${modelId} ${modelName}`.toLowerCase()
-  // Original Gemma icon: google-deepmind/gemma@92a84b68456f73221f881860892beaed06d6e895 docs/images/favicon.png.
-  if (/gemma/u.test(label)) return { ...providerMark(['gemma'], siGoogle), slug: 'gemma', asset: new URL('./gemma-mark.png', import.meta.url).href }
-  if (/gemini/u.test(label)) return providerMark(['gemini'], siGoogle)
-  if (/qwen/u.test(label)) return providerMark(['qwen'], siQwen)
-  if (/deepseek/u.test(label)) return providerMark(['deepseek'], siDeepseek)
-  if (/llama/u.test(label)) return providerMark(['llama'], siMeta)
-  if (/mistral|mixtral|codestral|devstral/u.test(label)) return providerMark(['mistral'], siMistralai)
-  if (/gpt[-_ ]?oss|whisper/u.test(label)) return openAiMark
-  if (/kimi/u.test(label)) return providerMark(['kimi'], siKimi)
-  if (/minimax/u.test(label)) return providerMark(['minimax'], siMinimax)
-  if (/glm|chatglm/u.test(label)) return providerMark(['zai'], siZdotai)
-  if (/nemotron/u.test(label)) return providerMark(['nvidia'], siNvidia)
-  if (/xiaomi|mimo/u.test(label)) return providerMark(['xiaomi'], siXiaomi)
+const FAMILY_MARKS: readonly [RegExp, string][] = [
+  [/^gemma(?:\d|$)/u, 'gemma'],
+  [/^gemini(?:\d|$)/u, 'google'],
+  [/^qwen(?:\d|$)/u, 'qwen'],
+  [/^deepseek(?:\d|$)/u, 'deepseek'],
+  [/^llama(?:\d|$)/u, 'meta'],
+  [/^(?:mistral|mixtral|codestral|devstral|ministral)(?:\d|$)/u, 'mistralai'],
+  [/^(?:gpt|whisper|dall|sora|o1|o3|o4)(?:\d|$)/u, 'openai'],
+  [/^claude(?:\d|$)/u, 'anthropic'],
+  [/^kimi(?:\d|$)/u, 'kimi'],
+  [/^minimax(?:\d|$)/u, 'minimax'],
+  [/^(?:glm|chatglm)(?:\d|$)/u, 'zdotai'],
+  [/^nemotron(?:\d|$)/u, 'nvidia'],
+  [/^(?:xiaomi|mimo)(?:\d|$)/u, 'xiaomi'],
+  [/^grok(?:\d|$)/u, 'grok'],
+  [/^phi(?:\d|$)/u, 'microsoft'],
+  [/^dolphin(?:\d|$)/u, 'dolphin'],
+  [/^internlm(?:\d|$)/u, 'internlm'],
+  [/^hunyuan(?:\d|$)/u, 'hunyuan'],
+  [/^baichuan(?:\d|$)/u, 'baichuan'],
+  [/^(?:command|aya)(?:\d|$)/u, 'cohere'],
+  [/^flux(?:\d|$)/u, 'flux'],
+  [/^kling(?:\d|$)/u, 'kling'],
+]
+const gemmaMark: ProviderMark = {
+  ...providerMark(['gemma'], siGoogle), slug: 'gemma', asset: new URL('./gemma-mark.png', import.meta.url).href,
+}
+function modelFamily(value: string): ProviderMark | undefined {
+  const tokens = value.toLowerCase().split(/[^a-z0-9]+/u).filter(Boolean)
+  // Prefer the first specific family in the model identifier, not a base family
+  // casually mentioned later in the description.
+  for (const token of tokens) {
+    const family = FAMILY_MARKS.find(([pattern]) => pattern.test(token))?.[1]
+    if (family === 'gemma') return gemmaMark
+    if (family === 'google') return providerMark(['gemini'], siGoogle)
+    if (family !== undefined) return brandBySlug(family)
+  }
   return undefined
+}
+
+/** Recognize known local families while keeping unknown custom artifacts unbranded. */
+export function localModelBrandMark(modelId: string, modelName: string): ProviderMark | undefined {
+  return modelFamily(modelId) ?? modelFamily(modelName)
+}
+
+const AGGREGATORS = new Set(['openrouter', 'opencode', 'huggingface', 'nvidia', 'deepinfra', 'fireworks', 'together', 'replicate', 'groq', 'cerebras', 'chutes', 'siliconcloud', 'sambanova', 'bedrock', 'azureai'])
+
+/** Provider rows retain their route brand; model rows can show a known author. */
+export function modelBrandMark(providerId: string, providerName: string, modelId?: string, modelName?: string): ProviderMark | undefined {
+  const route = providerBrandMark(providerId, providerName)
+  if (modelId === undefined && modelName === undefined) return route
+  if (providerId === 'phoenix-local' || route?.slug === 'lmstudio' || route?.slug === 'ollama') {
+    const family = localModelBrandMark(modelId ?? '', modelName ?? '')
+    if (family !== undefined) return family
+    // Local engine fallback must be explicit in the catalog identifier.
+    const engine = (modelId ?? '').split(':')[0] ?? ''
+    return exactBrand(engine) ?? route
+  }
+  if (route !== undefined && AGGREGATORS.has(route.slug)) {
+    const author = (modelId ?? '').split('/')[0] ?? ''
+    const authorMark = (modelId ?? '').includes('/') ? exactBrand(author) : undefined
+    return authorMark ?? modelFamily(modelId ?? '') ?? route
+  }
+  if (route?.slug === 'antigravity') return modelFamily(modelId ?? '') ?? route
+  return route
 }

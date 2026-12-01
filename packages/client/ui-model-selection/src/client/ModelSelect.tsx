@@ -30,9 +30,10 @@ import {
 import type { PropsLocale } from '@phoenix-ai/dsh-client-ui-slots'
 import type { ModelSelectInjected } from './slots.ts'
 import {
-  isPhoenixAutoRouting, localModelBrandMark, presentModel, providerBrandMark, providerInitial, type ModelPresentation,
+  isPhoenixAutoRouting, modelBrandMark, presentModel, type ModelPresentation,
 } from './presentation.ts'
 import css from './ModelSelect.module.css'
+import { BrandGlyph } from './BrandGlyph.tsx'
 import { projectProviderQuota, QuotaHint, useProviderQuota } from './ProviderQuota.tsx'
 import { projectAntigravitySelector } from './antigravity-visibility.ts'
 import { OrionMark } from './OrionMark.tsx'
@@ -62,23 +63,12 @@ function ProviderLogo({ providerId, providerName, modelId, modelName }: {
   const local = providerId === 'phoenix-local'
   const orion = providerId === 'phoenix-nexus' && modelId === 'nexus-auto'
   const phoenix = providerId === 'phoenix-nexus' || providerId === 'phoenix'
-  const mark = local ? localModelBrandMark(modelId ?? '', modelName ?? '')
-    : phoenix ? undefined : providerBrandMark(providerId, providerName)
+  const mark = phoenix ? undefined : modelBrandMark(providerId, providerName, modelId, modelName)
   return (
     <span className={css.providerLogo} role="img" aria-label={`${orion ? 'ORIÓN' : local ? modelName ?? 'PHOENIX' : providerName} logo`}>
-      {orion ? <OrionMark /> : mark === undefined
-        ? local || phoenix ? <PhoenixLogo size={20} /> : <span className={css.providerLogoFallback} aria-hidden="true">{providerInitial(providerName)}</span>
-        : (
-          <svg
-            className={css.providerLogoMark}
-            data-provider-mark={mark.slug}
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-            style={{ color: `#${mark.hex}` }}
-          >
-            {mark.asset === undefined ? <path d={mark.path} transform={mark.transform} fill="currentColor" /> : <image href={mark.asset} width="24" height="24" />}
-          </svg>
-        )}
+      {orion ? <OrionMark /> : mark === undefined && (phoenix || (local && modelId === undefined))
+        ? <PhoenixLogo size={20} />
+        : <BrandGlyph mark={mark} name={local ? modelName ?? modelId ?? providerName : providerName} />}
     </span>
   )
 }

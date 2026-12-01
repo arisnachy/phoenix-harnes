@@ -667,3 +667,6 @@
 .activeQuotaRail .activeQuotaMeter > span { flex-direction: column; align-items: center; }
 .activeQuotaMeter progress { width: 100%; height: 3px; accent-color: #668c79; }
 .activeQuotaMeter small { font-size: 9px; white-space: nowrap; }
+
+.providerLogoMark { object-fit: contain; }
+.compactLogo > .providerLogoMark { width: 14px; height: 14px; }
