@@ -306,3 +306,57 @@ describe('deterministic cognitive dependency scheduling', () => {
     expect(worker).not.toHaveBeenCalled()
   })
 })
+
+describe('bounded environment observation reconciliation', () => {
+  it('separates missing, stale, conflicting and reported values with zero inference', async () => {
+    const now = Date.now()
+    const worker = vi.fn(async () => 'unused')
+    const observations = [
+      { id: 'old', key: 'focus', source: 'uia', value: 'window-a', observedAt: now - 120_000 },
+      { id: 'a', key: 'network', source: 'probe-a', value: 'online', observedAt: now - 100 },
+      { id: 'b', key: 'network', source: 'probe-b', value: 'offline', observedAt: now - 100 },
+      { id: 'c', key: 'power', source: 'os', value: 'ac', observedAt: now - 100 },
+    ]
+    expect(await executeCognitiveOperation('observe', { keys: ['missing', 'focus', 'network', 'power'], observations }, worker, signal()))
+      .toMatchObject({ calls: 0, independentTruthVerification: false, executionAuthorized: false, observations: [
+        { key: 'missing', state: 'missing', sourceIds: [] },
+        { key: 'focus', state: 'stale', sourceIds: ['old'] },
+        { key: 'network', state: 'conflicting', sourceIds: ['a', 'b'] },
+        { key: 'power', state: 'reported', value: 'ac', sourceIds: ['c'] },
+      ] })
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('supersedes older observations only from the same observer', async () => {
+    const now = Date.now()
+    const worker = vi.fn(async () => 'unused')
+    const observations = [
+      { id: 'a', key: 'focus', source: 'uia', value: 'old', observedAt: now - 500 },
+      { id: 'b', key: 'focus', source: 'uia', value: 'new', observedAt: now - 100 },
+    ]
+    expect(await executeCognitiveOperation('observe', { keys: ['focus'], observations }, worker, signal()))
+      .toMatchObject({ observations: [{ key: 'focus', state: 'reported', value: 'new', sourceIds: ['b'] }] })
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('rejects future times, unknown keys and invalid freshness budgets', async () => {
+    const worker = vi.fn(async () => 'unused')
+    const row = { id: 'a', key: 'focus', source: 'uia', value: 'window', observedAt: Date.now() }
+    await expect(executeCognitiveOperation('observe', { keys: ['focus'], observations: [{ ...row, observedAt: Date.now() + 60_000 }] }, worker, signal())).rejects.toThrow('COGNITIVE_INVALID_OBSERVATION_TIME')
+    await expect(executeCognitiveOperation('observe', { keys: ['network'], observations: [row] }, worker, signal())).rejects.toThrow('COGNITIVE_UNKNOWN_OBSERVATION_KEY')
+    await expect(executeCognitiveOperation('observe', { keys: ['focus'], observations: [], maxAgeMs: 0 }, worker, signal())).rejects.toThrow('COGNITIVE_INVALID_OBSERVATION_AGE')
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('preserves conflicting values at the same timestamp and honors cancellation', async () => {
+    const now = Date.now()
+    const worker = vi.fn(async () => 'unused')
+    const observations = [
+      { id: 'a', key: 'focus', source: 'uia', value: 'one', observedAt: now },
+      { id: 'b', key: 'focus', source: 'uia', value: 'two', observedAt: now },
+    ]
+    expect(await executeCognitiveOperation('observe', { keys: ['focus'], observations }, worker, signal()))
+      .toMatchObject({ observations: [{ state: 'conflicting', sourceIds: ['a', 'b'] }] })
+    const controller = new AbortController()
+    controller.abort()
+    await expect(executeCognitiveOperation('observe', { keys: ['focus'], observations }, worker, controller.signal)).rejects.toThrow()
+    expect(worker).not.toHaveBeenCalled()
+  })
+})
