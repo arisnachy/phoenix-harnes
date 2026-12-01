@@ -72,7 +72,7 @@ function parseTraining(raw: unknown): TrainingSample | undefined {
   const metrics = Object.fromEntries([
     'loss', 'baselineLoss', 'evalLoss', 'peakVramMiB', 'trainedTokens', 'trainedExamples',
     'evalExamples', 'trainableParameters', 'trainingSeconds', 'elapsedSeconds',
-  ].flatMap(key => {
+  ].flatMap((key) => {
     const metric = value[key]
     return typeof metric === 'number' && Number.isFinite(metric) && metric >= 0 ? [[key, metric]] : []
   }))
@@ -89,7 +89,7 @@ function parseTraining(raw: unknown): TrainingSample | undefined {
     ...typeof value.candidateContractPass === 'number' && Number.isSafeInteger(value.candidateContractPass)
       && value.candidateContractPass >= 0 && value.candidateContractPass <= cases ? { candidateContractPass: value.candidateContractPass } : {},
   }
-  const curve = Array.isArray(value.curve) ? value.curve.slice(-60).flatMap(rawPoint => {
+  const curve = Array.isArray(value.curve) ? value.curve.slice(-60).flatMap((rawPoint) => {
     const point = asRecord(rawPoint)
     return point && typeof point.step === 'number' && Number.isSafeInteger(point.step) && point.step >= 0
       && point.step <= Number(value.step) && typeof point.loss === 'number'
