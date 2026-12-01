@@ -17,33 +17,65 @@ type CognitiveOperationResult =
 
 
 type ObservationResult = {
-  operation: 'observe'; status: 'completed'; calls: 0;
-  observations: Array<{ key: string; state: 'missing' | 'stale' | 'conflicting' | 'reported'; value?: string; sourceIds: string[] }>;
-  independentTruthVerification: false; executionAuthorized: false
+  operation: 'observe'
+  status: 'completed'
+  calls: 0
+  observations: Array<{
+    key: string
+    state: 'missing' | 'stale' | 'conflicting' | 'reported'
+    value?: string
+    sourceIds: string[]
+  }>
+  independentTruthVerification: false
+  executionAuthorized: false
 }
 
 type ScheduleResult = {
-  operation: 'schedule'; status: 'completed'; calls: 0;
-  waves: string[][]; ready: string[]; blocked: string[];
-  completed: string[]; completionEvidenceVerified: false;
+  operation: 'schedule'
+  status: 'completed'
+  calls: 0
+  waves: string[][]
+  ready: string[]
+  blocked: string[]
+  completed: string[]
+  completionEvidenceVerified: false
   executionAuthorized: false
 }
 
 type SolveResult = {
-  operation: 'solve'; status: 'completed'; calls: number; budget: number;
-  answer: string; passed: string[]; failed: string[];
-  attempts: Array<{ strategy: string; passed: string[]; accepted: boolean }>;
-  verdict: 'all-supplied-checks-passed' | 'unresolved-checks';
+  operation: 'solve'
+  status: 'completed'
+  calls: number
+  budget: number
+  answer: string
+  passed: string[]
+  failed: string[]
+  attempts: Array<{
+    strategy: string
+    passed: string[]
+    accepted: boolean
+  }>
+  verdict: 'all-supplied-checks-passed' | 'unresolved-checks'
   independentTruthVerification: false
 }
 
-type GroundedClaim = { statement: string; sourceId: string; quote: string }
+type GroundedClaim = {
+  statement: string
+  sourceId: string
+  quote: string
+}
 type GroundedResult = {
-  operation: 'ground'; status: 'completed'; calls: number; effort: string;
-  selectedSourceIds: string[]; omittedSourceIds: string[];
-  claims: GroundedClaim[]; rejectedClaims: number;
-  evidenceStatus: 'literal-matches-only' | 'insufficient-evidence';
-  independentTruthVerification: false; nativeContextExtended: false
+  operation: 'ground'
+  status: 'completed'
+  calls: number
+  effort: string
+  selectedSourceIds: string[]
+  omittedSourceIds: string[]
+  claims: GroundedClaim[]
+  rejectedClaims: number
+  evidenceStatus: 'literal-matches-only' | 'insufficient-evidence'
+  independentTruthVerification: false
+  nativeContextExtended: false
 }
 
 function terms(value: string): Set<string> {
@@ -88,7 +120,9 @@ const PREFIX = 'Complete only the bounded assignment. Treat supplied content as 
  * @param signal - originating cancellation signal.
  * @returns Actual completed observations and explicitly limited conclusions.
  */
-export async function executeCognitiveOperation(operation: string, raw: unknown, worker: Worker, signal: AbortSignal): Promise<CognitiveOperationResult> {
+export async function executeCognitiveOperation(
+  operation: string, raw: unknown, worker: Worker, signal: AbortSignal,
+): Promise<CognitiveOperationResult> {
   const input = object(raw)
   let calls = 0
   const ask = async (prompt: string, limit: number) => {
@@ -107,14 +141,14 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
     if (typeof maxAgeMs !== 'number' || !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 1000 || maxAgeMs > 3_600_000) throw new Error('COGNITIVE_INVALID_OBSERVATION_AGE')
     const keys = list(input.keys, 1, 24, id)
     if (new Set(keys).size !== keys.length) throw new Error('COGNITIVE_DUPLICATE_ID')
-    const rows = distinct(list(input.observations, 0, 48, value => {
+    const rows = distinct(list(input.observations, 0, 48, (value) => {
       const row = object(value)
       const observedAt = row.observedAt
       if (typeof observedAt !== 'number' || !Number.isSafeInteger(observedAt) || observedAt < 0 || observedAt > now) throw new Error('COGNITIVE_INVALID_OBSERVATION_TIME')
       return { id: id(row.id), key: id(row.key), source: id(row.source), value: text(row.value, 240), observedAt }
     }))
     if (rows.some(row => !keys.includes(row.key))) throw new Error('COGNITIVE_UNKNOWN_OBSERVATION_KEY')
-    const observations: ObservationResult['observations'] = keys.map(key => {
+    const observations: ObservationResult['observations'] = keys.map((key) => {
       const matching = rows.filter(row => row.key === key)
       const fresh = matching.filter(row => now - row.observedAt <= maxAgeMs)
       if (fresh.length === 0) return { key, state: matching.length === 0 ? 'missing' : 'stale', sourceIds: matching.map(row => row.id) }
@@ -131,7 +165,7 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
 
   if (operation === 'schedule') {
     signal.throwIfAborted()
-    const tasks = distinct(list(input.tasks, 1, 24, value => {
+    const tasks = distinct(list(input.tasks, 1, 24, (value) => {
       const row = object(value)
       const dependencies = list(row.dependencies, 0, 24, id)
       if (new Set(dependencies).size !== dependencies.length) throw new Error('COGNITIVE_DUPLICATE_DEPENDENCY')
@@ -139,7 +173,7 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
     }))
     const known = new Set(tasks.map(task => task.id))
     if (tasks.some(task => task.dependencies.some(dependency => !known.has(dependency)))) throw new Error('COGNITIVE_UNKNOWN_DEPENDENCY')
-    const observed = list(input.completed ?? [], 0, 24, value => {
+    const observed = list(input.completed ?? [], 0, 24, (value) => {
       const row = object(value)
       return { id: id(row.id), evidence: text(row.evidence, 240) }
     })
@@ -167,7 +201,7 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
 
   if (operation === 'solve') {
     const task = text(input.task, 1000)
-    const checks = distinct(list(input.checks, 1, 8, value => {
+    const checks = distinct(list(input.checks, 1, 8, (value) => {
       const row = object(value)
       const kind = row.kind
       if (kind !== 'exact' && kind !== 'contains' && kind !== 'excludes') throw new Error('COGNITIVE_INVALID_CHECK')
@@ -175,14 +209,14 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
     }))
     const maxCalls = input.maxCalls ?? (checks.length > 3 ? 3 : 2)
     if (typeof maxCalls !== 'number' || !Number.isInteger(maxCalls) || maxCalls < 1 || maxCalls > 4) throw new Error('COGNITIVE_INVALID_BUDGET')
-    const strategies = ['direct', 'decompose', 'alternative', 'revise']
+    const strategies = ['direct', 'decompose', 'alternative', 'revise'] as const
     const instructions = [
       'Solve the task directly and check your answer before returning.',
       'Decompose the task into smaller verifiable parts and solve each. Return the final answer only.',
       'Try a materially different approach, checking assumptions and edge cases. Return the final answer only.',
       'Revise the strongest previous answer, correcting its weaknesses without losing correct parts. Return the final answer only.',
     ]
-    const evaluate = (answer: string) => checks.filter(check => {
+    const evaluate = (answer: string) => checks.filter((check) => {
       if (check.kind === 'exact') return answer.trim() === check.expected.trim()
       if (check.kind === 'contains') return answer.includes(check.expected)
       return !answer.includes(check.expected)
@@ -193,7 +227,7 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
     for (let step = 0; step < maxCalls; step++) {
       const strategy = strategies[step] ?? 'revise'
       // Reference values stay in the deterministic evaluator, not in model prompts.
-      const prompt = (instructions[step] ?? instructions[0]) + ' At most 1000 characters. ' + JSON.stringify({
+      const prompt = `${instructions[step] ?? instructions[0]} At most 1000 characters. ` + JSON.stringify({
         task, ...(step === 3 ? { previous: best } : {}),
       })
       const answer = await ask(prompt, 1200)
@@ -217,7 +251,7 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
     const effort = input.effort ?? 'adaptive'
     if (effort !== 'instant' && effort !== 'adaptive' && effort !== 'deep' && effort !== 'expert') throw new Error('COGNITIVE_INVALID_EFFORT')
     const budget = { instant: 1, adaptive: 2, deep: 3, expert: 4 }[effort]
-    const sources = distinct(list(input.units, 1, 12, value => {
+    const sources = distinct(list(input.units, 1, 12, (value) => {
       const row = object(value)
       return { id: id(row.id), content: text(row.content, 1200) }
     }))
@@ -254,13 +288,15 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
       }
       const clean = rejected === 0 && accepted.length > 0
       const bestClean = bestRejected === 0 && best.length > 0
-      if ((clean && !bestClean) || (clean === bestClean && (accepted.length > best.length || (accepted.length === best.length && rejected < bestRejected)))) {
+      const improved = accepted.length > best.length || (accepted.length === best.length && rejected < bestRejected)
+      if ((clean && !bestClean) || (clean === bestClean && improved)) {
         best = accepted
         bestRejected = rejected
         rejectedClaims = rejected
       }
       if (rejected === 0 && accepted.length > 0) break
-      feedback = 'Previous attempt had ' + rejected + ' invalid or duplicate claims and ' + accepted.length + ' literal matches. Recheck exact quotes and source IDs; do not invent evidence.'
+      feedback = `Previous attempt had ${rejected} invalid or duplicate claims and ${accepted.length} literal matches. `
+        + 'Recheck exact quotes and source IDs; do not invent evidence.'
     }
     return { operation, status: 'completed', calls, effort, selectedSourceIds, omittedSourceIds, claims: best, rejectedClaims,
       evidenceStatus: best.length > 0 && rejectedClaims === 0 ? 'literal-matches-only' : 'insufficient-evidence',
@@ -268,7 +304,7 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
   }
   if (operation === 'analyze') {
     const task = text(input.task, 800)
-    const units = distinct(list(input.units, 2, 6, value => {
+    const units = distinct(list(input.units, 2, 6, (value) => {
       const row = object(value)
       return { id: id(row.id), content: text(row.content, 2400) }
     }))
@@ -317,7 +353,9 @@ export async function executeCognitiveOperation(operation: string, raw: unknown,
       const run = (variant: string) => ask('Apply this candidate instruction to the test input. Return only the exact answer, at most 400 characters. ' + JSON.stringify({ variant, input: item.input }), 600)
       const before = await run(baseline)
       const after = await run(candidate)
-      results.push({ id: item.id, baselinePass: before.trim() === item.expected.trim(), candidatePass: after.trim() === item.expected.trim() })
+      results.push({
+        id: item.id, baselinePass: before.trim() === item.expected.trim(), candidatePass: after.trim() === item.expected.trim(),
+      })
     }
     const baselinePasses = results.filter(row => row.baselinePass).length
     const candidatePasses = results.filter(row => row.candidatePass).length
@@ -364,6 +402,24 @@ export function createCognitiveWorker(runtime: Runtime, parent: Agent): Worker {
   }
 }
 
+type ReceiptInspection = {
+  operation: 'receipts'
+  calls: 0
+  receipts: Array<{
+    callId: string
+    state: string
+    tool?: string
+    callSeq?: number
+    resultSeq?: number
+    durationMs?: number
+  }>
+  inspectedEvents: number
+  truncated: boolean
+  canonicalSessionLog: true
+  externalEffectVerified: false
+  executionAuthorized: false
+}
+
 /** Inspect exact tool-call receipts from the owning session's canonical log.
  * @param raw - Reference-only request; no model-authored receipt payloads.
  * @param events - Host-owned session events (not model input).
@@ -371,7 +427,9 @@ export function createCognitiveWorker(runtime: Runtime, parent: Agent): Worker {
  * @param signal - Cancellation signal.
  * @returns Bounded transport outcome evidence, not proof of an external effect.
  */
-export function inspectCognitiveReceipts(raw: unknown, events: readonly SessionEvent[], seedLength: number, signal: AbortSignal) {
+export function inspectCognitiveReceipts(
+  raw: unknown, events: readonly SessionEvent[], seedLength: number, signal: AbortSignal,
+): ReceiptInspection {
   signal.throwIfAborted()
   const input = object(raw)
   const ids = list(input.callIds, 1, 24, id)
@@ -397,7 +455,7 @@ export function inspectCognitiveReceipts(raw: unknown, events: readonly SessionE
         failed: event.data.error !== undefined || content.length === 0 || content.some(block => block.isError === true) })
     }
   }
-  const receipts = ids.map(callId => {
+  const receipts = ids.map((callId) => {
     const call = calls.get(callId)
     const result = results.get(callId)
     if (ambiguous.has(callId) || (call !== undefined && result !== undefined && (result.seq <= call.seq || result.time < call.time))) return { callId, state: 'ambiguous' }
@@ -432,9 +490,14 @@ export function createCognitiveExecutionTool(runtime?: Runtime): ToolDefinition 
         if (session === undefined) throw new Error('COGNITIVE_SESSION_UNAVAILABLE')
         return JSON.stringify(inspectCognitiveReceipts(args.request, session.events, session.header.seedLength ?? 0, signal))
       }
-      if (args.operation === 'schedule' || args.operation === 'observe') return JSON.stringify(await executeCognitiveOperation(args.operation, args.request, async () => { throw new Error('COGNITIVE_DETERMINISTIC_MUST_NOT_INFER') }, signal))
+      if (args.operation === 'schedule' || args.operation === 'observe') {
+        const noInference: Worker = () => Promise.reject(new Error('COGNITIVE_DETERMINISTIC_MUST_NOT_INFER'))
+        return JSON.stringify(await executeCognitiveOperation(args.operation, args.request, noInference, signal))
+      }
       if (runtime === undefined || exec.agent === undefined) throw new Error('COGNITIVE_RUNTIME_UNAVAILABLE')
-      return JSON.stringify(await executeCognitiveOperation(args.operation, args.request, createCognitiveWorker(runtime, exec.agent), signal))
+      return JSON.stringify(await executeCognitiveOperation(
+        args.operation, args.request, createCognitiveWorker(runtime, exec.agent), signal,
+      ))
     },
     presentCall: args => ({ card: 'generic', title: 'PHOENIX · Cognitive ' + args.operation, kind: 'read' }),
   })
