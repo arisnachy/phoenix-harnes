@@ -7,6 +7,7 @@ mutation. QLoRA requires an installed compatible torch/transformers/peft/
 bitsandbytes environment. The probe is advisory; hardware tests are required.
 """
 import argparse
+import subprocess
 from importlib.metadata import version
 import uuid
 import hashlib
@@ -135,7 +136,19 @@ def probe(model, torch, output):
                 free >= required + 2 * GIB and total > 2 * GIB)
     architecture = config.get("model_type", "unknown")
     streamed = architecture in ("qwen3_5", "qwen4_exp") and not config.get("quantization_config")
+    distributed = False
+    if sys.platform.startswith("linux") and architecture in ("llama", "qwen2", "qwen3", "mistral") and not config.get("quantization_config"):
+        try:
+            import psutil
+            gpus = [torch.cuda.mem_get_info(i)[0] for i in range(torch.cuda.device_count())]
+            distributed = (len(gpus) >= 2 and min(gpus) >= 20 * GIB
+                           and all(torch.cuda.get_device_capability(i)[0] >= 8 for i in range(len(gpus)))
+                           and psutil.virtual_memory().available >= weights * 0.8 + 8 * GIB
+                           and sum(gpus) >= weights * 0.26 + 6 * GIB)
+        except (ImportError, RuntimeError, OSError):
+            pass
     return {
+        "fsdpQLoRAAdmitted": bool(distributed),
         "architecture": architecture,
         "streamedLoRAAdmitted": bool(streamed and free >= 4 * GIB and shutil.disk_usage(output).free >= weights * 1.2 + 4 * GIB),
         "architectureSupportedForStreaming": bool(streamed),
@@ -414,7 +427,7 @@ def main():
             child.add_argument("--eval", type=Path, required=True)
             child.add_argument("--reviewed-data", action="store_true", required=True)
             child.add_argument("--report-telemetry", action="store_true")
-            child.add_argument("--backend", choices=("auto", "qlora", "airllm"), default="auto")
+            child.add_argument("--backend", choices=("auto", "qlora", "airllm", "fsdp"), default="auto")
             child.add_argument("--model-label", default=None, help="Optional public model label, never an absolute path")
             child.add_argument("--steps", type=int, default=20)
             child.add_argument("--seq-len", type=int, default=512)
@@ -441,9 +454,11 @@ def main():
         return
     backend = args.backend
     if backend == "auto":
-        backend = "qlora" if plan["residentQLoRAAdmitted"] else "airllm"
-    if plan["freeDiskGiB"] < 4 or not (
-            plan["residentQLoRAAdmitted"] if backend == "qlora" else plan["streamedLoRAAdmitted"]):
+        backend = "qlora" if plan["residentQLoRAAdmitted"] else (
+            "airllm" if plan["streamedLoRAAdmitted"] else "fsdp")
+    admitted = {"qlora": plan["residentQLoRAAdmitted"], "airllm": plan["streamedLoRAAdmitted"],
+                "fsdp": plan["fsdpQLoRAAdmitted"]}
+    if plan["freeDiskGiB"] < 4 or not admitted[backend]:
         raise ValueError("No admitted training backend. Use memory learning or a validated distributed backend.")
     if args.accumulation is None:
         args.accumulation = 1 if backend == "airllm" else 4
@@ -488,9 +503,45 @@ def main():
         try:
             if backend == "airllm":
                 run_streamed(args, torch, report, plan["architecture"])
+            elif backend == "fsdp":
+                config = args.output / "fsdp-config.json"
+                write_json(config, {
+                    "compute_environment": "LOCAL_MACHINE", "distributed_type": "FSDP",
+                    "debug": False, "num_machines": 1, "num_processes": torch.cuda.device_count(),
+                    "machine_rank": 0, "main_training_function": "main",
+                    "mixed_precision": "no", "rdzv_backend": "static", "same_network": True,
+                    "use_cpu": False, "fsdp_config": {
+                        "fsdp_version": 1, "fsdp_auto_wrap_policy": "TRANSFORMER_BASED_WRAP",
+                        "fsdp_backward_prefetch": "BACKWARD_PRE", "fsdp_cpu_ram_efficient_loading": True,
+                        "fsdp_forward_prefetch": False, "fsdp_offload_params": True,
+                        "fsdp_sharding_strategy": "FULL_SHARD", "fsdp_state_dict_type": "SHARDED_STATE_DICT",
+                        "fsdp_sync_module_states": True, "fsdp_use_orig_params": False,
+                    },
+                })
+                command = [sys.executable, "-m", "accelerate.commands.launch", "--config_file", str(config),
+                           str(Path(__file__).with_name("phoenix-local-fsdp.py")),
+                           "--model", str(args.model), "--output", str(args.output),
+                           "--train", str(args.train.resolve()), "--eval", str(args.eval.resolve()),
+                           "--steps", str(args.steps), "--seq-len", str(args.seq_len),
+                           "--rank", str(args.rank), "--accumulation", str(args.accumulation)]
+                if args.report_telemetry:
+                    command += ["--telemetry", str(telemetry)]
+                subprocess.run(command, check=True)
+                receipt = json.loads((args.output / "status.json").read_text(encoding="utf-8"))
+                if receipt.get("runId") != last["runId"] or receipt.get("state") != "completed":
+                    raise ValueError("Distributed training produced no completed receipt")
+                last.update(receipt)
+                report("completed", args.steps, args.steps)
             else:
                 run_qlora(args, torch, report)
         except BaseException:
+            if backend == "fsdp":
+                try:
+                    receipt = json.loads((args.output / "status.json").read_text(encoding="utf-8"))
+                    if receipt.get("runId") == last["runId"]:
+                        last.update(receipt)
+                except (OSError, ValueError):
+                    pass
             report("failed", last["step"], args.steps)
             raise
     finally:
