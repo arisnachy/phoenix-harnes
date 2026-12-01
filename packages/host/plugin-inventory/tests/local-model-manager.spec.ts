@@ -77,6 +77,23 @@ function harness(initial?: Partial<LocalModelPersistentState>) {
 }
 
 describe('LocalModelRuntimeManager', () => {
+  it('falls back to the base and rejects the promoted adapter after an unhealthy launch', async () => {
+    const id = 'gemma-4-e2b-it-q4-0'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.resolveLearnedAdapter = vi.fn(async () => 'candidate.gguf')
+    dependencies.rejectLearnedAdapter = vi.fn(async () => undefined)
+    vi.mocked(dependencies.probeHealth).mockRejectedValueOnce(new Error('adapter rejected'))
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    const calls = vi.mocked(dependencies.spawnServer).mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.[1]).toEqual(expect.arrayContaining(['--lora', 'candidate.gguf']))
+    expect(calls[1]?.[1]).not.toContain('--lora')
+    expect(dependencies.rejectLearnedAdapter).toHaveBeenCalledWith(id, 'candidate.gguf')
+    expect(manager.snapshot().phase).toBe('running')
+    await manager.stop()
+  })
+
   it('tries DFlash automatically and keeps the same GPU and model on failure', async () => {
     const id = 'qwen3.5-4b-q4-k-m'
     const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
