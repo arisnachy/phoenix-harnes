@@ -87,6 +87,29 @@ describe('Settings token telemetry collector', () => {
     expect(collector.snapshot().learning).toEqual([])
   })
 
+  it('shows measured model history without leaking unrecognized fields', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'phoenix-telemetry-'))
+    roots.push(folder)
+    const collector = new TokenTelemetryCollector(join(folder, 'usage.json'), join(folder, 'local-training.json'))
+    instances.push(collector)
+    const receipt = {
+      at: 20, state: 'completed', step: 4, totalSteps: 4,
+      runId: 'a'.repeat(32), configId: 'b'.repeat(64), model: 'Qwen-32B',
+      backend: 'airllm', curve: [{ step: 1, loss: 2.3 }, { step: 9, loss: 0.1 }],
+      contractCases: 8, baselineContractPass: 2, candidateContractPass: 9,
+      trainedTokens: 300, trainingSeconds: 15, prompt: 'PRIVATE',
+    }
+    await writeFile(join(folder, 'local-training-history.json'), JSON.stringify([receipt]))
+    const history = collector.snapshot().trainingHistory
+    expect(history).toHaveLength(1)
+    expect(history?.[0]).toMatchObject({
+      model: 'Qwen-32B', trainedTokens: 300, trainingSeconds: 15,
+      curve: [{ step: 1, loss: 2.3 }], baselineContractPass: 2, contractCases: 8,
+    })
+    expect(history?.[0]?.candidateContractPass).toBeUndefined()
+    expect(JSON.stringify(history)).not.toContain('PRIVATE')
+  })
+
   it('restores the persisted OFF switch and does not interfere with a new Host session', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'phoenix-telemetry-'))
     roots.push(folder)
