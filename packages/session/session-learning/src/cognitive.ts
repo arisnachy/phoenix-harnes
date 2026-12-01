@@ -11,6 +11,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
+import type { EventEmitter } from 'node:events'
 import type { MemoryId, MemoryKind } from './ledger.ts'
 
 /** Memory layers projected from one canonical session event. */
@@ -279,6 +280,7 @@ export class CognitiveMemoryLedger {
       }
       await this.appendRows([reinforced])
       this.applyRow(reinforced)
+      reportLearning('reinforced', input.layers.includes('procedural'))
       return { ...previous, frequency: reinforced.frequency, lastObservedAt: reinforced.lastObservedAt }
     }
 
@@ -289,6 +291,7 @@ export class CognitiveMemoryLedger {
     }
     await this.appendRows(rows)
     for (const row of rows) this.applyRow(row)
+    reportLearning('recorded', input.layers.includes('procedural'))
     return { ...record }
   }
 
@@ -638,4 +641,12 @@ function validateRow(value: unknown, line: number): CognitiveLedgerRow {
     return { op: 'forget', id: row.id as MemoryId, forgottenAt: row.forgottenAt }
   }
   throw new TypeError(`cognitive memory row ${line} has unsupported operation`)
+}
+
+/** Publish only aggregate-safe metadata after a durable, non-duplicate ledger write. */
+function reportLearning(action: 'recorded' | 'reinforced', procedural: boolean): void {
+  try {
+    const telemetry: EventEmitter = process
+    telemetry.emit('phoenix:telemetry:learning', { at: Date.now(), action, procedural })
+  } catch { /* Observability must never change a successful memory write. */ }
 }
