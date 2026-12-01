@@ -42,7 +42,7 @@ const aliases: Readonly<Record<string, string>> = {
   plugins: 'mcp tools herramientas skills',
   'agent-presets': 'kira agents agentes presets preajustes teams',
   versions: 'update actualización stable main versión runtime',
-  telemetry: 'tokens usage uso cuotas quota cache rendimiento',
+  telemetry: 'tokens usage uso cuotas quota cache rendimiento aprendizaje learning training entrenamiento memoria VRAM',
 }
 const normalize = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLocaleLowerCase()
 function matches(row: SettingsSectionRow, query: string): boolean {
