@@ -133,10 +133,45 @@ describe('cognitive worker and tool integration boundary', () => {
       ['analyze', null, 'COGNITIVE_INVALID_OBJECT'],
       ['analyze', { task: 'compare', units: [] }, 'COGNITIVE_INVALID_LIST'],
       ['analyze', { task: 'compare', units: [{ id: 'a b', content: 'x' }, { id: 'b', content: 'y' }] }, 'COGNITIVE_INVALID_ID'],
-      ['experiment', { baseline: 'same', candidate: 'same', cases }, 'COGNITIVE_IDENTICAL_VARIANTS'],
+      ['experiment', { baseline: 'same', candidate: 'same', cases: [{ id: 'a', input: 'first', expected: '1' }, { id: 'b', input: 'second', expected: '2' }] }, 'COGNITIVE_IDENTICAL_VARIANTS'],
       ['experiment', { baseline: 'old', candidate: 'new', cases }, 'COGNITIVE_DUPLICATE_CASE'],
       ['unknown', {}, 'COGNITIVE_UNKNOWN_OPERATION'],
     ] as const) await expect(executeCognitiveOperation(operation, raw, worker, signal())).rejects.toThrow(error)
+    expect(worker).not.toHaveBeenCalled()
+  })
+})
+
+describe('bounded hierarchical reduction and prompt improvement', () => {
+  it('reduces two groups of source observations before a final synthesis', async () => {
+    const worker = vi.fn(async () => 'bounded finding')
+    const units = Array.from({ length: 6 }, (_, i) => ({ id: 'source-' + i, content: 'text-' + i }))
+    const result = await executeCognitiveOperation('analyze', { task: 'compare', units }, worker, signal())
+    expect(result).toMatchObject({ calls: 9, sourceCoverage: units.map(unit => unit.id), nativeContextExtended: false })
+    expect(worker.mock.calls).toHaveLength(9)
+  })
+
+  it('generates a candidate using training cases only, then measures against held-out references', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce('new candidate instruction')
+      .mockResolvedValueOnce('wrong').mockResolvedValueOnce('test-oracle-a')
+      .mockResolvedValueOnce('test-oracle-b').mockResolvedValueOnce('test-oracle-b')
+    const result = await executeCognitiveOperation('optimize', { baseline: 'old instruction',
+      training: [{ id: 'train-a', input: 'train input', expected: 'training-answer' }],
+      cases: [{ id: 'a', input: 'test input a', expected: 'test-oracle-a' }, { id: 'b', input: 'test input b', expected: 'test-oracle-b' }],
+    }, worker, signal())
+    expect(result).toMatchObject({ operation: 'optimize', candidate: 'new candidate instruction', calls: 5, baselinePasses: 1, candidatePasses: 2,
+      promoted: false, verdict: 'candidate-improved-on-supplied-cases' })
+    expect(worker.mock.calls[0]?.[0]).toContain('training-answer')
+    expect(worker.mock.calls[0]?.[0]).not.toContain('test input a')
+    for (const [prompt] of worker.mock.calls) expect(prompt).not.toContain('test-oracle-')
+  })
+
+  it('rejects training and held-out overlap before calling a model', async () => {
+    const worker = vi.fn(async () => 'unused')
+    await expect(executeCognitiveOperation('optimize', { baseline: 'old',
+      training: [{ id: 'train', input: 'same ', expected: '1' }],
+      cases: [{ id: 'a', input: 'same', expected: '1' }, { id: 'b', input: 'another', expected: '2' }],
+    }, worker, signal())).rejects.toThrow('COGNITIVE_TRAIN_TEST_OVERLAP')
     expect(worker).not.toHaveBeenCalled()
   })
 })
