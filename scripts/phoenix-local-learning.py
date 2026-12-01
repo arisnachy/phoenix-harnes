@@ -188,6 +188,54 @@ def heldout_loss(model, rows, torch):
     return average
 
 
+def contract_fields(text):
+    """Score only structured catalog contracts, not free-form user answers."""
+    start = text.find("{")
+    if start < 0:
+        return None
+    try:
+        value, _ = json.JSONDecoder().raw_decode(text[start:])
+    except ValueError:
+        return None
+    if not isinstance(value, dict) or not isinstance(value.get("tool"), str):
+        return None
+    fields = []
+    for key in ("required", "arguments"):
+        items = value.get(key)
+        if not isinstance(items, list) or not all(isinstance(x, str) for x in items):
+            return None
+        fields.append(tuple(sorted(set(items))))
+    return (value["tool"], *fields)
+
+
+def contract_cases(rows, limit):
+    candidates = [(prompt, completion) for prompt, completion in rows
+                  if contract_fields(completion) is not None]
+    return sorted(candidates, key=lambda row: hashlib.sha256(row[0].encode()).digest())[:limit]
+
+
+def contract_accuracy(model, tokenizer, rows, seq_len, torch):
+    """Greedy held-out generated answers; compare the exact structured contract."""
+    correct = 0
+    model.eval()
+    with torch.no_grad():
+        for prompt, completion in rows:
+            prefix = tokenizer.apply_chat_template(
+                [{"role": "user", "content": prompt}], tokenize=False,
+                add_generation_prompt=True) if tokenizer.chat_template else "Question: " + prompt + "\nAnswer: "
+            ids = tokenizer.encode(prefix, add_special_tokens=False)
+            answer_budget = min(384, seq_len - len(ids))
+            if answer_budget < 1:
+                raise ValueError("Contract evaluation exceeds context budget")
+            inputs = torch.tensor([ids], dtype=torch.long, device="cuda:0")
+            result = model.generate(input_ids=inputs, attention_mask=torch.ones_like(inputs),
+                                    max_new_tokens=answer_budget, do_sample=False,
+                                    use_cache=False, pad_token_id=tokenizer.eos_token_id)
+            actual = tokenizer.decode(result[0, len(ids):], skip_special_tokens=True)
+            correct += int(contract_fields(actual) == contract_fields(completion))
+    return correct
+
+
 def run_qlora(args, torch, report):
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
@@ -218,6 +266,8 @@ def run_qlora(args, torch, report):
     model.config.use_cache = False
     model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
     baseline = heldout_loss(model, testing, torch)
+    cases = contract_cases(heldout, args.contract_eval_cases)
+    baseline_pass = contract_accuracy(model, tokenizer, cases, args.seq_len, torch) if cases else None
     model = get_peft_model(model, LoraConfig(
         r=args.rank, lora_alpha=2 * args.rank, lora_dropout=0.05,
         target_modules="all-linear", bias="none", task_type="CAUSAL_LM"))
@@ -228,8 +278,9 @@ def run_qlora(args, torch, report):
     started = time.monotonic()
     optimizer = torch.optim.AdamW(trainable, lr=1e-4)
     model.train()
+    evidence = {"contractCases": len(cases), "baselineContractPass": baseline_pass} if cases else {}
     report("running", 0, args.steps, baselineLoss=baseline, evalExamples=len(testing),
-           trainableParameters=trainable_count)
+           trainableParameters=trainable_count, **evidence)
     for step in range(args.steps):
         optimizer.zero_grad(set_to_none=True)
         total_loss = 0.0
@@ -251,14 +302,16 @@ def run_qlora(args, torch, report):
                trainingSeconds=time.monotonic() - started,
                peakVramMiB=torch.cuda.max_memory_allocated(0) / (1024 ** 2))
     final = heldout_loss(model, testing, torch)
+    if cases:
+        evidence["candidateContractPass"] = contract_accuracy(model, tokenizer, cases, args.seq_len, torch)
     model.save_pretrained(str(args.output / "candidate"), safe_serialization=True)
     write_json(args.output / "evaluation.json", {
         "baselineLoss": baseline, "evalLoss": final, "evalExamples": len(testing),
         "candidateOnly": True, "activationApproved": False,
-        "lossImproved": final < baseline,
+        "lossImproved": final < baseline, **evidence,
     })
     report("completed", args.steps, args.steps, baselineLoss=baseline,
-           evalLoss=final, peakVramMiB=torch.cuda.max_memory_allocated(0) / (1024 ** 2))
+           evalLoss=final, peakVramMiB=torch.cuda.max_memory_allocated(0) / (1024 ** 2), **evidence)
 
 
 def streamed_loss(trainer, rows, torch):
@@ -366,6 +419,7 @@ def main():
             child.add_argument("--steps", type=int, default=20)
             child.add_argument("--seq-len", type=int, default=512)
             child.add_argument("--rank", type=int, default=8)
+            child.add_argument("--contract-eval-cases", type=int, default=8)
             child.add_argument("--accumulation", type=int, default=None)
     args = parser.parse_args()
     if args.command == "academy":
@@ -396,7 +450,8 @@ def main():
     if backend == "airllm" and args.accumulation != 1:
         raise ValueError("Streamed LoRA uses one example per optimizer step; set --accumulation 1")
     if not (1 <= args.steps <= 1000 and 128 <= args.seq_len <= 2048
-            and 1 <= args.rank <= 32 and 1 <= args.accumulation <= 16):
+            and 1 <= args.rank <= 32 and 1 <= args.accumulation <= 16
+            and 0 <= args.contract_eval_cases <= 32):
         raise ValueError("Training limits exceeded")
     home = Path(os.environ.get("DSH_HOME", "").strip() or Path.home() / ".dsh").expanduser().resolve()
     telemetry = home / "telemetry" / "local-training.json"
