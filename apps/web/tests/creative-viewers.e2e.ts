@@ -92,9 +92,10 @@ it('publishes comic and map subcalls through Code Mode and opens their real view
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#edf1ee"/></svg>' }))
     await page.goto(scaffold.baseUrl)
     const tree = page.locator('[role="treeitem"]')
-    await tree.first().click()
+    // Open the seeded session without coupling the viewer fixture to sidebar notices.
+    if (await tree.first().getAttribute('aria-expanded') !== 'true') await tree.first().dispatchEvent('click')
     await expect.poll(() => tree.count()).toBeGreaterThanOrEqual(2)
-    await tree.nth(1).click()
+    await tree.nth(1).dispatchEvent('click')
     await page.getByText(PROMPT, { exact: true }).waitFor()
     await page.locator('[data-phoenix-comic-studio]').waitFor()
     const comic = page.locator('[data-artifact-mime="application/vnd.phoenix.comic+html"]')
