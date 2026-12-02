@@ -63,7 +63,10 @@ async function allocateLoopbackPort(): Promise<number> {
         return
       }
       const port = address.port
-      server.close((error) =>{  error === undefined ? resolve(port) : reject(error) })
+      server.close((error) => {
+        if (error === undefined) resolve(port)
+        else reject(error)
+      })
     })
   })
 }
@@ -210,9 +213,21 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
   const candidates = (result.models ?? []).slice(0, 128)
     .filter((entry): entry is { name: string; size?: number } =>
       typeof entry.name === 'string' && validOllamaTag(entry.name))
+  return inspectOllamaModels(candidates, 3_000)
+}
+
+async function inspectSelectedOllamaModel(tag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined> {
+  const [model] = await inspectOllamaModels([{ name: tag, size: sizeBytes }], 1_250)
+  return model
+}
+
+async function inspectOllamaModels(
+  candidates: readonly { name: string; size?: number }[],
+  showTimeoutMs: number,
+): Promise<OllamaDiscoveredModel[]> {
   // A bounded loopback read measures actual resident CPU/GPU distribution.
   // Missing /api/ps support must never block the model catalog.
-  const residency = await fetch('http://127.0.0.1:11434/api/ps', { signal: AbortSignal.timeout(1_500) })
+  const residency = fetch('http://127.0.0.1:11434/api/ps', { signal: AbortSignal.timeout(1_500) })
     .then(async response => response.ok ? parseOllamaResidency(await response.json()) : parseOllamaResidency(undefined))
     .catch(() => parseOllamaResidency(undefined))
   // Bound metadata calls so even large installations do not flood the daemon.
@@ -229,7 +244,7 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ model: entry.name }),
-          signal: AbortSignal.timeout(3_000),
+          signal: AbortSignal.timeout(showTimeoutMs),
         })
         if (response.ok) {
           const metadata = await response.json() as {
@@ -254,11 +269,11 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
       } catch {
         // Context metadata is optional; never claim an unknown native maximum.
       }
+      const resident = (await residency).get(comparableOllamaTag(entry.name))
       const memory = freemem()
       const sizeBytes = typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size > 0 ? entry.size : 0
-      const resident = residency.get(comparableOllamaTag(entry.name))
       const coldContext = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
-      const contextWindow = retainResidentContext(coldContext, nativeContextWindow, resident, memory, totalmem())
+      const contextWindow = retainResidentContext(coldContext, nativeContextWindow, resident, memory, totalmem(), kvBytesPerToken)
       return {
         tag: entry.name, sizeBytes,
         ...resident,
@@ -365,6 +380,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     probeHealth,
     probeOllamaModel: probeInstalledOllamaModel,
     listOllamaModels: listInstalledOllamaModels,
+    inspectOllamaModel: inspectSelectedOllamaModel,
     enableStrata:true,
     pullOllamaModel,
     deleteOllamaModel: deleteInstalledOllamaModel,

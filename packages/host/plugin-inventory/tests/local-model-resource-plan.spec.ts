@@ -12,9 +12,9 @@ describe('local resource plan', () => {
       contextTokens: 16_384, keepAlive: '30m',
     })
   })
-  it('shortens residency and reduces allocation only to a complete request budget under pressure', () => {
+  it('shortens residency under pressure and reuses an allocation that fits the complete request', () => {
     expect(planLocalOllamaResources(resident, 5000, GiB, 32 * GiB)).toEqual({
-      contextTokens: 8192, keepAlive: '2m',
+      contextTokens: 16_384, keepAlive: '2m',
     })
     expect(planLocalOllamaResources(resident, 5000, 4 * GiB, 32 * GiB).keepAlive).toBe('10m')
   })
@@ -25,14 +25,30 @@ describe('local resource plan', () => {
   it('avoids counting already loaded model weights twice without inventing free VRAM', () => {
     expect(retainResidentContext(4096, 32768, resident, 6 * GiB, 32 * GiB)).toBe(16384)
     expect(retainResidentContext(4096, 8192, resident, 6 * GiB, 32 * GiB)).toBe(8192)
-    expect(retainResidentContext(4096, 32768, resident, GiB, 32 * GiB)).toBe(4096)
+    expect(retainResidentContext(4096, 32768, resident, GiB, 32 * GiB)).toBe(16384)
     expect(retainResidentContext(4096, undefined, resident, 6 * GiB, 32 * GiB)).toBe(4096)
     expect(retainResidentContext(4096, 32768, undefined, 6 * GiB, 32 * GiB)).toBe(4096)
   })
 
+  it('grows a small resident context using only the incremental KV budget', () => {
+    const loaded = { ...resident, residentContextWindow: 4096 }
+    const free = 3.7 * GiB
+    const total = 32 * GiB
+    const kvBytesPerToken = 65_536
+    const contextWindow = retainResidentContext(4096, 262144, loaded, free, total, kvBytesPerToken)
+
+    expect(contextWindow).toBe(20_480)
+    expect(planLocalOllamaResources({ ...loaded, contextWindow }, 9_000, free, total).contextTokens).toBe(12_288)
+    expect(retainResidentContext(4096, 8_192, loaded, free, total, kvBytesPerToken)).toBe(8_192)
+    expect(retainResidentContext(4096, 262144, loaded, 2 * GiB, total, kvBytesPerToken)).toBe(4096)
+    expect(retainResidentContext(4096, 262144, undefined, free, total, kvBytesPerToken)).toBe(4096)
+    expect(retainResidentContext(4096, 262144, loaded, free, total)).toBe(4096)
+    expect(retainResidentContext(4096, 262144, resident, 2 * GiB, total, kvBytesPerToken)).toBe(16_384)
+  })
+
   it('treats nonfinite memory telemetry as unknown and keeps the request budget', () => {
     expect(planLocalOllamaResources(resident, 5000, Number.NaN, 32 * GiB)).toEqual({
-      contextTokens: 8192, keepAlive: '2m',
+      contextTokens: 16_384, keepAlive: '2m',
     })
     expect(planLocalOllamaResources(resident, 5000, 12 * GiB, Number.NaN)).toEqual({
       contextTokens: 16_384, keepAlive: '30m',

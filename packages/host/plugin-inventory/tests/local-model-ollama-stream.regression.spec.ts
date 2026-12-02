@@ -30,6 +30,7 @@ async function serve(handler: (request: IncomingMessage, response: ServerRespons
 function manager(url: string, modelId = 'qwen3.5-2b-ollama-q4-k-m', metadata?: LocalModelCatalogEntry): LocalModelRuntimeManager {
   return {
     ensureRunning: async () => url,
+    refreshSelectedOllamaContext: async () => {},
     snapshot: () => ({
       selectedModelId: modelId,
       installedModelIds: [modelId],
