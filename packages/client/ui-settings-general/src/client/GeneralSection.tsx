@@ -28,7 +28,9 @@ export function TaskSettingsSection({ close }: PropsRuntime<'settings.section'>)
       <h4>Motor de ejecución</h4>
       <p>El Host debe permanecer activo para ejecutar trabajos a tiempo. Al reiniciar, el motor recupera pendientes según su política de recuperación.</p>
       <h4>Skill de tareas</h4>
-      <p>Las herramientas phoenix_task_create, phoenix_task_list, phoenix_task_pause, phoenix_task_resume, phoenix_task_cancel y phoenix_watch_create comparten el registro persistente del Host cuando el perfil del modelo las ofrece.</p>
+      <p>Las herramientas phoenix_task_create, phoenix_task_list, phoenix_task_pause, phoenix_task_resume, phoenix_task_cancel, phoenix_task_update, phoenix_task_run_now y phoenix_watch_create comparten el registro persistente del Host cuando el perfil del modelo las ofrece.</p>
+      <h4>Recuperación y ejecución</h4>
+      <p>En cada tarea puedes elegir recuperar la última ejecución, recuperar todas por lotes u omitir las antiguas. Ejecutar ahora adelanta la próxima ocurrencia y recalcula su recurrencia; el historial confirma el resultado real.</p>
       <h4>Permisos y entrega</h4>
       <p>Las tareas no conceden permisos adicionales. La entrega por correo requiere un destinatario y un conector autorizado; las acciones externas conservan sus controles de autorización.</p>
       <button type="button" onClick={() => {
