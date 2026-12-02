@@ -14,6 +14,15 @@ describe('resident consolidation', () => {
     expect(result.curiosity).toBe('review-existing-missions')
     expect(result.autonomousExternalActions).toBe(false)
   })
+  it('reports sample boundaries without including other conversations or expired records', () => {
+    const records = Array.from({ length: 260 }, () => row('a'))
+    const report = consolidateScope([...records, row('b'), { ...row('a'), validUntil: 20 }], 'a', 'p', 20)
+    expect(report.scope).toBe('owning-conversation-and-project')
+    expect(report.eligibleRecords).toBe(260)
+    expect(report.sampledRecords).toBe(256)
+    expect(report.truncated).toBe(true)
+    expect(report.observedAttempts).toBe(0)
+  })
   it('records real resident cycles but reads current ledger after forgetting', () => {
     let records = [row('a')]
     const resident = new ResidentConsolidation(() => records)

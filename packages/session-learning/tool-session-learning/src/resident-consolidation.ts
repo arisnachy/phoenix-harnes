@@ -9,9 +9,9 @@ type Review = ReturnType<typeof reviewCognition>
 
 /** Consolidate current active evidence for one owning conversation. */
 export function consolidateScope(records: readonly CognitiveMemoryRecord[], owner: string, projectId: string | undefined, now: number) {
-  const active = records.filter(record => record.sessionId === owner && record.projectId === projectId
+  const eligible = records.filter(record => record.sessionId === owner && record.projectId === projectId
     && record.status === 'active' && (record.validUntil === undefined || record.validUntil > now))
-    .sort((a, b) => b.lastObservedAt - a.lastObservedAt).slice(0, LIMIT)
+  const active = eligible.sort((a, b) => b.lastObservedAt - a.lastObservedAt).slice(0, LIMIT)
   const seen = new Set<string>()
   const reviews: Review[] = []
   for (const record of active) {
@@ -24,6 +24,11 @@ export function consolidateScope(records: readonly CognitiveMemoryRecord[], owne
   const pending = active.filter(record => record.kind === 'pending' || record.kind === 'mission').length
   return {
     schema: 'phoenix.cognition.consolidation.v1', observedAt: now, sampledRecords: active.length,
+    scope: 'owning-conversation-and-project', eligibleRecords: eligible.length, sampleLimit: LIMIT,
+    truncated: eligible.length > active.length, technicalTaskGroups: reviews.length,
+    observedAttempts: reviews.reduce((sum, review) => sum + review.evidence.attempts, 0),
+    failedAttempts: reviews.reduce((sum, review) => sum + review.evidence.failed, 0),
+    unverifiedAttempts: reviews.reduce((sum, review) => sum + review.evidence.unverified, 0),
     autobiographical: active.filter(record => record.layers.includes('autobiographical')).length,
     prospective: pending, technicalEpisodes: reviews.length,
     qualityVerified: reviews.reduce((sum, review) => sum + review.evidence.verified, 0),

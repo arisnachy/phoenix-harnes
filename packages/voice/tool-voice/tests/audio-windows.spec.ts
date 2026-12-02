@@ -3,9 +3,30 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, realpath, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { parseAudioDescriptor, parseAudioCapture, transcribeApprovedAudioFile, trustedAudioCapturePath } from '../src/audio-windows.ts'
+import { parseAudioDescriptor, parseAudioCapture, retryDesktopStatus, transcribeApprovedAudioFile, trustedAudioCapturePath } from '../src/audio-windows.ts'
 
 describe('PHOENIX Universal Ear trust boundary', () => {
+  it('recovers a transient read-only bridge failure with bounded retries', async () => {
+    const attempt = vi.fn<() => Promise<string>>()
+      .mockRejectedValueOnce(Object.assign(new Error('offline'), { code: 'ENOENT' }))
+      .mockResolvedValueOnce('native-receipt')
+    const pause = vi.fn(async (_ms: number) => {})
+    await expect(retryDesktopStatus('phoenix.senses.status', attempt, pause)).resolves.toBe('native-receipt')
+    expect(attempt).toHaveBeenCalledTimes(2)
+    expect(pause).toHaveBeenCalledWith(150)
+  })
+  it('never repeats capture or invalid native contracts and bounds offline probes', async () => {
+    const pause = vi.fn(async (_ms: number) => {})
+    const offline = vi.fn(async () => { throw Object.assign(new Error('offline'), { code: 'ECONNREFUSED' }) })
+    await expect(retryDesktopStatus('phoenix.audio.capture', offline, pause)).rejects.toThrow('offline')
+    expect(offline).toHaveBeenCalledTimes(1)
+    offline.mockClear()
+    await expect(retryDesktopStatus('phoenix.audio.status', offline, pause)).rejects.toThrow('offline')
+    expect(offline).toHaveBeenCalledTimes(3)
+    const invalid = vi.fn(async () => { throw new Error('AUDIO_PIPE_DESCRIPTOR_INVALID') })
+    await expect(retryDesktopStatus('phoenix.senses.status', invalid, pause)).rejects.toThrow('INVALID')
+    expect(invalid).toHaveBeenCalledTimes(1)
+  })
   it('accepts only the current-user native descriptor schema', () => {
     expect(parseAudioDescriptor(JSON.stringify({ schema: 1, pipeName: 'PhoenixDesktop.Browser.01234abc' })))
       .toBe('PhoenixDesktop.Browser.01234abc')

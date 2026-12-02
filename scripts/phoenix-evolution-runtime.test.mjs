@@ -66,6 +66,9 @@ test('live session projection bounds the scan and returns counters, never event 
   ]
   const result = summarizeEvolutionEvents(events)
   assert.equal(result.sampledEvents,128)
+  assert.equal(result.totalSessionEvents,134)
+  assert.equal(result.sampleLimit,128)
+  assert.equal(result.observedOutcomes,126)
   assert.equal(result.truncated,true)
   assert.equal(result.completedTurns,124)
   assert.equal(result.failedTurns,1)
@@ -73,4 +76,11 @@ test('live session projection bounds the scan and returns counters, never event 
   assert.deepEqual(result.recommendations,['investigate-retry-pattern'])
   assert.equal(result.qualityVerified,false)
   assert.ok(!JSON.stringify(result).includes('DO_NOT_COPY'))
+})
+
+test('no observed outcomes does not certify system health', () => {
+  const result = summarizeEvolutionEvents([{type:'tool/call',data:{}}])
+  assert.equal(result.observedOutcomes,0)
+  assert.equal(result.qualityVerified,false)
+  assert.match(result.interpretation,/not a health certification/)
 })
