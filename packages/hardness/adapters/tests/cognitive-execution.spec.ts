@@ -358,3 +358,34 @@ describe('bounded hierarchical reduction and prompt improvement', () => {
     expect(worker).not.toHaveBeenCalled()
   })
 })
+
+describe('explicit recursive analysis budget', () => {
+  it('reduces twelve leaves across two levels without dropping source identities', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>().mockResolvedValue('finding')
+    const units = Array.from({ length: 12 }, (_, i) => ({ id: `source-${i}`, content: 'text' }))
+    const result = await executeCognitiveOperation('analyze', { task: 'compare', units, maxCalls: 19 }, worker, signal())
+    expect(result).toMatchObject({ calls: 19, sourceCoverage: units.map(unit => unit.id), nativeContextExtended: false })
+    expect(worker).toHaveBeenCalledTimes(19)
+    for (const unit of units) expect(worker.mock.calls[18]?.[0]).toContain(JSON.stringify(unit.id))
+  })
+
+  it('rejects insufficient or malformed budgets before any inference', async () => {
+    const worker = vi.fn(async () => 'unused')
+    const units = Array.from({ length: 12 }, (_, i) => ({ id: `source-${i}`, content: 'text' }))
+    await expect(executeCognitiveOperation('analyze', { task: 'compare', units, maxCalls: 18 }, worker, signal()))
+      .rejects.toThrow('COGNITIVE_CALL_BUDGET_EXCEEDED')
+    for (const maxCalls of [0, 21, 3.5, '19', null]) {
+      await expect(executeCognitiveOperation('analyze', { task: 'compare', units, maxCalls }, worker, signal()))
+        .rejects.toThrow('COGNITIVE_INVALID_CALL_BUDGET')
+    }
+    expect(worker).not.toHaveBeenCalled()
+  })
+
+  it('extends explicit slicing only within the admitted call budget', async () => {
+    const worker = vi.fn(async () => 'finding')
+    const units = [{ id: 'large', content: 'x'.repeat(12 * 256) }]
+    const result = await executeCognitiveOperation('analyze', { task: 'compare', units, sliceBytes: 256, maxCalls: 19 }, worker, signal())
+    expect(result).toMatchObject({ calls: 19, fragmentCount: 12, sourceCoverage: ['large'] })
+    expect(worker).toHaveBeenCalledTimes(19)
+  })
+})
