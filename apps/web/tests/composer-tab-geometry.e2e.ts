@@ -324,6 +324,36 @@ describe('web e2e: input card position across view tabs', () => {
     await scaffold?.close()
   })
 
+  it('keeps the transcript and composer inside the chat lane with expanded sidebar and Finix', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-expanded-sidebar-finix-geometry'))
+    await setMeasuredViewport(page, WIDE_VIEWPORT, false)
+    const dock = page.locator('[data-finix-dock]')
+    const launcher = dock.getByRole('button', { name: 'Abrir Finix', exact: true })
+    await launcher.click()
+    await expect.poll(() => dock.getAttribute('data-open')).toBe('true')
+    try {
+      for (const width of [1680, 1280]) {
+        await setMeasuredViewport(page, { width, height: 1000 }, false)
+        await expect.poll(async () => page.locator('[data-conversation-scroll]').evaluate(host => {
+          const lane = host.getBoundingClientRect()
+          const chat = host.querySelector('[data-chat-flow]')
+          const composer = host.querySelector('[data-composer-card]')
+          const sidebar = document.querySelector('[data-living-target="sidebar"]')
+          if (!chat || !composer || !sidebar) return false
+          const left = Math.max(lane.left, sidebar.getBoundingClientRect().right)
+          return [chat, composer].every(element => {
+            const rect = element.getBoundingClientRect()
+            return rect.width > 0 && rect.left >= left - 1 && rect.right <= lane.right + 1
+          })
+        })).toBe(true)
+      }
+      expect(tripwire.pageErrors).toEqual([])
+    } finally {
+      await dock.getByRole('button', { name: 'Cerrar salida de Finix', exact: true }).click()
+      await setMeasuredViewport(page, WIDE_VIEWPORT, false)
+    }
+  }, 60_000)
+
   it('reserves the gutter in Chat and lets Trajectory own its width', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-composer-tab-geometry-band'))
     await setMeasuredViewport(page, WIDE_VIEWPORT, false)
