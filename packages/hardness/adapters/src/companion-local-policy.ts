@@ -148,6 +148,70 @@ export async function companionCompilePlan(plan: CognitiveWorkflowPlan, agent: A
   }
 }
 
+/** Read-only automatic operational engines. Fixed operations; no model-controlled arguments. */
+export interface CompanionOperationalResult {
+  readonly receipt: CompanionEngineReceipt
+  readonly context: string
+}
+
+/** Execute the existing session-scoped operational engines through their registered policy.
+ * @param agent - Exact authorized session to inspect.
+ * @param operation - Fixed read-only engine operation.
+ * @param signal - Shared cancellation budget.
+ * @returns Only bounded counts or allowlisted next-action labels.
+ */
+export async function companionOperationalEngine(
+  agent: Agent,
+  operation: 'assess' | 'metrics' | 'dreaming',
+  signal: AbortSignal,
+): Promise<CompanionOperationalResult> {
+  const name = operation === 'assess' ? 'phoenix_self_assess' : 'phoenix_evolution_analyze'
+  const engine = name + '/' + operation
+  const began = performance.now()
+  if (signal.aborted || !agent.ctx.tools.schemas(agent).some(schema => schema.name === name)) {
+    return { receipt: { engine, status: signal.aborted ? 'unconfirmed' : 'unavailable' }, context: '' }
+  }
+  try {
+    const result = await agent.ctx.tools.execute({
+      callId: CallId(randomUUID()), name,
+      arguments: operation === 'assess' ? { goal: 'auto' } : { operation, input_json: '{}' },
+      agent, signal,
+    })
+    const parsed: unknown = result.isError || typeof result.value !== 'string' ? undefined : JSON.parse(result.value)
+    const expectedSchema = operation === 'assess' ? 'phoenix.self.initiative.v1' : 'phoenix.evolution.session-metrics.v1'
+    if (parsed === null || typeof parsed !== 'object' || !('schema' in parsed) || parsed.schema !== expectedSchema) {
+      return { receipt: { engine, status: 'failed', elapsedMs: Math.round(performance.now() - began) }, context: '' }
+    }
+    const data = parsed as Record<string, unknown>
+    const source = operation === 'assess' ? data.evidence : data
+    if (source === null || typeof source !== 'object') throw new Error('Invalid cognitive observation')
+    const fields = source as Record<string, unknown>
+    const counts = ['sampledEvents', 'retries', 'toolErrors', 'failedTurns', 'completedTurns', 'toolCalls', 'toolResults']
+      .flatMap(key => typeof fields[key] === 'number' && Number.isSafeInteger(fields[key]) && Number(fields[key]) >= 0
+        ? [key + '=' + String(fields[key])] : [])
+    const next = operation === 'assess' && typeof data.next === 'string'
+      && ['diagnose-before-retry', 'inspect-then-propose-reversible-change', 'measure-resource-before-start', 'check-real-outcome', 'discover-available-capability'].includes(data.next)
+      ? data.next : ''
+    return {
+      receipt: { engine, status: 'completed', elapsedMs: Math.round(performance.now() - began) },
+      context: [engine, ...counts, next].filter(Boolean).join(' '),
+    }
+  } catch {
+    return { receipt: { engine, status: 'failed', elapsedMs: Math.round(performance.now() - began) }, context: '' }
+  }
+}
+
+/** Trigger the lightest relevant operational checks; simple unrelated chat stays cheap.
+ * @param plan - Existing host plan.
+ * @param inspect - Explicit engine self-inspection.
+ * @returns Ordered fixed operations.
+ */
+export function companionOperationalChecks(plan: CognitiveWorkflowPlan, inspect: boolean): readonly ('assess' | 'metrics' | 'dreaming')[] {
+  if (plan.profile.previousFailure || plan.profile.persistent || plan.profile.repeatedPattern) return ['assess', 'dreaming']
+  if (inspect || plan.executionMode !== 'fast') return ['assess', 'metrics']
+  return []
+}
+
 /** Format bounded operational evidence for the existing durable Finix task feed.
  * @param receipts - Host-measured tool results.
  * @returns No arguments, result payloads or credentials.
