@@ -770,12 +770,17 @@ function CatalogCard({ definition, live, account, mcpRuntime, managed, blenderSt
                 ['ocChannels', openClawRuntime.channels],
               ] as const).map(([label, phase]) => (
                 <span key={label} style={{ display: 'inline-block', marginRight: 12 }}>
-                  {t(label)}: {phase === 'responded' ? t('ocResponded')
+                  {t(label)}: {phase === 'responded' ? t(label === 'ocGateway' ? 'ocGatewayHealthy' : 'ocResponded')
                     : phase === 'not-installed' ? t('ocMissing') : t('ocUnavailable')}
                 </span>
               ))}
             </p>
           )}
+          {openClawRuntime !== undefined && openClawRuntime.gateway !== 'responded' ? (
+            <p>{t('ocGatewayNext')}{' '}
+              <a href="https://docs.openclaw.ai/getting-started" target="_blank" rel="noopener noreferrer">{t('ocGatewayHelp')}</a>
+            </p>
+          ) : null}
           <div style={{ marginTop: 10, display: 'grid', gap: 6 }}>
             <strong>{t('ocClawHubFeatured')}</strong>
             {clawHubFeatured === undefined ? <p>{t('ocWaiting')}</p>

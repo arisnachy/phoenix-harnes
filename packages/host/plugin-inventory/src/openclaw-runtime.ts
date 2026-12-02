@@ -69,6 +69,44 @@ function probe(args: readonly string[], timeoutMs = 5000): Promise<boolean> {
   })
 }
 
+/** Only an explicit positive health receipt proves a reachable Gateway. */
+export function isHealthyOpenClawGateway(output: string): boolean {
+  try {
+    const report: unknown = JSON.parse(output)
+    return report !== null && typeof report === 'object' && !Array.isArray(report)
+      && (report as { ok?: unknown }).ok === true
+  } catch { return false }
+}
+
+function probeGatewayHealth(): Promise<boolean> {
+  return new Promise(resolve => {
+    const cli = openClawCli()
+    let done = false
+    let output = ''
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const finish = (healthy: boolean): void => {
+      if (done) return
+      done = true
+      if (timer !== undefined) clearTimeout(timer)
+      resolve(healthy)
+    }
+    try {
+      const child = spawn(cli.binary, [...cli.prefix, 'health', '--json', '--timeout', '10000'], {
+        shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+      })
+      timer = setTimeout(() => { child.kill(); finish(false) }, 12000)
+      child.stdout.setEncoding('utf8')
+      child.stdout.on('data', (part: string) => {
+        if (done) return
+        output += part
+        if (output.length > 1024 * 1024) { child.kill(); finish(false) }
+      })
+      child.on('error', () => { finish(false) })
+      child.on('close', code => { finish(code === 0 && isHealthyOpenClawGateway(output)) })
+    } catch { finish(false) }
+  })
+}
+
 function state(success: boolean): OpenClawProbeState {
   return success ? 'responded' : 'unavailable'
 }
@@ -79,7 +117,7 @@ function hostNodeSupported(): boolean {
   return (major === 24 && minor >= 16) || (major === 26 && minor >= 1) || major > 26
 }
 
-/** CLI response readiness only, never proof of active Gateway tools. */
+/** Gateway health is verified via RPC; other CLI probes remain inventory signals, not permissions. */
 export async function readOpenClawRuntimeSnapshot(): Promise<OpenClawRuntimeSnapshot> {
   const installed = await probe(['--version'], 4000)
   if (!installed) {
@@ -94,7 +132,7 @@ export async function readOpenClawRuntimeSnapshot(): Promise<OpenClawRuntimeSnap
     }
   }
   const [gateway, browser, plugins, channels] = await Promise.all([
-    probe(['gateway', 'status', '--json']),
+    probeGatewayHealth(),
     probe(['browser', '--json', 'status']),
     probe(['plugins', 'list', '--json']),
     // Local inventory can be read even when Gateway is not running.
