@@ -340,12 +340,24 @@ export function createCognitiveExecutionTool(runtime?: CognitiveWorkerRuntime): 
     async execute(args, exec) {
       if (runtime === undefined || exec.agent === undefined) throw new Error('COGNITIVE_RUNTIME_UNAVAILABLE')
       const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(120_000)])
+      const startedAt = performance.now()
       const result = await executeCognitiveOperation(
         args.operation,
         args.request,
         createCognitiveWorker(runtime, exec.agent),
         signal,
       )
+      // Keep existing operation contracts stable. The new review exposes a measured
+      // tool receipt only after a completed fresh-worker response.
+      if (result.operation === 'review') {
+        return JSON.stringify({ ...result, receipt: {
+          callId: String(exec.callId),
+          elapsedMs: Math.max(0, Math.round(performance.now() - startedAt)),
+          completedWorkerCalls: result.calls,
+          kind: 'fresh-worker-review',
+          independentTruthVerification: false,
+        } })
+      }
       return JSON.stringify(result)
     },
     presentCall: args => ({ card: 'generic', title: 'PHOENIX · Cognitive ' + args.operation, kind: 'read' }),
