@@ -22,6 +22,9 @@ type Recurrence =
 interface Task {
   readonly id: string
   readonly title: string
+  readonly editable?: boolean
+  readonly instruction?: string
+  readonly catchUp?: 'latest' | 'all' | 'skip'
   readonly status: TaskStatus
   readonly nextRunAt: string
   readonly createdBy: 'user' | 'harness' | 'system'
@@ -74,6 +77,8 @@ function decodeTasks(value: unknown): Task[] {
       createdBy: raw.createdBy, delivery: raw.delivery,
       ...((raw.executionPolicy === 'companion-local' || raw.executionPolicy === 'companion-resident') ? { executionPolicy: raw.executionPolicy } : {}),
       recurrence: recurrence as Recurrence,
+      ...(raw.editable === true && typeof raw.instruction === 'string' ? { editable: true, instruction: raw.instruction } : {}),
+      ...(raw.catchUp === 'latest' || raw.catchUp === 'all' || raw.catchUp === 'skip' ? { catchUp: raw.catchUp } : {}),
       recentHistory: history,
     }
   })
@@ -134,6 +139,8 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
   const [tasks, setTasks] = useState<readonly Task[]>([])
   const [view, setView] = useState<'explore' | 'tasks' | 'history'>('tasks')
   const [creating, setCreating] = useState(false)
+  const [editing, setEditing] = useState<Task | null>(null)
+  const [catchUp, setCatchUp] = useState<'latest' | 'all' | 'skip'>('latest')
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [sidebarEdge, setSidebarEdge] = useState(0)
@@ -192,7 +199,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
-        if (creating) setCreating(false)
+        if (creating) { setCreating(false); setEditing(null) }
         else onClose()
       }
     }
@@ -207,6 +214,16 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
     setError('')
     setNotice('')
     try {
+      if (editing !== null) {
+        const response = await connection.rpc.call('/phoenix-tasks', 'update', {
+          id: editing.id, title: title.trim(), instruction: instruction.trim(), catchUp,
+          ...(runAt === '' ? {} : { runAt: new Date(runAt).toISOString() }),
+        })
+        if (!response.ok) throw new Error(response.error.message)
+        setCreating(false); setEditing(null); setNotice('Cambios guardados en PHOENIX.')
+        await refresh()
+        return
+      }
       const date = new Date(runAt)
       if (!Number.isFinite(date.getTime()) || date.getTime() < Date.now()) {
         throw new Error('Selecciona una fecha y hora futuras')
@@ -215,7 +232,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
       const recurrence = scheduleRecurrence(frequency, minutes, timezone)
       const response = await connection.rpc.call('/phoenix-tasks', 'create', {
         title: title.trim(), instruction: instruction.trim(),
-        runAt: date.toISOString(), recurrence, catchUp: 'latest', delivery: companion ? 'work' : delivery,
+        runAt: date.toISOString(), recurrence, catchUp, delivery: companion ? 'work' : delivery,
         ...(companion ? { executionPolicy: 'companion-local' } : {}),
         ...(!companion && delivery === 'email' ? { recipient: recipient.trim() } : {}),
       })
@@ -233,7 +250,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
     }
   }
 
-  const changeStatus = async (id: string, action: 'pause' | 'resume' | 'cancel'): Promise<void> => {
+  const changeStatus = async (id: string, action: 'pause' | 'resume' | 'cancel' | 'run-now'): Promise<void> => {
     if (connection === undefined || actingId !== null) return
     setActingId(id)
     setError('')
@@ -242,7 +259,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
       const response = await connection.rpc.call('/phoenix-tasks', action, { id })
       if (!response.ok) throw new Error(response.error.message)
       setNotice(action === 'pause' ? 'Se pausaron las próximas ejecuciones.'
-        : action === 'resume' ? 'Tarea reanudada.' : 'Tarea cancelada.')
+        : action === 'resume' ? 'Tarea reanudada.' : action === 'run-now' ? 'Ejecución solicitada; revisa el historial para confirmar el resultado.' : 'Tarea cancelada.')
       await refresh()
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -273,7 +290,11 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
     { icon: '▧', title: 'Cuidar mi computadora', instruction: 'Revisa el estado de los recursos locales y comunica problemas sin cambiar la configuración.', frequency: 'daily' },
     { icon: '✧', title: 'Aprender y evolucionar', instruction: 'Investiga mejoras para PHOENIX y presenta propuestas verificables.', frequency: 'weekly' },
   ]
-  const startCreate = (): void => { setRunAt(localStart()); setCreating(true); setNotice('') }
+  const startCreate = (): void => { setEditing(null); setCatchUp('latest'); setRunAt(localStart()); setCreating(true); setNotice('') }
+  const startEdit = (task: Task): void => {
+    setEditing(task); setTitle(task.title); setInstruction(task.instruction ?? '')
+    setRunAt(''); setCatchUp(task.catchUp ?? 'latest'); setCreating(true); setNotice('')
+  }
   const openSettings = (): void => {
     onClose()
     window.dispatchEvent(new CustomEvent('phoenix:open-settings-section', { detail: 'tasks' }))
@@ -304,8 +325,8 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
           {creating && <div className={css.createPanel}>
           <form className={css.form} onSubmit={(event) => { void create(event) }}>
             <div className={css.taskHeading}>
-              <h3>{companion ? 'Delegar a Fénix' : 'Nueva tarea'}</h3>
-              <button type="button" className={css.refresh} disabled={busy} onClick={() => { setCreating(false) }}>Cerrar</button>
+              <h3>{editing !== null ? 'Editar tarea' : companion ? 'Delegar a Fénix' : 'Nueva tarea'}</h3>
+              <button type="button" className={css.refresh} disabled={busy} onClick={() => { setCreating(false); setEditing(null) }}>Cerrar</button>
             </div>
             {companion && <p>Modelo local de PHOENIX · investigación y preparación. Las acciones externas y modelos superiores requieren una revisión separada.</p>}
             <label>Título
@@ -317,6 +338,10 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
               <textarea required maxLength={6000} rows={4} value={instruction} onChange={(event) => { setInstruction(event.target.value) }}
                 placeholder="Describe el trabajo, sus fuentes y qué resultado esperas." />
             </label>
+            {editing !== null && <label>Nueva fecha (opcional; vacía conserva la actual)
+              <input type="datetime-local" value={runAt} onChange={event => { setRunAt(event.target.value) }} />
+            </label>}
+            {editing === null && <>
             <div className={css.twoColumns}>
               <label>Primera ejecución
                 <input type="datetime-local" required value={runAt} onChange={(event) => { setRunAt(event.target.value) }} />
@@ -345,8 +370,14 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                 onChange={(event) => { setRecipient(event.target.value) }}
                 placeholder="destinatario@ejemplo.com" />
             </label>}
+            </>}
+            <label>Si PHOENIX estuvo apagado
+              <select value={catchUp} onChange={event => { setCatchUp(event.target.value as typeof catchUp) }}>
+                <option value="latest">Recuperar la última ejecución</option><option value="all">Recuperar todas (por lotes)</option><option value="skip">Omitir ejecuciones antiguas</option>
+              </select>
+            </label>
             <button type="submit" className={css.primary} disabled={busy || connection === undefined}>
-              {busy ? 'Guardando…' : 'Crear tarea'}
+              {busy ? 'Guardando…' : editing !== null ? 'Guardar cambios' : 'Crear tarea'}
             </button>
             <p className={css.hint}>
               Las tareas se guardan de forma persistente. Si PHOENIX está cerrado, recuperará
@@ -413,6 +444,10 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                         Último resultado: {latest.summary ?? latest.error ?? latest.status}
                       </p>}
                       <div className={css.actions}>
+                        {task.editable && <button type="button" disabled={busy || actingId !== null} onClick={() => { startEdit(task) }}>Editar</button>}
+                        {task.editable && task.status === 'scheduled' && <button type="button" disabled={actingId !== null} onClick={() => {
+                          if (window.confirm('Ejecutar la próxima ocurrencia ahora y recalcular la recurrencia desde este momento?')) void changeStatus(task.id, 'run-now')
+                        }}>Ejecutar ahora</button>}
                         {(task.status === 'scheduled' || task.status === 'running')
                           && <button type="button" disabled={actingId !== null}
                             onClick={() => { void changeStatus(task.id, 'pause') }}>Pausar</button>}
