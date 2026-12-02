@@ -254,7 +254,9 @@ export function DiagramSurface({ spec, onAction }: {
             return <g key={node.id} className={css.node} role="button" tabIndex={0}
               aria-label={'Ver ' + node.label} aria-pressed={focused}
               onClick={() => { choose(node.id) }}
-              onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(node.id) } }}>
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(node.id) }
+              }}>
               <title>{node.label + (node.detail ? ': ' + node.detail : '')}</title>
               {focused && !flow && <circle cx={node.x} cy={node.y} r={64}
                 fill="none" stroke="#64748b" strokeDasharray="4 4" strokeWidth="2"/>}
@@ -271,7 +273,8 @@ export function DiagramSurface({ spec, onAction }: {
               <text x={node.x} y={textInside ? node.y - (labels.length - 1) * (auto ? 11 : 6) + 5 : node.y + size.y + 20}
                 textAnchor="middle" fontSize={auto ? 18 : textInside ? Math.min(14, 62 / labels.length) : 17} fontWeight="600"
                 fill={textInside ? '#253346' : 'currentColor'}>
-                {labels.map((label, i) => <tspan key={i} x={node.x} dy={i === 0 ? 0 : auto ? 22 : textInside ? Math.min(12, 62 / labels.length) : 19}>{label}</tspan>)}
+                {labels.map((label, i) => <tspan key={i} x={node.x}
+                  dy={i === 0 ? 0 : auto ? 22 : textInside ? Math.min(12, 62 / labels.length) : 19}>{label}</tspan>)}
               </text>
             </g>
           })}
