@@ -126,7 +126,7 @@ function layoutFlow(p: DiagramSpec['props']): readonly DiagramNode[] {
     rows.set(rank, row)
   }
   return [...rows.entries()].flatMap(([rank, row]) => row.map((node, i) => ({
-    ...node, x: (i - (row.length - 1) / 2) * 340 + 500, y: 100 + rank * 160,
+    ...node, x: (i - (row.length - 1) / 2) * 340 + 500, y: 100 + rank * 230,
   })))
 }
 
@@ -170,8 +170,8 @@ function downloadSvg(svg: SVGSVGElement | null, title: string): void {
   if (svg === null) return
   const clone = svg.cloneNode(true) as SVGSVGElement
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
-  clone.setAttribute('width', String(svg.viewBox.baseVal.width))
-  clone.setAttribute('height', String(svg.viewBox.baseVal.height))
+  clone.setAttribute('width', (svg.getAttribute('viewBox') ?? '0 0 1000 620').split(' ')[2] ?? '1000')
+  clone.setAttribute('height', (svg.getAttribute('viewBox') ?? '0 0 1000 620').split(' ')[3] ?? '620')
   clone.setAttribute('font-family', 'system-ui, sans-serif')
   const xml = new XMLSerializer().serializeToString(clone)
   const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }))
@@ -207,7 +207,7 @@ export function DiagramSurface({ spec, onAction }: {
   const svgRef = useRef<SVGSVGElement>(null)
   const arrowId = useId().replaceAll(':', '-') + '-arrow'
   const byId = new Map(nodes.map(node => [node.id, node]))
-  const active = byId.get(selected) ?? p.nodes[0]
+  const active = byId.get(selected) ?? p.nodes.find(n => n.shape !== 'point')
   const choose = (id: string): void => { setSelected(id); setShowElements(true) }
   if (active === undefined) return <p role="alert">El diagrama no contiene elementos visibles.</p>
 
@@ -247,8 +247,8 @@ export function DiagramSurface({ spec, onAction }: {
             const shape = node.shape ?? 'rectangle'
             const focused = selected === node.id
             const size = dimensions(node, auto)
-            const textInside = auto && (shape === 'rectangle' || shape === 'diamond')
-            const labels = labelLines(node.label, textInside ? (shape === 'diamond' ? 16 : 24) : 24)
+            const textInside = shape === 'rectangle' || shape === 'diamond'
+            const labels = labelLines(node.label, textInside ? (auto ? (shape === 'diamond' ? 16 : 24) : 18) : 24)
             const palette = node.y === Math.min(...nodes.map(n => n.y)) ? ['#e8eefb', '#6289c8']
               : node.y === Math.max(...nodes.map(n => n.y)) ? ['#e0f0e8', '#449674'] : ['#eee8f8', '#9477c4']
             return <g key={node.id} className={css.node} role="button" tabIndex={0}
@@ -268,10 +268,10 @@ export function DiagramSurface({ spec, onAction }: {
                 fill={auto ? palette[0] : '#e7f1ee'} stroke={auto ? palette[1] : '#56857b'} strokeWidth={auto ? 2 : 3}/>}
               {shape === 'diamond' && <path d={`M ${node.x} ${node.y - size.y} L ${node.x + size.x} ${node.y} L ${node.x} ${node.y + size.y} L ${node.x - size.x} ${node.y} Z`}
                 fill="#fff0d7" stroke="#ca9842" strokeWidth="3"/>}
-              <text x={node.x} y={textInside ? node.y - (labels.length - 1) * 11 + 6 : node.y + size.y + 20}
-                textAnchor="middle" fontSize={auto ? 20 : 17} fontWeight="600"
+              <text x={node.x} y={textInside ? node.y - (labels.length - 1) * (auto ? 11 : 6) + 5 : node.y + size.y + 20}
+                textAnchor="middle" fontSize={auto ? 18 : textInside ? Math.min(14, 62 / labels.length) : 17} fontWeight="600"
                 fill={textInside ? '#253346' : 'currentColor'}>
-                {labels.map((label, i) => <tspan key={i} x={node.x} dy={i === 0 ? 0 : 22}>{label}</tspan>)}
+                {labels.map((label, i) => <tspan key={i} x={node.x} dy={i === 0 ? 0 : auto ? 22 : textInside ? Math.min(12, 62 / labels.length) : 19}>{label}</tspan>)}
               </text>
             </g>
           })}
