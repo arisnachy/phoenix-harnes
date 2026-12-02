@@ -24,7 +24,7 @@ export type TurnActivity =
 export interface TurnProgress {
   readonly phase: TurnPhase
   readonly activity: TurnActivity
-  /** Current tool identity. Arguments/results are intentionally never surfaced here. */
+  /** Current tool identity or validated native browser action. Raw arguments/results are never surfaced here. */
   readonly detail?: string
   /** Start time of the concrete activity, when the runtime exposes one. */
   readonly startedAt?: number
@@ -48,8 +48,28 @@ const TOOL_ACTIVITY_MATCHERS: readonly (readonly [TurnActivity, RegExp])[] = [
   ['executing', /\b(bash|shell|terminal|exec|execute|run|command|powershell|spawn|npm|pnpm|node)\b/],
 ]
 
-/** Classify only the tool name; never infer activity from private arguments or output. */
-export function toolActivity(name: string): TurnActivity {
+/** Resolve only the allowlisted operation selector of the native computer tool.
+ * @param name - Observed tool identity.
+ * @param argsRaw - Wire arguments; only the action enum is read, never text, URLs or credentials.
+ * @returns A known browser operation, or undefined for all other calls.
+ */
+export function nativeBrowserAction(name: string, argsRaw?: string): string | undefined {
+  if (name.toLowerCase() !== 'computer' || argsRaw === undefined || argsRaw.length > 65536) return undefined
+  try {
+    const value: unknown = JSON.parse(argsRaw)
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+    const action = (value as { action?: unknown }).action
+    return typeof action === 'string' && /^(?:browser_open|browser_close|browser_back|browser_forward|browser_reload|browser_focus|browser_inspect|browser_fill_form|browser_click_text|browser_login)$/u.test(action) ? action : undefined
+  } catch { return undefined }
+}
+
+/** Classify observed tool identity and the native computer action selector.
+ * @param name - Observed tool identity.
+ * @param argsRaw - Optional wire arguments for native computer action classification only.
+ * @returns Observed activity; unknown operations retain the generic label.
+ */
+export function toolActivity(name: string, argsRaw?: string): TurnActivity {
+  if (nativeBrowserAction(name, argsRaw) !== undefined) return 'browsing'
   if (isImageGenerationTool(name)) return 'generating-image'
   const normalized = name.toLowerCase().replace(/[_.:/-]+/g, ' ').replace(/\s+/g, ' ').trim()
   return TOOL_ACTIVITY_MATCHERS.find(([, pattern]) => pattern.test(normalized))?.[0] ?? 'running-tools'
@@ -66,11 +86,11 @@ function latestRunningTool(block: ToolCallBlock): RunningToolCall | null {
 }
 
 function toolProgress(tool: RunningToolCall): TurnProgress {
-  const activity = toolActivity(tool.name)
+  const activity = toolActivity(tool.name, tool.argsRaw)
   return {
     phase: activity === 'verifying' ? 'verifying' : 'running-tools',
     activity,
-    detail: tool.name,
+    detail: nativeBrowserAction(tool.name, tool.argsRaw) ?? tool.name,
     startedAt: tool.time,
   }
 }
@@ -92,7 +112,7 @@ function hasAssistantSurface(data: AssistantChatData): boolean {
 
 /**
  * Derive a safe progress label from the existing chat projection.
- * Tool arguments and result payloads are intentionally never inspected. Once
+ * Only the allowlisted native computer action selector is inspected; no raw arguments or result payloads are surfaced. Once
  * user-visible assistant output is the latest work in the open turn, technical
  * host settlement must not keep a stale preparing/thinking indicator alive.
  * @param timeline - current conversation timeline snapshot.

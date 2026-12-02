@@ -47,7 +47,7 @@ function useGalleryScene(gallery: FinixGallery): GalleryScene {
   const [selection, setSelection] = useState<{ gallery: FinixGallery; scene: GalleryScene }>({ gallery, scene: opening })
   useEffect(() => {
     const scenes: readonly GalleryScene[] = FINIX_GALLERIES[gallery]
-    let previous = opening
+    let previous: GalleryScene = opening
     let remaining = scenes.filter(scene => scene !== previous)
     let timer: ReturnType<typeof setTimeout> | undefined
     const motion = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : undefined
