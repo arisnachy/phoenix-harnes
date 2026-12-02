@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import type { SessionEvent } from '@phoenix-ai/dsh-session'
 import { parseScheduledTaskCreation } from '../src/proactivity-rpc-input.ts'
-import { COMPANION_LOCAL_MODEL, COMPANION_LOCAL_TOOLS, companionAvailableTools, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt } from '../src/companion-local-policy.ts'
+import { COMPANION_LOCAL_MODEL, COMPANION_LOCAL_TOOLS, companionAvailableTools, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionEngineReceipts, companionEngineSummary } from '../src/companion-local-policy.ts'
 const payload = { title: 'Revisar proyecto', instruction: 'Revisa avances', runAt: '2026-11-28T10:00:00Z', delivery: 'work' }
 describe('local companion admission', () => {
   it('persists explicit local-only requests without changing ordinary tasks', () => {
@@ -43,5 +44,30 @@ describe('Finix host-owned cognitive preflight', () => {
     expect(companionAvailableTools(['hardness_workflow', 'phoenix_cognitive_execute', 'bash']).allow).toEqual(['tool_search', 'hardness_workflow'])
     expect(companionWantsCognitiveReceipt('¿Qué motores cognitivos utilizas?')).toBe(true)
     expect(companionWantsCognitiveReceipt('Hola')).toBe(false)
+  })
+})
+
+describe('Finix engine execution evidence', () => {
+  it('adapts from a recorded task failure and admits the pure amplifier only when registered', () => {
+    expect(companionCognitivePlan('Revisa avances', false, true).selected).toContain('failure-immunization')
+    expect(companionAvailableTools(['phoenix_amplifier', 'phoenix_cognitive_execute', 'bash']).allow).toEqual(['tool_search', 'phoenix_amplifier'])
+  })
+  it('correlates only actual child calls and results without exposing payloads', () => {
+    const events = [
+      { type: 'turn/start', time: 10, data: {} },
+      { type: 'tool/call', time: 12, data: { callId: 'a', name: 'phoenix_amplifier', arguments: 'secret' } },
+      { type: 'tool/result', time: 15, data: { message: { source: { callId: 'a' }, content: [{ text: 'secret' }] } } },
+      { type: 'tool/call', time: 16, data: { callId: 'b', name: 'phoenix_self_assess' } },
+      { type: 'tool/result', time: 20, data: { error: { code: 'X' }, message: { source: { callId: 'b' }, content: [] } } },
+      { type: 'tool/call', time: 22, data: { callId: 'c', name: 'phoenix_evolution_analyze' } },
+    ] as unknown as SessionEvent[]
+    const receipts = companionEngineReceipts(events)
+    expect(receipts).toEqual([
+      { engine: 'phoenix_amplifier', status: 'completed', elapsedMs: 3 },
+      { engine: 'phoenix_self_assess', status: 'failed', elapsedMs: 4 },
+      { engine: 'phoenix_evolution_analyze', status: 'unconfirmed' },
+    ])
+    expect(companionEngineSummary(receipts)).not.toContain('secret')
+    expect(companionEngineReceipts(events.slice(1))).toEqual([])
   })
 })
