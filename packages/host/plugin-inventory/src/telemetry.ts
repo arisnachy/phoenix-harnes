@@ -12,6 +12,35 @@ const TRAINING_PATH = dshHomePath('telemetry', 'local-training.json')
 type LearningSample = NonNullable<TokenTelemetrySnapshot['learning']>[number]
 type TrainingSample = NonNullable<TokenTelemetrySnapshot['training']>
 const FILE_BYTES_LIMIT = 1_000_000
+const NVIDIA_PATH = dshHomePath('nvidia')
+function readNvidiaTelemetry(): NonNullable<TokenTelemetrySnapshot['nvidia']> | undefined {
+  function read(file: string): Record<string, unknown> | undefined {
+    try {
+      const path = join(NVIDIA_PATH, file)
+      if (statSync(path).size > FILE_BYTES_LIMIT) return undefined
+      return asRecord(JSON.parse(readFileSync(path, 'utf8')) as unknown)
+    } catch { return undefined }
+  }
+  function time(value: unknown): number | undefined {
+    if (typeof value !== 'string') return undefined
+    const at = Date.parse(value)
+    return Number.isFinite(at) && at >= 0 ? at : undefined
+  }
+  const catalog = read('catalog.json')
+  const receipt = read('last-receipt.json')
+  const catalogAt = time(catalog?.observedAt)
+  const receiptAt = time(receipt?.observedAt)
+  const operation = typeof receipt?.kind === 'string' && ['data-probe', 'sandbox-probe', 'service-probe', 'rerank', 'chat', 'cuopt-submit', 'cuopt-solution'].includes(receipt.kind) ? receipt.kind : undefined
+  const result = asRecord(receipt?.result)
+  if (catalogAt === undefined && (receiptAt === undefined || operation === undefined)) return undefined
+  return {
+    ...(catalogAt !== undefined && catalog?.source === 'NVIDIA/skills' && Array.isArray(catalog.skills) ? { catalogAt, catalogCount: catalog.skills.length } : {}),
+    ...(receiptAt !== undefined && operation !== undefined ? { receiptAt, operation } : {}),
+    ...(typeof result?.elapsedMs === 'number' && Number.isFinite(result.elapsedMs) && result.elapsedMs >= 0 ? { elapsedMs: result.elapsedMs } : {}),
+    ...(typeof result?.successful === 'boolean' ? { successful: result.successful } : {}),
+  }
+}
+
 const FLUSH_DELAY_MS = 2_000
 const METRICS = [
   'systemChars', 'schemaChars', 'historyChars', 'humanChars', 'assistantChars',
@@ -205,6 +234,7 @@ export class TokenTelemetryCollector {
    * @returns Current sanitized telemetry snapshot.
    */
   snapshot(): TokenTelemetrySnapshot {
+    const nvidia = this.enabled ? readNvidiaTelemetry() : undefined
     const training = this.enabled ? readTraining(this.trainingPath) : undefined
     const trainingHistory = this.enabled ? readTrainingHistory(join(dirname(this.trainingPath), 'local-training-history.json')) : []
     return {
@@ -212,6 +242,7 @@ export class TokenTelemetryCollector {
       records: this.records.map(({ id: _id, ...record }) => record).reverse(),
       learning: [...this.learning].reverse(),
       ...training === undefined ? {} : { training },
+      ...nvidia === undefined ? {} : { nvidia },
       ...trainingHistory.length === 0 ? {} : { trainingHistory },
     }
   }
