@@ -12,6 +12,25 @@ function fixedIds(...ids: string[]) {
 }
 
 describe('HARDNESS ProactivityEngine', () => {
+  it('persists global execution controls and resumes without losing queued tasks', async () => {
+    const store = new MemoryProactivityStore()
+    const execute = vi.fn(async () => ({}))
+    const engine = new ProactivityEngine(store, { execute })
+    const due = new Date(Date.now() - 1800000).toISOString()
+    const task = await engine.create({ title: 'Ordinary', instruction: 'Work', runAt: due, createdBy: 'user', recurrence: { kind: 'interval', everyMs: 300000 }, catchUp: 'all' })
+    await engine.setSettings({ enabled: false, catchUpBatch: 2 })
+    const restarted = new ProactivityEngine(store, { execute })
+    expect(await restarted.getSettings()).toEqual({ enabled: false, catchUpBatch: 2 })
+    await restarted.runDue()
+    expect(execute).not.toHaveBeenCalled()
+    expect((await restarted.get(task.id))?.nextRunAt).toBe(due)
+    await restarted.setSettings({ enabled: true, catchUpBatch: 2 })
+    await restarted.runDue()
+    expect(execute).toHaveBeenCalledTimes(2)
+    expect(await restarted.getSettings()).toEqual({ enabled: true, catchUpBatch: 2 })
+    await expect(restarted.setSettings({ enabled: true, catchUpBatch: 0 })).rejects.toThrow()
+  })
+
   it('edits a durable ordinary task and queues its next occurrence without duplicating its identity', async () => {
     const store = new MemoryProactivityStore()
     const execute = vi.fn(async () => ({ summary: 'done' }))
