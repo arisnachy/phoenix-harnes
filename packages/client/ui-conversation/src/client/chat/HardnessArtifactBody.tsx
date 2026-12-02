@@ -266,6 +266,22 @@ function sandboxDocument(html: string, executable: boolean, gameDiagnostics = fa
   // Isolated iframe documents cannot inherit Phoenix theme CSS custom properties.
   // Reconcile genuine forms with the Host palette, without touching games or art.
   const themedForm = !gameDiagnostics && /<(?:form|input|select|textarea|fieldset)\b/i.test(html)
+  // Low-specificity defaults for generated documents and widgets; authored CSS wins.
+  const documentStyle = !gameDiagnostics
+    ? '<style data-phoenix-document-defaults="true">'
+      + ':root{color-scheme:light dark;font-family:system-ui,sans-serif}'
+      + ':where(body){line-height:1.55;overflow-wrap:anywhere}'
+      + ':where(main,article,section){min-width:0;max-width:100%;box-sizing:border-box}'
+      + ':where(h1,h2,h3){line-height:1.25;letter-spacing:-.02em}'
+      + ':where(h1){font-size:1.5rem}:where(h2){font-size:1.2rem}'
+      + ':where(img,svg,video,canvas){max-width:100%;height:auto}'
+      + ':where(table){width:100%;border-collapse:collapse;font-size:.9rem}'
+      + ':where(th,td){text-align:start;padding:.6rem;border-bottom:1px solid light-dark(#e4e4e7,#414145)}'
+      + ':where(button,input,select,textarea){font:inherit;max-width:100%;box-sizing:border-box}'
+      + ':where(button){cursor:pointer}:where(pre){overflow:auto;white-space:pre-wrap}'
+      + ':where(details){padding-block:.4rem}:where(summary){cursor:pointer}'
+      + '</style>'
+    : ''
   const themeStyle = themedForm
     ? '<style data-phoenix-form-theme="true">'
       + ':root{--phoenix-ui-bg:#faf8f5;--phoenix-ui-surface:#fcfaf7;--phoenix-ui-muted:#f2ede7;'
@@ -318,7 +334,7 @@ function sandboxDocument(html: string, executable: boolean, gameDiagnostics = fa
     : ''
   // Failed calculation handlers must not silently masquerade as a working app.
   // Run this only inside script-capable, isolated HTML forms (not static docs).
-  const formRuntimeErrors = themedForm && executable && !gameDiagnostics
+  const formRuntimeErrors = themedForm && executable
     ? '<script>(function(){var shown=0;function report(reason){if(shown++>2)return;'
       + 'function display(){if(!document.body)return;var notice=document.createElement("p");'
       + 'notice.setAttribute("role","alert");notice.setAttribute("data-phoenix-form-error","true");'
@@ -331,7 +347,7 @@ function sandboxDocument(html: string, executable: boolean, gameDiagnostics = fa
       + 'report(e.reason&&e.reason.message||"unhandled rejection")})})()<\/script>'
     : ''
   const heightReporter = '<script>(function(){function height(){var root=document.documentElement,body=document.body;return Math.max(root?root.scrollHeight:0,root?root.offsetHeight:0,body?body.scrollHeight:0,body?body.offsetHeight:0,1)}function report(){parent.postMessage({type:\'phoenix-artifact-height\',height:height()},\'*\')}if(window.ResizeObserver){var ro=new ResizeObserver(report);ro.observe(document.documentElement);if(document.body)ro.observe(document.body)}new MutationObserver(report).observe(document.documentElement,{subtree:true,childList:true,attributes:true,characterData:true});window.addEventListener(\'load\',report);window.addEventListener(\'resize\',report);report()})()<\/script>'
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}">${formRuntimeErrors}${head}<style>html,body{margin:0;padding:0;min-height:0;height:auto;font-family:system-ui,sans-serif}body{padding:16px;box-sizing:border-box}</style>${themeStyle}</head><body>${dependencyNotice}${runtimeErrors}${body}${themeBridge}${heightReporter}</body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}">${formRuntimeErrors}${documentStyle}${head}<style>html,body{margin:0;padding:0;min-height:0;height:auto;font-family:system-ui,sans-serif}body{padding:16px;box-sizing:border-box}</style>${themeStyle}</head><body>${dependencyNotice}${runtimeErrors}${body}${themeBridge}${heightReporter}</body></html>`
 }
 
 interface MiniAppProps {
@@ -381,7 +397,7 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
       secondary: token('--dsw-alias-label-secondary', '#746961'),
       border: token('--dsw-alias-border-subtle', '#dfd6ce'),
       accent: token('--dsw-alias-state-info-primary', '#ea5b22'),
-      scheme: (document.documentElement.getAttribute('data-theme') ?? document.body?.getAttribute('data-theme')
+      scheme: (document.documentElement.getAttribute('data-theme') ?? document.body.getAttribute('data-theme')
         ?? document.documentElement.getAttribute('data-appearance') ?? '').toLowerCase().includes('dark')
         || root.colorScheme.includes('dark') ? 'dark' : 'light',
     }
@@ -400,10 +416,10 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
     observer.observe(document.documentElement, {
       attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-appearance'],
     })
-    if (document.body) observer.observe(document.body, {
+    observer.observe(document.body, {
       attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-appearance'],
     })
-    return () => observer.disconnect()
+    return () => { observer.disconnect() }
   }, [runScripts])
 
   const measureStaticDocument = (): void => {
@@ -411,7 +427,7 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
     const frame = frameRef.current
     const documentElement = frame?.contentDocument?.documentElement
     const body = frame?.contentDocument?.body
-    if (documentElement === undefined || documentElement === null || body === undefined || body === null) return
+    if (documentElement === undefined || body === undefined) return
     const measure = (): void => {
       setFrameHeight(Math.max(
         1,
@@ -436,16 +452,16 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
         onClick={() => { setApprovedExternalImagesFor(value => value === html ? undefined : html) }}>
         {allowExternalImages ? 'Bloquear imágenes externas' : 'Cargar imágenes externas'}
       </button>}
-    <iframe
-      ref={frameRef}
-      className={styles.frame}
-      title={title}
-      srcDoc={srcDoc}
-      sandbox={runScripts ? 'allow-scripts' : 'allow-same-origin'}
-      referrerPolicy="no-referrer"
-      style={{ height: Math.max(frameHeight, minimumHeight) }}
-      onLoad={() => { measureStaticDocument(); syncTheme() }}
-    />
+      <iframe
+        ref={frameRef}
+        className={styles.frame}
+        title={title}
+        srcDoc={srcDoc}
+        sandbox={runScripts ? 'allow-scripts' : 'allow-same-origin'}
+        referrerPolicy="no-referrer"
+        style={{ height: Math.max(frameHeight, minimumHeight) }}
+        onLoad={() => { measureStaticDocument(); syncTheme() }}
+      />
     </div>
   )
 }
@@ -592,7 +608,9 @@ function GodotWebGamePreview({ payload, title }: { readonly payload: HardnessArt
           style={{ width: '100%', minHeight: 480, height: 'min(70vh, 720px)', border: 0 }}
         />
       </div>
-      <p className={styles.note}>Proyecto Godot original: el paquete se ha comprobado, pero la experiencia de juego, los gráficos y el sonido requieren pruebas reales.</p>
+      <p className={styles.note}>
+        Proyecto Godot original: el paquete se ha comprobado, pero la experiencia de juego, los gráficos y el sonido requieren pruebas reales.
+      </p>
     </section>
   )
 }
@@ -686,7 +704,7 @@ function GameStudioPreview({ html, title }: { readonly html: string; readonly ti
       </div>
       {libraryOpen && (
         <dialog ref={dialogRef} className={styles.gameLibraryDialog} aria-label="Biblioteca de juegos"
-          onCancel={event => { event.preventDefault(); closeLibrary() }}
+          onCancel={(event) => { event.preventDefault(); closeLibrary() }}
           onClose={() => { setLibraryOpen(false) }}>
           <div className={styles.gameLibraryHeading}>
             <h3>Biblioteca de juegos</h3>
