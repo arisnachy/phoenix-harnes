@@ -342,10 +342,13 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                   <button type="button" className={css.refresh} disabled={busy} onClick={() => { setCreating(false); setEditing(null) }}>Cerrar</button>
                 </div>
                 {companion && <p>Modelo local de PHOENIX · investigación y preparación.
-                Las acciones externas y modelos superiores requieren una revisión separada.</p>}
+                  Las acciones externas y modelos superiores requieren una revisión separada.</p>}
                 <label>{companion ? 'Qué debe hacer Fénix' : 'Qué debe hacer Kira'}
-                  <textarea required maxLength={6000} rows={4} value={instruction} onChange={(event) => { setInstruction(event.target.value) }}
-                    placeholder="Describe el trabajo, sus fuentes y qué resultado esperas." />
+                  <textarea
+                    required maxLength={6000} rows={4} value={instruction}
+                    onChange={(event) => { setInstruction(event.target.value) }}
+                    placeholder="Describe el trabajo, sus fuentes y qué resultado esperas."
+                  />
                 </label>
                 <label>Título
                   <input required maxLength={120} value={title}
@@ -418,12 +421,12 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
             <div className={css.taskHeading}><h3>Historial de ejecuciones</h3><button type="button" className={css.refresh} onClick={() => { void refresh() }}>Actualizar</button></div>
             {loading ? <p className={css.empty}>Cargando tareas…</p>
               : history.length === 0 ? <p className={css.empty}>Todavía no hay ejecuciones registradas.</p> : <ul className={css.list}>
-              {history.map(({ task, entry }, index) => <li key={`${task.id}:${entry.finishedAt}:${index}`} className={css.task}>
-                <div className={css.taskTop}><strong>{task.title}</strong><span>{entry.status}</span></div>
-                <p className={css.next}>{dateLabel(entry.finishedAt)}</p>
-                <p className={css.history}>{entry.summary ?? entry.error ?? entry.status}</p>
-              </li>)}
-            </ul>}
+                {history.map(({ task, entry }, index) => <li key={`${task.id}:${entry.finishedAt}:${index}`} className={css.task}>
+                  <div className={css.taskTop}><strong>{task.title}</strong><span>{entry.status}</span></div>
+                  <p className={css.next}>{dateLabel(entry.finishedAt)}</p>
+                  <p className={css.history}>{entry.summary ?? entry.error ?? entry.status}</p>
+                </li>)}
+              </ul>}
           </div>}
           {view === 'tasks' && <div className={css.tasks}>
             <div className={css.taskHeading}>
