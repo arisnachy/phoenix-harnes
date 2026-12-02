@@ -190,8 +190,9 @@ describe('Team identity and provisioning', () => {
         content: content('Kira, continúa el trabajo del Team worker.'), source: { kind: 'user' },
       }), { surfaceOp: 'append' })
     }
+    const followupText = 'continue on the selected route'
     const handoff = await ctx.agentTeams.sendMessage(lead, {
-      target: 'route-worker', content: content('continue on the selected route'), delivery: 'wakeup', signal: SIGNAL,
+      target: 'route-worker', content: content(followupText), delivery: 'wakeup', signal: SIGNAL,
     })
     // Both paths have a genuine user turn now: an inactive worker may be
     // cold-resumed without inheriting the Lead's changed route.
@@ -201,8 +202,16 @@ describe('Team identity and provisioning', () => {
       release.resolve(undefined)
     }
     await waitNoAgent(ctx, started.member.id)
+    await vi.waitFor(async () => {
+      const requests = adapter.requests.filter(request => request.sessionId === started.member.id)
+      expect(requests.length).toBeGreaterThanOrEqual(2)
+      expect(requests.some(request => request.messages.some(message => message.content.some(block =>
+        block.type === 'text' && block.text.includes(followupText))))).toBe(true)
+    })
     const requests = adapter.requests.filter(request => request.sessionId === started.member.id)
-    expect(requests.at(-1)).toMatchObject(workerRoute)
+    const followupRequest = requests.find(request => request.messages.some(message => message.content.some(block =>
+      block.type === 'text' && block.text.includes(followupText))))
+    expect(followupRequest).toMatchObject(workerRoute)
     const saved = await ctx.sessionPersistence.inspect(started.member.id)
     expect(persistedWorkerRoute(saved)).toEqual(persistedBefore)
   })
@@ -240,16 +249,24 @@ describe('Team identity and provisioning', () => {
       content: content('Kira, continúa el trabajo del Team worker.'), source: { kind: 'user' },
     }), { surfaceOp: 'append' })
 
+    const followupText = 'continúa con la siguiente comprobación'
     const waking = await ctx.agentTeams.sendMessage(lead, {
-      target: 'cold-route-worker', content: content('continúa con la siguiente comprobación'),
+      target: 'cold-route-worker', content: content(followupText),
       delivery: 'wakeup', signal: SIGNAL,
     })
     expect(waking.status).toBe('accepted')
     await waitNoAgent(ctx, started.member.id)
 
+    await vi.waitFor(async () => {
+      const requests = adapter.requests.filter(request => request.sessionId === started.member.id)
+      expect(requests.length).toBeGreaterThanOrEqual(2)
+      expect(requests.some(request => request.messages.some(message => message.content.some(block =>
+        block.type === 'text' && block.text.includes(followupText))))).toBe(true)
+    })
     const workerRequests = adapter.requests.filter(request => request.sessionId === started.member.id)
-    expect(workerRequests.length).toBeGreaterThanOrEqual(2)
-    expect(workerRequests.at(-1)).toMatchObject(workerRoute)
+    const followupRequest = workerRequests.find(request => request.messages.some(message => message.content.some(block =>
+      block.type === 'text' && block.text.includes(followupText))))
+    expect(followupRequest).toMatchObject(workerRoute)
     const saved = await ctx.sessionPersistence.inspect(started.member.id)
     expect(persistedWorkerRoute(saved)).toEqual(persistedBefore)
     expect(saved.events.some(event => event.type === 'assistant/message'
