@@ -80,7 +80,7 @@ describe('NVIDIA local services', () => {
     const result = await rerankNvidia('http://127.0.0.1:8000', input, async (url, options) => {
       expect(url).toBe('http://127.0.0.1:8000/v1/ranking')
       expect(options?.redirect).toBe('error')
-      expect(JSON.parse(String(options?.body)).truncate).toBe('NONE')
+      expect((JSON.parse(typeof options?.body === 'string' ? options.body : '{}') as { truncate?: unknown }).truncate).toBe('NONE')
       return new Response(JSON.stringify({ rankings: [{ index: 0, logit: 0 }, { index: 1, logit: 2 }] }))
     })
     expect(result.map(row => row.index)).toEqual([1, 0])
@@ -95,7 +95,7 @@ describe('NVIDIA inference and optimization operations', () => {
     const { nvidiaChat } = await import('../src/nvidia-services.ts')
     const answer = await nvidiaChat('http://127.0.0.1:8000', { model: 'm', prompt: 'q' }, async (url, init) => {
       expect(url).toBe('http://127.0.0.1:8000/v1/chat/completions')
-      expect(JSON.parse(String(init?.body)).stream).toBe(false)
+      expect((JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { stream?: unknown }).stream).toBe(false)
       return new Response(JSON.stringify({ choices: [{ message: { content: 'answer' }, finish_reason: 'length' }] }))
     })
     expect(answer).toEqual({ content: 'answer', complete: false })

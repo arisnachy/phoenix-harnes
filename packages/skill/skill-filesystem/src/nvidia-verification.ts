@@ -12,7 +12,11 @@ async function regularTree(path: string): Promise<void> {
   if (info.isDirectory()) for (const entry of await readdir(path)) await regularTree(join(path, entry))
 }
 
-/** Fail closed for the dedicated managed NVIDIA root. Never trust a bundle-supplied certificate. */
+/** Fail closed for the dedicated managed NVIDIA root.
+ * @param directory - Managed skill directory.
+ * @param signal - Optional cancellation.
+ * @returns Whether the pinned certificate and bundle signature verify.
+ */
 export async function verifyManagedNvidiaSkill(directory: string, signal?: AbortSignal): Promise<boolean> {
   const certificate = process.env.PHOENIX_NVIDIA_CERTIFICATE
   const pin = process.env.PHOENIX_NVIDIA_CERT_SHA256
@@ -35,7 +39,11 @@ export async function verifyManagedNvidiaSkill(directory: string, signal?: Abort
   }
 }
 
-/** The signed name must also match the managed directory. */
+/** Check that the signed name matches the managed directory.
+ * @param directory - Managed skill directory.
+ * @param name - Parsed signed skill name.
+ * @returns Whether the names match.
+ */
 export function matchesManagedNvidiaName(directory: string, name: string): boolean {
   return basename(directory) === name
 }

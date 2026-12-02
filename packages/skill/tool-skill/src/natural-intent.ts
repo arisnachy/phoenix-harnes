@@ -43,6 +43,8 @@ export function naturalCreationSkill(input: string): 'game-development' | 'blend
   // richness words refine the route but must not be mandatory.
   if (spatial && model && creation && !explicitPrototype) return 'blender-studio'
   // Explicit NVIDIA capability requests activate guidance, never services or permission grants.
-  if (/\b(?:nvidia|nemotron|nemo retriever|tensorrt(?:-llm)?|cuopt|openshell|cudf|cuvs|cuda-x)\b/u.test(request) && /\b(?:usa|usar|utiliza|utilizar|aprovecha|acelera|acelerar|optimiza|optimizar|verifica|comprueba|use|accelerate|optimize|verify|check|rerank|diagnostica|diagnose)\b/u.test(request)) return 'phoenix-nvidia-capabilities'
+  const nvidia = /\b(?:nvidia|nemotron|nemo retriever|tensorrt(?:-llm)?|cuopt|openshell|cudf|cuvs|cuda-x)\b/u.test(request)
+  const useNvidia = /\b(?:usa|usar|utiliza|utilizar|aprovecha|acelera|acelerar|optimiza|optimizar|verifica|comprueba|use|accelerate|optimize|verify|check|rerank|diagnostica|diagnose)\b/u.test(request)
+  if (nvidia && useNvidia) return 'phoenix-nvidia-capabilities'
   return undefined
 }

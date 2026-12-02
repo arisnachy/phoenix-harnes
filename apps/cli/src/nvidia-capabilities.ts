@@ -17,7 +17,7 @@ function run(program: string, args: string[]): Result {
     maxBuffer: 256 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
   })
   return { ok: result.status === 0 && result.error === undefined,
-    elapsedMs: Date.now() - start, output: result.stdout?.trim() ?? '' }
+    elapsedMs: Date.now() - start, output: result.stdout.trim() }
 }
 
 const probes: ReadonlyArray<readonly [string, string, string[]]> = [
@@ -42,13 +42,13 @@ function assertRegularTree(path: string): void {
   if (stat.isDirectory()) for (const name of readdirSync(path)) assertRegularTree(join(path, name))
 }
 
-export function verifiedSkillName(path: string): string {
+function verifiedSkillName(path: string): string {
   assertRegularTree(path)
   const source = readFileSync(join(path, 'SKILL.md'), 'utf8')
   const head = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(source)?.[1]
   const names = head?.match(/^name:[ \t]*[a-z0-9]+(?:-[a-z0-9]+)*[ \t]*$/gmu)
   if (names?.length !== 1 || (head?.match(/^name\s*:/gmu)?.length ?? 0) !== 1) throw new Error('Expected one canonical skill name')
-  const name = names[0]?.slice(5).trim()
+  const name = names[0].slice(5).trim()
   if (!name || name.length > 64 || name !== basename(path)) throw new Error('Skill name must match its directory')
   if (!lstatSync(join(path, 'skill.oms.sig')).isFile()) throw new Error('Missing detached OMS signature')
   return name
@@ -138,7 +138,7 @@ export async function refreshNvidiaCatalog(root: string, request: typeof fetch =
   return snapshot
 }
 
-export function nvidiaResourceAdvice(requiredMiB: number, verifiedBackend: boolean, runner: Runner = run) {
+function nvidiaResourceAdvice(requiredMiB: number, verifiedBackend: boolean, runner: Runner = run) {
   const result = runner('nvidia-smi', ['--query-gpu=memory.free', '--format=csv,noheader,nounits'])
   const values = result.ok ? result.output.split(/\r?\n/u).map(value => /^\d+$/u.test(value.trim()) ? Number(value) : 0) : []
   const freeVramMiB = Math.max(0, ...values)

@@ -161,6 +161,7 @@ export interface LocalTrainingTelemetry {
   readonly curve?: readonly { readonly step: number; readonly loss: number }[]
 }
 
+/** Sanitized observations for the local Settings telemetry dashboard. */
 export interface TokenTelemetrySnapshot {
   readonly enabled: boolean
   readonly records: readonly TokenTelemetryRecord[]

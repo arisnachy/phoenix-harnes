@@ -17,7 +17,11 @@ const hints: Record<ServiceKind, string> = {
   cuopt: 'Solve an explicitly specified optimization problem; submission is not a solution.',
 }
 
-/** Configuration is owner-controlled; model arguments never select an origin. */
+/** Resolve a configured owner-controlled origin.
+ * @param kind - Service role.
+ * @param env - Owner environment.
+ * @returns Validated loopback origin, if enabled.
+ */
 export function nvidiaServiceOrigin(kind: ServiceKind, env: NodeJS.ProcessEnv = process.env): string | undefined {
   if (env.PHOENIX_NVIDIA_NATIVE_TOOLS !== '1') return undefined
   const value = env[ENV[kind]]
@@ -34,6 +38,11 @@ function requestWithSignal(signal: AbortSignal): typeof fetch {
   return (url, init) => fetch(url, { ...init, signal: AbortSignal.any([signal, ...(init?.signal ? [init.signal] : [])]), redirect: 'error' })
 }
 
+/** Discover configured services without sending conversation content.
+ * @param env - Owner environment.
+ * @param request - HTTP transport.
+ * @returns Per-service reachability and usage guidance.
+ */
 export async function discoverNvidiaServices(env: NodeJS.ProcessEnv, request: typeof fetch) {
   return await Promise.all(kinds.map(async kind => {
     const origin = nvidiaServiceOrigin(kind, env)
@@ -66,6 +75,9 @@ async function withService<T>(kind: ServiceKind, signal: AbortSignal, work: (ori
 const output = { schema: { type: 'string' as const }, render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }] }
 const input = { type: 'string' as const, required: true as const, description: 'Bounded JSON object containing only task data authorized for the configured local service; no secrets or hidden context.' }
 
+/** Register enabled capabilities in the scoped tool registry.
+ * @param ctx - PHOENIX plugin context.
+ */
 export function registerNvidiaNativeTools(ctx: Context): void {
   if (process.env.PHOENIX_NVIDIA_NATIVE_TOOLS !== '1') return
   ctx.tools.register(defineTool({
