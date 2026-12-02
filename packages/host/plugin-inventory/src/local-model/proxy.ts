@@ -181,6 +181,7 @@ async function forward(
         })
         return
       }
+      await manager.refreshSelectedOllamaContext()
       const selected = manager.selectedModelMetadata?.() ?? getLocalModel(manager.snapshot().selectedModelId)
       if (selected === undefined) {
         jsonResponse(response, 409, { error: { message: 'Phoenix Local no reconoce el modelo seleccionado.' } })
