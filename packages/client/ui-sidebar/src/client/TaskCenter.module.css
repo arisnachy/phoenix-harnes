@@ -158,3 +158,18 @@
   .ideas { grid-template-columns: 1fr; }
   .form { padding: 16px; }
 }
+
+/* Compact native menu geometry, with the creation dialog opened only on demand. */
+.overlay[data-companion="false"] .header { min-height: 58px; padding-block: 10px; }
+.header h2 { margin: 0; font-size: 20px; font-weight: 600; }
+.headerActions .refresh { min-width: 34px; min-height: 34px; font-size: 18px; }
+.headerActions .primary { padding: 9px 13px; }
+.tabs { gap: 24px; }
+.explore { max-width: 820px; }
+.hero { padding: clamp(26px, 6vh, 70px) 0 30px; }
+.hero svg { color: var(--dsw-alias-label-tertiary); }
+.ideas button { min-height: 104px; border-radius: 19px; }
+.createBackdrop { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(30, 26, 22, .22); backdrop-filter: blur(2px); }
+.createPanel { width: min(100%, 500px); max-height: 94%; margin: 0; overflow: auto; box-shadow: 0 14px 48px rgba(30, 26, 22, .14); }
+.dialog { position: relative; }
+.form input:focus-visible, .form textarea:focus-visible, .form select:focus-visible { outline-color: var(--dsw-specific-phoenix-accent); }
