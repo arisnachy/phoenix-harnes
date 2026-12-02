@@ -429,3 +429,47 @@ describe('quality-policy evidence freshness', () => {
     expect(notices(agent)).toHaveLength(1)
   })
 })
+
+describe('inline visual delivery guard', () => {
+  const fence = String.fromCharCode(96).repeat(3)
+  const payload = fence + 'generative-ui\n' + JSON.stringify({
+    component: 'visual_intelligence', version: 1,
+    props: { id: 'demo_table', title: 'Demo', view: 'table', columns: ['A'], rows: [[1]] },
+  }) + '\n' + fence
+
+  it('recognizes the screenshot request without classifying explanation requests', () => {
+    expect(QualityPolicy.requestsInlineVisual('dame una tabla interactiva')).toBe(true)
+    expect(QualityPolicy.requestsInlineVisual('dame un ejemplo usando UI inteligente con data ficticia')).toBe(true)
+    expect(QualityPolicy.requestsInlineVisual('explica cómo funciona la UI inteligente')).toBe(false)
+    expect(QualityPolicy.hasInlineVisualCandidate('Listo, ya tienes la UI inteligente arriba.')).toBe(false)
+    expect(QualityPolicy.hasInlineVisualCandidate(payload)).toBe(true)
+  })
+
+  it('requests exactly one recovery on a prose-only inline UI response', async () => {
+    const ctx = await harness()
+    ctx.llm.registerAdapter(['mock-visual'], new MockAdapter([
+      textResponse('Listo, ya tienes la UI inteligente arriba.'),
+      textResponse(payload),
+    ]))
+    const agent = ctx.agentLoop.create(SessionId('visual-repair'), { provider: 'mock-visual', model: 'mock' })
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'dame una tabla interactiva con data ficticia' }],
+      source: { kind: 'user' },
+    }))
+    await waitForIdle(ctx, agent)
+    expect(notices(agent)).toHaveLength(1)
+    expect(notices(agent)[0]).toContain('No complete native UI payload')
+  })
+
+  it('does not spend a second model request on an already emitted UI', async () => {
+    const ctx = await harness()
+    ctx.llm.registerAdapter(['mock-visual-ok'], new MockAdapter([textResponse(payload)]))
+    const agent = ctx.agentLoop.create(SessionId('visual-ok'), { provider: 'mock-visual-ok', model: 'mock' })
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'dame una tabla interactiva' }],
+      source: { kind: 'user' },
+    }))
+    await waitForIdle(ctx, agent)
+    expect(notices(agent)).toHaveLength(0)
+  })
+})

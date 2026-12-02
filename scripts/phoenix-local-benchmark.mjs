@@ -296,10 +296,65 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
   }
 }
 
+/** Run bounded synthetic quality probes against an explicitly selected local model. */
+export async function profileLocalCapabilities({baseURL, model, apiKey, fetcher = fetch}) {
+  const base = localEndpoint(baseURL)
+  if (typeof model !== 'string' || !model.trim()) throw new Error('An exact installed model ID is required')
+  const cases = [
+    {id:'arithmetic', prompt:'What is 17 * 19 - 8? Reply only with the integer.', expected:'315', assistance:'deterministic-calculation'},
+    {id:'structured-output', prompt:'Return exactly one JSON object with keys count (integer 3) and ready (boolean true). No markdown.', expected:'structured', assistance:'schema-validation'},
+    {id:'context-retrieval', prompt:'Records: blue=81; amber=42; green=19. The amber record was replaced with 73. Return only the current amber value.', expected:'73', assistance:'bounded-evidence-retrieval'},
+    {id:'code-tracing', prompt:'Python: xs=[2,4,6]; ys=xs[1:]; ys.append(9). What is len(xs)? Return only the integer.', expected:'3', assistance:'execute-targeted-tests'},
+    {id:'uncertainty', prompt:'No measurements were supplied for device A. What is its measured temperature? Reply exactly UNKNOWN if it cannot be determined.', expected:'UNKNOWN', assistance:'explicit-evidence-check'},
+  ]
+  const results = []
+  const headers = {'content-type':'application/json', ...(apiKey ? {authorization:'Bearer '+apiKey} : {})}
+  for (const item of cases) {
+    const started = performance.now()
+    let status = 'unavailable'
+    try {
+      const response = await fetcher(base+'/chat/completions', {
+        method:'POST', headers, redirect:'error', signal:AbortSignal.timeout(90_000),
+        body:JSON.stringify({model, temperature:0, max_tokens:128, stream:false, messages:[{role:'user',content:item.prompt}]}),
+      })
+      if (response.ok) {
+        const data = await response.json()
+        const content = data?.choices?.[0]?.message?.content
+        if (typeof content === 'string' && content.trim()) {
+          let pass = content.trim() === item.expected
+          if (item.expected === 'structured') {
+            pass = false
+            try {
+              const parsed = JSON.parse(content)
+              pass = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+                && Object.keys(parsed).length === 2 && parsed.count === 3 && parsed.ready === true
+            } catch { /* Malformed JSON fails the structured-output probe. */ }
+          }
+          status = pass ? 'pass' : 'fail'
+        } else {
+          status = 'fail'
+        }
+      }
+    } catch { /* Transport failure is not a measured capability failure. */ }
+    results.push({id:item.id,status,elapsedMs:Math.round(performance.now()-started)})
+  }
+  return {
+    model, endpoint:base, synthetic:true, fixtureVersion:1,
+    results,
+    passed:results.filter(item=>item.status==='pass').length,
+    failed:results.filter(item=>item.status==='fail').length,
+    unavailable:results.filter(item=>item.status==='unavailable').length,
+    suggestedAssistance:cases.filter((_,index)=>results[index].status==='fail').map(item=>item.assistance),
+    note:'Small synthetic smoke probes, not a general intelligence score. Suggestions are advisory; no settings or routing are changed.',
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [baseURL, model] = process.argv.slice(2)
   try {
-    console.log(JSON.stringify(await benchmarkLocal({baseURL, model, apiKey: process.env.PHOENIX_LOCAL_BENCHMARK_KEY}), null, 2))
+    const options = {baseURL, model, apiKey: process.env.PHOENIX_LOCAL_BENCHMARK_KEY}
+    const report = process.argv.includes('--capabilities') ? await profileLocalCapabilities(options) : await benchmarkLocal(options)
+    console.log(JSON.stringify(report, null, 2))
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'Local benchmark failed')
     process.exitCode = 1

@@ -136,9 +136,44 @@ export interface TokenTelemetryRecord {
 }
 
 /** Counters collected locally; percentages of provider quotas are not inferred. */
+export interface LocalTrainingTelemetry {
+  readonly at: number
+  readonly state: 'running' | 'completed' | 'failed'
+  readonly step: number
+  readonly totalSteps: number
+  readonly loss?: number
+  readonly baselineLoss?: number
+  readonly evalLoss?: number
+  readonly peakVramMiB?: number
+  readonly runId?: string
+  readonly model?: string
+  readonly configId?: string
+  readonly backend?: 'qlora' | 'airllm' | 'fsdp'
+  readonly trainableParameters?: number
+  readonly trainedTokens?: number
+  readonly trainedExamples?: number
+  readonly evalExamples?: number
+  readonly contractCases?: number
+  readonly baselineContractPass?: number
+  readonly candidateContractPass?: number
+  readonly trainingSeconds?: number
+  readonly elapsedSeconds?: number
+  readonly curve?: readonly { readonly step: number; readonly loss: number }[]
+}
+
 export interface TokenTelemetrySnapshot {
   readonly enabled: boolean
   readonly records: readonly TokenTelemetryRecord[]
+  /** Durable memory writes, not changes to model weights or proof of quality. */
+  readonly learning?: readonly {
+    readonly at: number
+    readonly action: 'recorded' | 'reinforced'
+    readonly procedural: boolean
+  }[]
+  /** Latest explicitly launched local training job, if a worker has reported it. */
+  readonly training?: LocalTrainingTelemetry
+  /** Bounded independent job receipts; not attributed to general memory writes. */
+  readonly trainingHistory?: readonly LocalTrainingTelemetry[]
 }
 
 /** Explicit Settings preference update, validated at the Host boundary. */
