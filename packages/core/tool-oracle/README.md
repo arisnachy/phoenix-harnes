@@ -62,7 +62,7 @@ A user question is not assumed to have a meaningful probability. One-off geopoli
 
 All first-party UI is schema-bounded and rendered through PHOENIX GenerativeCanvas; untrusted source HTML is never executed.
 
-## Model Experience
+## Forecast and audit inputs
 
 - oracle_scientific_forecast receives a JSON object containing a required source and mode.
 - free-fall calculates time for an ideal body initially at rest, ignoring drag.
@@ -71,6 +71,22 @@ All first-party UI is schema-bounded and rendered through PHOENIX GenerativeCanv
 - causal-scenario evaluates a user-supplied acyclic graph of linear structural equations and optionally a do-style intervention. Coefficients are **not** learned or causally identified.
 - oracle_audit_prediction accepts numeric observed outcomes after the target horizon; returns an absolute error, labeled as **unverified report**, never certified truth.
 - oracle_forecast_scorecard reads local append-only records.
+
+## Model Experience
+
+### Scientific forecasting and audit tools
+
+#### What the model sees
+
+The model calls `oracle_scientific_forecast` with a mode and evidence source and receives a bounded result with assumptions, uncertainty and explicit limitations; `oracle_audit_prediction` records unverified observations and `oracle_forecast_scorecard` returns local audit summaries.
+
+#### Token effect
+
+Tool definitions and returned forecast evidence contribute request and result tokens; source data should be bounded to the task rather than repeated in conversation.
+
+#### KV Cache effect
+
+Stable tool definitions may reuse a provider's cached prefix; new source observations and forecast results change the dynamic request content, and this package does not control provider cache retention.
 
 ## Known Limitations and Deferred Work
 
