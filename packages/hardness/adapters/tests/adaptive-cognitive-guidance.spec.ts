@@ -221,6 +221,20 @@ describe('adaptive cognitive-execution guidance', () => {
     expect(render('Compara dos estrategias de prompt.')).toContain('request.explore.strategies')
   })
 
+  it('advertises extended operations only for matching requests with a mounted executor', () => {
+    const search = 'Compare alternative solutions using a rubric.'
+    const reflect = 'Revisa el resultado con criterios.'
+    const evolve = 'Evolve the prompt using independent held-out examples.'
+
+    expect(render(search)).toContain('operation "search"')
+    expect(render(reflect)).toContain('operation "reflect"')
+    expect(render(evolve)).toContain('operation "evolve"')
+    for (const request of [search, reflect, evolve]) {
+      expect(render(request, {}, false)).not.toContain('phoenix_cognitive_execute')
+    }
+    expect(render(search, { agent: agent({ origin: 'subagent' }) })).toBe('')
+  })
+
   it('omits the section for social, contextual, and worker turns', () => {
     const worker = agent({ origin: 'subagent' })
     const delegated = agent({ delegationDepth: 1 })

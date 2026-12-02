@@ -181,8 +181,13 @@ export function renderAdaptiveCognitiveGuidance(
     || isConversationalFastPathText(text) || isContextualConversationFastPathText(text)) return ''
 
   const needs = needsFor(text, failed)
+  const request = normalize(text)
+  const rubricRequested = /\b(?:rubric|rubrica|criteria|criterios)\b/u.test(request)
+  const searchRequested = rubricRequested && /\b(?:alternative|alternatives|alternativa|alternativas)\b/u.test(request)
+  const reflectRequested = rubricRequested && /\b(?:reflect|revise|critique|reflexiona|revisa|critica)\b/u.test(request)
+  const evolveRequested = /\b(?:evolve|evoluciona|evolution|evolucion)\b/u.test(request) && PROMPT_REFERENCE.test(request)
   const toolGuideNeeded = cognitiveExecutionAvailable
-    && (needs.contextRecovery || needs.explicitExplore || needs.promptExperiment)
+    && (needs.contextRecovery || needs.explicitExplore || needs.promptExperiment || searchRequested || reflectRequested || evolveRequested)
   if (!needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded) return ''
 
   const local = providerFor(assembly) === 'phoenix-local'
@@ -228,6 +233,10 @@ export function renderAdaptiveCognitiveGuidance(
       'before testing; never promote automatically.',
     )
   }
+
+  if (cognitiveExecutionAvailable && searchRequested) guidance.push('For the requested alternatives, use phoenix_cognitive_execute operation "search" once when the budget admits it; supply task, rubric and baseline. Scores are not independent verification.')
+  else if (cognitiveExecutionAvailable && reflectRequested) guidance.push('For the requested rubric review, use phoenix_cognitive_execute operation "reflect" once when the budget admits it; supply task, rubric and baseline. Verify material findings separately.')
+  if (cognitiveExecutionAvailable && evolveRequested) guidance.push('For authorized offline instruction evolution, use phoenix_cognitive_execute operation "evolve" with one training case and two separate held-out cases; never promote automatically.')
 
   return `<phoenix_cognitive_execution>\n${guidance.join(' ')}\n</phoenix_cognitive_execution>`
 }
