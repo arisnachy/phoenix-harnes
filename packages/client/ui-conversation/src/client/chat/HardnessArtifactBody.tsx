@@ -468,7 +468,9 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
 
 // Local authoring stays inside the existing sandboxed preview, never the host DOM.
 function HtmlAuthoring({ html, title, executable }: {
-  readonly html: string; readonly title: string; readonly executable: boolean
+  readonly html: string
+  readonly title: string
+  readonly executable: boolean
 }) {
   const [original, setOriginal] = useState(html)
   const [source, setSource] = useState(html)
@@ -496,7 +498,7 @@ function HtmlAuthoring({ html, title, executable }: {
       <button type="button" className={styles.remoteImageToggle} onClick={exportHtml}>Exportar HTML</button>
     </div>
     {editing && <div className={styles.stack}>
-      <textarea aria-label="Código HTML" value={source} onChange={event => { setSource(event.target.value) }}
+      <textarea aria-label="Código HTML" value={source} onChange={(event) => { setSource(event.target.value) }}
         spellCheck={false} style={{ width: '100%', minHeight: 220, fontFamily: 'monospace', resize: 'vertical' }} />
       <div style={{ display: 'flex', gap: 8 }}>
         <button type="button" className={styles.remoteImageToggle} disabled={source === applied}

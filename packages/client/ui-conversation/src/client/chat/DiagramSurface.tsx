@@ -74,7 +74,8 @@ export function parseDiagramSpec(value: unknown): DiagramSpec | null {
 
   const automatic = (p.kind === 'flowchart' || p.kind === 'mindmap' || p.kind === 'network')
     && p.nodes.every((node: unknown) => isRecord(node) && (node.shape === undefined || node.shape === 'rectangle' || node.shape === 'diamond'))
-    && (p.edges === undefined || (Array.isArray(p.edges) && p.edges.every((edge: unknown) => isRecord(edge) && edge.via === undefined && edge.fromPort === undefined && edge.toPort === undefined)))
+    && (p.edges === undefined || (Array.isArray(p.edges) && p.edges.every((edge: unknown) =>
+      isRecord(edge) && edge.via === undefined && edge.fromPort === undefined && edge.toPort === undefined)))
   const ids = new Set<string>()
   for (const node of p.nodes) {
     if (!isRecord(node) || !only(node, ['id', 'label', 'x', 'y', 'shape', 'detail'])
@@ -129,7 +130,7 @@ function layoutFlow(p: DiagramSpec['props']): readonly DiagramNode[] {
     const root = p.nodes.find(n => !edges.some(e => e.to === n.id)) ?? p.nodes[0]
     const leaves = p.nodes.filter(n => n.id !== root?.id)
     const radius = Math.max(360, leaves.length * 70)
-    return p.nodes.map(node => {
+    return p.nodes.map((node) => {
       if (node.id === root?.id) return { ...node, x: 500, y: 500 }
       const angle = 2 * Math.PI * leaves.indexOf(node) / leaves.length - Math.PI / 2
       return { ...node, x: 500 + Math.cos(angle) * radius, y: 500 + Math.sin(angle) * radius }
@@ -232,7 +233,7 @@ async function downloadPng(svg: SVGSVGElement, title: string): Promise<void> {
       img.src = url
     })
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-    const blob = await new Promise<Blob | null>(resolve => { canvas.toBlob(resolve, 'image/png') })
+    const blob = await new Promise<Blob | null>((resolve) => { canvas.toBlob(resolve, 'image/png') })
     if (!blob) throw new Error('No se pudo crear el PNG.')
     saveBlob(blob, fileStem(title) + '.png')
   } finally {
@@ -312,8 +313,8 @@ export function DiagramSurface({ spec, onAction }: {
             const lane = nodeRight + 20 + backIndex * 16
             const positions = radial ? [start, end]
               : backIndex >= 0 ? [start, { x: lane, y: start.y }, { x: lane, y: end.y }, end]
-              : auto ? [start, { x: start.x, y: mid }, { x: end.x, y: mid }, end]
-              : [start, ...(edge.via ?? []), end]
+                : auto ? [start, { x: start.x, y: mid }, { x: end.x, y: mid }, end]
+                  : [start, ...(edge.via ?? []), end]
             const points = positions.map(point => `${point.x},${point.y}`).join(' ')
             return <g key={`${edge.from}:${edge.to}:${index}`}>
               <polyline points={points} fill="none" stroke="#64748b" strokeWidth={auto ? 2 : 3.2}

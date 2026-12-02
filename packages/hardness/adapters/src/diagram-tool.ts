@@ -70,7 +70,8 @@ export function admitPhoenixDiagram(raw: unknown, title: string): PhoenixDiagram
 
   const automatic = (raw.kind === 'flowchart' || raw.kind === 'mindmap' || raw.kind === 'network')
     && raw.nodes.every((node: unknown) => record(node) && (node.shape === undefined || node.shape === 'rectangle' || node.shape === 'diamond'))
-    && (raw.edges === undefined || (Array.isArray(raw.edges) && raw.edges.every((edge: unknown) => record(edge) && edge.via === undefined && edge.fromPort === undefined && edge.toPort === undefined)))
+    && (raw.edges === undefined || (Array.isArray(raw.edges) && raw.edges.every((edge: unknown) =>
+      record(edge) && edge.via === undefined && edge.fromPort === undefined && edge.toPort === undefined)))
   const nodes: DiagramNode[] = []
   const ids = new Set<string>()
   for (const [index, node] of raw.nodes.entries()) {
