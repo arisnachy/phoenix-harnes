@@ -470,9 +470,17 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
 function HtmlAuthoring({ html, title, executable }: {
   readonly html: string; readonly title: string; readonly executable: boolean
 }) {
+  const [original, setOriginal] = useState(html)
   const [source, setSource] = useState(html)
   const [applied, setApplied] = useState(html)
   const [editing, setEditing] = useState(false)
+  // Reset draft on artifact replacement without detaching the sandbox iframe.
+  if (original !== html) {
+    setOriginal(html)
+    setSource(html)
+    setApplied(html)
+    setEditing(false)
+  }
   const exportHtml = (): void => {
     const url = URL.createObjectURL(new Blob([applied], { type: 'text/html;charset=utf-8' }))
     const link = document.createElement('a')
@@ -858,7 +866,7 @@ export function HardnessArtifactBody({ mime, data, expanded, title, executable =
         </p>
         <MiniApp html={data} title={title} executable={false} />
       </div>
-      return <HtmlAuthoring key={data} html={data} title={title} executable={executable ?? false} />
+      return <HtmlAuthoring html={data} title={title} executable={executable ?? false} />
     }
     if (mime.startsWith('image/')) {
       const src = safeHref(data)
