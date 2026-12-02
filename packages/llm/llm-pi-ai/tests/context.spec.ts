@@ -1114,6 +1114,35 @@ describe('Phoenix Local calibrated admission regression', () => {
 })
 
 describe('Phoenix Local scheduled work context', () => {
+  it.each([false, true])('keeps a pressured scheduled objective and policy without an offered tool (prior result: %s)', (withResult) => {
+    const old = createUserMessage({
+      source: { kind: 'user' },
+      content: [{ type: 'text', text: 'Unrelated conversation. '.repeat(16_000) }],
+    })
+    const policy = history('system', [{ type: 'text', text: 'Report only verified results. Never contact third parties.' }])
+    const mission = createUserMessage({
+      source: { kind: 'plugin', plugin: 'hardness-adapters', form: 'notice', summary: 'Scheduled task: Inventory report' },
+      content: [{ type: 'text', text: 'Summarize the inventory evidence already collected.' }],
+    })
+    const callId = CallId('report-inventory-read')
+    const suffix = withResult ? [
+      history('assistant', [{ type: 'tool-call', id: callId, name: 'inventory_read', arguments: '{}' }]),
+      user([{ type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text: 'Inventory count: 12.' }] }]),
+    ] : []
+    const system = 'Keep valid task constraints. Do not switch to cloud.'
+    const options: GenerateOptions = {
+      provider: 'phoenix-local', model: 'phoenix-local', system, tools: [], messages: [policy, old, mission, ...suffix],
+    }
+
+    const fitted = fitPhoenixLocalTextTurn(options, 8192, 1024)
+
+    expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
+    expect(fitted.options.messages).toEqual([policy, mission, ...suffix])
+    expect(fitted.options.system).toBe(system)
+    expect(fitted.options.tools).toEqual([])
+    expect(options.messages).toEqual([policy, old, mission, ...suffix])
+  })
+
   it.each([
     ['Scheduled task: Weekly inventory', 'user'],
     ['Condition met: Inventory threshold', 'notice'],

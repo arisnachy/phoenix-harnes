@@ -660,8 +660,12 @@ export function fitPhoenixLocalTextTurn(
   // Preserve the active mission and every current tool call/result pair. Drop
   // only older history from the request projection, never from durable state.
   // Do not degrade a tool-capable agent into the conversational fallback.
-  if (gateway !== undefined || (options.tools?.length ?? 0) > 0) {
-    const current = runtimeProjected.messages.findLastIndex(isLocalObjective)
+  const current = runtimeProjected.messages.findLastIndex(isLocalObjective)
+  // A scheduled report can run with no tools offered, including after a
+  // previous step collected evidence. Keep that objective and its policy
+  // rather than looking back to the last human turn in the lite fallback.
+  const scheduled = current >= 0 && runtimeProjected.messages[current]?.source.kind === 'plugin'
+  if (scheduled || gateway !== undefined || (options.tools?.length ?? 0) > 0) {
     if (current < 0 && gateway !== undefined) return runtimeFit
     const retained = current < 0 ? runtimeProjected.messages : runtimeProjected.messages.slice(current)
     const prior = current < 0 ? [] : runtimeProjected.messages.slice(0, current)
@@ -736,7 +740,7 @@ export function fitPhoenixLocalTextTurn(
           && (gateway !== undefined ? names.has(gateway.name) : names.has('read') && [...used].every(name => names.has(name)))) return candidate
       }
     }
-    if (gateway !== undefined || used.size > 0) return projectedFit
+    if (scheduled || gateway !== undefined || used.size > 0) return projectedFit
     // Only an ordinary text turn without active tools can use the existing lite fallback.
   }
 
