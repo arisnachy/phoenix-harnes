@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { mascotPose, nextThinkingGesture, THINKING_GESTURES, isCognitivePose, cognitiveVisualPose } from '../src/client/chat/LivingMascot.tsx'
+import { FINIX_GALLERIES, galleryFor, faviconSource } from '../src/client/chat/finix-galleries.ts'
+import { mascotPose, nextThinkingGesture, THINKING_GESTURES } from '../src/client/chat/LivingMascot.tsx'
 import type { TurnActivity, TurnProgress } from '../src/client/chat/turn-progress.ts'
 
 describe('PHOENIX Living Mascot', () => {
@@ -28,8 +29,8 @@ describe('PHOENIX Living Mascot', () => {
 
   it('uses the mascot in the real shared status and image card without an animated logo', () => {
     const flow = readFileSync(new URL('../src/client/chat/ToolActivityFlow.tsx', import.meta.url), 'utf8')
-    expect(flow).toContain('<LivingMascot pose={mascotPose(progress)} />')
-    expect(flow).toContain('<LivingMascot pose="paint" />')
+    expect(flow).toContain('<LivingMascot pose={mascotPose(progress)} activity={progress.activity}')
+    expect(flow).toContain('<LivingMascot pose="paint" activity={progress.activity}')
     expect(flow).not.toContain('<LivingMascot pose="paint" large />')
     expect(flow).not.toContain('<PhoenixLogo')
     const css = readFileSync(new URL('../src/client/chat/ChatView.module.css', import.meta.url), 'utf8')
@@ -72,9 +73,9 @@ describe('Long thinking gesture variety', () => {
     const rig = readFileSync(new URL('../src/client/chat/LivingMascot.tsx', import.meta.url), 'utf8')
     const css = readFileSync(new URL('../src/client/chat/ChatView.module.css', import.meta.url), 'utf8')
     expect(rig).toContain("data-thinking-gesture={pose === 'thinking' ? gesture : undefined}")
-    expect(rig).toContain("if (!active) { setGesture('ponder'); return }")
-    expect(rig).toContain('useThinkingGesture(isCognitivePose(observedPose))')
-    expect(rig).toContain('}, [active])')
+    expect(rig).toContain('useGalleryScene(gallery)')
+    expect(rig).toContain('selection.gallery === gallery')
+    expect(rig).toContain('}, [gallery, opening])')
     expect(rig).toContain('clearTimeout(timer)')
     expect(rig).toContain('prefers-reduced-motion: reduce')
     for (const gesture of THINKING_GESTURES.filter(value => value !== 'ponder')) expect(css).toContain("[data-thinking-gesture='" + gesture + "']")
@@ -95,7 +96,7 @@ it('choreographs object contact rather than only rocking the mascot', () => {
 it('shuffles the full decorative repertoire without repeating until the deck is exhausted', () => {
   const rig = readFileSync(new URL('../src/client/chat/LivingMascot.tsx', import.meta.url), 'utf8')
   expect(rig).toContain('remaining.splice(index, 1)')
-  expect(rig).toContain('remaining = THINKING_GESTURES.filter(value => value !== previous)')
+  expect(rig).toContain('remaining = scenes.filter(scene => scene !== previous)')
   expect(rig).toContain('schedule(3500)')
   expect(rig).toContain('schedule(5500 + Math.floor(Math.random() * 2500))')
   expect(rig).toContain('css.mascotSceneGrip')
@@ -127,14 +128,22 @@ it('adds ten object-based cognitive mini-scenes', () => {
 })
 
 
-it('shares the cognitive deck without changing real tool poses', () => {
-  for (const pose of ['ready', 'thinking', 'verify', 'plan', 'search', 'browse', 'read'] as const) {
-    expect(isCognitivePose(pose)).toBe(true)
-    expect(cognitiveVisualPose(pose, 'ponder')).toBe(pose)
-    expect(cognitiveVisualPose(pose, 'book')).toBe('thinking')
-  }
-  for (const pose of ['paint', 'code', 'tools', 'listen', 'talk', 'settled', 'welcome'] as const) {
-    expect(isCognitivePose(pose)).toBe(false)
-    expect(cognitiveVisualPose(pose, 'book')).toBe(pose)
-  }
+it('keeps scene galleries tied to the actual activity', () => {
+  expect(galleryFor('ready')).toBe('preparing')
+  expect(galleryFor('verify')).toBe('verifying')
+  expect(galleryFor('browse')).toBe('browsing')
+  expect(galleryFor('search', 'searching', 'web_search')).toBe('browsing')
+  expect(galleryFor('search', 'searching', 'grep')).toBe('searching')
+  expect(galleryFor('code', 'writing', 'write_file')).toBe('writing')
+  expect(galleryFor('code', 'executing', 'terminal')).toBe('coding')
+  expect(galleryFor('tools', 'running-tools', 'computer_use')).toBe('desktop')
+  expect(galleryFor('tools', 'running-tools', 'spreadsheet')).toBe('data')
+  expect(galleryFor('paint')).toBe('painting')
+  expect(FINIX_GALLERIES.browsing.every(scene => scene.startsWith('screen-'))).toBe(true)
+  for (const scene of THINKING_GESTURES) expect(Object.values(FINIX_GALLERIES).flat()).toContain(scene)
+})
+
+it('derives only direct public HTTPS favicon candidates, without sensitive path data', () => {
+  expect(faviconSource('https://github.com/a/b?token=secret#fragment')).toBe('https://github.com/favicon.ico')
+  for (const url of ['http://github.com', 'https://127.0.0.1', 'https://localhost', 'https://router.local', 'https://a.internal', 'https://user:password@github.com', 'https://github.com:8080']) expect(faviconSource(url)).toBeUndefined()
 })

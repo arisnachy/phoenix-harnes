@@ -20,7 +20,7 @@ import { oracleCardsFromToolResult } from './oracle-tool-cards.ts'
 import { TradingDashboard } from './TradingDashboard.tsx'
 import { TradingMarketChart } from './TradingMarketChart.tsx'
 import { tradingDashboardFromToolResult, tradingMarketFromToolResult, type TradingDashboardSnapshot, type TradingMarketSelection } from './trading-tool-cards.ts'
-import { toolActivity, type TurnActivity, type TurnProgress } from './turn-progress.ts'
+import { nativeBrowserAction, toolActivity, type TurnActivity, type TurnProgress } from './turn-progress.ts'
 import { LivingMascot, mascotPose } from './LivingMascot.tsx'
 import chatCss from './ChatView.module.css'
 import css from './ToolActivityFlow.module.css'
@@ -165,7 +165,7 @@ function activityNode(node: OrderedChatNode): ActivityItem {
   return {
     kind: 'node', key: node.key, liveTool: false,
     ...(isSettledTool(root) ? { receipt: {
-      activity: toolActivity(root.call?.name ?? ''),
+      activity: toolActivity(root.call?.name ?? '', root.call?.argsRaw),
       toolName: root.call?.name ?? '',
       failed: root.isError,
     } } : {}),
@@ -386,7 +386,7 @@ function embeddedBrowserUse(block: ToolCallBlock): EmbeddedBrowserUse {
     const current = pending.pop()
     if (current === undefined || visited.has(current.block)) continue
     visited.add(current.block)
-    if (isEmbeddedNavigationTool(toolCallName(current.block) ?? '')) {
+    if (isEmbeddedNavigationTool(toolCallName(current.block) ?? '') || nativeBrowserAction(toolCallName(current.block) ?? '', toolCallArguments(current.block)) !== undefined) {
       found = true
       // Traverse in transcript order; the latest explicit nested target owns
       // the preview card when one parent dispatch contains several Chrome calls.
@@ -979,7 +979,7 @@ function ToolActivityGroup({
 }
 
 /** Turn-level model activity label retained across first-token, tool, and streaming phases. */
-function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false }: {
+function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, observedUrl }: {
   /** The running turn's logged `turn/start` time; null falls back to mount
    *  time when that boundary is outside the window. */
   readonly startTime: number | null
@@ -989,6 +989,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false }
   readonly expiresAfterMs: number | null
   /** Use the reference hero-like position only for the first unfinished reply. */
   readonly centered?: boolean
+  readonly observedUrl?: string | undefined
   /** The owning view's locale seat. */
   readonly t: ChatViewSlotProps['t']
 }) {
@@ -1038,7 +1039,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false }
         data-activity="generating-image"
         role="status" aria-label={label}>
         <div className={chatCss.imageGenerationPreview} aria-hidden="true">
-          <LivingMascot pose="paint" />
+          <LivingMascot pose="paint" activity={progress.activity} toolName={progress.detail} />
         </div>
         <div className={chatCss.imageGenerationContent}>
           <div className={chatCss.imageGenerationHeader}>
@@ -1068,7 +1069,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false }
       aria-live="polite"
       title={technicalTitle}
     >
-      <LivingMascot pose={mascotPose(progress)} />
+      <LivingMascot pose={mascotPose(progress)} activity={progress.activity} toolName={progress.detail} observedUrl={observedUrl} />
       <span className={chatCss.turnStatusText}>
         {label.startsWith('Phoenix ') || label.startsWith('PHOENIX ')
           ? <><strong className={chatCss.turnStatusBrand}>{label.split(' ')[0]}</strong>{label.slice(label.indexOf(' '))}</>
@@ -1311,7 +1312,7 @@ function BrowserWorkspace({
           ))}
           {turnStatus?.progress != null && (
             <TurnStatus startTime={turnStatus.startTime} progress={turnStatus.progress}
-              expiresAfterMs={turnStatus.expiresAfterMs} t={seatProps.t} />
+              expiresAfterMs={turnStatus.expiresAfterMs} t={seatProps.t} observedUrl={live && active ? page?.url : undefined} />
           )}
         </div>
         {!following && <button type="button" className={css.followLatest}
