@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { finixInstruction, parseFinixOutput, resolveFinixMessage, setFinixRecipient } from '../src/client/input/finix-channel.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { finixInstruction, parseFinixOutput, resolveFinixMessage, sendFinixMessage, setFinixRecipient } from '../src/client/input/finix-channel.ts'
 describe('Finix shared composer', () => {
   it('recognizes exact leading addresses and custom names, not file mentions', () => {
     expect(finixInstruction('@finix revisa esto', 'Finix')).toBe('revisa esto')
@@ -39,4 +39,18 @@ it('does not issue unsolicited notices for routine healthy monitoring', () => {
   const summary = JSON.stringify({ identity: 'finix', tools: 5, capabilities: 10, degraded: 0, failed: 0, repeated: 0, due: 0, running: 0, memory: 'normal', next: 'observe' })
   const rows = parseFinixOutput([{ id: 'r', title: 'Monitor', status: 'scheduled', executionPolicy: 'companion-resident', recentHistory: [{ status: 'completed', summary }] }])
   expect(rows[0]?.initiative).toBeUndefined()
+})
+
+it('uses the same resident RPC without switching the selected main recipient', async () => {
+  const call = vi.fn(async () => ({ ok: true, value: null }))
+  const connection = { rpc: { call } } as unknown as Parameters<typeof sendFinixMessage>[0]
+  const signal = new AbortController().signal
+  setFinixRecipient('direct-dock', false)
+  await sendFinixMessage(connection, 'direct-dock', '  misión: revisar  ', signal)
+  expect(call).toHaveBeenCalledWith('/phoenix-tasks', 'finix-chat', { sessionId: 'direct-dock', instruction: 'misión: revisar' }, signal)
+  expect(resolveFinixMessage('Hola Kira', 'direct-dock')).toBeUndefined()
+  await expect(sendFinixMessage(connection, 'direct-dock', '  ', signal)).rejects.toThrow()
+  await expect(sendFinixMessage(connection, 'direct-dock', 'a'.repeat(6001), signal)).rejects.toThrow()
+  await expect(sendFinixMessage(undefined, 'direct-dock', 'Hola', signal)).rejects.toThrow('Host desconectado')
+  expect(call).toHaveBeenCalledTimes(1)
 })
