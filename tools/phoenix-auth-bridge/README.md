@@ -9,22 +9,22 @@ The original Node validator is dependency-free JavaScript; the operational Node 
 ## Installation and Windows PowerShell example (in repository root)
 
 ```powershell
-py -3 -m pip install -r packages/phoenix-auth-bridge/gemini_bridge/requirements-core.txt
+py -3 -m pip install -r tools/phoenix-auth-bridge/gemini_bridge/requirements-core.txt
 ```
 
 If the Python Launcher is not installed, install Python 3 and set `PHOENIX_BRIDGE_PYTHON` to your Python executable. Node CLI runs `py -3` on Windows or `python3` elsewhere. It never shells out through PowerShell.
 
 ```powershell
-node packages/phoenix-auth-bridge/src/cli.mjs status
-node packages/phoenix-auth-bridge/src/cli.mjs resume
-'Hola Gemini, propongo revisar juntos este diseño.' | node packages/phoenix-auth-bridge/src/cli.mjs prepare --from chatgpt --to gemini --intent proposal
-node packages/phoenix-auth-bridge/src/cli.mjs status
-node packages/phoenix-auth-bridge/src/cli.mjs approve --id <UUID>
-node packages/phoenix-auth-bridge/src/cli.mjs relay --id <UUID>
+node tools/phoenix-auth-bridge/src/cli.mjs status
+node tools/phoenix-auth-bridge/src/cli.mjs resume
+'Hola Gemini, propongo revisar juntos este diseño.' | node tools/phoenix-auth-bridge/src/cli.mjs prepare --from chatgpt --to gemini --intent proposal
+node tools/phoenix-auth-bridge/src/cli.mjs status
+node tools/phoenix-auth-bridge/src/cli.mjs approve --id <UUID>
+node tools/phoenix-auth-bridge/src/cli.mjs relay --id <UUID>
 # Copy the displayed text yourself into the OFFICIAL Gemini UI and send it manually.
-node packages/phoenix-auth-bridge/src/cli.mjs delivered --id <UUID>
+node tools/phoenix-auth-bridge/src/cli.mjs delivered --id <UUID>
 # Enter Gemini's reply as NEW text via stdin with --from gemini --to chatgpt --reply-to <UUID>.
-node packages/phoenix-auth-bridge/src/cli.mjs stop
+node tools/phoenix-auth-bridge/src/cli.mjs stop
 ```
 
 The first `status` is STOPPED by default. The bridge requires explicit user `resume`, per-message `approve`, and manual confirmation `delivered`; a `stop` revokes previously approved, undelivered messages. Replies require confirmed previous delivery, strict alternation, no forks, and a maximum of 12 turns per thread. There is no polling or background service.
@@ -34,8 +34,8 @@ Single source of truth is `%USERPROFILE%\.phoenix\auth-bridge\sqlite\state.db` (
 ## Test
 
 ```powershell
-node --test packages/phoenix-auth-bridge/test/guard.test.mjs
-cd packages/phoenix-auth-bridge
+node --test tools/phoenix-auth-bridge/test/guard.test.mjs
+cd tools/phoenix-auth-bridge
 py -3 -m unittest discover -s test -p "test_*.py" -v
 ```
 
@@ -56,7 +56,7 @@ The isolated MCP client test `test/test_mcp_stdio.py` performs a real SDK `stdio
 For Windows, install the optional MCP dependencies in the actual interpreter used by Gemini CLI:
 
 ```powershell
-cd packages/phoenix-auth-bridge
+cd tools/phoenix-auth-bridge
 py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r gemini_bridge\requirements-mcp.txt
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\launch-operator.ps1
@@ -68,7 +68,7 @@ See [PHOENIX UI integration contract](PHOENIX_UI_INTEGRATION.md) for the correct
 ## Gemini CLI per-user registration (explicit opt-in; Windows PowerShell 5.1)
 
 Use **only** a Python virtual environment for this bridge. From
-`packages\phoenix-auth-bridge` (do NOT run these commands from an unrelated
+`tools\phoenix-auth-bridge` (do NOT run these commands from an unrelated
 working directory):
 
 ```powershell
@@ -130,7 +130,7 @@ for the real SQLite approval and STOP controls; browser drafts do not authorize
 messages. This is a first usable supervised surface, **not yet an autonomous
 multi-CLI team**.
 
-Windows: run `packages/phoenix-auth-bridge/setup-team.ps1` first for a
+Windows: run `tools/phoenix-auth-bridge/setup-team.ps1` first for a
 read-only dependency preview. `-Apply` creates the local venv and installs
 the bridge requirements. `-RegisterGemini` opt-in registers the MCP server
 with a settings backup; `-InstallClients` explicitly allows installing missing
