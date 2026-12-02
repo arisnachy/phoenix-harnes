@@ -275,7 +275,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
   })
   const activeCount = tasks.filter(task => task.status === 'scheduled' || task.status === 'running').length
 
-  const visible = ordered.filter(task => {
+  const visible = ordered.filter((task) => {
     const active = task.status === 'scheduled' || task.status === 'running'
     return (filter === 'all' || (filter === 'active' ? active : task.status === filter))
       && task.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
@@ -290,7 +290,19 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
     { icon: '▧', title: 'Cuidar mi computadora', instruction: 'Revisa el estado de los recursos locales y comunica problemas sin cambiar la configuración.', frequency: 'daily' },
     { icon: '✧', title: 'Aprender y evolucionar', instruction: 'Investiga mejoras para PHOENIX y presenta propuestas verificables.', frequency: 'weekly' },
   ]
-  const startCreate = (): void => { setEditing(null); setCatchUp('latest'); setRunAt(localStart()); setCreating(true); setNotice('') }
+  const startCreate = (idea?: { title: string; instruction: string; frequency: string }): void => {
+    setEditing(null)
+    setTitle(idea?.title ?? '')
+    setInstruction(idea?.instruction ?? '')
+    setFrequency(idea?.frequency ?? 'once')
+    setMinutes(60)
+    setDelivery('work')
+    setRecipient('')
+    setCatchUp('latest')
+    setRunAt(localStart())
+    setCreating(true)
+    setNotice('')
+  }
   const startEdit = (task: Task): void => {
     setEditing(task); setTitle(task.title); setInstruction(task.instruction ?? '')
     setRunAt(''); setCatchUp(task.catchUp ?? 'latest'); setCreating(true); setNotice('')
@@ -306,85 +318,91 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
         <header className={css.header}>
           <div>
             <h2 id="phoenix-tasks-title">{companion ? 'Misiones de Fénix' : 'Tareas'}</h2>
-            <p>Delega trabajos y recupera tu tiempo.</p>
           </div>
           <div className={css.headerActions}>
-            {!companion && <button type="button" className={css.refresh} onClick={openSettings}>⚙ Configuración</button>}
-            <button type="button" className={css.primary} onClick={startCreate}>＋ Nueva tarea</button>
+            <button type="button" className={css.refresh} aria-label="Actualizar tareas" onClick={() => { void refresh() }}>↻</button>
+            {!companion && <button type="button" className={css.refresh} aria-label="Configuración de tareas" onClick={openSettings}>⚙</button>}
+            <button type="button" className={css.primary} onClick={() => { startCreate() }}>＋ Nueva tarea</button>
             <button type="button" aria-label="Volver al chat" className={css.close} onClick={onClose}>×</button>
           </div>
         </header>
         <nav className={css.tabs} aria-label="Vistas de tareas">
-          <button type="button" aria-pressed={view === 'explore'} onClick={() => { setView('explore') }}>Explorar</button>
+          <button type="button" aria-pressed={view === 'explore'} onClick={() => { setView('explore') }}>Inicio</button>
           <button type="button" aria-pressed={view === 'tasks'} onClick={() => { setView('tasks') }}>Mis tareas ({tasks.length})</button>
           <button type="button" aria-pressed={view === 'history'} onClick={() => { setView('history') }}>Historial</button>
         </nav>
         <div className={css.body}>
           {error && <p className={css.error} role="alert">{error}</p>}
           {notice && <p className={css.notice} role="status">{notice}</p>}
-          {creating && <div className={css.createPanel}>
-          <form className={css.form} onSubmit={(event) => { void create(event) }}>
-            <div className={css.taskHeading}>
-              <h3>{editing !== null ? 'Editar tarea' : companion ? 'Delegar a Fénix' : 'Nueva tarea'}</h3>
-              <button type="button" className={css.refresh} disabled={busy} onClick={() => { setCreating(false); setEditing(null) }}>Cerrar</button>
-            </div>
-            {companion && <p>Modelo local de PHOENIX · investigación y preparación. Las acciones externas y modelos superiores requieren una revisión separada.</p>}
-            <label>Título
-              <input required maxLength={120} value={title}
-                onChange={(event) => { setTitle(event.target.value) }}
-                placeholder="Ej. Revisar avances de mi proyecto" />
-            </label>
-            <label>{companion ? 'Qué debe hacer Fénix' : 'Qué debe hacer Kira'}
-              <textarea required maxLength={6000} rows={4} value={instruction} onChange={(event) => { setInstruction(event.target.value) }}
-                placeholder="Describe el trabajo, sus fuentes y qué resultado esperas." />
-            </label>
-            {editing !== null && <label>Nueva fecha (opcional; vacía conserva la actual)
-              <input type="datetime-local" value={runAt} onChange={event => { setRunAt(event.target.value) }} />
-            </label>}
-            {editing === null && <>
-            <div className={css.twoColumns}>
-              <label>Primera ejecución
-                <input type="datetime-local" required value={runAt} onChange={(event) => { setRunAt(event.target.value) }} />
-              </label>
-              <label>Repetición
-                <select value={frequency} onChange={(event) => { setFrequency(event.target.value) }}>
-                  <option value="once">Una sola vez</option><option value="daily">Diaria</option>
-                  <option value="weekly">Semanal</option><option value="monthly">Mensual</option>
-                  <option value="yearly">Anual</option><option value="minutes">Intervalo personalizado</option>
-                </select>
-              </label>
-            </div>
-            {frequency === 'minutes' && <label>Intervalo en minutos (mínimo 5)
-              <input type="number" min={5} max={525600} step={1} value={minutes}
-                onChange={(event) => { setMinutes(Number(event.target.value)) }} />
-            </label>}
-            <label>Entrega
-              <select disabled={companion} value={companion ? 'work' : delivery} onChange={(event) => { setDelivery(event.target.value as 'chat' | 'work' | 'email') }}>
-                <option value="work">Trabajo autónomo · resultados en Inicio</option>
-                <option value="chat">Responder en una conversación de Kira</option>
-                <option value="email">Enviar por correo (requiere conexión autorizada)</option>
-              </select>
-            </label>
-            {!companion && delivery === 'email' && <label>Correo del destinatario
-              <input type="email" required maxLength={320} value={recipient}
-                onChange={(event) => { setRecipient(event.target.value) }}
-                placeholder="destinatario@ejemplo.com" />
-            </label>}
-            </>}
-            <label>Si PHOENIX estuvo apagado
-              <select value={catchUp} onChange={event => { setCatchUp(event.target.value as typeof catchUp) }}>
-                <option value="latest">Recuperar la última ejecución</option><option value="all">Recuperar todas (por lotes)</option><option value="skip">Omitir ejecuciones antiguas</option>
-              </select>
-            </label>
-            <button type="submit" className={css.primary} disabled={busy || connection === undefined}>
-              {busy ? 'Guardando…' : editing !== null ? 'Guardar cambios' : 'Crear tarea'}
-            </button>
-            <p className={css.hint}>
-              Las tareas se guardan de forma persistente. Si PHOENIX está cerrado, recuperará
-              las pendientes al reiniciarse; para ejecutarlas puntualmente debe permanecer
-              activo o contar con un servicio externo.
-            </p>
-          </form>
+          {creating && <div className={css.createBackdrop}>
+            <section className={css.createPanel} role="dialog" aria-modal="true" aria-label={editing === null ? 'Nueva tarea' : 'Editar tarea'}>
+              <form className={css.form} onSubmit={(event) => { void create(event) }}>
+                <div className={css.taskHeading}>
+                  <h3>{editing !== null ? 'Editar tarea' : companion ? 'Delegar a Fénix' : 'Nueva tarea'}</h3>
+                  <button type="button" className={css.refresh} disabled={busy} onClick={() => { setCreating(false); setEditing(null) }}>Cerrar</button>
+                </div>
+                {companion && <p>Modelo local de PHOENIX · investigación y preparación.
+                  Las acciones externas y modelos superiores requieren una revisión separada.</p>}
+                <label>{companion ? 'Qué debe hacer Fénix' : 'Qué debe hacer Kira'}
+                  <textarea
+                    required maxLength={6000} rows={4} value={instruction}
+                    onChange={(event) => { setInstruction(event.target.value) }}
+                    placeholder="Describe el trabajo, sus fuentes y qué resultado esperas."
+                  />
+                </label>
+                <label>Título
+                  <input required maxLength={120} value={title}
+                    onChange={(event) => { setTitle(event.target.value) }}
+                    placeholder="Ej. Revisar avances de mi proyecto" />
+                </label>
+                {editing !== null && <label>Nueva fecha (opcional; vacía conserva la actual)
+                  <input type="datetime-local" value={runAt} onChange={(event) => { setRunAt(event.target.value) }} />
+                </label>}
+                {editing === null && <>
+                  <div className={css.twoColumns}>
+                    <label>Primera ejecución
+                      <input type="datetime-local" required value={runAt} onChange={(event) => { setRunAt(event.target.value) }} />
+                    </label>
+                    <label>Repetición
+                      <select value={frequency} onChange={(event) => { setFrequency(event.target.value) }}>
+                        <option value="once">Una sola vez</option><option value="daily">Diaria</option>
+                        <option value="weekly">Semanal</option><option value="monthly">Mensual</option>
+                        <option value="yearly">Anual</option><option value="minutes">Intervalo personalizado</option>
+                      </select>
+                    </label>
+                  </div>
+                  {frequency === 'minutes' && <label>Intervalo en minutos (mínimo 5)
+                    <input type="number" min={5} max={525600} step={1} value={minutes}
+                      onChange={(event) => { setMinutes(Number(event.target.value)) }} />
+                  </label>}
+                  <label>Entrega
+                    <select disabled={companion} value={companion ? 'work' : delivery} onChange={(event) => { setDelivery(event.target.value as 'chat' | 'work' | 'email') }}>
+                      <option value="work">Trabajo autónomo · resultados en Inicio</option>
+                      <option value="chat">Responder en una conversación de Kira</option>
+                      <option value="email">Enviar por correo (requiere conexión autorizada)</option>
+                    </select>
+                  </label>
+                  {!companion && delivery === 'email' && <label>Correo del destinatario
+                    <input type="email" required maxLength={320} value={recipient}
+                      onChange={(event) => { setRecipient(event.target.value) }}
+                      placeholder="destinatario@ejemplo.com" />
+                  </label>}
+                </>}
+                <label>Si PHOENIX estuvo apagado
+                  <select value={catchUp} onChange={(event) => { setCatchUp(event.target.value as typeof catchUp) }}>
+                    <option value="latest">Recuperar la última ejecución</option><option value="all">Recuperar todas (por lotes)</option><option value="skip">Omitir ejecuciones antiguas</option>
+                  </select>
+                </label>
+                <button type="submit" className={css.primary} disabled={busy || connection === undefined}>
+                  {busy ? 'Guardando…' : editing !== null ? 'Guardar cambios' : 'Crear tarea'}
+                </button>
+                <p className={css.hint}>
+                  Las tareas se guardan de forma persistente. Si PHOENIX está cerrado, recuperará
+                  las pendientes al reiniciarse; para ejecutarlas puntualmente debe permanecer
+                  activo o contar con un servicio externo.
+                </p>
+              </form>
+            </section>
           </div>}
           {(view === 'explore' || (view === 'tasks' && !loading && tasks.length === 0)) && <div className={css.explore}>
             <div className={css.hero}>
@@ -393,21 +411,22 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
               </svg>
               <h3>¿Qué quieres automatizar?</h3>
               <p>PHOENIX puede ayudarte con trabajos recurrentes y seguimientos.</p>
-              <button type="button" className={css.refresh} onClick={startCreate}>＋ Crear mi propia tarea</button>
+              <button type="button" className={css.refresh} onClick={() => { startCreate() }}>＋ Crear mi propia tarea</button>
             </div>
             <div className={css.ideas}>{ideas.map(idea => <button type="button" key={idea.title} onClick={() => {
-              setTitle(idea.title); setInstruction(idea.instruction); setFrequency(idea.frequency); startCreate()
+              startCreate(idea)
             }}><span aria-hidden="true">{idea.icon}</span><div><strong>{idea.title}</strong><p>{idea.instruction}</p></div></button>)}</div>
           </div>}
           {view === 'history' && <div className={css.tasks}>
             <div className={css.taskHeading}><h3>Historial de ejecuciones</h3><button type="button" className={css.refresh} onClick={() => { void refresh() }}>Actualizar</button></div>
-            {loading ? <p className={css.empty}>Cargando tareas…</p> : history.length === 0 ? <p className={css.empty}>Todavía no hay ejecuciones registradas.</p> : <ul className={css.list}>
-              {history.map(({ task, entry }, index) => <li key={task.id + ':' + entry.finishedAt + ':' + index} className={css.task}>
-                <div className={css.taskTop}><strong>{task.title}</strong><span>{entry.status}</span></div>
-                <p className={css.next}>{dateLabel(entry.finishedAt)}</p>
-                <p className={css.history}>{entry.summary ?? entry.error ?? entry.status}</p>
-              </li>)}
-            </ul>}
+            {loading ? <p className={css.empty}>Cargando tareas…</p>
+              : history.length === 0 ? <p className={css.empty}>Todavía no hay ejecuciones registradas.</p> : <ul className={css.list}>
+                {history.map(({ task, entry }, index) => <li key={`${task.id}:${entry.finishedAt}:${index}`} className={css.task}>
+                  <div className={css.taskTop}><strong>{task.title}</strong><span>{entry.status}</span></div>
+                  <p className={css.next}>{dateLabel(entry.finishedAt)}</p>
+                  <p className={css.history}>{entry.summary ?? entry.error ?? entry.status}</p>
+                </li>)}
+              </ul>}
           </div>}
           {view === 'tasks' && <div className={css.tasks}>
             <div className={css.taskHeading}>
@@ -415,8 +434,8 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
               <button type="button" className={css.refresh} onClick={() => { void refresh() }}>Actualizar</button>
             </div>
             {tasks.length > 0 && <div className={css.filters}>
-              <input aria-label="Buscar tareas" placeholder="Buscar tareas…" value={search} onChange={event => { setSearch(event.target.value) }} />
-              <select aria-label="Filtrar tareas" value={filter} onChange={event => { setFilter(event.target.value) }}>
+              <input aria-label="Buscar tareas" placeholder="Buscar tareas…" value={search} onChange={(event) => { setSearch(event.target.value) }} />
+              <select aria-label="Filtrar tareas" value={filter} onChange={(event) => { setFilter(event.target.value) }}>
                 <option value="all">Todas</option><option value="active">Activas</option><option value="paused">En pausa</option>
                 <option value="failed">Fallidas</option><option value="completed">Completadas</option><option value="cancelled">Canceladas</option>
               </select>
