@@ -26,7 +26,7 @@ const groupById: Readonly<Record<string, Group>> = {
   general: 'personal', profile: 'personal', appearance: 'personal', voice: 'personal', personalization: 'personal',
   models: 'ai', 'models-local': 'ai', 'agents-cli': 'ai', eclipse: 'ai', routing: 'ai', hardware: 'ai', memory: 'ai',
   'agent-presets': 'ecosystem', connectors: 'ecosystem', mail: 'ecosystem', 'connected-services': 'ecosystem', 'browser-models': 'ai', plugins: 'ecosystem', tools: 'ecosystem', apps: 'ecosystem', finix: 'ecosystem',
-  versions: 'system', telemetry: 'system', diagnostics: 'system', security: 'system', storage: 'system', environment: 'system',
+  tasks: 'system', versions: 'system', telemetry: 'system', diagnostics: 'system', security: 'system', storage: 'system', environment: 'system',
 }
 const aliases: Readonly<Record<string, string>> = {
   general: 'idioma language appearance apariencia theme tema permisos permissions enter ubicación location diagnóstico diagnostics',
@@ -53,6 +53,7 @@ function matches(row: SettingsSectionRow, query: string): boolean {
 
 /** Nav glyph by section id; unknown ids fall back to the settings gear. */
 function navIcon(id: string) {
+  if (id === 'tasks') return <svg className={css.navIcon} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3" /><path d="M8 3v4m8-4v4M3 10h18m-13 5 3 3 5-6" /></svg>
   if (id === 'profile') return <IconProfileOutline16 className={css.navIcon} size={16} />
   if (id === 'models' || id === 'telemetry') return <IconDataOutline16 className={css.navIcon} size={16} />
   if (id === 'agents-cli') return <svg className={css.navIcon} width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 8 4 4-4 4m6 0h4" /></svg>

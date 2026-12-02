@@ -1,7 +1,7 @@
 import type { HardnessPromptRegistrar } from './protocol.ts'
 
 /** Stable model-facing rules for durable proactive scheduling. */
-export const PROACTIVITY_PROTOCOL = `Phoenix has durable scheduled-task tools. Use them when future work should survive the current turn, including explicit reminders, follow-ups, recurring office work, and reasonable proactive assistance.
+export const PROACTIVITY_PROTOCOL = `Phoenix has durable scheduled-task tools. Phoenix has a native durable task skill backed by the phoenix_task_* and phoenix_watch_create tools. It shares the same persistent ledger as the Tasks workspace. When a user asks to schedule, manage or inspect work, discover and invoke these actual tools, never merely describe a task or claim it was saved without a successful tool result. If the tools are unavailable in the current model profile, report that limitation rather than simulating scheduling. Use them when future work should survive the current turn, including explicit reminders, follow-ups, recurring office work, and reasonable proactive assistance.
 
 - Use phoenix_task_create for user-requested future work and for genuinely useful Phoenix-initiated follow-ups. Use phoenix_watch_create when the user wants to be notified only after a changing condition becomes true. Do not create noisy, duplicative, or speculative tasks.
 - When the user explicitly establishes an ongoing objective — for example keep learning a domain, follow a team or market, monitor a project, prepare a recurring class, or continuously improve a workflow — represent it as one bounded recurring phoenix_task_create with delivery "work" when periodic background analysis materially advances that objective. A casual mention or one-off question is not standing intent.
@@ -25,7 +25,7 @@ export const PROACTIVITY_PROTOCOL = `Phoenix has durable scheduled-task tools. U
 - For email delivery, do not claim the task is scheduled until a real recipient is explicit or has been resolved from the currently connected Google account. Never invent "the email associated with your account". If no recipient can be resolved, surface the blocker immediately instead of creating an undeliverable task.
 - A dedicated Phoenix mail identity is optional. When none is configured, an authorized user-requested email may use the currently connected governed mail account; never invent a sender identity or bypass normal mail authorization.
 - Use sender identity "harness" when Phoenix communicates as itself. Use "user" only for authorized office work sent on the user's behalf. "auto" prefers the configured Phoenix identity.
-- Use phoenix_task_list, phoenix_task_pause, phoenix_task_resume, and phoenix_task_cancel to maintain the durable schedule instead of inventing parallel reminder state.`
+- Use phoenix_task_update to edit ordinary future or paused tasks, and phoenix_task_run_now only on explicit user request: it brings the next occurrence forward and resets the recurrence anchor. A successful run-now receipt means queued, not completed. Use phoenix_task_list, phoenix_task_pause, phoenix_task_resume, and phoenix_task_cancel to maintain the durable schedule instead of inventing parallel reminder state.`
 
 /**
  * Install the model-facing guide for durable, proactive scheduled work.

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { COMPANION_LOCAL_MODEL, companionAvailableTools, COMPANION_LOCAL_PERSONA, companionGreeting, companionFailure, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionCompilePlan, companionEngineReceipts, companionEngineSummary, companionOperationalChecks, companionOperationalEngine, type CompanionOperationalResult } from './companion-local-policy.ts'
 import { AttentionStore, parseAttentionReceipt } from './proactivity-attention-store.ts'
-import { parseFinixChat, parseScheduledTaskCreation, parseScheduledTaskId } from './proactivity-rpc-input.ts'
+import { parseFinixChat, parseScheduledTaskCreation, parseScheduledTaskId, parseScheduledTaskUpdate } from './proactivity-rpc-input.ts'
 import { scheduledMissionScopeActive } from './mission-scope.ts'
 import type { Context } from '@phoenix-ai/cordis'
 import type { Agent, AgentRegistry } from '@phoenix-ai/dsh-agent'
@@ -79,6 +79,8 @@ export interface ProactivityAttentionItem {
 export interface ProactivityTaskView {
   readonly id: string
   readonly title: string
+  readonly editable?: boolean
+  readonly instruction?: string
   readonly status: ProactivityTask['status']
   readonly nextRunAt: string
   readonly recurrence: ProactivityTask['recurrence']
@@ -501,6 +503,10 @@ function taskView(task: ProactivityTask): ProactivityTaskView {
   return {
     id: task.id,
     title: task.title,
+    ...(task.visibility === 'visible' && task.createdBy !== 'system' && task.condition === undefined
+      && task.preparationInstruction === undefined && task.missionScope === undefined && task.executionPolicy !== 'companion-resident'
+      && (task.status === 'paused' || (task.status === 'scheduled' && Date.parse(task.nextRunAt) > Date.now()))
+      ? { editable: true, instruction: task.instruction } : {}),
     status: task.status,
     nextRunAt: task.nextRunAt,
     recurrence: { ...task.recurrence },
@@ -665,6 +671,16 @@ function installProactivityRpc(connection: HostConnectionHandle,
           return rpcFailure('scheduled task limit reached; archive or cancel an existing task')
         }
         return { ok: true, value: taskView(await engine.create(request)) }
+      }
+      if (endpoint === 'update') {
+        const { id, patch } = parseScheduledTaskUpdate(input)
+        if (!tasks.some(task => task.id === id)) return rpcFailure('scheduled task not found')
+        return { ok: true, value: taskView(await engine.update(id, patch)) }
+      }
+      if (endpoint === 'run-now') {
+        const id = parseScheduledTaskId(input)
+        if (!tasks.some(task => task.id === id)) return rpcFailure('scheduled task not found')
+        return { ok: true, value: taskView(await engine.runNow(id)) }
       }
       if (endpoint === 'pause' || endpoint === 'resume' || endpoint === 'cancel') {
         const id = parseScheduledTaskId(input)

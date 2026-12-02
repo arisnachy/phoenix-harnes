@@ -754,6 +754,49 @@ export class ProactivityEngine {
    */
   cancel(id: string): Promise<ProactivityTask> { return this.setStatus(id, 'cancelled') }
 
+  /** Edit an ordinary visible task in place, preserving its identity and history.
+   * @param id - Existing task identifier.
+   * @param patch - User-authorized editable fields.
+   * @returns Persisted task snapshot.
+   */
+  async update(id: string, patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp }, requireScheduled = false): Promise<ProactivityTask> {
+    return this.exclusive(async () => {
+      const snapshot = await this.snapshot()
+      const current = snapshot.tasks.find(task => task.id === id)
+      const now = new Date()
+      if (current === undefined || current.visibility !== 'visible' || current.createdBy === 'system'
+        || current.condition !== undefined || current.preparationInstruction !== undefined || current.missionScope !== undefined
+        || current.executionPolicy === 'companion-resident' || (current.status !== 'scheduled' && current.status !== 'paused')
+        || (requireScheduled && current.status !== 'scheduled')
+        || (current.status === 'scheduled' && Date.parse(current.nextRunAt) <= now.getTime())) {
+        throw new Error('only ordinary future or paused tasks can be edited')
+      }
+      const nextRunAt = patch.runAt === undefined ? current.nextRunAt : iso(patch.runAt, 'runAt')
+      if (patch.runAt !== undefined && Date.parse(nextRunAt) < now.getTime() - 1000) throw new Error('runAt must be now or in the future')
+      if (patch.catchUp !== undefined && !['latest', 'all', 'skip'].includes(patch.catchUp)) throw new Error('invalid catchUp')
+      const recurrence = current.recurrence.kind === 'calendar' && current.recurrence.unit === 'month' && patch.runAt !== undefined
+        ? { ...current.recurrence, anchorDay: current.recurrence.timezone === undefined
+          ? new Date(nextRunAt).getUTCDate() : zonedParts(Date.parse(nextRunAt), current.recurrence.timezone).day }
+        : current.recurrence
+      const next: ProactivityTask = {
+        ...current,
+        title: patch.title === undefined ? current.title : boundedNonEmpty(patch.title, 'title', 120),
+        instruction: patch.instruction === undefined ? current.instruction : boundedNonEmpty(patch.instruction, 'instruction', 6000),
+        nextRunAt, recurrence, catchUp: patch.catchUp ?? current.catchUp, updatedAt: now.toISOString(),
+      }
+      await this.commit(snapshot.tasks.map(task => task.id === id ? next : task))
+      return cloneTask(next)
+    })
+  }
+
+  /** Bring the next occurrence forward; subsequent recurrence is anchored to now.
+   * @param id - Existing visible scheduled task.
+   * @returns Persisted schedule, not an execution success receipt.
+   */
+  async runNow(id: string): Promise<ProactivityTask> {
+    return this.update(id, { runAt: new Date().toISOString() }, true)
+  }
+
   private dueOccurrences(task: ProactivityTask, nowMs: number): string[] {
     const nextMs = Date.parse(task.nextRunAt)
     if (nowMs < nextMs) return []
