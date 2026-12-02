@@ -1,7 +1,7 @@
 /** Bounded, provider-native cognitive execution using the existing subagent runtime. */
 import { defineTool, type ToolDefinition } from '@phoenix-ai/dsh-tools'
 import { createCognitiveWorker, type CognitiveWorkerRuntime } from './cognitive-worker.ts'
-import { sliceCognitiveSources } from './cognitive-source-slices.ts'
+import { DEFAULT_ANALYSIS_SLICES, MAX_ANALYSIS_SLICES, sliceCognitiveSources } from './cognitive-source-slices.ts'
 export { createCognitiveWorker } from './cognitive-worker.ts'
 
 type Worker = (prompt: string, signal: AbortSignal) => Promise<string>
@@ -106,16 +106,29 @@ export async function executeCognitiveOperation(
   }
   if (operation === 'analyze') {
     const task = text(input.task, 800)
+    const explicitBudget = input.maxCalls !== undefined
+    const maxCalls = explicitBudget ? input.maxCalls : 9
+    if (typeof maxCalls !== 'number' || !Number.isSafeInteger(maxCalls) || maxCalls < 2 || maxCalls > 20) {
+      throw new Error('COGNITIVE_INVALID_CALL_BUDGET')
+    }
+    const maxSlices = explicitBudget ? MAX_ANALYSIS_SLICES : DEFAULT_ANALYSIS_SLICES
     const slicing = input.sliceBytes !== undefined
     if (slicing && (typeof input.sliceBytes !== 'number' || !Number.isSafeInteger(input.sliceBytes)
       || input.sliceBytes < 256 || input.sliceBytes > 2400)) throw new Error('COGNITIVE_INVALID_SLICE_BYTES')
-    const sources = distinct(list(input.units, slicing ? 1 : 2, 6, (value) => {
+    const sources = distinct(list(input.units, slicing ? 1 : 2, maxSlices, (value) => {
       const row = object(value)
       return { id: id(row.id), content: text(row.content, slicing ? 14_400 : 2400) }
     }))
     const units = slicing
-      ? sliceCognitiveSources(sources, input.sliceBytes as number)
+      ? sliceCognitiveSources(sources, input.sliceBytes as number, maxSlices)
       : sources.map(source => ({ id: source.id, content: source.content }))
+    // Reserve every leaf, intermediate reduction, and final synthesis before dispatch.
+    let requiredCalls = units.length + 1
+    for (let level = units.length; level > 3;) {
+      level = Math.ceil(level / 3)
+      requiredCalls += level
+    }
+    if (requiredCalls > maxCalls) throw new Error('COGNITIVE_CALL_BUDGET_EXCEEDED')
     const leaves: Array<{ id: string; sourceId?: string; finding: string }> = []
     for (const unit of units) {
       const finding = await ask('Analyze this source fragment against the task. Cite its ID, note uncertainty and use at most 480 characters. ' + JSON.stringify({ task, unit }), 600)
@@ -124,7 +137,7 @@ export async function executeCognitiveOperation(
     let summaries: Array<{ ids: string[]; sourceIds?: string[]; finding: string }> = leaves.map(leaf => ({
       ids: [leaf.id], ...(leaf.sourceId === undefined ? {} : { sourceIds: [leaf.sourceId] }), finding: leaf.finding,
     }))
-    if (summaries.length > 3) {
+    while (summaries.length > 3) {
       const reduced: typeof summaries = []
       for (let start = 0; start < summaries.length; start += 3) {
         const group = summaries.slice(start, start + 3)
@@ -302,11 +315,11 @@ export async function executeCognitiveOperation(
 export function createCognitiveExecutionTool(runtime?: CognitiveWorkerRuntime): ToolDefinition {
   return defineTool({
     name: 'phoenix_cognitive_execute',
-    description: 'Run sequential fresh-model analysis over authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate and evaluate prompt candidates from separate training examples. Explicit slicing is capped at six fragments. Optional exploration compares exactly two strategies on the same held-out cases in at most eleven calls. No automatic promotion. Results are supplied-case observations, not independent truth verification.',
+    description: 'Run sequential fresh-model analysis over authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate and evaluate prompt candidates from separate training examples. Analysis defaults to six fragments; an explicit maxCalls budget of 2-20 permits up to twelve, with recursive reduction and pre-dispatch admission. Optional exploration compares exactly two strategies on the same held-out cases in at most eleven calls. No automatic promotion. Results are supplied-case observations, not independent truth verification.',
     parameters: {
       operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize'], required: true },
       request: { type: 'object', required: true, additionalProperties: true,
-        description: 'analyze: {task,units:[{id,content}],sliceBytes?:256..2400}; optional slicing accepts 1-6 caller-supplied sources up to 14,400 characters each and emits at most six fragments, with source IDs in the result. Without slicing, analyze accepts 2-6 sources up to 2,400 characters. experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}],explore?:{strategies:[{id,direction},{id,direction}]}}. Explore is opt-in and requires exactly two distinct caller-supplied strategy directions; only baseline and training examples reach proposal workers. Cases must be independently supplied, distinct, and disjoint from training. Use non-sensitive authorized data only; fresh workers do not isolate global memory.' },
+        description: 'analyze: {task,units:[{id,content}],sliceBytes?:256..2400,maxCalls?:2..20}; default six fragments and nine calls. With explicit maxCalls, up to twelve fragments can be admitted only if all recursive reductions and final synthesis fit the budget. Slicing accepts 1-12 supplied sources up to 14,400 characters each; without slicing 2-12 sources up to 2,400 characters. Source IDs are retained. experiment: {baseline,candidate,cases:[{id,input,expected}]}; optimize: {baseline,training:[{id,input,expected}],cases:[{id,input,expected}],explore?:{strategies:[{id,direction},{id,direction}]}}. Explore is opt-in and requires exactly two distinct caller-supplied strategy directions; only baseline and training examples reach proposal workers. Cases must be independently supplied, distinct, and disjoint from training. Use non-sensitive authorized data only; fresh workers do not isolate global memory.' },
     },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text' as const, text: value }] },
     isConcurrencySafe: () => false,
