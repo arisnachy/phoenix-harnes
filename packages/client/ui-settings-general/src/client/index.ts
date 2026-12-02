@@ -21,7 +21,7 @@ import type {
 } from './shell-contract.ts'
 import { SettingsRoot } from './SettingsRoot.tsx'
 import { CloseLabel, HeaderContent, TriggerContent } from './chrome.tsx'
-import { GeneralSection } from './GeneralSection.tsx'
+import { GeneralSection, TaskSettingsSection } from './GeneralSection.tsx'
 import { DiagnosticsRow } from './DiagnosticsRow.tsx'
 import { LocationRow } from './LocationRow.tsx'
 import { VersionHistorySection, type VersionHistorySectionInjected } from './VersionHistorySection.tsx'
@@ -184,6 +184,12 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     children: { 'settings.general.item': { kind: 'list', scope: 'root' } },
   }, GeneralSection))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'tasks',
+    order: 48,
+    label: 'Tareas y automatizaciones',
+  }, TaskSettingsSection))
   const history: VersionHistorySectionInjected = {
     readUpdateState: async () => {
       const bridge = ctx.remote.pluginInventory
