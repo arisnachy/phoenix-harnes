@@ -128,9 +128,16 @@ export interface ProactivityExecutor {
   execute(input: ProactivityExecution): Promise<ProactivityExecutionResult>
 }
 
+/** Persisted controls for ordinary scheduled work. */
+export interface ProactivitySettings {
+  readonly enabled: boolean
+  readonly catchUpBatch: number
+}
+
 /** Persistent snapshot format owned by this engine. */
 export interface ProactivitySnapshot {
   readonly version: 1
+  readonly settings?: ProactivitySettings
   readonly tasks: readonly ProactivityTask[]
 }
 
@@ -461,17 +468,30 @@ function parseSnapshot(value: unknown): ProactivitySnapshot {
     if (ids.has(task.id)) throw new Error(`duplicate proactivity task id: ${task.id}`)
     ids.add(task.id)
   }
-  return { version: 1, tasks }
+  return { version: 1, tasks, ...(value.settings === undefined ? {} : { settings: parseProactivitySettings(value.settings) }) }
+}
+
+/** Parse host-persisted scheduler controls.
+ * @param value - Untrusted settings payload.
+ * @returns Validated scheduler controls.
+ */
+export function parseProactivitySettings(value: unknown): ProactivitySettings {
+  if (!isRecord(value) || Object.keys(value).some(key => key !== 'enabled' && key !== 'catchUpBatch')
+    || typeof value.enabled !== 'boolean' || typeof value.catchUpBatch !== 'number'
+    || !Number.isSafeInteger(value.catchUpBatch) || value.catchUpBatch < 1 || value.catchUpBatch > 32) {
+    throw new Error('invalid task scheduler settings')
+  }
+  return { enabled: value.enabled, catchUpBatch: value.catchUpBatch }
 }
 
 /** In-memory store used by deterministic tests and ephemeral compositions. */
 export class MemoryProactivityStore implements ProactivityStore {
   private snapshot: ProactivitySnapshot = EMPTY_SNAPSHOT
   async load(): Promise<ProactivitySnapshot> {
-    return { version: 1, tasks: this.snapshot.tasks.map(cloneTask) }
+    return { ...this.snapshot, tasks: this.snapshot.tasks.map(cloneTask) }
   }
   async save(snapshot: ProactivitySnapshot): Promise<void> {
-    this.snapshot = { version: 1, tasks: snapshot.tasks.map(cloneTask) }
+    this.snapshot = { ...snapshot, tasks: snapshot.tasks.map(cloneTask) }
   }
 }
 
@@ -567,9 +587,33 @@ export class ProactivityEngine {
   }
 
   private async commit(tasks: readonly ProactivityTask[]): Promise<void> {
-    const snapshot: ProactivitySnapshot = { version: 1, tasks: tasks.map(cloneTask) }
+    const snapshot: ProactivitySnapshot = { ...await this.snapshot(), tasks: tasks.map(cloneTask) }
     await this.store.save(snapshot)
     this.state = snapshot
+  }
+
+  /** Read persisted scheduler controls.
+   * @returns Effective ordinary-task policy.
+   */
+  async getSettings(): Promise<ProactivitySettings> {
+    return this.exclusive(async () => {
+      const settings = (await this.snapshot()).settings
+      return settings === undefined ? { enabled: true, catchUpBatch: Math.min(32, this.maxCatchUpOccurrences) } : { ...settings }
+    })
+  }
+
+  /** Persist scheduler controls without modifying any individual task.
+   * @param input - Validated ordinary-task policy.
+   * @returns Persisted settings.
+   */
+  async setSettings(input: ProactivitySettings): Promise<ProactivitySettings> {
+    return this.exclusive(async () => {
+      const settings = parseProactivitySettings(input)
+      const snapshot = { ...await this.snapshot(), settings }
+      await this.store.save(snapshot)
+      this.state = snapshot
+      return { ...settings }
+    })
   }
 
   /**
@@ -757,9 +801,11 @@ export class ProactivityEngine {
   /** Edit an ordinary visible task in place, preserving its identity and history.
    * @param id - Existing task identifier.
    * @param patch - User-authorized editable fields.
+   * @param requireScheduled - Reject paused tasks for immediate execution.
    * @returns Persisted task snapshot.
    */
-  async update(id: string, patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp }, requireScheduled = false): Promise<ProactivityTask> {
+  async update(id: string, patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp },
+    requireScheduled = false): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
       const current = snapshot.tasks.find(task => task.id === id)
@@ -806,13 +852,13 @@ export class ProactivityEngine {
       const scan = nextCalendarOccurrences(task, nowMs)
       if (task.catchUp === 'skip' && scan.count > 1) return []
       if (task.catchUp === 'latest') return scan.latest === undefined ? [] : [scan.latest]
-      return scan.all.slice(0, this.maxCatchUpOccurrences)
+      return scan.all.slice(0, Math.min(this.maxCatchUpOccurrences, this.state?.settings?.catchUpBatch ?? this.maxCatchUpOccurrences))
     }
     const everyMs = recurrence.everyMs
     const missed = Math.floor((nowMs - nextMs) / everyMs)
     if (task.catchUp === 'skip' && missed > 0) return []
     if (task.catchUp === 'latest') return [new Date(nextMs + missed * everyMs).toISOString()]
-    const count = Math.min(missed + 1, this.maxCatchUpOccurrences)
+    const count = Math.min(missed + 1, this.maxCatchUpOccurrences, this.state?.settings?.catchUpBatch ?? this.maxCatchUpOccurrences)
     return Array.from({ length: count }, (_, index) => new Date(nextMs + index * everyMs).toISOString())
   }
 
@@ -850,7 +896,7 @@ export class ProactivityEngine {
       const state = await this.snapshot()
       const current = state.tasks.find(task => task.id === taskId)
       if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
-      if (current.status !== 'scheduled' || hasCompleted(current, phase, scheduledFor)) return cloneTask(current)
+      if ((state.settings?.enabled === false && current.createdBy !== 'system') || current.status !== 'scheduled' || hasCompleted(current, phase, scheduledFor)) return cloneTask(current)
       const running: ProactivityTask = { ...current, status: 'running', updatedAt: startedAt }
       await this.commit(state.tasks.map(item => item.id === taskId ? running : item))
       return cloneTask(running)
@@ -960,7 +1006,7 @@ export class ProactivityEngine {
 
     for (const id of ids) {
       let task = await this.get(id)
-      if (task === undefined || task.status !== 'scheduled') continue
+      if (task === undefined || task.status !== 'scheduled' || (this.state?.settings?.enabled === false && task.createdBy !== 'system')) continue
 
       const skipped = this.skippedNextRun(task, nowMs)
       if (skipped !== undefined) {
@@ -976,7 +1022,7 @@ export class ProactivityEngine {
 
       for (const scheduledFor of due) {
         task = await this.get(id)
-        if (task === undefined || task.status !== 'scheduled') break
+        if (task === undefined || task.status !== 'scheduled' || (this.state?.settings?.enabled === false && task.createdBy !== 'system')) break
         task = await this.prepareIfDue(task, scheduledFor, nowMs)
         if (task.status !== 'scheduled') break
         task = await this.executePhase(id, 'deliver', scheduledFor)

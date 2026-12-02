@@ -136,7 +136,10 @@ export function parseScheduledTaskId(input: unknown): string {
   return id
 }
 
-/** Validate an ordinary task edit without accepting permission or delivery changes. */
+/** Validate an ordinary task edit without accepting permission or delivery changes.
+ * @param input - Untrusted browser RPC payload.
+ * @returns Validated task id and editable fields.
+ */
 export function parseScheduledTaskUpdate(input: unknown): { id: string; patch: { title?: string; instruction?: string; runAt?: string; catchUp?: 'latest' | 'all' | 'skip' } } {
   const row = record(input, 'task edit')
   exactKeys(row, ['id', 'title', 'instruction', 'runAt', 'catchUp'])

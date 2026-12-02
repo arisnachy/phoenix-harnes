@@ -12,6 +12,8 @@ import type { RpcResult } from '@phoenix-ai/dsh-host-apiproxy/api'
 import type { ObjectJsonSchema, ToolRestriction } from '@phoenix-ai/dsh-tools'
 import {
   ProactivityDeferredError,
+  parseProactivitySettings,
+  type ProactivitySettings,
   type ProactivityEngine,
   type ProactivityExecution,
   type ProactivityExecutionResult,
@@ -451,7 +453,11 @@ export function createProactivityExecutor(
             : proactivePrompt(input, config, conditionEvidence, resolvedRecipient) }],
           parent,
           signal: controller.signal,
-          ...(companion ? { agentOptions: COMPANION_LOCAL_MODEL, toolFilter: companionAvailableTools(parent.ctx.tools.schemas().map(schema => schema.name)), persona: COMPANION_LOCAL_PERSONA } : {}),
+          ...(companion ? {
+            agentOptions: COMPANION_LOCAL_MODEL,
+            toolFilter: companionAvailableTools(parent.ctx.tools.schemas().map(schema => schema.name)),
+            persona: COMPANION_LOCAL_PERSONA,
+          } : {}),
         })
         try {
           const result = await run.result
@@ -480,11 +486,14 @@ export function createProactivityExecutor(
             return { summary: `email sent to ${resolvedRecipient}: ${summary}`, ...(conditionEvidence === undefined ? {} : { terminal: true }) }
           }
           const engineReceipts = companion ? companionEngineReceipts(run.localAgent?.session.events ?? []) : []
-          const postflight = cognitivePlan !== undefined && (cognitivePlan.profile.persistent || cognitivePlan.profile.previousFailure || inspectCognition) && run.localAgent !== undefined
+          const postflight = cognitivePlan !== undefined
+            && (cognitivePlan.profile.persistent || cognitivePlan.profile.previousFailure || inspectCognition)
+            && run.localAgent !== undefined
             ? await companionOperationalEngine(run.localAgent, 'metrics', AbortSignal.timeout(3000))
             : undefined
           if (!missionStillActive()) return skipped()
-          const includeReceipt = cognitivePlan !== undefined && (inspectCognition || compileReceipt !== undefined || engineReceipts.length > 0 || operational.length > 0)
+          const includeReceipt = cognitivePlan !== undefined
+            && (inspectCognition || compileReceipt !== undefined || engineReceipts.length > 0 || operational.length > 0)
           const reportedSummary = includeReceipt
             ? companionCognitiveReceipt(cognitivePlan) + '\n' + companionEngineSummary([{ engine: 'HARDNESS/planner', status: 'completed', elapsedMs: planningElapsed }, ...(compileReceipt === undefined ? [] : [compileReceipt]), ...operational.map(item => item.receipt), ...engineReceipts, ...(postflight === undefined ? [] : [{ ...postflight.receipt, engine: postflight.receipt.engine + '/child' }])]) + '\n\n' + summary
             : summary
@@ -645,10 +654,12 @@ function installProactivityRpc(connection: HostConnectionHandle,
   engine: ProactivityEngine,
   attention?: AttentionStore,
   extraAttention?: () => Promise<readonly ProactivityAttentionItem[]>): () => Promise<void> {
-  return connection.rpc.handle('/phoenix-tasks', async (endpoint, input): Promise<RpcResult<readonly ProactivityTaskView[] | readonly ProactivityAttentionItem[] | ProactivityTaskView | null>> => {
+  return connection.rpc.handle('/phoenix-tasks', async (endpoint, input): Promise<RpcResult<readonly ProactivityTaskView[] | readonly ProactivityAttentionItem[] | ProactivityTaskView | ProactivitySettings | null>> => {
     try {
       // `list()` intentionally omits surprises until reveal time. Hidden task
       // content therefore never crosses the browser transport ahead of time.
+      if (endpoint === 'settings') return { ok: true, value: await engine.getSettings() }
+      if (endpoint === 'settings-update') return { ok: true, value: await engine.setSettings(parseProactivitySettings(input)) }
       const tasks = await engine.list()
       if (endpoint === 'list') return { ok: true, value: tasks.map(taskView) }
       if (endpoint === 'finix-chat') {
