@@ -22,6 +22,10 @@ describe('Finix output', () => {
     expect(root).toContain("renderSlot('conversation.side.activity', {})")
     expect(styles).toContain('overscroll-behavior: contain')
   })
+  it('cancels floating-axis displacement when Finix occupies the workspace', () => {
+    const styles = readFileSync(resolve(process.cwd(), 'packages/client/ui-conversation/src/client/skeleton/ConversationRoot.module.css'), 'utf8')
+    expect(styles).toMatch(/\.finixWorkspace:has\(> :global\(\[data-finix-dock\]\[data-open='true'\]\[data-available='true'\]\)\) > \.scrollBody\s*\{\s*--dsh-chat-floating-overlay-axis-shift: 0px;/)
+  })
   it('retains the same live team element when Finix opens', () => {
     const team = <div data-kira-teams=""><button type="button">Agente activo</button></div>
     const view = render(<CompanionDock open={false} onToggle={vi.fn()} team={team} />)
