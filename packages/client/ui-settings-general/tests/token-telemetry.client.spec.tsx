@@ -20,6 +20,42 @@ function mount(methods: TokenTelemetrySectionInjected) {
 }
 
 describe('Settings → Telemetría', () => {
+  it('renders learning and training separately from token usage', async () => {
+    mount({
+      readTelemetry: vi.fn().mockResolvedValue({
+        enabled: true, records: [],
+        learning: [{ at: Date.now(), action: 'recorded', procedural: true }],
+        training: { at: Date.now(), state: 'completed', step: 12, totalSteps: 12, evalLoss: 0.25 },
+      }),
+      setTelemetry: vi.fn(), clearTelemetry: vi.fn(),
+    })
+    await screen.findByText('12/12')
+    expect(screen.getByText(es['telemetry.learningHeading'])).toBeTruthy()
+    expect(screen.getByText(es['telemetry.trainingCompleted'], { exact: false })).toBeTruthy()
+    expect(screen.getByText(new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 }).format(0.25))).toBeTruthy()
+  })
+
+  it('filters actual training runs by model and displays recorded loss curves', async () => {
+    const completed = {
+      at: Date.now(), state: 'completed', step: 4, totalSteps: 4,
+      runId: 'a'.repeat(32), configId: 'b'.repeat(64), model: 'Qwen-32B',
+      backend: 'qlora', baselineLoss: 2, evalLoss: 1.5,
+      contractCases: 8, baselineContractPass: 2, candidateContractPass: 5,
+      curve: [{ step: 1, loss: 2 }, { step: 4, loss: 1 }],
+    }
+    mount({
+      readTelemetry: vi.fn().mockResolvedValue({ enabled: true, records: [], trainingHistory: [completed, {
+        ...completed, runId: 'c'.repeat(32), configId: 'd'.repeat(64), model: 'Qwen-70B',
+        candidateContractPass: 6,
+      }] }),
+      setTelemetry: vi.fn(), clearTelemetry: vi.fn(),
+    })
+    await screen.findByText('5 / 8')
+    expect(screen.getByRole('img', { name: es['telemetry.trainingCurve'] })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(es['telemetry.trainingModel']), { target: { value: 'd'.repeat(64) } })
+    await screen.findByText('6 / 8')
+  })
+
   it('lets the user activate collection even when the initial Host read fails', async () => {
     const readTelemetry = vi.fn().mockRejectedValue(new Error('TELEMETRY_HOST_UPDATE_REQUIRED'))
     const setTelemetry = vi.fn().mockResolvedValue(EMPTY)
@@ -31,7 +67,7 @@ describe('Settings → Telemetría', () => {
 
     fireEvent.click(checkbox)
     await waitFor(() => { expect(setTelemetry).toHaveBeenCalledWith(true) })
-    await waitFor(() => { expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true) })
+    await waitFor(() => { expect(screen.getByRole<HTMLInputElement>('checkbox').checked).toBe(true) })
     expect(screen.queryByText(es['telemetry.hostUnavailable'])).toBeNull()
   })
 
@@ -64,13 +100,13 @@ describe('Settings → Telemetría', () => {
     const readTelemetry = vi.fn().mockResolvedValue(loaded)
     const setTelemetry = vi.fn().mockResolvedValue({ ...loaded, enabled: false })
     mount({ readTelemetry, setTelemetry, clearTelemetry: vi.fn().mockResolvedValue(EMPTY) })
-    await waitFor(() => { expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true) })
+    await waitFor(() => { expect(screen.getByRole<HTMLInputElement>('checkbox').checked).toBe(true) })
     expect(screen.getByText('505')).toBeTruthy()
     expect(screen.getByText('205')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('checkbox'))
     await waitFor(() => { expect(setTelemetry).toHaveBeenCalledWith(false) })
-    await waitFor(() => { expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false) })
+    await waitFor(() => { expect(screen.getByRole<HTMLInputElement>('checkbox').checked).toBe(false) })
     expect(screen.getByText(es['telemetry.disabled'])).toBeTruthy()
   })
 })

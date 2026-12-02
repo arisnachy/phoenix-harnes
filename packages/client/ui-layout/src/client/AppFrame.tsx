@@ -657,7 +657,7 @@ export function AppFrame({
   const presence: LivingPresenceSnapshot = {
     enabled: LIVING_PRESENCE_ENABLED, season, compacted,
     recoveredPixels: compacted ? Math.max(0, panels.sidebar - cols.sidebar) : 0,
-    notice: compacted ? 'workspace-compacted' : season === 'christmas' ? 'christmas' : 'ready',
+    notice: compacted ? 'workspace-compacted' : 'ready',
   }
   livingSnapshot.current = presence
   const colsRef = useRef(cols)

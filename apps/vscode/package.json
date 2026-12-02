@@ -18,10 +18,11 @@
     "onCommand:phoenix.start",
     "onCommand:phoenix.open",
     "onCommand:phoenix.install",
-    "onView:phoenix.control"
+    "onView:phoenix.control",
+    "onStartupFinished"
   ],
   "main": "extension.cjs",
-  "files": ["extension.cjs", "README.md", "CHANGELOG.md", "LICENSE"],
+  "files": ["extension.cjs", "local-completion.cjs", "README.md", "CHANGELOG.md", "LICENSE"],
   "scripts": {
     "package:vsix": "pnpm dlx @vscode/vsce@3.6.2 package --no-dependencies --out ../../dist/phoenix-hardness-vscode.vsix"
   },
@@ -43,6 +44,12 @@
           "type": "string",
           "default": "",
           "description": "PHOENIX checkout or dedicated installation directory. Empty uses the Windows installer default."
+        },
+        "phoenix.localInlineCompletion": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Enable manually triggered inline code suggestions using only the managed local PHOENIX model in trusted workspaces."
         },
         "phoenix.port": {
           "type": "number",

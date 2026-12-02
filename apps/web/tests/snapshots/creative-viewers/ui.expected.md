@@ -1,9 +1,9 @@
 - article:
   - text: application/vnd.phoenix.comic+html
   - strong: Cómic de prueba
-  - button "Copy"
-  - button "Download"
-  - button "Expand"
+  - button "Result actions":
+    - img
+  - status
   - 'region "Comic Studio: Cómic de prueba"':
     - paragraph: Comic Studio · Páginas ilustradas · Vista editorial sin navegador
     - iframe
@@ -11,10 +11,9 @@
 - article:
   - text: application/vnd.phoenix.scene-map+json
   - strong: Isla Bruma
-  - text: json
-  - button "Copy"
-  - button "Download"
-  - button "Expand"
+  - button "Result actions":
+    - img
+  - status
   - text: ATLAS INTERACTIVO · MUNDO FICTICIO
   - heading "Isla Bruma" [level=3]
   - paragraph: Atlas narrativo interactivo · Datos completamente ficticios
@@ -51,10 +50,9 @@
 - article:
   - text: application/vnd.phoenix.geo+json
   - strong: Mapa geográfico de prueba
-  - text: json
-  - button "Copy"
-  - button "Download"
-  - button "Expand"
+  - button "Result actions":
+    - img
+  - status
   - text: PHOENIX GEO INTELLIGENCE
   - heading "Mapa geográfico de prueba" [level=3]
   - text: Territorial Ubicaciones y áreas
@@ -83,3 +81,30 @@
   - text: Leyenda Prueba Capas
   - checkbox "Prueba 1" [checked]
   - text: "Prueba 1 1 elementos · 1 con datos numéricos · WGS84 Fuente: Datos sintéticos para verificar el visor"
+
+- region "Ventas por mes":
+  - heading "Ventas por mes" [level=3]
+  - button "Acciones del resultado":
+    - img
+  - region "Gráfico exploratorio":
+    - img "Gráfico Ventas de 3 puntos"
+    - combobox "Elegir punto del gráfico":
+      - option "Enero" [selected]
+      - option "Febrero"
+      - option "Marzo"
+    - status: 7 · Ventas
+    - group: Ajustes del gráfico
+  - region "Fuentes, limitaciones y calidad":
+    - heading "Evidencia y limitaciones" [level=4]
+    - paragraph: La gráfica no incluye fuentes verificables.
+    - text: Las fuentes son referencias declaradas en el bloque; su presencia no implica validación independiente.
+  - group: Biblioteca cifrada y transferencia entre dispositivos
+
+- region "Borrador de seguimiento":
+  - heading "Borrador de seguimiento" [level=3]
+  - button "Acciones del resultado":
+    - img
+  - region "Editor de documentos":
+    - textbox "Contenido editable": Resumen de ventas.
+    - group: Versiones
+  - group: Biblioteca cifrada y transferencia entre dispositivos

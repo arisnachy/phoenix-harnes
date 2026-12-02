@@ -42,3 +42,9 @@ The benchmark keeps the synthetic tool round-trip and adds repeated short and lo
 For an already active managed Strata model, the Phoenix Local proxy accepts GET at `/v1/phoenix-local/strata/status` and an explicit POST at `/v1/phoenix-local/strata/benchmark`. Both require the built-in loopback provider authorization. These routes do not select, install or start a model. The benchmark performs inference and competes for the same admission as chat. The official Strata engine controls how weights and KV cache are placed across its supported devices. Phoenix does not change those settings during a turn.
 
 The shared local inference queue bounds concurrent work and waiting time. Model startup retains the backend's existing fit checks and RAM safeguards. This queue covers the Phoenix Local proxy. External clients of the same engine and separate media workers retain their own resource lifecycle.
+
+## Local capability profiling
+
+    node scripts/phoenix-local-benchmark.mjs http://127.0.0.1:8080/v1 EXACT_MODEL_ID --capabilities
+
+This explicit, sequential synthetic smoke probe checks arithmetic, strict structured output, updated-context retrieval, code tracing and uncertainty. It reports pass, fail and unavailable separately, with advisory deterministic assistance suggestions. It neither executes generated code nor modifies routing or model settings. It sends no workspace or user content, retains no raw answers, and rejects non-loopback endpoints and redirects. Five fixtures do not establish general model intelligence.

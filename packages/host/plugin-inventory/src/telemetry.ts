@@ -1,5 +1,6 @@
 /** Privacy-safe token telemetry visible inside Settings, never a provider call. */
 import { readFileSync, statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { EventEmitter } from 'node:events'
 import { writeFileAtomic } from '@phoenix-ai/dsh-atomic-write'
 import { dshHomePath } from '@phoenix-ai/dsh-home-paths'
@@ -7,6 +8,9 @@ import type { TokenTelemetryRecord, TokenTelemetrySnapshot } from './types.ts'
 
 const DEFAULT_PATH = dshHomePath('telemetry', 'token-usage.json')
 const RECORD_LIMIT = 600
+const TRAINING_PATH = dshHomePath('telemetry', 'local-training.json')
+type LearningSample = NonNullable<TokenTelemetrySnapshot['learning']>[number]
+type TrainingSample = NonNullable<TokenTelemetrySnapshot['training']>
 const FILE_BYTES_LIMIT = 1_000_000
 const FLUSH_DELAY_MS = 2_000
 const METRICS = [
@@ -50,18 +54,90 @@ function parseInput(raw: unknown): InputPayload | undefined {
   } as InputPayload
 }
 
+function parseLearning(raw: unknown): LearningSample | undefined {
+  const value = asRecord(raw)
+  if (!value || typeof value.at !== 'number' || !Number.isSafeInteger(value.at) || value.at < 0
+    || (value.action !== 'recorded' && value.action !== 'reinforced')
+    || typeof value.procedural !== 'boolean') return undefined
+  return { at: value.at, action: value.action, procedural: value.procedural }
+}
+
+function parseTraining(raw: unknown): TrainingSample | undefined {
+  const value = asRecord(raw)
+  if (!value || typeof value.at !== 'number' || !Number.isSafeInteger(value.at) || value.at < 0
+    || (value.state !== 'running' && value.state !== 'completed' && value.state !== 'failed')
+    || typeof value.step !== 'number' || !Number.isSafeInteger(value.step) || value.step < 0
+    || typeof value.totalSteps !== 'number' || !Number.isSafeInteger(value.totalSteps)
+    || value.totalSteps < value.step) return undefined
+  const metrics = Object.fromEntries([
+    'loss', 'baselineLoss', 'evalLoss', 'peakVramMiB', 'trainedTokens', 'trainedExamples',
+    'evalExamples', 'trainableParameters', 'trainingSeconds', 'elapsedSeconds',
+  ].flatMap((key) => {
+    const metric = value[key]
+    return typeof metric === 'number' && Number.isFinite(metric) && metric >= 0 ? [[key, metric]] : []
+  }))
+  const runId = typeof value.runId === 'string' && /^[a-f0-9]{32}$/u.test(value.runId) ? value.runId : undefined
+  const configId = typeof value.configId === 'string' && /^[a-f0-9]{64}$/u.test(value.configId) ? value.configId : undefined
+  const model = typeof value.model === 'string' && /^[A-Za-z0-9_.-]{1,100}$/u.test(value.model) ? value.model : undefined
+  const backend = value.backend === 'qlora' || value.backend === 'airllm' || value.backend === 'fsdp' ? value.backend : undefined
+  const cases = typeof value.contractCases === 'number' && Number.isSafeInteger(value.contractCases)
+    && value.contractCases > 0 && value.contractCases <= 32 ? value.contractCases : undefined
+  const contract = cases === undefined ? {} : {
+    contractCases: cases,
+    ...typeof value.baselineContractPass === 'number' && Number.isSafeInteger(value.baselineContractPass)
+      && value.baselineContractPass >= 0 && value.baselineContractPass <= cases ? { baselineContractPass: value.baselineContractPass } : {},
+    ...typeof value.candidateContractPass === 'number' && Number.isSafeInteger(value.candidateContractPass)
+      && value.candidateContractPass >= 0 && value.candidateContractPass <= cases ? { candidateContractPass: value.candidateContractPass } : {},
+  }
+  const curve = Array.isArray(value.curve) ? value.curve.slice(-60).flatMap((rawPoint) => {
+    const point = asRecord(rawPoint)
+    return point && typeof point.step === 'number' && Number.isSafeInteger(point.step) && point.step >= 0
+      && point.step <= Number(value.step) && typeof point.loss === 'number'
+      && Number.isFinite(point.loss) && point.loss >= 0 ? [{ step: point.step, loss: point.loss }] : []
+  }) : undefined
+  return {
+    at: value.at, state: value.state, step: value.step, totalSteps: value.totalSteps, ...metrics, ...contract,
+    ...runId === undefined ? {} : { runId },
+    ...configId === undefined ? {} : { configId },
+    ...model === undefined ? {} : { model },
+    ...backend === undefined ? {} : { backend },
+    ...curve === undefined ? {} : { curve },
+  }
+}
+
+function readTraining(path: string): TrainingSample | undefined {
+  try {
+    if (statSync(path).size > 65_536) return undefined
+    return parseTraining(JSON.parse(readFileSync(path, 'utf8')) as unknown)
+  } catch { return undefined }
+}
+
+function readTrainingHistory(path: string): TrainingSample[] {
+  try {
+    if (statSync(path).size > 1_048_576) return []
+    const raw: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    return Array.isArray(raw) ? raw.slice(0, 32).map(parseTraining)
+      .filter((item): item is TrainingSample => item !== undefined && item.runId !== undefined) : []
+  } catch { return [] }
+}
+
 /** One bounded, Host-owned observer. Stores counters only, never prompts or credentials. */
 export class TokenTelemetryCollector {
   private enabled = true
   private records: InputPayload[] = []
+  private learning: LearningSample[] = []
   private timer: NodeJS.Timeout | undefined
   private saving: Promise<void> = Promise.resolve()
 
-  constructor(private readonly path = DEFAULT_PATH) {
+  constructor(private readonly path = DEFAULT_PATH, private readonly trainingPath = TRAINING_PATH) {
     try {
       if (statSync(this.path).size <= FILE_BYTES_LIMIT) {
         const data = asRecord(JSON.parse(readFileSync(this.path, 'utf8')) as unknown)
         if (typeof data?.enabled === 'boolean') this.enabled = data.enabled
+        if (Array.isArray(data?.learning)) {
+          this.learning = data.learning.map(parseLearning).filter((v): v is LearningSample => v !== undefined)
+            .slice(-RECORD_LIMIT)
+        }
         if (Array.isArray(data?.records)) {
           this.records = data.records.map(parseInput).filter((v): v is InputPayload => v !== undefined)
             .slice(-RECORD_LIMIT)
@@ -71,6 +147,7 @@ export class TokenTelemetryCollector {
     const telemetryEvents: EventEmitter = process
     telemetryEvents.on('phoenix:telemetry:input', this.receiveInput)
     telemetryEvents.on('phoenix:telemetry:usage', this.receiveUsage)
+    telemetryEvents.on('phoenix:telemetry:learning', this.receiveLearning)
   }
 
   private readonly receiveInput = (raw: unknown): void => {
@@ -96,6 +173,15 @@ export class TokenTelemetryCollector {
     this.schedule()
   }
 
+  private readonly receiveLearning = (raw: unknown): void => {
+    if (!this.enabled) return
+    const sample = parseLearning(raw)
+    if (!sample) return
+    this.learning.push(sample)
+    if (this.learning.length > RECORD_LIMIT) this.learning.splice(0, this.learning.length - RECORD_LIMIT)
+    this.schedule()
+  }
+
   private schedule(): void {
     if (this.timer !== undefined) return
     this.timer = setTimeout(() => {
@@ -108,7 +194,7 @@ export class TokenTelemetryCollector {
   }
 
   private flush(): Promise<void> {
-    const snapshot = JSON.stringify({ version: 1, enabled: this.enabled, records: this.records })
+    const snapshot = JSON.stringify({ version: 1, enabled: this.enabled, records: this.records, learning: this.learning })
     this.saving = this.saving.catch(() => undefined).then(() =>
       writeFileAtomic(this.path, snapshot, { mode: 0o600, dirMode: 0o700 }))
     return this.saving
@@ -119,7 +205,15 @@ export class TokenTelemetryCollector {
    * @returns Current sanitized telemetry snapshot.
    */
   snapshot(): TokenTelemetrySnapshot {
-    return { enabled: this.enabled, records: this.records.map(({ id: _id, ...record }) => record).reverse() }
+    const training = this.enabled ? readTraining(this.trainingPath) : undefined
+    const trainingHistory = this.enabled ? readTrainingHistory(join(dirname(this.trainingPath), 'local-training-history.json')) : []
+    return {
+      enabled: this.enabled,
+      records: this.records.map(({ id: _id, ...record }) => record).reverse(),
+      learning: [...this.learning].reverse(),
+      ...training === undefined ? {} : { training },
+      ...trainingHistory.length === 0 ? {} : { trainingHistory },
+    }
   }
 
   /**
@@ -139,6 +233,7 @@ export class TokenTelemetryCollector {
    */
   async clear(): Promise<TokenTelemetrySnapshot> {
     this.records = []
+    this.learning = []
     await this.flush()
     return this.snapshot()
   }
@@ -148,6 +243,7 @@ export class TokenTelemetryCollector {
     const telemetryEvents: EventEmitter = process
     telemetryEvents.off('phoenix:telemetry:input', this.receiveInput)
     telemetryEvents.off('phoenix:telemetry:usage', this.receiveUsage)
+    telemetryEvents.off('phoenix:telemetry:learning', this.receiveLearning)
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
     await this.flush()

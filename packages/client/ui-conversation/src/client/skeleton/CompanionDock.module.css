@@ -35,7 +35,15 @@
 .result :global(p) { margin: 0 0 8px; }
 .resident { min-width: 0; display: flex; flex-direction: column; gap: 9px; }
 .state { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; }
-.hint { flex: none; margin: 0; border-top: 1px solid var(--dsw-alias-border-l2); padding: 10px 12px; font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+.composer { flex: none; display: grid; gap: 5px; border-top: 1px solid var(--dsw-alias-border-l2); padding: 8px 10px; min-width: 0; background: var(--dsw-alias-bg-base); }
+.composerRow { display: flex; align-items: flex-end; gap: 6px; min-width: 0; }
+.composerRow textarea { flex: 1; min-width: 0; min-height: 34px; max-height: 100px; box-sizing: border-box; field-sizing: content; resize: vertical; border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px; padding: 7px 10px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; line-height: 18px; }
+.composerRow button { flex: none; width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-base); cursor: pointer; font: inherit; font-size: 19px; }
+.composerRow button:disabled { opacity: .4; cursor: default; }
+.composerRow textarea:focus-visible, .composerRow button:focus-visible { outline: 2px solid var(--dsw-specific-phoenix-accent, #ef5c20); outline-offset: 1px; }
+.composerReceipt { margin: 0; font-size: 11px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.composerReceipt[role='alert'] { color: var(--dsw-alias-label-primary); }
+.hint { margin: 0; font-size: 10px; line-height: 1.4; color: var(--dsw-alias-label-secondary); }
 .nameForm { display: flex; align-items: end; gap: 6px; padding: 8px 11px; font-size: 11px; }
 .nameForm label { display: grid; gap: 3px; flex: 1; min-width: 0; }
 .nameForm input, .nameForm button { min-width: 0; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); border-radius: 6px; padding: 5px; font: inherit; }

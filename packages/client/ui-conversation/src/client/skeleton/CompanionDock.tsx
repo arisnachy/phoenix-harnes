@@ -11,6 +11,8 @@ interface Props {
   readonly available?: boolean
   readonly team?: ReactNode
   readonly onToggle: () => void
+  readonly composerSession?: string
+  readonly submitMessage?: (instruction: string, signal: AbortSignal) => Promise<void>
   readonly loadOutput?: (signal: AbortSignal) => Promise<readonly FinixOutput[]>
 }
 export function companionPose(items: readonly ProactivityAttentionItem[]): MascotPose {
@@ -28,7 +30,7 @@ function readCleared(): Map<string, string> {
   } catch { return new Map() }
 }
 function outputRevision(row: FinixOutput): string { return row.revision ?? row.status }
-export function CompanionDock({ open, hero = false, available = true, team, onToggle, loadOutput }: Props) {
+export function CompanionDock({ open, hero = false, available = true, team, onToggle, loadOutput, composerSession, submitMessage }: Props) {
   const id = useId()
   const feed = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
@@ -53,6 +55,41 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   }, [open, rows])
   const [error, setError] = useState<string>()
   const [loaded, setLoaded] = useState(false)
+  const [drafts, setDrafts] = useState(() => new Map<string, string>())
+  const [sending, setSending] = useState(false)
+  const sendingRef = useRef(false)
+  const [receipt, setReceipt] = useState<{ session: string; text: string; failed: boolean }>()
+  const [refreshRevision, setRefreshRevision] = useState(0)
+  const draft = composerSession === undefined ? '' : drafts.get(composerSession) ?? ''
+  const setDraft = (value: string): void => {
+    if (composerSession === undefined) return
+    setDrafts(previous => new Map(previous).set(composerSession, value))
+    setReceipt(undefined)
+  }
+  const sendMessage = async (): Promise<void> => {
+    if (composerSession === undefined || submitMessage === undefined || sendingRef.current || !draft.trim()) return
+    const session = composerSession
+    const instruction = draft.trim()
+    sendingRef.current = true
+    setSending(true)
+    setReceipt(undefined)
+    try {
+      await submitMessage(instruction, new AbortController().signal)
+      setDrafts(previous => {
+        const next = new Map(previous)
+        if (next.get(session)?.trim() === instruction) next.delete(session)
+        return next
+      })
+      setReceipt({ session, text: 'Solicitud aceptada por el Host.', failed: false })
+      follow.current = true
+      setRefreshRevision(value => value + 1)
+    } catch (cause) {
+      setReceipt({ session, text: cause instanceof Error ? cause.message : String(cause), failed: true })
+    } finally {
+      sendingRef.current = false
+      setSending(false)
+    }
+  }
   useEffect(() => {
     if (!loadOutput) return
     const controller = new AbortController()
@@ -70,10 +107,9 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     void refresh()
     const timer = window.setInterval(() => { void refresh() }, open ? 2000 : 15000)
     return () => { controller.abort(); window.clearInterval(timer) }
-  }, [loadOutput, open])
+  }, [loadOutput, open, refreshRevision])
   const running = !error && rows.some(row => row.status === 'running')
   const pose: MascotPose = running ? 'plan' : !error && rows.some(row => row.status === 'failed') ? 'tools' : 'ready'
-  const alias = name.toLowerCase().replace(/ /g, '-')
   const notice = !error ? visibleRows.find(row => row.resident && row.initiative !== undefined)?.initiative : undefined
   const [acknowledged, setAcknowledged] = useState<string | undefined>()
   useEffect(() => { if (open && notice !== undefined) setAcknowledged(notice) }, [open, notice])
@@ -107,7 +143,22 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
           {(error || row.status === 'running' || row.status === 'failed' || row.status === 'paused' || row.status === 'cancelled') && <span className={css.state}>{error ? 'Estado anterior · sin conexión actual' : statusText[row.status] ?? row.status}</span>}
         </article>)}
       </div>
-      <p className={css.hint}>Elige @finix{alias !== 'finix' && <> o @{alias}</>} una vez; luego continúa desde el input principal. Usa «misión: objetivo» para una revisión cada hora.</p>
+      <form className={css.composer} aria-label="Enviar mensaje directo a Finix" onSubmit={event => { event.preventDefault(); void sendMessage() }}>
+        {receipt !== undefined && receipt.session === composerSession && <p className={css.composerReceipt} role={receipt.failed ? 'alert' : 'status'}>{receipt.text}</p>}
+        <div className={css.composerRow}>
+          <textarea aria-label={'Mensaje para ' + name} placeholder={composerSession === undefined ? 'Abre una conversación…' : 'Habla con ' + name + '…'} rows={1} maxLength={6000} value={draft}
+            disabled={submitMessage === undefined || composerSession === undefined || sending} onChange={event => setDraft(event.currentTarget.value)}
+            onKeyDown={event => {
+              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              void sendMessage()
+            }} />
+          <button type="submit" aria-label="Enviar a Finix" title="Enviar a Finix" disabled={sending || submitMessage === undefined || composerSession === undefined || !draft.trim()}>
+            {sending ? '…' : '↑'}
+          </button>
+        </div>
+        <p className={css.hint}>{composerSession === undefined ? 'Selecciona un espacio y una conversación.' : 'También desde el input principal con @finix-local · misión: objetivo'}</p>
+      </form>
     </section>}
     {showNotice && <div className={css.speech} role="status" data-finix-initiative-bubble=""><button type="button" className={css.speechText} onClick={onToggle}><strong>{name}</strong><span>{notice}</span></button><button type="button" className={css.speechClose} aria-label="Descartar aviso de Finix" onClick={() => setAcknowledged(notice)}>×</button></div>}
     <button type="button" className={css.launcher} aria-label={open ? 'Ocultar Finix' : 'Abrir Finix'} aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle} title={name}>

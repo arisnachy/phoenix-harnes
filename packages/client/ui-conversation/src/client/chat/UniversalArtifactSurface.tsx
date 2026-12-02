@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
 import type { UniversalArtifactEnvelope } from '../artifact.ts'
+import { ArtifactActions, type ArtifactAction } from './ArtifactActions.tsx'
 import { HardnessArtifactBody } from './HardnessArtifactBody.tsx'
-import type { RenderMessageImages } from '../contract/slots.ts'
+import { es } from '../locales.ts'
+import type { ChatNodeViewProps, RenderMessageImages } from '../contract/slots.ts'
 import css from './UniversalArtifactSurface.module.css'
 
 /** Props for the renderer-neutral artifact surface. */
 export interface UniversalArtifactSurfaceProps {
   readonly artifact: UniversalArtifactEnvelope
+  readonly t?: ChatNodeViewProps<'hardness-artifact'>['t']
   readonly renderMessageImages?: RenderMessageImages
   readonly loadImage?: (attachment: ImageAttachmentRef) => Promise<string>
   readonly onRun?: (signal?: AbortSignal) => void | Promise<void>
@@ -25,28 +28,12 @@ function imageAttachment(value: unknown): ImageAttachmentRef | undefined {
   return candidate as unknown as ImageAttachmentRef
 }
 
-/** Compact, accessible icons shared by the inline and expanded artifact chrome. */
-function ActionIcon({ kind }: { readonly kind: 'copy' | 'check' | 'download' | 'expand' | 'collapse' | 'run' | 'stop' }) {
-  return (
-    <svg className={css.actionIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      {kind === 'copy' && <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>}
-      {kind === 'check' && <path d="m5 12 4 4L19 6" />}
-      {kind === 'download' && <><path d="M12 3v12m-5-5 5 5 5-5" /><path d="M4 17v3h16v-3" /></>}
-      {kind === 'expand' && <path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4" />}
-      {kind === 'collapse' && <path d="M4 9h5V4m11 5h-5V4M4 15h5v5m11-5h-5v5" />}
-      {kind === 'run' && <path d="m8 5 11 7-11 7V5Z" />}
-      {kind === 'stop' && <rect x="6" y="6" width="12" height="12" rx="2" />}
-    </svg>
-  )
-}
-
 /**
  * Render an adaptive inline artifact. Expand opens a native modal dialog in
  * the browser top layer, escaping the chat card's width and overflow clipping.
  * The chart itself is also allowed to grow in the expanded surface.
  */
-export function UniversalArtifactSurface({ artifact, renderMessageImages, loadImage, onRun, onStop }: UniversalArtifactSurfaceProps) {
+export function UniversalArtifactSurface({ artifact, t, renderMessageImages, loadImage, onRun, onStop }: UniversalArtifactSurfaceProps) {
   const isHtml = artifact.kind === 'html'
   const isComic = artifact.mime === 'application/vnd.phoenix.comic+html'
   const hasViewerControls = !isHtml || isComic
@@ -55,8 +42,9 @@ export function UniversalArtifactSurface({ artifact, renderMessageImages, loadIm
     && /<(?:form|input|select|textarea|fieldset)\b/i.test(artifact.data)
   const [expanded, setExpanded] = useState(false)
   const [running, setRunning] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [copyStatus, setCopyStatus] = useState('')
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const previousFocus = useRef<HTMLElement | null>(null)
   const controllerRef = useRef<AbortController | undefined>(undefined)
 
   useEffect(() => {
@@ -66,9 +54,14 @@ export function UniversalArtifactSurface({ artifact, renderMessageImages, loadIm
     if (expanded && !dialog.open) {
       if (typeof dialog.showModal === 'function') dialog.showModal()
       else dialog.setAttribute('open', '') // Non-browser DOMs, e.g. jsdom.
+      dialog.querySelector<HTMLButtonElement>('[data-artifact-close]')?.focus()
     } else if (!expanded && dialog.open) {
       if (typeof dialog.close === 'function') dialog.close()
       else dialog.removeAttribute('open')
+    }
+    if (!expanded && previousFocus.current !== null) {
+      previousFocus.current.focus({ preventScroll: true })
+      previousFocus.current = null
     }
   }, [expanded, hasViewerControls])
 
@@ -93,9 +86,9 @@ export function UniversalArtifactSurface({ artifact, renderMessageImages, loadIm
   useEffect(() => {
     const kind = ['application/vnd.phoenix.game+html','application/vnd.phoenix.game+godot-web'].includes(artifact.mime) ? 'game'
       : artifact.mime === 'application/vnd.phoenix.scene3d+json' ? 'app'
-      : artifact.mime === 'application/vnd.phoenix.comic+html' ? 'document'
-      : artifact.mime === 'application/vnd.phoenix.canvas+html' ? 'app'
-      : null
+        : artifact.mime === 'application/vnd.phoenix.comic+html' ? 'document'
+          : artifact.mime === 'application/vnd.phoenix.canvas+html' ? 'app'
+            : null
     if (!kind || serialized.length > 650_000) return
     void fetch('/space-api/items', {
       method: 'POST',
@@ -108,12 +101,17 @@ export function UniversalArtifactSurface({ artifact, renderMessageImages, loadIm
     }).catch(() => { /* Rendering must not depend on optional library intake. */ })
   }, [artifact.id, artifact.mime, artifact.title, serialized])
 
+  const label = (key: Extract<keyof typeof es, `artifact.${string}`>) => t?.(key) ?? es[key]
   const clipboard = typeof navigator === 'undefined' ? undefined
     : Reflect.get(navigator, 'clipboard') as { writeText?: (value: string) => Promise<void> } | undefined
   const canCopy = typeof clipboard?.writeText === 'function'
   const copy = (): void => {
     if (!canCopy || typeof clipboard?.writeText !== 'function') return
-    void clipboard.writeText(serialized).then(() => { setCopied(true) }).catch(() => { setCopied(false) })
+    setCopyStatus('')
+    void clipboard.writeText(serialized).then(
+      () => { setCopyStatus(label('artifact.copied')) },
+      () => { setCopyStatus(label('artifact.copyError')) },
+    )
   }
   const attachment = imageAttachment(typeof artifact.data === 'string' ? undefined : artifact.data.attachment)
   const download = async (): Promise<void> => {
@@ -140,31 +138,20 @@ export function UniversalArtifactSurface({ artifact, renderMessageImages, loadIm
     if (resolvedUrl === undefined) URL.revokeObjectURL(url)
   }
   const close = (): void => { setExpanded(false) }
-  const actions = (inDialog: boolean) => (
-    <div className={css.controls}>
-      <button className={css.actionButton} type="button" onClick={copy} disabled={!canCopy}>
-        <ActionIcon kind={copied ? 'check' : 'copy'} />{copied ? 'Copied' : 'Copy'}
-      </button>
-      <button className={css.actionButton} type="button" onClick={() => { void download() }}>
-        <ActionIcon kind="download" />Download
-      </button>
-      {artifact.executable && onRun !== undefined && (
-        <button className={css.actionButton} type="button" onClick={execute} disabled={running}>
-          <ActionIcon kind="run" />{running ? 'Running…' : 'Run'}
-        </button>
-      )}
-      {artifact.executable && onRun !== undefined && (
-        <button className={css.actionButton} type="button" onClick={stop} disabled={!running}>
-          <ActionIcon kind="stop" />Stop
-        </button>
-      )}
-      <button className={css.actionButton} type="button"
-        aria-label={inDialog ? 'Collapse' : 'Expand'} aria-expanded={inDialog}
-        onClick={inDialog ? close : () => { setExpanded(true) }}>
-        <ActionIcon kind={inDialog ? 'collapse' : 'expand'} />{inDialog ? 'Collapse' : 'Expand'}
-      </button>
-    </div>
-  )
+  const actions: ArtifactAction[] = [
+    ...(artifact.executable && onRun !== undefined ? [
+      running
+        ? { id: 'stop', label: label('artifact.stop'), onSelect: stop }
+        : { id: 'run', label: label('artifact.run'), onSelect: execute },
+    ] : []),
+    ...(canCopy ? [{ id: 'copy', label: label('artifact.copy'), onSelect: copy }] : []),
+    { id: 'download', label: label('artifact.download'), onSelect: () => { void download() } },
+  ]
+  const expand = (): void => {
+    const focused = document.activeElement
+    previousFocus.current = focused instanceof HTMLElement ? focused : null
+    setExpanded(true)
+  }
   const content = (large: boolean) => (
     <>
       <HardnessArtifactBody mime={artifact.mime} data={artifact.data}
@@ -177,7 +164,7 @@ export function UniversalArtifactSurface({ artifact, renderMessageImages, loadIm
   )
 
   return (
-    <section className={`${css.root} ${isHtml ? css.htmlRoot : ''}`}
+    <section className={`${css.root} ${hasViewerControls ? css.framed : css.htmlRoot}`}
       data-universal-artifact={artifact.id} data-artifact-kind={artifact.kind}
       data-artifact-height={isHtml ? 'auto' : expanded ? 'expanded' : 'auto'}
       {...isFormHtml ? { 'aria-label': artifact.title } : {}}
@@ -185,17 +172,23 @@ export function UniversalArtifactSurface({ artifact, renderMessageImages, loadIm
       {!isGame && !isFormHtml && <div className={css.header}>
         <div className={css.heading}>
           <strong>{artifact.title}</strong>
-          {!isHtml && <span>{artifact.language ?? artifact.kind}</span>}
+          {artifact.language && <span>{artifact.language}</span>}
         </div>
-        {hasViewerControls && !expanded && actions(false)}
+        {hasViewerControls && <div hidden={expanded}>
+          <ArtifactActions label={label('artifact.actions')} items={[
+            { id: 'expand', label: label('artifact.expand'), onSelect: expand },
+            ...actions,
+          ]} />
+        </div>}
       </div>}
+      {!expanded && <span className={css.visuallyHidden} role="status">{copyStatus}</span>}
       <div className={css.content}>
         {!expanded && content(false)}
       </div>
       {hasViewerControls && (
         <dialog ref={dialogRef} className={css.modal}
           data-phoenix-artifact-expanded="true"
-          aria-label={`Vista ampliada: ${artifact.title}`} aria-modal="true"
+          aria-label={t?.('artifact.expanded', { title: artifact.title }) ?? es['artifact.expanded'].replace('{title}', artifact.title)} aria-modal="true"
           onClose={close} onCancel={close}
           onClick={(event) => { if (event.target === event.currentTarget) close() }}>
           {expanded && (
@@ -203,9 +196,16 @@ export function UniversalArtifactSurface({ artifact, renderMessageImages, loadIm
               <div className={css.modalHeader}>
                 <div className={css.heading}>
                   <strong>{artifact.title}</strong>
-                  <span>{artifact.language ?? artifact.kind}</span>
+                  {artifact.language && <span>{artifact.language}</span>}
                 </div>
-                {actions(true)}
+                <div className={css.modalActions}>
+                  <ArtifactActions label={label('artifact.actions')} items={actions} portal={false} />
+                  <button className={css.closeButton} type="button" data-artifact-close
+                    aria-label={label('artifact.close')} onClick={close}>
+                    <span aria-hidden="true">×</span>
+                  </button>
+                  <span className={css.visuallyHidden} role="status">{copyStatus}</span>
+                </div>
               </div>
               <div className={css.modalBody}>{content(true)}</div>
             </>

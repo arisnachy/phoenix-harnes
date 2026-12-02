@@ -10,6 +10,8 @@ Capability index 不会执行 tools、加载 skill 正文或授予权限；每�
 
 适配器将 host 负责的索引与面向模型的工具分开。Host composition 使用 `modelTools: false`，只索引 capability 并安装一次共享的 mission runtime。完整 Agent preset 使用 `modelTools: true`，在自己的 scope 中提供 `hardness_run` 与 `connector_list`，不会重复注册共享的 HARDNESS registry。因此 minimal preset 可以保持有意精简的工具目录。
 
+面向模型的作用域会根据所选路由和任务调整认知指引。本地工作代理可以返回纯文本，认知工具可以分片分析提供的证据，也可以在保留用例上为显式策略评分。输入与限制见[认知执行指南](../../../docs/phoenix-cognitive-execution.zh.md)。
+
 ## HumanOS 有证据的自我状态
 
 完整 Agent preset 在现有 Kira 人性化交互与主动关注上下文之外，新增只读的 `hardness:humanos-self-model` 运行时上下文。它读取 HARDNESS 已登记的能力状态，以及当前 Agent 和全局可见持久任务的数量；不会发起 I/O、模型调用、建立新记忆库或更改权限。投影明确区分“已验证的能力元数据”和工具在当前运行时实际可用，不泄漏其他 Agent 的任务、尚未揭示的惊喜、任务内容、模型名称或凭据。Kira 仅在相关时利用这些观察，并在声称能力或成功前实际解析、执行必要的验证。这是可核验的操作自知，不是主观意识、自由修改自身或操作授权。
@@ -77,6 +79,10 @@ Email 有两个独立 identity reference。`userMailIdentity` 表示获授权的
 真实账户的官方 MCP 使用固定的 Streamable HTTP 服务 `https://agent.binance.com/mcp/agentic`。Phoenix 通过用户主动完成的浏览器 OAuth 连接，而不是使用生产 API 密钥。`binance_mcp_health` 报告实际 MCP 连接状态和同步的工具名称；仅安装连接器不代表授权成功或取得 Trade 权限。 `reconnect` 重试已有连接；仅在用户明确要求时，`repair` 更换受管配置行， 而不删除 Host Vault 中保存的授权记录。用户需在浏览器完成 Binance 授权及 Agentic 子账户设置。主账户仅在允许时只读；必须由用户自行向 Agentic 子账户 划转资金。每笔真实订单、撤单和钱包划转都需要用户确认。
 
 测试模式包括本地 PAPER 和单独认证的 Binance Spot Testnet (`https://testnet.binance.vision`)。Spot Testnet 必须在 Host 中分别配置 `PHOENIX_BINANCE_TESTNET_API_KEY` 和 `PHOENIX_BINANCE_TESTNET_API_SECRET`，不能通过聊天提交。 `binance_testnet_account` 检查模拟资金账户；`binance_testnet_order` 仅在用户明确要求并完成 Phoenix 单次批准后提交有金额限制的测试订单。 Kira 应先询问 Testing 或 Real，再区分 PAPER 与 Spot Testnet。
+
+## Windows Host 探针
+
+本机 Reality Context 探针从用户主目录运行。Host 重启后仍在运行的探针不会占用旧运行时目录作为工作目录。
 
 ## Model Experience
 

@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
-import type { TurnProgress } from './turn-progress.ts'
+import { FINIX_GALLERIES, galleryFor, isScreenScene, type FinixGallery, type GalleryScene } from './finix-galleries.ts'
+import { FinixScreen } from './FinixScreen.tsx'
+import type { TurnActivity, TurnProgress } from './turn-progress.ts'
 import css from './ChatView.module.css'
+import { AmbientHat, useAmbientSeason } from '../skeleton/AmbientLiving.tsx'
 
 export type MascotPose = 'ready' | 'thinking' | 'search' | 'browse' | 'read' | 'code' | 'tools' | 'verify' | 'paint' | 'calculate' | 'plan' | 'listen' | 'talk' | 'settled' | 'welcome' | 'idea' | 'coffee' | 'sleep' | 'celebrate' | 'respectful'
 
@@ -29,7 +32,7 @@ export function mascotPose(progress: TurnProgress): MascotPose {
 }
 
 /** Decorative gestures only: never change the observed activity or tool pose. */
-export const THINKING_GESTURES = ['ponder', 'glance', 'chin', 'focus', 'scratch', 'stretch', 'spark', 'weigh-options', 'notes', 'puzzle', 'timeline', 'connect-ideas', 'revise-draft', 'abacus', 'idea-board', 'compare-cards', 'book', 'magnifier', 'blocks', 'globe', 'chart', 'question-cards', 'evidence-files', 'telescope', 'lantern', 'gears', 'stamp', 'compass', 'paint-doodle', 'calculator'] as const
+export const THINKING_GESTURES = ['ponder', 'glance', 'chin', 'focus', 'scratch', 'stretch', 'spark', 'weigh-options', 'notes', 'puzzle', 'timeline', 'connect-ideas', 'revise-draft', 'abacus', 'idea-board', 'compare-cards', 'book', 'magnifier', 'blocks', 'globe', 'chart', 'question-cards', 'evidence-files', 'telescope', 'lantern', 'gears', 'stamp', 'compass', 'paint-doodle', 'calculator', 'sort-notes', 'decision-tree', 'highlight-text', 'test-tubes', 'measure', 'sort-evidence', 'debug', 'sequence', 'cross-reference', 'assemble-model'] as const
 export type ThinkingGesture = typeof THINKING_GESTURES[number]
 
 /** Choose a different gesture, even with a repeated random sample. */
@@ -38,45 +41,51 @@ export function nextThinkingGesture(previous: ThinkingGesture, sample = Math.ran
   return choices[Math.max(0, Math.min(choices.length - 1, Math.floor(sample * choices.length)))] ?? 'ponder'
 }
 
-/** Vary long thinking animations locally, without model calls or a new activity event. */
-function useThinkingGesture(pose: MascotPose): ThinkingGesture {
-  const [gesture, setGesture] = useState<ThinkingGesture>('ponder')
+/** Each observed activity has a shuffled deck; changes discard the old deck immediately. */
+function useGalleryScene(gallery: FinixGallery): GalleryScene {
+  const opening = FINIX_GALLERIES[gallery][0]
+  const [selection, setSelection] = useState<{ gallery: FinixGallery; scene: GalleryScene }>({ gallery, scene: opening })
   useEffect(() => {
-    if (pose !== 'thinking') return
-    const motion = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : undefined
+    const scenes: readonly GalleryScene[] = FINIX_GALLERIES[gallery]
+    let previous: GalleryScene = opening
+    let remaining = scenes.filter(scene => scene !== previous)
     let timer: ReturnType<typeof setTimeout> | undefined
-    let remaining: ThinkingGesture[] = []
-    let previous: ThinkingGesture = 'ponder'
+    const motion = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : undefined
     const clear = (): void => { if (timer !== undefined) clearTimeout(timer); timer = undefined }
     const schedule = (delay: number): void => {
       timer = setTimeout(() => {
-        if (remaining.length === 0) remaining = THINKING_GESTURES.filter(value => value !== previous)
+        if (remaining.length === 0) remaining = scenes.filter(scene => scene !== previous)
         const index = Math.floor(Math.random() * remaining.length)
-        const next = remaining.splice(index, 1)[0] ?? nextThinkingGesture(previous)
+        const next = remaining.splice(index, 1)[0] ?? opening
         previous = next
-        setGesture(next)
+        setSelection({ gallery, scene: next })
         schedule(5500 + Math.floor(Math.random() * 2500))
       }, delay)
     }
     const reset = (): void => {
       clear()
-      previous = 'ponder'
-      remaining = THINKING_GESTURES.filter(value => value !== previous)
-      setGesture('ponder')
-      if (!motion?.matches) schedule(3500)
+      previous = opening
+      remaining = scenes.filter(scene => scene !== previous)
+      setSelection({ gallery, scene: opening })
+      if (!motion?.matches && scenes.length > 1) schedule(3500)
     }
     reset()
     motion?.addEventListener?.('change', reset)
     return () => { clear(); motion?.removeEventListener?.('change', reset) }
-  }, [pose])
-  return gesture
+  }, [gallery, opening])
+  return selection.gallery === gallery ? selection.scene : opening
 }
 
 /** Local SVG rig: fixed canvas and independent eyes, head, wings, tail and props. */
-export function LivingMascot({ pose, large = false }: { readonly pose: MascotPose; readonly large?: boolean }) {
-  const gesture = useThinkingGesture(pose)
+export function LivingMascot({ pose: observedPose, large = false, activity, toolName, observedUrl }: { readonly pose: MascotPose; readonly large?: boolean; readonly activity?: TurnActivity | undefined; readonly toolName?: string | undefined; readonly observedUrl?: string | undefined }) {
+  const gallery = galleryFor(observedPose, activity, toolName)
+  const scene = useGalleryScene(gallery)
+  const screenScene = isScreenScene(scene) ? scene : undefined
+  const gesture: ThinkingGesture = isScreenScene(scene) ? 'ponder' : scene
+  const pose: MascotPose = screenScene !== undefined ? 'browse' : gesture !== 'ponder' ? 'thinking' : observedPose
+  const ambient = useAmbientSeason()
   return (
-    <svg viewBox="0 0 120 108" className={css.livingMascot} data-mascot-pose={pose}
+    <svg viewBox="0 0 120 108" className={css.livingMascot} data-mascot-pose={pose} data-observed-pose={observedPose} data-finix-gallery={gallery} data-finix-scene={scene}
       data-thinking-gesture={pose === 'thinking' ? gesture : undefined}
       data-large={large ? 'true' : undefined} aria-hidden="true" focusable="false">
       <ellipse className={css.mascotShadow} cx="60" cy="101" rx="32" ry="3" fill="#9d582d" opacity=".12" />
@@ -125,12 +134,14 @@ export function LivingMascot({ pose, large = false }: { readonly pose: MascotPos
           <ellipse cx="85" cy="55" rx="7" ry="3.5" fill="#ed9778" opacity=".8"/>
           <path className={css.mascotBeak} d="M53 55Q60 68 67 55Z" fill="#86351c"/>
           <path d="M51 55Q60 45 69 55 60 60 51 55" fill="#ffb931"/>
+          <AmbientHat season={ambient} />
         </g>
         {(pose === 'ready' || (pose === 'thinking' && ['ponder', 'glance', 'chin', 'focus', 'scratch', 'stretch', 'spark'].includes(gesture))) && <g className={css.mascotProp}>
           <path d="M77 71Q85 52 71 61L65 68" fill="#ffad36"/>
           <g opacity={pose === 'thinking' && gesture === 'spark' ? 0 : 1} fill="#df8b39"><circle cx="95" cy="19" r="2"/><circle cx="103" cy="13" r="3"/><circle cx="113" cy="8" r="3.5"/></g>
         </g>}
-        {(pose === 'code' || pose === 'browse') && <g>
+        {screenScene !== undefined && <FinixScreen scene={screenScene} observedUrl={gallery === 'browsing' ? observedUrl : undefined} />}
+        {screenScene === undefined && (pose === 'code' || pose === 'browse') && <g>
           <rect x="29" y="65" width="63" height="34" rx="4" fill="#8e9baa"/>
           <rect x="33" y="69" width="55" height="26" rx="2" fill="#253344"/>
           {pose === 'code' ? <g strokeWidth="2" strokeLinecap="round" fill="none">
@@ -229,6 +240,16 @@ export function LivingMascot({ pose, large = false }: { readonly pose: MascotPos
         {pose === 'thinking' && gesture === 'compass' && <g className={css.mascotObjectScene}><circle cx="58" cy="79" r="21" fill="#fff5df" stroke="#b88a56" strokeWidth="3"/><path d="M58 61v5m0 27v5M40 79h5m26 0h5" stroke="#9f8a73" strokeWidth="2"/><g className={css.mascotSceneEffect}><path d="M58 63l5 16-5 16-5-16Z" fill="#d97b53"/><path d="M58 79l5 0-5 16-5-16Z" fill="#719ab2"/></g><g className={css.mascotSceneGrip}><path d="M87 71Q81 82 76 82" stroke="#ed7027" strokeWidth="11" strokeLinecap="round" fill="none"/></g></g>}
         {pose === 'thinking' && gesture === 'paint-doodle' && <g className={css.mascotObjectScene}><rect x="23" y="69" width="58" height="31" rx="3" fill="#fff8e8" stroke="#b28c66" strokeWidth="2"/><path className={css.mascotSceneEffect} pathLength="1" d="M32 88q9-17 17 0t17 0l6-11" fill="none" stroke="#71adbc" strokeWidth="4" strokeLinecap="round"/><g className={css.mascotSceneGrip}><path d="M87 66q-8 10-21 8" stroke="#ed7027" strokeWidth="11" fill="none" strokeLinecap="round"/><path d="M74 63L46 87" stroke="#986a45" strokeWidth="5" strokeLinecap="round"/><path d="M46 87l-5 5 2-8Z" fill="#71adbc"/></g></g>}
         {pose === 'thinking' && gesture === 'calculator' && <g className={css.mascotObjectScene}><rect x="30" y="64" width="47" height="37" rx="5" fill="#71899c"/><rect x="35" y="68" width="37" height="9" rx="2" fill="#d5e8bd"/><g fill="#eef3f4"><rect x="35" y="81" width="9" height="6" rx="1"/><rect x="49" y="81" width="9" height="6" rx="1"/><rect x="63" y="81" width="9" height="6" rx="1"/><rect x="35" y="91" width="9" height="6" rx="1"/><rect x="49" y="91" width="9" height="6" rx="1"/></g><g className={css.mascotSceneEffect}><rect x="63" y="91" width="9" height="6" rx="1" fill="#efb454"/><path d="M39 73h5m4 0h9m4 0h7" stroke="#55754f" strokeWidth="2"/></g><g className={css.mascotSceneGrip}><path d="M87 67Q79 79 68 84" stroke="#ed7027" strokeWidth="11" strokeLinecap="round" fill="none"/></g></g>}
+        {pose === 'thinking' && gesture === 'sort-notes' && <g className={css.mascotObjectScene}><rect x="24" y="78" width="24" height="23" rx="3" fill="#a9d0dd"/><rect x="49" y="78" width="24" height="23" rx="3" fill="#f5d38d"/><g className={css.mascotSceneGrip}><path d="M86 68Q77 79 66 73" stroke="#ed7027" strokeWidth="10" fill="none" strokeLinecap="round"/><rect x="73" y="78" width="23" height="23" rx="3" fill="#9ac5a4"/><path d="M78 85h13m-13 6h10" stroke="#567f64" strokeWidth="2"/></g><path d="M29 85h13m12 0h13" stroke="#647b84" strokeWidth="2"/></g>}
+        {pose === 'thinking' && gesture === 'decision-tree' && <g className={css.mascotObjectScene}><rect x="23" y="69" width="70" height="33" rx="4" fill="#fff5df" stroke="#ad8054" strokeWidth="2"/><path className={css.mascotSceneEffect} pathLength="1" d="M58 77v7H40v7m18-7h18v7" stroke="#6c91a7" strokeWidth="2.5" fill="none"/><rect x="51" y="73" width="14" height="7" rx="2" fill="#edb650"/><rect x="32" y="89" width="16" height="8" rx="2" fill="#7aaabc"/><rect x="68" y="89" width="16" height="8" rx="2" fill="#8bb99b"/><g className={css.mascotSceneGrip}><path d="M89 65Q78 73 70 76" stroke="#ed7027" strokeWidth="10" fill="none" strokeLinecap="round"/><path d="M75 70L57 84" stroke="#8f6848" strokeWidth="4" strokeLinecap="round"/></g></g>}
+        {pose === 'thinking' && gesture === 'highlight-text' && <g className={css.mascotObjectScene}><rect x="25" y="68" width="62" height="34" rx="4" fill="#fff5df" stroke="#ad8054" strokeWidth="2"/><path className={css.mascotSceneEffect} pathLength="1" d="M33 84h43" stroke="#f7c652" strokeWidth="7" strokeLinecap="round"/><path d="M33 76h44m-44 8h43m-43 9h30" stroke="#8c9b9b" strokeWidth="1.8"/><g className={css.mascotSceneGrip}><path d="M87 66Q78 73 65 73" stroke="#ed7027" strokeWidth="11" fill="none" strokeLinecap="round"/><path d="M73 67L43 84" stroke="#dcaa39" strokeWidth="7" strokeLinecap="round"/><path d="M43 84l-5 3" stroke="#efbf4d" strokeWidth="5"/></g></g>}
+        {pose === 'thinking' && gesture === 'test-tubes' && <g className={css.mascotObjectScene}><rect x="27" y="95" width="65" height="6" rx="3" fill="#a97b55"/><path d="M35 69v19q0 7 7 7t7-7V69m9 0v19q0 7 7 7t7-7V69" fill="#e1f1f4" stroke="#7697aa" strokeWidth="2.5"/><path d="M38 82v6q0 4 4 4t4-4v-6Z" fill="#76b9c7"/><path className={css.mascotSceneEffect} d="M61 80v8q0 4 4 4t4-4v-8Z" fill="#83b99a"/><g className={css.mascotSceneGrip}><path d="M88 64Q79 72 70 68" stroke="#ed7027" strokeWidth="10" strokeLinecap="round" fill="none"/><path d="M77 58L66 75" stroke="#6c91a7" strokeWidth="4" strokeLinecap="round"/><circle cx="65" cy="77" r="2.5" fill="#76b9c7"/></g></g>}
+        {pose === 'thinking' && gesture === 'measure' && <g className={css.mascotObjectScene}><path d="M24 96h70" stroke="#ad8054" strokeWidth="2"/><path d="M31 94l19-21 25 21Z" fill="#acd0dc" stroke="#648fa3" strokeWidth="2"/><g className={css.mascotSceneGrip}><path d="M88 65Q80 75 73 72" stroke="#ed7027" strokeWidth="10" fill="none" strokeLinecap="round"/><rect x="34" y="76" width="54" height="11" rx="2" fill="#f2cf80" stroke="#b78b43"/><path d="M40 76v6m8-6v4m8-4v6m8-6v4m8-4v6m8-6v4" stroke="#9c783e" strokeWidth="1.4"/></g></g>}
+        {pose === 'thinking' && gesture === 'sort-evidence' && <g className={css.mascotObjectScene}><rect x="25" y="86" width="66" height="15" rx="3" fill="#a9c4d3" stroke="#7394a6"/><path d="M29 86l8-7h40l10 7" fill="#d9e7ef" stroke="#7394a6"/><g className={css.mascotSceneGrip}><path d="M88 64Q76 74 64 69" stroke="#ed7027" strokeWidth="10" strokeLinecap="round" fill="none"/><rect x="43" y="62" width="29" height="28" rx="2" fill="#fff7e4" stroke="#bba380"/><path d="M48 69h18m-18 6h14m-14 6h18" stroke="#8d9da3" strokeWidth="1.6"/></g></g>}
+        {pose === 'thinking' && gesture === 'debug' && <g className={css.mascotObjectScene}><rect x="23" y="70" width="71" height="31" rx="4" fill="#354c61" stroke="#8297a6" strokeWidth="2"/><path d="M32 78h17m5 0h16m-34 8h13m4 0h24m-45 7h29" stroke="#b0d7dd" strokeWidth="2" strokeLinecap="round"/><g className={css.mascotSceneEffect}><circle cx="60" cy="86" r="5" fill="#eea26a"/><path d="M57 83l6 6m0-6-6 6" stroke="#624b3f" strokeWidth="1.6"/></g><g className={css.mascotSceneGrip}><path d="M89 63Q81 73 74 74" stroke="#ed7027" strokeWidth="10" fill="none" strokeLinecap="round"/><path d="M76 70L61 84" stroke="#f2ca76" strokeWidth="4" strokeLinecap="round"/></g></g>}
+        {pose === 'thinking' && gesture === 'sequence' && <g className={css.mascotObjectScene}><rect x="23" y="76" width="20" height="23" rx="3" fill="#8eb8cc"/><rect x="49" y="76" width="20" height="23" rx="3" fill="#ebc17a"/><rect x="75" y="76" width="20" height="23" rx="3" fill="#92bda2"/><path d="M43 87h6m20 0h6" stroke="#647c88" strokeWidth="2"/><g fill="#526b78" fontSize="12" fontWeight="bold" textAnchor="middle"><text x="33" y="92">1</text><text x="59" y="92">2</text><text x="85" y="92">3</text></g><g className={css.mascotSceneEffect}><rect x="23" y="76" width="20" height="23" rx="3" fill="none" stroke="#466e89" strokeWidth="3"/></g><g className={css.mascotSceneGrip}><path d="M87 64Q78 72 68 71" stroke="#ed7027" strokeWidth="10" strokeLinecap="round" fill="none"/><path d="M70 68L36 85" stroke="#8f6848" strokeWidth="4" strokeLinecap="round"/></g></g>}
+        {pose === 'thinking' && gesture === 'cross-reference' && <g className={css.mascotObjectScene}><rect x="24" y="71" width="34" height="30" rx="3" fill="#fff5df" stroke="#ad8054"/><rect x="62" y="71" width="34" height="30" rx="3" fill="#e1ecf0" stroke="#7597ab"/><path d="M30 79h21m-21 8h21m17-8h21m-21 8h21" stroke="#8e9b9d" strokeWidth="2"/><path className={css.mascotSceneEffect} pathLength="1" d="M38 87Q59 61 79 87" fill="none" stroke="#6c9d83" strokeWidth="3" strokeLinecap="round"/><g className={css.mascotSceneGrip}><path d="M87 65Q78 74 67 72" stroke="#ed7027" strokeWidth="10" fill="none" strokeLinecap="round"/><path d="M72 67L40 87" stroke="#6c9d83" strokeWidth="4" strokeLinecap="round"/></g></g>}
+        {pose === 'thinking' && gesture === 'assemble-model' && <g className={css.mascotObjectScene}><rect x="26" y="86" width="24" height="15" rx="2" fill="#79a9bf"/><rect x="50" y="86" width="24" height="15" rx="2" fill="#99bca0"/><path d="M38 85v-9h36v9" fill="none" stroke="#8c9da3" strokeWidth="2.5" strokeDasharray="3 3"/><g className={css.mascotSceneGrip}><path d="M88 64Q77 71 67 69" stroke="#ed7027" strokeWidth="11" fill="none" strokeLinecap="round"/><path d="M49 74h26v12H49Z" fill="#efbf67" stroke="#bd944c" strokeWidth="1.5"/></g><g className={css.mascotSceneEffect} stroke="#d89e3d" strokeWidth="2" strokeLinecap="round"><path d="M46 70l-4-4m36 4 4-4"/></g></g>}
         {pose === 'sleep' && <g className={css.mascotProp} fill="#c09469" fontSize="10" fontWeight="bold"><text x="95" y="27">z</text><text x="105" y="16">z</text></g>}
         {(pose === 'settled' || pose === 'celebrate') && <g className={css.mascotProp} fill="#fbc34c"><path d="M99 10l3 8 8 3-8 3-3 8-3-8-8-3 8-3Z"/><path d="M13 25l2 5 5 2-5 2-2 5-2-5-5-2 5-2Z"/></g>}
       </g>

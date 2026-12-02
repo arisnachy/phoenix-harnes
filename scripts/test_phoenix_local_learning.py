@@ -1,0 +1,75 @@
+"""Offline regression tests for the public Academy data boundary."""
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+import json
+
+spec = importlib.util.spec_from_file_location(
+    "learning", Path(__file__).with_name("phoenix-local-learning.py"))
+learning = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(learning)
+
+
+class AcademyTests(unittest.TestCase):
+    def test_extracts_real_schema_and_rejects_duplicate_tool(self):
+        body = "### \x60read\x60\nRead a file.\n\n\x60\x60\x60json\n" \
+               '{"type":"object","properties":{"path":{}},"required":["path"]}\n' \
+               "\x60\x60\x60\n"
+        rows = learning.catalog_examples(body + body)
+        self.assertEqual(len(rows), 1)
+        self.assertIn('"required": ["path"]', rows[0]["completion"])
+        self.assertIn("not a successful tool receipt", rows[0]["completion"])
+
+    def test_dataset_rejects_extra_fields_and_duplicate_prompts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "rows.jsonl"
+            row = {"prompt": "a", "completion": "b"}
+            path.write_text(json.dumps({**row, "session": "private"}))
+            with self.assertRaises(ValueError):
+                learning.read_examples(path)
+            path.write_text(json.dumps(row) + "\n" + json.dumps(row))
+            with self.assertRaises(ValueError):
+                learning.read_examples(path)
+
+    def test_contract_scoring_is_exact_and_rejects_missing_fields(self):
+        expected = '{"tool":"read","required":["path"],"arguments":["path","limit"]}'
+        good = 'result: {"tool":"read","required":["path"],"arguments":["limit","path"]}'
+        wrong = '{"tool":"read","required":[],"arguments":["path","limit"]}'
+        self.assertEqual(learning.contract_fields(expected), learning.contract_fields(good))
+        self.assertNotEqual(learning.contract_fields(expected), learning.contract_fields(wrong))
+        self.assertIsNone(learning.contract_fields('{"tool":"read"}'))
+        self.assertEqual(len(learning.contract_cases([("a", expected), ("b", "plain")], 8)), 1)
+
+    def test_history_replaces_run_and_keeps_32(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "history.json"
+            for index in range(34):
+                learning.update_history(path, {"runId": str(index), "step": 0})
+            learning.update_history(path, {"runId": "33", "step": 2})
+            rows = json.loads(path.read_text())
+            self.assertEqual(len(rows), 32)
+            self.assertEqual(rows[0], {"runId": "33", "step": 2})
+            self.assertEqual(len({row["runId"] for row in rows}), 32)
+
+    def test_adapter_promotion_requires_real_improvement(self):
+        adapter_spec = importlib.util.spec_from_file_location(
+            "adapter", Path(__file__).with_name("phoenix-local-adapter.py"))
+        adapter = importlib.util.module_from_spec(adapter_spec)
+        adapter_spec.loader.exec_module(adapter)
+        base = {"cases": 8, "passed": 4, "seconds": 20}
+        self.assertTrue(adapter.eligible(base, {"cases": 8, "passed": 6, "seconds": 25}))
+        self.assertFalse(adapter.eligible(base, {"cases": 8, "passed": 4, "seconds": 10}))
+        self.assertFalse(adapter.eligible(base, {"cases": 8, "passed": 8, "seconds": 35}))
+        self.assertFalse(adapter.eligible(base, {"cases": 7, "passed": 7, "seconds": 15}))
+
+    def test_status_write_is_valid_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "status.json"
+            learning.write_json(path, {"state": "running", "step": 0})
+            learning.write_json(path, {"state": "completed", "step": 1})
+            self.assertEqual(json.loads(path.read_text())["step"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
