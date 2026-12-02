@@ -646,3 +646,27 @@
     animation: none;
   }
 }
+
+/* Compact identity and provider-native quota, without changing route selection. */
+.compactLogo { display: inline-flex; flex: 0 0 auto; }
+.compactLogo .providerLogo { width: 18px; height: 18px; flex-basis: 18px; background: transparent; border: 0; border-radius: 0; }
+.compactLogo .providerLogoMark, .compactLogo .providerLogo svg { width: 16px; height: 16px; }
+.groupHeader { min-height: 36px; text-transform: none; letter-spacing: 0; font-size: 12px; }
+.quotaHint { flex: 0 0 auto; color: var(--dsw-alias-label-secondary); font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.quotaHint[data-quota='empty'] { color: #b87542; }
+.activeQuotaWide, .activeQuotaRail { display: flex; flex-direction: column; min-width: 0; gap: 3px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-secondary); }
+.activeQuotaWide { width: 100%; max-width: 148px; }
+.activeQuotaRail { width: 48px; align-items: center; }
+.activeQuotaIdentity { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 10px; font-weight: 600; }
+.activeQuotaIdentity > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activeQuotaRail .activeQuotaIdentity { flex-direction: column; max-width: 100%; }
+.activeQuotaMeters { display: flex; width: 100%; gap: 6px; }
+.activeQuotaRail .activeQuotaMeters { flex-direction: column; align-items: center; }
+.activeQuotaMeter { display: flex; flex: 1 1 0; flex-direction: column; gap: 2px; min-width: 0; font-size: 10px; }
+.activeQuotaMeter > span { display: flex; justify-content: space-between; gap: 3px; white-space: nowrap; }
+.activeQuotaRail .activeQuotaMeter > span { flex-direction: column; align-items: center; }
+.activeQuotaMeter progress { width: 100%; height: 3px; accent-color: #668c79; }
+.activeQuotaMeter small { font-size: 9px; white-space: nowrap; }
+
+.providerLogoMark { object-fit: contain; }
+.compactLogo > .providerLogoMark { width: 14px; height: 14px; }

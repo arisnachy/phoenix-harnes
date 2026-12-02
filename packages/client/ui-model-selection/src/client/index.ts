@@ -22,8 +22,7 @@ import { ModelDirectoryResolver } from './service.ts'
 import type { ModelSelectInjected } from './slots.ts'
 import { ModelSelect } from './ModelSelect.tsx'
 import { isPhoenixAutoRouting } from './presentation.ts'
-import { CodexQuotaRemaining } from './CodexQuotaRemaining.tsx'
-import type { CodexQuotaRemainingInjected } from './CodexQuotaRemaining.tsx'
+import { ActiveProviderQuota } from './ProviderQuota.tsx'
 import { en, es, zh, type ModelKey } from './locales.ts'
 
 export { ModelDirectory } from './directory.ts'
@@ -137,6 +136,7 @@ export function apply(ctx: ClientContext): void {
       const available = sessions.subagentAddress(sessionId) === undefined
       return {
         available,
+        authorization: (scope.get('connection') as ConnectionHandle).api.authorization,
         directory: directory.store,
         readStrataActive: modelId => directory.readStrataActive(modelId),
         load: () => {
@@ -158,16 +158,16 @@ export function apply(ctx: ClientContext): void {
   // The model package does not depend on the Settings package; if that outlet
   // is present, this feature seats its status there, otherwise registration
   // simply waits for the declaration to appear.
-  ctx.inject(['slots', 'connection'], (scope: ClientContext) => {
+  ctx.inject(['slots', 'connection', 'modelDirectories'], (scope: ClientContext) => {
     const connection = scope.get('connection') as ConnectionHandle
-    const quotaInjected = (): CodexQuotaRemainingInjected => ({
+    const quotaInjected = (sessionId: Parameters<typeof scope.modelDirectories.directoryFor>[0] | undefined) => ({
       authorization: connection.api.authorization,
-      quotaCacheKey: connection,
+      ...(sessionId === undefined || scope.sessions.subagentAddress(sessionId) !== undefined ? {} : { directory: scope.modelDirectories.directoryFor(sessionId).store }),
     })
     const seat = 'settings.trigger.trailing' as never
     scope.slots.inject(seat, () => scope.slots.register({
       name: seat,
       inject: quotaInjected,
-    } as never, CodexQuotaRemaining as never))
+    } as never, ActiveProviderQuota as never))
   })
 }
