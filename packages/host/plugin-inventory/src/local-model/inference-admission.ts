@@ -41,6 +41,8 @@ export interface InferenceAdmissionOptions {
   readonly reserveFraction?: number
   /** Injectable for deterministic tests; sampled once for each active batch. */
   readonly sampleMemory?: () => InferenceAdmissionMemory
+  /** Interval for rechecking transient idle-host pressure; zero disables retries. Defaults to 500 ms. */
+  readonly memoryRetryMs?: number
 }
 
 /** Typed outcomes returned when local inference capacity cannot be admitted. */
@@ -65,6 +67,8 @@ export class LocalInferenceAdmissionError extends Error {
 interface MemorySnapshot {
   readonly pressureSafe: boolean
   readonly capacityBytes: number
+  readonly freeBytes?: number
+  readonly floorBytes?: number
 }
 
 interface Waiter {
@@ -74,6 +78,7 @@ interface Waiter {
   readonly onAbort: () => void
   timer: ReturnType<typeof setTimeout> | undefined
   settled: boolean
+  pressure: MemorySnapshot | undefined
 }
 
 const GIB = 1024 ** 3
@@ -82,10 +87,11 @@ const DEFAULT_MAX_WAITING = 16
 const DEFAULT_QUEUE_TIMEOUT_MS = 30_000
 const DEFAULT_MIN_FREE_MEMORY_BYTES = GIB
 const DEFAULT_RESERVE_FRACTION = 0.05
+const DEFAULT_MEMORY_RETRY_MS = 500
 
 /**
  * A FIFO admission queue for local inference work within one Host process.
- * Memory is sampled only when a new active batch starts. Reservations describe
+ * Memory is sampled when a new active batch starts and during bounded idle recovery. Reservations describe
  * incremental request memory and intentionally do not count already-loaded weights.
  */
 export class InferenceAdmission {
@@ -95,6 +101,8 @@ export class InferenceAdmission {
   readonly #minFreeMemoryBytes: number
   readonly #reserveFraction: number
   readonly #sampleMemory: () => InferenceAdmissionMemory
+  readonly #memoryRetryMs: number
+  #retryTimer: ReturnType<typeof setTimeout> | undefined
   readonly #queue: Waiter[] = []
   #activeCount = 0
   #reservedBytes = 0
@@ -109,6 +117,7 @@ export class InferenceAdmission {
     if (!Number.isFinite(this.#reserveFraction) || this.#reserveFraction < 0 || this.#reserveFraction >= 1) {
       throw new RangeError('reserveFraction must be finite and in [0, 1)')
     }
+    this.#memoryRetryMs = nonNegativeInteger(options.memoryRetryMs ?? DEFAULT_MEMORY_RETRY_MS, 'memoryRetryMs')
     this.#sampleMemory = options.sampleMemory ?? (() => ({ freeBytes: freemem(), totalBytes: totalmem() }))
   }
 
@@ -121,6 +130,7 @@ export class InferenceAdmission {
       return Promise.reject(new LocalInferenceAdmissionError('aborted', 'Inference request was cancelled before admission'))
     }
 
+    nonNegativeFinite(request.profile.reservationBytes, 'reservationBytes')
     const timeoutMs = Math.min(request.timeoutMs ?? this.#queueTimeoutMs, this.#queueTimeoutMs)
     return new Promise<InferenceAdmissionLease>((resolve, reject) => {
       const onAbort = () => {
@@ -128,10 +138,12 @@ export class InferenceAdmission {
         this.#settleRejected(waiter, new LocalInferenceAdmissionError('aborted', 'Inference request was cancelled while waiting'))
         this.#drain()
       }
-      const waiter: Waiter = { request, resolve, reject, onAbort, timer: undefined, settled: false }
+      const waiter: Waiter = { request, resolve, reject, onAbort, timer: undefined, settled: false, pressure: undefined }
       waiter.timer = setTimeout(() => {
         if (waiter.settled || !this.#remove(waiter)) return
-        this.#settleRejected(waiter, new LocalInferenceAdmissionError('wait-timeout', 'Timed out waiting for local inference capacity'))
+        this.#settleRejected(waiter, waiter.pressure === undefined
+          ? new LocalInferenceAdmissionError('wait-timeout', 'Timed out waiting for local inference capacity')
+          : this.#pressureError(waiter, waiter.pressure))
         this.#drain()
       }, timeoutMs)
       request.signal.addEventListener('abort', onAbort, { once: true })
@@ -170,13 +182,15 @@ export class InferenceAdmission {
     try {
       const sample = this.#sampleMemory()
       if (!Number.isFinite(sample.freeBytes) || sample.freeBytes < 0 ||
-          !Number.isFinite(sample.totalBytes) || sample.totalBytes <= 0) {
+          !Number.isFinite(sample.totalBytes) || sample.totalBytes <= 0 || sample.freeBytes > sample.totalBytes) {
         return { pressureSafe: false, capacityBytes: 0 }
       }
       const floorBytes = Math.max(this.#minFreeMemoryBytes, sample.totalBytes * this.#reserveFraction)
       return {
         pressureSafe: sample.freeBytes >= floorBytes,
         capacityBytes: Math.max(0, sample.freeBytes - floorBytes),
+        freeBytes: sample.freeBytes,
+        floorBytes,
       }
     } catch {
       // Missing or failed memory evidence must fail closed for this batch.
@@ -184,7 +198,26 @@ export class InferenceAdmission {
     }
   }
 
+  #pressureError(waiter: Waiter, sample: MemorySnapshot): LocalInferenceAdmissionError {
+    const detail = sample.freeBytes === undefined || sample.floorBytes === undefined
+      ? 'Host memory measurement is unavailable.'
+      : `Free: ${Math.floor(sample.freeBytes / 1024 ** 2)} MiB; host reserve: ${Math.ceil(sample.floorBytes / 1024 ** 2)} MiB; request reservation: ${Math.ceil(waiter.request.profile.reservationBytes / 1024 ** 2)} MiB.`
+    return new LocalInferenceAdmissionError('memory-pressure', `Host memory pressure prevents this local inference request from starting. ${detail}`)
+  }
+
+  #scheduleMemoryRetry(): void {
+    if (this.#retryTimer !== undefined) return
+    this.#retryTimer = setTimeout(() => {
+      this.#retryTimer = undefined
+      this.#drain()
+    }, this.#memoryRetryMs)
+  }
+
   #drain(): void {
+    if (this.#retryTimer !== undefined) {
+      clearTimeout(this.#retryTimer)
+      this.#retryTimer = undefined
+    }
     if (this.#queue.length === 0) {
       if (this.#activeCount === 0) this.#batchMemory = undefined
       return
@@ -198,13 +231,18 @@ export class InferenceAdmission {
       if (waiter === undefined) break
       const reservationBytes = waiter.request.profile.reservationBytes
       if (!batchMemory.pressureSafe || reservationBytes > batchMemory.capacityBytes) {
+        if (this.#memoryRetryMs > 0) {
+          // Never dispatch on stale or unsafe evidence. Let an active batch release
+          // its reservations, or remeasure an idle host until the original deadline.
+          waiter.pressure = batchMemory
+          if (this.#activeCount === 0) this.#scheduleMemoryRetry()
+          return
+        }
         this.#queue.shift()
-        this.#settleRejected(waiter, new LocalInferenceAdmissionError(
-          'memory-pressure',
-          'Host memory pressure prevents this local inference request from starting',
-        ))
+        this.#settleRejected(waiter, this.#pressureError(waiter, batchMemory))
         continue
       }
+      waiter.pressure = undefined
       if (this.#reservedBytes + reservationBytes > batchMemory.capacityBytes) return
 
       this.#queue.shift()
