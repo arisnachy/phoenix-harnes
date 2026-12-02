@@ -17,3 +17,11 @@ Scope of this increment: CLI bridge, native standard/code skill, direct tests. R
 ## Local service usage
 
 For an operator-approved, already deployed loopback runtime, `dsh nvidia service-probe KIND ORIGIN` checks retriever/dynamo/tensorrt/cuopt endpoints. A successful health check is not an inference/optimization proof. NeMo Retriever supports actual reranking with `dsh nvidia rerank ORIGIN JSON_FILE`. Input is a workspace JSON file with model, query and passages; output is ordered indexes and logits, not rewritten documents. Keep private content local, use authorized shell and workspace only, and fall back to current retrieval if service fails. No cloud retry. Service and GPU probes and reranking record sanitized latest execution metadata under `$DSH_HOME/nvidia/last-receipt.json`; no queries, documents or tokens are persisted there. The settings panel does not yet consume it.
+
+## Runtime integration increment
+
+Set PHOENIX_NVIDIA_CATALOG_SYNC=1 explicitly for immediate and six-hour catalog metadata refresh during the web host lifetime. This is network metadata only, not unattended installation of remote instructions. Existing cache survives refresh failures. The Settings telemetry snapshot now reads bounded, sanitized catalog/receipt observations and hides them when telemetry is disabled. The CLI receipt remains a local operational record independent of token telemetry preference; clearing token counters does not remove it.
+
+For configured loopback Dynamo or TensorRT-LLM OpenAI-compatible inference, use dsh nvidia chat ORIGIN JSON_FILE with model, prompt and optional maxTokens. cuOpt uses dsh nvidia cuopt-submit ORIGIN JSON_FILE then dsh nvidia cuopt-solution ORIGIN ID. Only a solver status of zero is labeled solved. Service installation, model provisioning and general streaming provider registration are separate work. These commands are not a substitute for normal permission checks or resource leases.
+
+OpenShell remains a different-world runtime; never register it under the same-world sandbox contract without workspace mapping and policy acceptance. Real service and hardware acceptance, native tool dispatch, GPU admission leases, and CI are required before claiming completion.

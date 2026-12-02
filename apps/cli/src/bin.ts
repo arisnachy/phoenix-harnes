@@ -198,7 +198,7 @@ switch (invocation.mode) {
       patches.push(managedMcpPatch)
     }
 
-    await runProfile({
+    const { ctx } = await runProfile({
       environment: loadLayeredEnv('dsh'),
       profile: invocation.profile,
       patchFiles: patches,
@@ -209,7 +209,14 @@ switch (invocation.mode) {
     // Phoenix Web host only: starting it for one-shot/headless profiles can
     // outlive the app and keep inherited stdout/stderr pipes open after the
     // CLI result is already complete.
-    if (invocation.profile === 'web') startPhoenixUpdateWatcher()
+    if (invocation.profile === 'web') {
+      startPhoenixUpdateWatcher()
+      if (process.env.PHOENIX_NVIDIA_CATALOG_SYNC === '1') {
+        const { startNvidiaCatalogRefresh } = await import('./nvidia-capabilities.ts')
+        const stop = startNvidiaCatalogRefresh()
+        ctx.effect(() => stop, 'NVIDIA catalog metadata refresh')
+      }
+    }
     break
   }
   case 'plugin': {

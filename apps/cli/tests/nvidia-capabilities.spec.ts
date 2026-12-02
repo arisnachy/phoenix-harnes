@@ -89,3 +89,24 @@ describe('NVIDIA local services', () => {
     })))).rejects.toThrow(/Invalid ranking/)
   })
 })
+
+describe('NVIDIA inference and optimization operations', () => {
+  it('returns actual inference text and distinguishes truncation', async () => {
+    const { nvidiaChat } = await import('../src/nvidia-services.ts')
+    const answer = await nvidiaChat('http://127.0.0.1:8000', { model: 'm', prompt: 'q' }, async (url, init) => {
+      expect(url).toBe('http://127.0.0.1:8000/v1/chat/completions')
+      expect(JSON.parse(String(init?.body)).stream).toBe(false)
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'answer' }, finish_reason: 'length' }] }))
+    })
+    expect(answer).toEqual({ content: 'answer', complete: false })
+  })
+  it('does not confuse queued optimization with solved optimization', async () => {
+    const { submitCuopt, readCuoptSolution } = await import('../src/nvidia-services.ts')
+    const origin = 'http://127.0.0.1:5000'
+    const result = await submitCuopt(origin, { test: 1 }, async () => new Response(JSON.stringify({ reqId: 'job-1' })))
+    expect(result.requestId).toBe('job-1')
+    expect((await readCuoptSolution(origin, 'job-1', async () => new Response('{}'))).state).toBe('unconfirmed')
+    expect((await readCuoptSolution(origin, 'job-1', async () => new Response(JSON.stringify({ response: { solver_response: { status: 0 } } })))).state).toBe('solved')
+    await expect(readCuoptSolution(origin, '../bad')).rejects.toThrow()
+  })
+})

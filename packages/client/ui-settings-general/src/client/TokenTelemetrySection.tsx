@@ -234,6 +234,18 @@ export function TokenTelemetrySection({
         )) : null}
         <p className={css.note}>{t('telemetry.learnNote')}</p>
       </div>
+      {snapshot?.nvidia !== undefined && snapshot.enabled ? (
+        <div className={css.panel}>
+          <h3>{t('telemetry.nvidiaHeading')}</h3>
+          <div className={css.stats}>
+            <div className={css.stat}><span>{t('telemetry.nvidiaCatalog')}</span><strong>{snapshot.nvidia.catalogCount === undefined ? '—' : number(snapshot.nvidia.catalogCount)}</strong></div>
+            <div className={css.stat}><span>{t('telemetry.nvidiaLatency')}</span><strong>{snapshot.nvidia.elapsedMs === undefined ? '—' : number(snapshot.nvidia.elapsedMs) + ' ms'}</strong></div>
+          </div>
+          <p className={css.note}>{t('telemetry.nvidiaCatalog')}: {snapshot.nvidia.catalogAt === undefined ? '—' : new Date(snapshot.nvidia.catalogAt).toLocaleString()}</p>
+          <p className={css.note}>{t('telemetry.lastReport')}: {snapshot.nvidia.receiptAt === undefined ? '—' : new Date(snapshot.nvidia.receiptAt).toLocaleString()} · {snapshot.nvidia.operation ?? '—'}</p>
+          <p className={css.note}>{t('telemetry.nvidiaNote')}</p>
+        </div>
+      ) : null}
       <div className={css.panel}>
         <h3>{t('telemetry.trainingHeading')}</h3>
         {history.length > 0 ? (

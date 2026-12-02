@@ -174,6 +174,8 @@ export interface TokenTelemetrySnapshot {
   readonly training?: LocalTrainingTelemetry
   /** Bounded independent job receipts; not attributed to general memory writes. */
   readonly trainingHistory?: readonly LocalTrainingTelemetry[]
+  /** Sanitized local NVIDIA capability observations, never user content. */
+  readonly nvidia?: { readonly catalogAt?: number; readonly catalogCount?: number; readonly receiptAt?: number; readonly operation?: string; readonly elapsedMs?: number; readonly successful?: boolean }
 }
 
 /** Explicit Settings preference update, validated at the Host boundary. */

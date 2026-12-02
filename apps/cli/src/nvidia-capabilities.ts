@@ -1,5 +1,5 @@
 /** Optional NVIDIA capability bridge; never runs during normal PHOENIX startup. */
-import { probeNvidiaService, rerankNvidia, type ServiceKind, type RerankInput } from './nvidia-services.ts'
+import { probeNvidiaService, rerankNvidia, nvidiaChat, submitCuopt, readCuoptSolution, type ServiceKind, type RerankInput } from './nvidia-services.ts'
 import { freemem } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -157,8 +157,31 @@ function recordNvidiaReceipt(kind: string, result: unknown): void {
   } finally { rmSync(staging, { recursive: true, force: true }) }
 }
 
+/** Opt-in metadata refresh; single flight, no service install or startup blocking. */
+export function startNvidiaCatalogRefresh(root = dshHomePath('nvidia'), refresh = refreshNvidiaCatalog, intervalMs = 6 * 60 * 60 * 1000): () => void {
+  let running = false
+  let stopped = false
+  const tick = async (): Promise<void> => {
+    if (running || stopped) return
+    running = true
+    try { await refresh(root) } catch { /* preserve the last complete snapshot */ }
+    finally { running = false }
+  }
+  const timer = setInterval(() => { void tick() }, intervalMs)
+  timer.unref()
+  void tick()
+  return () => { stopped = true; clearInterval(timer) }
+}
+
+function readOperationInput(file: string): unknown {
+  const path = resolve(file)
+  const info = lstatSync(path)
+  if (!info.isFile() || info.size > 2 * 1024 * 1024) throw new Error('Invalid operation input file')
+  return JSON.parse(readFileSync(path, 'utf8')) as unknown
+}
+
 const serviceKinds = new Set<string>(['retriever', 'dynamo', 'tensorrt', 'cuopt'])
-const usage = 'dsh nvidia doctor | catalog-sync | resource-advice MIB | service-probe KIND ORIGIN | rerank ORIGIN JSON_FILE | data-probe | sandbox-probe NAME | verify SKILL_DIR CERT SHA256 | install SKILL_DIR CERT SHA256'
+const usage = 'dsh nvidia doctor | catalog-sync | resource-advice MIB | service-probe KIND ORIGIN | rerank ORIGIN JSON_FILE | chat ORIGIN JSON_FILE | cuopt-submit ORIGIN JSON_FILE | cuopt-solution ORIGIN ID | data-probe | sandbox-probe NAME | verify SKILL_DIR CERT SHA256 | install SKILL_DIR CERT SHA256'
 
 export async function runNvidiaCapabilities(args: string[]): Promise<number> {
   try {
@@ -179,6 +202,17 @@ export async function runNvidiaCapabilities(args: string[]): Promise<number> {
       recordNvidiaReceipt('service-probe', result)
       console.log(JSON.stringify(result, null, 2))
       return result.reachable ? 0 : 1
+    }
+    if ((command === 'chat' || command === 'cuopt-submit' || command === 'cuopt-solution') && args.length === 3 && first && second) {
+      const start = Date.now()
+      const result = command === 'chat' ? await nvidiaChat(first, readOperationInput(second))
+        : command === 'cuopt-submit' ? await submitCuopt(first, readOperationInput(second))
+          : await readCuoptSolution(first, second)
+      const successful = command === 'chat' ? 'complete' in result && result.complete
+        : command === 'cuopt-solution' ? 'state' in result && result.state === 'solved' : true
+      recordNvidiaReceipt(command, { elapsedMs: Date.now() - start, successful })
+      console.log(JSON.stringify(result, null, 2))
+      return successful ? 0 : 1
     }
     if (command === 'rerank' && args.length === 3 && first && second) {
       const inputPath = resolve(second)
