@@ -466,6 +466,52 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
   )
 }
 
+// Local authoring stays inside the existing sandboxed preview, never the host DOM.
+function HtmlAuthoring({ html, title, executable }: {
+  readonly html: string
+  readonly title: string
+  readonly executable: boolean
+}) {
+  const [original, setOriginal] = useState(html)
+  const [source, setSource] = useState(html)
+  const [applied, setApplied] = useState(html)
+  const [editing, setEditing] = useState(false)
+  // Reset draft on artifact replacement without detaching the sandbox iframe.
+  if (original !== html) {
+    setOriginal(html)
+    setSource(html)
+    setApplied(html)
+    setEditing(false)
+  }
+  const exportHtml = (): void => {
+    const url = URL.createObjectURL(new Blob([applied], { type: 'text/html;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = (title.replace(/[^a-z0-9_-]+/gi, '-').slice(0, 70) || 'phoenix') + '.html'
+    link.click()
+    window.setTimeout(() => { URL.revokeObjectURL(url) }, 1000)
+  }
+  return <section className={styles.stack} data-phoenix-html-authoring="true">
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <button type="button" className={styles.remoteImageToggle} aria-expanded={editing}
+        onClick={() => { setEditing(value => !value) }}>{editing ? 'Ocultar código' : 'Editar HTML'}</button>
+      <button type="button" className={styles.remoteImageToggle} onClick={exportHtml}>Exportar HTML</button>
+    </div>
+    {editing && <div className={styles.stack}>
+      <textarea aria-label="Código HTML" value={source} onChange={(event) => { setSource(event.target.value) }}
+        spellCheck={false} style={{ width: '100%', minHeight: 220, fontFamily: 'monospace', resize: 'vertical' }} />
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="button" className={styles.remoteImageToggle} disabled={source === applied}
+          onClick={() => { setApplied(source) }}>Aplicar a vista previa</button>
+        <button type="button" className={styles.remoteImageToggle}
+          onClick={() => { setSource(html); setApplied(html) }}>Restaurar original</button>
+      </div>
+      <p className={styles.note}>Edición local de la vista previa. Exporta el HTML para conservar los cambios.</p>
+    </div>}
+    <MiniApp html={applied} title={title} executable={executable} />
+  </section>
+}
+
 function WebPagePreview({ url, title }: { readonly url: string; readonly title: string }) {
   return (
     <div className={styles.stack}>
@@ -822,7 +868,7 @@ export function HardnessArtifactBody({ mime, data, expanded, title, executable =
         </p>
         <MiniApp html={data} title={title} executable={false} />
       </div>
-      return <MiniApp html={data} title={title} executable={executable} />
+      return <HtmlAuthoring html={data} title={title} executable={executable ?? false} />
     }
     if (mime.startsWith('image/')) {
       const src = safeHref(data)
