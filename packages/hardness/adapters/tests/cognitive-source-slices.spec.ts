@@ -19,3 +19,14 @@ describe('bounded cognitive source slicing', () => {
     expect(sliceCognitiveSources([{ id: 'a', content: 'x'.repeat(1536) }], 256)).toHaveLength(6)
   })
 })
+
+describe('explicit extended fragment allowance', () => {
+  it('allows twelve bounded fragments without changing the default', () => {
+    const source = [{ id: 'a', content: 'x'.repeat(12 * 256) }]
+    expect(() => sliceCognitiveSources(source, 256)).toThrow('COGNITIVE_FRAGMENT_LIMIT')
+    const result = sliceCognitiveSources(source, 256, 12)
+    expect(result).toHaveLength(12)
+    expect(result.map(fragment => fragment.content).join('')).toBe(source[0]?.content)
+    expect(() => sliceCognitiveSources(source, 256, 13)).toThrow('COGNITIVE_INVALID_FRAGMENT_BUDGET')
+  })
+})
