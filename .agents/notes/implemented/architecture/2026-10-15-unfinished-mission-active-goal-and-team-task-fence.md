@@ -1,5 +1,7 @@
 # Agent Note: Prevent premature Team shutdown while a persistent Goal remains active
 
+English | [中文](2026-10-15-unfinished-mission-active-goal-and-team-task-fence.zh.md)
+
 Status: implemented
 
 ## Problem

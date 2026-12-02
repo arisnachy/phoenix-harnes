@@ -1,5 +1,7 @@
 # Agent Note: Unfinished Team mission recovery after Kira turn completion
 
+English | [中文](2026-10-15-unfinished-team-mission-autocontinue.zh.md)
+
 Status: implemented
 
 ## Problem

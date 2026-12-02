@@ -1,6 +1,6 @@
 # `@phoenix-ai/dsh-healthia`
 
-[English](README.md) | [中文](README.zh.md)
+English | [中文](README.zh.md)
 
 Provider-neutral longitudinal health capability seam for PHOENIX.
 

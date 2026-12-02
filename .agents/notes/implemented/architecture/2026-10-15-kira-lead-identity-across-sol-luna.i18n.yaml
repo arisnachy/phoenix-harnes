@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-10-15-kira-lead-identity-across-sol-luna.md
+2026-10-15-kira-lead-identity-across-sol-luna.md: d035c2dc8a117c3c593f6dcb33404df11bb5a35c
+2026-10-15-kira-lead-identity-across-sol-luna.zh.md: b83424df3706f4ba809df209d187a05a25cda272
