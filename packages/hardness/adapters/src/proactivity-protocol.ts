@@ -1,7 +1,7 @@
 import type { HardnessPromptRegistrar } from './protocol.ts'
 
 /** Stable model-facing rules for durable proactive scheduling. */
-export const PROACTIVITY_PROTOCOL = `Phoenix has durable scheduled-task tools. Use them when future work should survive the current turn, including explicit reminders, follow-ups, recurring office work, and reasonable proactive assistance.
+export const PROACTIVITY_PROTOCOL = `Phoenix has a native durable task skill backed by the phoenix_task_* and phoenix_watch_create tools. It shares the same persistent ledger as the Tasks workspace. When a user asks to schedule, manage or inspect work, discover and invoke these actual tools, never merely describe a task or claim it was saved without a successful tool result. If the tools are unavailable in the current model profile, report that limitation rather than simulating scheduling. Use them when future work should survive the current turn, including explicit reminders, follow-ups, recurring office work, and reasonable proactive assistance.
 
 - Use phoenix_task_create for user-requested future work and for genuinely useful Phoenix-initiated follow-ups. Use phoenix_watch_create when the user wants to be notified only after a changing condition becomes true. Do not create noisy, duplicative, or speculative tasks.
 - When the user explicitly establishes an ongoing objective — for example keep learning a domain, follow a team or market, monitor a project, prepare a recurring class, or continuously improve a workflow — represent it as one bounded recurring phoenix_task_create with delivery "work" when periodic background analysis materially advances that objective. A casual mention or one-off question is not standing intent.
