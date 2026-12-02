@@ -1,0 +1,41 @@
+- id: base
+  name: '@phoenix-ai/cordis-plugin-include'
+  config:
+    path: ../../cordis.yml
+    patches:
+      - id: llm-deepseek
+        disabled: true
+      - id: agent-spine
+        config:
+          agents:
+            - id: main
+              provider: !!js process.env.DSH_COGNITIVE_PROVIDER
+              model: !!js process.env.DSH_COGNITIVE_MODEL
+              cwd: !!js process.cwd()
+          workspaceContext: false
+          dshHome: './.dsh-home'
+          skills:
+            filesystem:
+              agentsHome: './.agents-home'
+          persona: 'Keyless cognitive operation snapshot.'
+      - insert:
+          - id: llm-pi-ai
+            name: '@phoenix-ai/dsh-llm-pi-ai'
+          - id: tools
+            name: '@phoenix-ai/dsh-tools'
+          - id: authorization
+            name: '@phoenix-ai/dsh-authorization'
+          - id: hardness
+            name: '@phoenix-ai/dsh-hardness'
+          - id: skill
+            name: '@phoenix-ai/dsh-skill'
+          - id: system-prompt
+            name: '@phoenix-ai/dsh-system-prompt'
+          - id: approval
+            name: '@phoenix-ai/dsh-user-approval'
+            config:
+              policy: never
+          - id: hardness-adapters
+            name: '@phoenix-ai/dsh-hardness-adapters'
+            config:
+              modelTools: true
