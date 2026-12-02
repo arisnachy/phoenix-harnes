@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { SessionEvent } from '@phoenix-ai/dsh-session'
 import { parseScheduledTaskCreation } from '../src/proactivity-rpc-input.ts'
-import { COMPANION_LOCAL_MODEL, COMPANION_LOCAL_TOOLS, companionAvailableTools, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionEngineReceipts, companionEngineSummary, companionCompilePlan } from '../src/companion-local-policy.ts'
+import { COMPANION_LOCAL_MODEL, COMPANION_LOCAL_TOOLS, companionAvailableTools, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionEngineReceipts, companionEngineSummary, companionCompilePlan, companionOperationalEngine, companionOperationalChecks } from '../src/companion-local-policy.ts'
 const payload = { title: 'Revisar proyecto', instruction: 'Revisa avances', runAt: '2026-11-28T10:00:00Z', delivery: 'work' }
 describe('local companion admission', () => {
   it('persists explicit local-only requests without changing ordinary tasks', () => {
@@ -93,5 +93,26 @@ describe('Finix automatic compiler dispatch', () => {
     expect(execute).not.toHaveBeenCalled()
     const available = { ctx: { tools: { schemas: () => [{ name: 'phoenix_amplifier' }], execute } } } as unknown as Agent
     expect(await companionCompilePlan(plan, available, signal)).toMatchObject({ status: 'failed' })
+  })
+})
+
+describe('automatic operational intelligence', () => {
+  it('selects bounded operational checks only for relevant tasks', () => {
+    expect(companionOperationalChecks(companionCognitivePlan('Hola'), false)).toEqual([])
+    expect(companionOperationalChecks(companionCognitivePlan('Hola'), true)).toEqual(['assess', 'metrics'])
+    expect(companionOperationalChecks(companionCognitivePlan('Revisa', true), false)).toEqual(['assess', 'dreaming'])
+    expect(companionOperationalChecks(companionCognitivePlan('Revisa', false, true), false)).toEqual(['assess', 'dreaming'])
+  })
+  it('uses the real pipeline and exposes only safe schema-validated observations', async () => {
+    const execute = vi.fn(async () => ({ isError: false, value: JSON.stringify({ schema: 'phoenix.self.initiative.v1', evidence: { retries: 3, secret: 'private text' }, next: 'diagnose-before-retry' }) }))
+    const agent = { ctx: { tools: { schemas: () => [{ name: 'phoenix_self_assess' }], execute } } } as unknown as Agent
+    const signal = new AbortController().signal
+    const result = await companionOperationalEngine(agent, 'assess', signal)
+    expect(result.receipt.status).toBe('completed')
+    expect(result.context).toContain('retries=3')
+    expect(result.context).not.toContain('private text')
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ name: 'phoenix_self_assess', arguments: { goal: 'auto' }, agent, signal }))
+    expect((await companionOperationalEngine(agent, 'dreaming', signal)).receipt.status).toBe('unavailable')
+    expect(execute).toHaveBeenCalledOnce()
   })
 })
