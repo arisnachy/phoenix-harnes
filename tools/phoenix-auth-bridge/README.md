@@ -1,5 +1,7 @@
 # PHOENIX AUTH BRIDGE — Zero-Bypass (single SQLite authority)
 
+English | [中文](README.zh.md)
+
 **Scope:** local, user-controlled message relay for separately signed-in official ChatGPT and Gemini applications. This does **not** make ChatGPT or Gemini account sessions available to third-party code. Model labels are **user-provided, not authenticated identities**.
 
 **This prototype does NOT** access browsers, inspect cookies, extract OAuth tokens, invoke ChatGPT/Gemini, connect to APIs, perform automated paste/click/send. The **Node CLI** does not implement an MCP server; `relay` only prints approved text for a person to copy manually. Do not call it an OAuth integration or claim zero ban risk. Review each provider's terms before use.
