@@ -102,11 +102,61 @@ export function parseDiagramSpec(value: unknown): DiagramSpec | null {
   return value as unknown as DiagramSpec
 }
 
-function anchor(node: DiagramNode, port: DiagramPort): { x: number; y: number } {
-  const radiusX = node.shape === 'rectangle' ? 80 : node.shape === 'diamond' ? 58
-    : node.shape === 'point' ? 0 : 45
-  const radiusY = node.shape === 'rectangle' ? 36 : node.shape === 'diamond' ? 58
-    : node.shape === 'point' ? 0 : 45
+// Fit ordinary acyclic flows to their topology; preserve authored clinical junctions and routes.
+function layoutFlow(p: DiagramSpec['props']): readonly DiagramNode[] {
+  if (p.kind !== 'flowchart' || p.nodes.some(n => n.shape === 'point' || n.shape === 'circle' || n.shape === 'square')
+    || (p.edges ?? []).some(e => e.via?.length || e.fromPort || e.toPort)) return p.nodes
+  const edges = p.edges ?? []
+  if (!edges.length) return p.nodes
+  const pending = new Set(p.nodes.map(n => n.id))
+  const ranks = new Map<string, number>()
+  while (pending.size) {
+    const ready = [...pending].filter(id => edges.every(e => e.to !== id || ranks.has(e.from)))
+    if (!ready.length) return p.nodes
+    for (const id of ready) {
+      ranks.set(id, Math.max(0, ...edges.filter(e => e.to === id).map(e => (ranks.get(e.from) ?? 0) + 1)))
+      pending.delete(id)
+    }
+  }
+  const rows = new Map<number, DiagramNode[]>()
+  for (const node of p.nodes) {
+    const rank = ranks.get(node.id) ?? 0
+    const row = rows.get(rank) ?? []
+    row.push(node)
+    rows.set(rank, row)
+  }
+  return [...rows.entries()].flatMap(([rank, row]) => row.map((node, i) => ({
+    ...node, x: (i - (row.length - 1) / 2) * 340 + 500, y: 100 + rank * 230,
+  })))
+}
+
+function labelLines(label: string, limit: number): string[] {
+  const lines: string[] = []
+  let line = ''
+  for (const word of label.split(/\s+/u)) {
+    for (let offset = 0; offset < word.length; offset += limit) {
+      const part = word.slice(offset, offset + limit)
+      if (line && line.length + part.length + 1 > limit) { lines.push(line); line = '' }
+      line += (line ? ' ' : '') + part
+    }
+  }
+  if (line) lines.push(line)
+  return lines
+}
+
+function dimensions(node: DiagramNode, flow: boolean): { x: number; y: number } {
+  if (flow && (node.shape === undefined || node.shape === 'rectangle' || node.shape === 'diamond')) {
+    const diamond = node.shape === 'diamond'
+    return { x: diamond ? 150 : 145, y: Math.max(diamond ? 78 : 42, labelLines(node.label, diamond ? 16 : 24).length * 12 + 12) }
+  }
+  if (node.shape === 'point') return { x: 0, y: 0 }
+  if (node.shape === 'diamond') return { x: 58, y: 58 }
+  if (node.shape === 'rectangle' || node.shape === undefined) return { x: 80, y: 36 }
+  return { x: 45, y: 45 }
+}
+
+function anchor(node: DiagramNode, port: DiagramPort, flow = false): { x: number; y: number } {
+  const { x: radiusX, y: radiusY } = dimensions(node, flow)
   switch (port) {
     case 'top': return { x: node.x, y: node.y - radiusY }
     case 'bottom': return { x: node.x, y: node.y + radiusY }
@@ -120,8 +170,9 @@ function downloadSvg(svg: SVGSVGElement | null, title: string): void {
   if (svg === null) return
   const clone = svg.cloneNode(true) as SVGSVGElement
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
-  clone.setAttribute('width', '1200')
-  clone.setAttribute('height', '744')
+  clone.setAttribute('width', (svg.getAttribute('viewBox') ?? '0 0 1000 620').split(' ')[2] ?? '1000')
+  clone.setAttribute('height', (svg.getAttribute('viewBox') ?? '0 0 1000 620').split(' ')[3] ?? '620')
+  clone.setAttribute('font-family', 'system-ui, sans-serif')
   const xml = new XMLSerializer().serializeToString(clone)
   const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }))
   const link = document.createElement('a')
@@ -143,69 +194,95 @@ export function DiagramSurface({ spec, onAction }: {
   readonly onAction?: CanvasAction | undefined
 }) {
   const p = spec.props
-  const [selected, setSelected] = useState(p.nodes.find(n => n.shape !== 'point')?.id ?? p.nodes[0]?.id ?? '')
+  const flow = p.kind === 'flowchart'
+  const nodes = layoutFlow(p)
+  const auto = nodes !== p.nodes
+  const [selected, setSelected] = useState(flow ? '' : p.nodes.find(n => n.shape !== 'point')?.id ?? p.nodes[0]?.id ?? '')
+  const [showElements, setShowElements] = useState(!flow)
+  const left = Math.min(...nodes.map(n => n.x - dimensions(n, auto).x)) - 35
+  const right = Math.max(...nodes.map(n => n.x + dimensions(n, auto).x)) + 35
+  const top = Math.min(...nodes.map(n => n.y - dimensions(n, auto).y)) - 25
+  const bottom = Math.max(...nodes.map(n => n.y + dimensions(n, auto).y)) + 25
+  const viewBox = auto ? `${left} ${top} ${right - left} ${bottom - top}` : '0 0 1000 620'
   const svgRef = useRef<SVGSVGElement>(null)
   const arrowId = useId().replaceAll(':', '-') + '-arrow'
-  const byId = new Map(p.nodes.map(node => [node.id, node]))
-  const active = byId.get(selected) ?? p.nodes[0]
-  const choose = (id: string): void => { setSelected(id) }
+  const byId = new Map(nodes.map(node => [node.id, node]))
+  const active = byId.get(selected) ?? p.nodes.find(n => n.shape !== 'point')
+  const choose = (id: string): void => { setSelected(id); setShowElements(true) }
   if (active === undefined) return <p role="alert">El diagrama no contiene elementos visibles.</p>
 
   return <section className={css.root} data-phoenix-diagram={p.id} data-diagram-kind={p.kind ?? 'other'}>
     <header className={css.header}>
-      <div><span className={css.eyebrow}>DIAGRAMA INTERACTIVO</span>
-        <h3>{p.title}</h3>{p.subtitle && <p>{p.subtitle}</p>}</div>
+      <div><h3>{p.title}</h3>{p.subtitle && <p>{p.subtitle}</p>}</div>
       <button type="button" className={css.export} onClick={() => { downloadSvg(svgRef.current, p.title) }}>Exportar SVG</button>
     </header>
     <div className={css.layout}>
       <div className={css.canvas}>
-        <svg ref={svgRef} viewBox="0 0 1000 620" role="img" aria-label={'Diagrama: ' + p.title}
+        <svg ref={svgRef} viewBox={viewBox} style={auto ? { maxWidth: Math.max(320, right - left) } : undefined} role="img" aria-label={'Diagrama: ' + p.title}
           xmlns="http://www.w3.org/2000/svg" className={css.svg}>
           <defs><marker id={arrowId} markerWidth="10" markerHeight="10" refX="8" refY="3"
             orient="auto" markerUnits="strokeWidth"><path d="M0 0 L8 3 L0 6" fill="none" stroke="#64748b" strokeWidth="1.6"/></marker></defs>
-          <rect x="0" y="0" width="1000" height="620" rx="22" fill="#fffdfa"/>
+          <rect x={auto ? left : 0} y={auto ? top : 0} width={auto ? right - left : 1000}
+            height={auto ? bottom - top : 620} rx="12" fill="transparent"/>
           {(p.edges ?? []).map((edge, index) => {
             const from = byId.get(edge.from)
             const to = byId.get(edge.to)
             if (from === undefined || to === undefined) return null
-            const positions = [anchor(from, edge.fromPort ?? 'center'), ...(edge.via ?? []), anchor(to, edge.toPort ?? 'center')]
+            const start = anchor(from, edge.fromPort ?? (auto ? 'bottom' : 'center'), auto)
+            const end = anchor(to, edge.toPort ?? (auto ? 'top' : 'center'), auto)
+            const mid = (start.y + end.y) / 2
+            const positions = auto ? [start, { x: start.x, y: mid }, { x: end.x, y: mid }, end]
+              : [start, ...(edge.via ?? []), end]
             const points = positions.map(point => `${point.x},${point.y}`).join(' ')
             return <g key={`${edge.from}:${edge.to}:${index}`}>
-              <polyline points={points} fill="none" stroke="#64748b" strokeWidth="3.2"
+              <polyline points={points} fill="none" stroke="#64748b" strokeWidth={auto ? 2 : 3.2}
                 strokeLinecap="round" strokeLinejoin="round"
                 strokeDasharray={edge.kind === 'dashed' ? '8 7' : undefined}
                 markerEnd={edge.kind === 'arrow' ? `url(#${arrowId})` : undefined}/>
               {edge.label && <title>{edge.label}</title>}
             </g>
           })}
-          {p.nodes.map((node) => {
+          {nodes.map((node) => {
             if (node.shape === 'point') return null
             const shape = node.shape ?? 'rectangle'
             const focused = selected === node.id
+            const size = dimensions(node, auto)
+            const textInside = shape === 'rectangle' || shape === 'diamond'
+            const labels = labelLines(node.label, textInside ? (auto ? (shape === 'diamond' ? 16 : 24) : 18) : 24)
+            const palette = node.y === Math.min(...nodes.map(n => n.y)) ? ['#e8eefb', '#6289c8']
+              : node.y === Math.max(...nodes.map(n => n.y)) ? ['#e0f0e8', '#449674'] : ['#eee8f8', '#9477c4']
             return <g key={node.id} className={css.node} role="button" tabIndex={0}
               aria-label={'Ver ' + node.label} aria-pressed={focused}
               onClick={() => { choose(node.id) }}
-              onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(node.id) } }}>
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(node.id) }
+              }}>
               <title>{node.label + (node.detail ? ': ' + node.detail : '')}</title>
-              {focused && <circle cx={node.x} cy={node.y} r={shape === 'rectangle' ? 96 : 64}
-                fill="none" stroke="#e97839" strokeDasharray="7 7" strokeWidth="2.8"/>}
+              {focused && !flow && <circle cx={node.x} cy={node.y} r={64}
+                fill="none" stroke="#64748b" strokeDasharray="4 4" strokeWidth="2"/>}
+              {focused && flow && <rect x={node.x - size.x - 5} y={node.y - size.y - 5}
+                width={(size.x + 5) * 2} height={(size.y + 5) * 2} rx="17"
+                fill="none" stroke="#64748b" strokeDasharray="4 4" strokeWidth="2"/>}
               {shape === 'circle' && <circle cx={node.x} cy={node.y} r="45" fill="#fce7ee" stroke="#c35d83" strokeWidth="3.5"/>}
               {shape === 'square' && <rect x={node.x - 45} y={node.y - 45} width="90" height="90" rx="2"
                 fill="#e1efff" stroke="#4479b2" strokeWidth="3.5"/>}
-              {shape === 'rectangle' && <rect x={node.x - 80} y={node.y - 36} width="160" height="72" rx="15"
-                fill="#e7f1ee" stroke="#56857b" strokeWidth="3"/>}
-              {shape === 'diamond' && <path d={`M ${node.x} ${node.y - 58} L ${node.x + 58} ${node.y} L ${node.x} ${node.y + 58} L ${node.x - 58} ${node.y} Z`}
+              {shape === 'rectangle' && <rect x={node.x - size.x} y={node.y - size.y} width={size.x * 2} height={size.y * 2} rx="15"
+                fill={auto ? palette[0] : '#e7f1ee'} stroke={auto ? palette[1] : '#56857b'} strokeWidth={auto ? 2 : 3}/>}
+              {shape === 'diamond' && <path d={`M ${node.x} ${node.y - size.y} L ${node.x + size.x} ${node.y} L ${node.x} ${node.y + size.y} L ${node.x - size.x} ${node.y} Z`}
                 fill="#fff0d7" stroke="#ca9842" strokeWidth="3"/>}
-              {shape === 'rectangle' || shape === 'diamond'
-                ? <text x={node.x} y={node.y + 5} textAnchor="middle" fontSize="18" fontWeight="600"
-                  fill="#253346">{node.label.length > 16 ? node.label.slice(0, 15) + '…' : node.label}</text>
-                : <text x={node.x} y={node.y + 73} textAnchor="middle" fontSize="19" fontWeight="600"
-                  fill="#253346">{node.label.length > 19 ? node.label.slice(0, 18) + '…' : node.label}</text>}
+              <text x={node.x} y={textInside ? node.y - (labels.length - 1) * (auto ? 11 : 6) + 5 : node.y + size.y + 20}
+                textAnchor="middle" fontSize={auto ? 18 : textInside ? Math.min(14, 62 / labels.length) : 17} fontWeight="600"
+                fill={textInside ? '#253346' : 'currentColor'}>
+                {labels.map((label, i) => <tspan key={i} x={node.x}
+                  dy={i === 0 ? 0 : auto ? 22 : textInside ? Math.min(12, 62 / labels.length) : 19}>{label}</tspan>)}
+              </text>
             </g>
           })}
         </svg>
       </div>
-      <aside className={css.details}>
+      {flow && <button type="button" className={css.export} aria-expanded={showElements}
+        onClick={() => { setShowElements(v => !v) }}>Elementos y detalles</button>}
+      {showElements && <aside className={css.details}>
         <strong>Elementos</strong>
         <div className={css.list}>
           {p.nodes.filter(node => node.shape !== 'point').map(node =>
@@ -221,7 +298,7 @@ export function DiagramSurface({ spec, onAction }: {
         }}>
           Preguntar a Kira sobre este elemento
         </button>}
-      </aside>
+      </aside>}
     </div>
     {p.note && <p className={css.note}>{p.note}</p>}
   </section>

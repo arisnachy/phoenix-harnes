@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import css from './TaskCenter.module.css'
 
 type RpcResult =
@@ -22,6 +22,9 @@ type Recurrence =
 interface Task {
   readonly id: string
   readonly title: string
+  readonly editable?: boolean
+  readonly instruction?: string
+  readonly catchUp?: 'latest' | 'all' | 'skip'
   readonly status: TaskStatus
   readonly nextRunAt: string
   readonly createdBy: 'user' | 'harness' | 'system'
@@ -74,6 +77,8 @@ function decodeTasks(value: unknown): Task[] {
       createdBy: raw.createdBy, delivery: raw.delivery,
       ...((raw.executionPolicy === 'companion-local' || raw.executionPolicy === 'companion-resident') ? { executionPolicy: raw.executionPolicy } : {}),
       recurrence: recurrence as Recurrence,
+      ...(raw.editable === true && typeof raw.instruction === 'string' ? { editable: true, instruction: raw.instruction } : {}),
+      ...(raw.catchUp === 'latest' || raw.catchUp === 'all' || raw.catchUp === 'skip' ? { catchUp: raw.catchUp } : {}),
       recentHistory: history,
     }
   })
@@ -126,12 +131,31 @@ function scheduleRecurrence(frequency: string, minutes: number, timezone: string
 }
 
 /**
- * Global task-management dialog. Reads and mutates the same durable ledger as Kira.
+ * Global task-management workspace. Reads and mutates the same durable ledger as Kira.
  * @param props - Loopback RPC and close action.
  * @returns User-editable task form, execution history and task controls.
  */
 export function TaskCenter({ connection, onClose, companion = false }: Props) {
   const [tasks, setTasks] = useState<readonly Task[]>([])
+  const [view, setView] = useState<'explore' | 'tasks' | 'history'>('tasks')
+  const [creating, setCreating] = useState(false)
+  const [editing, setEditing] = useState<Task | null>(null)
+  const [catchUp, setCatchUp] = useState<'latest' | 'all' | 'skip'>('latest')
+  const [filter, setFilter] = useState('all')
+  const [search, setSearch] = useState('')
+  const [sidebarEdge, setSidebarEdge] = useState(0)
+  const surface = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (companion) return
+    const sidebar = surface.current?.parentElement
+    if (!sidebar) return
+    const measure = (): void => { setSidebarEdge(Math.max(0, sidebar.getBoundingClientRect().right)) }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
+    observer?.observe(sidebar)
+    window.addEventListener('resize', measure)
+    return () => { observer?.disconnect(); window.removeEventListener('resize', measure) }
+  }, [companion])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -174,11 +198,14 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') {
+        if (creating) { setCreating(false); setEditing(null) }
+        else onClose()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('keydown', onKey) }
-  }, [onClose])
+  }, [creating, onClose])
 
   const create = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
@@ -187,6 +214,16 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
     setError('')
     setNotice('')
     try {
+      if (editing !== null) {
+        const response = await connection.rpc.call('/phoenix-tasks', 'update', {
+          id: editing.id, title: title.trim(), instruction: instruction.trim(), catchUp,
+          ...(runAt === '' ? {} : { runAt: new Date(runAt).toISOString() }),
+        })
+        if (!response.ok) throw new Error(response.error.message)
+        setCreating(false); setEditing(null); setNotice('Cambios guardados en PHOENIX.')
+        await refresh()
+        return
+      }
       const date = new Date(runAt)
       if (!Number.isFinite(date.getTime()) || date.getTime() < Date.now()) {
         throw new Error('Selecciona una fecha y hora futuras')
@@ -195,13 +232,15 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
       const recurrence = scheduleRecurrence(frequency, minutes, timezone)
       const response = await connection.rpc.call('/phoenix-tasks', 'create', {
         title: title.trim(), instruction: instruction.trim(),
-        runAt: date.toISOString(), recurrence, catchUp: 'latest', delivery: companion ? 'work' : delivery,
+        runAt: date.toISOString(), recurrence, catchUp, delivery: companion ? 'work' : delivery,
         ...(companion ? { executionPolicy: 'companion-local' } : {}),
         ...(!companion && delivery === 'email' ? { recipient: recipient.trim() } : {}),
       })
       if (!response.ok) throw new Error(response.error.message)
       setTitle('')
       setInstruction('')
+      setCreating(false)
+      setView('tasks')
       setNotice('Tarea guardada en el programador de PHOENIX.')
       await refresh()
     } catch (cause: unknown) {
@@ -211,7 +250,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
     }
   }
 
-  const changeStatus = async (id: string, action: 'pause' | 'resume' | 'cancel'): Promise<void> => {
+  const changeStatus = async (id: string, action: 'pause' | 'resume' | 'cancel' | 'run-now'): Promise<void> => {
     if (connection === undefined || actingId !== null) return
     setActingId(id)
     setError('')
@@ -220,7 +259,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
       const response = await connection.rpc.call('/phoenix-tasks', action, { id })
       if (!response.ok) throw new Error(response.error.message)
       setNotice(action === 'pause' ? 'Se pausaron las próximas ejecuciones.'
-        : action === 'resume' ? 'Tarea reanudada.' : 'Tarea cancelada.')
+        : action === 'resume' ? 'Tarea reanudada.' : action === 'run-now' ? 'Ejecución solicitada; revisa el historial para confirmar el resultado.' : 'Tarea cancelada.')
       await refresh()
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -236,20 +275,59 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
   })
   const activeCount = tasks.filter(task => task.status === 'scheduled' || task.status === 'running').length
 
+  const visible = ordered.filter(task => {
+    const active = task.status === 'scheduled' || task.status === 'running'
+    return (filter === 'all' || (filter === 'active' ? active : task.status === filter))
+      && task.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
+  })
+  const history = tasks.flatMap(task => task.recentHistory.map(entry => ({ task, entry })))
+    .sort((left, right) => Date.parse(right.entry.finishedAt) - Date.parse(left.entry.finishedAt))
+  const ideas = [
+    { icon: '⌘', title: 'Supervisar mis proyectos', instruction: 'Revisa mis repositorios y resume los cambios y errores importantes.', frequency: 'daily' },
+    { icon: '◎', title: 'Vigilar precios y ofertas', instruction: 'Busca ofertas de los productos que especifique y avísame de las relevantes.', frequency: 'daily' },
+    { icon: '▤', title: 'Resumen de noticias', instruction: 'Prepara un resumen de novedades sobre los temas que indique.', frequency: 'daily' },
+    { icon: '◇', title: 'Investigación científica', instruction: 'Encuentra estudios recientes sobre el tema que indique y verifica las fuentes.', frequency: 'weekly' },
+    { icon: '▧', title: 'Cuidar mi computadora', instruction: 'Revisa el estado de los recursos locales y comunica problemas sin cambiar la configuración.', frequency: 'daily' },
+    { icon: '✧', title: 'Aprender y evolucionar', instruction: 'Investiga mejoras para PHOENIX y presenta propuestas verificables.', frequency: 'weekly' },
+  ]
+  const startCreate = (): void => { setEditing(null); setCatchUp('latest'); setRunAt(localStart()); setCreating(true); setNotice('') }
+  const startEdit = (task: Task): void => {
+    setEditing(task); setTitle(task.title); setInstruction(task.instruction ?? '')
+    setRunAt(''); setCatchUp(task.catchUp ?? 'latest'); setCreating(true); setNotice('')
+  }
+  const openSettings = (): void => {
+    onClose()
+    window.dispatchEvent(new CustomEvent('phoenix:open-settings-section', { detail: 'tasks' }))
+  }
+
   return (
-    <div className={css.overlay} onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <section className={css.dialog} role="dialog" aria-modal="true" aria-labelledby="phoenix-tasks-title">
+    <div ref={surface} className={css.overlay} data-companion={companion} style={companion ? undefined : { insetInlineStart: sidebarEdge }}>
+      <section className={css.dialog} aria-labelledby="phoenix-tasks-title">
         <header className={css.header}>
           <div>
-            <div className={css.eyebrow}>PHOENIX · Automatización</div>
-            <h2 id="phoenix-tasks-title">{companion ? 'Misiones de Fénix' : 'Tareas programadas'}</h2>
-            <p>Kira puede programar trabajos automáticamente, y tú puedes crearlos, supervisarlos y detenerlos aquí.</p>
+            <h2 id="phoenix-tasks-title">{companion ? 'Misiones de Fénix' : 'Tareas'}</h2>
+            <p>Delega trabajos y recupera tu tiempo.</p>
           </div>
-          <button type="button" aria-label="Cerrar tareas programadas" className={css.close} onClick={onClose}>×</button>
+          <div className={css.headerActions}>
+            {!companion && <button type="button" className={css.refresh} onClick={openSettings}>⚙ Configuración</button>}
+            <button type="button" className={css.primary} onClick={startCreate}>＋ Nueva tarea</button>
+            <button type="button" aria-label="Volver al chat" className={css.close} onClick={onClose}>×</button>
+          </div>
         </header>
+        <nav className={css.tabs} aria-label="Vistas de tareas">
+          <button type="button" aria-pressed={view === 'explore'} onClick={() => { setView('explore') }}>Explorar</button>
+          <button type="button" aria-pressed={view === 'tasks'} onClick={() => { setView('tasks') }}>Mis tareas ({tasks.length})</button>
+          <button type="button" aria-pressed={view === 'history'} onClick={() => { setView('history') }}>Historial</button>
+        </nav>
         <div className={css.body}>
+          {error && <p className={css.error} role="alert">{error}</p>}
+          {notice && <p className={css.notice} role="status">{notice}</p>}
+          {creating && <div className={css.createPanel}>
           <form className={css.form} onSubmit={(event) => { void create(event) }}>
-            <h3>{companion ? 'Delegar a Fénix' : 'Nueva tarea'}</h3>
+            <div className={css.taskHeading}>
+              <h3>{editing !== null ? 'Editar tarea' : companion ? 'Delegar a Fénix' : 'Nueva tarea'}</h3>
+              <button type="button" className={css.refresh} disabled={busy} onClick={() => { setCreating(false); setEditing(null) }}>Cerrar</button>
+            </div>
             {companion && <p>Modelo local de PHOENIX · investigación y preparación. Las acciones externas y modelos superiores requieren una revisión separada.</p>}
             <label>Título
               <input required maxLength={120} value={title}
@@ -260,6 +338,10 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
               <textarea required maxLength={6000} rows={4} value={instruction} onChange={(event) => { setInstruction(event.target.value) }}
                 placeholder="Describe el trabajo, sus fuentes y qué resultado esperas." />
             </label>
+            {editing !== null && <label>Nueva fecha (opcional; vacía conserva la actual)
+              <input type="datetime-local" value={runAt} onChange={event => { setRunAt(event.target.value) }} />
+            </label>}
+            {editing === null && <>
             <div className={css.twoColumns}>
               <label>Primera ejecución
                 <input type="datetime-local" required value={runAt} onChange={(event) => { setRunAt(event.target.value) }} />
@@ -288,8 +370,14 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                 onChange={(event) => { setRecipient(event.target.value) }}
                 placeholder="destinatario@ejemplo.com" />
             </label>}
+            </>}
+            <label>Si PHOENIX estuvo apagado
+              <select value={catchUp} onChange={event => { setCatchUp(event.target.value as typeof catchUp) }}>
+                <option value="latest">Recuperar la última ejecución</option><option value="all">Recuperar todas (por lotes)</option><option value="skip">Omitir ejecuciones antiguas</option>
+              </select>
+            </label>
             <button type="submit" className={css.primary} disabled={busy || connection === undefined}>
-              {busy ? 'Guardando…' : 'Crear tarea'}
+              {busy ? 'Guardando…' : editing !== null ? 'Guardar cambios' : 'Crear tarea'}
             </button>
             <p className={css.hint}>
               Las tareas se guardan de forma persistente. Si PHOENIX está cerrado, recuperará
@@ -297,20 +385,48 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
               activo o contar con un servicio externo.
             </p>
           </form>
-
-          <div className={css.tasks}>
+          </div>}
+          {(view === 'explore' || (view === 'tasks' && !loading && tasks.length === 0)) && <div className={css.explore}>
+            <div className={css.hero}>
+              <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="16" rx="4" /><path d="M8 3v4m8-4v4M3 10h18m-13 5 3 3 5-6" />
+              </svg>
+              <h3>¿Qué quieres automatizar?</h3>
+              <p>PHOENIX puede ayudarte con trabajos recurrentes y seguimientos.</p>
+              <button type="button" className={css.refresh} onClick={startCreate}>＋ Crear mi propia tarea</button>
+            </div>
+            <div className={css.ideas}>{ideas.map(idea => <button type="button" key={idea.title} onClick={() => {
+              setTitle(idea.title); setInstruction(idea.instruction); setFrequency(idea.frequency); startCreate()
+            }}><span aria-hidden="true">{idea.icon}</span><div><strong>{idea.title}</strong><p>{idea.instruction}</p></div></button>)}</div>
+          </div>}
+          {view === 'history' && <div className={css.tasks}>
+            <div className={css.taskHeading}><h3>Historial de ejecuciones</h3><button type="button" className={css.refresh} onClick={() => { void refresh() }}>Actualizar</button></div>
+            {loading ? <p className={css.empty}>Cargando tareas…</p> : history.length === 0 ? <p className={css.empty}>Todavía no hay ejecuciones registradas.</p> : <ul className={css.list}>
+              {history.map(({ task, entry }, index) => <li key={task.id + ':' + entry.finishedAt + ':' + index} className={css.task}>
+                <div className={css.taskTop}><strong>{task.title}</strong><span>{entry.status}</span></div>
+                <p className={css.next}>{dateLabel(entry.finishedAt)}</p>
+                <p className={css.history}>{entry.summary ?? entry.error ?? entry.status}</p>
+              </li>)}
+            </ul>}
+          </div>}
+          {view === 'tasks' && <div className={css.tasks}>
             <div className={css.taskHeading}>
               <div><h3>Mis automatizaciones</h3><span>{activeCount} activas · {tasks.length} en total</span></div>
               <button type="button" className={css.refresh} onClick={() => { void refresh() }}>Actualizar</button>
             </div>
-            {error && <p className={css.error} role="alert">{error}</p>}
-            {notice && <p className={css.notice} role="status">{notice}</p>}
+            {tasks.length > 0 && <div className={css.filters}>
+              <input aria-label="Buscar tareas" placeholder="Buscar tareas…" value={search} onChange={event => { setSearch(event.target.value) }} />
+              <select aria-label="Filtrar tareas" value={filter} onChange={event => { setFilter(event.target.value) }}>
+                <option value="all">Todas</option><option value="active">Activas</option><option value="paused">En pausa</option>
+                <option value="failed">Fallidas</option><option value="completed">Completadas</option><option value="cancelled">Canceladas</option>
+              </select>
+            </div>}
             {loading ? <p className={css.empty}>Cargando tareas…</p>
               : ordered.length === 0 ? <p className={css.empty}>
                 Aún no hay tareas. Puedes crear una aquí o pedirle a Kira que programe alguna por ti.
               </p>
-                : <ul className={css.list}>
-                  {ordered.map((task) => {
+                : visible.length === 0 ? <p className={css.empty}>No hay tareas que coincidan con el filtro.</p> : <ul className={css.list}>
+                  {visible.map((task) => {
                     const latest = task.recentHistory[task.recentHistory.length - 1]
                     return <li key={task.id} className={css.task}>
                       <div className={css.taskTop}>
@@ -328,6 +444,10 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                         Último resultado: {latest.summary ?? latest.error ?? latest.status}
                       </p>}
                       <div className={css.actions}>
+                        {task.editable && <button type="button" disabled={busy || actingId !== null} onClick={() => { startEdit(task) }}>Editar</button>}
+                        {task.editable && task.status === 'scheduled' && <button type="button" disabled={actingId !== null} onClick={() => {
+                          if (window.confirm('Ejecutar la próxima ocurrencia ahora y recalcular la recurrencia desde este momento?')) void changeStatus(task.id, 'run-now')
+                        }}>Ejecutar ahora</button>}
                         {(task.status === 'scheduled' || task.status === 'running')
                           && <button type="button" disabled={actingId !== null}
                             onClick={() => { void changeStatus(task.id, 'pause') }}>Pausar</button>}
@@ -341,7 +461,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                     </li>
                   })}
                 </ul>}
-          </div>
+          </div>}
         </div>
       </section>
     </div>

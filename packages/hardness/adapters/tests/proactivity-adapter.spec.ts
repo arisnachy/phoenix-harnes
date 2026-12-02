@@ -24,6 +24,8 @@ describe('HARDNESS proactivity adapter integration', () => {
     expect(context.tools.get('phoenix_task_pause')).toBeDefined()
     expect(context.tools.get('phoenix_task_resume')).toBeDefined()
     expect(context.tools.get('phoenix_task_cancel')).toBeDefined()
+    expect(context.tools.get('phoenix_task_update')).toBeDefined()
+    expect(context.tools.get('phoenix_task_run_now')).toBeDefined()
     expect(context.tools.get('phoenix_wake_trigger_create')).toBeDefined()
     expect(context.tools.get('phoenix_wake_trigger_list')).toBeDefined()
     expect(context.tools.get('phoenix_wake_trigger_pause')).toBeDefined()

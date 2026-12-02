@@ -135,3 +135,20 @@ export function parseScheduledTaskId(input: unknown): string {
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error('invalid task id')
   return id
 }
+
+/** Validate an ordinary task edit without accepting permission or delivery changes. */
+export function parseScheduledTaskUpdate(input: unknown): { id: string; patch: { title?: string; instruction?: string; runAt?: string; catchUp?: 'latest' | 'all' | 'skip' } } {
+  const row = record(input, 'task edit')
+  exactKeys(row, ['id', 'title', 'instruction', 'runAt', 'catchUp'])
+  const id = parseScheduledTaskId({ id: row.id })
+  const catchUp = row.catchUp
+  if (catchUp !== undefined && catchUp !== 'latest' && catchUp !== 'all' && catchUp !== 'skip') throw new Error('invalid catchUp')
+  const runAt = row.runAt === undefined ? undefined : boundedString(row.runAt, 'runAt', 40)
+  if (runAt !== undefined && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u.test(runAt)) throw new Error('runAt must be UTC ISO-8601')
+  return { id, patch: {
+    ...(row.title === undefined ? {} : { title: boundedString(row.title, 'title', 120) }),
+    ...(row.instruction === undefined ? {} : { instruction: boundedString(row.instruction, 'instruction', 6000) }),
+    ...(runAt === undefined ? {} : { runAt }),
+    ...(catchUp === undefined ? {} : { catchUp }),
+  } }
+}

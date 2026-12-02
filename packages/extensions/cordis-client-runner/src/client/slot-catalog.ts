@@ -1753,6 +1753,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       'client-ui-agent-preset AgentPresetSection id \'agent-presets\'',
       'client-ui-settings-general GeneralSection id \'general\'',
+      'client-ui-settings-general TaskSettingsSection id \'tasks\'',
       'client-ui-settings-general VersionHistorySection id \'versions\'',
       'client-ui-settings-general TokenTelemetrySection id \'telemetry\'',
       'client-ui-settings-models ModelsSection id \'models\'',

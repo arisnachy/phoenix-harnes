@@ -59,7 +59,7 @@ export function SidebarRoot({
   const [tasksOpen, setTasksOpen] = useState(false)
   const [companionTasks, setCompanionTasks] = useState(false)
   useEffect(() => {
-    const open = (): void => { setCompanionTasks(true); setTasksOpen(true) }
+    const open = (event: Event): void => { setCompanionTasks((event as CustomEvent<unknown>).detail !== 'general'); setTasksOpen(true) }
     window.addEventListener('phoenix:open-task-center', open)
     return () => window.removeEventListener('phoenix:open-task-center', open)
   }, [])
@@ -139,6 +139,7 @@ export function SidebarRoot({
 
   // Native self commands share the existing explicit chat preflight/apply channel.
   const navigateNative = (target:NativeTarget):void => {
+    if (target !== 'tasks') setTasksOpen(false)
     if(target==='home'){closeSpace();startSession()}
     else if(target==='tasks'){closeSpace();setCompanionTasks(false);setTasksOpen(true)}
     else if(target==='connectors')openFeature('connectors',t('nav.connectors'))
@@ -252,7 +253,7 @@ export function SidebarRoot({
             type="button"
             className={clsx(css.brand, css.wide)}
             aria-label={t('session.new.label')}
-            onClick={() => { closeSpace(); startSession() }}
+            onClick={() => { setTasksOpen(false); closeSpace(); startSession() }}
           >
             <span className={css.brandIdentity} aria-hidden="true">
               <span className={css.brandMark}>
@@ -299,7 +300,7 @@ export function SidebarRoot({
           type="button"
           className={css.newSession}
           aria-label={t('session.new.label')}
-          onClick={() => { closeSpace(); startSession() }}
+          onClick={() => { setTasksOpen(false); closeSpace(); startSession() }}
         >
           <IconNewChatOutline16 size={wide ? 14 : 18} />
           {wide && <span className={clsx(css.newSessionLabel, css.wide)}>{t('session.new')}</span>}

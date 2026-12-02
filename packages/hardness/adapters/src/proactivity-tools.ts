@@ -298,7 +298,7 @@ export function createProactivityListTool(engine: ProactivityEngine): ToolDefini
 }
 
 function managementTool(
-  name: 'phoenix_task_pause' | 'phoenix_task_resume' | 'phoenix_task_cancel',
+  name: 'phoenix_task_pause' | 'phoenix_task_resume' | 'phoenix_task_cancel' | 'phoenix_task_run_now',
   description: string,
   verb: string,
   operation: (id: string) => Promise<ProactivityTask>,
@@ -388,6 +388,31 @@ export function createProactivityTools(
     createProactivityCreateTool(engine, options),
     createProactivityWatchTool(engine),
     createProactivityListTool(engine),
+    defineTool({
+      name: 'phoenix_task_update',
+      description: 'Edit an ordinary future or paused visible task in place on explicit user request. Preserves identity, history, delivery and permissions. runAt is optional UTC ISO-8601.',
+      parameters: {
+        id: { type: 'string', required: true },
+        title: { type: 'string' },
+        instruction: { type: 'string' },
+        runAt: { type: 'string' },
+        catchUp: { type: 'string', enum: ['latest', 'all', 'skip'] },
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      async execute(args) {
+        return taskView(await engine.update(args.id, {
+          ...(args.title === undefined ? {} : { title: args.title }),
+          ...(args.instruction === undefined ? {} : { instruction: args.instruction }),
+          ...(args.runAt === undefined ? {} : { runAt: args.runAt }),
+          ...(args.catchUp === undefined ? {} : { catchUp: args.catchUp }),
+        }))
+      },
+      presentCall(args) { return { card: 'generic', title: 'Edit task', kind: 'execute', rawInput: args.id } },
+    }),
+    managementTool('phoenix_task_run_now', 'Bring the next scheduled occurrence forward on explicit user request. Resets recurrence anchor. Returns queued schedule, not completion.', 'Queue now', id => engine.runNow(id)),
     createFinixStatusTool(engine),
     createFinixDelegateTool(engine),
     managementTool('phoenix_task_pause', 'Pause a scheduled Phoenix task without changing its recurrence anchor.', 'Pause', id => engine.pause(id)),

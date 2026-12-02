@@ -18,3 +18,16 @@
 .selected p{margin:6px 0 0;color:var(--phoenix-ui-secondary,#64748b);line-height:1.5;overflow-wrap:anywhere}
 .note{font-size:12px;color:var(--phoenix-ui-secondary,#64748b);margin:0;line-height:1.5}
 @media(max-width:700px){.layout{grid-template-columns:minmax(0,1fr)}.details{gap:7px}.header{flex-wrap:wrap}}
+
+/* Chat-first diagrams: a single responsive surface, optional details. */
+.root{box-sizing:border-box;padding:12px;border-radius:18px;gap:10px;background:transparent}
+.header{align-items:center}
+.header h3{margin:0;font-size:15px;font-weight:600}
+.export,.ask{padding:6px 10px;font-weight:500;background:transparent}
+.layout{display:flex;flex-direction:column;gap:10px}
+.canvas{border:0;background:transparent;display:flex;justify-content:safe center}
+.svg{min-width:0;max-width:100%;aspect-ratio:auto;color:var(--phoenix-ui-text,#253346);font-family:system-ui,sans-serif}
+.root[data-diagram-kind=flowchart] .svg{flex:none;width:100%;height:auto}
+.root[data-diagram-kind=flowchart] .layout>.export{align-self:flex-end}
+.details{border-top:1px solid var(--phoenix-ui-border,#ded8d0);padding-top:10px}
+.node:focus-visible{filter:drop-shadow(0 0 3px #64748b)}
