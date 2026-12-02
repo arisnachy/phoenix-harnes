@@ -33,9 +33,4 @@ This change starts with a pure pricing/router library and provider-mark renderin
 
 ## Validation update
 
-The first CI run exposed a cross-turn evidence regression and Nexus-specific
-lint failures. The branch now bounds extraction by turn, refuses missing quota
-percentages, and excludes unreserved limited allowances and unverified free
-providers. The pacing policy uses both native reset timestamps; it is not an
-exact token forecast. Full CI, persistent calibration, provider-level
-verification and stable integration remain acceptance gates.
+The first CI run exposed a cross-turn evidence regression and Nexus-specific lint failures. The branch now bounds extraction by turn, refuses missing quota percentages, and excludes unreserved limited allowances and unverified free providers. The pacing policy uses both native reset timestamps; it is not an exact token forecast. Full CI, persistent calibration, provider-level verification and stable integration remain acceptance gates.

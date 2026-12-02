@@ -1,7 +1,6 @@
 # PHOENIX · Precarga diaria de investigación deportiva
 
-Antes de generar un boleto, consulta la agenda diaria de NBA/WNBA, NHL, MLB, NFL, Soccer y ATP/WTA con sports_chat_daily_research_cache(statusOnly=true).
-Para precargar datos públicos y fuentes optativas con clave usa sports_chat_daily_research_cache(statusOnly=false).
+Antes de generar un boleto, consulta la agenda diaria de NBA/WNBA, NHL, MLB, NFL, Soccer y ATP/WTA con sports_chat_daily_research_cache(statusOnly=true). Para precargar datos públicos y fuentes optativas con clave usa sports_chat_daily_research_cache(statusOnly=false).
 
 La caché del usuario está en ~/.phoenix/sports-daily-research o PHOENIX_SPORTS_DAILY_RESEARCH_HOME. Retiene hasta siete días de ficheros y un máximo de 10 MB por jornada, pero las respuestas solo se consideran frescas durante minutos u horas, según el tipo. Las cuotas de casas NO se guardan en esta caché.
 

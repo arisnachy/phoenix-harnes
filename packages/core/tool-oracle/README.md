@@ -14,8 +14,7 @@ Model-facing, offline mathematical nucleus for bounded scientific forecasts and 
 
 ## Example
 
-Use oracle_scientific_forecast with inputJson:
-{"mode":"time-series","source":"User-supplied daily dataset, not independently verified","values":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24],"horizonSteps":2,"stepHours":24,"lastObservedAt":"2026-11-04T00:00:00Z","unit":"count"}
+Use oracle_scientific_forecast with inputJson: {"mode":"time-series","source":"User-supplied daily dataset, not independently verified","values":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24],"horizonSteps":2,"stepHours":24,"lastObservedAt":"2026-11-04T00:00:00Z","unit":"count"}
 
 ## Security and scientific limits
 
@@ -92,5 +91,4 @@ Stable tool definitions may reuse a provider's cached prefix; new source observa
 
 ## Known Limitations and Deferred Work
 
-- Forecasts require independently validated, representative source data; without it, probabilities and outcomes remain unverified.
-Forecasts depend on the quality, timing, and representativeness of observed evidence. Historical error bands are not calibrated guarantees, and outcomes reported by users are not independently verified. External source availability, standardized domain-specific validation, automated outcome reconciliation, and scheduled monitoring remain outside this module's current guarantees. The system must abstain or show uncertainty when reliable inputs are missing.
+- Forecasts require independently validated, representative source data; without it, probabilities and outcomes remain unverified. Forecasts depend on the quality, timing, and representativeness of observed evidence. Historical error bands are not calibrated guarantees, and outcomes reported by users are not independently verified. External source availability, standardized domain-specific validation, automated outcome reconciliation, and scheduled monitoring remain outside this module's current guarantees. The system must abstain or show uncertainty when reliable inputs are missing.
