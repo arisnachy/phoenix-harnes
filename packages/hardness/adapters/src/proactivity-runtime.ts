@@ -12,6 +12,8 @@ import type { RpcResult } from '@phoenix-ai/dsh-host-apiproxy/api'
 import type { ObjectJsonSchema, ToolRestriction } from '@phoenix-ai/dsh-tools'
 import {
   ProactivityDeferredError,
+  parseProactivitySettings,
+  type ProactivitySettings,
   type ProactivityEngine,
   type ProactivityExecution,
   type ProactivityExecutionResult,
@@ -645,10 +647,12 @@ function installProactivityRpc(connection: HostConnectionHandle,
   engine: ProactivityEngine,
   attention?: AttentionStore,
   extraAttention?: () => Promise<readonly ProactivityAttentionItem[]>): () => Promise<void> {
-  return connection.rpc.handle('/phoenix-tasks', async (endpoint, input): Promise<RpcResult<readonly ProactivityTaskView[] | readonly ProactivityAttentionItem[] | ProactivityTaskView | null>> => {
+  return connection.rpc.handle('/phoenix-tasks', async (endpoint, input): Promise<RpcResult<readonly ProactivityTaskView[] | readonly ProactivityAttentionItem[] | ProactivityTaskView | ProactivitySettings | null>> => {
     try {
       // `list()` intentionally omits surprises until reveal time. Hidden task
       // content therefore never crosses the browser transport ahead of time.
+      if (endpoint === 'settings') return { ok: true, value: await engine.getSettings() }
+      if (endpoint === 'settings-update') return { ok: true, value: await engine.setSettings(parseProactivitySettings(input)) }
       const tasks = await engine.list()
       if (endpoint === 'list') return { ok: true, value: tasks.map(taskView) }
       if (endpoint === 'finix-chat') {
