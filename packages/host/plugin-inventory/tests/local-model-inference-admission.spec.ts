@@ -257,4 +257,77 @@ describe('local inference admission', () => {
     lease.release()
   })
 
+  it('rejects invalid admission policy and invalid reservations', () => {
+    for (const options of [
+      { maxActive: 0 }, { maxActive: 1.5 }, { maxWaiting: -1 },
+      { maxWaiting: 1.5 }, { queueTimeoutMs: 0 }, { memoryRetryMs: -1 },
+      { minFreeMemoryBytes: -1 }, { minFreeMemoryBytes: Infinity },
+      { reserveFraction: -1 }, { reserveFraction: 1 }, { reserveFraction: NaN },
+    ]) {
+      expect(() => createInferenceAdmission(options)).toThrow(RangeError)
+    }
+    const admission = createInferenceAdmission()
+    for (const bytes of [-1, NaN, Infinity]) {
+      expect(() => admission.acquire({ profile: profile('invalid', bytes), signal: new AbortController().signal }))
+        .toThrow(RangeError)
+    }
+  })
+
+  it('fails closed on failed and invalid memory evidence with useful diagnostics', async () => {
+    const invalidSamples = [
+      () => { throw new Error('unavailable') },
+      () => memory(NaN, 100),
+      () => memory(-1, 100),
+      () => memory(10, NaN),
+      () => memory(0, 0),
+      () => memory(101, 100),
+    ]
+    for (const sampleMemory of invalidSamples) {
+      const admission = createInferenceAdmission({ sampleMemory, memoryRetryMs: 0 })
+      await expect(admission.acquire({ profile: profile('invalid'), signal: new AbortController().signal }))
+        .rejects.toMatchObject({ code: 'memory-pressure', message: expect.stringContaining('measurement is unavailable') })
+    }
+  })
+
+  it('waits for active reservations to drain before retrying an oversized head', async () => {
+    let free = 50
+    const admission = createInferenceAdmission({
+      maxActive: 2, minFreeMemoryBytes: 0, reserveFraction: 0,
+      sampleMemory: () => memory(free, 100),
+    })
+    const active = await admission.acquire({ profile: profile('active', 10), signal: new AbortController().signal })
+    let granted = false
+    const pending = admission.acquire({ profile: profile('larger', 60), signal: new AbortController().signal })
+      .then(lease => { granted = true; return lease })
+    await Promise.resolve()
+    expect(granted).toBe(false)
+    free = 90
+    active.release()
+    const lease = await pending
+    expect(granted).toBe(true)
+    lease.release()
+  })
+
+  it('uses a tighter caller deadline and preserves FIFO during recovery', async () => {
+    vi.useFakeTimers()
+    let free = 5
+    const admission = createInferenceAdmission({
+      minFreeMemoryBytes: 10, reserveFraction: 0, sampleMemory: () => memory(free, 100),
+      memoryRetryMs: 10, queueTimeoutMs: 100,
+    })
+    const first = admission.acquire({ profile: profile('first', 30), signal: new AbortController().signal, timeoutMs: 20 })
+    const failure = expect(first).rejects.toMatchObject({ code: 'memory-pressure' })
+    let granted = false
+    const second = admission.acquire({ profile: profile('second', 5), signal: new AbortController().signal })
+      .then(lease => { granted = true; return lease })
+    free = 20
+    await vi.advanceTimersByTimeAsync(10)
+    expect(granted).toBe(false)
+    await vi.advanceTimersByTimeAsync(10)
+    await failure
+    const lease = await second
+    lease.release()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
 })
