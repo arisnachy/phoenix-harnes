@@ -266,6 +266,22 @@ function sandboxDocument(html: string, executable: boolean, gameDiagnostics = fa
   // Isolated iframe documents cannot inherit Phoenix theme CSS custom properties.
   // Reconcile genuine forms with the Host palette, without touching games or art.
   const themedForm = !gameDiagnostics && /<(?:form|input|select|textarea|fieldset)\b/i.test(html)
+  // Low-specificity defaults for generated documents and widgets; authored CSS wins.
+  const documentStyle = !gameDiagnostics
+    ? '<style data-phoenix-document-defaults="true">'
+      + ':root{color-scheme:light dark;font-family:system-ui,sans-serif}'
+      + ':where(body){line-height:1.55;overflow-wrap:anywhere}'
+      + ':where(main,article,section){min-width:0;max-width:100%;box-sizing:border-box}'
+      + ':where(h1,h2,h3){line-height:1.25;letter-spacing:-.02em}'
+      + ':where(h1){font-size:1.5rem}:where(h2){font-size:1.2rem}'
+      + ':where(img,svg,video,canvas){max-width:100%;height:auto}'
+      + ':where(table){width:100%;border-collapse:collapse;font-size:.9rem}'
+      + ':where(th,td){text-align:start;padding:.6rem;border-bottom:1px solid light-dark(#e4e4e7,#414145)}'
+      + ':where(button,input,select,textarea){font:inherit;max-width:100%;box-sizing:border-box}'
+      + ':where(button){cursor:pointer}:where(pre){overflow:auto;white-space:pre-wrap}'
+      + ':where(details){padding-block:.4rem}:where(summary){cursor:pointer}'
+      + '</style>'
+    : ''
   const themeStyle = themedForm
     ? '<style data-phoenix-form-theme="true">'
       + ':root{--phoenix-ui-bg:#faf8f5;--phoenix-ui-surface:#fcfaf7;--phoenix-ui-muted:#f2ede7;'
@@ -331,7 +347,7 @@ function sandboxDocument(html: string, executable: boolean, gameDiagnostics = fa
       + 'report(e.reason&&e.reason.message||"unhandled rejection")})})()<\/script>'
     : ''
   const heightReporter = '<script>(function(){function height(){var root=document.documentElement,body=document.body;return Math.max(root?root.scrollHeight:0,root?root.offsetHeight:0,body?body.scrollHeight:0,body?body.offsetHeight:0,1)}function report(){parent.postMessage({type:\'phoenix-artifact-height\',height:height()},\'*\')}if(window.ResizeObserver){var ro=new ResizeObserver(report);ro.observe(document.documentElement);if(document.body)ro.observe(document.body)}new MutationObserver(report).observe(document.documentElement,{subtree:true,childList:true,attributes:true,characterData:true});window.addEventListener(\'load\',report);window.addEventListener(\'resize\',report);report()})()<\/script>'
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}">${formRuntimeErrors}${head}<style>html,body{margin:0;padding:0;min-height:0;height:auto;font-family:system-ui,sans-serif}body{padding:16px;box-sizing:border-box}</style>${themeStyle}</head><body>${dependencyNotice}${runtimeErrors}${body}${themeBridge}${heightReporter}</body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}">${formRuntimeErrors}${documentStyle}${head}<style>html,body{margin:0;padding:0;min-height:0;height:auto;font-family:system-ui,sans-serif}body{padding:16px;box-sizing:border-box}</style>${themeStyle}</head><body>${dependencyNotice}${runtimeErrors}${body}${themeBridge}${heightReporter}</body></html>`
 }
 
 interface MiniAppProps {
