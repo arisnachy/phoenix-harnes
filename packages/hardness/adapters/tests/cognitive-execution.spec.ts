@@ -158,7 +158,7 @@ describe('cognitive worker and tool integration boundary', () => {
 describe('bounded hierarchical reduction and prompt improvement', () => {
   it('reduces two groups of source observations before a final synthesis', async () => {
     const worker = vi.fn(async () => 'bounded finding')
-    const units = Array.from({ length: 6 }, (_, i) => ({ id: 'source-' + i, content: 'text-' + i }))
+    const units = Array.from({ length: 6 }, (_, i) => ({ id: `source-${i}`, content: `text-${i}` }))
     const result = await executeCognitiveOperation('analyze', { task: 'compare', units }, worker, signal())
     expect(result).toMatchObject({ calls: 9, sourceCoverage: units.map(unit => unit.id), nativeContextExtended: false })
     expect(worker.mock.calls).toHaveLength(9)
