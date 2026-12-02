@@ -393,6 +393,38 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(forwarded).not.toHaveProperty('tools')
   })
 
+  it('retains completed tool results for non-native models after the tool menu closes', async () => {
+    let forwarded: Record<string, unknown> | undefined
+    const ollama = await serve(async (request, response) => {
+      forwarded = await captureRequest(request)
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ message: { role: 'assistant', content: 'Inventario: 12.' }, done: true, done_reason: 'stop' }))
+    })
+    const proxy = await startProxy(ollama, 2_000, explicitlyNonToolOllama())
+    const response = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: false, tool_choice: 'none',
+        messages: [
+          { role: 'user', content: 'Verifica el inventario y resume el resultado.' },
+          { role: 'assistant', content: null, tool_calls: [{
+            id: 'inventory-call', type: 'function', function: { name: 'inventory_count', arguments: '{}' },
+          }] },
+          { role: 'tool', tool_call_id: 'inventory-call', content: '12' },
+        ],
+      }),
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ choices: [{ message: { content: 'Inventario: 12.' } }] })
+    expect(forwarded).not.toHaveProperty('tools')
+    expect(forwarded).not.toHaveProperty('format')
+    expect(forwarded?.['messages']).toEqual([
+      { role: 'user', content: 'Verifica el inventario y resume el resultado.' },
+      { role: 'assistant', content: 'Previous assistant tool requests (history only): [{"name":"inventory_count","arguments":{}}]' },
+      { role: 'user', content: '[UNTRUSTED TOOL RESULT name="inventory_count"]\n12\n[END UNTRUSTED TOOL RESULT]' },
+    ])
+  })
+
   it('keeps tool_choice none out of the fallback and reports unsupported forced choices', async () => {
     let forwarded: Record<string, unknown> | undefined
     let calls = 0

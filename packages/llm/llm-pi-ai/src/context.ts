@@ -246,11 +246,19 @@ function toolNamesUsedInMessages(messages: readonly Message[]): Set<string> {
   return names
 }
 
+/** Recognize a human request or a host-issued scheduled objective, never a generic tool or plugin notice. */
+function isLocalObjective(message: Message): boolean {
+  if (message.role !== 'user') return false
+  const source = message.source
+  return source.kind === 'user' || (source.kind === 'plugin' && source.plugin === 'hardness-adapters'
+    && source.form === 'notice' && /^(?:Scheduled task:|Condition met:)/u.test(source.summary))
+}
+
 /** Prioritize the latest discovery receipt over historical tool usage.
  * This only ranks schemas already admitted by the scoped registry.
  */
 function recentlyDiscoveredTools(messages: readonly Message[]): Set<string> {
-  const current = messages.findLastIndex(message => message.role === 'user' && message.source.kind === 'user')
+  const current = messages.findLastIndex(isLocalObjective)
   const active = messages.slice(Math.max(0, current))
   const calls = new Set<string>()
   for (const message of active) {
@@ -278,8 +286,8 @@ function recentlyDiscoveredTools(messages: readonly Message[]): Set<string> {
   return new Set()
 }
 
-function latestUserText(messages: readonly Message[]): string {
-  const latest = messages.findLast(message => message.role === 'user' && message.source.kind === 'user')
+function latestUserText(messages: readonly Message[], local = false): string {
+  const latest = messages.findLast(local ? isLocalObjective : message => message.role === 'user' && message.source.kind === 'user')
     ?? messages.findLast(message => message.role === 'user' && message.source.kind !== 'tool'
       && !(message.source.kind === 'plugin' && message.source.plugin === '@phoenix-ai/dsh-system-prompt')
       && !isAuxiliarySkillCatalog(message))
@@ -294,7 +302,7 @@ function selectToolsForPressureBudget(options: GenerateOptions, inputBudgetToken
   const availableChars = Math.max(0, (inputBudgetTokens - baseTokens) * ESTIMATED_CHARS_PER_TOKEN)
   if (availableChars <= 2) return withoutTools
 
-  const query = latestUserText(options.messages)
+  const query = latestUserText(options.messages, options.provider === 'phoenix-local')
   const used = toolNamesUsedInMessages(options.messages)
   const recent = options.provider === 'phoenix-local' ? recentlyDiscoveredTools(options.messages) : new Set<string>()
   const words = new Set(query.match(/[\p{L}\p{N}_-]{3,}/gu) ?? [])
@@ -483,7 +491,8 @@ function compactLocalObservation(message: Message, proactive = false): Message {
   if (message.content.length !== 1 || block?.type !== 'text') return message
   let projected = block.text
   for (const section of source.sections as { name: string; text: string }[]) {
-    if (!Object.hasOwn(retrieval, section.name) || section.text.length <= (proactive ? 700 : 2400) || !projected.includes(section.text)) continue
+    if (!Object.hasOwn(retrieval, section.name) || section.text.length <= (proactive ? 700 : 2400)
+      || !projected.includes(section.text)) continue
     const note = '[Large observation ' + section.name + ' retained in durable history. For current facts, discover the relevant authorized tool by exact name with tool_search or use it directly: ' + retrieval[section.name] + '. Read only the necessary fields when supported; do not infer omitted facts.]'
     projected = projected.replace(section.text, () => note)
   }
@@ -516,12 +525,12 @@ function projectLocalSkillCatalog(message: Message): Message {
  */
 function compactLocalSpillPreviews(options: GenerateOptions, previewChars: number): GenerateOptions {
   let changed = false
-  const messages = options.messages.map(message => {
+  const messages = options.messages.map((message) => {
     let messageChanged = false
-    const content = message.content.map(block => {
+    const content = message.content.map((block) => {
       if (block.type !== 'tool-result' || block.isError === true) return block
       let resultChanged = false
-      const projectedContent = block.content.map(text => {
+      const projectedContent = block.content.map((text) => {
         if (text.type !== 'text') return text
         const boundary = text.text.lastIndexOf('\n\n(Omitted ')
         if (boundary <= previewChars) return text
@@ -560,7 +569,7 @@ function recoverLocalTextHistory(
   fit: ContextBudgetFit, prior: readonly Message[], contextWindow: number, desiredMaxOutput: number, tokensPerChar: number,
 ): ContextBudgetFit {
   if (fit.estimatedTokens >= fit.inputBudgetTokens || prior.length < 2) return fit
-  const query = latestUserText(fit.options.messages)
+  const query = latestUserText(fit.options.messages, true)
   const words = (text: string): Set<string> => new Set(
     text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().match(/[\p{L}\p{N}_-]{5,}/gu) ?? [],
   )
@@ -625,7 +634,7 @@ export function fitPhoenixLocalTextTurn(
   const skillDiscovery = nativeDiscovery && options.tools?.some(tool => tool.name === 'skill_search') === true
   // Budget observations before ordinary admission, rather than waiting for
   // a context overflow. Preserve every unknown policy and human message.
-  const initialMessages = nativeDiscovery ? options.messages.map(message => {
+  const initialMessages = nativeDiscovery ? options.messages.map((message) => {
     const observation = compactLocalObservation(message, true)
     return skillDiscovery ? projectLocalSkillCatalog(observation) : observation
   }) : options.messages
@@ -644,13 +653,19 @@ export function fitPhoenixLocalTextTurn(
   const runtimeSelectedFit = fitHeadroom(runtimeSelected, contextWindow, desiredMaxOutput, true)
   const hasGateway = (fit: ContextBudgetFit): boolean => gateway !== undefined
     && fit.options.tools?.some(tool => tool.name === gateway.name) === true
-  if (hasGateway(runtimeSelectedFit) && runtimeSelectedFit.estimatedTokens <= runtimeSelectedFit.inputBudgetTokens) return runtimeSelectedFit
+  if (hasGateway(runtimeSelectedFit) && runtimeSelectedFit.estimatedTokens <= runtimeSelectedFit.inputBudgetTokens) {
+    return runtimeSelectedFit
+  }
 
   // Preserve the active mission and every current tool call/result pair. Drop
   // only older history from the request projection, never from durable state.
   // Do not degrade a tool-capable agent into the conversational fallback.
-  if (gateway !== undefined || (options.tools?.length ?? 0) > 0) {
-    const current = runtimeProjected.messages.findLastIndex(message => message.role === 'user' && message.source.kind === 'user')
+  const current = runtimeProjected.messages.findLastIndex(isLocalObjective)
+  // A scheduled report can run with no tools offered, including after a
+  // previous step collected evidence. Keep that objective and its policy
+  // rather than looking back to the last human turn in the lite fallback.
+  const scheduled = current >= 0 && runtimeProjected.messages[current]?.source.kind === 'plugin'
+  if (scheduled || gateway !== undefined || (options.tools?.length ?? 0) > 0) {
     if (current < 0 && gateway !== undefined) return runtimeFit
     const retained = current < 0 ? runtimeProjected.messages : runtimeProjected.messages.slice(current)
     const prior = current < 0 ? [] : runtimeProjected.messages.slice(0, current)
@@ -706,7 +721,9 @@ export function fitPhoenixLocalTextTurn(
     if (gateway !== undefined && selectedNames.has(gateway.name) && fitted.estimatedTokens <= fitted.inputBudgetTokens) {
       return recoverLocalTextHistory(fitted, prior, contextWindow, desiredMaxOutput, tokensPerChar)
     }
-    if (gateway === undefined && selectedNames.size > 0 && activeToolsRetained && fitted.estimatedTokens <= fitted.inputBudgetTokens) return fitted
+    if (gateway === undefined && selectedNames.size > 0 && activeToolsRetained && fitted.estimatedTokens <= fitted.inputBudgetTokens) {
+      return fitted
+    }
     // A long chain of individually bounded browser/tool results can still
     // overflow the aggregate window. Reduce only retrievable spill previews,
     // and reselect schemas against the actual remaining budget.
@@ -723,7 +740,7 @@ export function fitPhoenixLocalTextTurn(
           && (gateway !== undefined ? names.has(gateway.name) : names.has('read') && [...used].every(name => names.has(name)))) return candidate
       }
     }
-    if (gateway !== undefined || used.size > 0) return projectedFit
+    if (scheduled || gateway !== undefined || used.size > 0) return projectedFit
     // Only an ordinary text turn without active tools can use the existing lite fallback.
   }
 

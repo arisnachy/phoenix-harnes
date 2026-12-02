@@ -75,6 +75,54 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     await expect(response.json()).resolves.toMatchObject({ selectedModelId: QWEN_ID, contextWindow: 12_288 })
   })
 
+  it('rejects an oversized Ollama turn before waking the model and admits the next valid turn', async () => {
+    const model = getLocalModel(QWEN_ID)
+    if (model?.backend !== 'ollama') throw new Error('Missing Ollama fixture')
+    let starts = 0
+    let dispatches = 0
+    let outbound: unknown
+    let thinking = false
+    const backend = await serve((request, response) => {
+      dispatches += 1
+      let body = ''
+      request.setEncoding('utf8')
+      request.on('data', (chunk: string) => { body += chunk })
+      request.on('end', () => {
+        outbound = JSON.parse(body) as unknown
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({ message: { role: 'assistant', content: 'Listo' }, done: true, done_reason: 'stop' }))
+      })
+    })
+    const manager = runtimeManager(QWEN_ID, async () => {
+      starts += 1
+      thinking = true
+      return `http://127.0.0.1:${port(backend)}/v1`
+    })
+    const snapshot = manager.snapshot
+    manager.snapshot = () => ({ ...snapshot(), thinking })
+    manager.selectedModelMetadata = () => ({ ...model, contextWindow: 4096, maxTokens: 512 })
+    const proxy = await startProxy(manager)
+    const url = `http://127.0.0.1:${port(proxy)}/v1/chat/completions`
+    const send = (content: string) => fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content }], stream: false, max_tokens: 64 }),
+    })
+
+    const rejected = await send('oversized history '.repeat(2500))
+    expect(rejected.status).toBe(413)
+    await expect(rejected.json()).resolves.toMatchObject({ error: { type: 'local_context_exceeded' } })
+    expect(starts).toBe(0)
+    expect(dispatches).toBe(0)
+
+    const valid = await send('Hola')
+    expect(valid.status).toBe(200)
+    await expect(valid.json()).resolves.toMatchObject({ choices: [{ message: { content: 'Listo' } }] })
+    expect(starts).toBe(1)
+    expect(dispatches).toBe(1)
+    expect(outbound).toMatchObject({ think: true })
+  })
+
   it('returns selected model metadata without starting the backend', async () => {
     let startCalls = 0
     const proxy = await startProxy(runtimeManager(QWEN_ID, async () => {
