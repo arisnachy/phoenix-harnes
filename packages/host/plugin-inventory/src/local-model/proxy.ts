@@ -396,8 +396,9 @@ async function forward(
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
-        if (value.byteLength > 0) markActivity()
-        if (firstByte && value.byteLength > 0) {
+        if (value.byteLength === 0) continue
+        markActivity()
+        if (firstByte) {
           firstByte = false
           // Evidence identifies this upstream response, not a completed chat turn.
           // No request text, tool schemas, context, or invented token metrics are retained.
