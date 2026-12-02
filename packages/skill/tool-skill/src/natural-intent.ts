@@ -12,7 +12,7 @@
  * @param input - Text of an actual user-authored message (not tool content).
  * @returns Game Studio's skill name or undefined for unrelated/ambiguous text.
  */
-export function naturalCreationSkill(input: string): 'game-development' | 'blender-studio' | undefined {
+export function naturalCreationSkill(input: string): 'game-development' | 'blender-studio' | 'phoenix-nvidia-capabilities' | undefined {
   const normalized = input.normalize('NFD').replace(/[\u0300-\u036f]/gu, '')
     .toLowerCase().replace(/\s+/gu, ' ').trim().replace(/^[¿¡]+\s*/u, '')
   if (normalized.length === 0) return undefined
@@ -42,5 +42,7 @@ export function naturalCreationSkill(input: string): 'game-development' | 'blend
   // A plain "create a 3D model" is already a concrete modeling request;
   // richness words refine the route but must not be mandatory.
   if (spatial && model && creation && !explicitPrototype) return 'blender-studio'
+  // Explicit NVIDIA capability requests activate guidance, never services or permission grants.
+  if (/\b(?:nvidia|nemotron|nemo retriever|tensorrt(?:-llm)?|cuopt|openshell|cudf|cuvs|cuda-x)\b/u.test(request) && /\b(?:usa|usar|utiliza|utilizar|aprovecha|acelera|acelerar|optimiza|optimizar|verifica|comprueba|use|accelerate|optimize|verify|check|rerank|diagnostica|diagnose)\b/u.test(request)) return 'phoenix-nvidia-capabilities'
   return undefined
 }

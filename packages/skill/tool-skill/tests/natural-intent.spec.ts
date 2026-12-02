@@ -57,3 +57,12 @@ describe('natural requests for a real Blender Studio 3D model', () => {
     expect(naturalCreationSkill('haz un juego 3D de carreras')).toBe('game-development')
   })
 })
+
+describe('explicit NVIDIA capability intent', () => {
+  it.each(['usa NeMo Retriever para ordenar estos documentos', 'optimiza la ruta con cuOpt', 'verify OpenShell', 'acelera los datos con cuDF'])('loads NVIDIA guidance for %s', request => {
+    expect(naturalCreationSkill(request)).toBe('phoenix-nvidia-capabilities')
+  })
+  it.each(['que es NVIDIA', 'no quiero usar NVIDIA', 'analiza estos documentos'])('does not force NVIDIA for %s', request => {
+    expect(naturalCreationSkill(request)).toBeUndefined()
+  })
+})

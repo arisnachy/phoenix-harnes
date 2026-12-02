@@ -8,6 +8,8 @@ import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
+import { registerNvidiaNativeTools } from './nvidia-native-bridge.js'
+export { nvidiaChat, probeNvidiaService, readCuoptSolution, rerankNvidia, submitCuopt, type ServiceKind, type RerankInput } from './nvidia-services.js'
 import { naturalCreationSkill } from './natural-intent.js'
 import { registerOpenClawAgentBridge } from './openclaw-agent-bridge.js'
 import { registerOpenClawReadBridge } from './openclaw-read-bridge.js'
@@ -91,6 +93,7 @@ export const Config: z<Config> = z.object({
  * same-name shadow therefore removes both the schema and its call guidance.
  */
 export function apply(ctx: Context, config: Config = {}): void {
+  registerNvidiaNativeTools(ctx)
   registerOpenClawReadBridge(ctx)
   registerOpenClawPluginTools(ctx)
   registerOpenClawAgentBridge(ctx)
