@@ -427,13 +427,28 @@ describe('verified local acceleration', () => {
 describe('managed GGUF adaptive context', () => {
   it('pins metadata before launch and does not change it while memory fluctuates', async () => {
     const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    // Cross the resolver's threshold while remaining above the independent
+    // CPU startup floor (the lower-memory refusal is asserted below).
+    dependencies.resolveManagedContext = vi.fn((_model, free) => free > 15.5e9 ? 16384 : 4096)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
+    dependencies.freeMemoryBytes = vi.fn(() => 15e9)
+    await manager.ensureRunning()
+    expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![1]).toEqual(expect.arrayContaining(['--ctx-size', '16384']))
+    expect(dependencies.resolveManagedContext).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects unsafe startup without silently shrinking a previously advertised window', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
     dependencies.resolveManagedContext = vi.fn((_model, free) => free > 10e9 ? 16384 : 4096)
     const manager = await createLocalModelRuntimeManager(dependencies)
     expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
     dependencies.freeMemoryBytes = vi.fn(() => 9e9)
-    await manager.ensureRunning()
+
+    await expect(manager.ensureRunning()).rejects.toMatchObject({ code: 'insufficient-memory' })
+    expect(dependencies.spawnServer).not.toHaveBeenCalled()
     expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
-    expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![1]).toEqual(expect.arrayContaining(['--ctx-size', '16384']))
     expect(dependencies.resolveManagedContext).toHaveBeenCalledTimes(1)
   })
 })

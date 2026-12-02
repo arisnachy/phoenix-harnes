@@ -273,7 +273,8 @@ async function forward(
       })
     }
     clientClosed.signal.throwIfAborted()
-    const admittedModelId = manager.snapshot().selectedModelId
+    const admittedRuntime = manager.snapshot()
+    const admittedModelId = admittedRuntime.selectedModelId
     if (admittedModelId !== selected.id) {
       jsonResponse(response, 409, {
         error: {
@@ -285,6 +286,13 @@ async function forward(
       })
       return
     }
+    const isOllama = selected.backend === 'ollama'
+    backendName = isOllama ? 'Ollama' : selected.backend === 'strata' ? 'Strata' : 'llama-server'
+    const nativeOllamaRequest = request.method === 'POST' && route === '/chat/completions' && isOllama
+    const allowContinuation = request.headers['x-phoenix-local-auto-continue'] === '1'
+    const admittedThinking = admittedRuntime.thinking === undefined ? false : admittedRuntime.thinking
+    // Check native context and request shape before waking a cold model.
+    let nativeChat = nativeOllamaRequest ? toNativeOllamaChat(body, selected, allowContinuation, admittedThinking) : undefined
     releaseInference = manager.acquireInference?.(runtime.selectedModelId)
     const backendBaseUrl = await manager.ensureRunning()
     if (response.destroyed) return
@@ -305,15 +313,10 @@ async function forward(
       return
     }
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
-    const isOllama = selected.backend === 'ollama'
-    backendName = isOllama ? 'Ollama' : selected.backend === 'strata' ? 'Strata' : 'llama-server'
-    // Native Ollama /api/chat is the authoritative way to disable Qwen
-    // reasoning. Its /v1 compatibility route has produced 64/64 hidden
-    // reasoning tokens with an empty visible answer on some Ollama versions.
-    const nativeChat = request.method === 'POST' && suffix.split('?')[0] === '/chat/completions'
-      && selected.backend === 'ollama'
-      ? toNativeOllamaChat(body, selected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking)
-      : undefined
+    // A settings update during startup must still control the native think field.
+    if (nativeChat !== undefined && thinking !== admittedThinking) {
+      nativeChat = toNativeOllamaChat(body, selected, allowContinuation, thinking)
+    }
     const forwardedBody = nativeChat === undefined
       ? request.method === 'POST' ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking) : body
       : (() => {

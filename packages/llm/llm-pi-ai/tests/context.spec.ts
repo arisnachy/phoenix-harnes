@@ -850,24 +850,24 @@ describe('Phoenix Local agent discovery context', () => {
 })
 
 it('fits a 16K local agent request with a large observed inventory without dropping the active request or policies', () => {
-  const current = createUserMessage({ content: [{type:'text',text:'¿Puedes revisar mi correo?'}], source: {kind:'user'} })
-  const sections = [{name:'hardness:humanos-self-model',text:'inventory '.repeat(20000)},{name:'approval:policy',text:'External writes require approval.'}]
-  const snapshot = createUserMessage({content:[{type:'text',text:sections.map(section => section.text).join('\n')}],source:{kind:'plugin',plugin:'@phoenix-ai/dsh-system-prompt',form:'snapshot',sections} as never})
-  const options: GenerateOptions = { provider:'phoenix-local', model:'phoenix-local', system:'Keep the user task and authorized tools.', messages:[current,snapshot], tools:[{name:'tool_search',description:'Discover authorized tools',parameters:{type:'object'}}] }
+  const current = createUserMessage({ content: [{ type:'text',text:'¿Puedes revisar mi correo?' }], source: { kind:'user' } })
+  const sections = [{ name:'hardness:humanos-self-model',text:'inventory '.repeat(20000) },{ name:'approval:policy',text:'External writes require approval.' }]
+  const snapshot = createUserMessage({ content:[{ type:'text',text:sections.map(section => section.text).join('\n') }],source:{ kind:'plugin',plugin:'@phoenix-ai/dsh-system-prompt',form:'snapshot',sections } as never })
+  const options: GenerateOptions = { provider:'phoenix-local', model:'phoenix-local', system:'Keep the user task and authorized tools.', messages:[current,snapshot], tools:[{ name:'tool_search',description:'Discover authorized tools',parameters:{ type:'object' } }] }
   const fitted = fitPhoenixLocalTextTurn(options,16384,2560)
   expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
   expect(fitted.options.messages[0]).toEqual(current)
   expect(JSON.stringify(fitted.options.messages.map(message => message.content))).toContain('External writes require approval.')
   expect(fitted.options.tools?.some(tool => tool.name === 'tool_search')).toBe(true)
-  expect(snapshot.content[0]).toMatchObject({type:'text',text:sections.map(section => section.text).join('\n')})
+  expect(snapshot.content[0]).toMatchObject({ type:'text',text:sections.map(section => section.text).join('\n') })
 })
 
 it('preserves argument names and literal JSON values when compacting tool schemas', () => {
-  const message = createUserMessage({content:[{type:'text',text:'edit the description'}],source:{kind:'user'}})
-  const parameters = {type:'object',description:'x'.repeat(50000),properties:{description:{type:'string'},title:{type:'string'},payload:{type:'object',const:{description:'retain this'},default:{title:'retain this too'}}},required:['description','title']}
-  const options: GenerateOptions = {provider:'phoenix-local',model:'phoenix-local',messages:[message],tools:[{name:'edit',description:'edit',parameters}]}
+  const message = createUserMessage({ content:[{ type:'text',text:'edit the description' }],source:{ kind:'user' } })
+  const parameters = { type:'object',description:'x'.repeat(50000),properties:{ description:{ type:'string' },title:{ type:'string' },payload:{ type:'object',const:{ description:'retain this' },default:{ title:'retain this too' } } },required:['description','title'] }
+  const options: GenerateOptions = { provider:'phoenix-local',model:'phoenix-local',messages:[message],tools:[{ name:'edit',description:'edit',parameters }] }
   const fitted = fitGenerateOptionsToContext(options,8192,512)
-  expect(fitted.options.tools?.[0]?.parameters).toEqual({type:'object',properties:parameters.properties,required:parameters.required})
+  expect(fitted.options.tools?.[0]?.parameters).toEqual({ type:'object',properties:parameters.properties,required:parameters.required })
   expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
 })
 
@@ -1110,5 +1110,64 @@ describe('Phoenix Local calibrated admission regression', () => {
     for (const ratio of [NaN, Infinity, -1, 0]) {
       expect(fitPhoenixLocalTextTurn(options, 8192, 2048, ratio)).toEqual(baseline)
     }
+  })
+})
+
+describe('Phoenix Local scheduled work context', () => {
+  it.each([false, true])('keeps a pressured scheduled objective and policy without an offered tool (prior result: %s)', (withResult) => {
+    const old = createUserMessage({
+      source: { kind: 'user' },
+      content: [{ type: 'text', text: 'Unrelated conversation. '.repeat(16_000) }],
+    })
+    const policy = history('system', [{ type: 'text', text: 'Report only verified results. Never contact third parties.' }])
+    const mission = createUserMessage({
+      source: { kind: 'plugin', plugin: 'hardness-adapters', form: 'notice', summary: 'Scheduled task: Inventory report' },
+      content: [{ type: 'text', text: 'Summarize the inventory evidence already collected.' }],
+    })
+    const callId = CallId('report-inventory-read')
+    const suffix = withResult ? [
+      history('assistant', [{ type: 'tool-call', id: callId, name: 'inventory_read', arguments: '{}' }]),
+      user([{ type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text: 'Inventory count: 12.' }] }]),
+    ] : []
+    const system = 'Keep valid task constraints. Do not switch to cloud.'
+    const options: GenerateOptions = {
+      provider: 'phoenix-local', model: 'phoenix-local', system, tools: [], messages: [policy, old, mission, ...suffix],
+    }
+
+    const fitted = fitPhoenixLocalTextTurn(options, 8192, 1024)
+
+    expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
+    expect(fitted.options.messages).toEqual([policy, mission, ...suffix])
+    expect(fitted.options.system).toBe(system)
+    expect(fitted.options.tools).toEqual([])
+    expect(options.messages).toEqual([policy, old, mission, ...suffix])
+  })
+
+  it.each([
+    ['Scheduled task: Weekly inventory', 'user'],
+    ['Condition met: Inventory threshold', 'notice'],
+  ] as const)('anchors a pressured request to %s while retaining its active tool exchange', (summary, priorKind) => {
+    const obsolete = createUserMessage({
+      source: priorKind === 'user' ? { kind: 'user' } : { kind: 'plugin', plugin: 'test', form: 'notice', summary: 'Old unrelated notice' },
+      content: [{ type: 'text', text: 'unrelated discussion '.repeat(24_000) }],
+    })
+    const mission = createUserMessage({
+      source: { kind: 'plugin', plugin: 'hardness-adapters', form: 'notice', summary },
+      content: [{ type: 'text', text: 'Continue the inventory watch and verify the current item count.' }],
+    })
+    const callId = CallId('inventory-lookup')
+    const call = history('assistant', [{ type: 'tool-call', id: callId, name: 'inventory_lookup', arguments: '{}' }])
+    const result = user([{ type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text: 'Inventory count: 12.' }] }])
+    const options: GenerateOptions = {
+      provider: 'phoenix-local', model: 'phoenix-local', messages: [obsolete, mission, call, result],
+      tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } }],
+    }
+
+    const fitted = fitPhoenixLocalTextTurn(options, 8192, 1024)
+
+    expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
+    expect(fitted.options.messages).toEqual([mission, call, result])
+    expect(fitted.options.tools?.map(tool => tool.name)).toContain('tool_search')
+    expect(options.messages).toEqual([obsolete, mission, call, result])
   })
 })
