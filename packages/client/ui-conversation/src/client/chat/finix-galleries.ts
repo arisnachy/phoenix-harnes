@@ -24,6 +24,12 @@ export const FINIX_GALLERIES = {
 } as const satisfies Record<string, readonly GalleryScene[]>
 export type FinixGallery = keyof typeof FINIX_GALLERIES
 
+/** Select a scene deck from observed activity rather than user text.
+ * @param pose - Observed mascot pose.
+ * @param activity - Observed turn activity.
+ * @param toolName - Observed tool or validated action identity.
+ * @returns The contextual gallery.
+ */
 export function galleryFor(pose: MascotPose, activity?: TurnActivity, toolName?: string): FinixGallery {
   const name = (toolName ?? '').toLowerCase().replace(/[_.:/-]+/g, ' ')
   if (pose === 'paint') return 'painting'
@@ -31,7 +37,7 @@ export function galleryFor(pose: MascotPose, activity?: TurnActivity, toolName?:
   if (pose === 'calculate') return 'calculation'
   if (activity === 'verifying' || pose === 'verify') return 'verifying'
   if (pose === 'plan') return 'planning'
-  if (pose === 'browse' || (pose === 'search' && /\b(web|browser|internet|https?)\b/u.test(name))) return 'browsing'
+  if (activity === 'browsing' || pose === 'browse' || (pose === 'search' && /\b(web|browser|internet|https?)\b/u.test(name))) return 'browsing'
   if (pose !== 'ready' && pose !== 'thinking' && /\b(windows|desktop|uia|computer|mouse|keyboard)\b/u.test(name)) return 'desktop'
   if (pose !== 'ready' && pose !== 'thinking' && /\b(data|excel|spreadsheet|pandas|statistics|analytics|univer|csv|plot|chart)\b/u.test(name)) return 'data'
   if (activity === 'writing') return 'writing'
@@ -46,11 +52,15 @@ export function galleryFor(pose: MascotPose, activity?: TurnActivity, toolName?:
   }
 }
 
+/** @param scene - Gallery scene. @returns Whether the scene uses the computer stage. */
 export function isScreenScene(scene: GalleryScene): scene is ScreenScene {
   return (SCREEN_SCENES as readonly string[]).includes(scene)
 }
 
-/** Only a public-looking HTTPS origin, never URL paths, credentials or search parameters. */
+/** Only a public-looking HTTPS origin, never URL paths, credentials or search parameters.
+ * @param observedUrl - URL reported by the active browser.
+ * @returns An origin-only favicon candidate or undefined.
+ */
 export function faviconSource(observedUrl: string | undefined): string | undefined {
   if (!observedUrl || observedUrl.length > 2048) return undefined
   try {

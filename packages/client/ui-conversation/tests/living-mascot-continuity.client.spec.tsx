@@ -43,3 +43,11 @@ it('never requests a favicon for a private address or a non-web gallery', () => 
   rerender(<LivingMascot pose="paint" observedUrl="https://github.com" />)
   expect(fetcher).not.toHaveBeenCalled()
 })
+
+
+it('renders the laptop for the native browser operation from the first frame', () => {
+  const { container } = render(<LivingMascot pose="tools" activity="browsing" toolName="browser_open" />)
+  expect(container.querySelector('[data-finix-gallery="browsing"]')).not.toBeNull()
+  expect(container.querySelector('[data-finix-screen="screen-page"]')).not.toBeNull()
+  expect(container.querySelector('svg[data-large]')).toBeNull()
+})
