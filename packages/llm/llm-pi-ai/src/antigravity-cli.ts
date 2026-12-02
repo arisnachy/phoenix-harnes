@@ -60,7 +60,7 @@ function decodePhoenixResponse(response: string): unknown {
     const finalText = final.text
     const prefix = text.slice(0, lastLine)
     const ui = [...prefix.matchAll(/\x60{3}generative-ui[ \t]*\r?\n([\s\S]*?)\x60{3}/gi)]
-      .filter(match => {
+      .filter((match) => {
         try {
           const value = JSON.parse(match[1] ?? '') as { component?: unknown; version?: unknown } | null
           return value?.version === 1 && typeof value.component === 'string'
@@ -107,7 +107,11 @@ export function googleAccountEnvironment(env: NodeJS.ProcessEnv): NodeJS.Process
 }
 
 
-/** Classify provider diagnostics without exposing arbitrary CLI output or credentials. */
+/**
+ * Classify provider diagnostics without exposing arbitrary CLI output or credentials.
+ * @param value - Untrusted diagnostic text from the CLI.
+ * @returns Whether the text indicates an authentication failure.
+ */
 export function isGoogleCliAuthFailure(value: string): boolean {
   return /api[ _-]?key|unauthenticated|authentication|sign[ -]?in|log[ -]?in|oauth|\b(?:401|403)\b/iu.test(value)
 }
@@ -345,8 +349,7 @@ export class GoogleAccountCliAdapter extends LlmAdapter {
       } else throw new LlmError('Antigravity no devolvió una respuesta estructurada para PHOENIX.', 'GOOGLE_CLI_PROTOCOL')
     }
     if (calls !== undefined) {
-      for (let index = 0; index < calls.length; index += 1) {
-        const call = calls[index]!
+      for (const [index, call] of calls.entries()) {
         const id = CallId(randomUUID())
         yield { type: 'block-start', index, blockType: 'tool-call' }
         yield { type: 'tool-call-delta', index, id, name: call.name, argumentsDelta: call.arguments }
