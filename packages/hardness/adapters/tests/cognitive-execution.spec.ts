@@ -113,7 +113,6 @@ describe('native cognitive execution', () => {
       review: 'Evidence e shows a missing check.', evidenceIds: ['e'],
       approved: false, independentTruthVerification: false })
     expect(worker).toHaveBeenCalledTimes(1)
-    expect(worker.mock.calls).toHaveLength(1)
     await expect(executeCognitiveOperation('review', { ...input, evidence: [] }, worker, signal()))
       .rejects.toThrow('COGNITIVE_INVALID_LIST')
     expect(worker).toHaveBeenCalledTimes(1)
@@ -153,6 +152,26 @@ describe('cognitive worker and tool integration boundary', () => {
     expect(tool.presentCall?.(args)).toMatchObject({ kind: 'read' })
     expect(tool.isConcurrencySafe?.(args)).toBe(false)
     expect(tool.output.render(args, 'rendered')).toEqual([{ type: 'text', text: 'rendered' }])
+  })
+
+  it('returns a measured review receipt only after a completed registered worker call', async () => {
+    const r = runtime()
+    const args = { operation: 'review', request: {
+      task: 'verify', artifact: 'candidate', criteria: ['check'],
+      evidence: [{ id: 'e', content: 'observed result' }],
+    } }
+    const output = await createCognitiveExecutionTool(r.service).execute(args, execution(parent))
+    const parsed = JSON.parse(String(output))
+    expect(parsed).toMatchObject({ operation: 'review', status: 'completed', calls: 1,
+      receipt: { callId: 'cognitive-test', completedWorkerCalls: 1,
+        kind: 'fresh-worker-review', independentTruthVerification: false } })
+    expect(parsed.receipt.elapsedMs).toBeGreaterThanOrEqual(0)
+    expect(r.start).toHaveBeenCalledTimes(1)
+    expect(r.dispose).toHaveBeenCalledTimes(1)
+    const failed = runtime({ stopReason: 'failed' })
+    await expect(createCognitiveExecutionTool(failed.service).execute(args, execution(parent)))
+      .rejects.toThrow('COGNITIVE_WORKER_INCOMPLETE')
+    expect(failed.dispose).toHaveBeenCalledTimes(1)
   })
 
   it('rejects malformed inputs, duplicate cases, identical variants and unknown operations', async () => {
