@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
+import { parseInstalledStrata } from '../src/local-model/strata-runtime.ts'
 import type { LocalModelRuntimeManager } from '../src/local-model/manager.js'
 import {
   PHOENIX_LOCAL_METADATA_PATH,
@@ -207,4 +208,57 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(response.status).toBe(200)
     expect(forwardedHeader).toBeUndefined()
   })
+
+  it('provides host-owned Strata response evidence only for successful upstream data', async () => {
+    const model = parseInstalledStrata(
+      { families: [{ title: 'Test', sizes: [{ id: 'test-q3', model: 'Q3', installed: true, on_this_pc: 'fits', memory_gb: 1 }] }] },
+      { installed: { models: [{ model: 'test-q3', model_name: 'Test Q3', host: '127.0.0.1', api_key_set: false, ready: true, context: 8192, disk_bytes: 100 }] } },
+    )[0]!
+    const evidenceId = 'x-phoenix-local-inference-id'
+    const engineHeader = 'x-phoenix-local-inference-engine'
+    const modelHeader = 'x-phoenix-local-inference-model'
+    const timingHeader = 'x-phoenix-local-inference-first-byte-ms'
+    let fail = false
+    let empty = false
+    const backend = await serve((request, response) => {
+      expect(request.headers[evidenceId]).toBeUndefined()
+      response.setHeader(evidenceId, 'spoofed')
+      response.setHeader(engineHeader, 'spoofed')
+      response.setHeader(modelHeader, 'spoofed')
+      response.setHeader(timingHeader, 'spoofed')
+      response.statusCode = fail ? 503 : empty ? 204 : 200
+      response.end(empty ? undefined : 'data: [DONE]\n\n')
+    })
+    const manager = runtimeManager(model.id, async () => `http://127.0.0.1:${port(backend)}/v1`)
+    manager.selectedModelMetadata = () => model
+    const proxy = await startProxy(manager)
+    const send = () => fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { [evidenceId]: 'caller-spoof', 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [], stream: true }),
+    })
+    const first = await send()
+    expect(first.status).toBe(200)
+    expect(first.headers.get(evidenceId)).toMatch(/^[a-f0-9-]{36}$/)
+    expect(first.headers.get(engineHeader)).toBe('strata')
+    expect(first.headers.get(modelHeader)).toBe(model.id)
+    expect(first.headers.get(timingHeader)).toMatch(/^\d+$/)
+    await first.text()
+    const second = await send()
+    expect(second.headers.get(evidenceId)).not.toBe(first.headers.get(evidenceId))
+    await second.text()
+    fail = true
+    const failed = await send()
+    expect(failed.status).toBe(503)
+    expect(failed.headers.get(evidenceId)).toBeNull()
+    expect(failed.headers.get(engineHeader)).toBeNull()
+    await failed.text()
+    fail = false
+    empty = true
+    const noContent = await send()
+    expect(noContent.status).toBe(204)
+    expect(noContent.headers.get(evidenceId)).toBeNull()
+    expect(noContent.headers.get(engineHeader)).toBeNull()
+  })
+
 })
