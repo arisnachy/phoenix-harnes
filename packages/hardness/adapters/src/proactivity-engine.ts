@@ -757,6 +757,7 @@ export class ProactivityEngine {
   /** Edit an ordinary visible task in place, preserving its identity and history.
    * @param id - Existing task identifier.
    * @param patch - User-authorized editable fields.
+   * @param requireScheduled - Reject paused tasks for immediate execution.
    * @returns Persisted task snapshot.
    */
   async update(id: string, patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp }, requireScheduled = false): Promise<ProactivityTask> {
