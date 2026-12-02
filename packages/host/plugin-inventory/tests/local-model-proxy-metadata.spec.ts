@@ -35,6 +35,7 @@ function runtimeManager(
 ): LocalModelRuntimeManager {
   return {
     ensureRunning,
+    refreshSelectedOllamaContext: async () => {},
     snapshot: () => ({
       selectedModelId,
       installedModelIds: [selectedModelId],
@@ -58,6 +59,22 @@ afterEach(async () => {
 })
 
 describe('Phoenix Local proxy metadata and model fencing', () => {
+  it('publishes the refreshed Ollama allocation before fitting the next request', async () => {
+    const model = getLocalModel(QWEN_ID)!
+    let contextWindow = 4096
+    const manager = runtimeManager(QWEN_ID, async () => { throw new Error('Backend must stay idle') })
+    manager.selectedModelMetadata = () => ({ ...model, contextWindow })
+    manager.refreshSelectedOllamaContext = async () => {
+      contextWindow = 12_288
+    }
+    const proxy = await startProxy(manager)
+    const response = await fetch(`http://127.0.0.1:${port(proxy)}/v1${PHOENIX_LOCAL_METADATA_PATH}`, {
+      headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION },
+    })
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toMatchObject({ selectedModelId: QWEN_ID, contextWindow: 12_288 })
+  })
+
   it('returns selected model metadata without starting the backend', async () => {
     let startCalls = 0
     const proxy = await startProxy(runtimeManager(QWEN_ID, async () => {

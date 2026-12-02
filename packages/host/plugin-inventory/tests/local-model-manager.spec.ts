@@ -335,6 +335,26 @@ describe('LocalModelRuntimeManager', () => {
     expect(dependencies.pullOllamaModel).not.toHaveBeenCalled()
   })
 
+  it('refreshes a saved Ollama model capacity before catalog discovery or inference', async () => {
+    const tag = 'hf.co/fixture/qwen35:context'
+    const id = `ollama:${tag}`
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const inspect = vi.fn(async () => ({
+      tag, sizeBytes: 3_000_000_000, estimatedRamBytes: 4_000_000_000,
+      residentBytes: 3_500_000_000, residentContextWindow: 4096,
+      contextWindow: 20_480, nativeContextWindow: 262_144, maxTokens: 2_048,
+    }))
+    dependencies.inspectOllamaModel = inspect
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    expect(manager.selectedModelMetadata?.()).toBeUndefined()
+
+    await manager.refreshSelectedOllamaContext()
+
+    expect(inspect).toHaveBeenCalledWith(tag, 0)
+    expect(manager.selectedModelMetadata?.()).toMatchObject({ id, contextWindow: 20_480, residentContextWindow: 4096 })
+    expect(dependencies.probeOllamaModel).not.toHaveBeenCalled()
+  })
+
   it('downloads an Ollama tag only after an explicit install request, while unlink remains non-destructive', async () => {
     const tag = 'gemma4:e2b'
     const id = `ollama:${tag}`
@@ -493,7 +513,9 @@ describe('hot model removal', () => {
     const id = `ollama:${tag}`
     const { dependencies, server } = harness({ selectedModelId: active, installedModelIds: [active, id] })
     let deleted = false
-    dependencies.listOllamaModels = vi.fn(async () => deleted ? [] : [{ tag, sizeBytes: 1000, estimatedRamBytes: 2000, contextWindow: 4096, maxTokens: 256 }])
+    dependencies.listOllamaModels = vi.fn(async () => deleted ? [] : [{
+      tag, sizeBytes: 1000, estimatedRamBytes: 2000, contextWindow: 4096, maxTokens: 256,
+    }])
     dependencies.deleteOllamaModel = vi.fn(async () => { deleted = true })
     const manager = await createLocalModelRuntimeManager(dependencies)
     await manager.refreshCatalog()
@@ -510,8 +532,8 @@ it('accepts a long install immediately, rejects duplicate requests, and publishe
   const { dependencies } = harness()
   const id = 'gemma-4-e2b-it-q4-0'
   let release!: () => void
-  const gate = new Promise<void>(resolve => { release = resolve })
-  vi.mocked(dependencies.downloadArtifact).mockImplementationOnce(async request => {
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  vi.mocked(dependencies.downloadArtifact).mockImplementationOnce(async (request) => {
     await gate
     return { path: request.destinationPath, bytes: request.expectedSizeBytes ?? 0 }
   })
@@ -539,7 +561,7 @@ it('publishes the exact installation target and stage, then the completed receip
   const manager = await createLocalModelRuntimeManager(dependencies)
   const id = 'gemma-4-e2b-it-q4-0'
   const stages: string[] = []
-  manager.subscribe(value => { if (value.installation) stages.push(value.installation.stage) })
+  manager.subscribe((value) => { if (value.installation) stages.push(value.installation.stage) })
   expect(manager.beginInstall!(id).installation?.modelId).toBe(id)
   await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe('complete'))
   expect(stages).toEqual(expect.arrayContaining(['runtime-download', 'runtime-extract', 'model-download', 'verifying', 'complete']))

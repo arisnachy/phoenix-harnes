@@ -4,6 +4,8 @@ The Phoenix Local loopback proxy uses an eight-minute resettable Ollama stream i
 
 English | [中文](README.zh.md)
 
+Phoenix Local refreshes Ollama’s measured context before request fitting. For an already loaded model, the current allocation remains usable and additional context is budgeted against free physical RAM and the model’s estimated KV cache cost, up to its native window. The proxy requests enough context for the turn and reuses an existing allocation when it fits.
+
 Host diagnostics service for the current Cordis Loader tree and PHOENIX stable-update lifecycle. `PluginInventoryGateway` registers the `pluginInventory` Remote namespace. `pluginInventory/list` remains a read-only point-in-time projection of non-group Loader entries; `pluginInventory/updateState` exposes a sanitized snapshot of the repository-local updater state; `pluginInventory/refreshForUpdate` durably wakes the detached watcher for an immediate stable-channel check; `pluginInventory/restartForUpdate` accepts a restart only when that trusted state is exactly `ready` with a valid prepared target.
 
 The ChatGPT Web lifecycle is also Host-owned. `pluginInventory/chatGptWebState`, `pluginInventory/enableChatGptWeb`, and `pluginInventory/disableChatGptWeb` expose a sanitized ON/OFF controller for the loopback browser bridge. The enabled preference is persisted separately from process ownership: only an explicit ON is restored after Host startup, health must reach a usable `/v1/models` response before Settings can expose the provider route, and browser credentials never cross this Remote boundary.
