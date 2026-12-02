@@ -1,13 +1,16 @@
-import type { AgentOptions } from '@phoenix-ai/dsh-agent'
+import { randomUUID } from 'node:crypto'
+import type { Agent, AgentOptions } from '@phoenix-ai/dsh-agent'
+import { CallId } from '@phoenix-ai/dsh-llm'
+import type { SessionEvent } from '@phoenix-ai/dsh-session'
 import type { ToolRestriction } from '@phoenix-ai/dsh-tools'
-import { selectCognitiveWorkflow, type CognitiveWorkflowPlan } from '@phoenix-ai/dsh-hardness'
+import { COGNITIVE_FLOW_CATALOG, adaptCognitiveWorkflow, selectCognitiveWorkflow, type CognitiveWorkflowPlan } from '@phoenix-ai/dsh-hardness'
 
 /** Explicit local route. Never inherit the interactive user's provider. */
 export const COMPANION_LOCAL_MODEL: AgentOptions = { provider: 'phoenix-local', model: 'phoenix-local' }
 /** Start with the same known read-only discovery tools as condition watches.
  * External writes, delegation, shell and provider switching are not exposed. */
 export const COMPANION_LOCAL_TOOLS: ToolRestriction = {
-  allow: ['tool_search', 'read', 'read_image', 'glob', 'grep', 'session_search', 'session_event_search', 'phoenix_reality_now', 'system_runtime_inspect', 'system_environment_inspect', 'phoenix_windows_inspect', 'phoenix_self_assess', 'phoenix_evolution_analyze', 'codex_quota_inspect', 'antigravity_quota_inspect', 'hardness_workflow'],
+  allow: ['tool_search', 'read', 'read_image', 'glob', 'grep', 'session_search', 'session_event_search', 'phoenix_reality_now', 'system_runtime_inspect', 'system_environment_inspect', 'phoenix_windows_inspect', 'phoenix_self_assess', 'phoenix_evolution_analyze', 'codex_quota_inspect', 'antigravity_quota_inspect', 'hardness_workflow', 'phoenix_amplifier'],
 }
 /** Intersect the small read-only catalog with the real runtime registry.
  * An absent optional plugin must not invalidate the entire child startup. */
@@ -21,16 +24,17 @@ export const COMPANION_LOCAL_PERSONA = 'You are Finix, the local persistent comp
 /** Host-owned cognitive preflight. Classification is heuristic, never a permission decision.
  * @param instruction - Current companion request.
  * @param persistent - Whether the scheduled mission recurs.
+ * @param previousFailure - Whether the same task has a recorded failure.
  * @returns A real deterministic HARDNESS plan, not evidence that its flows executed.
  */
-export function companionCognitivePlan(instruction: string, persistent = false): CognitiveWorkflowPlan {
+export function companionCognitivePlan(instruction: string, persistent = false, previousFailure = false): CognitiveWorkflowPlan {
   const text = instruction.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
   const debug = /\b(error|fallo[s]?|falla[s]?|debug|broken|failed|diagnostic[oa]|causa|repara|corrige|arregla)\b/u.test(text)
   const research = /\b(investiga|research|verifica|verify|evidencia|evidence|fuentes|sources|compara|compare)\b/u.test(text)
   const architecture = /\b(disena|design|arquitectura|architecture|implementa|implement|planifica|plan)\b/u.test(text)
   const prior = /\b(anterior|previous|otra vez|again|repetid[oa]|repeated|historial|history)\b/u.test(text)
   const sensitive = /\b(credenciales|credentials|password|contrasena|delete|elimina|deploy|despliega|payment|pago)\b/u.test(text)
-  return selectCognitiveWorkflow({
+  const plan = selectCognitiveWorkflow({
     kind: debug ? 'debug' : research ? 'research' : architecture ? 'architecture' : persistent ? 'operational' : 'simple',
     complexity: debug || research || architecture || persistent || instruction.length > 600 ? 'medium' : 'low',
     risk: sensitive ? 'high' : 'low',
@@ -44,6 +48,7 @@ export function companionCognitivePlan(instruction: string, persistent = false):
     userVisibleArtifact: false,
     futureObligation: false,
   })
+  return previousFailure ? adaptCognitiveWorkflow(plan, 'execution-failed') : plan
 }
 
 /** Compact plan for context-constrained local models; no additional inference or permissions.
@@ -55,7 +60,7 @@ export function companionCognitiveContext(plan: CognitiveWorkflowPlan): string {
     'PHOENIX HARDNESS cognitive preflight ran on the Host before inference.',
     `Selected mode: ${plan.executionMode}; flows: ${plan.selected.join(', ')}.`,
     `Quality gates: ${plan.qualityGates.join(', ')}.`,
-    'Use the applicable steps within the authorized read-only scope; unsupported steps require a governed handoff. Selected flows are not completed executions. Inspect real tool results for evidence. Report PHOENIX native intelligence separately from model/provider selection; never claim an engine ran merely because it was selected or registered.',
+    'For structured numeric, logical, dependency or evidence checks use the registered phoenix_amplifier with real non-sensitive inputs when relevant. Use phoenix_self_assess for blocked work and phoenix_evolution_analyze only with observed operational evidence. Use the applicable steps within the authorized read-only scope; unsupported steps require a governed handoff. Selected flows are not completed executions. Inspect real tool results for evidence. Report PHOENIX native intelligence separately from model/provider selection; never claim an engine ran merely because it was selected or registered.',
   ].join('\n')
 }
 
@@ -74,6 +79,81 @@ export function companionWantsCognitiveReceipt(instruction: string): boolean {
  */
 export function companionCognitiveReceipt(plan: CognitiveWorkflowPlan): string {
   return `PHOENIX · HARDNESS | Planificador ejecutado / Planner executed | ${plan.executionMode} | Flujos seleccionados / Selected flows: ${plan.selected.join(', ')} | Ejecución de flujos no verificada / Flow execution not verified.`
+}
+
+/** Measured execution evidence, never inferred from model prose or catalog membership. */
+export interface CompanionEngineReceipt {
+  readonly engine: string
+  readonly status: 'completed' | 'failed' | 'unavailable' | 'unconfirmed'
+  readonly elapsedMs?: number
+}
+
+const COGNITIVE_TOOLS = new Set([
+  'hardness_workflow', 'phoenix_amplifier', 'phoenix_self_assess', 'phoenix_evolution_analyze',
+  'phoenix_reality_now', 'system_runtime_inspect', 'system_environment_inspect', 'session_search',
+  'session_event_search',
+])
+
+/** Read only actual child call/result pairs. Never copy arguments, result payloads or private reasoning.
+ * @param events - Exact Finix child session event log.
+ * @returns Bounded receipts for the most recent turn.
+ */
+export function companionEngineReceipts(events: readonly SessionEvent[]): readonly CompanionEngineReceipt[] {
+  const start = events.findLastIndex(event => event.type === 'turn/start')
+  if (start < 0) return []
+  const calls = new Map<string, { engine: string; at: number }>()
+  const receipts = new Map<string, CompanionEngineReceipt>()
+  for (const event of events.slice(start)) {
+    if (event.type === 'tool/call' && COGNITIVE_TOOLS.has(event.data.name)) {
+      calls.set(String(event.data.callId), { engine: event.data.name, at: event.time })
+    } else if (event.type === 'tool/result') {
+      const id = String(event.data.message.source.callId)
+      const call = calls.get(id)
+      if (call === undefined || receipts.has(id)) continue
+      const failed = event.data.error !== undefined || event.data.message.content.some(block => block.isError === true)
+      receipts.set(id, { engine: call.engine, status: failed ? 'failed' : 'completed', elapsedMs: Math.max(0, event.time - call.at) })
+    }
+  }
+  for (const [id, call] of calls) {
+    if (!receipts.has(id)) receipts.set(id, { engine: call.engine, status: 'unconfirmed' })
+  }
+  return [...receipts.values()].slice(-12)
+}
+
+/** Compile the actual selected dependency graph through the authorized deterministic tool pipeline.
+ * Only public catalog IDs are sent, never user text or private data.
+ * @param plan - Existing host cognitive plan.
+ * @param agent - Authorized originating session.
+ * @param signal - Bounded cancellation signal.
+ * @returns Measured compiler outcome.
+ */
+export async function companionCompilePlan(plan: CognitiveWorkflowPlan, agent: Agent, signal: AbortSignal): Promise<CompanionEngineReceipt> {
+  const engine = 'phoenix_amplifier/compile'
+  const began = performance.now()
+  if (!agent.ctx.tools.schemas(agent).some(schema => schema.name === 'phoenix_amplifier')) return { engine, status: 'unavailable' }
+  try {
+    const steps = COGNITIVE_FLOW_CATALOG.filter(flow => plan.selected.includes(flow.id)).map(flow => ({
+      id: flow.id, dependsOn: [...flow.requires],
+    }))
+    const result = await agent.ctx.tools.execute({
+      callId: CallId(randomUUID()), name: 'phoenix_amplifier',
+      arguments: { operation: 'compile', input_json: JSON.stringify({ steps }) },
+      agent, signal,
+    })
+    const value: unknown = result.isError || typeof result.value !== 'string' ? undefined : JSON.parse(result.value)
+    const valid = value !== null && typeof value === 'object' && 'valid' in value && value.valid === true
+    return { engine, status: valid ? 'completed' : 'failed', elapsedMs: Math.round(performance.now() - began) }
+  } catch {
+    return { engine, status: 'failed', elapsedMs: Math.round(performance.now() - began) }
+  }
+}
+
+/** Format bounded operational evidence for the existing durable Finix task feed.
+ * @param receipts - Host-measured tool results.
+ * @returns No arguments, result payloads or credentials.
+ */
+export function companionEngineSummary(receipts: readonly CompanionEngineReceipt[]): string {
+  return receipts.map(receipt => `${receipt.engine}: ${receipt.status}${receipt.elapsedMs === undefined ? '' : ` (${receipt.elapsedMs} ms)`}`).join('; ')
 }
 
 /** Fast, exact social messages do not require booting a local LLM. */
