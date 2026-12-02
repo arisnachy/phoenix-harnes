@@ -25,6 +25,7 @@ describe('Scheduled Tasks Center', () => {
     }
     render(<TaskCenter connection={connection} onClose={vi.fn()} />)
     await screen.findByText('Aún no hay tareas. Puedes crear una aquí o pedirle a Kira que programe alguna por ti.')
+    fireEvent.click(screen.getByRole('button', { name: '＋ Nueva tarea' }))
     fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Leer estudios' } })
     fireEvent.change(screen.getByLabelText('Qué debe hacer Kira'), { target: { value: 'Buscar evidencia nueva' } })
     fireEvent.change(screen.getByLabelText('Repetición'), { target: { value: 'weekly' } })
@@ -58,6 +59,19 @@ describe('Scheduled Tasks Center', () => {
     await waitFor(() => {
       expect(endpoints).toContain('pause')
     })
+  })
+
+  it('shows stored execution history and filters tasks without creating anything', async () => {
+    const call = vi.fn().mockResolvedValue({ ok: true, value: [{ ...scheduled, recentHistory: [
+      { status: 'completed', summary: 'Verified report', finishedAt: '2026-12-02T13:00:00.000Z' },
+    ] }] })
+    render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} />)
+    await screen.findByText('Weekly class review')
+    fireEvent.change(screen.getByLabelText('Buscar tareas'), { target: { value: 'not found' } })
+    expect(screen.getByText('No hay tareas que coincidan con el filtro.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Historial' }))
+    expect(screen.getByText('Verified report')).toBeTruthy()
+    expect(call.mock.calls.every(args => args[1] === 'list')).toBe(true)
   })
 
   it('closes by Escape, and reports a missing scheduler instead of simulating success', async () => {
