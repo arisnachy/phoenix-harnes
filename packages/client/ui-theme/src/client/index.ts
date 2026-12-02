@@ -17,6 +17,8 @@ import type {} from '@phoenix-ai/dsh-client-ui-settings/client'
 import type {} from '@phoenix-ai/dsh-client-locale/client'
 import type { AppearanceRowInjected } from './AppearanceRow.tsx'
 import { AppearanceRow } from './AppearanceRow.tsx'
+import { AppearancePage } from './AppearancePage.tsx'
+import { appearanceTokens, DEFAULT_APPEARANCE, parseAppearance, type AppearanceConfig } from '../appearance.ts'
 import { createAppearanceRowStore } from './settings-store.ts'
 import { installThemeStyles } from './styles.ts'
 import { en, es, zh, type ThemeKey } from './locales.ts'
@@ -159,6 +161,31 @@ export class ThemeRuntime {
   /** Override layers by source; seq (monotonic) is the stacking order. */
   private readonly overrides = new Map<string, { seq: number; tokens: ThemeTokenOverrides }>()
   private overrideSeq = 0
+  private appearance: AppearanceConfig = DEFAULT_APPEARANCE
+  private appearanceRaw = ''
+  private readonly listeners = new Set<() => void>()
+
+  /** Read the current accepted appearance configuration. */
+  getAppearance(): AppearanceConfig { return this.appearance }
+
+  /** Subscribe to the same immutable snapshots consumed by the presenter. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  /** Apply validated appearance settings and persist them through the Host. */
+  setAppearance(raw: string): boolean {
+    const config = parseAppearance(raw)
+    if (!config) return false
+    const canonical = raw === '' ? '' : JSON.stringify(config)
+    if (canonical === this.appearanceRaw) return true
+    this.appearanceRaw = canonical
+    this.appearance = config
+    void this.host.set('appearance', canonical)
+    this.publish()
+    return true
+  }
 
   /**
    * @param ctx - owning context (change events are emitted on it; the
@@ -233,8 +260,16 @@ export class ThemeRuntime {
   /** Adopt the scope's accepted durable preference without writing it back. */
   private adopt(): void {
     const section = this.host.getSnapshot().value
-    if (section === undefined || this.preference === section.preference) return
+    if (section === undefined) return
+    const raw = section.appearance ?? ''
+    const config = parseAppearance(raw)
+    const changed = this.preference !== section.preference || (config !== undefined && this.appearanceRaw !== raw)
+    if (!changed) return
     this.preference = section.preference
+    if (config) {
+      this.appearanceRaw = raw
+      this.appearance = config
+    }
     this.publish()
   }
 
@@ -314,8 +349,9 @@ export class ThemeRuntime {
    * Without layers the registered definition passes through by identity.
    */
   private composeActive(active: ThemeDefinition): ThemeDefinition {
-    if (this.overrides.size === 0) return active
-    const tokens: ThemeTokens = { ...active.tokens }
+    const appearance = appearanceTokens(this.appearance, active.colorScheme)
+    if (this.overrides.size === 0 && Object.keys(appearance).length === 0) return active
+    const tokens: ThemeTokens = { ...active.tokens, ...appearance }
     for (const layer of [...this.overrides.values()].sort((a, b) => a.seq - b.seq)) {
       for (const [name, modes] of Object.entries(layer.tokens)) {
         tokens[name] = modes[active.colorScheme]
@@ -328,6 +364,7 @@ export class ThemeRuntime {
     this.revision += 1
     this.snapshot = this.buildSnapshot()
     this.ctx.emit('theme/change', this.snapshot)
+    for (const listener of this.listeners) listener()
   }
 }
 
@@ -389,6 +426,13 @@ export function apply(ctx: ClientContext): void {
   ctx.provide('theme', theme)
 
   ctx.effect(() => ctx.locale.register(SETTINGS_NS, { zh, en, es }), 'ui-theme: settings row dictionaries')
+
+  const t = ctx.locale.bind(SETTINGS_NS)
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section', id: 'appearance', order: 15,
+    label: () => t('appearance.title'), locale: SETTINGS_NS,
+    inject: () => ({ theme }),
+  }, AppearancePage))
 
   const store = createAppearanceRowStore()
   let bound: BoundActions<typeof store> | undefined
