@@ -456,6 +456,23 @@ describe('HARDNESS inline artifact renderer', () => {
     expect(frame.getAttribute('srcdoc')).not.toContain('img-src data: blob: https: http:')
   })
 
+  it('edits HTML only on apply and restores the source without granting external image consent', () => {
+    render(<HardnessArtifactNodeView {...props({
+      artifactId: 'editor-page', mime: 'text/html', title: 'HTML editor',
+      data: '<h1>Original</h1>',
+    })} />)
+    const frame = screen.getByTitle('HTML editor')
+    fireEvent.click(screen.getByRole('button', { name: 'Editar HTML' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Código HTML' }), {
+      target: { value: '<h1>Editado</h1>' },
+    })
+    expect(frame.getAttribute('srcdoc')).toContain('<h1>Original</h1>')
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar a vista previa' }))
+    expect(frame.getAttribute('srcdoc')).toContain('<h1>Editado</h1>')
+    fireEvent.click(screen.getByRole('button', { name: 'Restaurar original' }))
+    expect(frame.getAttribute('srcdoc')).toContain('<h1>Original</h1>')
+  })
+
   it('does not reuse outbound-image consent after executable HTML content changes', () => {
     const first = props({
       artifactId: 'changing-page', mime: 'text/html', title: 'Changing preview',

@@ -72,13 +72,18 @@ export function parseDiagramSpec(value: unknown): DiagramSpec | null {
     || (p.kind !== undefined && !kinds.includes(p.kind as DiagramKind))
     || !Array.isArray(p.nodes) || p.nodes.length < 2 || p.nodes.length > 70) return null
 
+  const automatic = (p.kind === 'flowchart' || p.kind === 'mindmap' || p.kind === 'network')
+    && p.nodes.every((node: unknown) => isRecord(node) && (node.shape === undefined || node.shape === 'rectangle' || node.shape === 'diamond'))
+    && (p.edges === undefined || (Array.isArray(p.edges) && p.edges.every((edge: unknown) =>
+      isRecord(edge) && edge.via === undefined && edge.fromPort === undefined && edge.toPort === undefined)))
   const ids = new Set<string>()
   for (const node of p.nodes) {
     if (!isRecord(node) || !only(node, ['id', 'label', 'x', 'y', 'shape', 'detail'])
       || !short(node.id, 80) || ids.has(node.id)
       || !short(node.label, 100)
-      || !within(node.x, node.shape === 'point' ? 0 : 95, node.shape === 'point' ? 1000 : 905)
-      || !within(node.y, node.shape === 'point' ? 0 : 80, node.shape === 'point' ? 620 : 520)
+      || (!(automatic && node.x === undefined && node.y === undefined)
+        && (!within(node.x, node.shape === 'point' ? 0 : 95, node.shape === 'point' ? 1000 : 905)
+          || !within(node.y, node.shape === 'point' ? 0 : 80, node.shape === 'point' ? 620 : 520)))
       || (node.shape !== undefined && !shapes.includes(node.shape as DiagramShape))
       || (node.detail !== undefined && !short(node.detail, 650))) return null
     ids.add(node.id)
@@ -99,24 +104,37 @@ export function parseDiagramSpec(value: unknown): DiagramSpec | null {
             && within(point.x, 0, 1000) && within(point.y, 0, 620))))) return null
     }
   }
-  return value as unknown as DiagramSpec
+  return { ...value, props: { ...p, nodes: p.nodes.map((node: Record<string, unknown>) =>
+    node.x === undefined ? { ...node, x: 500, y: 300 } : node) } } as unknown as DiagramSpec
 }
 
-// Fit ordinary acyclic flows to their topology; preserve authored clinical junctions and routes.
+// Layout only semantic graphs; never move clinical junctions or authored routes.
 function layoutFlow(p: DiagramSpec['props']): readonly DiagramNode[] {
-  if (p.kind !== 'flowchart' || p.nodes.some(n => n.shape === 'point' || n.shape === 'circle' || n.shape === 'square')
-    || (p.edges ?? []).some(e => e.via?.length || e.fromPort || e.toPort)) return p.nodes
+  if ((p.kind !== 'flowchart' && p.kind !== 'mindmap' && p.kind !== 'network')
+    || p.nodes.some(n => n.shape === 'point' || n.shape === 'circle' || n.shape === 'square')
+    || (p.edges ?? []).some(e => e.via !== undefined || e.fromPort || e.toPort)) return p.nodes
   const edges = p.edges ?? []
-  if (!edges.length) return p.nodes
   const pending = new Set(p.nodes.map(n => n.id))
   const ranks = new Map<string, number>()
+  // Break cycles deterministically for ranking; all original edges are still rendered.
   while (pending.size) {
     const ready = [...pending].filter(id => edges.every(e => e.to !== id || ranks.has(e.from)))
-    if (!ready.length) return p.nodes
-    for (const id of ready) {
-      ranks.set(id, Math.max(0, ...edges.filter(e => e.to === id).map(e => (ranks.get(e.from) ?? 0) + 1)))
+    const batch = ready.length ? ready : [...pending].slice(0, 1)
+    for (const id of batch) {
+      ranks.set(id, Math.max(0, ...edges.filter(e => e.to === id && ranks.has(e.from))
+        .map(e => (ranks.get(e.from) ?? 0) + 1)))
       pending.delete(id)
     }
+  }
+  if (p.kind === 'mindmap' && p.nodes.length <= 9) {
+    const root = p.nodes.find(n => !edges.some(e => e.to === n.id)) ?? p.nodes[0]
+    const leaves = p.nodes.filter(n => n.id !== root?.id)
+    const radius = Math.max(360, leaves.length * 70)
+    return p.nodes.map((node) => {
+      if (node.id === root?.id) return { ...node, x: 500, y: 500 }
+      const angle = 2 * Math.PI * leaves.indexOf(node) / leaves.length - Math.PI / 2
+      return { ...node, x: 500 + Math.cos(angle) * radius, y: 500 + Math.sin(angle) * radius }
+    })
   }
   const rows = new Map<number, DiagramNode[]>()
   for (const node of p.nodes) {
@@ -126,7 +144,7 @@ function layoutFlow(p: DiagramSpec['props']): readonly DiagramNode[] {
     rows.set(rank, row)
   }
   return [...rows.entries()].flatMap(([rank, row]) => row.map((node, i) => ({
-    ...node, x: (i - (row.length - 1) / 2) * 340 + 500, y: 100 + rank * 230,
+    ...node, x: (i - (row.length - 1) / 2) * 350 + 500, y: 100 + rank * 260,
   })))
 }
 
@@ -166,21 +184,61 @@ function anchor(node: DiagramNode, port: DiagramPort, flow = false): { x: number
   }
 }
 
-function downloadSvg(svg: SVGSVGElement | null, title: string): void {
-  if (svg === null) return
+function fileStem(title: string): string {
+  return title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/gi, '-').slice(0, 70) || 'diagrama'
+}
+
+function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  window.setTimeout(() => { URL.revokeObjectURL(url) }, 1000)
+}
+
+function svgSource(svg: SVGSVGElement): string {
   const clone = svg.cloneNode(true) as SVGSVGElement
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
   clone.setAttribute('width', (svg.getAttribute('viewBox') ?? '0 0 1000 620').split(' ')[2] ?? '1000')
   clone.setAttribute('height', (svg.getAttribute('viewBox') ?? '0 0 1000 620').split(' ')[3] ?? '620')
   clone.setAttribute('font-family', 'system-ui, sans-serif')
-  const xml = new XMLSerializer().serializeToString(clone)
-  const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = (title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/gi, '-').slice(0, 70) || 'diagrama') + '.svg'
-  link.click()
-  window.setTimeout(() => { URL.revokeObjectURL(url) }, 1000)
+  clone.setAttribute('color', getComputedStyle(svg).color)
+  clone.removeAttribute('style')
+  return new XMLSerializer().serializeToString(clone)
+}
+
+function downloadSvg(svg: SVGSVGElement | null, title: string): void {
+  if (svg === null) return
+  saveBlob(new Blob([svgSource(svg)], { type: 'image/svg+xml;charset=utf-8' }), fileStem(title) + '.svg')
+}
+
+async function downloadPng(svg: SVGSVGElement, title: string): Promise<void> {
+  const viewBox = (svg.getAttribute('viewBox') ?? '0 0 1000 620').split(' ').map(Number)
+  const width = viewBox[2] ?? 1000
+  const height = viewBox[3] ?? 620
+  const scale = Math.min(2, 4096 / Math.max(width, height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(width * scale))
+  canvas.height = Math.max(1, Math.round(height * scale))
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Canvas no disponible.')
+  const url = URL.createObjectURL(new Blob([svgSource(svg)], { type: 'image/svg+xml;charset=utf-8' }))
+  try {
+    const img = new Image()
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => { resolve() }
+      img.onerror = () => { reject(new Error('No se pudo rasterizar el diagrama.')) }
+      img.src = url
+    })
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    const blob = await new Promise<Blob | null>((resolve) => { canvas.toBlob(resolve, 'image/png') })
+    if (!blob) throw new Error('No se pudo crear el PNG.')
+    saveBlob(blob, fileStem(title) + '.png')
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }
 
 /**
@@ -194,13 +252,17 @@ export function DiagramSurface({ spec, onAction }: {
   readonly onAction?: CanvasAction | undefined
 }) {
   const p = spec.props
-  const flow = p.kind === 'flowchart'
+  const flow = p.kind === 'flowchart' || p.kind === 'mindmap' || p.kind === 'network'
   const nodes = layoutFlow(p)
   const auto = nodes !== p.nodes
   const [selected, setSelected] = useState(flow ? '' : p.nodes.find(n => n.shape !== 'point')?.id ?? p.nodes[0]?.id ?? '')
   const [showElements, setShowElements] = useState(!flow)
+  const [exportError, setExportError] = useState('')
   const left = Math.min(...nodes.map(n => n.x - dimensions(n, auto).x)) - 35
-  const right = Math.max(...nodes.map(n => n.x + dimensions(n, auto).x)) + 35
+  const nodeRight = Math.max(...nodes.map(n => n.x + dimensions(n, auto).x))
+  const backEdges = auto && p.kind !== 'mindmap' ? (p.edges ?? []).filter(e =>
+    (nodes.find(n => n.id === e.from)?.y ?? 0) >= (nodes.find(n => n.id === e.to)?.y ?? 0)) : []
+  const right = nodeRight + 35 + backEdges.length * 16
   const top = Math.min(...nodes.map(n => n.y - dimensions(n, auto).y)) - 25
   const bottom = Math.max(...nodes.map(n => n.y + dimensions(n, auto).y)) + 25
   const viewBox = auto ? `${left} ${top} ${right - left} ${bottom - top}` : '0 0 1000 620'
@@ -214,11 +276,23 @@ export function DiagramSurface({ spec, onAction }: {
   return <section className={css.root} data-phoenix-diagram={p.id} data-diagram-kind={p.kind ?? 'other'}>
     <header className={css.header}>
       <div><h3>{p.title}</h3>{p.subtitle && <p>{p.subtitle}</p>}</div>
-      <button type="button" className={css.export} onClick={() => { downloadSvg(svgRef.current, p.title) }}>Exportar SVG</button>
+      <div className={css.exportActions}>
+        <button type="button" className={css.export} onClick={() => { downloadSvg(svgRef.current, p.title) }}>Exportar SVG</button>
+        <button type="button" className={css.export} onClick={() => {
+          const svg = svgRef.current
+          if (!svg) return
+          setExportError('')
+          void downloadPng(svg, p.title).catch(() => { setExportError('No se pudo exportar el PNG. Usa SVG o vuelve a intentarlo.') })
+        }}>PNG</button>
+        <button type="button" className={css.export} onClick={() => {
+          saveBlob(new Blob([JSON.stringify(spec, null, 2)], { type: 'application/json;charset=utf-8' }), fileStem(p.title) + '.json')
+        }}>JSON</button>
+      </div>
     </header>
+    {exportError && <p role="alert" className={css.note}>{exportError}</p>}
     <div className={css.layout}>
       <div className={css.canvas}>
-        <svg ref={svgRef} viewBox={viewBox} style={auto ? { maxWidth: Math.max(320, right - left) } : undefined} role="img" aria-label={'Diagrama: ' + p.title}
+        <svg ref={svgRef} viewBox={viewBox} style={auto ? { width: Math.max(320, right - left), maxWidth: 'none' } : undefined} role="img" aria-label={'Diagrama: ' + p.title}
           xmlns="http://www.w3.org/2000/svg" className={css.svg}>
           <defs><marker id={arrowId} markerWidth="10" markerHeight="10" refX="8" refY="3"
             orient="auto" markerUnits="strokeWidth"><path d="M0 0 L8 3 L0 6" fill="none" stroke="#64748b" strokeWidth="1.6"/></marker></defs>
@@ -228,18 +302,28 @@ export function DiagramSurface({ spec, onAction }: {
             const from = byId.get(edge.from)
             const to = byId.get(edge.to)
             if (from === undefined || to === undefined) return null
-            const start = anchor(from, edge.fromPort ?? (auto ? 'bottom' : 'center'), auto)
-            const end = anchor(to, edge.toPort ?? (auto ? 'top' : 'center'), auto)
+            const radial = auto && p.kind === 'mindmap' && nodes.length <= 9
+            const backIndex = backEdges.indexOf(edge)
+            const horizontal = Math.abs(to.x - from.x) > Math.abs(to.y - from.y)
+            const outPort = radial ? (horizontal ? (to.x > from.x ? 'right' : 'left') : (to.y > from.y ? 'bottom' : 'top')) : backIndex >= 0 ? 'right' : 'bottom'
+            const inPort = radial ? (horizontal ? (to.x > from.x ? 'left' : 'right') : (to.y > from.y ? 'top' : 'bottom')) : backIndex >= 0 ? 'right' : 'top'
+            const start = anchor(from, edge.fromPort ?? (auto ? outPort : 'center'), auto)
+            const end = anchor(to, edge.toPort ?? (auto ? inPort : 'center'), auto)
             const mid = (start.y + end.y) / 2
-            const positions = auto ? [start, { x: start.x, y: mid }, { x: end.x, y: mid }, end]
-              : [start, ...(edge.via ?? []), end]
+            const lane = nodeRight + 20 + backIndex * 16
+            const positions = radial ? [start, end]
+              : backIndex >= 0 ? [start, { x: lane, y: start.y }, { x: lane, y: end.y }, end]
+                : auto ? [start, { x: start.x, y: mid }, { x: end.x, y: mid }, end]
+                  : [start, ...(edge.via ?? []), end]
             const points = positions.map(point => `${point.x},${point.y}`).join(' ')
             return <g key={`${edge.from}:${edge.to}:${index}`}>
               <polyline points={points} fill="none" stroke="#64748b" strokeWidth={auto ? 2 : 3.2}
                 strokeLinecap="round" strokeLinejoin="round"
                 strokeDasharray={edge.kind === 'dashed' ? '8 7' : undefined}
-                markerEnd={edge.kind === 'arrow' ? `url(#${arrowId})` : undefined}/>
+                markerEnd={(edge.kind === 'arrow' || (auto && p.kind === 'flowchart' && edge.kind === undefined)) ? `url(#${arrowId})` : undefined}/>
               {edge.label && <title>{edge.label}</title>}
+              {edge.label && auto && <text x={(start.x + end.x) / 2} y={mid - 8}
+                textAnchor="middle" fontSize="12" fill="currentColor">{edge.label}</text>}
             </g>
           })}
           {nodes.map((node) => {
