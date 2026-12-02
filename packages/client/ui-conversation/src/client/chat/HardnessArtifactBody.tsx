@@ -334,7 +334,7 @@ function sandboxDocument(html: string, executable: boolean, gameDiagnostics = fa
     : ''
   // Failed calculation handlers must not silently masquerade as a working app.
   // Run this only inside script-capable, isolated HTML forms (not static docs).
-  const formRuntimeErrors = themedForm && executable && !gameDiagnostics
+  const formRuntimeErrors = themedForm && executable
     ? '<script>(function(){var shown=0;function report(reason){if(shown++>2)return;'
       + 'function display(){if(!document.body)return;var notice=document.createElement("p");'
       + 'notice.setAttribute("role","alert");notice.setAttribute("data-phoenix-form-error","true");'
@@ -397,7 +397,7 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
       secondary: token('--dsw-alias-label-secondary', '#746961'),
       border: token('--dsw-alias-border-subtle', '#dfd6ce'),
       accent: token('--dsw-alias-state-info-primary', '#ea5b22'),
-      scheme: (document.documentElement.getAttribute('data-theme') ?? document.body?.getAttribute('data-theme')
+      scheme: (document.documentElement.getAttribute('data-theme') ?? document.body.getAttribute('data-theme')
         ?? document.documentElement.getAttribute('data-appearance') ?? '').toLowerCase().includes('dark')
         || root.colorScheme.includes('dark') ? 'dark' : 'light',
     }
@@ -416,10 +416,10 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
     observer.observe(document.documentElement, {
       attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-appearance'],
     })
-    if (document.body) observer.observe(document.body, {
+    observer.observe(document.body, {
       attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-appearance'],
     })
-    return () => observer.disconnect()
+    return () => { observer.disconnect() }
   }, [runScripts])
 
   const measureStaticDocument = (): void => {
@@ -427,7 +427,7 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
     const frame = frameRef.current
     const documentElement = frame?.contentDocument?.documentElement
     const body = frame?.contentDocument?.body
-    if (documentElement === undefined || documentElement === null || body === undefined || body === null) return
+    if (documentElement === undefined || body === undefined) return
     const measure = (): void => {
       setFrameHeight(Math.max(
         1,
@@ -452,16 +452,16 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
         onClick={() => { setApprovedExternalImagesFor(value => value === html ? undefined : html) }}>
         {allowExternalImages ? 'Bloquear imágenes externas' : 'Cargar imágenes externas'}
       </button>}
-    <iframe
-      ref={frameRef}
-      className={styles.frame}
-      title={title}
-      srcDoc={srcDoc}
-      sandbox={runScripts ? 'allow-scripts' : 'allow-same-origin'}
-      referrerPolicy="no-referrer"
-      style={{ height: Math.max(frameHeight, minimumHeight) }}
-      onLoad={() => { measureStaticDocument(); syncTheme() }}
-    />
+      <iframe
+        ref={frameRef}
+        className={styles.frame}
+        title={title}
+        srcDoc={srcDoc}
+        sandbox={runScripts ? 'allow-scripts' : 'allow-same-origin'}
+        referrerPolicy="no-referrer"
+        style={{ height: Math.max(frameHeight, minimumHeight) }}
+        onLoad={() => { measureStaticDocument(); syncTheme() }}
+      />
     </div>
   )
 }
@@ -608,7 +608,9 @@ function GodotWebGamePreview({ payload, title }: { readonly payload: HardnessArt
           style={{ width: '100%', minHeight: 480, height: 'min(70vh, 720px)', border: 0 }}
         />
       </div>
-      <p className={styles.note}>Proyecto Godot original: el paquete se ha comprobado, pero la experiencia de juego, los gráficos y el sonido requieren pruebas reales.</p>
+      <p className={styles.note}>
+        Proyecto Godot original: el paquete se ha comprobado, pero la experiencia de juego, los gráficos y el sonido requieren pruebas reales.
+      </p>
     </section>
   )
 }
@@ -702,7 +704,7 @@ function GameStudioPreview({ html, title }: { readonly html: string; readonly ti
       </div>
       {libraryOpen && (
         <dialog ref={dialogRef} className={styles.gameLibraryDialog} aria-label="Biblioteca de juegos"
-          onCancel={event => { event.preventDefault(); closeLibrary() }}
+          onCancel={(event) => { event.preventDefault(); closeLibrary() }}
           onClose={() => { setLibraryOpen(false) }}>
           <div className={styles.gameLibraryHeading}>
             <h3>Biblioteca de juegos</h3>
