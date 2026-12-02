@@ -44,6 +44,8 @@ interface CognitiveNeeds {
   readonly contextRecovery: boolean
   readonly explicitExplore: boolean
   readonly promptExperiment: boolean
+  readonly freshReview: boolean
+  readonly cognitiveAudit: boolean
 }
 
 function activeTurnSignals(agent: Pick<Agent, 'session'> | undefined): TurnSignals {
@@ -109,14 +111,14 @@ const CHANGE_REQUEST = keywordPattern(
 )
 const CHANGE_REQUEST_ES = keywordPattern(
   'crear', 'escribe', 'redacta', 'implementa', 'corrige', 'edita', 'cambia', 'modifica', 'repara', 'genera',
-  'produce', 'disena', 'publica', 'envia', 'programa', 'configura', 'despliega', 'elimina', 'actualiza',
+  'arregla', 'arreglar', 'revisar', 'produce', 'disena', 'publica', 'envia', 'programa', 'configura', 'despliega', 'elimina', 'actualiza',
 )
 const REPORTED_FAILURE = keywordPattern(
   'debug', 'debugging', 'troubleshoot', 'broken', 'doesnt work', 'not working', 'failed', 'failure', 'error',
   'diagnose', 'root cause',
 )
 const REPORTED_FAILURE_ES = keywordPattern(
-  'depura', 'depuracion', 'soluciona', 'fallo', 'error', 'diagnostica', 'causa raiz',
+  'depura', 'depuracion', 'soluciona', 'fallo', 'error', 'diagnostica', 'causa raiz', 'causas', 'no funciona',
 )
 const PRIOR_CASE = keywordPattern(
   'remember', 'memory', 'previous', 'prior', 'last time', 'again', 'same issue', 'history', 'past case', 'similar case',
@@ -154,7 +156,10 @@ function needsFor(text: string, failed: boolean): CognitiveNeeds {
   const offlineExperiment = OFFLINE_EXPERIMENT.test(request)
   const candidateEvaluation = CANDIDATE_EVALUATION.test(request) && CANDIDATE.test(request)
   const promptExperiment = PROMPT_REFERENCE.test(request) && (offlineExperiment || candidateEvaluation)
-  return { grounding, verification, recovery, caseSearch, contextRecovery, explicitExplore, promptExperiment }
+  const freshReview = /\b(?:independent review|fresh review|independent verification|revision independiente|verificacion independiente|elephant[- ]goldfish)\b/u.test(request)
+  const cognitiveAudit = /\b(?:auditor\w*|telemetr\w*|trace|traza|receipt|recibo)\b/u.test(request)
+    && /\b(?:cognitiv\w*|reasoningbank|reflexion|elephant[- ]goldfish|superpowers|rlm|dspy|gepa|graphiti)\b/u.test(request)
+  return { grounding, verification, recovery, caseSearch, contextRecovery, explicitExplore, promptExperiment, freshReview, cognitiveAudit }
 }
 
 function workerAgent(agent: Pick<Agent, 'session'> | undefined): boolean {
@@ -182,8 +187,8 @@ export function renderAdaptiveCognitiveGuidance(
 
   const needs = needsFor(text, failed)
   const toolGuideNeeded = cognitiveExecutionAvailable
-    && (needs.contextRecovery || needs.explicitExplore || needs.promptExperiment)
-  if (!needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded) return ''
+    && (needs.contextRecovery || needs.explicitExplore || needs.promptExperiment || needs.freshReview)
+  if (!needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded && !needs.cognitiveAudit && !needs.freshReview) return ''
 
   const local = providerFor(assembly) === 'phoenix-local'
   const guidance: string[] = []
@@ -229,6 +234,12 @@ export function renderAdaptiveCognitiveGuidance(
     )
   }
 
+  if (needs.freshReview) {
+    guidance.push(cognitiveExecutionAvailable
+      ? 'For a substantive artifact with authorized evidence and budget, invoke phoenix_cognitive_execute operation "review" using the original criteria and no prior reviewer conclusions. Use the actual returned findings; do not treat them as approval.'
+      : 'Fresh-worker review is not available in this scope; report the limitation, never label self-review independent.')
+  }
+  if (needs.cognitiveAudit) guidance.push('Audit actual current-turn tool call/result pairs and execution IDs. Distinguish skill loading, planning, completed operations, failed calls and unavailable engines. Never infer named-engine execution from aliases, registration or prose.')
   return `<phoenix_cognitive_execution>\n${guidance.join(' ')}\n</phoenix_cognitive_execution>`
 }
 
