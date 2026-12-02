@@ -184,11 +184,27 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     children: { 'settings.general.item': { kind: 'list', scope: 'root' } },
   }, GeneralSection))
+  const taskSettingsRpc = connection as unknown as {
+    rpc: { call(channel: string, endpoint: string, payload: unknown): Promise<{ ok: true; value: unknown } | { ok: false; error: { message: string } }> }
+  }
+  const taskPolicy = async (endpoint: string, payload: unknown) => {
+    const reply = await taskSettingsRpc.rpc.call('/phoenix-tasks', endpoint, payload)
+    if (!reply.ok) throw new Error(reply.error.message)
+    const value = reply.value
+    if (value === null || typeof value !== 'object' || !('enabled' in value) || typeof value.enabled !== 'boolean'
+      || !('catchUpBatch' in value) || typeof value.catchUpBatch !== 'number') throw new Error('Invalid scheduler settings')
+    return { enabled: value.enabled, catchUpBatch: value.catchUpBatch }
+  }
+  const taskSettings = {
+    readSettings: () => taskPolicy('settings', {}),
+    saveSettings: (settings: { enabled: boolean; catchUpBatch: number }) => taskPolicy('settings-update', settings),
+  }
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
     id: 'tasks',
     order: 48,
     label: 'Tareas y automatizaciones',
+    inject: () => taskSettings,
   }, TaskSettingsSection))
   const history: VersionHistorySectionInjected = {
     readUpdateState: async () => {
