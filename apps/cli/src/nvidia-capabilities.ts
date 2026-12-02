@@ -1,7 +1,8 @@
 /** Optional NVIDIA capability bridge; never runs during normal PHOENIX startup. */
+import { freemem } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { dshHomePath } from '@phoenix-ai/dsh-home-paths'
 
@@ -59,12 +60,12 @@ export function verifyNvidiaSkill(path: string, certificate: string, pin: string
   if (!lstatSync(certificate).isFile()) throw new Error('Trust anchor must be a regular file')
   const digest = createHash('sha256').update(readFileSync(certificate)).digest('hex')
   if (digest !== pin.toLowerCase()) throw new Error('NVIDIA trust anchor pin mismatch')
-  const result = runner('model_signing', ['verify', 'certificate', path, '--signature', join(path, 'skill.oms.sig'), '--certificate-chain', certificate])
+  const result = runner('model_signing', ['verify', 'certificate', path, '--signature', join(path, 'skill.oms.sig'), '--certificate_chain', certificate])
   if (!result.ok) throw new Error('Strict OMS verification failed or verifier unavailable')
   return name
 }
 
-/** Explicit installation into the existing user skill root, no rewriting and no overwrite. */
+/** Explicit installation into the dedicated managed NVIDIA skill root, no rewriting and no overwrite. */
 export function installNvidiaSkill(source: string, certificate: string, pin: string, root: string, runner: Runner = run): string {
   const name = verifyNvidiaSkill(source, certificate, pin, runner)
   const target = join(root, name)
@@ -104,13 +105,62 @@ export function nvidiaSandboxProbe(name: string, runner: Runner = run) {
   return { reachable: true, executionPassed: result.ok && result.output.split(/\r?\n/u).includes('PHOENIX_NVIDIA_PROBE') }
 }
 
-const usage = 'dsh nvidia doctor | data-probe | sandbox-probe NAME | verify SKILL_DIR CERT SHA256 | install SKILL_DIR CERT SHA256'
+/** Read-only route advice; existing ORION/HARDNESS must still admit and lease resources. */
+export function chooseNvidiaRoute(freeRamMiB: number, freeVramMiB: number, requiredMiB: number, verifiedBackend: boolean) {
+  if (![freeRamMiB, freeVramMiB, requiredMiB].every(Number.isFinite) || requiredMiB <= 0 || freeRamMiB < 0 || freeVramMiB < 0) throw new Error('Invalid resource estimate')
+  if (verifiedBackend && freeRamMiB >= 2048 && freeVramMiB >= requiredMiB + 2048) return { backend: 'gpu', reason: 'verified backend with headroom' }
+  if (freeRamMiB >= requiredMiB + 2048) return { backend: 'cpu', reason: 'GPU unavailable or insufficient headroom' }
+  return { backend: 'defer', reason: 'insufficient free memory' }
+}
 
-export function runNvidiaCapabilities(args: string[]): number {
+/** Fetch official catalog metadata only. Never download or activate executable skill content. */
+export async function refreshNvidiaCatalog(root: string, request: typeof fetch = fetch) {
+  const response = await request('https://api.github.com/repos/NVIDIA/skills/git/trees/main?recursive=1', {
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'PHOENIX-NVIDIA-catalog' },
+    signal: AbortSignal.timeout(15_000), redirect: 'error',
+  })
+  if (!response.ok) throw new Error('Official NVIDIA catalog unavailable')
+  const data = await response.json() as { sha?: string; truncated?: boolean; tree?: Array<{ path: string; type: string }> }
+  if (!data.sha || !/^[a-f0-9]{40}$/u.test(data.sha) || data.truncated !== false || !Array.isArray(data.tree)) throw new Error('Incomplete NVIDIA catalog')
+  const signatures = new Set(data.tree.filter(item => item.type === 'blob' && item.path.endsWith('/skill.oms.sig')).map(item => dirname(item.path)))
+  const skills = data.tree.filter(item => item.type === 'blob' && /^skills\/(?:[a-z0-9_-]+\/)+SKILL\.md$/iu.test(item.path))
+    .map(item => ({ path: dirname(item.path), signaturePresent: signatures.has(dirname(item.path)), verified: false }))
+  if (skills.length === 0) throw new Error('Empty NVIDIA catalog')
+  const snapshot = { source: 'NVIDIA/skills', revision: data.sha, observedAt: new Date().toISOString(), skills }
+  mkdirSync(root, { recursive: true, mode: 0o700 })
+  const staging = mkdtempSync(join(root, '.catalog-'))
+  try {
+    const file = join(staging, 'catalog.json')
+    writeFileSync(file, JSON.stringify(snapshot, null, 2), { mode: 0o600 })
+    renameSync(file, join(root, 'catalog.json'))
+  } finally { rmSync(staging, { recursive: true, force: true }) }
+  return snapshot
+}
+
+export function nvidiaResourceAdvice(requiredMiB: number, verifiedBackend: boolean, runner: Runner = run) {
+  const result = runner('nvidia-smi', ['--query-gpu=memory.free', '--format=csv,noheader,nounits'])
+  const values = result.ok ? result.output.split(/\r?\n/u).map(value => /^\d+$/u.test(value.trim()) ? Number(value) : 0) : []
+  const freeVramMiB = Math.max(0, ...values)
+  const freeRamMiB = Math.floor(freemem() / 1024 / 1024)
+  return { freeRamMiB, freeVramMiB, ...chooseNvidiaRoute(freeRamMiB, freeVramMiB, requiredMiB, verifiedBackend) }
+}
+
+const usage = 'dsh nvidia doctor | catalog-sync | resource-advice MIB | data-probe | sandbox-probe NAME | verify SKILL_DIR CERT SHA256 | install SKILL_DIR CERT SHA256'
+
+export async function runNvidiaCapabilities(args: string[]): Promise<number> {
   try {
     const [command, first, second, third] = args
     if (!command || command === '--help' || command === '-h') { console.log(usage); return 0 }
     if (command === 'doctor' && args.length === 1) { console.log(JSON.stringify(nvidiaDoctor(), null, 2)); return 0 }
+    if (command === 'catalog-sync' && args.length === 1) {
+      console.log(JSON.stringify(await refreshNvidiaCatalog(dshHomePath('nvidia')), null, 2))
+      return 0
+    }
+    if (command === 'resource-advice' && args.length === 2 && first) {
+      // No persisted backend verification yet: refuse to claim GPU readiness.
+      console.log(JSON.stringify(nvidiaResourceAdvice(Number(first), false), null, 2))
+      return 0
+    }
     if (command === 'data-probe' && args.length === 1) {
       const result = nvidiaDataProbe()
       console.log(JSON.stringify(result, null, 2))
@@ -126,7 +176,7 @@ export function runNvidiaCapabilities(args: string[]): number {
       const certificate = resolve(second)
       const result = command === 'verify'
         ? verifyNvidiaSkill(path, certificate, third)
-        : installNvidiaSkill(path, certificate, third, dshHomePath('skills'))
+        : installNvidiaSkill(path, certificate, third, dshHomePath('nvidia', 'skills'))
       console.log(JSON.stringify({ verified: true, result }))
       return 0
     }

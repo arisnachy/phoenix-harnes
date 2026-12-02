@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { installNvidiaSkill, nvidiaDataProbe, nvidiaDoctor, nvidiaSandboxProbe, verifyNvidiaSkill } from '../src/nvidia-capabilities.ts'
+import { chooseNvidiaRoute, refreshNvidiaCatalog, installNvidiaSkill, nvidiaDataProbe, nvidiaDoctor, nvidiaSandboxProbe, verifyNvidiaSkill } from '../src/nvidia-capabilities.ts'
 
 const pass = () => ({ ok: true, elapsedMs: 1, output: '' })
 const fail = () => ({ ok: false, elapsedMs: 1, output: '' })
@@ -41,6 +41,28 @@ describe('optional NVIDIA capability bridge', () => {
       const target = installNvidiaSkill(source, cert, pin, root, pass)
       expect(readFileSync(join(target, 'SKILL.md'), 'utf8')).toBe(body)
       expect(() => installNvidiaSkill(source, cert, pin, root, pass)).toThrow(/already exists/)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('NVIDIA catalog and adaptive resource advice', () => {
+  it('never selects GPU without verified capability or memory headroom', () => {
+    expect(chooseNvidiaRoute(16000, 12000, 4000, true).backend).toBe('gpu')
+    expect(chooseNvidiaRoute(16000, 12000, 4000, false).backend).toBe('cpu')
+    expect(chooseNvidiaRoute(16000, 4500, 4000, true).backend).toBe('cpu')
+    expect(chooseNvidiaRoute(1000, 12000, 4000, true).backend).toBe('defer')
+  })
+  it('stores official metadata without treating signatures as verified', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'phoenix-nvidia-catalog-'))
+    try {
+      const snapshot = await refreshNvidiaCatalog(dir, async () => new Response(JSON.stringify({
+        sha: 'a'.repeat(40), truncated: false, tree: [
+          { type: 'blob', path: 'skills/test/SKILL.md' }, { type: 'blob', path: 'skills/test/skill.oms.sig' },
+        ],
+      })))
+      expect(snapshot.skills).toEqual([{ path: 'skills/test', signaturePresent: true, verified: false }])
+      await expect(refreshNvidiaCatalog(dir, async () => new Response(JSON.stringify({ truncated: true })))).rejects.toThrow()
+      expect(JSON.parse(readFileSync(join(dir, 'catalog.json'), 'utf8'))).toEqual(snapshot)
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })

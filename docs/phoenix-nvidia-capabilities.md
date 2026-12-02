@@ -1,6 +1,6 @@
 # Optional NVIDIA capabilities
 
-This additive bridge uses the existing launcher and user skill root; no normal boot side effects, new dependencies, drivers or services. Existing model providers, sandbox, GNOSIS, HARDNESS and ORION remain unchanged.
+This additive bridge uses the existing launcher and dedicated managed NVIDIA root; no normal boot side effects, new dependencies, drivers or services. Existing model providers, sandbox, GNOSIS, HARDNESS and ORION remain unchanged.
 
 Commands: `dsh nvidia doctor`, `dsh nvidia verify SKILL_DIR CERT SHA256`, `dsh nvidia install SKILL_DIR CERT SHA256`, `dsh nvidia data-probe`, `dsh nvidia sandbox-probe NAME`.
 
@@ -9,3 +9,7 @@ Use the official [NVIDIA skill signing instructions](https://docs.nvidia.com/ski
 Data-probe runs actual tiny cuDF and cuVS operations using the active Python executable. It reports failures and measured elapsed time, not speedup estimates. NVIDIA-smi reports actual device memory in MiB; CLI presence alone is not a usable runtime. OpenShell probe only reaches and executes a fixed echo in an existing named sandbox; it does not establish effective security policies. No automatic fallback to an unconfined sandbox.
 
 Scope of this increment: CLI bridge, native standard/code skill, direct tests. Remaining: managed upstream catalog synchronization and ongoing verification at skill dispatch; native OpenShell runtime policy adapter; production data/retrieval backends and resource leases; TensorRT/Dynamo/cuOpt service adapters; telemetry integration and hardware/Windows acceptance tests. Do not promote until ordinary CI and explicit real-runtime checks pass.
+
+## Managed catalog and load-time verification
+
+`dsh nvidia catalog-sync` retrieves only public upstream tree metadata and persists a complete snapshot. Signature presence is explicitly not verification. This command is on demand; a periodic scheduler is still pending. The managed directory is `$DSH_HOME/nvidia/skills` and is visible only when the operator configures PHOENIX_NVIDIA_CERTIFICATE and PHOENIX_NVIDIA_CERT_SHA256 with independently approved values. The filesystem provider rechecks strict OMS signatures both at discovery and load, refusing missing, modified or unsigned bundles. This does not constitute a security sandbox for later script execution or revoke already injected instructions. Ordinary skill roots remain untouched. `dsh nvidia resource-advice MIB` reports free RAM/VRAM and conservative CPU/defer advice; GPU admission is disabled until a verified backend receipt is wired into existing ORION resource leases. The policy function has tested GPU/CPU/defer branches.

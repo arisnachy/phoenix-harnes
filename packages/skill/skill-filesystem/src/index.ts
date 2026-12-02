@@ -9,6 +9,7 @@
  * @module @phoenix-ai/dsh-skill-filesystem
  */
 
+import { verifyManagedNvidiaSkill, matchesManagedNvidiaName } from './nvidia-verification.ts'
 import { access, lstat, readdir, readFile, stat } from 'node:fs/promises'
 import { unwatchFile, watchFile, type Stats } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -100,6 +101,7 @@ interface SkillRoot {
   skipSystem?: boolean
   projectRoot?: string
   trustedHost?: boolean
+  managedNvidia?: boolean
 }
 
 interface SkillRootEntry {
@@ -120,6 +122,7 @@ interface ParsedSkill {
 interface LocalLocator {
   path: string
   directory: string
+  managedNvidia?: boolean
 }
 
 interface ResolvedWatchConfig {
@@ -214,8 +217,9 @@ export class FileSystemSkillProvider implements SkillProvider {
    */
   async get(candidate: SkillCandidate, options: SkillLookupOptions): Promise<SkillDefinition | undefined> {
     const locator = candidate.locator as LocalLocator
-    const parsed = await parseSkillFile(locator.path, this.ctx, options.signal, candidate.source === 'bundled')
-    if (parsed === undefined) return undefined
+    if (locator.managedNvidia && !await verifyManagedNvidiaSkill(locator.directory, options.signal)) return undefined
+    const parsed = await parseSkillFile(locator.path, this.ctx, options.signal, candidate.source === 'bundled' || locator.managedNvidia === true)
+    if (parsed === undefined || (locator.managedNvidia && !matchesManagedNvidiaName(locator.directory, parsed.name))) return undefined
     return {
       name: parsed.name,
       description: parsed.description,
@@ -262,6 +266,10 @@ export class FileSystemSkillProvider implements SkillProvider {
         { path: join(this.dshHome, 'skills'), source: 'user-dsh', rank: USER_DSH_RANK, skipSystem: true },
         { path: join(this.agentsHome, 'skills'), source: 'user-agents', rank: USER_AGENTS_RANK },
       )
+    }
+    // Signed NVIDIA bundles have a dedicated lower-priority host-local root.
+    if (this.includeDefaultRoots && process.env.PHOENIX_NVIDIA_CERTIFICATE && process.env.PHOENIX_NVIDIA_CERT_SHA256) {
+      roots.push({ path: join(this.dshHome, 'nvidia', 'skills'), source: 'user-dsh', rank: OPENCLAW_MANAGED_RANK + 1, trustedHost: true, managedNvidia: true })
     }
     // Reuse OpenClaw/ClawHub SKILL.md files without copying or registering a second provider.
     // Skip missing roots so their parent home directory is not watched unnecessarily.
@@ -744,8 +752,9 @@ async function discoverRoot(root: SkillRoot, ctx: Context, provider: string): Pr
         ? { path: entry.path, directory: root.path }
         : undefined
     if (locator === undefined) continue
+    if (root.managedNvidia && (entry.type !== 'directory' || !await verifyManagedNvidiaSkill(locator.directory))) continue
     const parsed = await parseSkillFile(locator.path, ctx, undefined, root.trustedHost === true)
-    if (parsed === undefined) continue
+    if (parsed === undefined || (root.managedNvidia && !matchesManagedNvidiaName(locator.directory, parsed.name))) continue
     skills.push({
       name: parsed.name,
       description: parsed.description,
@@ -754,7 +763,7 @@ async function discoverRoot(root: SkillRoot, ctx: Context, provider: string): Pr
       provider,
       source: root.source,
       rank: root.rank,
-      locator,
+      locator: { ...locator, ...(root.managedNvidia ? { managedNvidia: true } : {}) },
       resourceBase: { kind: 'directory', path: locator.directory },
       path: locator.path,
       ...parsed.metadata !== undefined ? { metadata: parsed.metadata } : {},

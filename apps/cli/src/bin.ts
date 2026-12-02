@@ -137,7 +137,7 @@ if (rawArgs[0] === 'upstream-update') {
 
 if (rawArgs[0] === 'nvidia') {
   const { runNvidiaCapabilities } = await import('./nvidia-capabilities.ts')
-  process.exit(runNvidiaCapabilities(rawArgs.slice(1)))
+  process.exit(await runNvidiaCapabilities(rawArgs.slice(1)))
 }
 
 if (rawArgs[0] === 'doctor') {
