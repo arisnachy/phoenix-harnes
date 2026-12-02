@@ -16,7 +16,7 @@ import type { ComposerKeyboard, DraftAttachmentId, SessionInputResolver, Session
 import type { InputSubmitMode } from '../contract/composer-submission.ts'
 import type { PopupDismissFace } from './facade.ts'
 import { SessionInputShell } from './facade.ts'
-import { resolveFinixMessage, setFinixRecipient } from './finix-channel.ts'
+import { resolveFinixMessage, sendFinixMessage, setFinixRecipient } from './finix-channel.ts'
 import { ambientCommand, applyAmbientPreference } from '../skeleton/AmbientLiving.tsx'
 import type { ConnectionHandle } from '@phoenix-ai/dsh-api-remotes/client'
 
@@ -195,13 +195,8 @@ export class InputHub implements SessionInputResolver {
       if (imageIds.length > 0) return { kind: 'error', text: 'Finix todavía no admite imágenes en este canal; tu borrador y adjuntos se conservan.' }
       if (instruction.length === 0) return { kind: 'error', text: 'Escribe tu mensaje después de @finix.' }
       try {
-        signal.throwIfAborted()
         const connection = this.rootCtx.get('connection') as ConnectionHandle | undefined
-        if (!connection?.rpc) return { kind: 'error', text: 'Finix: Host desconectado.' }
-        const result = await connection.rpc.call('/phoenix-tasks', 'finix-chat', {
-          sessionId: session.sessionId, instruction,
-        }, signal)
-        if (!result.ok) return { kind: 'error', text: result.error.message }
+        await sendFinixMessage(connection, String(session.sessionId), instruction, signal)
         setFinixRecipient(String(session.sessionId), true)
         window.dispatchEvent(new Event('phoenix:open-companion'))
         return { kind: 'success' }
