@@ -104,6 +104,21 @@ describe('native cognitive execution', () => {
     expect(failed).toHaveBeenCalledTimes(1)
   })
 
+  it('reviews a real bounded artifact through a fresh worker without approving it', async () => {
+    const worker = vi.fn(async () => 'Evidence e shows a missing check.')
+    const input = { task: 'verify', artifact: 'candidate', criteria: ['check'],
+      evidence: [{ id: 'e', content: 'observed result' }] }
+    const result = await executeCognitiveOperation('review', input, worker, signal())
+    expect(result).toMatchObject({ operation: 'review', status: 'completed', calls: 1,
+      review: 'Evidence e shows a missing check.', evidenceIds: ['e'],
+      approved: false, independentTruthVerification: false })
+    expect(worker).toHaveBeenCalledTimes(1)
+    expect(worker.mock.calls).toHaveLength(1)
+    await expect(executeCognitiveOperation('review', { ...input, evidence: [] }, worker, signal()))
+      .rejects.toThrow('COGNITIVE_INVALID_LIST')
+    expect(worker).toHaveBeenCalledTimes(1)
+  })
+
   it('publishes the actual tool surface', () => {
     expect(createCognitiveExecutionTool().name).toBe('phoenix_cognitive_execute')
   })
