@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { SessionEvent } from '@phoenix-ai/dsh-session'
 import { parseScheduledTaskCreation } from '../src/proactivity-rpc-input.ts'
-import { COMPANION_LOCAL_MODEL, COMPANION_LOCAL_TOOLS, companionAvailableTools, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionEngineReceipts, companionEngineSummary } from '../src/companion-local-policy.ts'
+import { COMPANION_LOCAL_MODEL, COMPANION_LOCAL_TOOLS, companionAvailableTools, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionEngineReceipts, companionEngineSummary, companionCompilePlan } from '../src/companion-local-policy.ts'
 const payload = { title: 'Revisar proyecto', instruction: 'Revisa avances', runAt: '2026-11-28T10:00:00Z', delivery: 'work' }
 describe('local companion admission', () => {
   it('persists explicit local-only requests without changing ordinary tasks', () => {
@@ -69,5 +70,28 @@ describe('Finix engine execution evidence', () => {
     ])
     expect(companionEngineSummary(receipts)).not.toContain('secret')
     expect(companionEngineReceipts(events.slice(1))).toEqual([])
+  })
+})
+
+describe('Finix automatic compiler dispatch', () => {
+  it('uses the real tool pipeline with only catalog dependency IDs', async () => {
+    const execute = vi.fn(async () => ({ isError: false, value: '{"valid":true}' }))
+    const agent = { ctx: { tools: { schemas: () => [{ name: 'phoenix_amplifier' }], execute } } } as unknown as Agent
+    const plan = companionCognitivePlan('Diagnostica el error privado')
+    const signal = new AbortController().signal
+    expect(await companionCompilePlan(plan, agent, signal)).toMatchObject({ engine: 'phoenix_amplifier/compile', status: 'completed' })
+    expect(execute).toHaveBeenCalledOnce()
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ name: 'phoenix_amplifier', agent, signal, arguments: expect.objectContaining({ operation: 'compile' }) }))
+    expect(JSON.stringify(execute.mock.calls)).not.toContain('error privado')
+  })
+  it('does not fabricate success when the compiler is missing or rejects execution', async () => {
+    const execute = vi.fn(async () => ({ isError: true }))
+    const agent = { ctx: { tools: { schemas: () => [], execute } } } as unknown as Agent
+    const plan = companionCognitivePlan('Verifica la evidencia')
+    const signal = new AbortController().signal
+    expect(await companionCompilePlan(plan, agent, signal)).toMatchObject({ status: 'unavailable' })
+    expect(execute).not.toHaveBeenCalled()
+    const available = { ctx: { tools: { schemas: () => [{ name: 'phoenix_amplifier' }], execute } } } as unknown as Agent
+    expect(await companionCompilePlan(plan, available, signal)).toMatchObject({ status: 'failed' })
   })
 })
