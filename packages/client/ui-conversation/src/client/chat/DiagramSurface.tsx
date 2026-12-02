@@ -183,21 +183,61 @@ function anchor(node: DiagramNode, port: DiagramPort, flow = false): { x: number
   }
 }
 
-function downloadSvg(svg: SVGSVGElement | null, title: string): void {
-  if (svg === null) return
+function fileStem(title: string): string {
+  return title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/gi, '-').slice(0, 70) || 'diagrama'
+}
+
+function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  window.setTimeout(() => { URL.revokeObjectURL(url) }, 1000)
+}
+
+function svgSource(svg: SVGSVGElement): string {
   const clone = svg.cloneNode(true) as SVGSVGElement
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
   clone.setAttribute('width', (svg.getAttribute('viewBox') ?? '0 0 1000 620').split(' ')[2] ?? '1000')
   clone.setAttribute('height', (svg.getAttribute('viewBox') ?? '0 0 1000 620').split(' ')[3] ?? '620')
   clone.setAttribute('font-family', 'system-ui, sans-serif')
-  const xml = new XMLSerializer().serializeToString(clone)
-  const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = (title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/gi, '-').slice(0, 70) || 'diagrama') + '.svg'
-  link.click()
-  window.setTimeout(() => { URL.revokeObjectURL(url) }, 1000)
+  clone.setAttribute('color', getComputedStyle(svg).color)
+  clone.removeAttribute('style')
+  return new XMLSerializer().serializeToString(clone)
+}
+
+function downloadSvg(svg: SVGSVGElement | null, title: string): void {
+  if (svg === null) return
+  saveBlob(new Blob([svgSource(svg)], { type: 'image/svg+xml;charset=utf-8' }), fileStem(title) + '.svg')
+}
+
+async function downloadPng(svg: SVGSVGElement, title: string): Promise<void> {
+  const viewBox = (svg.getAttribute('viewBox') ?? '0 0 1000 620').split(' ').map(Number)
+  const width = viewBox[2] ?? 1000
+  const height = viewBox[3] ?? 620
+  const scale = Math.min(2, 4096 / Math.max(width, height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(width * scale))
+  canvas.height = Math.max(1, Math.round(height * scale))
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Canvas no disponible.')
+  const url = URL.createObjectURL(new Blob([svgSource(svg)], { type: 'image/svg+xml;charset=utf-8' }))
+  try {
+    const img = new Image()
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => { resolve() }
+      img.onerror = () => { reject(new Error('No se pudo rasterizar el diagrama.')) }
+      img.src = url
+    })
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    const blob = await new Promise<Blob | null>(resolve => { canvas.toBlob(resolve, 'image/png') })
+    if (!blob) throw new Error('No se pudo crear el PNG.')
+    saveBlob(blob, fileStem(title) + '.png')
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }
 
 /**
@@ -216,6 +256,7 @@ export function DiagramSurface({ spec, onAction }: {
   const auto = nodes !== p.nodes
   const [selected, setSelected] = useState(flow ? '' : p.nodes.find(n => n.shape !== 'point')?.id ?? p.nodes[0]?.id ?? '')
   const [showElements, setShowElements] = useState(!flow)
+  const [exportError, setExportError] = useState('')
   const left = Math.min(...nodes.map(n => n.x - dimensions(n, auto).x)) - 35
   const nodeRight = Math.max(...nodes.map(n => n.x + dimensions(n, auto).x))
   const backEdges = auto && p.kind !== 'mindmap' ? (p.edges ?? []).filter(e =>
@@ -234,8 +275,20 @@ export function DiagramSurface({ spec, onAction }: {
   return <section className={css.root} data-phoenix-diagram={p.id} data-diagram-kind={p.kind ?? 'other'}>
     <header className={css.header}>
       <div><h3>{p.title}</h3>{p.subtitle && <p>{p.subtitle}</p>}</div>
-      <button type="button" className={css.export} onClick={() => { downloadSvg(svgRef.current, p.title) }}>Exportar SVG</button>
+      <div className={css.exportActions}>
+        <button type="button" className={css.export} onClick={() => { downloadSvg(svgRef.current, p.title) }}>Exportar SVG</button>
+        <button type="button" className={css.export} onClick={() => {
+          const svg = svgRef.current
+          if (!svg) return
+          setExportError('')
+          void downloadPng(svg, p.title).catch(() => { setExportError('No se pudo exportar el PNG. Usa SVG o vuelve a intentarlo.') })
+        }}>PNG</button>
+        <button type="button" className={css.export} onClick={() => {
+          saveBlob(new Blob([JSON.stringify(spec, null, 2)], { type: 'application/json;charset=utf-8' }), fileStem(p.title) + '.json')
+        }}>JSON</button>
+      </div>
     </header>
+    {exportError && <p role="alert" className={css.note}>{exportError}</p>}
     <div className={css.layout}>
       <div className={css.canvas}>
         <svg ref={svgRef} viewBox={viewBox} style={auto ? { width: Math.max(320, right - left), maxWidth: 'none' } : undefined} role="img" aria-label={'Diagrama: ' + p.title}
