@@ -118,3 +118,19 @@ export function resolveFinixMessage(text: string, sessionId: string): string | u
   if (/^\s*[@/]/u.test(text)) return undefined
   return isFinixRecipient(sessionId) ? text.trim() : undefined
 }
+
+/** Submit through the same resident Host channel, without changing the main composer recipient.
+ * @param connection - Current Host connection.
+ * @param sessionId - Actual conversation identity.
+ * @param instruction - Direct companion instruction.
+ * @param signal - Cancellation signal for admission.
+ */
+export async function sendFinixMessage(connection: ConnectionHandle | undefined, sessionId: string, instruction: string, signal: AbortSignal): Promise<void> {
+  const message = instruction.trim()
+  if (message.length === 0) throw new Error('Escribe un mensaje para Finix.')
+  if (message.length > 6000) throw new Error('El mensaje de Finix admite hasta 6000 caracteres.')
+  signal.throwIfAborted()
+  if (!connection?.rpc) throw new Error('Finix: Host desconectado.')
+  const result = await connection.rpc.call('/phoenix-tasks', 'finix-chat', { sessionId, instruction: message }, signal)
+  if (!result.ok) throw new Error(result.error.message)
+}

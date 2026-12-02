@@ -53,7 +53,7 @@ const SessionBodyOutlet = memo(function SessionBodyOutlet({
 
 export function ConversationRoot({
   sessionId, useSession, useSessions, useWorkspaces, useInput, inputActions, useComposerBlock, useUserProfile,
-  useProactivityAttention, recordAttention, setSidebarFocus, loadFinixOutput, renderSlot, renderSlotChain, selectWorkspace, t,
+  useProactivityAttention, recordAttention, setSidebarFocus, loadFinixOutput, submitFinixMessage, renderSlot, renderSlotChain, selectWorkspace, t,
 }: ConversationRootProps) {
   const ambient = useAmbientSeason()
   const openState = useSession(s => s.openState)
@@ -580,6 +580,7 @@ export function ConversationRoot({
           available={activeApplication === 'general' && !visualActive} hero={hero}
           team={renderSlot('conversation.side.activity', {})}
           onToggle={() => setCompanionOpen(value => !value)}
+          {...(sessionId === undefined || submitFinixMessage === undefined ? {} : { composerSession: String(sessionId), submitMessage: submitFinixMessage })}
           {...(loadFinixOutput === undefined || activeApplication !== 'general' || visualActive ? {} : { loadOutput: loadFinixOutput })} />
       </div>
 
