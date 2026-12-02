@@ -12,6 +12,34 @@ function fixedIds(...ids: string[]) {
 }
 
 describe('HARDNESS ProactivityEngine', () => {
+  it('edits a durable ordinary task and queues its next occurrence without duplicating its identity', async () => {
+    const store = new MemoryProactivityStore()
+    const execute = vi.fn(async () => ({ summary: 'done' }))
+    const engine = new ProactivityEngine(store, { execute }, { id: fixedIds('edited') })
+    const task = await engine.create({ title: 'Before', instruction: 'Old', runAt: new Date(Date.now() + 3600000).toISOString(), createdBy: 'user' })
+    const changed = await engine.update(task.id, { title: 'After', instruction: 'New', catchUp: 'skip' })
+    expect(changed.id).toBe(task.id)
+    expect(changed.instruction).toBe('New')
+    expect(changed.catchUp).toBe('skip')
+    const queued = await engine.runNow(task.id)
+    expect(queued.status).toBe('scheduled')
+    expect(execute).not.toHaveBeenCalled()
+    const restarted = new ProactivityEngine(store, { execute })
+    await restarted.runDue(new Date(Date.now() + 1000))
+    expect(execute).toHaveBeenCalledOnce()
+    expect((await restarted.get(task.id))?.status).toBe('completed')
+    expect((await restarted.list()).length).toBe(1)
+    await expect(restarted.runNow(task.id)).rejects.toThrow()
+  })
+
+  it('rejects ordinary edits to concealed and system tasks', async () => {
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
+    const future = new Date(Date.now() + 3600000).toISOString()
+    const hidden = await engine.create({ title: 'Hidden', instruction: 'Secret', runAt: future, visibility: 'surprise', createdBy: 'harness' })
+    const system = await engine.create({ title: 'System', instruction: 'Internal', runAt: future, createdBy: 'system' })
+    await expect(engine.update(hidden.id, { title: 'changed' })).rejects.toThrow()
+    await expect(engine.runNow(system.id)).rejects.toThrow()
+  })
   it('exposes only the already-loaded visible task snapshot without I/O', async () => {
     const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) }, { id: fixedIds('visible', 'hidden') })
     const before = engine.peek({ now: new Date('2026-09-13T12:00:00.000Z') })
