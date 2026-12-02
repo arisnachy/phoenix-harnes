@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/phoenix-cognitive-execution.md
-phoenix-cognitive-execution.md: 67f7f73346ebe68cde2a452c3482bf5845a31f6b
-phoenix-cognitive-execution.zh.md: 1949a0043199333b99827891a288682d404a1e30
+phoenix-cognitive-execution.md: afcce515f3292fa438c9b4ac8bab90e49ad5d975
+phoenix-cognitive-execution.zh.md: 5e35f16618e08141c3813102f9fbe9f86298a8d5
