@@ -601,6 +601,10 @@ export async function relayNativeOllamaChat(
       }
       const tail = (buffer + decoder.decode()).trim()
       if (tail.length > 0) onChunk(JSON.parse(tail) as NativeChatChunk)
+    } catch (error) {
+      // Releasing the reader alone leaves Ollama generating after a rejected stream.
+      await reader.cancel().catch(() => undefined)
+      throw error
     } finally {
       reader.releaseLock()
     }

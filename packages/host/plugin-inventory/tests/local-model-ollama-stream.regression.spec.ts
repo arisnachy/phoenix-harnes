@@ -620,6 +620,27 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     })
   })
 
+  it('cancels the live Ollama stream after receiving malformed NDJSON', async () => {
+    let upstreamClosed = false
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.once('close', () => { upstreamClosed = true })
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      response.write('not valid JSON\n')
+      // Keep generating until the bridge cancels the abandoned stream.
+    })
+    const proxy = await startProxy(ollama, 10_000)
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: true, messages: [{ role: 'user', content: 'hola' }],
+      }),
+    })
+    expect(result.ok).toBe(false)
+    await result.text()
+    await expect.poll(() => upstreamClosed).toBe(true)
+  })
+
   it('returns a bounded timeout error rather than waiting five minutes on a hung native service', async () => {
     const ollama = await serve((_request, _response) => {
       // Simulate an Ollama daemon accepting a request without returning headers.
