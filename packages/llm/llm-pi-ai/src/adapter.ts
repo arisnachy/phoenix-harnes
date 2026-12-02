@@ -597,8 +597,8 @@ export class PiAiAdapter extends LlmAdapter {
         throw new LlmError(
           options.provider === 'phoenix-local'
             ? `Phoenix Local: la solicitud requiere aproximadamente ${fitted.estimatedTokens} tokens de entrada. `
-              + `El modelo seleccionado admite ${fitted.inputBudgetTokens} tokens de entrada para este turno (ventana ${model.contextWindow}). `
-              + 'El contexto no cabe de forma segura; revisa el desglose antes de cambiar el modelo.' + localDetails
+              + `Phoenix dispone de ${fitted.inputBudgetTokens} tokens de entrada para este turno (ventana operativa de ${model.contextWindow}). `
+              + 'Revisa el desglose para ver qué ocupa el contexto.' + localDetails
             : `pi-ai request for "${model.id}" still needs ~${fitted.estimatedTokens} input tokens after context fitting; `
               + `the safe input budget is ${fitted.inputBudgetTokens} tokens`,
           CONTEXT_WINDOW_EXCEEDED_CODE,

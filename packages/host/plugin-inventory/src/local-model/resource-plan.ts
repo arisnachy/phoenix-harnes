@@ -23,9 +23,8 @@ export function planLocalOllamaResources(
   const pressure = free < Math.max(2 * GiB, total * 0.08)
   const moderate = free < Math.max(4 * GiB, total * 0.15)
   const resident = model.residentContextWindow
-  // Reuse a measured existing allocation instead of changing num_ctx on every
-  // turn. Never enlarge beyond the current admission ceiling or under pressure.
-  const reuse = !pressure && Number.isSafeInteger(resident) && resident !== undefined
+  // Reusing a measured allocation avoids reloading the already resident model.
+  const reuse = Number.isSafeInteger(resident) && resident !== undefined
     && resident >= minimum && resident <= ceiling
     && (model.residentBytes ?? 0) > 0
   return {
@@ -34,15 +33,15 @@ export function planLocalOllamaResources(
   }
 }
 
-/** Preserve a measured resident window when physical RAM still has headroom.
- * This does not count GPU memory as additional free RAM, nor predict a new
- * allocation based on compressed artifact size. New growth uses the normal
- * conservative cold-memory estimate.
+/** Admit an Ollama context using the measured allocation and available RAM.
+ * Already resident weights are accounted for by the OS free-memory reading.
+ * With known KV geometry, only additional context consumes that headroom.
  * @param coldContext - Context affordable on a cold load.
  * @param nativeContext - Known model architecture limit, if available.
  * @param resident - Existing measured allocation from the same exact tag.
  * @param freeRamBytes - Fresh OS memory measurement.
  * @param totalRamBytes - Physical host memory.
+ * @param kvBytesPerToken - Estimated model KV bytes per token, when known.
  * @returns Effective context cap for the current model.
  */
 export function retainResidentContext(
@@ -51,12 +50,18 @@ export function retainResidentContext(
   resident: Pick<LocalModelCatalogEntry, 'residentBytes' | 'residentContextWindow'> | undefined,
   freeRamBytes: number,
   totalRamBytes: number,
+  kvBytesPerToken?: number,
 ): number {
   if (!resident || nativeContext === undefined || !Number.isSafeInteger(nativeContext)
-    || nativeContext <= 0 || !Number.isFinite(freeRamBytes) || !Number.isFinite(totalRamBytes)
-    || freeRamBytes < Math.max(2 * GiB, totalRamBytes * 0.08)) return coldContext
+    || nativeContext <= 0 || !Number.isFinite(freeRamBytes) || !Number.isFinite(totalRamBytes)) return coldContext
   const window = resident.residentContextWindow
   if (window === undefined || !Number.isSafeInteger(window) || window <= 0
     || (resident.residentBytes ?? 0) <= 0) return coldContext
-  return Math.max(coldContext, Math.min(nativeContext, window))
+  const perToken = kvBytesPerToken !== undefined && Number.isFinite(kvBytesPerToken) && kvBytesPerToken > 0
+    ? Math.max(32_768, kvBytesPerToken)
+    : undefined
+  const reserve = Math.max(2 * GiB, totalRamBytes * 0.08, freeRamBytes * 0.25)
+  const headroom = Math.max(0, freeRamBytes - reserve)
+  const growth = perToken === undefined ? 0 : Math.floor(headroom / perToken / 4096) * 4096
+  return Math.max(coldContext, Math.min(nativeContext, window + growth))
 }
