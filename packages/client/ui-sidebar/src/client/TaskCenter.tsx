@@ -275,7 +275,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
   })
   const activeCount = tasks.filter(task => task.status === 'scheduled' || task.status === 'running').length
 
-  const visible = ordered.filter(task => {
+  const visible = ordered.filter((task) => {
     const active = task.status === 'scheduled' || task.status === 'running'
     return (filter === 'all' || (filter === 'active' ? active : task.status === filter))
       && task.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
@@ -341,7 +341,8 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                   <h3>{editing !== null ? 'Editar tarea' : companion ? 'Delegar a Fénix' : 'Nueva tarea'}</h3>
                   <button type="button" className={css.refresh} disabled={busy} onClick={() => { setCreating(false); setEditing(null) }}>Cerrar</button>
                 </div>
-                {companion && <p>Modelo local de PHOENIX · investigación y preparación. Las acciones externas y modelos superiores requieren una revisión separada.</p>}
+                {companion && <p>Modelo local de PHOENIX · investigación y preparación.
+                Las acciones externas y modelos superiores requieren una revisión separada.</p>}
                 <label>{companion ? 'Qué debe hacer Fénix' : 'Qué debe hacer Kira'}
                   <textarea required maxLength={6000} rows={4} value={instruction} onChange={(event) => { setInstruction(event.target.value) }}
                     placeholder="Describe el trabajo, sus fuentes y qué resultado esperas." />
@@ -352,7 +353,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                     placeholder="Ej. Revisar avances de mi proyecto" />
                 </label>
                 {editing !== null && <label>Nueva fecha (opcional; vacía conserva la actual)
-                  <input type="datetime-local" value={runAt} onChange={event => { setRunAt(event.target.value) }} />
+                  <input type="datetime-local" value={runAt} onChange={(event) => { setRunAt(event.target.value) }} />
                 </label>}
                 {editing === null && <>
                   <div className={css.twoColumns}>
@@ -385,7 +386,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                   </label>}
                 </>}
                 <label>Si PHOENIX estuvo apagado
-                  <select value={catchUp} onChange={event => { setCatchUp(event.target.value as typeof catchUp) }}>
+                  <select value={catchUp} onChange={(event) => { setCatchUp(event.target.value as typeof catchUp) }}>
                     <option value="latest">Recuperar la última ejecución</option><option value="all">Recuperar todas (por lotes)</option><option value="skip">Omitir ejecuciones antiguas</option>
                   </select>
                 </label>
@@ -415,7 +416,8 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
           </div>}
           {view === 'history' && <div className={css.tasks}>
             <div className={css.taskHeading}><h3>Historial de ejecuciones</h3><button type="button" className={css.refresh} onClick={() => { void refresh() }}>Actualizar</button></div>
-            {loading ? <p className={css.empty}>Cargando tareas…</p> : history.length === 0 ? <p className={css.empty}>Todavía no hay ejecuciones registradas.</p> : <ul className={css.list}>
+            {loading ? <p className={css.empty}>Cargando tareas…</p>
+              : history.length === 0 ? <p className={css.empty}>Todavía no hay ejecuciones registradas.</p> : <ul className={css.list}>
               {history.map(({ task, entry }, index) => <li key={`${task.id}:${entry.finishedAt}:${index}`} className={css.task}>
                 <div className={css.taskTop}><strong>{task.title}</strong><span>{entry.status}</span></div>
                 <p className={css.next}>{dateLabel(entry.finishedAt)}</p>
@@ -429,8 +431,8 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
               <button type="button" className={css.refresh} onClick={() => { void refresh() }}>Actualizar</button>
             </div>
             {tasks.length > 0 && <div className={css.filters}>
-              <input aria-label="Buscar tareas" placeholder="Buscar tareas…" value={search} onChange={event => { setSearch(event.target.value) }} />
-              <select aria-label="Filtrar tareas" value={filter} onChange={event => { setFilter(event.target.value) }}>
+              <input aria-label="Buscar tareas" placeholder="Buscar tareas…" value={search} onChange={(event) => { setSearch(event.target.value) }} />
+              <select aria-label="Filtrar tareas" value={filter} onChange={(event) => { setFilter(event.target.value) }}>
                 <option value="all">Todas</option><option value="active">Activas</option><option value="paused">En pausa</option>
                 <option value="failed">Fallidas</option><option value="completed">Completadas</option><option value="cancelled">Canceladas</option>
               </select>
