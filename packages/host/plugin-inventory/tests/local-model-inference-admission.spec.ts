@@ -196,7 +196,7 @@ describe('local inference admission', () => {
     })
     let admitted = false
     const pending = admission.acquire({ profile: profile('resident', 5), signal: new AbortController().signal })
-      .then(lease => { admitted = true; return lease })
+      .then((lease) => { admitted = true; return lease })
     await vi.advanceTimersByTimeAsync(100)
     expect(admitted).toBe(false)
     expect(sampleMemory).toHaveBeenCalledTimes(3)
@@ -248,7 +248,7 @@ describe('local inference admission', () => {
     })
     let admitted = false
     const pending = admission.acquire({ profile: profile('next'), signal: new AbortController().signal })
-      .then(lease => { admitted = true; return lease })
+      .then((lease) => { admitted = true; return lease })
     await vi.advanceTimersByTimeAsync(25)
     expect(admitted).toBe(false)
     free = 40
@@ -284,8 +284,9 @@ describe('local inference admission', () => {
     ]
     for (const sampleMemory of invalidSamples) {
       const admission = createInferenceAdmission({ sampleMemory, memoryRetryMs: 0 })
-      await expect(admission.acquire({ profile: profile('invalid'), signal: new AbortController().signal }))
-        .rejects.toMatchObject({ code: 'memory-pressure', message: expect.stringContaining('measurement is unavailable') })
+      const pending = admission.acquire({ profile: profile('invalid'), signal: new AbortController().signal })
+      await expect(pending).rejects.toMatchObject({ code: 'memory-pressure' })
+      await expect(pending).rejects.toThrow(/measurement is unavailable/)
     }
   })
 
@@ -298,7 +299,7 @@ describe('local inference admission', () => {
     const active = await admission.acquire({ profile: profile('active', 10), signal: new AbortController().signal })
     let granted = false
     const pending = admission.acquire({ profile: profile('larger', 60), signal: new AbortController().signal })
-      .then(lease => { granted = true; return lease })
+      .then((lease) => { granted = true; return lease })
     await Promise.resolve()
     expect(granted).toBe(false)
     free = 90
@@ -319,7 +320,7 @@ describe('local inference admission', () => {
     const failure = expect(first).rejects.toMatchObject({ code: 'memory-pressure' })
     let granted = false
     const second = admission.acquire({ profile: profile('second', 5), signal: new AbortController().signal })
-      .then(lease => { granted = true; return lease })
+      .then((lease) => { granted = true; return lease })
     free = 20
     await vi.advanceTimersByTimeAsync(10)
     expect(granted).toBe(false)
