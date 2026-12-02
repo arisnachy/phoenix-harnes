@@ -51,6 +51,28 @@ describe('display-to-voice adaptation', () => {
 })
 
 describe('VoiceRuntime event gate and asynchronous queue', () => {
+  it('keeps session narration silent by default and preserves explicit speech', async () => {
+    const { ctx, voice } = await mountVoice()
+    const speak = vi.fn(() => Promise.resolve())
+    voice.registerTextToSpeechProvider(provider('system', speak))
+    const event = { type: 'goal/judge', data: { id: 'finix', verdict: 'pass', summary: 'Hola' } }
+    const emit = ctx.emit.bind(ctx) as unknown as (name: string, session: unknown, event: unknown) => void
+    emit('session/event', {}, event)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(speak).not.toHaveBeenCalled()
+    expect(voice.announce({ kind: 'discovery', displayOutput: 'Habla ahora.' }).accepted).toBe(true)
+    await vi.waitFor(() => expect(speak).toHaveBeenCalledTimes(1))
+  })
+
+  it('allows automatic announcements only when explicitly enabled', async () => {
+    const { ctx, voice } = await mountVoice({ automaticAnnouncements: true })
+    const speak = vi.fn(() => Promise.resolve())
+    voice.registerTextToSpeechProvider(provider('system', speak))
+    const emit = ctx.emit.bind(ctx) as unknown as (name: string, session: unknown, event: unknown) => void
+    emit('session/event', {}, { type: 'goal/judge', data: { id: 'finix', verdict: 'pass', summary: 'Hola' } })
+    await vi.waitFor(() => expect(speak).toHaveBeenCalledTimes(1))
+  })
+
   it('does not enqueue ordinary execution events', async () => {
     const { voice } = await mountVoice()
     const speak = vi.fn(() => Promise.resolve())
