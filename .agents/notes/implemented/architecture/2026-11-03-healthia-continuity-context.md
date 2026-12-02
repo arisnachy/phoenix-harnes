@@ -1,12 +1,26 @@
-# 2026-11-03 HealthIA — clinic-local longitudinal context and verification
+# Agent Note: 2026-11-03 HealthIA — clinic-local longitudinal context and verification
+
+Status: implemented
 
 PHOENIX remains universal; changes are confined to the optional local HealthIA clinical pilot.
+
+## Problem
+
+Clinicians need a longitudinal view of local patient records without moving protected health information into universal chat or creating a parallel patient store.
 
 ## Decision
 
 Introduce a clinician-authorized **read projection** (not a new patient store) for `/health`, consolidating encounters, orders, prescriptions, follow-ups, appointments, observations and patient documents from the same encrypted SQLite repository. No PHI is routed into the universal chat or the unrelated `ctx.healthia` store.
 
 New numeric observations are physician-entered and initially **unverified**. The original patient- or document-sourced evidence is not silently converted into a diagnosis; physician confirmation is an authenticated auditable transition. Reading a PDF/image also records a separate reviewed-by / reviewed-at event. Concurrent edits use record version checks and retain the original encrypted bytes.
+
+## Alternatives considered
+
+Creating a new patient store or routing PHI through universal chat was rejected because the pilot already has an encrypted canonical repository and clinical authorization boundary.
+
+## Consequences
+
+The read projection reuses bounded local queries and preserves the original evidence and encrypted bytes, but it is not a unit-conversion engine, validated LIS, hospital-grade FHIR server, medical-device ingestion path, or approved clinical production system.
 
 ## Safety tradeoffs
 

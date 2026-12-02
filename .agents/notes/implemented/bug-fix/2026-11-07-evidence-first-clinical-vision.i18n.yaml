@@ -1,3 +1,6 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): git blob hashes
-2026-11-07-evidence-first-clinical-vision.md: feccff3e116c4a4cf8541fcf1de2a2d1e3b29fb3
-2026-11-07-evidence-first-clinical-vision.zh.md: b323cfa73af8d19e96b0d5bbf91fd1270e8042b7
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-07-evidence-first-clinical-vision.md
+2026-11-07-evidence-first-clinical-vision.md: 112117cb080fb14f0ade63721f757cba9c3ccea6
+2026-11-07-evidence-first-clinical-vision.zh.md: 231d3be048804e33c7f998e3c9c5be109cb956c9
