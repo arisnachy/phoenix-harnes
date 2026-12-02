@@ -231,6 +231,15 @@ describe('adaptive cognitive-execution guidance', () => {
     expect(render('Fix the workspace test.', { agent: delegated })).toBe('')
   })
 
+  it('discovers explicit cognitive audits and fresh reviews without claiming execution', () => {
+    const request = 'Auditoría de motores cognitivos y revisión independiente Elephant-Goldfish.'
+    expect(render(request)).toContain('operation "review"')
+    expect(render(request)).toContain('actual current-turn tool call/result pairs')
+    expect(render(request, {}, false)).toContain('Fresh-worker review is not available')
+    expect(render(request, {}, false)).not.toContain('phoenix_cognitive_execute')
+    expect(render('Ver causas y arreglar el problema.')).toContain('Diagnose the reported failure')
+  })
+
   it('registers the same dynamic section name and order with an exact disposer', () => {
     let registered: AdaptiveCognitiveSection | undefined
     let disposed = false
