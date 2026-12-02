@@ -36,3 +36,5 @@
 .root[data-diagram-kind=flowchart],.root[data-diagram-kind=mindmap],.root[data-diagram-kind=network]{border:0;padding:6px 0}
 .root[data-diagram-kind=mindmap] .svg,.root[data-diagram-kind=network] .svg{flex:none;height:auto}
 .root[data-diagram-kind=flowchart] .canvas,.root[data-diagram-kind=mindmap] .canvas,.root[data-diagram-kind=network] .canvas{justify-content:safe center}
+
+.exportActions{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
