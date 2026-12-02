@@ -40,7 +40,9 @@ describe('universal native diagrams / genograms', () => {
     expect(parseDiagramSpec({ ...spec, props: { ...spec.props, script: 'alert(1)' } })).toBeNull()
     expect(parseDiagramSpec({ ...spec, props: { ...spec.props, nodes: [...spec.props.nodes, spec.props.nodes[0]] } })).toBeNull()
     expect(parseDiagramSpec({ ...spec, props: { ...spec.props, edges: [{ from: 'p1', to: 'unknown' }] } })).toBeNull()
-    expect(parseDiagramSpec({ ...spec, props: { ...spec.props, nodes: [{ ...spec.props.nodes[0], x: Infinity }, ...spec.props.nodes.slice(1)] } })).toBeNull()
+    expect(parseDiagramSpec({
+      ...spec, props: { ...spec.props, nodes: [{ ...spec.props.nodes[0], x: Infinity }, ...spec.props.nodes.slice(1)] },
+    })).toBeNull()
     expect(parseDiagramSpec({ ...spec, props: { ...spec.props, edges: [{ from: 'p1', to: 'p2', via: [{ x: -1, y: 20 }] }] } })).toBeNull()
   })
 
@@ -90,5 +92,30 @@ describe('universal native diagrams / genograms', () => {
       expanded={false} title="Genograma roto" />)
     expect(screen.getByRole('alert').textContent).toMatch(/estructura inválida/)
     expect(document.querySelector('[data-phoenix-diagram]')).toBeNull()
+  })
+})
+
+describe('chat-first flowchart layout', () => {
+  it('uses the topology, wraps complete labels and hides the inspector initially', () => {
+    const spec = parseDiagramSpec({
+      component: 'diagram', version: 1, props: {
+        id: 'flow', title: 'Proceso', kind: 'flowchart',
+        nodes: [
+          { id: 'a', label: 'Comprender objetivo y límites', x: 500, y: 100 },
+          { id: 'b', label: 'Elegir pasos y herramientas', x: 500, y: 100 },
+          { id: 'c', label: 'Comprobar el resultado completo', x: 500, y: 100 },
+        ],
+        edges: [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }],
+      },
+    })!
+    const view = render(<DiagramSurface spec={spec} />)
+    const svg = screen.getByRole('img', { name: 'Diagrama: Proceso' })
+    expect(svg.getAttribute('viewBox')).not.toBe('0 0 1000 620')
+    expect(view.container.querySelectorAll('svg polyline')).toHaveLength(2)
+    expect(view.container.querySelectorAll('svg text tspan').length).toBeGreaterThan(3)
+    expect(view.container.querySelector('svg text')?.textContent).not.toContain('…')
+    expect(screen.queryByText('Elementos', { exact: true })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Elementos y detalles' }))
+    expect(screen.getByText('Elementos', { exact: true })).toBeTruthy()
   })
 })
