@@ -31,3 +31,8 @@
 .root[data-diagram-kind=flowchart] .layout>.export{align-self:flex-end}
 .details{border-top:1px solid var(--phoenix-ui-border,#ded8d0);padding-top:10px}
 .node:focus-visible{filter:drop-shadow(0 0 3px #64748b)}
+
+/* Preserve reading scale for large graphs; the viewport scrolls instead of shrinking text. */
+.root[data-diagram-kind=flowchart],.root[data-diagram-kind=mindmap],.root[data-diagram-kind=network]{border:0;padding:6px 0}
+.root[data-diagram-kind=mindmap] .svg,.root[data-diagram-kind=network] .svg{flex:none;height:auto}
+.root[data-diagram-kind=flowchart] .canvas,.root[data-diagram-kind=mindmap] .canvas,.root[data-diagram-kind=network] .canvas{justify-content:safe center}
