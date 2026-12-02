@@ -1,0 +1,139 @@
+/** Optional NVIDIA capability bridge; never runs during normal PHOENIX startup. */
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import { dshHomePath } from '@phoenix-ai/dsh-home-paths'
+
+type Result = { ok: boolean; elapsedMs: number; output: string }
+type Runner = (program: string, args: string[]) => Result
+
+function run(program: string, args: string[]): Result {
+  const start = Date.now()
+  const result = spawnSync(program, args, {
+    shell: false, windowsHide: true, encoding: 'utf8', timeout: 30_000,
+    maxBuffer: 256 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  return { ok: result.status === 0 && result.error === undefined,
+    elapsedMs: Date.now() - start, output: result.stdout?.trim() ?? '' }
+}
+
+const probes: ReadonlyArray<readonly [string, string, string[]]> = [
+  ['gpu', 'nvidia-smi', ['--query-gpu=name,memory.total,memory.free,driver_version', '--format=csv,noheader,nounits']],
+  ['openshellCli', 'openshell', ['--version']],
+  ['omsVerifier', 'model_signing', ['--help']],
+  ['python', 'python', ['--version']],
+]
+
+/** Probe presence only: a CLI version is not evidence of runtime confinement. */
+export function nvidiaDoctor(runner: Runner = run) {
+  return Object.fromEntries(probes.map(([name, program, args]) => {
+    const result = runner(program, args)
+    return [name, { available: result.ok, elapsedMs: result.elapsedMs,
+      ...(name === 'gpu' && result.ok ? { devices: result.output } : {}) }]
+  }))
+}
+
+function assertRegularTree(path: string): void {
+  const stat = lstatSync(path)
+  if (stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())) throw new Error('Unsupported skill filesystem entry')
+  if (stat.isDirectory()) for (const name of readdirSync(path)) assertRegularTree(join(path, name))
+}
+
+export function verifiedSkillName(path: string): string {
+  assertRegularTree(path)
+  const source = readFileSync(join(path, 'SKILL.md'), 'utf8')
+  const head = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(source)?.[1]
+  const names = head?.match(/^name:[ \t]*[a-z0-9]+(?:-[a-z0-9]+)*[ \t]*$/gmu)
+  if (names?.length !== 1 || (head?.match(/^name\s*:/gmu)?.length ?? 0) !== 1) throw new Error('Expected one canonical skill name')
+  const name = names[0]?.slice(5).trim()
+  if (!name || name.length > 64 || name !== basename(path)) throw new Error('Skill name must match its directory')
+  if (!lstatSync(join(path, 'skill.oms.sig')).isFile()) throw new Error('Missing detached OMS signature')
+  return name
+}
+
+/** Require an independently approved SHA-256 pin; do not trust a certificate beside downloaded content. */
+export function verifyNvidiaSkill(path: string, certificate: string, pin: string, runner: Runner = run): string {
+  const name = verifiedSkillName(path)
+  if (!/^[a-f0-9]{64}$/iu.test(pin)) throw new Error('An independently verified SHA-256 certificate pin is required')
+  if (!lstatSync(certificate).isFile()) throw new Error('Trust anchor must be a regular file')
+  const digest = createHash('sha256').update(readFileSync(certificate)).digest('hex')
+  if (digest !== pin.toLowerCase()) throw new Error('NVIDIA trust anchor pin mismatch')
+  const result = runner('model_signing', ['verify', 'certificate', path, '--signature', join(path, 'skill.oms.sig'), '--certificate-chain', certificate])
+  if (!result.ok) throw new Error('Strict OMS verification failed or verifier unavailable')
+  return name
+}
+
+/** Explicit installation into the existing user skill root, no rewriting and no overwrite. */
+export function installNvidiaSkill(source: string, certificate: string, pin: string, root: string, runner: Runner = run): string {
+  const name = verifyNvidiaSkill(source, certificate, pin, runner)
+  const target = join(root, name)
+  mkdirSync(root, { recursive: true, mode: 0o700 })
+  if (existsSync(target)) throw new Error('Skill already exists; no overwrite or automatic replacement')
+  const staging = mkdtempSync(join(dirname(root), '.nvidia-skill-'))
+  try {
+    const staged = join(staging, name)
+    cpSync(source, staged, { recursive: true, errorOnExist: true, force: false })
+    verifyNvidiaSkill(staged, certificate, pin, runner)
+    if (existsSync(target)) throw new Error('Skill already exists')
+    renameSync(staged, target)
+    return target
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
+  }
+}
+
+/** Execute a small actual GPU calculation, not just an import or package probe. */
+export function nvidiaDataProbe(runner: Runner = run) {
+  const checks = [
+    ['cuDF', 'import cudf; assert int(cudf.Series([1,2,3]).sum()) == 6'],
+    ['cuVS', 'import cupy as cp; from cuvs.neighbors import brute_force; x=cp.asarray([[0.,0.],[1.,1.]],dtype=cp.float32); i=brute_force.build(x,metric="sqeuclidean"); d,j=brute_force.search(i,x[:1],1); assert int(j[0,0]) == 0'],
+  ] as const
+  return Object.fromEntries(checks.map(([name, code]) => {
+    const result = runner('python', ['-I', '-c', code])
+    return [name, { passed: result.ok, elapsedMs: result.elapsedMs }]
+  }))
+}
+
+/** Test an existing, explicitly named sandbox; never start a gateway or relax a policy. */
+export function nvidiaSandboxProbe(name: string, runner: Runner = run) {
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/u.test(name)) throw new Error('Invalid sandbox name')
+  const status = runner('openshell', ['sandbox', 'get', name])
+  if (!status.ok) return { reachable: false, executionPassed: false }
+  const result = runner('openshell', ['sandbox', 'exec', '-n', name, '--', '/bin/echo', 'PHOENIX_NVIDIA_PROBE'])
+  return { reachable: true, executionPassed: result.ok && result.output.split(/\r?\n/u).includes('PHOENIX_NVIDIA_PROBE') }
+}
+
+const usage = 'dsh nvidia doctor | data-probe | sandbox-probe NAME | verify SKILL_DIR CERT SHA256 | install SKILL_DIR CERT SHA256'
+
+export function runNvidiaCapabilities(args: string[]): number {
+  try {
+    const [command, first, second, third] = args
+    if (!command || command === '--help' || command === '-h') { console.log(usage); return 0 }
+    if (command === 'doctor' && args.length === 1) { console.log(JSON.stringify(nvidiaDoctor(), null, 2)); return 0 }
+    if (command === 'data-probe' && args.length === 1) {
+      const result = nvidiaDataProbe()
+      console.log(JSON.stringify(result, null, 2))
+      return Object.values(result).every(item => item.passed) ? 0 : 1
+    }
+    if (command === 'sandbox-probe' && args.length === 2 && first) {
+      const result = nvidiaSandboxProbe(first)
+      console.log(JSON.stringify(result, null, 2))
+      return result.executionPassed ? 0 : 1
+    }
+    if ((command === 'verify' || command === 'install') && args.length === 4 && first && second && third) {
+      const path = resolve(first)
+      const certificate = resolve(second)
+      const result = command === 'verify'
+        ? verifyNvidiaSkill(path, certificate, third)
+        : installNvidiaSkill(path, certificate, third, dshHomePath('skills'))
+      console.log(JSON.stringify({ verified: true, result }))
+      return 0
+    }
+    console.error(usage)
+    return 2
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'NVIDIA operation failed')
+    return 1
+  }
+}
