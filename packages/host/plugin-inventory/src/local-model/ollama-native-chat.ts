@@ -581,6 +581,9 @@ export async function relayNativeOllamaChat(
     }
     const decoder = new TextDecoder()
     let buffer = ''
+    const previousTerminal: NativeChatChunk | undefined = terminal
+    const previousTextLength = visibleText.length
+    const previousToolCount = toolCalls.length
     resetTerminal()
     try {
       while (true) {
@@ -601,15 +604,21 @@ export async function relayNativeOllamaChat(
       }
       const tail = (buffer + decoder.decode()).trim()
       if (tail.length > 0) onChunk(JSON.parse(tail) as NativeChatChunk)
+      if (terminal === undefined) {
+        throw new NativeOllamaChatError('La transmisión de Ollama terminó sin evento final.', 502, 'ollama_truncated_stream')
+      }
     } catch (error) {
       // Releasing the reader alone leaves Ollama generating after a rejected stream.
       await reader.cancel().catch(() => undefined)
+      if (previousTerminal !== undefined && visibleText.length === previousTextLength && toolCalls.length === previousToolCount) {
+        // The optional pass sent nothing to the client. Keep the completed prefix
+        // and its original length stop without counting unreported usage.
+        terminal = previousTerminal
+        break
+      }
       throw error
     } finally {
       reader.releaseLock()
-    }
-    if (terminal === undefined) {
-      throw new NativeOllamaChatError('La transmisión de Ollama terminó sin evento final.', 502, 'ollama_truncated_stream')
     }
     if (pass === 0) {
       observeNativePromptTokens(request.model, request.promptChars, terminal.prompt_eval_count)
