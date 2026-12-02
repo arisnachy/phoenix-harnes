@@ -1,8 +1,8 @@
 # Agent Note: Stable Kira Lead identity across Phoenix Auto's Sol and Luna routes
 
-English | [中文](2026-10-15-kira-lead-identity-across-sol-luna.zh.md)
-
 Status: implemented
+
+English | [中文](2026-10-15-kira-lead-identity-across-sol-luna.zh.md)
 
 ## Problem
 

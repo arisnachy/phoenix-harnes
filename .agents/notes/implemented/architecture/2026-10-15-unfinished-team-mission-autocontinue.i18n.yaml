@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-10-15-unfinished-team-mission-autocontinue.md
-2026-10-15-unfinished-team-mission-autocontinue.md: bc9f78d9354d275a85116da066107f751a1cacc1
-2026-10-15-unfinished-team-mission-autocontinue.zh.md: 720a7799139dc3b82e3aee59f41005779b9c1c74
+2026-10-15-unfinished-team-mission-autocontinue.md: 81083b5f04d1820ab96fd2b89f5d07ebcd206e96
+2026-10-15-unfinished-team-mission-autocontinue.zh.md: 5899e3263e20342b6fdd243f1c7a23085c0e5104

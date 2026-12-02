@@ -1,8 +1,8 @@
 # Agent Note: Kira 轮次完成后恢复未完成的 Team 任务
 
-[English](2026-10-15-unfinished-team-mission-autocontinue.md) | 中文
-
 Status: implemented
+
+[English](2026-10-15-unfinished-team-mission-autocontinue.md) | 中文
 
 ## 问题
 

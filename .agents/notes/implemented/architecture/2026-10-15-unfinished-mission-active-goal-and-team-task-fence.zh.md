@@ -1,8 +1,8 @@
 # Agent Note: 持久 Goal 仍处于活动状态时防止 Team 提前关闭
 
-[English](2026-10-15-unfinished-mission-active-goal-and-team-task-fence.md) | 中文
-
 Status: implemented
+
+[English](2026-10-15-unfinished-mission-active-goal-and-team-task-fence.md) | 中文
 
 ## 问题
 

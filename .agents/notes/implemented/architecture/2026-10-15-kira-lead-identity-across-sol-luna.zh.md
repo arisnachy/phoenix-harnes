@@ -1,8 +1,8 @@
 # Agent Note: 在 Phoenix Auto 的 Sol 和 Luna 路径中保持 Kira Lead 身份稳定
 
-[English](2026-10-15-kira-lead-identity-across-sol-luna.md) | 中文
-
 Status: implemented
+
+[English](2026-10-15-kira-lead-identity-across-sol-luna.md) | 中文
 
 ## 问题
 
