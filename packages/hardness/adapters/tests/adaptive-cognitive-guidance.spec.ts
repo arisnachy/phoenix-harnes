@@ -248,3 +248,36 @@ describe('adaptive cognitive-execution guidance', () => {
     expect(disposed).toBe(true)
   })
 })
+
+describe('automatic cognitive receipt projection and operation discovery', () => {
+  it('reports canonical current-turn outcomes without the model requesting receipts', () => {
+    const events = [
+      { type: 'turn/start', seq: 0, time: 100, data: { turn: 1 } },
+      { type: 'tool/call', seq: 1, time: 110, data: { callId: 'old', name: 'phoenix_cognitive_execute' } },
+      { type: 'tool/result', seq: 2, time: 120, data: { message: { source: { callId: 'old' }, content: [{ type: 'text', text: 'old-secret' }] } } },
+      { type: 'turn/start', seq: 3, time: 130, data: { turn: 2 } },
+      { type: 'tool/call', seq: 4, time: 140, data: { callId: 'current', name: 'phoenix_cognitive_execute' } },
+      { type: 'tool/result', seq: 5, time: 150, data: { message: { source: { callId: 'current' }, content: [{ type: 'text', text: 'private-payload' }] } } },
+      { type: 'tool/call', seq: 6, time: 160, data: { callId: 'failed', name: 'read' } },
+      { type: 'tool/result', seq: 7, time: 170, data: { message: { source: { callId: 'failed' }, content: [{ type: 'text', isError: true }] } } },
+    ]
+    const result = render('What should we do next?', { agent: agent({ events }) }, false)
+    expect(result).toContain('returned=1, errors=1, unresolved=0, cognitive returns=1')
+    expect(result).not.toContain('private-payload')
+    expect(result).not.toContain('old-secret')
+    expect(result).toContain('not proof of an external effect')
+  })
+
+  it('makes deterministic operations discoverable without fresh workers', () => {
+    expect(render('Revisar las dependencias del proyecto.', {}, false)).toContain('phoenix_cognitive_execute schedule')
+    expect(render('Verifica el estado del sistema.', {}, false)).toContain('phoenix_cognitive_execute observe')
+    expect(render('Use deterministic checks.', {}, false)).not.toContain('phoenix_cognitive_execute solve')
+    expect(render('Use deterministic checks.')).toContain('phoenix_cognitive_execute solve')
+  })
+
+  it('recognizes Spanish infinitives and reported conflicts', () => {
+    const result = render('Arreglar los bloqueos y verificar los conflictos.')
+    expect(result).toContain('Verify requested changes against fresh evidence')
+    expect(result).toContain('Diagnose the reported failure from evidence')
+  })
+})

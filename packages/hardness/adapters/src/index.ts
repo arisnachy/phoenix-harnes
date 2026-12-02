@@ -592,7 +592,8 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
         }))
       }
       disposers.push(ctx.tools.register(createCognitiveWorkflowTool()))
-      if (subagents !== undefined) disposers.push(ctx.tools.register(createCognitiveExecutionTool(subagents)))
+      // Deterministic cognitive operations remain available without a fresh worker.
+      disposers.push(ctx.tools.register(createCognitiveExecutionTool(subagents)))
       disposers.push(installAdaptiveCognitiveGuidance(
         systemPrompt as unknown as AdaptiveCognitivePromptRegistrar,
         subagents !== undefined,

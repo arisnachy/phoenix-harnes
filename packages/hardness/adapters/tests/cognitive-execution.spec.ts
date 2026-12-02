@@ -1,9 +1,10 @@
+import type { SessionEvent } from '@phoenix-ai/dsh-session'
 import { describe, expect, it, vi } from 'vitest'
 import { CallId } from '@phoenix-ai/dsh-llm'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { ToolRunContext } from '@phoenix-ai/dsh-tools'
 import type { CognitiveWorkerRuntime } from '../src/cognitive-worker.ts'
-import { createCognitiveExecutionTool, executeCognitiveOperation } from '../src/cognitive-execution.ts'
+import { createCognitiveExecutionTool, executeCognitiveOperation, inspectCognitiveReceipts } from '../src/cognitive-execution.ts'
 
 const signal = () => new AbortController().signal
 
@@ -356,5 +357,310 @@ describe('bounded hierarchical reduction and prompt improvement', () => {
       ] } }, worker, signal())).rejects.toThrow('COGNITIVE_DUPLICATE_ID')
     }
     expect(worker).not.toHaveBeenCalled()
+  })
+})
+
+describe('explicit recursive analysis budget', () => {
+  it('reduces twelve leaves across two levels without dropping source identities', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>().mockResolvedValue('finding')
+    const units = Array.from({ length: 12 }, (_, i) => ({ id: `source-${i}`, content: 'text' }))
+    const result = await executeCognitiveOperation('analyze', { task: 'compare', units, maxCalls: 19 }, worker, signal())
+    expect(result).toMatchObject({ calls: 19, sourceCoverage: units.map(unit => unit.id), nativeContextExtended: false })
+    expect(worker).toHaveBeenCalledTimes(19)
+    for (const unit of units) expect(worker.mock.calls[18]?.[0]).toContain(JSON.stringify(unit.id))
+  })
+
+  it('rejects insufficient or malformed budgets before any inference', async () => {
+    const worker = vi.fn(async () => 'unused')
+    const units = Array.from({ length: 12 }, (_, i) => ({ id: `source-${i}`, content: 'text' }))
+    await expect(executeCognitiveOperation('analyze', { task: 'compare', units, maxCalls: 18 }, worker, signal()))
+      .rejects.toThrow('COGNITIVE_CALL_BUDGET_EXCEEDED')
+    for (const maxCalls of [0, 21, 3.5, '19', null]) {
+      await expect(executeCognitiveOperation('analyze', { task: 'compare', units, maxCalls }, worker, signal()))
+        .rejects.toThrow('COGNITIVE_INVALID_CALL_BUDGET')
+    }
+    expect(worker).not.toHaveBeenCalled()
+  })
+
+  it('extends explicit slicing only within the admitted call budget', async () => {
+    const worker = vi.fn(async () => 'finding')
+    const units = [{ id: 'large', content: 'x'.repeat(12 * 256) }]
+    const result = await executeCognitiveOperation('analyze', { task: 'compare', units, sliceBytes: 256, maxCalls: 19 }, worker, signal())
+    expect(result).toMatchObject({ calls: 19, fragmentCount: 12, sourceCoverage: ['large'] })
+    expect(worker).toHaveBeenCalledTimes(19)
+  })
+})
+
+describe('bounded source retrieval and literal evidence checks', () => {
+  const units = [
+    { id: 'a', content: 'Unrelated garden plants.' },
+    { id: 'b', content: 'The GPU has twelve gigabytes of memory.' },
+    { id: 'c', content: 'Storage is available.' },
+    { id: 'd', content: 'Unrelated device.' },
+  ]
+  const claim = { statement: 'GPU memory is twelve gigabytes', sourceId: 'b', quote: 'twelve gigabytes of memory' }
+  it('selects relevant context and explicitly reports omitted sources', async () => {
+    const worker = vi.fn(async () => JSON.stringify([claim]))
+    const result = await executeCognitiveOperation('ground', { task: 'GPU memory', units }, worker, signal())
+    expect(result).toMatchObject({ calls: 1, claims: [claim], selectedSourceIds: ['b', 'a', 'c'], omittedSourceIds: ['d'],
+      evidenceStatus: 'literal-matches-only', independentTruthVerification: false, nativeContextExtended: false })
+  })
+  it('retries fabricated quotes within adaptive budget', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce(JSON.stringify([{ ...claim, quote: 'invented quotation' }]))
+      .mockResolvedValueOnce(JSON.stringify([claim]))
+    expect(await executeCognitiveOperation('ground', { task: 'GPU memory', units }, worker, signal()))
+      .toMatchObject({ calls: 2, claims: [claim], rejectedClaims: 0, evidenceStatus: 'literal-matches-only' })
+  })
+  it('does not accept a quote from an omitted source or exceed instant budget', async () => {
+    const worker = vi.fn(async () => JSON.stringify([{ ...claim, sourceId: 'd', quote: 'Unrelated device.' }]))
+    expect(await executeCognitiveOperation('ground', { task: 'GPU memory', units, effort: 'instant' }, worker, signal()))
+      .toMatchObject({ calls: 1, claims: [], rejectedClaims: 1, evidenceStatus: 'insufficient-evidence' })
+  })
+  it('bounds malformed responses and rejects invalid effort before inference', async () => {
+    const worker = vi.fn(async () => 'not JSON')
+    expect(await executeCognitiveOperation('ground', { task: 'GPU memory', units, effort: 'deep' }, worker, signal()))
+      .toMatchObject({ calls: 3, claims: [], evidenceStatus: 'insufficient-evidence' })
+    await expect(executeCognitiveOperation('ground', { task: 'GPU memory', units, effort: 'unlimited' }, worker, signal()))
+      .rejects.toThrow('COGNITIVE_INVALID_EFFORT')
+    expect(worker).toHaveBeenCalledTimes(3)
+  })
+  it('stops on cancellation before retry', async () => {
+    const controller = new AbortController()
+    const worker = vi.fn(async () => { controller.abort(); return 'invalid' })
+    await expect(executeCognitiveOperation('ground', { task: 'GPU memory', units }, worker, controller.signal)).rejects.toThrow()
+    expect(worker).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('bounded cognitive strategy search', () => {
+  const checks = [
+    { id: 'a', kind: 'contains', expected: 'oracle-alpha' },
+    { id: 'b', kind: 'contains', expected: 'oracle-beta' },
+  ]
+  it('accepts a strictly better solution and stops on all supplied checks', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce('oracle-alpha').mockResolvedValueOnce('oracle-alpha oracle-beta')
+    expect(await executeCognitiveOperation('solve', { task: 'solve the task', checks, maxCalls: 4 }, worker, signal()))
+      .toMatchObject({ calls: 2, answer: 'oracle-alpha oracle-beta', passed: ['a', 'b'], failed: [],
+        verdict: 'all-supplied-checks-passed', independentTruthVerification: false })
+    for (const [prompt] of worker.mock.calls) {
+      expect(prompt).not.toContain('oracle-alpha')
+      expect(prompt).not.toContain('oracle-beta')
+    }
+  })
+  it('keeps the baseline when alternatives regress or tie', async () => {
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce('oracle-alpha').mockResolvedValueOnce('oracle-beta').mockResolvedValueOnce('wrong')
+    expect(await executeCognitiveOperation('solve', { task: 'solve', checks, maxCalls: 3 }, worker, signal()))
+      .toMatchObject({ calls: 3, answer: 'oracle-alpha', passed: ['a'], failed: ['b'], verdict: 'unresolved-checks',
+        attempts: [{ accepted: true }, { accepted: false }, { accepted: false }] })
+  })
+  it('supports exact and exclusion checks and a one-call budget', async () => {
+    const worker = vi.fn(async () => 'yes')
+    expect(await executeCognitiveOperation('solve', { task: 'decide', maxCalls: 1, checks: [
+      { id: 'exact', kind: 'exact', expected: 'yes' }, { id: 'exclude', kind: 'excludes', expected: 'no' },
+    ] }, worker, signal())).toMatchObject({ calls: 1, passed: ['exact', 'exclude'] })
+    await expect(executeCognitiveOperation('solve', { task: 'decide', checks, maxCalls: 5 }, worker, signal()))
+      .rejects.toThrow('COGNITIVE_INVALID_BUDGET')
+    expect(worker).toHaveBeenCalledTimes(1)
+  })
+  it('rejects invalid and duplicate checks before inference', async () => {
+    const worker = vi.fn(async () => 'unused')
+    await expect(executeCognitiveOperation('solve', { task: 'solve', checks: [checks[0], checks[0]] }, worker, signal())).rejects.toThrow('COGNITIVE_DUPLICATE_ID')
+    await expect(executeCognitiveOperation('solve', { task: 'solve', checks: [{ id: 'bad', kind: 'regex', expected: 'x' }] }, worker, signal())).rejects.toThrow('COGNITIVE_INVALID_CHECK')
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('stops on cancellation without declaring a successful solution', async () => {
+    const controller = new AbortController()
+    const worker = vi.fn(async () => { controller.abort(); return 'oracle-alpha' })
+    await expect(executeCognitiveOperation('solve', { task: 'solve', checks }, worker, controller.signal)).rejects.toThrow()
+    expect(worker).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('deterministic cognitive dependency scheduling', () => {
+  const tasks = [
+    { id: 'publish', dependencies: ['test', 'review'] },
+    { id: 'review', dependencies: ['build'] },
+    { id: 'build', dependencies: [] },
+    { id: 'test', dependencies: ['build'] },
+  ]
+  it('orders dependent tasks and identifies only currently ready work without model calls', async () => {
+    const worker = vi.fn(async () => 'unused')
+    expect(await executeCognitiveOperation('schedule', { tasks }, worker, signal())).toMatchObject({
+      calls: 0, waves: [['build'], ['review', 'test'], ['publish']], ready: ['build'],
+      blocked: ['publish', 'review', 'test'], completionEvidenceVerified: false, executionAuthorized: false,
+    })
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('recomputes ready work from reported completion references, not assumed success', async () => {
+    const worker = vi.fn(async () => 'unused')
+    expect(await executeCognitiveOperation('schedule', { tasks, completed: [{ id: 'build', evidence: 'receipt-1' }] }, worker, signal()))
+      .toMatchObject({ ready: ['review', 'test'], blocked: ['publish'], completed: ['build'], completionEvidenceVerified: false })
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('rejects cycles, missing dependencies, duplicate dependencies and inconsistent completions', async () => {
+    const worker = vi.fn(async () => 'unused')
+    for (const [raw, error] of [
+      [{ tasks: [{ id: 'a', dependencies: ['b'] }, { id: 'b', dependencies: ['a'] }] }, 'COGNITIVE_DEPENDENCY_CYCLE'],
+      [{ tasks: [{ id: 'a', dependencies: ['missing'] }] }, 'COGNITIVE_UNKNOWN_DEPENDENCY'],
+      [{ tasks: [{ id: 'a', dependencies: ['a', 'a'] }] }, 'COGNITIVE_DUPLICATE_DEPENDENCY'],
+      [{ tasks, completed: [{ id: 'publish', evidence: 'claim' }] }, 'COGNITIVE_INCONSISTENT_COMPLETION'],
+      [{ tasks, completed: [{ id: 'missing', evidence: 'claim' }] }, 'COGNITIVE_UNKNOWN_COMPLETION'],
+    ] as const) await expect(executeCognitiveOperation('schedule', raw, worker, signal())).rejects.toThrow(error)
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('honors cancellation and handles all tasks reported complete', async () => {
+    const worker = vi.fn(async () => 'unused')
+    const controller = new AbortController()
+    controller.abort()
+    await expect(executeCognitiveOperation('schedule', { tasks }, worker, controller.signal)).rejects.toThrow()
+    expect(await executeCognitiveOperation('schedule', { tasks, completed: tasks.map(task => ({ id: task.id, evidence: 'receipt-' + task.id })) }, worker, signal()))
+      .toMatchObject({ ready: [], blocked: [], waves: [], calls: 0 })
+    expect(worker).not.toHaveBeenCalled()
+  })
+})
+
+describe('bounded environment observation reconciliation', () => {
+  it('separates missing, stale, conflicting and reported values with zero inference', async () => {
+    const now = Date.now()
+    const worker = vi.fn(async () => 'unused')
+    const observations = [
+      { id: 'old', key: 'focus', source: 'uia', value: 'window-a', observedAt: now - 120_000 },
+      { id: 'a', key: 'network', source: 'probe-a', value: 'online', observedAt: now - 100 },
+      { id: 'b', key: 'network', source: 'probe-b', value: 'offline', observedAt: now - 100 },
+      { id: 'c', key: 'power', source: 'os', value: 'ac', observedAt: now - 100 },
+    ]
+    expect(await executeCognitiveOperation('observe', { keys: ['missing', 'focus', 'network', 'power'], observations }, worker, signal()))
+      .toMatchObject({ calls: 0, independentTruthVerification: false, executionAuthorized: false, observations: [
+        { key: 'missing', state: 'missing', sourceIds: [] },
+        { key: 'focus', state: 'stale', sourceIds: ['old'] },
+        { key: 'network', state: 'conflicting', sourceIds: ['a', 'b'] },
+        { key: 'power', state: 'reported', value: 'ac', sourceIds: ['c'] },
+      ] })
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('supersedes older observations only from the same observer', async () => {
+    const now = Date.now()
+    const worker = vi.fn(async () => 'unused')
+    const observations = [
+      { id: 'a', key: 'focus', source: 'uia', value: 'old', observedAt: now - 500 },
+      { id: 'b', key: 'focus', source: 'uia', value: 'new', observedAt: now - 100 },
+    ]
+    expect(await executeCognitiveOperation('observe', { keys: ['focus'], observations }, worker, signal()))
+      .toMatchObject({ observations: [{ key: 'focus', state: 'reported', value: 'new', sourceIds: ['b'] }] })
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('rejects future times, unknown keys and invalid freshness budgets', async () => {
+    const worker = vi.fn(async () => 'unused')
+    const row = { id: 'a', key: 'focus', source: 'uia', value: 'window', observedAt: Date.now() }
+    await expect(executeCognitiveOperation('observe', { keys: ['focus'], observations: [{ ...row, observedAt: Date.now() + 60_000 }] }, worker, signal())).rejects.toThrow('COGNITIVE_INVALID_OBSERVATION_TIME')
+    await expect(executeCognitiveOperation('observe', { keys: ['network'], observations: [row] }, worker, signal())).rejects.toThrow('COGNITIVE_UNKNOWN_OBSERVATION_KEY')
+    await expect(executeCognitiveOperation('observe', { keys: ['focus'], observations: [], maxAgeMs: 0 }, worker, signal())).rejects.toThrow('COGNITIVE_INVALID_OBSERVATION_AGE')
+    expect(worker).not.toHaveBeenCalled()
+  })
+  it('preserves conflicting values at the same timestamp and honors cancellation', async () => {
+    const now = Date.now()
+    const worker = vi.fn(async () => 'unused')
+    const observations = [
+      { id: 'a', key: 'focus', source: 'uia', value: 'one', observedAt: now },
+      { id: 'b', key: 'focus', source: 'uia', value: 'two', observedAt: now },
+    ]
+    expect(await executeCognitiveOperation('observe', { keys: ['focus'], observations }, worker, signal()))
+      .toMatchObject({ observations: [{ state: 'conflicting', sourceIds: ['a', 'b'] }] })
+    const controller = new AbortController()
+    controller.abort()
+    await expect(executeCognitiveOperation('observe', { keys: ['focus'], observations }, worker, controller.signal)).rejects.toThrow()
+    expect(worker).not.toHaveBeenCalled()
+  })
+})
+
+describe('canonical cognitive receipt inspection', () => {
+  function call(callId: string, seq: number): SessionEvent {
+    return { type: 'tool/call', seq, time: 1000 + seq * 10, data: { callId, name: 'computer', arguments: 'private-arguments' } } as unknown as SessionEvent
+  }
+  function result(callId: string, seq: number, failed = false): SessionEvent {
+    return { type: 'tool/result', seq, time: 1000 + seq * 10, data: {
+      message: { source: { callId }, content: [{ type: 'text', text: 'private-payload', isError: failed }] },
+    } } as unknown as SessionEvent
+  }
+  it('distinguishes actual returns, errors, missing receipts and unfinished calls', () => {
+    const events = [call('ok', 1), result('ok', 2), call('bad', 3), result('bad', 4, true), call('pending', 5)]
+    const output = inspectCognitiveReceipts({ callIds: ['ok', 'bad', 'pending', 'missing'] }, events, 0, signal())
+    expect(output).toMatchObject({ calls: 0, canonicalSessionLog: true, externalEffectVerified: false, receipts: [
+      { callId: 'ok', state: 'tool-returned', durationMs: 10 },
+      { callId: 'bad', state: 'tool-error' },
+      { callId: 'pending', state: 'pending-or-unobserved' },
+      { callId: 'missing', state: 'not-observed' },
+    ] })
+    expect(JSON.stringify(output)).not.toContain('private-')
+  })
+  it('excludes inherited events and rejects ambiguous duplicated receipts', () => {
+    const events = [call('inherited', 1), result('inherited', 2), call('dup', 3), result('dup', 4), result('dup', 5)]
+    expect(inspectCognitiveReceipts({ callIds: ['inherited', 'dup'] }, events, 3, signal())).toMatchObject({
+      receipts: [{ state: 'not-observed' }, { state: 'ambiguous' }],
+    })
+  })
+  it('does not accept model-supplied receipts or expose old unobserved calls', () => {
+    const events = [call('old', 0), result('old', 1), ...Array.from({ length: 512 }, (_, i) => call(`other-${i}`, i + 2))]
+    expect(inspectCognitiveReceipts({ callIds: ['old'], receipts: [{ callId: 'old', state: 'tool-returned' }] }, events, 0, signal()))
+      .toMatchObject({ inspectedEvents: 512, truncated: true, receipts: [{ state: 'not-observed' }] })
+  })
+  it('rejects duplicate requests and respects cancellation', () => {
+    expect(() => inspectCognitiveReceipts({ callIds: ['a', 'a'] }, [], 0, signal())).toThrow('COGNITIVE_DUPLICATE_ID')
+    const controller = new AbortController()
+    controller.abort()
+    expect(() => inspectCognitiveReceipts({ callIds: ['a'] }, [], 0, controller.signal)).toThrow()
+  })
+})
+
+describe('cognitive regression edge cases', () => {
+  it('uses the fourth strategy and the automatic larger-check budget', async () => {
+    const checks = Array.from({ length: 4 }, (_, i) => ({ id: String(i), kind: 'contains', expected: String(i) }))
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce('none').mockResolvedValueOnce('0').mockResolvedValueOnce('0 1')
+      .mockResolvedValueOnce('0 1 2 3')
+    expect(await executeCognitiveOperation('solve', { task: 'solve', checks, maxCalls: 4 }, worker, signal()))
+      .toMatchObject({ calls: 4, verdict: 'all-supplied-checks-passed' })
+    expect(worker.mock.calls[3]?.[0]).toContain('0 1')
+    const limited = vi.fn(async () => 'none')
+    expect(await executeCognitiveOperation('solve', { task: 'solve', checks }, limited, signal()))
+      .toMatchObject({ calls: 3, budget: 3, verdict: 'unresolved-checks' })
+  })
+
+  it('rejects duplicate observation keys and duplicate training cases before inference', async () => {
+    const worker = vi.fn(async () => 'unused')
+    await expect(executeCognitiveOperation('observe', { keys: ['focus', 'focus'], observations: [] }, worker, signal()))
+      .rejects.toThrow('COGNITIVE_DUPLICATE_ID')
+    await expect(executeCognitiveOperation('optimize', {
+      baseline: 'old',
+      cases: [{ id: 'a', input: 'one', expected: '1' }, { id: 'b', input: 'two', expected: '2' }],
+      training: [{ id: 'c', input: 'three', expected: '3' }, { id: 'd', input: 'three', expected: '3' }],
+    }, worker, signal())).rejects.toThrow('COGNITIVE_DUPLICATE_CASE')
+    expect(worker).not.toHaveBeenCalled()
+  })
+
+  it('rejects non-array output and duplicate claims, and prefers a clean grounded answer', async () => {
+    const claim = { statement: 'confirmed', sourceId: 'a', quote: 'actual evidence' }
+    const worker = vi.fn<(prompt: string, signal: AbortSignal) => Promise<string>>()
+      .mockResolvedValueOnce('{}')
+      .mockResolvedValueOnce(JSON.stringify([claim, claim]))
+      .mockResolvedValueOnce(JSON.stringify([claim]))
+    const result = await executeCognitiveOperation('ground', {
+      task: '?', effort: 'expert', units: [{ id: 'a', content: 'actual evidence' }],
+    }, worker, signal())
+    expect(result).toMatchObject({ calls: 3, claims: [claim], rejectedClaims: 0, evidenceStatus: 'literal-matches-only' })
+  })
+})
+
+describe('deterministic cognitive tools without a worker', () => {
+  it('executes scheduling and observation without an agent or model runtime', async () => {
+    const tool = createCognitiveExecutionTool()
+    const context = { signal: signal() } as ToolRunContext
+    const schedule = await tool.execute({ operation: 'schedule', request: { tasks: [{ id: 'a', dependencies: [] }] } }, context)
+    expect(JSON.parse(String(schedule))).toMatchObject({ calls: 0, ready: ['a'], executionAuthorized: false })
+    const observation = await tool.execute({ operation: 'observe', request: { keys: ['focus'], observations: [] } }, context)
+    expect(JSON.parse(String(observation))).toMatchObject({ calls: 0, observations: [{ state: 'missing' }] })
   })
 })

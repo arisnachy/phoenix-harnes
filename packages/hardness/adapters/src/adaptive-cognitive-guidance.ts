@@ -3,6 +3,7 @@
  */
 
 import type { Agent } from '@phoenix-ai/dsh-agent'
+import { inspectCognitiveReceipts } from './cognitive-execution.ts'
 import { isContextualConversationFastPathText, isConversationalFastPathText } from '@phoenix-ai/dsh-agent'
 
 /** Assembly values consumed by the adaptive cognitive-execution section. */
@@ -74,6 +75,25 @@ function turnSignals(assembly: AdaptiveCognitiveAssembly): TurnSignals {
   return { text: incoming.length > 0 ? incoming : current.text, currentTurnFailed: current.currentTurnFailed }
 }
 
+/** Inspect current-turn canonical receipts before inference, without a model tool call or payload exposure. */
+function currentReceiptSummary(agent: Pick<Agent, 'session'> | undefined): string {
+  if (agent === undefined) return ''
+  const recent = agent.session.events.slice(-512)
+  const start = recent.findLastIndex(event => event.type === 'turn/start')
+  if (start < 0) return ''
+  const current = recent.slice(start + 1)
+  const ids = current.flatMap(event => event.type === 'tool/call' && typeof event.data.callId === 'string'
+    && /^[a-zA-Z0-9_.:-]{1,80}$/u.test(event.data.callId) ? [event.data.callId] : [])
+  const callIds = [...new Set(ids)].slice(-24)
+  if (callIds.length === 0) return ''
+  const inspection = inspectCognitiveReceipts({ callIds }, current, agent.session.header.seedLength ?? 0, new AbortController().signal)
+  const receipts = inspection.receipts
+  const returned = receipts.filter(receipt => receipt.state === 'tool-returned').length
+  const errors = receipts.filter(receipt => receipt.state === 'tool-error').length
+  const cognitive = receipts.filter(receipt => receipt.tool === 'phoenix_cognitive_execute' && receipt.state === 'tool-returned').length
+  return `Host-observed current-turn receipts (latest ${receipts.length}): returned=${returned}, errors=${errors}, unresolved=${receipts.length - returned - errors}, cognitive returns=${cognitive}. A return is not proof of an external effect.`
+}
+
 function providerFor(assembly: AdaptiveCognitiveAssembly): string | undefined {
   const request = assembly.requestProvider?.trim()
   if (request) return request
@@ -110,6 +130,7 @@ const CHANGE_REQUEST = keywordPattern(
 const CHANGE_REQUEST_ES = keywordPattern(
   'crear', 'escribe', 'redacta', 'implementa', 'corrige', 'edita', 'cambia', 'modifica', 'repara', 'genera',
   'produce', 'disena', 'publica', 'envia', 'programa', 'configura', 'despliega', 'elimina', 'actualiza',
+  'implementar', 'arreglar', 'arregla', 'corregir', 'verificar', 'revisar', 'completar', 'terminar', 'conectar',
 )
 const REPORTED_FAILURE = keywordPattern(
   'debug', 'debugging', 'troubleshoot', 'broken', 'doesnt work', 'not working', 'failed', 'failure', 'error',
@@ -117,6 +138,7 @@ const REPORTED_FAILURE = keywordPattern(
 )
 const REPORTED_FAILURE_ES = keywordPattern(
   'depura', 'depuracion', 'soluciona', 'fallo', 'error', 'diagnostica', 'causa raiz',
+  'fallos', 'errores', 'bloqueo', 'bloqueos', 'conflicto', 'conflictos', 'no funciona', 'no funcionan',
 )
 const PRIOR_CASE = keywordPattern(
   'remember', 'memory', 'previous', 'prior', 'last time', 'again', 'same issue', 'history', 'past case', 'similar case',
@@ -177,13 +199,20 @@ export function renderAdaptiveCognitiveGuidance(
 ): string {
   if (workerAgent(assembly.agent)) return ''
   const { text, currentTurnFailed: failed } = turnSignals(assembly)
-  if (text.length === 0
-    || isConversationalFastPathText(text) || isContextualConversationFastPathText(text)) return ''
+  const receiptSummary = currentReceiptSummary(assembly.agent)
+  const request = normalize(text)
+  const dependencies = /\b(?:dependencies|dependency graph|dependencias|grafo de tareas)\b/u.test(request)
+  const environment = /\b(?:system state|device state|windows state|estado del sistema|estado del dispositivo|estado de windows)\b/u.test(request)
+  const knownChecks = /\b(?:known checks|deterministic checks|comprobaciones deterministas|pruebas deterministas)\b/u.test(request)
+  const explicitSources = /\b(?:sources|source fragments|quotes|fuentes|fragmentos|citas)\b/u.test(request)
+  if (!failed && !receiptSummary && !dependencies && !environment && !knownChecks
+    && (text.length === 0 || isConversationalFastPathText(text) || isContextualConversationFastPathText(text))) return ''
 
   const needs = needsFor(text, failed)
   const toolGuideNeeded = cognitiveExecutionAvailable
-    && (needs.contextRecovery || needs.explicitExplore || needs.promptExperiment)
-  if (!needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded) return ''
+    && (needs.contextRecovery || needs.explicitExplore || needs.promptExperiment || knownChecks || (needs.grounding && explicitSources))
+  if (!needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded
+    && !dependencies && !environment && !receiptSummary) return ''
 
   const local = providerFor(assembly) === 'phoenix-local'
   const guidance: string[] = []
@@ -229,6 +258,11 @@ export function renderAdaptiveCognitiveGuidance(
     )
   }
 
+  if (dependencies) guidance.push('Use phoenix_cognitive_execute schedule to validate actual task dependencies before execution.')
+  if (environment) guidance.push('Acquire authorized live read-back; use phoenix_cognitive_execute observe to detect missing, stale or conflicting reports.')
+  if (cognitiveExecutionAvailable && needs.grounding && explicitSources) guidance.push('Use phoenix_cognitive_execute ground for literal quote checks when budget allows; verify semantic support separately.')
+  if (cognitiveExecutionAvailable && knownChecks) guidance.push('Use phoenix_cognitive_execute solve with genuinely known checks when budget allows; never invent expected answers.')
+  if (receiptSummary) guidance.push(receiptSummary)
   return `<phoenix_cognitive_execution>\n${guidance.join(' ')}\n</phoenix_cognitive_execution>`
 }
 
