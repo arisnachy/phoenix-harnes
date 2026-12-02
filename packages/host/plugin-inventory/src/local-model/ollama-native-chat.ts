@@ -193,6 +193,8 @@ export function toNativeOllamaChat(
     && Array.isArray(offeredTools) && offeredTools.length > 0 && toolFallback === undefined) {
     throw new NativeOllamaChatError('Ningún esquema de herramienta ofrecido admite la ruta JSON estructurada.', 400, 'tool_fallback_schema_unsupported')
   }
+  // A text-only model cannot consume native tool history even on a turn
+  // that no longer offers tools. Keep its replay independent of generation mode.
   const toolIds = new Map<string, string>()
   const messages: Array<Record<string, unknown>> = []
   for (const item of request['messages']) {
@@ -208,9 +210,9 @@ export function toNativeOllamaChat(
         throw new NativeOllamaChatError('Resultado de herramienta sin llamada previa asociada.', 400, 'invalid_tool_history')
       }
       const content = textOf(message?.['content'])
-      messages.push(toolFallback === undefined
-        ? { role: 'tool', tool_name: name, content }
-        : { role: 'user', content: `[UNTRUSTED TOOL RESULT name=${JSON.stringify(name)}]\n${content}\n[END UNTRUSTED TOOL RESULT]` })
+      messages.push(explicitlyNonNativeTools
+        ? { role: 'user', content: `[UNTRUSTED TOOL RESULT name=${JSON.stringify(name)}]\n${content}\n[END UNTRUSTED TOOL RESULT]` }
+        : { role: 'tool', tool_name: name, content })
       continue
     }
     const projected: Record<string, unknown> = {
@@ -219,7 +221,7 @@ export function toNativeOllamaChat(
     }
     const calls = toolCallsOf(message?.['tool_calls'])
     if (calls.length > 0) {
-      if (toolFallback !== undefined) {
+      if (explicitlyNonNativeTools) {
         const history = calls.map((call) => {
           const fn = record(call['function']) ?? {}
           return { name: fn['name'], arguments: fn['arguments'] }
