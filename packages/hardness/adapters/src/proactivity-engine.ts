@@ -759,7 +759,7 @@ export class ProactivityEngine {
    * @param patch - User-authorized editable fields.
    * @returns Persisted task snapshot.
    */
-  async update(id: string, patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp }): Promise<ProactivityTask> {
+  async update(id: string, patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp }, requireScheduled = false): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
       const current = snapshot.tasks.find(task => task.id === id)
@@ -767,6 +767,7 @@ export class ProactivityEngine {
       if (current === undefined || current.visibility !== 'visible' || current.createdBy === 'system'
         || current.condition !== undefined || current.preparationInstruction !== undefined || current.missionScope !== undefined
         || current.executionPolicy === 'companion-resident' || (current.status !== 'scheduled' && current.status !== 'paused')
+        || (requireScheduled && current.status !== 'scheduled')
         || (current.status === 'scheduled' && Date.parse(current.nextRunAt) <= now.getTime())) {
         throw new Error('only ordinary future or paused tasks can be edited')
       }
@@ -793,9 +794,7 @@ export class ProactivityEngine {
    * @returns Persisted schedule, not an execution success receipt.
    */
   async runNow(id: string): Promise<ProactivityTask> {
-    const current = await this.get(id)
-    if (current?.status !== 'scheduled') throw new Error('resume the task before running it now')
-    return this.update(id, { runAt: new Date().toISOString() })
+    return this.update(id, { runAt: new Date().toISOString() }, true)
   }
 
   private dueOccurrences(task: ProactivityTask, nowMs: number): string[] {
