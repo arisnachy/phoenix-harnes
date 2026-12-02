@@ -32,6 +32,7 @@ import { installWakeProtocol } from './wake-protocol.ts'
 import { installHumanPresenceProtocol } from './presence-protocol.ts'
 import { installHumanOSSelfModel, type HumanOSPromptRegistrar } from './humanos-self-model.ts'
 import { installInitiativeContextProjection, type InitiativePromptRegistrar } from './initiative-context.ts'
+import { installAdaptiveCognitiveGuidance, type AdaptiveCognitivePromptRegistrar } from './adaptive-cognitive-guidance.ts'
 import { ensureFinixResident, executeFinixResident, finixAttention } from './companion-resident.ts'
 import { installConnectorProtocol } from './connector-protocol.ts'
 import { acquireBinancePaperAutomation } from './binance-paper-automation.ts'
@@ -380,7 +381,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
       if (service && typeof service.register === 'function') removeGodotRoute = mountGodotWebRoute(service)
     }
     attachGodotRoute()
-    disposers.push(ctx.on('internal/service', name => {
+    disposers.push(ctx.on('internal/service', (name) => {
       if (name === 'webServer') attachGodotRoute()
     }))
     disposers.push(() => { removeGodotRoute?.() })
@@ -394,7 +395,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
       if (service?.register !== undefined) removeStudioRoute = mountStudio3DAssets(service)
     }
     attachStudioRoute()
-    disposers.push(ctx.on('internal/service', name => {
+    disposers.push(ctx.on('internal/service', (name) => {
       if (name === 'webServer') attachStudioRoute()
     }))
     disposers.push(() => { removeStudioRoute?.() })
@@ -440,7 +441,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
   )
   disposers.push(() => { testnetAuto.release() })
   if (!modelTools) {
-    testnetAuto.engine.setAttentionSink(event => {
+    testnetAuto.engine.setAttentionSink((event) => {
       ctx.emit('phoenix/wake-event', wakeEvent({
         id: 'binance-testnet:' + randomUUID(),
         source: 'phoenix-trading', eventType: 'testnet.attention',
@@ -454,7 +455,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
   if (!modelTools) {
     // Only the Host publishes PAPER attention events; agent-scoped projections
     // must not create duplicate notifications for the same virtual fill.
-    binance.engine.setAttentionSink(event => {
+    binance.engine.setAttentionSink((event) => {
       ctx.emit('phoenix/wake-event', wakeEvent({
         id: 'binance-paper:' + randomUUID(),
         source: 'phoenix-trading',
@@ -471,10 +472,18 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
     const mountTradingRoute = (): void => {
       if (removeTradingRoute !== undefined) return
       const server = (ctx.get as unknown as (name: string) => unknown)('webServer') as GameWebRouteHost | undefined
-      if (server?.register !== undefined) removeTradingRoute = mountBinancePaperDashboardRoute(server, binance.engine, { testnet, real: realBinance, testnetAuto: testnetAuto.engine, ...(secretProvider === undefined ? {} : { credentials: secretProvider }), ...(pluginInventory === undefined ? {} : { agentOs: pluginInventory }) })
+      if (server?.register !== undefined) {
+        removeTradingRoute = mountBinancePaperDashboardRoute(server, binance.engine, {
+          testnet,
+          real: realBinance,
+          testnetAuto: testnetAuto.engine,
+          ...(secretProvider === undefined ? {} : { credentials: secretProvider }),
+          ...(pluginInventory === undefined ? {} : { agentOs: pluginInventory }),
+        })
+      }
     }
     mountTradingRoute()
-    disposers.push(ctx.on('internal/service', name => {
+    disposers.push(ctx.on('internal/service', (name) => {
       if (name === 'webServer') mountTradingRoute()
     }))
     disposers.push(() => { removeTradingRoute?.() })
@@ -567,7 +576,14 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
             const now = new Date()
             if (!metaRouteEligible(route, primary, reality.engine.snapshot(ctx, now).ai, now.getTime())) return undefined
             const llm = (ctx.get as unknown as (name: string) => unknown)('llm') as
-              { resolveModelInfo?: (provider: string, model: string, signal: AbortSignal) => Promise<{provider?:string;id?:string}> } | undefined
+              | {
+                resolveModelInfo?: (
+                  provider: string,
+                  model: string,
+                  signal: AbortSignal,
+                ) => Promise<{ provider?: string; id?: string }>
+              }
+              | undefined
             const resolved = await llm?.resolveModelInfo?.(provider, model, AbortSignal.any([signal, AbortSignal.timeout(2000)]))
             if (signal.aborted || resolved?.provider !== provider || resolved.id !== model) return undefined
             const fresh = new Date()
@@ -577,13 +593,23 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
       }
       disposers.push(ctx.tools.register(createCognitiveWorkflowTool()))
       if (subagents !== undefined) disposers.push(ctx.tools.register(createCognitiveExecutionTool(subagents)))
-      disposers.push(systemPrompt.section({ name: 'phoenix:cognitive-execution', order: 157,
-        text: 'For non-FAST selected context-recovery flows with authorized non-sensitive source fragments, call phoenix_cognitive_execute analyze only when fresh model calls materially help and ORION budget permits; use scoped read/search to obtain slices and preserve source IDs. For an explicitly requested offline prompt experiment, use experiment with independently authored held-out exact-answer cases; use optimize to generate one candidate from separate training cases before testing. Larger authorized fragment sets can use bounded hierarchical reduction. Each call runs real sequential workers; no automatic prompt promotion, no unlimited context claim, and no private data. Skip for simple tasks or when the tool or budget is unavailable.' }))
+      disposers.push(installAdaptiveCognitiveGuidance(
+        systemPrompt as unknown as AdaptiveCognitivePromptRegistrar,
+        subagents !== undefined,
+      ))
       disposers.push(ctx.tools.register(createMetaScenarioTool()))
       disposers.push(systemPrompt.section({ name: 'phoenix:meta-counterfactual', order: 156,
         text: 'For material competing strategies, causal disputes or conflicting evaluations, use phoenix_meta_compare when a structured scenario audit improves the decision. Hold the original criteria and constraints fixed, distinguish declared observations from hypotheses, and test disconfirming alternatives. The tool checks structure, not truth; never claim its input sources were independently verified. Skip this on straightforward tasks and reuse existing evidence.' }))
       disposers.push(ctx.tools.register(createEvolutionStatusTool()))
-      disposers.push(ctx.tools.register(createGnosisTool(hardness, () => ctx.tools.schemas(), exec => projectGnosisReality(reality.engine.snapshot(ctx, new Date(), exec.agent === undefined ? undefined : { agent: exec.agent })))))
+      disposers.push(ctx.tools.register(createGnosisTool(
+        hardness,
+        () => ctx.tools.schemas(),
+        exec => projectGnosisReality(reality.engine.snapshot(
+          ctx,
+          new Date(),
+          exec.agent === undefined ? undefined : { agent: exec.agent },
+        )),
+      )))
       disposers.push(ctx.tools.register(createPhoenixVisualizerTool()))
       disposers.push(ctx.tools.register(createPhoenixSceneMapTool()))
       disposers.push(ctx.tools.register(createPhoenixGeoMapTool()))
@@ -672,7 +698,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
           if (session === undefined) return ''
           const messages = proactivity.engine.peek().filter(task => task.executionPolicy === 'companion-local' && task.createdBy === 'user'
             && task.targetAgentId === session && task.id !== input.task.id && task.createdAt <= input.task.createdAt && task.status === 'completed')
-            .sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-3).flatMap(task => {
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-3).flatMap((task) => {
               const result = task.history.findLast(row => row.phase === 'deliver' && row.status === 'completed' && row.summary !== undefined)
               return result?.summary === undefined ? [] : [{ user: task.instruction.slice(0, 400), finix: result.summary.slice(0, 900) }]
             })

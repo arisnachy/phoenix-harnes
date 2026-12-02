@@ -60,9 +60,13 @@ describe('HARDNESS source adapters', () => {
     expect(context.tools.get('hardness_run')).toBeDefined()
     expect(handle).not.toHaveBeenCalled()
 
+    const session = { header: {}, events: [], requestContext: () => undefined }
     const observed = await context.systemPrompt.assemble({
-      agent: { id: 'kira-session', options: { provider: 'test', model: 'model-a' } },
+      agent: { id: 'kira-session', options: { provider: 'test', model: 'model-a' }, session },
+      incomingUserText: 'Verify the current source and recover context from the evidence.',
     } as never)
+    expect(renderPrompt(observed)).toContain('<phoenix_cognitive_execution>')
+    expect(renderPrompt(observed)).not.toContain('phoenix_cognitive_execute')
     const humanos = observed.contexts.find(item => item.name === 'hardness:humanos-self-model')?.text
     expect(humanos).toContain('<phoenix_humanos_self_model>')
     expect(humanos).toContain('"identity":"kira"')
@@ -73,7 +77,7 @@ describe('HARDNESS source adapters', () => {
     dispose()
     expect(context.tools.get('hardness_workflow')).toBeUndefined()
     const afterDispose = await context.systemPrompt.assemble({
-      agent: { id: 'kira-session', options: { provider: 'test', model: 'model-b' } },
+      agent: { id: 'kira-session', options: { provider: 'test', model: 'model-b' }, session },
     } as never)
     expect(afterDispose.contexts.some(item => item.name === 'hardness:humanos-self-model')).toBe(false)
     await context.fiber.dispose()
