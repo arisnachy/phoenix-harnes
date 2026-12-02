@@ -254,7 +254,8 @@ function isLocalObjective(message: Message): boolean {
     && source.form === 'notice' && /^(?:Scheduled task:|Condition met:)/u.test(source.summary))
 }
 
-/** Prioritize the latest discovery receipt over historical tool usage.
+/** Prioritize the latest successful discovery that selected at least one tool.
+ * Empty or errored follow-up searches leave earlier selections eligible.
  * This only ranks schemas already admitted by the scoped registry.
  */
 function recentlyDiscoveredTools(messages: readonly Message[]): Set<string> {
@@ -268,7 +269,7 @@ function recentlyDiscoveredTools(messages: readonly Message[]): Set<string> {
   }
   for (const message of [...active].reverse()) {
     for (const block of [...message.content].reverse()) {
-      if (block.type !== 'tool-result' || !calls.has(block.toolCallId)) continue
+      if (block.type !== 'tool-result' || block.isError === true || !calls.has(block.toolCallId)) continue
       const raw = block.content.flatMap(item => item.type === 'text' ? [item.text] : []).join('')
       if (raw.length > 12_000) continue
       try {
@@ -279,7 +280,7 @@ function recentlyDiscoveredTools(messages: readonly Message[]): Set<string> {
           if ('requiresExact' in entry && entry.requiresExact === true) return []
           return [entry.name]
         })
-        return new Set(names)
+        if (names.length > 0) return new Set(names)
       } catch { /* Non-JSON or failed discovery gives no ranking hint. */ }
     }
   }

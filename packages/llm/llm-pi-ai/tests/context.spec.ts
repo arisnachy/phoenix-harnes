@@ -937,7 +937,12 @@ it('keeps the latest workspace baseline and skill instructions, never their supe
 })
 
 
-it('prioritizes the newly discovered schema over an older completed tool within the local input budget', () => {
+it.each([
+  { name: 'no later search' },
+  { name: 'no matches', later: { enabled: true, selected: 0, tools: [] } },
+  { name: 'an exact-name requirement', later: { enabled: true, selected: 0, tools: [{ name: 'old_operation', requiresExact: true }] } },
+  { name: 'a failed search', later: { enabled: true, selected: 1, tools: [{ name: 'old_operation' }] }, failed: true },
+])('keeps the last successful discovery under local context pressure after $name', (scenario) => {
   const task = createUserMessage({ content: [{ type: 'text', text: 'continúa' }], source: { kind: 'user' } })
   const oldId = CallId('prior-operation')
   const discoverId = CallId('discover-next-operation')
@@ -945,10 +950,16 @@ it('prioritizes the newly discovered schema over an older completed tool within 
   const priorResult = user([{ type: 'tool-result', toolCallId: oldId, content: [{ type: 'text', text: 'Completed.' }] }])
   const discover = history('assistant', [{ type: 'tool-call', id: discoverId, name: 'tool_search', arguments: '{"names":["next_operation"]}' }])
   const receipt = user([{ type: 'tool-result', toolCallId: discoverId, content: [{ type: 'text', text: '{"enabled":true,"tools":[{"name":"next_operation","schemaDeferred":true}]}' }] }])
+  const followupId = CallId('search-again')
+  const later = scenario.later === undefined ? [] : [
+    history('assistant', [{ type: 'tool-call', id: followupId, name: 'tool_search', arguments: '{"query":"alternative"}' }]),
+    user([{ type: 'tool-result', toolCallId: followupId,
+      content: [{ type: 'text', text: JSON.stringify(scenario.later) }], isError: scenario.failed === true }]),
+  ]
   const makeTool = (name: string) => ({ name, description: 'Operation', parameters: { type: 'object',
     properties: { selector: { type: 'string', enum: ['x'.repeat(5200)] } } } })
   const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local',
-    system: 'p'.repeat(27000), messages: [task, priorCall, priorResult, discover, receipt],
+    system: 'p'.repeat(27000), messages: [task, priorCall, priorResult, discover, receipt, ...later],
     tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } },
       makeTool('old_operation'), makeTool('next_operation')] }
   const fitted = fitPhoenixLocalTextTurn(options, 16384, 2048)
