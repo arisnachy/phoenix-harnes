@@ -1,4 +1,5 @@
 /** Optional NVIDIA capability bridge; never runs during normal PHOENIX startup. */
+import { probeNvidiaService, rerankNvidia, type ServiceKind, type RerankInput } from './nvidia-services.ts'
 import { freemem } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -145,7 +146,19 @@ export function nvidiaResourceAdvice(requiredMiB: number, verifiedBackend: boole
   return { freeRamMiB, freeVramMiB, ...chooseNvidiaRoute(freeRamMiB, freeVramMiB, requiredMiB, verifiedBackend) }
 }
 
-const usage = 'dsh nvidia doctor | catalog-sync | resource-advice MIB | data-probe | sandbox-probe NAME | verify SKILL_DIR CERT SHA256 | install SKILL_DIR CERT SHA256'
+function recordNvidiaReceipt(kind: string, result: unknown): void {
+  const root = dshHomePath('nvidia')
+  mkdirSync(root, { recursive: true, mode: 0o700 })
+  const staging = mkdtempSync(join(root, '.receipt-'))
+  try {
+    const path = join(staging, 'receipt.json')
+    writeFileSync(path, JSON.stringify({ kind, observedAt: new Date().toISOString(), result }, null, 2), { mode: 0o600 })
+    renameSync(path, join(root, 'last-receipt.json'))
+  } finally { rmSync(staging, { recursive: true, force: true }) }
+}
+
+const serviceKinds = new Set<string>(['retriever', 'dynamo', 'tensorrt', 'cuopt'])
+const usage = 'dsh nvidia doctor | catalog-sync | resource-advice MIB | service-probe KIND ORIGIN | rerank ORIGIN JSON_FILE | data-probe | sandbox-probe NAME | verify SKILL_DIR CERT SHA256 | install SKILL_DIR CERT SHA256'
 
 export async function runNvidiaCapabilities(args: string[]): Promise<number> {
   try {
@@ -161,13 +174,31 @@ export async function runNvidiaCapabilities(args: string[]): Promise<number> {
       console.log(JSON.stringify(nvidiaResourceAdvice(Number(first), false), null, 2))
       return 0
     }
+    if (command === 'service-probe' && args.length === 3 && first && second && serviceKinds.has(first)) {
+      const result = await probeNvidiaService(first as ServiceKind, second)
+      recordNvidiaReceipt('service-probe', result)
+      console.log(JSON.stringify(result, null, 2))
+      return result.reachable ? 0 : 1
+    }
+    if (command === 'rerank' && args.length === 3 && first && second) {
+      const inputPath = resolve(second)
+      if (!lstatSync(inputPath).isFile() || lstatSync(inputPath).size > 2 * 1024 * 1024) throw new Error('Invalid ranking input file')
+      const input = JSON.parse(readFileSync(inputPath, 'utf8')) as RerankInput
+      const start = Date.now()
+      const rankings = await rerankNvidia(first, input)
+      recordNvidiaReceipt('rerank', { count: rankings.length, elapsedMs: Date.now() - start })
+      console.log(JSON.stringify({ rankings }, null, 2))
+      return 0
+    }
     if (command === 'data-probe' && args.length === 1) {
       const result = nvidiaDataProbe()
+      recordNvidiaReceipt('data-probe', result)
       console.log(JSON.stringify(result, null, 2))
       return Object.values(result).every(item => item.passed) ? 0 : 1
     }
     if (command === 'sandbox-probe' && args.length === 2 && first) {
       const result = nvidiaSandboxProbe(first)
+      recordNvidiaReceipt('sandbox-probe', result)
       console.log(JSON.stringify(result, null, 2))
       return result.executionPassed ? 0 : 1
     }

@@ -66,3 +66,26 @@ describe('NVIDIA catalog and adaptive resource advice', () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })
+
+describe('NVIDIA local services', () => {
+  it('does not allow remote addresses or follow redirects', async () => {
+    const { probeNvidiaService, rerankNvidia } = await import('../src/nvidia-services.ts')
+    const request = async () => { throw new Error('unexpected network') }
+    expect((await probeNvidiaService('cuopt', 'https://example.com', request)).reachable).toBe(false)
+    await expect(rerankNvidia('https://example.com', { model: 'm', query: 'q', passages: ['a'] }, request)).rejects.toThrow(/loopback/)
+  })
+  it('reranks via documented endpoint and rejects duplicate indexes', async () => {
+    const { rerankNvidia } = await import('../src/nvidia-services.ts')
+    const input = { model: 'm', query: 'q', passages: ['a', 'b'] }
+    const result = await rerankNvidia('http://127.0.0.1:8000', input, async (url, options) => {
+      expect(url).toBe('http://127.0.0.1:8000/v1/ranking')
+      expect(options?.redirect).toBe('error')
+      expect(JSON.parse(String(options?.body)).truncate).toBe('NONE')
+      return new Response(JSON.stringify({ rankings: [{ index: 0, logit: 0 }, { index: 1, logit: 2 }] }))
+    })
+    expect(result.map(row => row.index)).toEqual([1, 0])
+    await expect(rerankNvidia('http://127.0.0.1:8000', input, async () => new Response(JSON.stringify({
+      rankings: [{ index: 0, logit: 0 }, { index: 0, logit: 2 }],
+    })))).rejects.toThrow(/Invalid ranking/)
+  })
+})
