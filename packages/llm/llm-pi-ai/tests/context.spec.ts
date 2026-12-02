@@ -937,6 +937,32 @@ it('keeps the latest workspace baseline and skill instructions, never their supe
 })
 
 
+it('keeps freshly loaded skill instructions and the active tool result under local pressure', () => {
+  const skill = (text: string, name = 'inventory-skill') => createUserMessage({
+    content: [{ type: 'text', text }],
+    source: { kind: 'skill-invocation', form: 'instructions', name } as never,
+  })
+  const older = skill('Superseded inventory instructions. '.repeat(12_000))
+  const other = skill('Keep this independent inventory policy.', 'inventory-policy')
+  const task = createUserMessage({
+    content: [{ type: 'text', text: 'Read the current inventory count and cite the result.' }], source: { kind: 'user' },
+  })
+  const current = skill('Use the current inventory receipt.')
+  const id = CallId('current-inventory')
+  const call = history('assistant', [{ type: 'tool-call', id, name: 'inventory_read', arguments: '{}' }])
+  const result = user([{ type: 'tool-result', toolCallId: id, content: [{ type: 'text', text: 'Inventory count: 12.' }] }])
+  const options: GenerateOptions = {
+    ...request([older, other, task, current, call, result]),
+    provider: 'phoenix-local', model: 'phoenix-local',
+    tools: [{ name: 'tool_search', description: 'Discover authorized tools.', parameters: { type: 'object' } }],
+  }
+  const fit = fitPhoenixLocalTextTurn(options, 8192, 1024)
+  expect(fit.estimatedTokens).toBeLessThanOrEqual(fit.inputBudgetTokens)
+  expect(fit.options.messages).toEqual([other, task, current, call, result])
+  expect(fit.options.tools?.map(tool => tool.name)).toContain('tool_search')
+  expect(options.messages).toEqual([older, other, task, current, call, result])
+})
+
 it.each([
   { name: 'no later search' },
   { name: 'no matches', later: { enabled: true, selected: 0, tools: [] } },

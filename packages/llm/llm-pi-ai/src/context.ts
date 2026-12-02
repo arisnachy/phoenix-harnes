@@ -688,10 +688,11 @@ export function fitPhoenixLocalTextTurn(
     }
     const latestBaseline = retained.some(isWorkspaceBaseline)
       ? prior.length : prior.findLastIndex(isWorkspaceBaseline)
-    const priorSkills = new Map<string, Message>()
-    for (const message of prior) {
+    // A skill freshly loaded during this turn replaces the older copy too.
+    const latestSkills = new Map<string, Message>()
+    for (const message of runtimeProjected.messages) {
       const source = message.source as { kind: string; name?: string }
-      if (source.kind === 'skill-invocation' && source.name !== undefined) priorSkills.set(source.name, message)
+      if (source.kind === 'skill-invocation' && source.name !== undefined) latestSkills.set(source.name, message)
     }
     const prefix = prior.filter((message, index) => {
       if (message.source.kind === 'plugin' && message.source.plugin === '@phoenix-ai/dsh-system-prompt') {
@@ -700,7 +701,7 @@ export function fitPhoenixLocalTextTurn(
       if (isAuxiliarySkillCatalog(message)) return message === catalog
       const source = message.source as { kind: string; form?: string; plugin?: string; name?: string }
       if (source.kind === 'agent-instructions' && latestBaseline >= 0 && index < latestBaseline) return false
-      if (source.kind === 'skill-invocation' && source.name !== undefined && priorSkills.get(source.name) !== message) return false
+      if (source.kind === 'skill-invocation' && source.name !== undefined && latestSkills.get(source.name) !== message) return false
       return message.role === 'system' || source.form === 'instructions' || (source.kind === 'plugin' && source.plugin === 'compact')
     })
     const messages = [...prefix, ...retained]
