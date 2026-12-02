@@ -86,6 +86,7 @@ describe('local inference admission', () => {
 
     const pressured = createInferenceAdmission({
       sampleMemory: () => memory(79, 100),
+      memoryRetryMs: 0,
       minFreeMemoryBytes: 80,
       reserveFraction: 0,
     })
@@ -101,6 +102,7 @@ describe('local inference admission', () => {
     const admission = createInferenceAdmission({
       maxActive: 2,
       sampleMemory: () => memory(50),
+      memoryRetryMs: 0,
       minFreeMemoryBytes: 0,
       reserveFraction: 0,
     })
@@ -184,4 +186,75 @@ describe('local inference admission', () => {
     const lease = await admission.acquire({ profile: profile('next'), signal: new AbortController().signal })
     lease.release()
   })
+  it('automatically admits the original request after transient host pressure clears', async () => {
+    vi.useFakeTimers()
+    let free = 10
+    const sampleMemory = vi.fn(() => memory(free, 100))
+    const admission = createInferenceAdmission({
+      sampleMemory, minFreeMemoryBytes: 20, reserveFraction: 0,
+      memoryRetryMs: 50, queueTimeoutMs: 500,
+    })
+    let admitted = false
+    const pending = admission.acquire({ profile: profile('resident', 5), signal: new AbortController().signal })
+      .then(lease => { admitted = true; return lease })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(admitted).toBe(false)
+    expect(sampleMemory).toHaveBeenCalledTimes(3)
+    free = 30
+    await vi.advanceTimersByTimeAsync(50)
+    const lease = await pending
+    expect(admitted).toBe(true)
+    lease.release()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('preserves the memory floor and reports persistent pressure after the original deadline', async () => {
+    vi.useFakeTimers()
+    const admission = createInferenceAdmission({
+      sampleMemory: () => memory(10, 100), minFreeMemoryBytes: 20, reserveFraction: 0,
+      memoryRetryMs: 25, queueTimeoutMs: 100,
+    })
+    const pending = admission.acquire({ profile: profile('blocked', 5), signal: new AbortController().signal })
+    const failure = expect(pending).rejects.toMatchObject({ code: 'memory-pressure' })
+    await vi.advanceTimersByTimeAsync(100)
+    await failure
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('cancels recovery without leaking timers or reservations', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    let free = 10
+    const admission = createInferenceAdmission({
+      sampleMemory: () => memory(free, 100), minFreeMemoryBytes: 20, reserveFraction: 0,
+      memoryRetryMs: 25, queueTimeoutMs: 100,
+    })
+    const pending = admission.acquire({ profile: profile('cancelled'), signal: controller.signal })
+    const failure = expect(pending).rejects.toMatchObject({ code: 'aborted' })
+    controller.abort()
+    await failure
+    expect(vi.getTimerCount()).toBe(0)
+    free = 50
+    const lease = await admission.acquire({ profile: profile('next'), signal: new AbortController().signal })
+    lease.release()
+  })
+
+  it('fails closed on inconsistent memory measurements and recovers on valid evidence', async () => {
+    vi.useFakeTimers()
+    let free = 101
+    const admission = createInferenceAdmission({
+      sampleMemory: () => memory(free, 100), minFreeMemoryBytes: 20, reserveFraction: 0,
+      memoryRetryMs: 25, queueTimeoutMs: 100,
+    })
+    let admitted = false
+    const pending = admission.acquire({ profile: profile('next'), signal: new AbortController().signal })
+      .then(lease => { admitted = true; return lease })
+    await vi.advanceTimersByTimeAsync(25)
+    expect(admitted).toBe(false)
+    free = 40
+    await vi.advanceTimersByTimeAsync(25)
+    const lease = await pending
+    lease.release()
+  })
+
 })
