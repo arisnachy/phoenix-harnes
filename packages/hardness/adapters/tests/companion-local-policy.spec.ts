@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { Agent } from '@phoenix-ai/dsh-agent'
+import type { SessionEvent } from '@phoenix-ai/dsh-session'
 import { parseScheduledTaskCreation } from '../src/proactivity-rpc-input.ts'
-import { COMPANION_LOCAL_MODEL, COMPANION_LOCAL_TOOLS, companionAvailableTools } from '../src/companion-local-policy.ts'
+import { COMPANION_LOCAL_MODEL, COMPANION_LOCAL_TOOLS, companionAvailableTools, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionEngineReceipts, companionEngineSummary, companionCompilePlan, companionOperationalEngine, companionOperationalChecks } from '../src/companion-local-policy.ts'
 const payload = { title: 'Revisar proyecto', instruction: 'Revisa avances', runAt: '2026-11-28T10:00:00Z', delivery: 'work' }
 describe('local companion admission', () => {
   it('persists explicit local-only requests without changing ordinary tasks', () => {
@@ -23,5 +25,94 @@ describe('Finix live capability selection', () => {
     expect(companionAvailableTools(['read', 'bash', 'mcp__mail__send']).allow).toEqual(['tool_search', 'read'])
     expect(companionAvailableTools(['phoenix_self_assess', 'system_runtime_inspect']).allow).toEqual(['tool_search', 'system_runtime_inspect', 'phoenix_self_assess'])
     expect(companionAvailableTools([]).allow).toEqual(['tool_search'])
+  })
+})
+
+describe('Finix host-owned cognitive preflight', () => {
+  it('runs the existing deterministic planner and distinguishes selection from execution', () => {
+    const plan = companionCognitivePlan('Diagnostica el fallo y verifica la causa')
+    expect(plan.selected).toContain('systematic-debugging')
+    expect(plan.selected).toContain('verification-gate')
+    expect(companionCognitiveContext(plan)).toContain('Selected flows are not completed executions')
+    expect(companionCognitiveReceipt(plan)).toContain('Planner executed')
+    expect(companionCognitiveReceipt(plan)).toContain('Flow execution not verified')
+  })
+  it('keeps simple turns light and recovers persistent context', () => {
+    expect(companionCognitivePlan('Explícame el concepto').executionMode).toBe('fast')
+    expect(companionCognitivePlan('Revisa avances', true).selected).toContain('context-recovery')
+  })
+  it('offers only registered pure planning, not nested workers or writes', () => {
+    expect(companionAvailableTools(['hardness_workflow', 'phoenix_cognitive_execute', 'bash']).allow).toEqual(['tool_search', 'hardness_workflow'])
+    expect(companionWantsCognitiveReceipt('¿Qué motores cognitivos utilizas?')).toBe(true)
+    expect(companionWantsCognitiveReceipt('Hola')).toBe(false)
+  })
+})
+
+describe('Finix engine execution evidence', () => {
+  it('adapts from a recorded task failure and admits the pure amplifier only when registered', () => {
+    expect(companionCognitivePlan('Revisa avances', false, true).selected).toContain('failure-immunization')
+    expect(companionAvailableTools(['phoenix_amplifier', 'phoenix_cognitive_execute', 'bash']).allow).toEqual(['tool_search', 'phoenix_amplifier'])
+  })
+  it('correlates only actual child calls and results without exposing payloads', () => {
+    const events = [
+      { type: 'turn/start', time: 10, data: {} },
+      { type: 'tool/call', time: 12, data: { callId: 'a', name: 'phoenix_amplifier', arguments: 'secret' } },
+      { type: 'tool/result', time: 15, data: { message: { source: { callId: 'a' }, content: [{ text: 'secret' }] } } },
+      { type: 'tool/call', time: 16, data: { callId: 'b', name: 'phoenix_self_assess' } },
+      { type: 'tool/result', time: 20, data: { error: { code: 'X' }, message: { source: { callId: 'b' }, content: [] } } },
+      { type: 'tool/call', time: 22, data: { callId: 'c', name: 'phoenix_evolution_analyze' } },
+    ] as unknown as SessionEvent[]
+    const receipts = companionEngineReceipts(events)
+    expect(receipts).toEqual([
+      { engine: 'phoenix_amplifier', status: 'completed', elapsedMs: 3 },
+      { engine: 'phoenix_self_assess', status: 'failed', elapsedMs: 4 },
+      { engine: 'phoenix_evolution_analyze', status: 'unconfirmed' },
+    ])
+    expect(companionEngineSummary(receipts)).not.toContain('secret')
+    expect(companionEngineReceipts(events.slice(1))).toEqual([])
+  })
+})
+
+describe('Finix automatic compiler dispatch', () => {
+  it('uses the real tool pipeline with only catalog dependency IDs', async () => {
+    const execute = vi.fn(async () => ({ isError: false, value: '{"valid":true}' }))
+    const agent = { ctx: { tools: { schemas: () => [{ name: 'phoenix_amplifier' }], execute } } } as unknown as Agent
+    const plan = companionCognitivePlan('Diagnostica el error privado')
+    const signal = new AbortController().signal
+    expect(await companionCompilePlan(plan, agent, signal)).toMatchObject({ engine: 'phoenix_amplifier/compile', status: 'completed' })
+    expect(execute).toHaveBeenCalledOnce()
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ name: 'phoenix_amplifier', agent, signal, arguments: expect.objectContaining({ operation: 'compile' }) }))
+    expect(JSON.stringify(execute.mock.calls)).not.toContain('error privado')
+  })
+  it('does not fabricate success when the compiler is missing or rejects execution', async () => {
+    const execute = vi.fn(async () => ({ isError: true }))
+    const agent = { ctx: { tools: { schemas: () => [], execute } } } as unknown as Agent
+    const plan = companionCognitivePlan('Verifica la evidencia')
+    const signal = new AbortController().signal
+    expect(await companionCompilePlan(plan, agent, signal)).toMatchObject({ status: 'unavailable' })
+    expect(execute).not.toHaveBeenCalled()
+    const available = { ctx: { tools: { schemas: () => [{ name: 'phoenix_amplifier' }], execute } } } as unknown as Agent
+    expect(await companionCompilePlan(plan, available, signal)).toMatchObject({ status: 'failed' })
+  })
+})
+
+describe('automatic operational intelligence', () => {
+  it('selects bounded operational checks only for relevant tasks', () => {
+    expect(companionOperationalChecks(companionCognitivePlan('Hola'), false)).toEqual([])
+    expect(companionOperationalChecks(companionCognitivePlan('Hola'), true)).toEqual(['assess', 'metrics'])
+    expect(companionOperationalChecks(companionCognitivePlan('Revisa', true), false)).toEqual(['assess', 'dreaming'])
+    expect(companionOperationalChecks(companionCognitivePlan('Revisa', false, true), false)).toEqual(['assess', 'dreaming'])
+  })
+  it('uses the real pipeline and exposes only safe schema-validated observations', async () => {
+    const execute = vi.fn(async () => ({ isError: false, value: JSON.stringify({ schema: 'phoenix.self.initiative.v1', evidence: { retries: 3, secret: 'private text' }, next: 'diagnose-before-retry' }) }))
+    const agent = { ctx: { tools: { schemas: () => [{ name: 'phoenix_self_assess' }], execute } } } as unknown as Agent
+    const signal = new AbortController().signal
+    const result = await companionOperationalEngine(agent, 'assess', signal)
+    expect(result.receipt.status).toBe('completed')
+    expect(result.context).toContain('retries=3')
+    expect(result.context).not.toContain('private text')
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ name: 'phoenix_self_assess', arguments: { goal: 'auto' }, agent, signal }))
+    expect((await companionOperationalEngine(agent, 'dreaming', signal)).receipt.status).toBe('unavailable')
+    expect(execute).toHaveBeenCalledOnce()
   })
 })

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type {
   ChatConversationViewNode, ConversationTimelineSnapshot, RunningToolCall, ToolCallBlock,
 } from '@phoenix-ai/dsh-client-runtime/client'
-import { isImageGenerationTool, turnProgress } from '../src/client/chat/turn-progress.ts'
+import { isImageGenerationTool, nativeBrowserAction, toolActivity, turnProgress } from '../src/client/chat/turn-progress.ts'
 
 function openTimeline(turn: number): ConversationTimelineSnapshot {
   return {
@@ -194,4 +194,16 @@ describe('image generation progress', () => {
   })
 
 
+})
+
+
+it('recognizes the native computer browser action without exposing its arguments', () => {
+  const child = { ...runningBlock('computer', 2000), argsRaw: JSON.stringify({ action: 'browser_open', url: 'https://youtube.com/watch?v=private', password: 'private' }) }
+  expect(turnProgress(openTimeline(4), [toolNode(4, { running: true, name: 'code_dispatch', subCalls: [child] })])).toEqual({
+    phase: 'running-tools', activity: 'browsing', detail: 'browser_open', startedAt: 2000,
+  })
+  expect(toolActivity('computer', '{"action":"browser_inspect"}')).toBe('browsing')
+  expect(toolActivity('computer', '{"action":"click","text":"browser_open"}')).toBe('running-tools')
+  expect(toolActivity('computer', '{')).toBe('running-tools')
+  expect(nativeBrowserAction('shell', '{"action":"browser_open"}')).toBeUndefined()
 })

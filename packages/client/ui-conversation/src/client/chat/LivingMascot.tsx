@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import type { TurnProgress } from './turn-progress.ts'
+import { FINIX_GALLERIES, galleryFor, isScreenScene, type FinixGallery, type GalleryScene } from './finix-galleries.ts'
+import { FinixScreen } from './FinixScreen.tsx'
+import type { TurnActivity, TurnProgress } from './turn-progress.ts'
 import css from './ChatView.module.css'
 import { AmbientHat, useAmbientSeason } from '../skeleton/AmbientLiving.tsx'
 
@@ -39,57 +41,51 @@ export function nextThinkingGesture(previous: ThinkingGesture, sample = Math.ran
   return choices[Math.max(0, Math.min(choices.length - 1, Math.floor(sample * choices.length)))] ?? 'ponder'
 }
 
-/** Vary long thinking animations locally, without model calls or a new activity event. */
-function useThinkingGesture(active: boolean): ThinkingGesture {
-  const [gesture, setGesture] = useState<ThinkingGesture>('ponder')
+/** Each observed activity has a shuffled deck; changes discard the old deck immediately. */
+function useGalleryScene(gallery: FinixGallery): GalleryScene {
+  const opening = FINIX_GALLERIES[gallery][0]
+  const [selection, setSelection] = useState<{ gallery: FinixGallery; scene: GalleryScene }>({ gallery, scene: opening })
   useEffect(() => {
-    if (!active) { setGesture('ponder'); return }
-    const motion = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : undefined
+    const scenes: readonly GalleryScene[] = FINIX_GALLERIES[gallery]
+    let previous: GalleryScene = opening
+    let remaining = scenes.filter(scene => scene !== previous)
     let timer: ReturnType<typeof setTimeout> | undefined
-    let remaining: ThinkingGesture[] = []
-    let previous: ThinkingGesture = 'ponder'
+    const motion = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : undefined
     const clear = (): void => { if (timer !== undefined) clearTimeout(timer); timer = undefined }
     const schedule = (delay: number): void => {
       timer = setTimeout(() => {
-        if (remaining.length === 0) remaining = THINKING_GESTURES.filter(value => value !== previous)
+        if (remaining.length === 0) remaining = scenes.filter(scene => scene !== previous)
         const index = Math.floor(Math.random() * remaining.length)
-        const next = remaining.splice(index, 1)[0] ?? nextThinkingGesture(previous)
+        const next = remaining.splice(index, 1)[0] ?? opening
         previous = next
-        setGesture(next)
+        setSelection({ gallery, scene: next })
         schedule(5500 + Math.floor(Math.random() * 2500))
       }, delay)
     }
     const reset = (): void => {
       clear()
-      previous = 'ponder'
-      remaining = THINKING_GESTURES.filter(value => value !== previous)
-      setGesture('ponder')
-      if (!motion?.matches) schedule(3500)
+      previous = opening
+      remaining = scenes.filter(scene => scene !== previous)
+      setSelection({ gallery, scene: opening })
+      if (!motion?.matches && scenes.length > 1) schedule(3500)
     }
     reset()
     motion?.addEventListener?.('change', reset)
     return () => { clear(); motion?.removeEventListener?.('change', reset) }
-  }, [active])
-  return gesture
-}
-
-/** Share decorative gestures across related observed activities, not tool execution. */
-export function isCognitivePose(pose: MascotPose): boolean {
-  return pose === 'ready' || pose === 'thinking' || pose === 'verify' || pose === 'plan'
-    || pose === 'search' || pose === 'browse' || pose === 'read'
-}
-
-export function cognitiveVisualPose(observed: MascotPose, gesture: ThinkingGesture): MascotPose {
-  return isCognitivePose(observed) && gesture !== 'ponder' ? 'thinking' : observed
+  }, [gallery, opening])
+  return selection.gallery === gallery ? selection.scene : opening
 }
 
 /** Local SVG rig: fixed canvas and independent eyes, head, wings, tail and props. */
-export function LivingMascot({ pose: observedPose, large = false }: { readonly pose: MascotPose; readonly large?: boolean }) {
-  const gesture = useThinkingGesture(isCognitivePose(observedPose))
-  const pose = cognitiveVisualPose(observedPose, gesture)
+export function LivingMascot({ pose: observedPose, large = false, activity, toolName, observedUrl }: { readonly pose: MascotPose; readonly large?: boolean; readonly activity?: TurnActivity | undefined; readonly toolName?: string | undefined; readonly observedUrl?: string | undefined }) {
+  const gallery = galleryFor(observedPose, activity, toolName)
+  const scene = useGalleryScene(gallery)
+  const screenScene = isScreenScene(scene) ? scene : undefined
+  const gesture: ThinkingGesture = isScreenScene(scene) ? 'ponder' : scene
+  const pose: MascotPose = screenScene !== undefined ? 'browse' : gesture !== 'ponder' ? 'thinking' : observedPose
   const ambient = useAmbientSeason()
   return (
-    <svg viewBox="0 0 120 108" className={css.livingMascot} data-mascot-pose={pose} data-observed-pose={observedPose}
+    <svg viewBox="0 0 120 108" className={css.livingMascot} data-mascot-pose={pose} data-observed-pose={observedPose} data-finix-gallery={gallery} data-finix-scene={scene}
       data-thinking-gesture={pose === 'thinking' ? gesture : undefined}
       data-large={large ? 'true' : undefined} aria-hidden="true" focusable="false">
       <ellipse className={css.mascotShadow} cx="60" cy="101" rx="32" ry="3" fill="#9d582d" opacity=".12" />
@@ -144,7 +140,8 @@ export function LivingMascot({ pose: observedPose, large = false }: { readonly p
           <path d="M77 71Q85 52 71 61L65 68" fill="#ffad36"/>
           <g opacity={pose === 'thinking' && gesture === 'spark' ? 0 : 1} fill="#df8b39"><circle cx="95" cy="19" r="2"/><circle cx="103" cy="13" r="3"/><circle cx="113" cy="8" r="3.5"/></g>
         </g>}
-        {(pose === 'code' || pose === 'browse') && <g>
+        {screenScene !== undefined && <FinixScreen scene={screenScene} observedUrl={gallery === 'browsing' ? observedUrl : undefined} />}
+        {screenScene === undefined && (pose === 'code' || pose === 'browse') && <g>
           <rect x="29" y="65" width="63" height="34" rx="4" fill="#8e9baa"/>
           <rect x="33" y="69" width="55" height="26" rx="2" fill="#253344"/>
           {pose === 'code' ? <g strokeWidth="2" strokeLinecap="round" fill="none">
