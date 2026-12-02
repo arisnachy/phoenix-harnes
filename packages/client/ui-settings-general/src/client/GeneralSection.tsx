@@ -46,8 +46,7 @@ export function TaskSettingsSection({ close, readSettings, saveSettings }: Props
   const save = async (next: TaskSettings): Promise<void> => {
     setBusy(true)
     setError('')
-    try { setSettings(await saveSettings(next)) }
-    catch (reason: unknown) { setError(reason instanceof Error ? reason.message : String(reason)) }
+    try { setSettings(await saveSettings(next)) } catch (reason: unknown) { setError(reason instanceof Error ? reason.message : String(reason)) }
     finally { setBusy(false) }
   }
   return (
@@ -59,11 +58,11 @@ export function TaskSettingsSection({ close, readSettings, saveSettings }: Props
       {settings === undefined ? <p>Estado del motor no confirmado.</p> : <>
         <label className={css.taskSetting}>
           <span><strong>Ejecutar automatizaciones</strong><small>Suspende nuevas ejecuciones ordinarias sin borrar tareas ni detener trabajos en curso. Los servicios internos siguen activos.</small></span>
-          <input type="checkbox" checked={settings.enabled} disabled={busy} onChange={event => { void save({ ...settings, enabled: event.target.checked }) }} />
+          <input type="checkbox" checked={settings.enabled} disabled={busy} onChange={(event) => { void save({ ...settings, enabled: event.target.checked }) }} />
         </label>
         <label className={css.taskSetting}>
           <span><strong>Lote de recuperación</strong><small>Máximo de ocurrencias antiguas por tarea en cada pasada, sujeto al límite del Host.</small></span>
-          <select value={settings.catchUpBatch} disabled={busy} onChange={event => { void save({ ...settings, catchUpBatch: Number(event.target.value) }) }}>
+          <select value={settings.catchUpBatch} disabled={busy} onChange={(event) => { void save({ ...settings, catchUpBatch: Number(event.target.value) }) }}>
             {Array.from({ length: 32 }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}
           </select>
         </label>
