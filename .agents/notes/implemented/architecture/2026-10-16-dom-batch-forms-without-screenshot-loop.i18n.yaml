@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-10-16-dom-batch-forms-without-screenshot-loop.md
+2026-10-16-dom-batch-forms-without-screenshot-loop.md: 49edc7a1d61c6bb1c7ee75e73c8e3779528f6505
+2026-10-16-dom-batch-forms-without-screenshot-loop.zh.md: 7e9abc4efda7cc227909d4b203b9718d136a7b69
