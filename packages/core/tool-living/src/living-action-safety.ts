@@ -1,5 +1,8 @@
 /** Narrow deny-only guard for nonclinical Living action payloads. This is not
- * a general prompt-injection detector or DLP system. Never return input data. */
+ * a general prompt-injection detector or DLP system. Never return input data.
+ * @param value - Untrusted action payload to inspect within bounded depth and size.
+ * @returns Whether the payload passes this deny-only guard; not an authorization.
+ */
 export function livingActionSafety(value:unknown):boolean{
   let remaining=256
   const walk=(v:unknown,depth:number):boolean=>{

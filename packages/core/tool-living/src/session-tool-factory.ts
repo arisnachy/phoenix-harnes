@@ -12,6 +12,7 @@ interface Scope {
   tools: Map<string, Entry>
 }
 
+/** In-memory registry of fixture-checked numeric tools isolated by expiring session scope. */
 export class SessionToolFactory {
   private readonly scopes = new Map<string, Scope>()
 
@@ -39,6 +40,13 @@ export class SessionToolFactory {
     }
   }
 
+  /**
+   * Lists, creates, removes or runs a deterministic numeric recipe in a session scope.
+   * @param key - Validated session scope identifier.
+   * @param operation - Requested list, create, remove or run operation.
+   * @param raw - Bounded JSON object containing the operation-specific fields.
+   * @returns Operation-specific metadata or numeric execution results; invalid requests throw.
+   */
   execute(key: string, operation: string, raw: string): unknown {
     if (Buffer.byteLength(raw, 'utf8') > 8192) throw Error('FACTORY_INPUT_LIMIT')
     const value: unknown = JSON.parse(raw)

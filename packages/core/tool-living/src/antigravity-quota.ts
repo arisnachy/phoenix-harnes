@@ -1,6 +1,12 @@
 /** Pacing is advisory, scoped to each provider-reported bucket. */
 type Bucket = {id:string; observedAt:number; durationMinutes?:number; remainingPercent?:number; resetsAt?:number; disabled?:boolean}
 type Telemetry = {kind?:string; accountType?:string; quotaGroups?:Array<{name:string;buckets:Bucket[]}>}
+/**
+ * Projects provider-reported quota buckets into advisory pacing and reserve status.
+ * @param value - Untrusted account telemetry; unsupported telemetry yields unknown quota status.
+ * @param now - Observation time in milliseconds since the Unix epoch.
+ * @returns Bucket-level quota projection without granting provider-switch authorization.
+ */
 export function projectAntigravityQuota(value:unknown,now=Date.now()) {
   const telemetry=value as Telemetry|undefined
   const groups=telemetry?.kind==='account'&&telemetry.accountType==='google-native-cli'&&Array.isArray(telemetry.quotaGroups)?telemetry.quotaGroups:[]

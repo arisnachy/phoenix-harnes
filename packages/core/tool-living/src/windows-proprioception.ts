@@ -80,6 +80,12 @@ export class WindowsProprioception {
   /** Prewarm asynchronously; no model call and no startup dependency. */
   warm(): void { void this.refresh() }
 
+  /**
+   * Reads a bounded Windows app inventory and reports available tool registrations without authorizing actions.
+   * @param query - Optional case-insensitive app-name filter, limited to 80 characters.
+   * @param registered - Tool identifiers registered for the current session.
+   * @returns A read-only snapshot with freshness, memory, inventory and capability indicators.
+   */
   async inspect(query: string | undefined, registered: readonly string[]) {
     const term = query?.trim() ?? ''
     if (term.length > 80 || /[\u0000-\u001f\u007f]/u.test(term)) throw Error('WINDOWS_APP_QUERY_INVALID')

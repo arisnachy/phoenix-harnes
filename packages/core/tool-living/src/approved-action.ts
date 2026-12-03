@@ -6,6 +6,7 @@ export type AdaptiveApprovalAnswer = {
   readonly answers?: readonly { readonly id?: string; readonly selected?: readonly string[] }[]
   readonly automatic?: boolean
 }
+/** Interactive ASK service used to obtain a single human decision. */
 export type AdaptiveApprovalService = {
   ask(request: {
     questions: readonly {
@@ -16,11 +17,17 @@ export type AdaptiveApprovalService = {
     signal?: AbortSignal
   }): Promise<AdaptiveApprovalAnswer>
 }
+/** Exact selection label for one-time execution approval. */
 export const ADAPTIVE_ALLOW_ONCE = 'Autorizar esta acción una vez'
+/** Exact selection label for declining execution. */
 export const ADAPTIVE_DENY = 'Cancelar: no ejecutar'
 const QUESTION_ID = 'adaptive-external-action-confirm'
 
-/** A timeout, automatic answer, missing provider, ambiguous selection or error always rejects. */
+/**
+ * A timeout, automatic answer, missing provider, ambiguous selection or error always rejects.
+ * @param options - ASK service, action and creation identifiers, proposed JSON and optional cancellation context.
+ * @returns True only for an unambiguous one-time human approval; otherwise false.
+ */
 export async function confirmAdaptiveExternalAction(options: {
   readonly ask?: AdaptiveApprovalService
   readonly action: string

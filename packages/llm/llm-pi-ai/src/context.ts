@@ -600,6 +600,14 @@ function recoverLocalTextHistory(
   return result
 }
 
+/**
+ * Fits a local text-model request to its input budget while retaining active tool and mission context where possible.
+ * @param options - Original generation request, including messages and tool definitions.
+ * @param contextWindow - Model context capacity in tokens.
+ * @param desiredMaxOutput - Requested output-token allowance.
+ * @param promptTokensPerChar - Estimated prompt tokens per character, bounded before use.
+ * @returns The fitted request and budget estimates, without deleting durable conversation history.
+ */
 export function fitPhoenixLocalTextTurn(
   options: GenerateOptions,
   contextWindow: number,
