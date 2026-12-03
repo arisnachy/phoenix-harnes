@@ -31,8 +31,34 @@ describe('Finix output', () => {
     expect(view.getByRole('button', { name: 'Agente activo' })).toBe(agent)
     expect(view.getByLabelText('Salida de Finix').closest('[data-finix-dock]')).toBe(agent.closest('[data-finix-dock]'))
   })
+  it('distinguishes a queued request from one that completed without text', async () => {
+    const loadOutput = vi.fn(async () => [
+      { id: 'queued', title: 'Solicitud en cola', status: 'scheduled', recentHistory: [] },
+      { id: 'done', title: 'Solicitud sin texto', status: 'completed', recentHistory: [] },
+    ])
+    const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
+    const queued = (await view.findByText('Solicitud en cola')).closest('article')
+    const done = view.getByText('Solicitud sin texto').closest('article')
+    expect(queued?.textContent).toContain('En espera de ejecución')
+    expect(done?.textContent).toContain('Completado')
+    expect(done?.textContent).not.toContain('En espera de ejecución')
+  })
+  it('labels the next run separately from a recurring mission’s previous result', async () => {
+    const loadOutput = vi.fn(async () => [{
+      id: 'weekly', title: 'Revisión semanal', status: 'scheduled', recurring: true,
+      recentHistory: [{ status: 'completed', summary: 'Resultado anterior' }],
+    }])
+    const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
+    expect(await view.findByText('Resultado anterior')).toBeTruthy()
+    expect(view.getByText('Próxima ejecución pendiente')).toBeTruthy()
+    const unavailable = vi.fn(async () => { throw new Error('Host desconectado') })
+    view.rerender(<CompanionDock open onToggle={vi.fn()} loadOutput={unavailable} />)
+    expect(await view.findByText('Estado anterior · sin conexión actual')).toBeTruthy()
+    expect(view.getByText('Resultado anterior')).toBeTruthy()
+    expect(view.queryByText('Próxima ejecución pendiente')).toBeNull()
+  })
   it('reads actual output and shows the shared-input instruction', async () => {
-    const loadOutput = vi.fn(async () => [{id:'1',title:'Hola',status:'completed',recentHistory:[{status:'completed',summary:'Hola, soy Finix'}]}])
+    const loadOutput = vi.fn(async () => [{ id:'1',title:'Hola',status:'completed',recentHistory:[{ status:'completed',summary:'Hola, soy Finix' }] }])
     const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
     await waitFor(() => expect(view.getByText('Hola, soy Finix')).toBeTruthy())
     expect(view.getByText(/Selecciona un espacio y una conversación/)).toBeTruthy()
@@ -41,7 +67,7 @@ describe('Finix output', () => {
 })
 
 it('shows a dismissible speech bubble for a material initiative only when minimized', async () => {
-  const loadOutput = vi.fn(async () => [{id:'r',title:'Monitor',status:'scheduled',resident:true,initiative:'Detecté 3 tareas fallidas.',recentHistory:[]}])
+  const loadOutput = vi.fn(async () => [{ id:'r',title:'Monitor',status:'scheduled',resident:true,initiative:'Detecté 3 tareas fallidas.',recentHistory:[] }])
   const view = render(<CompanionDock open={false} onToggle={vi.fn()} loadOutput={loadOutput} />)
   await waitFor(() => expect(view.getByText('Detecté 3 tareas fallidas.')).toBeTruthy())
   fireEvent.click(view.getByRole('button', { name: 'Descartar aviso de Finix' }))
@@ -52,10 +78,10 @@ it('clears the conversation locally without removing the durable mission and sho
   window.localStorage.removeItem('phoenix.finix.feed-cleared.v1')
   let revision = '2026-11-29T12:00:00Z'
   let summary = 'Hallazgo anterior'
-  const loadOutput = vi.fn(async () => [{id:'mission-1',title:'Mejorar PHOENIX',status:'scheduled',recurring:true,revision,recentHistory:[{status:'completed',summary}]}])
+  const loadOutput = vi.fn(async () => [{ id:'mission-1',title:'Mejorar PHOENIX',status:'scheduled',recurring:true,revision,recentHistory:[{ status:'completed',summary }] }])
   const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
   await waitFor(() => expect(view.getByText('Hallazgo anterior')).toBeTruthy())
-  fireEvent.click(view.getByRole('button', {name:'Limpiar conversación de Finix'}))
+  fireEvent.click(view.getByRole('button', { name:'Limpiar conversación de Finix' }))
   expect(view.queryByText('Hallazgo anterior')).toBeNull()
   expect(view.queryByText('Completado')).toBeNull()
   view.unmount()

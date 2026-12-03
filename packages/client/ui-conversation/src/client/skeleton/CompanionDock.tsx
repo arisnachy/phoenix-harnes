@@ -22,6 +22,12 @@ export function companionPose(items: readonly ProactivityAttentionItem[]): Masco
   return 'ready'
 }
 const statusText: Record<string, string> = { scheduled: 'En espera de ejecución', running: 'Trabajando', completed: 'Completado', failed: 'Necesita atención', paused: 'Pausado', cancelled: 'Cancelado' }
+function liveStatus(row: FinixOutput): string {
+  if (row.recurring && row.status === 'scheduled' && row.recentHistory.length > 0) {
+    return 'Próxima ejecución pendiente'
+  }
+  return Object.hasOwn(statusText, row.status) ? statusText[row.status] ?? row.status : row.status
+}
 const CLEAR_KEY = 'phoenix.finix.feed-cleared.v1'
 function readCleared(): Map<string, string> {
   try {
@@ -75,7 +81,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     setReceipt(undefined)
     try {
       await submitMessage(instruction, new AbortController().signal)
-      setDrafts(previous => {
+      setDrafts((previous) => {
         const next = new Map(previous)
         if (next.get(session)?.trim() === instruction) next.delete(session)
         return next
@@ -124,10 +130,10 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         <button type="button" className={css.rename} aria-label="Personalizar nombre de Finix" onClick={() => { setDraftName(name); setEditingName(value => !value) }}>✎</button>
         <button type="button" className={css.close} aria-label="Cerrar salida de Finix" onClick={onToggle}>×</button>
       </div>
-      {editingName && <form className={css.nameForm} onSubmit={event => {
+      {editingName && <form className={css.nameForm} onSubmit={(event) => {
         event.preventDefault(); setName(saveCompanionName(draftName)); setEditingName(false)
       }}><label>Nombre<input aria-label="Nombre de tu compañero" value={draftName} maxLength={24} onChange={event => setDraftName(event.currentTarget.value)} /></label><button type="submit">Guardar</button></form>}
-      <div className={css.items} ref={feed} role="log" aria-label="Conversación de Finix" onScroll={event => {
+      <div className={css.items} ref={feed} role="log" aria-label="Conversación de Finix" onScroll={(event) => {
         const el = event.currentTarget
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
       }}>
@@ -138,17 +144,22 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
           {!row.resident && <div className={css.request}>{row.recurring ? 'Misión · ' : ''}{row.title}</div>}
           <div className={css.byline}><span className={css.miniAvatar}><LivingMascot pose={row.status === 'running' && !error ? 'plan' : row.status === 'failed' ? 'tools' : 'ready'} /></span><strong>{name}</strong><span>· {row.resident ? 'Iniciativa propia' : 'Respuesta'}</span></div>
           {row.resident && row.initiative && <div className={css.result}>{row.initiative}</div>}
-          {!row.resident && row.recentHistory.filter(item => item.summary !== undefined || item.error !== undefined).slice(-1).map((item, i) =>
-            <div className={css.result} key={i}><MarkdownText text={item.summary ?? item.error ?? ''} /></div>)}
-          {(error || row.status === 'running' || row.status === 'failed' || row.status === 'paused' || row.status === 'cancelled') && <span className={css.state}>{error ? 'Estado anterior · sin conexión actual' : statusText[row.status] ?? row.status}</span>}
+          {!row.resident && row.recentHistory
+            .filter(item => item.summary !== undefined || item.error !== undefined)
+            .slice(-1).map((item, i) =>
+              <div className={css.result} key={i}><MarkdownText text={item.summary ?? item.error ?? ''} /></div>)}
+          {(error || !row.resident || row.status === 'running' || row.status === 'failed' || row.status === 'paused'
+            || row.status === 'cancelled') &&
+            <span className={css.state}>{error ? 'Estado anterior · sin conexión actual' : liveStatus(row)}</span>}
         </article>)}
       </div>
-      <form className={css.composer} aria-label="Enviar mensaje directo a Finix" onSubmit={event => { event.preventDefault(); void sendMessage() }}>
+      <form className={css.composer} aria-label="Enviar mensaje directo a Finix" onSubmit={(event) => { event.preventDefault(); void sendMessage() }}>
         {receipt !== undefined && receipt.session === composerSession && <p className={css.composerReceipt} role={receipt.failed ? 'alert' : 'status'}>{receipt.text}</p>}
         <div className={css.composerRow}>
           <textarea aria-label={'Mensaje para ' + name} placeholder={composerSession === undefined ? 'Abre una conversación…' : 'Habla con ' + name + '…'} rows={1} maxLength={6000} value={draft}
-            disabled={submitMessage === undefined || composerSession === undefined || sending} onChange={event => setDraft(event.currentTarget.value)}
-            onKeyDown={event => {
+            disabled={submitMessage === undefined || composerSession === undefined || sending}
+            onChange={event => setDraft(event.currentTarget.value)}
+            onKeyDown={(event) => {
               if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
               event.preventDefault()
               void sendMessage()
