@@ -579,6 +579,7 @@ export class ProactivityEngine {
   private runTail: Promise<void> = Promise.resolve()
   private recovered = false
   private readonly companionRuns = new Map<string, AbortController>()
+  private readonly finixDelegationListeners = new Set<() => void>()
   private readonly id: () => string
   private readonly maxCatchUpOccurrences: number
 
@@ -617,16 +618,34 @@ export class ProactivityEngine {
   }
 
   /**
+   * Observe scheduled local handoffs so the Host need not wait for its poll.
+   * @param listener - Advisory wake after durable admission.
+   * @returns Listener disposer.
+   */
+  onFinixDelegation(listener: () => void): () => void {
+    this.finixDelegationListeners.add(listener)
+    return () => { this.finixDelegationListeners.delete(listener) }
+  }
+
+  /**
    * Queue one private, local handoff or return the matching active handoff in this session.
    * @param input - The bounded title, instruction and current caller's session.
    * @returns The persisted, possibly existing, local task.
    */
   async createFinixDelegation(input: { title: string; instruction: string; targetAgentId: string }): Promise<ProactivityTask> {
-    return this.persistTask({
+    const task = await this.persistTask({
       title: input.title, instruction: input.instruction, targetAgentId: input.targetAgentId,
       createdBy: 'user', runAt: new Date().toISOString(), delivery: 'work',
       executionPolicy: 'companion-local', attentionMode: 'result',
     }, 'finix-delegation')
+    if (task.status === 'scheduled') {
+      // Admission is already durable. A broken observer must not turn an
+      // accepted handoff into a failed tool receipt; periodic recovery remains.
+      for (const listener of this.finixDelegationListeners) {
+        try { listener() } catch { /* The periodic pump remains authoritative. */ }
+      }
+    }
+    return task
   }
 
   /**

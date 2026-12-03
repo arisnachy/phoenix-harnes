@@ -61,6 +61,35 @@ describe('Finix local browser submissions', () => {
     }
   })
 
+  it('wakes the host for a durable Kira handoff without waiting for the poll interval', async () => {
+    const execute = vi.fn(async (input: ProactivityExecution) => ({
+      summary: 'Handoff: ' + input.instruction,
+    }))
+    const { engine, rpc, dispose, store } = browserTasks(execute)
+    try {
+      const first = await rpc('finix-chat', { sessionId: 'a', instruction: 'Consulta directa' })
+      if (!first.ok) throw new Error(first.error.message)
+      await vi.waitFor(async () => {
+        expect(await engine.get(first.value.id)).toMatchObject({ status: 'completed' })
+      }, { timeout: 700, interval: 10 })
+
+      const request = { title: 'Revisión', instruction: 'Verifica el estado', targetAgentId: 'a' }
+      vi.spyOn(store, 'save').mockRejectedValueOnce(new Error('ledger write failed'))
+      await expect(engine.createFinixDelegation(request)).rejects.toThrow('ledger write failed')
+      expect(await engine.list()).toHaveLength(1)
+      expect(execute).toHaveBeenCalledTimes(1)
+
+      const delegated = await engine.createFinixDelegation(request)
+      await vi.waitFor(async () => {
+        expect(await engine.get(delegated.id)).toMatchObject({
+          status: 'completed', finixOrigin: 'delegated',
+          history: [{ status: 'completed', summary: 'Handoff: Verifica el estado' }],
+        })
+      }, { timeout: 700, interval: 10 })
+      expect(execute.mock.calls.map(([input]) => input.task.id)).toEqual([first.value.id, delegated.id])
+    } finally { dispose() }
+  })
+
   it('yields an active local mission only for direct chat in its session and resumes the same occurrence', async () => {
     const firstLease = Promise.withResolvers<ProactivityExecution>()
     const release = Promise.withResolvers<string>()

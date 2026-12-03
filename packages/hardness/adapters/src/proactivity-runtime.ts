@@ -842,6 +842,7 @@ export function installProactivityRuntime(ctx: Context,
   })
   const timer = setInterval(() => { void pump() }, pollMs)
   const disposeCreated = ctx.on('agent/created', () => { void pump() })
+  const disposeDelegation = engine.onFinixDelegation(wakeFinix)
   void pump()
 
   return () => {
@@ -849,6 +850,7 @@ export function installProactivityRuntime(ctx: Context,
     disposed = true
     clearInterval(timer)
     disposeCreated()
+    disposeDelegation()
     disposeService()
     const disposeRpc = rpcDispose
     activeConnection = undefined
