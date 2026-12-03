@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { COMPANION_LOCAL_MODEL, companionAvailableTools, COMPANION_LOCAL_PERSONA, companionGreeting, companionFailure, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionCompilePlan, companionEngineReceipts, companionEngineSummary, companionOperationalChecks, companionOperationalEngine, type CompanionOperationalResult } from './companion-local-policy.ts'
 import { AttentionStore, parseAttentionReceipt } from './proactivity-attention-store.ts'
-import { parseFinixChat, parseScheduledTaskCreation, parseScheduledTaskId, parseScheduledTaskUpdate } from './proactivity-rpc-input.ts'
+import { parseFinixChat, parseFinixFeedScope, parseScheduledTaskCreation, parseScheduledTaskId, parseScheduledTaskUpdate } from './proactivity-rpc-input.ts'
 import { scheduledMissionScopeActive } from './mission-scope.ts'
 import type { Context } from '@phoenix-ai/cordis'
 import type { Agent, AgentRegistry } from '@phoenix-ai/dsh-agent'
@@ -669,6 +669,11 @@ function installProactivityRpc(connection: HostConnectionHandle,
       // content therefore never crosses the browser transport ahead of time.
       const tasks = await engine.list()
       if (endpoint === 'list') return { ok: true, value: tasks.map(taskView) }
+      if (endpoint === 'finix-output') {
+        const sessionId = parseFinixFeedScope(input)
+        return { ok: true, value: tasks.filter(task => task.executionPolicy === 'companion-resident'
+          || (task.executionPolicy === 'companion-local' && task.targetAgentId === sessionId)).map(taskView) }
+      }
       if (endpoint === 'update') {
         const { id, patch } = parseScheduledTaskUpdate(input)
         if (!tasks.some(task => task.id === id)) return rpcFailure('scheduled task not found')

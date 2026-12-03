@@ -284,3 +284,20 @@ it('retains each conversation receipt when sending from another conversation', a
   expect(view.getByRole('alert').textContent).toBe('No se recibió el primer encargo')
   expect((view.getByRole('textbox', { name: 'Mensaje para Finix' }) as HTMLTextAreaElement).value).toBe('Primer encargo')
 })
+
+it('never presents another conversation’s last good Finix result during or after a failed switch', async () => {
+  const toggle = vi.fn()
+  const loadA = async () => [{
+    id: 'separate-a', title: 'Solicitud de A', status: 'completed',
+    recentHistory: [{ status: 'completed', summary: 'Resultado exclusivo de A' }],
+  }]
+  const loadB = async () => { throw new Error('Host no disponible en B') }
+  const view = render(<CompanionDock open onToggle={toggle} composerSession="scope-a" loadOutput={loadA} />)
+  await view.findByText('Resultado exclusivo de A')
+  view.rerender(<CompanionDock open onToggle={toggle} composerSession="scope-b" loadOutput={loadB} />)
+  expect(view.queryByText('Resultado exclusivo de A')).toBeNull()
+  await view.findByText(/Host no disponible en B/)
+  expect(view.queryByText('Resultado exclusivo de A')).toBeNull()
+  view.rerender(<CompanionDock open onToggle={toggle} composerSession="scope-a" loadOutput={loadA} />)
+  expect(await view.findByText('Resultado exclusivo de A')).toBeTruthy()
+})

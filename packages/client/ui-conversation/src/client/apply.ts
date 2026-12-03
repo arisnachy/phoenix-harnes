@@ -499,7 +499,9 @@ export function apply(ctx: Context): void {
     },
     inject: (sessionId: SessionId | undefined): ConversationInjected => ({
       setSidebarFocus: layout.setSidebarFocus,
-      loadFinixOutput: signal => loadFinixOutput(ctx.get('connection') as ConnectionHandle | undefined, signal),
+      loadFinixOutput: signal => loadFinixOutput(
+        ctx.get('connection') as ConnectionHandle | undefined, signal, sessionId === undefined ? undefined : String(sessionId),
+      ),
       ...(sessionId === undefined ? {} : {
         submitFinixMessage: (instruction: string, signal: AbortSignal) => sendFinixMessage(ctx.get('connection') as ConnectionHandle | undefined, String(sessionId), instruction, signal),
       }),

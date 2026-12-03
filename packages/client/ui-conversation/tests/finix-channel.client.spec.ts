@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { finixInstruction, parseFinixOutput, resolveFinixMessage, sendFinixMessage, setFinixRecipient } from '../src/client/input/finix-channel.ts'
+import { finixInstruction, loadFinixOutput, parseFinixOutput, resolveFinixMessage, sendFinixMessage, setFinixRecipient } from '../src/client/input/finix-channel.ts'
 describe('Finix shared composer', () => {
   it('recognizes exact leading addresses and custom names, not file mentions', () => {
     expect(finixInstruction('@finix revisa esto', 'Finix')).toBe('revisa esto')
@@ -67,4 +67,15 @@ it('does not treat a previous completed run as current when the latest companion
       { status: 'completed', summary: 'Resultado anterior' }, null,
     ] },
   ])).toThrow('Respuesta de Finix inválida')
+})
+
+
+it('requests only the active Finix conversation or unbound home feed', async () => {
+  const call = vi.fn(async () => ({ ok: true, value: [] }))
+  const connection = { rpc: { call } } as unknown as Parameters<typeof loadFinixOutput>[0]
+  const signal = new AbortController().signal
+  await expect(loadFinixOutput(connection, signal, 'session-a')).resolves.toEqual([])
+  expect(call).toHaveBeenLastCalledWith('/phoenix-tasks', 'finix-output', { sessionId: 'session-a' }, signal)
+  await expect(loadFinixOutput(connection, signal)).resolves.toEqual([])
+  expect(call).toHaveBeenLastCalledWith('/phoenix-tasks', 'finix-output', {}, signal)
 })

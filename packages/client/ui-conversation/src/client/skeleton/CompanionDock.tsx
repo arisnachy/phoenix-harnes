@@ -29,6 +29,7 @@ function liveStatus(row: FinixOutput): string {
   }
   return Object.hasOwn(statusText, row.status) ? statusText[row.status] ?? row.status : row.status
 }
+const EMPTY_FINIX_OUTPUT: readonly FinixOutput[] = []
 const CLEAR_KEY = 'phoenix.finix.feed-cleared.v1'
 function readCleared(): Map<string, string> {
   try {
@@ -66,7 +67,12 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const [name, setName] = useState(readCompanionName)
   const [editingName, setEditingName] = useState(false)
   const [draftName, setDraftName] = useState(name)
-  const [rows, setRows] = useState<readonly FinixOutput[]>([])
+  type ScopedFeed = { session: string | undefined; rows: readonly FinixOutput[]; error?: string; loaded: boolean }
+  const [output, setOutput] = useState<ScopedFeed>()
+  const currentOutput = output?.session === composerSession ? output : undefined
+  const rows = currentOutput?.rows ?? EMPTY_FINIX_OUTPUT
+  const error = currentOutput?.error
+  const loaded = currentOutput?.loaded === true
   const [cleared, setCleared] = useState(readCleared)
   const visibleRows = rows.filter(row => cleared.get(row.id) !== outputRevision(row) && (!row.resident || row.initiative !== undefined))
   const clearConversation = (): void => {
@@ -79,8 +85,6 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   useEffect(() => {
     if (open && follow.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight
   }, [open, rows])
-  const [error, setError] = useState<string>()
-  const [loaded, setLoaded] = useState(false)
   const [drafts, setDrafts] = useState(() => new Map<string, string>())
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
@@ -157,9 +161,14 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
       pending = true
       try {
         const value = await loadOutput(controller.signal)
-        if (!controller.signal.aborted) { setRows(value); setError(undefined); setLoaded(true) }
+        if (!controller.signal.aborted) setOutput({ session: composerSession, rows: value, loaded: true })
       } catch (cause) {
-        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
+        if (!controller.signal.aborted) {
+          const error = cause instanceof Error ? cause.message : String(cause)
+          setOutput(previous => previous !== undefined && previous.session === composerSession
+            ? { ...previous, error }
+            : { session: composerSession, rows: EMPTY_FINIX_OUTPUT, loaded: false, error })
+        }
       } finally { pending = false }
     }
     const onVisibilityChange = (): void => { void refresh() }
@@ -171,7 +180,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [loadOutput, open, refreshRevision])
+  }, [composerSession, loadOutput, open, refreshRevision])
   const running = !error && rows.some(row => row.status === 'running')
   const pose: MascotPose = running ? 'plan' : !error && rows.some(row => row.status === 'failed') ? 'tools' : 'ready'
   const notice = !error ? visibleRows.find(row => row.resident && row.initiative !== undefined)?.initiative : undefined

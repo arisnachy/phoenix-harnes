@@ -97,11 +97,14 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
 /** Fetch the companion feed.
  * @param connection - Host connection.
  * @param signal - Cancellation signal.
+ * @param sessionId - Active conversation; unbound on the home screen.
  * @returns Validated companion rows.
  */
-export async function loadFinixOutput(connection: ConnectionHandle | undefined, signal: AbortSignal): Promise<readonly FinixOutput[]> {
+export async function loadFinixOutput(
+  connection: ConnectionHandle | undefined, signal: AbortSignal, sessionId?: string,
+): Promise<readonly FinixOutput[]> {
   if (!connection?.rpc) throw new Error('Host de PHOENIX desconectado')
-  const result = await connection.rpc.call('/phoenix-tasks', 'list', {}, signal)
+  const result = await connection.rpc.call('/phoenix-tasks', 'finix-output', sessionId === undefined ? {} : { sessionId }, signal)
   if (!result.ok) throw new Error(result.error.message)
   return parseFinixOutput(result.value)
 }
