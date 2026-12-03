@@ -228,15 +228,10 @@ describe('optional live update helper fallback', () => {
   const end = supervisor.indexOf('\nfunction runPnpm(cwd, args, label) {', start)
   const runner = supervisor.slice(start, end) + '\n({ runChecked })'
 
-  it('prewarms an isolated replacement with the native Git command when the old helper is absent', () => {
-    const spawn = vi.fn(() => ({ status: 0, stdout: null, stderr: null }))
-    const steps = vi.fn()
-    const errors = vi.fn()
-    const { runChecked } = runInNewContext(runner, {
-      restartRequestTarget: () => 'a'.repeat(40),
-      readUpdateState: () => ({ target: 'a'.repeat(40) }),
+  function commandRunner(overrides: Record<string, unknown>) {
+    return runInNewContext(runner, {
+      readUpdateState: () => undefined,
       updateStatePath: () => 'state.json',
-      supervisorSourceRoot: 'old-runtime',
       pinPhoenixUpdateLiveHelper: () => undefined,
       validPinnedPhoenixUpdateLiveHelper: () => false,
       pinnedLiveHelper: undefined,
@@ -245,10 +240,24 @@ describe('optional live update helper fallback', () => {
       process: { execPath: 'node.exe', env: {} },
       hideRuntimeWindows: true,
       missingLiveHelperReported: false,
+      reportSupervisorStep: vi.fn(),
+      console: { error: vi.fn() },
+      ...overrides,
+    }) as { runChecked: (cwd: string, bin: string, args: string[], label: string) => void }
+  }
+
+  it('prewarms an isolated replacement with the native Git command when the old helper is absent', () => {
+    const spawn = vi.fn(() => ({ status: 0, stdout: null, stderr: null }))
+    const steps = vi.fn()
+    const errors = vi.fn()
+    const { runChecked } = commandRunner({
+      restartRequestTarget: () => 'a'.repeat(40),
+      readUpdateState: () => ({ target: 'a'.repeat(40) }),
+      supervisorSourceRoot: 'old-runtime',
       spawnSync: spawn,
       reportSupervisorStep: steps,
       console: { error: errors },
-    }) as { runChecked: (cwd: string, bin: string, args: string[], label: string) => void }
+    })
 
     runChecked('checkout', 'git', ['worktree', 'add', '--detach', 'replacement', 'target'],
       'create isolated runtime worktree')
@@ -265,7 +274,7 @@ describe('optional live update helper fallback', () => {
     const helper = join('durable-git', 'checked-pair', 'phoenix-update-live-command.mjs')
     const attempted: string[] = []
     const spawn = vi.fn(() => ({ status: 0, stdout: null, stderr: null }))
-    const { runChecked } = runInNewContext(runner, {
+    const { runChecked } = commandRunner({
       root: 'durable-checkout',
       supervisorSourceRoot: 'old-runtime-without-command-helper',
       officialPhoenixRemote: () => true,
@@ -274,19 +283,11 @@ describe('optional live update helper fallback', () => {
         return source === 'durable-checkout' ? helper : undefined
       },
       validPinnedPhoenixUpdateLiveHelper: (path: string) => path === helper,
-      pinnedLiveHelper: undefined,
       restartRequestTarget: () => 'f'.repeat(40),
-      readUpdateState: () => undefined,
       updateStatePath: () => 'durable-git/state.json',
       existsSync: () => true,
-      join,
-      process: { execPath: 'node.exe', env: {} },
-      hideRuntimeWindows: true,
-      missingLiveHelperReported: false,
       spawnSync: spawn,
-      reportSupervisorStep: vi.fn(),
-      console: { error: vi.fn() },
-    }) as { runChecked: (cwd: string, bin: string, args: string[], label: string) => void }
+    })
 
     runChecked('durable-checkout', 'git', ['status'], 'create isolated runtime worktree')
     expect(attempted).toEqual(['old-runtime-without-command-helper', 'durable-checkout'])
@@ -300,7 +301,7 @@ describe('optional live update helper fallback', () => {
   it('never reads helper scripts from a different untrusted checkout', () => {
     const pins: string[] = []
     const spawn = vi.fn(() => ({ status: 0, stdout: null, stderr: null }))
-    const { runChecked } = runInNewContext(runner, {
+    const { runChecked } = commandRunner({
       root: 'untrusted-checkout',
       supervisorSourceRoot: 'old-runtime',
       officialPhoenixRemote: () => false,
@@ -308,20 +309,9 @@ describe('optional live update helper fallback', () => {
         pins.push(source)
         return undefined
       },
-      validPinnedPhoenixUpdateLiveHelper: () => false,
-      pinnedLiveHelper: undefined,
       restartRequestTarget: () => 'a'.repeat(40),
-      readUpdateState: () => undefined,
-      updateStatePath: () => 'state.json',
-      existsSync: () => false,
-      join,
-      process: { execPath: 'node.exe', env: {} },
-      hideRuntimeWindows: true,
-      missingLiveHelperReported: false,
       spawnSync: spawn,
-      reportSupervisorStep: vi.fn(),
-      console: { error: vi.fn() },
-    }) as { runChecked: (cwd: string, bin: string, args: string[], label: string) => void }
+    })
 
     runChecked('untrusted-checkout', 'git', ['status'], 'create isolated runtime worktree')
     expect(pins).toEqual(['old-runtime'])
@@ -332,23 +322,12 @@ describe('optional live update helper fallback', () => {
   it('reports a real failing native command rather than a missing Node module error', () => {
     const spawn = vi.fn(() => ({ status: 31, stdout: null, stderr: null }))
     const steps = vi.fn()
-    const { runChecked } = runInNewContext(runner, {
+    const { runChecked } = commandRunner({
       restartRequestTarget: () => 'b'.repeat(40),
-      readUpdateState: () => undefined,
-      updateStatePath: () => 'state.json',
       supervisorSourceRoot: 'old-runtime',
-      pinPhoenixUpdateLiveHelper: () => undefined,
-      validPinnedPhoenixUpdateLiveHelper: () => false,
-      pinnedLiveHelper: undefined,
-      existsSync: () => false,
-      join,
-      process: { execPath: 'node.exe', env: {} },
-      hideRuntimeWindows: true,
-      missingLiveHelperReported: false,
       spawnSync: spawn,
       reportSupervisorStep: steps,
-      console: { error: vi.fn() },
-    }) as { runChecked: (cwd: string, bin: string, args: string[], label: string) => void }
+    })
 
     expect(() => {
       runChecked('checkout', 'git', ['worktree', 'add'], 'create isolated runtime worktree')
@@ -360,23 +339,14 @@ describe('optional live update helper fallback', () => {
 
   it('streams rich journal output from a pinned helper outside the disposable runtime', () => {
     const spawn = vi.fn(() => ({ status: 0, stdout: null, stderr: null }))
-    const { runChecked } = runInNewContext(runner, {
+    const { runChecked } = commandRunner({
       restartRequestTarget: () => 'c'.repeat(40),
-      readUpdateState: () => undefined,
-      updateStatePath: () => 'state.json',
       supervisorSourceRoot: 'runtime',
       pinPhoenixUpdateLiveHelper: () => join('durable-git', 'verified-pair', 'phoenix-update-live-command.mjs'),
       validPinnedPhoenixUpdateLiveHelper: () => true,
-      pinnedLiveHelper: undefined,
       existsSync: () => true,
-      join,
-      process: { execPath: 'node.exe', env: {} },
-      hideRuntimeWindows: true,
-      missingLiveHelperReported: false,
       spawnSync: spawn,
-      reportSupervisorStep: vi.fn(),
-      console: { error: vi.fn() },
-    }) as { runChecked: (cwd: string, bin: string, args: string[], label: string) => void }
+    })
 
     runChecked('checkout', 'git', ['status'], 'create isolated runtime worktree')
     expect(spawn).toHaveBeenCalledWith('node.exe', [
