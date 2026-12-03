@@ -73,6 +73,8 @@ export interface ProactivityTask {
   readonly attentionPriority?: ProactivityAttentionPriority
   /** Optional concise copy for an upcoming occurrence. */
   readonly attentionText?: string
+  /** Internal lease for a local interval delivery already admitted but not advanced. */
+  readonly pendingLocalDeliveryAt?: string
   readonly status: ProactivityTaskStatus
   readonly history: readonly ProactivityHistoryEntry[]
 }
@@ -404,6 +406,17 @@ function parseTask(raw: unknown): ProactivityTask {
     throw new Error('invalid proactivity task')
   }
   const recurrence = parseRecurrence(raw.recurrence)
+  const nextRunAt = iso(raw.nextRunAt, 'nextRunAt')
+  let pendingLocalDeliveryAt: string | undefined
+  if (raw.pendingLocalDeliveryAt !== undefined) {
+    if (typeof raw.pendingLocalDeliveryAt !== 'string' || raw.executionPolicy !== 'companion-local'
+      || recurrence.kind !== 'interval' || raw.preparationInstruction !== undefined) {
+      throw new Error('invalid pendingLocalDeliveryAt')
+    }
+    pendingLocalDeliveryAt = iso(raw.pendingLocalDeliveryAt, 'pendingLocalDeliveryAt')
+    const offset = Date.parse(pendingLocalDeliveryAt) - Date.parse(nextRunAt)
+    if (offset < 0 || offset % recurrence.everyMs !== 0) throw new Error('invalid pendingLocalDeliveryAt interval')
+  }
   if (raw.revealAt !== undefined && typeof raw.revealAt !== 'string') throw new Error('invalid revealAt')
   if (raw.preparationInstruction !== undefined && typeof raw.preparationInstruction !== 'string') throw new Error('invalid preparationInstruction')
   if (raw.prepareLeadMs !== undefined && typeof raw.prepareLeadMs !== 'number') throw new Error('invalid prepareLeadMs')
@@ -433,7 +446,8 @@ function parseTask(raw: unknown): ProactivityTask {
     createdBy: raw.createdBy,
     createdAt: iso(raw.createdAt, 'createdAt'),
     updatedAt: iso(raw.updatedAt, 'updatedAt'),
-    nextRunAt: iso(raw.nextRunAt, 'nextRunAt'),
+    nextRunAt,
+    ...(pendingLocalDeliveryAt === undefined ? {} : { pendingLocalDeliveryAt }),
     recurrence,
     catchUp: raw.catchUp,
     visibility: raw.visibility,
@@ -787,7 +801,11 @@ export class ProactivityEngine {
       if ((current.status === 'completed' || current.status === 'cancelled') && status !== 'cancelled') {
         throw new Error(`task ${id} is terminal: ${current.status}`)
       }
-      const next: ProactivityTask = { ...current, status, updatedAt: new Date().toISOString() }
+      const { pendingLocalDeliveryAt, ...rest } = current
+      const next: ProactivityTask = {
+        ...rest, status, updatedAt: new Date().toISOString(),
+        ...(status === 'cancelled' || pendingLocalDeliveryAt === undefined ? {} : { pendingLocalDeliveryAt }),
+      }
       const tasks = [...snapshot.tasks]
       tasks[index] = next
       await this.commit(tasks)
@@ -843,8 +861,10 @@ export class ProactivityEngine {
         ? { ...current.recurrence, anchorDay: current.recurrence.timezone === undefined
           ? new Date(nextRunAt).getUTCDate() : zonedParts(Date.parse(nextRunAt), current.recurrence.timezone).day }
         : current.recurrence
+      const { pendingLocalDeliveryAt, ...rest } = current
       const next: ProactivityTask = {
-        ...current,
+        ...rest,
+        ...(patch.runAt === undefined && pendingLocalDeliveryAt !== undefined ? { pendingLocalDeliveryAt } : {}),
         title: patch.title === undefined ? current.title : boundedNonEmpty(patch.title, 'title', 120),
         instruction: patch.instruction === undefined ? current.instruction : boundedNonEmpty(patch.instruction, 'instruction', 6000),
         nextRunAt, recurrence, catchUp: patch.catchUp ?? current.catchUp, updatedAt: now.toISOString(),
@@ -863,6 +883,9 @@ export class ProactivityEngine {
   }
 
   private dueOccurrences(task: ProactivityTask, nowMs: number): string[] {
+    if (task.pendingLocalDeliveryAt !== undefined) {
+      return nowMs < Date.parse(task.pendingLocalDeliveryAt) ? [] : [task.pendingLocalDeliveryAt]
+    }
     const nextMs = Date.parse(task.nextRunAt)
     if (nowMs < nextMs) return []
     const recurrence = task.recurrence
@@ -882,7 +905,7 @@ export class ProactivityEngine {
   }
 
   private skippedNextRun(task: ProactivityTask, nowMs: number): string | undefined {
-    if (task.catchUp !== 'skip') return undefined
+    if (task.catchUp !== 'skip' || task.pendingLocalDeliveryAt !== undefined) return undefined
     const recurrence = task.recurrence
     if (recurrence.kind === 'once') return undefined
     if (recurrence.kind === 'yearly' || recurrence.kind === 'calendar') {
@@ -917,7 +940,12 @@ export class ProactivityEngine {
       const current = state.tasks.find(task => task.id === taskId)
       if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
       if (current.status !== 'scheduled' || hasCompleted(current, phase, scheduledFor)) return cloneTask(current)
-      const running: ProactivityTask = { ...current, status: 'running', updatedAt: startedAt }
+      const pinLocalInterval = phase === 'deliver' && current.executionPolicy === 'companion-local'
+        && current.recurrence.kind === 'interval' && current.preparationInstruction === undefined
+      const running: ProactivityTask = {
+        ...current, status: 'running', updatedAt: startedAt,
+        ...(pinLocalInterval ? { pendingLocalDeliveryAt: scheduledFor } : {}),
+      }
       await this.commit(state.tasks.map(item => item.id === taskId ? running : item))
       if (running.executionPolicy === 'companion-local') this.companionRuns.set(taskId, controller)
       return cloneTask(running)
@@ -945,8 +973,10 @@ export class ProactivityEngine {
         if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
         if (controller.signal.aborted) return cloneTask(current)
         const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
+        const { pendingLocalDeliveryAt, ...rest } = current
         const next: ProactivityTask = {
-          ...current,
+          ...rest,
+          ...(result.terminal === true || pendingLocalDeliveryAt === undefined ? {} : { pendingLocalDeliveryAt }),
           status: externallyStopped ? current.status : result.terminal === true ? 'completed' : 'scheduled',
           updatedAt: finishedAt,
           history: [...current.history, {
@@ -999,10 +1029,14 @@ export class ProactivityEngine {
       const current = state.tasks.find(task => task.id === taskId)
       if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
       if (current.status !== 'scheduled' || !hasCompleted(current, 'deliver', scheduledFor)) return cloneTask(current)
-      const nextRunAt = nextAfter(current, scheduledFor)
+      const { pendingLocalDeliveryAt, ...rest } = current
+      const nextRunAt = pendingLocalDeliveryAt === scheduledFor && current.recurrence.kind === 'interval' && current.catchUp !== 'all'
+        ? new Date(Date.parse(scheduledFor) + current.recurrence.everyMs
+          * (Math.floor((now.getTime() - Date.parse(scheduledFor)) / current.recurrence.everyMs) + 1)).toISOString()
+        : nextAfter(current, scheduledFor)
       const next: ProactivityTask = nextRunAt === undefined
-        ? { ...current, status: 'completed', updatedAt: now.toISOString() }
-        : { ...current, nextRunAt, updatedAt: now.toISOString() }
+        ? { ...rest, status: 'completed', updatedAt: now.toISOString() }
+        : { ...rest, nextRunAt, updatedAt: now.toISOString() }
       await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
       return cloneTask(next)
     })
@@ -1053,6 +1087,7 @@ export class ProactivityEngine {
         if (task.status !== 'scheduled') break
         task = await this.executePhase(id, 'deliver', scheduledFor)
         if (task.status !== 'scheduled') break
+        if (task.pendingLocalDeliveryAt !== undefined && !hasCompleted(task, 'deliver', scheduledFor)) break
         task = await this.advanceAfterDelivery(id, scheduledFor, now)
         if (task.status === 'completed') break
       }
