@@ -575,9 +575,10 @@ export class ProactivityEngine {
   /**
    * Create and persist a normalized proactive task.
    * @param input - User- or harness-supplied task definition.
+   * @param options - Trusted caller may reuse an equivalent active Finix handoff.
    * @returns Persisted task snapshot.
    */
-  async create(input: CreateProactivityTaskInput): Promise<ProactivityTask> {
+  async create(input: CreateProactivityTaskInput, options: { readonly reuseActiveFinixHandoff?: true } = {}): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
       const now = new Date().toISOString()
@@ -652,8 +653,19 @@ export class ProactivityEngine {
         status: 'scheduled',
         history: [],
       }
+      // Handoff retries must match and persist under the same scheduler lock.
+      if (options.reuseActiveFinixHandoff === true && task.executionPolicy === 'companion-local'
+        && task.recurrence.kind === 'once' && task.createdBy === 'user'
+        && task.visibility === 'visible' && task.targetAgentId !== undefined) {
+        const active = snapshot.tasks.find(candidate => candidate.executionPolicy === 'companion-local'
+          && candidate.createdBy === 'user' && candidate.visibility === 'visible'
+          && candidate.targetAgentId === task.targetAgentId
+          && candidate.title === task.title && candidate.instruction === task.instruction
+          && candidate.recurrence.kind === 'once' && (candidate.status === 'scheduled' || candidate.status === 'running'))
+        if (active !== undefined) return cloneTask(active)
+      }
       // Phoenix-created follow-ups are idempotent while the same mission is
-      // active. User-requested copies remain deliberate and are not collapsed.
+      // active. Ordinary user-requested copies remain deliberate.
       if (task.createdBy !== 'user') {
         const equivalent = snapshot.tasks.find(candidate =>
           candidate.createdBy !== 'user'
@@ -759,7 +771,10 @@ export class ProactivityEngine {
    * @param patch - User-authorized editable fields.
    * @returns Persisted task snapshot.
    */
-  async update(id: string, patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp }, requireScheduled = false): Promise<ProactivityTask> {
+  async update(
+    id: string, patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp },
+    requireScheduled = false,
+  ): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
       const current = snapshot.tasks.find(task => task.id === id)

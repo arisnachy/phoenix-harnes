@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { JsonProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
+import { JsonProactivityStore, MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
 import { createFinixDelegateTool } from '../src/proactivity-tools.ts'
 import { parseFinixChat } from '../src/proactivity-rpc-input.ts'
 describe('Finix direct chat admission', () => {
@@ -64,4 +64,20 @@ it('persists a one-time Kira handoff separately from an identical recurring Fini
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+it('commits one durable handoff for simultaneous retries and preserves separate sessions', async () => {
+  const store = new MemoryProactivityStore()
+  const engine = new ProactivityEngine(store, { execute: async () => ({}) })
+  const tool = createFinixDelegateTool(engine)
+  const args = { title: 'Revisar pruebas', instruction: 'Revisar las pruebas sintéticas' }
+  const sessionA = { agent: { id: 'kira-a' } } as never
+  const sessionB = { agent: { id: 'kira-b' } } as never
+  const [original, retry, separate] = await Promise.all([
+    tool.execute(args, sessionA), tool.execute(args, sessionA), tool.execute(args, sessionB),
+  ])
+  expect(retry).toEqual(original)
+  expect(separate).not.toEqual(original)
+  const saved = await store.load()
+  expect(saved.tasks.map(task => task.targetAgentId)).toEqual(['kira-a', 'kira-b'])
 })
