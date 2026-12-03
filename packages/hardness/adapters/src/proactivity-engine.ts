@@ -561,6 +561,17 @@ function nextCalendarOccurrences(task: ProactivityTask, nowMs: number): { count:
   return { count, ...(latest === undefined ? {} : { latest }), future: cursor, all }
 }
 
+function isFinixInteractiveTask(task: ProactivityTask, now: number): boolean {
+  return task.createdBy === 'user' && task.finixOrigin === 'direct' && task.executionPolicy === 'companion-local'
+    && task.visibility === 'visible' && task.recurrence.kind === 'once' && task.preparationInstruction === undefined
+    && task.targetAgentId !== undefined && task.status === 'scheduled' && Date.parse(task.nextRunAt) <= now
+}
+
+function isYieldableFinixMission(task: ProactivityTask): boolean {
+  return task.createdBy === 'user' && task.finixOrigin === 'direct' && task.executionPolicy === 'companion-local'
+    && task.recurrence.kind === 'interval' && task.preparationInstruction === undefined && task.visibility === 'visible'
+}
+
 /** Durable global scheduler used by Phoenix for user-created and autonomous tasks. */
 export class ProactivityEngine {
   private state: ProactivitySnapshot | undefined
@@ -756,7 +767,20 @@ export class ProactivityEngine {
         if (equivalent !== undefined) return cloneTask(equivalent)
       }
       if (snapshot.tasks.some(candidate => candidate.id === task.id)) throw new Error(`duplicate proactivity task id: ${task.id}`)
-      await this.commit([...snapshot.tasks, task])
+      // Only a newly admitted direct turn may yield a running local mission of
+      // the same session. Commit the message and requeue together before aborting
+      // inference; a failed write must not interrupt the existing task.
+      const interrupted = isFinixInteractiveTask(task, Date.parse(now))
+        ? snapshot.tasks.filter(candidate => isYieldableFinixMission(candidate)
+          && candidate.targetAgentId === task.targetAgentId && candidate.status === 'running'
+          && candidate.pendingLocalDeliveryAt !== undefined && this.companionRuns.has(candidate.id))
+        : []
+      const interruptedIds = new Set(interrupted.map(candidate => candidate.id))
+      const queue = interruptedIds.size === 0 ? snapshot.tasks : snapshot.tasks.map(candidate => interruptedIds.has(candidate.id)
+        ? { ...candidate, status: 'scheduled' as const, updatedAt: now }
+        : candidate)
+      await this.commit([...queue, task])
+      for (const id of interruptedIds) this.companionRuns.get(id)?.abort(new ProactivityDeferredError('Finix is yielding to direct chat'))
       return cloneTask(task)
     })
   }
@@ -951,6 +975,10 @@ export class ProactivityEngine {
       const current = state.tasks.find(task => task.id === taskId)
       if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
       if (current.status !== 'scheduled' || hasCompleted(current, phase, scheduledFor)) return cloneTask(current)
+      // A direct turn may have arrived after this pass captured the queue.
+      // Do not start another same-session local mission ahead of it.
+      if (phase === 'deliver' && isYieldableFinixMission(current) && state.tasks.some(task =>
+        task.targetAgentId === current.targetAgentId && isFinixInteractiveTask(task, Date.parse(startedAt)))) return cloneTask(current)
       const pinLocalInterval = phase === 'deliver' && current.executionPolicy === 'companion-local'
         && current.recurrence.kind === 'interval' && current.preparationInstruction === undefined
       const running: ProactivityTask = {
@@ -1073,7 +1101,10 @@ export class ProactivityEngine {
     const nowMs = now.getTime()
     if (!Number.isFinite(nowMs)) throw new Error('now must be a valid date')
     await this.recoverInterrupted(now)
-    const ids = await this.exclusive(async () => (await this.snapshot()).tasks.map(task => task.id))
+    const ids = await this.exclusive(async () => (await this.snapshot()).tasks
+      .map(task => ({ id: task.id, interactive: isFinixInteractiveTask(task, nowMs) }))
+      .sort((a, b) => Number(b.interactive) - Number(a.interactive))
+      .map(task => task.id))
 
     for (const id of ids) {
       let task = await this.get(id)
@@ -1098,7 +1129,8 @@ export class ProactivityEngine {
         if (task.status !== 'scheduled') break
         task = await this.executePhase(id, 'deliver', scheduledFor)
         if (task.status !== 'scheduled') break
-        if (task.pendingLocalDeliveryAt !== undefined && !hasCompleted(task, 'deliver', scheduledFor)) break
+        if ((task.pendingLocalDeliveryAt !== undefined || isYieldableFinixMission(task))
+          && !hasCompleted(task, 'deliver', scheduledFor)) break
         task = await this.advanceAfterDelivery(id, scheduledFor, now)
         if (task.status === 'completed') break
       }

@@ -1,6 +1,6 @@
 import { Context } from '@phoenix-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
-import { MemoryProactivityStore, ProactivityEngine, type ProactivityTask } from '../src/proactivity-engine.ts'
+import { MemoryProactivityStore, ProactivityEngine, type ProactivityExecution, type ProactivityTask } from '../src/proactivity-engine.ts'
 import { installProactivityRuntime } from '../src/proactivity-runtime.ts'
 
 type Reply = { ok: true; value: Pick<ProactivityTask, 'id' | 'status' | 'recurrence'> } | { ok: false; error: { message: string } }
@@ -8,7 +8,8 @@ type Handler = (endpoint: string, input: unknown) => Promise<Reply>
 
 function browserTasks(execute?: ConstructorParameters<typeof ProactivityEngine>[1]['execute']) {
   const ctx = new Context()
-  const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: execute ?? (async () => ({})) })
+  const store = new MemoryProactivityStore()
+  const engine = new ProactivityEngine(store, { execute: execute ?? (async () => ({})) })
   if (execute === undefined) {
     // Admission-only tests must not allow the pump to complete pending submissions.
     vi.spyOn(engine, 'runDue').mockResolvedValue(undefined)
@@ -27,7 +28,7 @@ function browserTasks(execute?: ConstructorParameters<typeof ProactivityEngine>[
     if (handler === undefined) throw new Error('task endpoint was not mounted')
     return handler(endpoint, input)
   }
-  return { engine, rpc, dispose }
+  return { engine, rpc, dispose, store }
 }
 
 describe('Finix local browser submissions', () => {
@@ -56,6 +57,55 @@ describe('Finix local browser submissions', () => {
       expect(execute.mock.calls.map(([input]) => input.instruction)).toEqual(['Primera pregunta', 'Segunda pregunta'])
     } finally {
       firstAnswer.resolve('Primera respuesta')
+      dispose()
+    }
+  })
+
+  it('yields an active local mission only for direct chat in its session and resumes the same occurrence', async () => {
+    const firstLease = Promise.withResolvers<ProactivityExecution>()
+    const release = Promise.withResolvers<string>()
+    const execute = vi.fn(async (input: ProactivityExecution) => {
+      if (execute.mock.calls.length === 1) {
+        firstLease.resolve(input)
+        input.signal?.addEventListener('abort', () => { release.resolve('no publicar') }, { once: true })
+        return { summary: await release.promise }
+      }
+      return { summary: 'Listo: ' + input.instruction }
+    })
+    const { engine, rpc, dispose, store } = browserTasks(execute)
+    let originalPass: Promise<void> | undefined
+    try {
+      const recurring = await rpc('finix-chat', { sessionId: 'a', instruction: 'misión: Revisa recursos' })
+      if (!recurring.ok) throw new Error(recurring.error.message)
+      originalPass = engine.runDue()
+      const initial = await firstLease.promise
+      expect(initial.task.id).toBe(recurring.value.id)
+      vi.spyOn(store, 'save').mockRejectedValueOnce(new Error('ledger write failed'))
+      expect(await rpc('finix-chat', { sessionId: 'a', instruction: 'No se pudo guardar' })).toMatchObject({ ok: false })
+      expect(initial.signal?.aborted).toBe(false)
+      expect(await engine.list()).toHaveLength(1)
+      const other = await rpc('finix-chat', { sessionId: 'b', instruction: 'Chat en otra sesión' })
+      if (!other.ok) throw new Error(other.error.message)
+      expect(initial.signal?.aborted).toBe(false)
+      const direct = await rpc('finix-chat', { sessionId: 'a', instruction: 'Dame el estado' })
+      if (!direct.ok) throw new Error(direct.error.message)
+      expect(initial.signal?.aborted).toBe(true)
+      await originalPass
+      await vi.waitFor(async () => {
+        expect(await engine.get(recurring.value.id)).toMatchObject({
+          status: 'scheduled', history: [{
+            status: 'completed', idempotencyKey: initial.idempotencyKey, scheduledFor: initial.scheduledFor,
+            summary: 'Listo: Revisa recursos',
+          }],
+        })
+      }, { timeout: 700, interval: 10 })
+      expect(execute.mock.calls.map(([input]) => input.task.id)).toEqual([
+        recurring.value.id, other.value.id, direct.value.id, recurring.value.id,
+      ])
+      expect(await engine.get(direct.value.id)).toMatchObject({ status: 'completed' })
+    } finally {
+      release.resolve('limpieza de prueba')
+      await originalPass
       dispose()
     }
   })
