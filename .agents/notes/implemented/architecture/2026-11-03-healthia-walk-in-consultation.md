@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-03-healthia-walk-in-consultation.zh.md)
+
 2026-11-03 | PHOENIX Health pilot | PHOENIX remains a universal harness.
 
 ## Problem
