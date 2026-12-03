@@ -51,3 +51,19 @@ it('keeps split UTF-8 text and parses a final frame without a trailing newline',
   expect(write.mock.calls.map(([chunk]) => chunk).join('')).toContain('"content":"Sí."')
   expect(end).toHaveBeenCalledOnce()
 })
+
+it('does not treat an unexpected terminal marker as a successful local answer', async () => {
+  const { done, write, end } = relay([encoder.encode('{"done":"true","message":{"content":"Unconfirmed."}}')])
+  await expect(done).rejects.toMatchObject({ code: 'invalid_ollama_event' })
+  expect(write).not.toHaveBeenCalled()
+  expect(end).not.toHaveBeenCalled()
+})
+
+it('does not append content received after the actual terminal event', async () => {
+  const first = JSON.stringify({ message: { content: 'Confirmed prefix.' }, done: true })
+  const second = JSON.stringify({ message: { content: 'Not part of the answer.' } })
+  const { done, write, end } = relay([encoder.encode(first + '\n'), encoder.encode(second + '\n')])
+  await expect(done).rejects.toMatchObject({ code: 'invalid_ollama_event' })
+  expect(write.mock.calls.map(([chunk]) => chunk).join('')).not.toContain('Not part of the answer.')
+  expect(end).not.toHaveBeenCalled()
+})

@@ -658,6 +658,22 @@ export async function relayNativeOllamaChat(
     }
     const decoder = new TextDecoder()
     let buffer = ''
+    const acceptEvent = (line: string): void => {
+      if (terminal !== undefined) {
+        throw new NativeOllamaChatError('Ollama envió otro evento después del final.', 502, 'invalid_ollama_event')
+      }
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(line)
+      } catch {
+        throw new NativeOllamaChatError('Ollama devolvió un evento JSON inválido.', 502, 'invalid_ollama_event')
+      }
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)
+        || ('done' in parsed && typeof parsed.done !== 'boolean')) {
+        throw new NativeOllamaChatError('Ollama devolvió un evento inválido.', 502, 'invalid_ollama_event')
+      }
+      onChunk(parsed as NativeChatChunk)
+    }
     const acceptDecoded = (decoded: string): void => {
       // A transport read can include multiple complete events. Apply the limit
       // to each raw line and its unfinished prefix, not the transport chunk.
@@ -671,7 +687,7 @@ export async function relayNativeOllamaChat(
         if (newline < 0) break
         const line = buffer.trim()
         buffer = ''
-        if (line.length > 0) onChunk(JSON.parse(line) as NativeChatChunk)
+        if (line.length > 0) acceptEvent(line)
         start = newline + 1
       }
     }
@@ -688,7 +704,7 @@ export async function relayNativeOllamaChat(
       }
       acceptDecoded(decoder.decode())
       const tail = buffer.trim()
-      if (tail.length > 0) onChunk(JSON.parse(tail) as NativeChatChunk)
+      if (tail.length > 0) acceptEvent(tail)
       if (terminal === undefined) {
         throw new NativeOllamaChatError('La transmisión de Ollama terminó sin evento final.', 502, 'ollama_truncated_stream')
       }
