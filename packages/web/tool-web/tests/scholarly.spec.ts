@@ -52,7 +52,7 @@ describe('Europe PMC official scholarly metadata', () => {
     let cancelDeadline: (() => void) | undefined
     try {
       const result = await Promise.race([
-        searchEuropePmc('Artemis publications', 3, undefined, fetcher as typeof fetch),
+        searchEuropePmc('Artemis publications', 3, undefined, fetcher),
         new Promise<undefined>((resolve) => {
           const timer = setTimeout(() => { resolve(undefined) }, 75)
           cancelDeadline = () => { clearTimeout(timer) }
@@ -69,7 +69,7 @@ describe('Europe PMC official scholarly metadata', () => {
     const cancel = vi.fn(() => Promise.reject(new Error('test transport already closed')))
     const stream = new ReadableStream<Uint8Array>({ cancel })
     const fetcher = vi.fn(async () => new Response(stream, { status: 503 }))
-    const result = await searchEuropePmc('Artemis publications', 3, undefined, fetcher as typeof fetch)
+    const result = await searchEuropePmc('Artemis publications', 3, undefined, fetcher)
     expect(result).toMatchObject({ state: 'unavailable', records: [], error: 'provider HTTP 503' })
     expect(cancel).toHaveBeenCalledOnce()
   })
