@@ -1,6 +1,6 @@
 import { zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import { projectFileContent } from '../src/file-content.ts'
+import { projectFileContent, readTextAttachmentPage } from '../src/file-content.ts'
 
 const encoder = new TextEncoder()
 
@@ -68,5 +68,44 @@ describe('projectFileContent', () => {
   it('does not invent content for opaque binary data', () => {
     expect(projectFileContent(ref('application/octet-stream', 'blob.bin'), Uint8Array.of(0, 1, 2, 3), 100))
       .toBeUndefined()
+  })
+})
+
+
+describe('readTextAttachmentPage', () => {
+  it.each([4, 5, 11, 8192])('reconstructs exact UTF-8 by following %s-byte ranges without rereading', (pageBytes) => {
+    const source = '\uFEFFinicio こんにちは café 🐦\n' + 'línea intermedia 🧠\n'.repeat(700) + 'fin 🐉'
+    const data = encoder.encode(source)
+    const file = { ...ref('text/plain', 'registro.txt'), bytes: data.byteLength }
+    const pieces: string[] = []
+    let offset = 0
+    for (let calls = 0; calls <= data.byteLength && offset < data.byteLength; calls++) {
+      const page = readTextAttachmentPage(file, data, offset, pageBytes)
+      expect(page.startByte).toBe(offset)
+      expect(page.endByte).toBeGreaterThan(offset)
+      expect(page.endByte - offset).toBeLessThanOrEqual(pageBytes)
+      expect(page.totalBytes).toBe(data.byteLength)
+      expect(encoder.encode(page.text)).toEqual(data.slice(offset, page.endByte))
+      expect(page.nextByte).toBe(page.endByte === data.byteLength ? null : page.endByte)
+      offset = page.endByte
+      pieces.push(page.text)
+    }
+    expect(offset).toBe(data.byteLength)
+    expect(pieces.join('')).toBe(source)
+    expect(readTextAttachmentPage(file, data, offset, pageBytes)).toEqual({
+      text: '', startByte: offset, endByte: offset, totalBytes: offset, nextByte: null,
+    })
+  })
+
+  it('rejects non-text entries, inconsistent sizes, mid-character offsets and invalid page budgets', () => {
+    const data = encoder.encode('x🐦y')
+    const file = { ...ref('text/plain', 'notes.txt'), bytes: data.byteLength }
+    const read = (offset: number, maxBytes: number) => readTextAttachmentPage(file, data, offset, maxBytes)
+    expect(() => readTextAttachmentPage({ ...file, bytes: data.byteLength + 1 }, data, 0, 4)).toThrow()
+    expect(() => readTextAttachmentPage({ ...ref('application/pdf', 'notes.pdf'), bytes: data.byteLength }, data, 0, 4)).toThrow()
+    for (const offset of [-1, 0.5, 2, data.byteLength + 1]) expect(() => read(offset, 4)).toThrow()
+    for (const maxBytes of [3, 5.5, 16385, Infinity]) expect(() => read(0, maxBytes)).toThrow()
+    const malformed = Uint8Array.of(0x41, 0xc3, 0x28)
+    expect(() => readTextAttachmentPage({ ...file, bytes: malformed.byteLength }, malformed, 0, 4)).toThrow()
   })
 })

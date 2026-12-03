@@ -545,7 +545,7 @@ describe('pi-ai request context conversion', () => {
     ])]), fileStore(async value => ({ ref: value, data })), undefined, undefined, undefined, 8)
     expect(context.messages).toEqual([{
       role: 'user',
-      content: expect.stringContaining('Café \n[file content truncated after 8 bytes]\nIndica qué parte leíste.'),
+      content: expect.stringContaining('Café \n[file preview: bytes [0, 6) of ' + data.byteLength + '; remaining bytes not included]\nIndica qué parte leíste.'),
       timestamp: 0,
     }])
     expect(JSON.stringify(context.messages)).not.toContain('resto importante')

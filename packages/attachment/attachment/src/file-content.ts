@@ -64,6 +64,49 @@ export function projectFileContent(
   return undefined
 }
 
+/** Maximum one-page UTF-8 read size; callers may choose smaller pages. */
+export const MAX_TEXT_ATTACHMENT_PAGE_BYTES = 16_384
+
+/** Exact half-open byte range read from an already authorized text attachment. */
+export interface TextAttachmentPage {
+  readonly text: string
+  readonly startByte: number
+  readonly endByte: number
+  readonly totalBytes: number
+  readonly nextByte: number | null
+}
+
+/**
+ * Decode one exact UTF-8 page and return a safe cursor for the next contiguous read.
+ * @param ref - Metadata from the caller's authorized durable attachment.
+ * @param data - Stored bytes for that attachment; this function grants no access.
+ * @param startByte - Zero-based UTF-8 boundary, normally zero or the prior nextByte.
+ * @param maxBytes - Byte budget between 4 and the exported maximum.
+ * @returns The decoded interval and continuation offset, or null at end of source.
+ */
+export function readTextAttachmentPage(
+  ref: Pick<FileAttachmentRef, 'mediaType' | 'name' | 'bytes'>,
+  data: Uint8Array, startByte: number, maxBytes: number,
+): TextAttachmentPage {
+  if (!isTextFile(ref) || ref.bytes !== data.byteLength) throw new Error('invalid text attachment page source')
+  if (!Number.isSafeInteger(startByte) || startByte < 0 || startByte > data.byteLength) {
+    throw new RangeError('text attachment offset is outside the source')
+  }
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 4 || maxBytes > MAX_TEXT_ATTACHMENT_PAGE_BYTES) {
+    throw new RangeError('invalid text attachment page byte budget')
+  }
+  const end = startByte + Math.min(maxBytes, data.byteLength - startByte)
+  // Preserve a possible BOM to account for every consumed UTF-8 byte; strict
+  // decoding also rejects a fabricated cursor inside a code point.
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+    .decode(data.subarray(startByte, end), { stream: end < data.byteLength })
+  const endByte = startByte + new TextEncoder().encode(text).byteLength
+  return {
+    text, startByte, endByte, totalBytes: data.byteLength,
+    nextByte: endByte === data.byteLength ? null : endByte,
+  }
+}
+
 function textProjection(data: Uint8Array, maxBytes: number): FileContentProjection {
   const bytes = data.subarray(0, maxBytes)
   const truncated = bytes.byteLength < data.byteLength

@@ -15,7 +15,9 @@ import type {
   RequestImageAttachment,
   StoredFileAttachment,
 } from '@phoenix-ai/dsh-attachment'
-import { projectFileContent } from '@phoenix-ai/dsh-attachment'
+import {
+  isTextFile, MAX_TEXT_ATTACHMENT_PAGE_BYTES, projectFileContent, readTextAttachmentPage,
+} from '@phoenix-ai/dsh-attachment'
 import type { Context as PiContext, ImageContent, Message as PiMessage, TextContent, Tool as PiTool } from '@earendil-works/pi-ai'
 import { toPiAssistant } from './replay.ts'
 import {
@@ -958,8 +960,16 @@ async function userContent(
         }
         const name = safeFileName(block.attachment)
         let projection
+        let previewRange: string | undefined
         try {
-          projection = projectFileContent(block.attachment, stored.data, maxInlineFileBytes)
+          const page = maxInlineFileBytes >= 4 && maxInlineFileBytes <= MAX_TEXT_ATTACHMENT_PAGE_BYTES
+            && maxInlineFileBytes < stored.data.byteLength && isTextFile(block.attachment)
+            ? readTextAttachmentPage(block.attachment, stored.data, 0, maxInlineFileBytes)
+            : undefined
+          projection = page === undefined
+            ? projectFileContent(block.attachment, stored.data, maxInlineFileBytes)
+            : { text: page.text.replace(/^\uFEFF/u, ''), truncated: page.nextByte !== null }
+          if (page !== undefined) previewRange = `bytes [0, ${page.endByte}) of ${page.totalBytes}; remaining bytes not included`
         } catch (error: unknown) {
           throw new LlmError(
             `pi-ai request file "${name}" is not valid UTF-8 text.`,
@@ -977,7 +987,7 @@ async function userContent(
         content.push({
           type: 'text',
           text: `Attached file "${name}" (${block.attachment.mediaType}, ${block.attachment.bytes} bytes):\n`
-            + `${projection.text}${projection.truncated ? `\n[file content truncated after ${maxInlineFileBytes} bytes]` : ''}\n`,
+            + `${projection.text}${projection.truncated ? `\n[file preview: ${previewRange ?? `truncated at ${maxInlineFileBytes}-byte limit`}]` : ''}\n`,
         })
         break
       }
