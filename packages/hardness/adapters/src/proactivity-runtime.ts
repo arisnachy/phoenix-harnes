@@ -362,6 +362,12 @@ export function createProactivityExecutor(
       if (companion && (!subagents?.getProvider('spawn')?.capabilities.toolFilter || !subagents.getProvider('spawn')?.capabilities.persona)) throw new ProactivityDeferredError('local companion requires tool filtering and persona support')
       const lease = await acquireExecutionAgent(agents, input.task.targetAgentId, config)
       const parent = lease.agent
+      const yieldToForeground = (): void => {
+        if (companion && input.task.recurrence.kind !== 'once'
+          && (parent.status === 'running' || agents.roots().some(root => root.status === 'running'))) {
+          throw new ProactivityDeferredError('Finix background mission is waiting for the foreground agent')
+        }
+      }
       const missionStillActive = (): boolean => input.task.missionScope === undefined
         || scheduledMissionScopeActive(parent.session, input.task.missionScope)
       const skipped = (): ProactivityExecutionResult => ({
@@ -370,6 +376,7 @@ export function createProactivityExecutor(
       })
       try {
         if (!missionStillActive()) return skipped()
+        yieldToForeground()
         const resolvedRecipient = await deliveryRecipient(input, config)
         if (!missionStillActive()) return skipped()
         if (input.task.delivery === 'email' && resolvedRecipient === undefined) {
@@ -427,6 +434,7 @@ export function createProactivityExecutor(
           throw new ProactivityDeferredError(`private-work provider is not available: ${config.privateWorkProvider}`)
         }
         if (!missionStillActive()) return skipped()
+        yieldToForeground()
         const planningStarted = performance.now()
         const cognitivePlan = companion ? companionCognitivePlan(input.instruction, input.task.recurrence.kind !== 'once', input.task.history.at(-1)?.status === 'failed') : undefined
         const planningElapsed = Math.round(performance.now() - planningStarted)
@@ -439,10 +447,12 @@ export function createProactivityExecutor(
         if (cognitivePlan !== undefined) {
           for (const operation of companionOperationalChecks(cognitivePlan, inspectCognition)) {
             if (!missionStillActive()) return skipped()
+            yieldToForeground()
             operational.push(await companionOperationalEngine(parent, operation, preflightSignal))
           }
         }
         if (!missionStillActive()) return skipped()
+        yieldToForeground()
         const controller = new AbortController()
         const run = await subagents.start(config.privateWorkProvider, {
           label: input.phase === 'prepare' ? `Prepare: ${input.task.title}` : `Scheduled: ${input.task.title}`,
@@ -451,7 +461,11 @@ export function createProactivityExecutor(
             : proactivePrompt(input, config, conditionEvidence, resolvedRecipient) }],
           parent,
           signal: controller.signal,
-          ...(companion ? { agentOptions: COMPANION_LOCAL_MODEL, toolFilter: companionAvailableTools(parent.ctx.tools.schemas().map(schema => schema.name)), persona: COMPANION_LOCAL_PERSONA } : {}),
+          ...(companion ? {
+            agentOptions: COMPANION_LOCAL_MODEL,
+            toolFilter: companionAvailableTools(parent.ctx.tools.schemas().map(schema => schema.name)),
+            persona: COMPANION_LOCAL_PERSONA,
+          } : {}),
         })
         try {
           const result = await run.result
@@ -480,11 +494,13 @@ export function createProactivityExecutor(
             return { summary: `email sent to ${resolvedRecipient}: ${summary}`, ...(conditionEvidence === undefined ? {} : { terminal: true }) }
           }
           const engineReceipts = companion ? companionEngineReceipts(run.localAgent?.session.events ?? []) : []
-          const postflight = cognitivePlan !== undefined && (cognitivePlan.profile.persistent || cognitivePlan.profile.previousFailure || inspectCognition) && run.localAgent !== undefined
+          const postflight = cognitivePlan !== undefined && run.localAgent !== undefined
+            && (cognitivePlan.profile.persistent || cognitivePlan.profile.previousFailure || inspectCognition)
             ? await companionOperationalEngine(run.localAgent, 'metrics', AbortSignal.timeout(3000))
             : undefined
           if (!missionStillActive()) return skipped()
-          const includeReceipt = cognitivePlan !== undefined && (inspectCognition || compileReceipt !== undefined || engineReceipts.length > 0 || operational.length > 0)
+          const includeReceipt = cognitivePlan !== undefined
+            && (inspectCognition || compileReceipt !== undefined || engineReceipts.length > 0 || operational.length > 0)
           const reportedSummary = includeReceipt
             ? companionCognitiveReceipt(cognitivePlan) + '\n' + companionEngineSummary([{ engine: 'HARDNESS/planner', status: 'completed', elapsedMs: planningElapsed }, ...(compileReceipt === undefined ? [] : [compileReceipt]), ...operational.map(item => item.receipt), ...engineReceipts, ...(postflight === undefined ? [] : [{ ...postflight.receipt, engine: postflight.receipt.engine + '/child' }])]) + '\n\n' + summary
             : summary

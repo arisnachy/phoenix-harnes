@@ -19,6 +19,37 @@ describe('Finix execution recovery', () => {
     expect(companionGreeting('hola, revisa mis archivos')).toBeUndefined()
     expect(companionGreeting('¿Puedes ayudarme?')).toBeUndefined()
   })
+  it('keeps a recurring local mission queued while Kira is busy, without blocking direct requests', async () => {
+    const parent = { status: 'idle', ctx: { tools: { schemas: () => [] } } }
+    const kira = { status: 'running' }
+    const start = vi.fn(async () => ({
+      result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'Listo' }] }),
+      dispose: async () => {},
+    }))
+    const agents = { get: () => parent, roots: () => [parent, kira], list: () => [parent, kira] }
+    const subagents = { getProvider: () => ({ capabilities: { toolFilter: true, persona: true } }), start }
+    const executor = createProactivityExecutor(agents as never, subagents as never,
+      { pollMs: 15000, privateWorkProvider: 'spawn', privateWorkResultChars: 2000 })
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), executor)
+    const runAt = new Date().toISOString()
+    const common = { targetAgentId: 'kira-conversation', runAt,
+      createdBy: 'user', delivery: 'work', executionPolicy: 'companion-local' } as const
+    const background = await engine.create({
+      ...common, title: 'Revisión recurrente', instruction: 'Revisa el estado local.',
+      recurrence: { kind: 'interval', everyMs: 3600000 },
+    })
+    const foreground = await engine.create({ ...common, title: 'Consulta directa', instruction: 'Describe el estado local.' })
+    const now = new Date(Date.now() + 1000)
+    await engine.runDue(now)
+    expect(start).toHaveBeenCalledOnce()
+    expect(await engine.get(background.id)).toMatchObject({ status: 'scheduled', nextRunAt: runAt, history: [] })
+    expect(await engine.get(foreground.id)).toMatchObject({ status: 'completed' })
+
+    kira.status = 'idle'
+    await engine.runDue(now)
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(await engine.get(background.id)).toMatchObject({ status: 'scheduled', history: [{ status: 'completed' }] })
+  })
   it('classifies known local engine failures without exposing raw diagnostic content', () => {
     expect(companionFailure('error', 'Phoenix Local está apagado en Settings. secret=abc')).toContain('[LOCAL_DISABLED]')
     expect(companionFailure('error', 'No hay memoria libre suficiente')).toContain('[LOCAL_MEMORY]')
