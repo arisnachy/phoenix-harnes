@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from 'react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -12,6 +13,39 @@ describe('Finix output', () => {
     expect(view.queryByLabelText('Salida de Finix')).toBeNull()
     fireEvent.click(view.getByRole('button', { name: 'Abrir Finix' }))
     expect(toggle).toHaveBeenCalledOnce()
+  })
+  it('can enter and close Finix with the keyboard without losing its draft or focus', () => {
+    function Harness() {
+      const [open, setOpen] = useState(false)
+      return <CompanionDock open={open} onToggle={() => setOpen(value => !value)}
+        composerSession="keyboard-session" submitMessage={vi.fn(async () => {})} />
+    }
+    const view = render(<Harness />)
+    const launcher = view.getByRole('button', { name: 'Abrir Finix' })
+    launcher.focus()
+    fireEvent.click(launcher)
+    expect(document.activeElement).toBe(view.getByRole('button', { name: 'Cerrar salida de Finix' }))
+    const input = view.getByRole('textbox', { name: 'Mensaje para Finix' }) as HTMLTextAreaElement
+    input.focus()
+    fireEvent.change(input, { target: { value: 'Mi borrador' } })
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+    expect(view.getByRole('region', { name: 'Salida de Finix' })).toBeTruthy()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(view.queryByRole('region', { name: 'Salida de Finix' })).toBeNull()
+    expect(document.activeElement).toBe(launcher)
+    fireEvent.click(launcher)
+    expect((view.getByRole('textbox', { name: 'Mensaje para Finix' }) as HTMLTextAreaElement).value).toBe('Mi borrador')
+  })
+
+  it('does not steal focus from the main composer when Finix opens programmatically', () => {
+    const toggle = vi.fn()
+    const view = render(<><input aria-label="Compositor principal" /><CompanionDock open={false} onToggle={toggle} /></>)
+    const composer = view.getByRole('textbox', { name: 'Compositor principal' })
+    composer.focus()
+    view.rerender(<><input aria-label="Compositor principal" /><CompanionDock open onToggle={toggle} /></>)
+    expect(document.activeElement).toBe(composer)
+    fireEvent.keyDown(composer, { key: 'Escape' })
+    expect(toggle).not.toHaveBeenCalled()
   })
   it('anchors the output outside the composer and uses the spare gutter', () => {
     const root = readFileSync(resolve(process.cwd(), 'packages/client/ui-conversation/src/client/skeleton/ConversationRoot.tsx'), 'utf8')

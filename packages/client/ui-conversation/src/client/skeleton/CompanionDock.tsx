@@ -38,6 +38,25 @@ function readCleared(): Map<string, string> {
 function outputRevision(row: FinixOutput): string { return row.revision ?? row.status }
 export function CompanionDock({ open, hero = false, available = true, team, onToggle, loadOutput, composerSession, submitMessage }: Props) {
   const id = useId()
+  const launcher = useRef<HTMLButtonElement>(null)
+  const close = useRef<HTMLButtonElement>(null)
+  const requestedFocus = useRef<'panel' | 'launcher'>()
+  const toggleFromDock = (): void => {
+    requestedFocus.current = open ? 'launcher' : 'panel'
+    onToggle()
+  }
+  useEffect(() => {
+    // Opening from a Host action must not interrupt typing in the main chat.
+    const target = requestedFocus.current
+    if (!available) {
+      requestedFocus.current = undefined
+      return
+    }
+    if (target === undefined || open !== (target === 'panel')) return
+    requestedFocus.current = undefined
+    const button = target === 'panel' ? close.current : launcher.current
+    button?.focus({ preventScroll: true })
+  }, [available, open])
   const feed = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   useEffect(() => {
@@ -122,13 +141,18 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const showNotice = !open && notice !== undefined && notice !== acknowledged
   return <aside className={css.dock} data-finix-dock="" data-open={open ? 'true' : 'false'} data-hero={hero ? 'true' : 'false'} data-available={available ? 'true' : 'false'} aria-label="Centro de actividad de Finix y Kira">
     <div className={css.team} data-shared-kira-seat="">{team}</div>
-    {open && <section id={id} className={css.panel} aria-label="Salida de Finix">
+    {open && <section id={id} className={css.panel} aria-label="Salida de Finix" onKeyDown={(event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      toggleFromDock()
+    }}>
       <div className={css.heading}>
         <span className={css.avatar}><LivingMascot pose={pose} /></span>
         <div className={css.identity}><strong>{name}</strong><small>{running ? 'Trabajando localmente' : !error && rows.some(row => row.resident && row.status === 'scheduled') ? 'Supervisión residente programada' : 'Tu compañero autónomo'}</small></div>
         <button type="button" className={css.rename} aria-label="Limpiar conversación de Finix" title="Limpiar solo la vista, sin cancelar misiones" onClick={clearConversation}>⌫</button>
         <button type="button" className={css.rename} aria-label="Personalizar nombre de Finix" onClick={() => { setDraftName(name); setEditingName(value => !value) }}>✎</button>
-        <button type="button" className={css.close} aria-label="Cerrar salida de Finix" onClick={onToggle}>×</button>
+        <button type="button" ref={close} className={css.close} aria-label="Cerrar salida de Finix" onClick={toggleFromDock}>×</button>
       </div>
       {editingName && <form className={css.nameForm} onSubmit={(event) => {
         event.preventDefault(); setName(saveCompanionName(draftName)); setEditingName(false)
@@ -171,8 +195,9 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         <p className={css.hint}>{composerSession === undefined ? 'Selecciona un espacio y una conversación.' : 'También desde el input principal con @finix-local · misión: objetivo'}</p>
       </form>
     </section>}
-    {showNotice && <div className={css.speech} role="status" data-finix-initiative-bubble=""><button type="button" className={css.speechText} onClick={onToggle}><strong>{name}</strong><span>{notice}</span></button><button type="button" className={css.speechClose} aria-label="Descartar aviso de Finix" onClick={() => setAcknowledged(notice)}>×</button></div>}
-    <button type="button" className={css.launcher} aria-label={open ? 'Ocultar Finix' : 'Abrir Finix'} aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle} title={name}>
+    {showNotice && <div className={css.speech} role="status" data-finix-initiative-bubble=""><button type="button" className={css.speechText} onClick={toggleFromDock}><strong>{name}</strong><span>{notice}</span></button><button type="button" className={css.speechClose} aria-label="Descartar aviso de Finix" onClick={() => setAcknowledged(notice)}>×</button></div>}
+    <button type="button" ref={launcher} className={css.launcher} aria-label={open ? 'Ocultar Finix' : 'Abrir Finix'}
+      aria-expanded={open} aria-controls={open ? id : undefined} onClick={toggleFromDock} title={name}>
       <LivingMascot pose={pose} />{(running || showNotice) && <span className={css.dot} aria-label={running ? 'Trabajando' : 'Aviso pendiente'} />}
     </button>
   </aside>
