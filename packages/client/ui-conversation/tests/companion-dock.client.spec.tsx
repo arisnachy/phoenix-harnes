@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { CompanionDock } from '../src/client/skeleton/CompanionDock.tsx'
+import { configureVoiceAssistantRemote } from '../src/client/voice.ts'
 afterEach(cleanup)
 describe('Finix output', () => {
   it('opens without reserving a layout row or task menu', () => {
@@ -208,5 +209,55 @@ it('does not poll an invisible tab and refreshes immediately on return', async (
     expect(loadOutput).toHaveBeenCalledOnce()
   } finally {
     visibility.mockRestore()
+  }
+})
+
+it('reads a Finix preview only after an explicit click and only through Host Kokoro', async () => {
+  const speak = vi.fn(async () => ({ ok: true as const, value: { accepted: true, provider: 'kokoro' } }))
+  const dispose = configureVoiceAssistantRemote({
+    conversationStatus: vi.fn(async () => ({ ok: true as const, value: { enabled: true, natural: true, finixKokoro: true as const } })),
+    conversationSpeak: speak,
+    conversationCancel: vi.fn(async () => ({ ok: true as const, value: { cancelled: 0 } })),
+  })
+  const loadOutput = vi.fn(async () => [{
+    id: 'fixture', title: 'Misión', status: 'completed',
+    recentHistory: [{ status: 'completed', summary: 'El informe está listo.' }],
+  }, {
+    id: 'error', title: 'Otra misión', status: 'failed',
+    recentHistory: [{ status: 'failed', error: 'Error de prueba' }],
+  }])
+  try {
+    const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
+    expect(await view.findByText('El informe está listo.')).toBeTruthy()
+    expect(speak).not.toHaveBeenCalled()
+    const play = view.getByRole('button', { name: 'Escuchar extracto con Kokoro' })
+    fireEvent.click(play)
+    await waitFor(() => { expect(speak).toHaveBeenCalledOnce() })
+    expect(speak).toHaveBeenCalledWith(expect.objectContaining({
+      key: expect.stringMatching(/^phoenix:finix-kokoro:/u), text: 'El informe está listo.', final: true,
+    }))
+  } finally {
+    dispose()
+  }
+})
+
+it('never sends the text of a Finix preview to a Host without Kokoro-only support', async () => {
+  const speak = vi.fn(async () => ({ ok: true as const, value: { accepted: true, provider: 'phoenix-natural' } }))
+  const dispose = configureVoiceAssistantRemote({
+    conversationStatus: vi.fn(async () => ({ ok: true as const, value: { enabled: true, natural: true } })),
+    conversationSpeak: speak,
+    conversationCancel: vi.fn(async () => ({ ok: true as const, value: { cancelled: 0 } })),
+  })
+  try {
+    const loadOutput = async () => [{
+      id: 'old-host', title: 'Validación', status: 'completed',
+      recentHistory: [{ status: 'completed', summary: 'Resultado local.' }],
+    }]
+    const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
+    fireEvent.click(await view.findByRole('button', { name: 'Escuchar extracto con Kokoro' }))
+    expect(await view.findByText('Kokoro no pudo reproducir el extracto.')).toBeTruthy()
+    expect(speak).not.toHaveBeenCalled()
+  } finally {
+    dispose()
   }
 })

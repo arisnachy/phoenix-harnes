@@ -6286,7 +6286,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'VoiceConversationStatus',
-    declaration: 'export interface VoiceConversationStatus {\n    readonly enabled: boolean;\n    readonly natural: boolean;\n    readonly provider?: string;\n}',
+    declaration: 'export interface VoiceConversationStatus {\n    readonly enabled: boolean;\n    readonly natural: boolean;\n    readonly provider?: string;\n    readonly finixKokoro?: true;\n}',
   },
   {
     name: 'VoiceEventKind',

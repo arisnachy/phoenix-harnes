@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { speakFinixPreview } from '../voice.ts'
 import { readCompanionName, saveCompanionName } from './companion-name.ts'
 import type { FinixOutput } from '../input/finix-channel.ts'
 import type { ProactivityAttentionItem } from '../contract/slots.ts'
@@ -85,6 +86,21 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const sendingRef = useRef(false)
   const [receipt, setReceipt] = useState<{ session: string; text: string; failed: boolean }>()
   const [refreshRevision, setRefreshRevision] = useState(0)
+  const [playingPreview, setPlayingPreview] = useState<string>()
+  const [previewFailed, setPreviewFailed] = useState<string>()
+  const previewBusy = useRef(false)
+  const playPreview = async (rowId: string, text: string): Promise<void> => {
+    if (previewBusy.current || error !== undefined) return
+    previewBusy.current = true
+    setPlayingPreview(rowId)
+    setPreviewFailed(undefined)
+    try {
+      if (!await speakFinixPreview(text)) setPreviewFailed(rowId)
+    } finally {
+      previewBusy.current = false
+      setPlayingPreview(undefined)
+    }
+  }
   const draft = composerSession === undefined ? '' : drafts.get(composerSession) ?? ''
   const setDraft = (value: string): void => {
     if (composerSession === undefined) return
@@ -181,7 +197,15 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
           {!row.resident && row.recentHistory.slice(-1)
             .filter(item => item.summary !== undefined || item.error !== undefined)
             .map((item, i) =>
-              <div className={css.result} key={i}><MarkdownText text={item.summary ?? item.error ?? ''} /></div>)}
+              <div className={css.result} key={i}>
+                <MarkdownText text={item.summary ?? item.error ?? ''} />
+                {error === undefined && item.status === 'completed' && item.summary?.trim() && <button type="button"
+                  className={css.rename} disabled={playingPreview !== undefined}
+                  onClick={() => { void playPreview(row.id, item.summary ?? '') }}>
+                  {playingPreview === row.id ? 'Reproduciendo…' : 'Escuchar extracto con Kokoro'}
+                </button>}
+                {error === undefined && previewFailed === row.id && <p role="status">Kokoro no pudo reproducir el extracto.</p>}
+              </div>)}
           {(error || !row.resident || row.status === 'running' || row.status === 'failed' || row.status === 'paused'
             || row.status === 'cancelled') &&
             <span className={css.state}>{error ? 'Estado anterior · sin conexión actual' : liveStatus(row)}</span>}

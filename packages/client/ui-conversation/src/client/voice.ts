@@ -1430,11 +1430,11 @@ export function watchAgentCodexRealtime(sessionKey: string): () => void {
       if (disposed || command.expiresAt <= Date.now()) { await complete(false, 'control-expired'); return }
       if (command.action.startsWith('ui-')) {
         // Only the native layout owner can execute or acknowledge presentation commands.
-        const result = await new Promise<{accepted: boolean; reason: string}>(resolve => {
-          const timer = window.setTimeout(() => resolve({accepted: false, reason: 'layout-receipt-timeout'}), 1500)
+        const result = await new Promise<{ accepted: boolean; reason: string }>((resolve) => {
+          const timer = window.setTimeout(() => resolve({ accepted: false, reason: 'layout-receipt-timeout' }), 1500)
           window.dispatchEvent(new CustomEvent('phoenix:agent-ui-control', { detail: {
             key: sessionKey, action: command.action, revision: command.text, expiresAt: command.expiresAt,
-            reply: (value: {accepted: boolean; reason: string}) => { window.clearTimeout(timer); resolve(value) },
+            reply: (value: { accepted: boolean; reason: string }) => { window.clearTimeout(timer); resolve(value) },
           } }))
         })
         await complete(result.accepted, result.reason)
@@ -1475,10 +1475,10 @@ export function watchAgentCodexRealtime(sessionKey: string): () => void {
         if (session?.key !== sessionKey) break
         if (session.events.readyState === 'open' && session.peer.connectionState === 'connected' && session.activeUtterance === undefined) {
           if (command.action === 'open') { await complete(true, 'voice-channel-connected', 'codex-live'); return }
-          const admitted = await new Promise<boolean | undefined>(resolve => {
+          const admitted = await new Promise<boolean | undefined>((resolve) => {
             const timer = window.setTimeout(() => resolve(undefined), 10_000)
             const sent = sendCodexRealtimeUtterance(session, { sessionKey, key: 'agent:' + command.id,
-              echoText: text, instructions: text, onAdmission: accepted => { window.clearTimeout(timer); resolve(accepted) } })
+              echoText: text, instructions: text, onAdmission: (accepted) => { window.clearTimeout(timer); resolve(accepted) } })
             if (!sent) { window.clearTimeout(timer); resolve(false) }
           })
           if (admitted !== true) {
@@ -2091,6 +2091,34 @@ export async function speakVoiceAssistantAttention(title: string, detail?: strin
       final: true,
     })
     return result.ok && result.value.accepted
+  } catch {
+    return false
+  }
+}
+
+let finixPreviewSequence = 0
+
+/**
+ * Read only a user-selected Finix preview through a verified Kokoro-only Host.
+ * @param result - Visible Finix result picked by the user.
+ * @returns Whether local Kokoro completed playback.
+ */
+export async function speakFinixPreview(result: string): Promise<boolean> {
+  const remote = voiceAssistantRemote
+  const text = conversationalSpeechText(result.slice(0, 2_000))
+  if (remote === undefined || text === '' || voiceAssistantSnapshot.active) return false
+  try {
+    const status = await remote.conversationStatus()
+    // Older Hosts treat unknown keys as ordinary speech. Never send them the text.
+    if (!status.ok || !status.value.enabled || status.value.finixKokoro !== true
+      || voiceAssistantRemote !== remote || voiceAssistantSnapshot.active) return false
+    const sequence = ++finixPreviewSequence
+    const key = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${sequence}`
+    const language = spokenLanguage(text, typeof document === 'undefined' ? 'es-DO' : document.documentElement.lang || 'es-DO')
+    const response = await remote.conversationSpeak({
+      key: 'phoenix:finix-kokoro:' + key, sequence, text, language, final: true,
+    })
+    return response.ok && response.value.accepted && response.value.provider === 'kokoro'
   } catch {
     return false
   }
