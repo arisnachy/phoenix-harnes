@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { KIRA_AGENT_PORTRAITS } from '../src/client/KiraAgentPortraits.ts'
+import { KIRA_PORTRAIT_SHEET } from '../src/client/KiraPortraitSheet.ts'
 import { bundledComicPortrait } from '../src/client/KiraComicPortraits.ts'
 import { LIVING_TEAM_KINDS } from '../src/client/team-customization.ts'
 import { portraitSrcForKind } from '../src/client/ModelActivityAvatar.tsx'
@@ -49,5 +52,15 @@ describe('approved standalone KIRA portrait assets', () => {
       distinct.add(bytes.toString('base64'))
     }
     expect(distinct.size).toBe(20)
+  })
+
+  it('ships a complete WebP with the original 5-by-4 sheet dimensions', () => {
+    const bytes = readFileSync(join(process.cwd(), 'apps/web/public', KIRA_PORTRAIT_SHEET))
+    expectWebpContainer(bytes)
+    expect(bytes.length).toBeGreaterThan(30)
+    expect(bytes.toString('ascii', 12, 16)).toBe('VP8 ')
+    expect(bytes.readUInt32LE(16) + 20 + (bytes.readUInt32LE(16) % 2)).toBe(bytes.length)
+    expect(bytes.subarray(23, 26)).toEqual(Buffer.from([0x9d, 0x01, 0x2a]))
+    expect([bytes.readUInt16LE(26) & 0x3fff, bytes.readUInt16LE(28) & 0x3fff]).toEqual([400, 320])
   })
 })
