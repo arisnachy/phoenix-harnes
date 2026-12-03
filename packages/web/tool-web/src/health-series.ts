@@ -36,6 +36,32 @@ type SeriesOutcome = {
   warnings: string[]
 }
 
+const MAX_SERIES_BODY_BYTES = 250_000
+
+/** Bound retained data even when a provider omits the response size. */
+async function readSeriesBody(response: Response): Promise<string> {
+  if (response.body === null) return ''
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let received = 0
+  let text = ''
+  try {
+    while (true) {
+      const chunk = await reader.read()
+      if (chunk.done) return text + decoder.decode()
+      received += chunk.value.byteLength
+      if (received > MAX_SERIES_BODY_BYTES) {
+        // Do not wait for a remote or custom stream to acknowledge cancellation.
+        void reader.cancel().catch(() => {})
+        throw new Error('API response exceeded safe size')
+      }
+      text += decoder.decode(chunk.value, { stream: true })
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
 /**
  * Retrieve a verified provider response, preserving sparse and unavailable years.
  * @param indicator - whitelisted published indicator code.
@@ -86,8 +112,7 @@ export async function fetchWorldBankHealthSeries(
         : AbortSignal.any([signal, AbortSignal.timeout(20000)]),
     })
     if (!response.ok) throw new Error('HTTP ' + String(response.status))
-    const raw = await response.text()
-    if (raw.length > 250000) throw new Error('API response exceeded safe size')
+    const raw = await readSeriesBody(response)
     const body: unknown = JSON.parse(raw)
     if (!Array.isArray(body) || !Array.isArray(body[1])) {
       throw new Error('The provider did not return an indicator series')
