@@ -28,8 +28,8 @@ beforeEach(() => {
   vi.resetAllMocks()
   createObjectURL.mockImplementation(blob => blob === original ? 'blob:original' : blob === styled ? 'blob:styled' : 'blob:new')
   vi.stubGlobal('URL', class extends URL {
-    static createObjectURL = createObjectURL
-    static revokeObjectURL = revokeObjectURL
+    static override createObjectURL = createObjectURL
+    static override revokeObjectURL = revokeObjectURL
   })
   mocks.readAvatar.mockResolvedValue(empty)
   mocks.subscribeAvatar.mockImplementation((handler: () => void) => {
