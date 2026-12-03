@@ -49,6 +49,7 @@ export function resolveDiagnosticInput(text:unknown): {status:'recognized';entry
  const direct=diagnosticInputById(query)
  if(direct)return {status:'recognized' as const,entry:direct}
  const matches=Object.values(DIAGNOSTIC_INPUTS).filter(x=>norm(x.label)===query)
- if(matches.length===1)return {status:'recognized' as const,entry:matches[0]}
+ const [match]=matches
+ if(matches.length===1&&match!==undefined)return {status:'recognized' as const,entry:match}
  return {status:'unrecognized' as const}
 }
