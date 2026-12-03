@@ -54,3 +54,17 @@ it('uses the same resident RPC without switching the selected main recipient', a
   await expect(sendFinixMessage(undefined, 'direct-dock', 'Hola', signal)).rejects.toThrow('Host desconectado')
   expect(call).toHaveBeenCalledTimes(1)
 })
+
+it('rejects a partial companion row rather than reporting an empty feed', () => {
+  expect(() => parseFinixOutput([
+    { id: 'a', title: 'Encargo', status: 'running', executionPolicy: 'companion-local' },
+  ])).toThrow('Respuesta de Finix inválida')
+})
+
+it('does not treat a previous completed run as current when the latest companion record is unreadable', () => {
+  expect(() => parseFinixOutput([
+    { id: 'a', title: 'Encargo', status: 'running', executionPolicy: 'companion-local', recentHistory: [
+      { status: 'completed', summary: 'Resultado anterior' }, null,
+    ] },
+  ])).toThrow('Respuesta de Finix inválida')
+})

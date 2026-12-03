@@ -57,22 +57,41 @@ function residentInitiative(summary: string): string | undefined {
 /** Parse the host task view without exposing unrelated tasks.
  * @param value - Host response.
  * @returns Validated companion output rows.
+ * @throws If a companion row or run history is incomplete.
  */
 export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
   if (!Array.isArray(value)) throw new Error('Respuesta de Finix inválida')
-  return value.filter(record).filter(row => row.executionPolicy === 'companion-local' || row.executionPolicy === 'companion-resident').flatMap(row => {
-    if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.status !== 'string' || !Array.isArray(row.recentHistory)) return []
+  return value.filter(record).filter(row => row.executionPolicy === 'companion-local' || row.executionPolicy === 'companion-resident').map((row) => {
+    if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.status !== 'string' || !Array.isArray(row.recentHistory)) {
+      throw new Error('Respuesta de Finix inválida')
+    }
     const resident = row.executionPolicy === 'companion-resident'
-    const history = row.recentHistory.filter(record)
+    // A partial read must not replace the last known feed or promote an older run.
+    const history = row.recentHistory.map((item: unknown) => {
+      if (!record(item) || typeof item.status !== 'string') throw new Error('Respuesta de Finix inválida')
+      return { status: item.status, summary: item.summary, error: item.error, finishedAt: item.finishedAt }
+    })
     const latest = history.at(-1)
     const initiative = resident && latest?.status === 'completed' && typeof latest.summary === 'string' ? residentInitiative(latest.summary) : undefined
     const recurring = !resident && record(row.recurrence) && row.recurrence.kind !== 'once'
     const revision = typeof latest?.finishedAt === 'string' ? latest.finishedAt : undefined
-    return [{ id: row.id, title: row.title, status: row.status, ...(recurring ? { recurring: true } : {}), ...(revision === undefined ? {} : { revision }), ...(resident ? { resident: true } : {}), ...(initiative === undefined ? {} : { initiative }), recentHistory: (resident ? history.slice(-1) : history).flatMap(item => {
-      if (typeof item.status !== 'string') return []
-      const summary = typeof item.summary === 'string' ? (resident ? residentSummary(item.summary) : item.summary) : undefined
-      return [{ status: item.status, ...(summary === undefined ? {} : { summary }), ...(typeof item.error === 'string' ? { error: item.error } : {}) }]
-    }) }]
+    return {
+      id: row.id,
+      title: row.title,
+      status: row.status,
+      ...(recurring ? { recurring: true } : {}),
+      ...(revision === undefined ? {} : { revision }),
+      ...(resident ? { resident: true } : {}),
+      ...(initiative === undefined ? {} : { initiative }),
+      recentHistory: (resident ? history.slice(-1) : history).map((item) => {
+        const summary = typeof item.summary === 'string' ? (resident ? residentSummary(item.summary) : item.summary) : undefined
+        return {
+          status: item.status,
+          ...(summary === undefined ? {} : { summary }),
+          ...(typeof item.error === 'string' ? { error: item.error } : {}),
+        }
+      }),
+    }
   }).reverse()
 }
 /** Fetch the companion feed.
@@ -125,7 +144,9 @@ export function resolveFinixMessage(text: string, sessionId: string): string | u
  * @param instruction - Direct companion instruction.
  * @param signal - Cancellation signal for admission.
  */
-export async function sendFinixMessage(connection: ConnectionHandle | undefined, sessionId: string, instruction: string, signal: AbortSignal): Promise<void> {
+export async function sendFinixMessage(
+  connection: ConnectionHandle | undefined, sessionId: string, instruction: string, signal: AbortSignal,
+): Promise<void> {
   const message = instruction.trim()
   if (message.length === 0) throw new Error('Escribe un mensaje para Finix.')
   if (message.length > 6000) throw new Error('El mensaje de Finix admite hasta 6000 caracteres.')
