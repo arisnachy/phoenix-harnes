@@ -345,6 +345,8 @@ export interface ContextBudgetFit {
   estimatedTokens: number
   /** Maximum estimated input that still preserves pi-ai safety plus reply room. */
   inputBudgetTokens: number
+  /** Smaller local reply ceiling when needed to admit a complete request. */
+  localReducedOutputTokens?: number
   /** Whether request-only compaction was applied. */
   compacted: boolean
 }
@@ -639,7 +641,39 @@ function recoverLocalTextHistory(
   return result
 }
 
+/**
+ * Fit a local turn without clipping the user's request. Try the normal
+ * response budget first; under pressure trade at most half of it for input.
+ * @param options - Complete assembled request.
+ * @param contextWindow - Selected model's effective context capacity.
+ * @param desiredMaxOutput - Upper bound on generated tokens.
+ * @param promptTokensPerChar - Optional calibrated density for prompt admission.
+ * @returns The admitted request or its unchanged over-budget diagnostic.
+ */
 export function fitPhoenixLocalTextTurn(
+  options: GenerateOptions,
+  contextWindow: number,
+  desiredMaxOutput: number,
+  promptTokensPerChar = 1 / 3.5,
+): ContextBudgetFit {
+  const regular = fitPhoenixLocalTextTurnAtBudget(options, contextWindow, desiredMaxOutput, promptTokensPerChar)
+  if (regular.estimatedTokens <= regular.inputBudgetTokens) return regular
+  const output = resolvePhoenixLocalMaxOutput(contextWindow, desiredMaxOutput)
+  const minimum = Math.max(256, Math.ceil(output / 2))
+  if (minimum >= output) return regular
+  // One bounded retry. Keep the same safety and framing reserves, and do not
+  // claim success if the unchanged source still does not fit at that floor.
+  const reduced = fitPhoenixLocalTextTurnAtBudget(options, contextWindow, minimum, promptTokensPerChar)
+  if (reduced.estimatedTokens > reduced.inputBudgetTokens) return regular
+  const ceiling = Math.min(output - 1, minimum + reduced.inputBudgetTokens - reduced.estimatedTokens)
+  return {
+    ...reduced,
+    inputBudgetTokens: reduced.inputBudgetTokens - (ceiling - minimum),
+    localReducedOutputTokens: ceiling,
+  }
+}
+
+function fitPhoenixLocalTextTurnAtBudget(
   options: GenerateOptions,
   contextWindow: number,
   desiredMaxOutput: number,

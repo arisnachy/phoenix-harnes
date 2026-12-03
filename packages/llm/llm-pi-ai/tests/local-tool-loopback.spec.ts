@@ -7,7 +7,7 @@ import AgentLoop from '@phoenix-ai/dsh-agent-loop'
 import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
 import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
 import ToolRuntime, { defineContentToolFixture, type PreToolDecision } from '@phoenix-ai/dsh-tools'
-import LlmRuntime, { createUserMessage, createToolResultMessage, localOfferedTools, markAgentLoopRequest } from '@phoenix-ai/dsh-llm'
+import LlmRuntime, { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage, createToolResultMessage, localOfferedTools, markAgentLoopRequest } from '@phoenix-ai/dsh-llm'
 import { getLocalModel } from '../../../host/plugin-inventory/src/local-model/catalog.ts'
 import type { LocalModelRuntimeManager } from '../../../host/plugin-inventory/src/local-model/manager.ts'
 import { startPhoenixLocalProxy } from '../../../host/plugin-inventory/src/local-model/proxy.ts'
@@ -235,4 +235,34 @@ it.each([
     content: [{ type: 'text', text: selected }],
     source: { kind: 'model', provider, model: provider },
   })
+})
+
+it('keeps a near-window current request by reducing only the local output ceiling', async () => {
+  const { ctx, requestBodies, paths } = await loopback('native', body => ({
+    text: JSON.stringify(body).includes('FINAL_BOUNDARY') ? 'Both parts received' : 'Missing document tail',
+  }))
+  const text = 'Review this synthetic document. START_BOUNDARY\n' + 'note '.repeat(1_370) + '\nFINAL_BOUNDARY'
+  const user = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+  const result = await assemble(ctx, { provider, model: provider, messages: [user], maxTokens: 768 })
+  expect(result.message.content).toEqual([{ type: 'text', text: 'Both parts received' }])
+  expect(paths).toEqual(['/api/chat'])
+  expect(requestBodies[0]).toMatchObject({
+    messages: [{ role: 'user', content: text }],
+    options: { num_ctx: 4096 },
+  })
+  const output = (requestBodies[0] as { options: { num_predict: number } }).options.num_predict
+  expect(output).toBeGreaterThanOrEqual(384)
+  expect(output).toBeLessThan(768)
+})
+
+
+it('does not silently send a partial request when the complete current text still cannot fit', async () => {
+  const { ctx, requestBodies, paths } = await loopback('native', () => ({ text: 'Unexpected inference' }))
+  const text = 'Preserve the complete input. ' + 'note '.repeat(10_000)
+  const user = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+  const result = await assemble(ctx, { provider, model: provider, messages: [user], maxTokens: 768 })
+  expect(result.finish).toMatchObject({ kind: 'error', failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE } })
+  expect(requestBodies).toHaveLength(0)
+  expect(paths).toHaveLength(0)
+  expect(user.content).toEqual([{ type: 'text', text }])
 })

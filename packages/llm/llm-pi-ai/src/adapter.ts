@@ -571,6 +571,7 @@ export class PiAiAdapter extends LlmAdapter {
           model: options.model,
           modelContextTokens: model.contextWindow,
           requestedOutputTokens: desiredMaxOutput,
+          reducedLocalOutputTokens: fitted.localReducedOutputTokens,
           promptTokensPerChar: localModel?.promptTokensPerChar ?? 1 / 3.5,
           initialSystemChars: options.system?.length ?? 0,
           fittedSystemChars: fitted.options.system?.length ?? 0,
@@ -679,7 +680,7 @@ export class PiAiAdapter extends LlmAdapter {
           : {},
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...localCompletions
-          ? { maxTokens: resolvePhoenixLocalMaxOutput(model.contextWindow, desiredMaxOutput) }
+          ? { maxTokens: fitted.localReducedOutputTokens ?? resolvePhoenixLocalMaxOutput(model.contextWindow, desiredMaxOutput) }
           : options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
         signal: watchdog.signal,
@@ -692,6 +693,7 @@ export class PiAiAdapter extends LlmAdapter {
           // Keep explicit short caps (e.g. 64 tokens) authoritative; agent
           // defaults at model capability are eligible too.
           ...options.provider === 'phoenix-local'
+            && fitted.localReducedOutputTokens === undefined
             && (options.maxTokens === undefined || options.maxTokens >= model.maxTokens)
             ? { 'x-phoenix-local-auto-continue': '1' } : {},
         },
@@ -708,7 +710,7 @@ export class PiAiAdapter extends LlmAdapter {
       const iterator = toStreamChunks(
         requiresFunctionSchemaProjection ? surfaceRejectedCodexSchemaEvent(events) : events,
         model.contextWindow,
-        desiredMaxOutput,
+        fitted.localReducedOutputTokens ?? desiredMaxOutput,
         options.provider === 'openrouter' || options.provider === 'phoenix-local',
         isNonCodexRecoveryModel(options.provider, options.model),
       )[Symbol.asyncIterator]()
