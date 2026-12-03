@@ -4,6 +4,11 @@
  */
 export const ADAPTIVE_MISSION_EVENT = 'phoenix:adaptive-app-mission' as const
 
+/**
+ * Validate an event that requests creation of an adaptive app.
+ * @param value - Untrusted value checked before use.
+ * @returns Whether the event has exactly the supported new-app intent.
+ */
 export function isAdaptiveMissionEvent(value: unknown): value is { readonly intent: 'new-app' } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const request = value as Record<string, unknown>
@@ -13,6 +18,7 @@ export function isAdaptiveMissionEvent(value: unknown): value is { readonly inte
 /**
  * Human-led app creation. Source code, data, external APIs, and credentials
  * are NEVER modified directly by this browser event.
+ * @returns Prompt for human-led app design through the normal conversation pipeline.
  */
 export function newAdaptiveAppMission(): string {
   return [
@@ -58,6 +64,12 @@ export interface AdaptiveMissionTransport<Session extends string, Workspace exte
     readonly submit: () => void
   }
 }
+/**
+ * Start a real adaptive-app conversation through the supplied transport.
+ * @param transport - Session and workspace operations for the normal chat pipeline.
+ * @param prompt - Mission text to send to the new conversation.
+ * @returns Identifier of the conversation session.
+ */
 export async function startAdaptiveAppConversation<Session extends string, Workspace extends string>(
   transport: AdaptiveMissionTransport<Session, Workspace>,
   prompt = newAdaptiveAppMission(),
@@ -75,7 +87,11 @@ export async function startAdaptiveAppConversation<Session extends string, Works
   return sessionId
 }
 
-/** The form mission carries app/section identifiers, never input values. */
+/**
+ * The form mission carries app/section identifiers, never input values.
+ * @param value - Untrusted value checked before use.
+ * @returns Whether the event contains valid application and section identifiers.
+ */
 export function isAdaptiveFormMissionEvent(value: unknown): value is {
   readonly appId: string; readonly sectionId: string
 } {
@@ -85,6 +101,12 @@ export function isAdaptiveFormMissionEvent(value: unknown): value is {
     && typeof request.appId === 'string' && /^app-[a-z0-9-]{1,45}$/u.test(request.appId)
     && typeof request.sectionId === 'string' && /^[a-z][a-z0-9-]{0,47}$/u.test(request.sectionId)
 }
+/**
+ * Construct a chat mission for configuring a selected form.
+ * @param appId - Application identifier.
+ * @param sectionId - Form section identifier.
+ * @returns Mission prompt with explicit scope and approval constraints.
+ */
 export function newAdaptiveFormMission(appId: string, sectionId: string): string {
   if (!isAdaptiveFormMissionEvent({ appId, sectionId })) throw new Error('ADAPTIVE_INVALID_FORM_MISSION')
   return [
@@ -115,6 +137,11 @@ export interface AdaptiveFormInspection {
     readonly ai?: {readonly enabled:boolean;readonly skill:'polish'|'summarize'|'structure'|'extract';readonly revision:number}|undefined
   }[]
 }
+/**
+ * Validate a bounded structural form inspection.
+ * @param value - Untrusted value checked before use.
+ * @returns Whether the inspection matches the form metadata contract.
+ */
 export function isAdaptiveFormInspection(value: unknown): value is AdaptiveFormInspection {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string,unknown>
@@ -147,6 +174,11 @@ export function isAdaptiveFormInspection(value: unknown): value is AdaptiveFormI
   }
   return true
 }
+/**
+ * Format validated form structure as a scoped chat prompt.
+ * @param value - Validated form inspection metadata.
+ * @returns Prompt describing the observed structure.
+ */
 export function formatAdaptiveInspection(value: AdaptiveFormInspection): string {
   if (!isAdaptiveFormInspection(value)) throw new Error('ADAPTIVE_INVALID_INSPECTION')
   return [
@@ -169,6 +201,11 @@ export interface AdaptiveWorkspaceInspection {
   readonly declared: readonly {readonly id:string;readonly label:string;readonly readiness:'shell-ready'|'preview-only'}[]
   readonly slots: readonly {readonly id:string;readonly state:'registered'|'unavailable'}[]
 }
+/**
+ * Validate an inspection of the observed workspace interface.
+ * @param value - Untrusted value checked before use.
+ * @returns Whether the supplied metadata matches the workspace inspection contract.
+ */
 export function isAdaptiveWorkspaceInspection(value: unknown): value is AdaptiveWorkspaceInspection {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string,unknown>
@@ -225,6 +262,11 @@ export function isAdaptiveWorkspaceInspection(value: unknown): value is Adaptive
   }
   return true
 }
+/**
+ * Format observed workspace capabilities for a bounded chat mission.
+ * @param data - Validated workspace inspection.
+ * @returns Prompt that distinguishes observed functions from assumed capabilities.
+ */
 export function formatAdaptiveWorkspaceInspection(data:AdaptiveWorkspaceInspection):string {
   if (!isAdaptiveWorkspaceInspection(data)) throw new Error('ADAPTIVE_INVALID_INSPECTION')
   return [
@@ -245,6 +287,11 @@ export interface AdaptiveFormActionDraft {
   readonly output:'inline'|'table'|'document'|'chat'
   readonly value:string
 }
+/**
+ * Validate a proposed form action without executing it.
+ * @param value - Untrusted value checked before use.
+ * @returns Validated action draft or null for invalid input.
+ */
 export function parseAdaptiveFormActionDraft(value:unknown):AdaptiveFormActionDraft|null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const raw=value as Record<string,unknown>
@@ -261,6 +308,11 @@ export function parseAdaptiveFormActionDraft(value:unknown):AdaptiveFormActionDr
     || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(raw.value)) return null
   return raw as unknown as AdaptiveFormActionDraft
 }
+/**
+ * Format a validated field-action proposal for human review in chat.
+ * @param value - Proposed form action draft.
+ * @returns Scoped action prompt.
+ */
 export function formatAdaptiveFormActionDraft(value:AdaptiveFormActionDraft):string {
   if (!parseAdaptiveFormActionDraft(value)) throw new Error('ADAPTIVE_INVALID_FORM_ACTION')
   return [
