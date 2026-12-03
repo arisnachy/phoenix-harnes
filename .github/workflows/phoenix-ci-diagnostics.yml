@@ -51,7 +51,22 @@ jobs:
       - name: Coverage / instrumented partitions
         env:
           DSH_COVERAGE_EXEMPT_HEAVY: '1'
-        run: pnpm run test:coverage:partitioned
+        shell: bash
+        run: |
+          log=$(mktemp "${RUNNER_TEMP}/phoenix-coverage.XXXXXX")
+          trap 'rm -f "$log"' EXIT
+          status=0
+          pnpm run test:coverage:partitioned >"$log" 2>&1 || status=$?
+          if (( status != 0 )); then
+            printf 'Instrumented coverage exited with status %s. Recent failure diagnostics:\n' "$status"
+            # Leave the required coverage job untouched; bound only this duplicate diagnostic output.
+            sed -E $'s/\033\\[[0-?]*[ -/]*[@-~]//g' "$log" |
+              grep -Ei 'coverage-partitions: (start|FAIL)|^[[:space:]]*[×❯]|(^|[[:space:]])(FAIL|[[:alnum:]]*Error:)([[:space:]]|$)|coverage.*threshold|Test Files |Unhandled Errors|ELIFECYCLE|SIG(KILL|TERM)|out of memory' |
+              tail -n 60 | cut -b 1-256 | sed 's/^/coverage: /' || true
+          else
+            printf 'Instrumented coverage passed.\n'
+          fi
+          exit "$status"
       - name: Coverage / exempt heavy suites
         run: >-
           pnpm exec vitest run
