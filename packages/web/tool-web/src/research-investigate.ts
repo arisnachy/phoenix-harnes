@@ -69,8 +69,13 @@ export interface InvestigationReport {
 }
 
 function safeDetail(error: unknown): string {
-  const value = error instanceof Error ? error.message : String(error)
-  return value.replace(/[\r\n\t]/gu, ' ').slice(0, 180)
+  try {
+    const value = error instanceof Error ? error.message : String(error)
+    return value.replace(/[\r\n\t]/gu, ' ').slice(0, 180)
+  } catch {
+    // A provider may reject with a value that cannot be converted to text.
+    return 'Source could not be read.'
+  }
 }
 function sourceKey(url: string): string {
   try { const parsed = new URL(url); parsed.hash = ''; return parsed.toString() }

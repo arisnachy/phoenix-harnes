@@ -341,6 +341,46 @@ describe('investigation evidence boundaries', () => {
     expect(fetch.mock.calls.map(([source]) => source.url).sort()).toEqual([good, missing, short, offline].sort())
   })
 
+  it('keeps other evidence when a provider rejects with an unprintable value', async () => {
+    const good = 'https://report.example/artemis-ii'
+    const broken = 'https://broken.example/artemis-ii'
+    const { ctx } = webFixture([], async (url) => {
+      if (url === broken) throw Object.create(null) as unknown
+      return { url, statusCode: 200, body: { kind: 'text', content: nasaText }, truncated: false }
+    })
+    const outcome = searchOutcome([ { url: good }, { url: broken } ])
+    const report = await investigateResearch(ctx, request, signal, planResearch, async () => outcome)
+    expect(report.readRelevantCount).toBe(1)
+    expect(report.sources).toContainEqual(expect.objectContaining({ url: broken, status: 'unavailable',
+      detail: 'Source could not be read.' }))
+  })
+
+  it('prefers a new owner after reading a relevant page from a repeated owner', async () => {
+    const first = 'https://report.example/artemis-ii/first'
+    const mirror = 'https://www.report.example/artemis-ii/second'
+    const blocked = 'https://blocked.example/artemis-ii'
+    const later = 'https://independent.example/artemis-ii'
+    const { ctx, fetch } = webFixture([], async (url) => {
+      if (url === blocked) throw 'WEB_PROVIDER_RATE_LIMIT: wait'
+      return {
+        url, statusCode: 200,
+        body: { kind: 'text', content: nasaText + (url === later ? 'Independent analysis.' : '') },
+        truncated: false,
+      }
+    })
+    const exact = 'Artemis II mission launch'
+    const outcome = searchOutcome([
+      { url: first, title: exact },
+      { url: blocked, title: exact },
+      { url: mirror, title: exact },
+      { url: later },
+    ])
+    const report = await investigateResearch(ctx, { question }, signal, planResearch, async () => outcome)
+    expect(report.independentReadCount).toBe(2)
+    expect(report.sources).toContainEqual(expect.objectContaining({ url: blocked, status: 'challenge' }))
+    expect(fetch.mock.calls.map(([source]) => source.url)).toEqual([first, blocked, later])
+  })
+
   it('does not convert an unexpected search failure or deliberate cancellation into research evidence', async () => {
     const { ctx, fetch } = webFixture([], async () => { throw new Error('Unexpected fetch') })
     const issue = new Error('Search unavailable')
