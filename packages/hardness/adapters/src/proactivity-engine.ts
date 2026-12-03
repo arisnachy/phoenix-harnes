@@ -578,7 +578,7 @@ export class ProactivityEngine {
    * @returns Persisted task snapshot.
    */
   async create(input: CreateProactivityTaskInput): Promise<ProactivityTask> {
-    return this.persistTask(input, false)
+    return this.persistTask(input, 'ordinary')
   }
 
   /**
@@ -591,10 +591,21 @@ export class ProactivityEngine {
       title: input.title, instruction: input.instruction, targetAgentId: input.targetAgentId,
       createdBy: 'user', runAt: new Date().toISOString(), delivery: 'work',
       executionPolicy: 'companion-local', attentionMode: 'result',
-    }, true)
+    }, 'finix-delegation')
   }
 
-  private async persistTask(input: CreateProactivityTaskInput, deduplicateFinixDelegation: boolean): Promise<ProactivityTask> {
+  /**
+   * Admit a browser submission in the same transaction as the visibility, quota, and retry checks.
+   * @param input - The validated browser task definition.
+   * @param submission - Whether this is a task-form submission or a direct Finix message.
+   * @returns Persisted task or an active matching Finix occurrence.
+   */
+  async createBrowserTask(input: CreateProactivityTaskInput, submission: 'form' | 'finix'): Promise<ProactivityTask> {
+    return this.persistTask(input, submission === 'finix' ? 'finix-browser' : 'browser-form')
+  }
+
+  private async persistTask(input: CreateProactivityTaskInput,
+    mode: 'ordinary' | 'finix-delegation' | 'finix-browser' | 'browser-form'): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
       const now = new Date().toISOString()
@@ -669,7 +680,7 @@ export class ProactivityEngine {
         status: 'scheduled',
         history: [],
       }
-      if (deduplicateFinixDelegation) {
+      if (mode === 'finix-delegation') {
         const existing = snapshot.tasks.find(candidate =>
           (candidate.status === 'scheduled' || candidate.status === 'running')
           && candidate.visibility === 'visible'
@@ -679,6 +690,24 @@ export class ProactivityEngine {
           && candidate.title === task.title
           && candidate.instruction === task.instruction)
         if (existing !== undefined) return cloneTask(existing)
+      }
+      if (mode === 'finix-browser' || mode === 'browser-form') {
+        const nowMs = Date.parse(now)
+        const visible = snapshot.tasks.filter(candidate => candidate.visibility !== 'surprise'
+          || nowMs >= Date.parse(candidate.revealAt ?? candidate.nextRunAt))
+        if (mode === 'finix-browser') {
+          const existing = visible.find(candidate => candidate.executionPolicy === 'companion-local'
+            && candidate.targetAgentId === task.targetAgentId
+            && candidate.instruction === task.instruction
+            && (candidate.status === 'scheduled' || candidate.status === 'running'
+              || (task.recurrence.kind === 'interval' && candidate.status === 'paused'))
+            && JSON.stringify(candidate.recurrence) === JSON.stringify(task.recurrence))
+          if (existing !== undefined) return cloneTask(existing)
+        }
+        if (visible.filter(candidate => candidate.createdBy === 'user'
+          && (candidate.status === 'scheduled' || candidate.status === 'paused' || candidate.status === 'running')).length >= 200) {
+          throw new Error('scheduled task limit reached; archive or cancel an existing task')
+        }
       }
       // Phoenix-created follow-ups are idempotent while the same mission is
       // active. User-requested copies remain deliberate and are not collapsed.
