@@ -52,7 +52,7 @@ describe('automatic live repair of paused runtime storage', () => {
     const end = supervisor.indexOf('\n/**', start)
     expect(start).toBeGreaterThan(0)
     expect(end).toBeGreaterThan(start)
-    const paths = new Set(['active', 'old'])
+    const paths = new Set(['active', 'rollback', 'old'])
     let lease = true
     let census: Set<string> | undefined = new Set(['old'])
     let revokeOnCensus = false
@@ -64,14 +64,15 @@ describe('automatic live repair of paused runtime storage', () => {
         liveStorageMigrationAllowed: () => lease,
         runtimeRoot: 'active', root: 'source', supervisorSourceRoot: 'active',
         runtimePathKey: (path: string) => path,
-        readActiveRuntimeRecord: () => ({ path: 'active' }),
+        readActiveRuntimeRecord: () => ({ path: 'active', previousHealthyPath: 'rollback' }),
         process: { platform: 'win32', env: {} },
         registeredWorktreePaths: () => new Set(paths),
         runtimeDirectoriesForCleanup: () => [...paths],
         existsSync: () => false, join,
         runtimeProtectedByOwningCheckout: (path: string) => protectedOld && path === 'old',
         managedDirectoryMtimeMs: () => 0,
-        MAX_RUNTIME_DIRECTORIES: 2,
+        MAX_RUNTIME_DIRECTORIES: 3,
+        MAX_INACTIVE_RUNTIME_BACKUPS: 1,
         windowsProcessReferences: () => {
           if (revokeOnCensus) lease = false
           return census
@@ -99,7 +100,7 @@ describe('automatic live repair of paused runtime storage', () => {
     repair()
     expect(remove).toHaveBeenCalledTimes(1)
     expect(remove.mock.calls[0]?.[0]).toBe('old')
-    expect([...paths]).toEqual(['active'])
+    expect([...paths]).toEqual(['active', 'rollback'])
   })
 })
 
@@ -174,6 +175,7 @@ describe('failed isolated runtime storage reclamation', () => {
     let candidate = 'failed-runtime'
     let active = { path: 'live-marker' }
     let protectedByCheckout = false
+    let references: Set<string> | undefined = new Set()
     const { cleanupFailedPreparedRuntime } = runInNewContext(
       supervisor.slice(start, end) + '\n({ cleanupFailedPreparedRuntime })',
       {
@@ -181,8 +183,12 @@ describe('failed isolated runtime storage reclamation', () => {
         runtimePathKey: (path: string) => path.toLowerCase(),
         runtimeRoot: 'running-host',
         root: 'checkout',
+        supervisorSourceRoot: 'supervisor-runtime',
+        process: { platform: 'win32' },
+        windowsProcessReferences: () => references,
+        join,
         readActiveRuntimeRecord: () => active,
-        existsSync: () => true,
+        existsSync: (path: string) => path === candidate && !path.endsWith('.phoenix-keep'),
         runtimeProtectedByOwningCheckout: () => protectedByCheckout,
         registeredWorktreePaths: () => registered,
         removeManagedWorktree: remove,
@@ -193,7 +199,7 @@ describe('failed isolated runtime storage reclamation', () => {
     expect(remove).toHaveBeenCalledTimes(1)
     expect(remove).toHaveBeenCalledWith('failed-runtime', registered, true)
 
-    for (const protectedPath of ['running-host', 'checkout', 'live-marker']) {
+    for (const protectedPath of ['running-host', 'checkout', 'supervisor-runtime', 'live-marker']) {
       candidate = protectedPath
       cleanupFailedPreparedRuntime('sha')
     }
@@ -205,6 +211,12 @@ describe('failed isolated runtime storage reclamation', () => {
     expect(remove).toHaveBeenCalledTimes(1)
     protectedByCheckout = false
     active = { path: 'another-live-host' }
+    references = undefined
+    cleanupFailedPreparedRuntime('sha')
+    references = new Set([candidate])
+    cleanupFailedPreparedRuntime('sha')
+    expect(remove).toHaveBeenCalledTimes(1)
+    references = new Set()
     cleanupFailedPreparedRuntime('sha')
     expect(remove).toHaveBeenCalledTimes(2)
     expect(remove).toHaveBeenLastCalledWith('owned-by-other-checkout', registered, true)
@@ -680,7 +692,7 @@ describe('PHOENIX supervised updater runtime isolation', () => {
   })
 
   it('skips old runtimes when their owning checkout is running or process verification fails', () => {
-    const start = supervisor.indexOf('function cleanupDetachedLegacyStorage(keep, reportBusy = false) {')
+    const start = supervisor.indexOf('function cleanupDetachedLegacyStorage(')
     const end = supervisor.indexOf('\nfunction cleanupObsoleteRuntimes(', start)
     const owner = 'old-phoenix-root'
     const candidate = 'old-phoenix-runtime'
@@ -776,7 +788,7 @@ describe('PHOENIX supervised updater runtime isolation', () => {
       join,
       existsSync: () => false,
       runtimePathKey: (path: string) => path.toLowerCase(),
-      readActiveRuntime: () => ({ path: active }),
+      readActiveRuntime: () => ({ path: active, previousHealthyPath: backup, healthyAt: '2026-12-03T00:00:00Z' }),
       updaterRegisteredWorktrees: () => new Set(paths),
       updaterRuntimeDirectories: () => [...paths],
       allUpdaterRuntimeDirectories: () => [...paths],
@@ -805,6 +817,8 @@ describe('PHOENIX supervised updater runtime isolation', () => {
     paths.add(join(base, 'locked-extra'))
     expect(updaterRuntimeStorageHasCapacity('checkout', 'b'.repeat(40))).toBe(false)
     expect(paths.has(backup)).toBe(true)
+    expect(attempts).not.toContain(backup)
+    expect(paths).toHaveProperty('size', 4)
   })
 
   it('preserves one recovery copy while reclaiming older eligible runtimes', () => {
