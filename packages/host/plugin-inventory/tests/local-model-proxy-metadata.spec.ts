@@ -135,6 +135,37 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(outbound).toMatchObject({ think: true })
   })
 
+  it('rechecks the same Ollama model allocation if its context shrinks during startup', async () => {
+    const model = getLocalModel(QWEN_ID)
+    if (model?.backend !== 'ollama') throw new Error('Missing Ollama fixture')
+    let contextWindow = 65_536
+    let dispatches = 0
+    const backend = await serve((_, response) => {
+      dispatches += 1
+      response.end(JSON.stringify({ message: { role: 'assistant', content: 'Listo' }, done: true }))
+    })
+    const manager = runtimeManager(QWEN_ID, async () => {
+      contextWindow = 4_096
+      return `http://127.0.0.1:${port(backend)}/v1`
+    })
+    manager.selectedModelMetadata = () => ({ ...model, contextWindow })
+    const proxy = await startProxy(manager)
+    const send = (content: string) => fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content }], stream: false, max_tokens: 64 }),
+    })
+
+    const first = await send('historia larga '.repeat(1500))
+    expect(first.status).toBe(413)
+    await expect(first.json()).resolves.toMatchObject({ error: { type: 'local_context_exceeded' } })
+    expect(dispatches).toBe(0)
+    const second = await send('Hola')
+    expect(second.status).toBe(200)
+    await expect(second.json()).resolves.toMatchObject({ choices: [{ message: { content: 'Listo' } }] })
+    expect(dispatches).toBe(1)
+  })
+
   it('returns selected model metadata without starting the backend', async () => {
     let startCalls = 0
     const proxy = await startProxy(runtimeManager(QWEN_ID, async () => {

@@ -333,8 +333,18 @@ async function forward(
     const nativeOllamaRequest = request.method === 'POST' && route === '/chat/completions' && isOllama
     const allowContinuation = request.headers['x-phoenix-local-auto-continue'] === '1'
     const admittedThinking = admittedRuntime.thinking === undefined ? false : admittedRuntime.thinking
-    // Check native context and request shape before waking a cold model.
-    let nativeChat = nativeOllamaRequest ? toNativeOllamaChat(body, selected, allowContinuation, admittedThinking) : undefined
+    const currentOllamaModel = () => {
+      const model = manager.selectedModelMetadata?.() ?? getLocalModel(selected.id)
+      if (model?.backend !== 'ollama' || model.id !== selected.id) {
+        throw new NativeOllamaChatError('Phoenix Local cambió de modelo. Reintenta la solicitud.', 409, 'phoenix_local_model_mismatch')
+      }
+      return model
+    }
+    // Check the latest native context and request shape before waking a cold
+    // model; its inventory may have refreshed while waiting for admission.
+    const admittedOllamaModel = nativeOllamaRequest ? currentOllamaModel() : undefined
+    let nativeChat = admittedOllamaModel === undefined
+      ? undefined : toNativeOllamaChat(body, admittedOllamaModel, allowContinuation, admittedThinking)
     // Strata recovery may stop and replace its own stale backend. Don't take
     // the active-stream lease until that recovery has succeeded; the global
     // admission slot still serializes chat and benchmark work during startup.
@@ -368,9 +378,13 @@ async function forward(
       releaseInference = manager.acquireInference?.(startedRuntime.selectedModelId)
     }
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
-    // A settings update during startup must still control the native think field.
-    if (nativeChat !== undefined && thinking !== admittedThinking) {
-      nativeChat = toNativeOllamaChat(body, selected, allowContinuation, thinking)
+    // Inventory can update the allocation or capabilities without changing the
+    // selected ID during startup. Never dispatch a request using a stale plan.
+    if (admittedOllamaModel !== undefined) {
+      const startedOllamaModel = currentOllamaModel()
+      if (startedOllamaModel !== admittedOllamaModel || thinking !== admittedThinking) {
+        nativeChat = toNativeOllamaChat(body, startedOllamaModel, allowContinuation, thinking)
+      }
     }
     const forwardedBody = nativeChat === undefined
       ? request.method === 'POST' ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking) : body
