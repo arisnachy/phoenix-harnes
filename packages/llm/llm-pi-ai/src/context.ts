@@ -75,9 +75,18 @@ function estimateToolsChars(tools: NonNullable<GenerateOptions['tools']>): numbe
 }
 
 const CONTENT_BLOCKS_CHAR_CACHE = new WeakMap<object, number>()
+const CAPPED_CONTENT_BLOCKS_CHAR_CACHE = new WeakMap<object, { cap: number; chars: number }>()
 
-function estimateContentBlocksChars(blocks: readonly ContentBlock[]): number {
-  const cached = CONTENT_BLOCKS_CHAR_CACHE.get(blocks)
+function usesBoundedTextPage(ref: FileAttachmentRef, cap: number | undefined): cap is number {
+  return cap !== undefined && Number.isSafeInteger(cap) && cap >= 4
+    && cap <= MAX_TEXT_ATTACHMENT_PAGE_BYTES && cap < ref.bytes && isTextFile(ref)
+}
+
+function estimateContentBlocksChars(blocks: readonly ContentBlock[], maxInlineFileBytes?: number): number {
+  const capped = maxInlineFileBytes === undefined ? undefined : CAPPED_CONTENT_BLOCKS_CHAR_CACHE.get(blocks)
+  const cached = maxInlineFileBytes === undefined
+    ? CONTENT_BLOCKS_CHAR_CACHE.get(blocks)
+    : capped?.cap === maxInlineFileBytes ? capped.chars : undefined
   if (cached !== undefined) return cached
   let chars = 0
   for (const block of blocks) {
@@ -89,20 +98,30 @@ function estimateContentBlocksChars(blocks: readonly ContentBlock[]): number {
       case 'image':
         chars += ESTIMATED_IMAGE_CHARS
         break
-      case 'file':
-        chars += Math.min(block.attachment.bytes, DEFAULT_MAX_INLINE_FILE_BYTES)
+      case 'file': {
+        const ref = block.attachment
+        if (usesBoundedTextPage(ref, maxInlineFileBytes)) {
+          // UTF-8 decoded text cannot have more UTF-16 code units than source bytes.
+          // Include the exact upper-bound wrapper and truncation receipt as well.
+          chars += maxInlineFileBytes + filePreviewHeading(ref).length
+            + `\n[file preview: ${filePreviewRange(maxInlineFileBytes, ref.bytes)}]\n`.length
+        } else {
+          chars += Math.min(ref.bytes, DEFAULT_MAX_INLINE_FILE_BYTES)
+        }
         break
+      }
       case 'tool-call':
         chars += block.name.length + block.arguments.length
         break
       case 'tool-result':
-        chars += estimateContentBlocksChars(block.content)
+        chars += estimateContentBlocksChars(block.content, maxInlineFileBytes)
         break
       default:
         break
     }
   }
-  CONTENT_BLOCKS_CHAR_CACHE.set(blocks, chars)
+  if (maxInlineFileBytes === undefined) CONTENT_BLOCKS_CHAR_CACHE.set(blocks, chars)
+  else CAPPED_CONTENT_BLOCKS_CHAR_CACHE.set(blocks, { cap: maxInlineFileBytes, chars })
   return chars
 }
 
@@ -110,11 +129,12 @@ function estimateContentBlocksChars(blocks: readonly ContentBlock[]): number {
  * Conservative request-size estimate using the same 4-chars/token convention
  * pi-ai 0.82.x uses before it clamps maxTokens to remaining context.
  * @param options - fully assembled harness request before adapter conversion.
+ * @param maxInlineFileBytes - Explicit local text page cap; omitted for default full-file accounting.
  * @returns estimated request-context tokens including system, messages, and tool schemas.
  */
-export function estimateGenerateOptionsTokens(options: GenerateOptions): number {
+export function estimateGenerateOptionsTokens(options: GenerateOptions, maxInlineFileBytes?: number): number {
   let chars = options.system?.length ?? 0
-  for (const message of options.messages) chars += estimateContentBlocksChars(message.content)
+  for (const message of options.messages) chars += estimateContentBlocksChars(message.content, maxInlineFileBytes)
   if (options.tools !== undefined && options.tools.length > 0) {
     chars += estimateToolsChars(options.tools)
   }
@@ -297,11 +317,11 @@ function latestUserText(messages: readonly Message[], local = false): string {
   return latest?.content.filter(block => block.type === 'text').map(block => block.text).join(' ').toLowerCase() ?? ''
 }
 
-function selectToolsForPressureBudget(options: GenerateOptions, inputBudgetTokens: number): GenerateOptions {
+function selectToolsForPressureBudget(options: GenerateOptions, inputBudgetTokens: number, maxInlineFileBytes?: number): GenerateOptions {
   const tools = options.tools ?? []
   if (tools.length === 0) return options
   const withoutTools: GenerateOptions = { ...options, tools: [] }
-  const baseTokens = estimateGenerateOptionsTokens(withoutTools)
+  const baseTokens = estimateGenerateOptionsTokens(withoutTools, maxInlineFileBytes)
   const availableChars = Math.max(0, (inputBudgetTokens - baseTokens) * ESTIMATED_CHARS_PER_TOKEN)
   if (availableChars <= 2) return withoutTools
 
@@ -465,6 +485,7 @@ function fitPhoenixLocalHeadroom(
   desiredMaxOutput: number,
   compacted: boolean,
   tokensPerChar = 1 / 3.5,
+  maxInlineFileBytes?: number,
 ): ContextBudgetFit {
   const capacity = Math.max(1, Math.floor(contextWindow))
   const responseTokens = resolvePhoenixLocalMaxOutput(capacity, desiredMaxOutput)
@@ -472,7 +493,7 @@ function fitPhoenixLocalHeadroom(
   const framingReserve = Math.min(512, Math.floor(capacity / 8))
   return {
     options,
-    estimatedTokens: Math.ceil(estimateGenerateOptionsTokens(options) * ESTIMATED_CHARS_PER_TOKEN * tokensPerChar),
+    estimatedTokens: Math.ceil(estimateGenerateOptionsTokens(options, maxInlineFileBytes) * ESTIMATED_CHARS_PER_TOKEN * tokensPerChar),
     inputBudgetTokens: Math.max(1, capacity - safetyReserve - framingReserve - responseTokens),
     compacted,
   }
@@ -572,6 +593,7 @@ function compactLocalSpillPreviews(options: GenerateOptions, previewChars: numbe
  */
 function recoverLocalTextHistory(
   fit: ContextBudgetFit, prior: readonly Message[], contextWindow: number, desiredMaxOutput: number, tokensPerChar: number,
+  maxInlineFileBytes: number | undefined,
   inputCeiling = fit.inputBudgetTokens,
 ): ContextBudgetFit {
   if (fit.estimatedTokens >= fit.inputBudgetTokens || prior.length < 2) return fit
@@ -634,7 +656,9 @@ function recoverLocalTextHistory(
     const messages = [...fit.options.messages, ...recovered].sort((a, b) =>
       (originalOrder.get(a.id) ?? prior.length + fit.options.messages.indexOf(a))
       - (originalOrder.get(b.id) ?? prior.length + fit.options.messages.indexOf(b)))
-    const evaluated = fitPhoenixLocalHeadroom({ ...fit.options, messages }, contextWindow, desiredMaxOutput, true, tokensPerChar)
+    const evaluated = fitPhoenixLocalHeadroom(
+      { ...fit.options, messages }, contextWindow, desiredMaxOutput, true, tokensPerChar, maxInlineFileBytes,
+    )
     if (evaluated.estimatedTokens > budget) continue
     retained.push(candidate)
     result = evaluated
@@ -650,6 +674,7 @@ function recoverLocalTextHistory(
  * @param contextWindow - Selected model's effective context capacity.
  * @param desiredMaxOutput - Upper bound on generated tokens.
  * @param promptTokensPerChar - Optional calibrated density for prompt admission.
+ * @param maxInlineFileBytes - Explicit bound used by the downstream local attachment packer.
  * @returns The admitted request or its unchanged over-budget diagnostic.
  */
 export function fitPhoenixLocalTextTurn(
@@ -657,15 +682,16 @@ export function fitPhoenixLocalTextTurn(
   contextWindow: number,
   desiredMaxOutput: number,
   promptTokensPerChar = 1 / 3.5,
+  maxInlineFileBytes?: number,
 ): ContextBudgetFit {
-  const regular = fitPhoenixLocalTextTurnAtBudget(options, contextWindow, desiredMaxOutput, promptTokensPerChar)
+  const regular = fitPhoenixLocalTextTurnAtBudget(options, contextWindow, desiredMaxOutput, promptTokensPerChar, maxInlineFileBytes)
   if (regular.estimatedTokens <= regular.inputBudgetTokens) return regular
   const output = resolvePhoenixLocalMaxOutput(contextWindow, desiredMaxOutput)
   const minimum = Math.max(256, Math.ceil(output / 2))
   if (minimum >= output) return regular
   // One bounded retry. Keep the same safety and framing reserves, and do not
   // claim success if the unchanged source still does not fit at that floor.
-  const reduced = fitPhoenixLocalTextTurnAtBudget(options, contextWindow, minimum, promptTokensPerChar)
+  const reduced = fitPhoenixLocalTextTurnAtBudget(options, contextWindow, minimum, promptTokensPerChar, maxInlineFileBytes)
   if (reduced.estimatedTokens > reduced.inputBudgetTokens) return regular
   const ceiling = Math.min(output - 1, minimum + reduced.inputBudgetTokens - reduced.estimatedTokens)
   return {
@@ -680,11 +706,12 @@ function fitPhoenixLocalTextTurnAtBudget(
   contextWindow: number,
   desiredMaxOutput: number,
   promptTokensPerChar = 1 / 3.5,
+  maxInlineFileBytes?: number,
 ): ContextBudgetFit {
   const tokensPerChar = Number.isFinite(promptTokensPerChar)
     ? Math.min(2, Math.max(1 / 3.5, promptTokensPerChar)) : 1 / 3.5
   const fitHeadroom = (request: GenerateOptions, window: number, output: number, compacted: boolean): ContextBudgetFit =>
-    fitPhoenixLocalHeadroom(request, window, output, compacted, tokensPerChar)
+    fitPhoenixLocalHeadroom(request, window, output, compacted, tokensPerChar, maxInlineFileBytes)
   const schemaBudget = (tokens: number): number => Math.max(1, Math.floor(tokens / (tokensPerChar * ESTIMATED_CHARS_PER_TOKEN)))
   // Preserve complete observations and skill catalogs on roomy models when
   // the original request fits. Small windows keep their eager compression.
@@ -715,7 +742,7 @@ function fitPhoenixLocalTextTurnAtBudget(
   // First narrow the wire catalog while preserving full conversation history.
   // Tool-search can discover any still-authorized definition again on demand.
   const runtimeSelected = selectToolsForPressureBudget(runtimeFit.options,
-    schemaBudget(runtimeFit.inputBudgetTokens))
+    schemaBudget(runtimeFit.inputBudgetTokens), maxInlineFileBytes)
   const runtimeSelectedFit = fitHeadroom(runtimeSelected, contextWindow, desiredMaxOutput, true)
   const hasGateway = (fit: ContextBudgetFit): boolean => gateway !== undefined
     && fit.options.tools?.some(tool => tool.name === gateway.name) === true
@@ -778,10 +805,10 @@ function fitPhoenixLocalTextTurnAtBudget(
     const projected = compactAuxiliaryContextForPressure({ ...runtimeProjected, messages })
     const projectedFit = fitHeadroom(projected, contextWindow, desiredMaxOutput, true)
     if (projectedFit.estimatedTokens <= projectedFit.inputBudgetTokens) {
-      return recoverLocalTextHistory(projectedFit, prior, contextWindow, desiredMaxOutput, tokensPerChar)
+      return recoverLocalTextHistory(projectedFit, prior, contextWindow, desiredMaxOutput, tokensPerChar, maxInlineFileBytes)
     }
     const selected = selectToolsForPressureBudget(projected,
-      Math.max(1, schemaBudget(projectedFit.inputBudgetTokens)))
+      Math.max(1, schemaBudget(projectedFit.inputBudgetTokens)), maxInlineFileBytes)
     const fitted = fitHeadroom(selected, contextWindow, desiredMaxOutput, true)
     const used = toolNamesUsedInMessages(messages)
     const selectedNames = new Set(fitted.options.tools?.map(tool => tool.name))
@@ -791,7 +818,7 @@ function fitPhoenixLocalTextTurnAtBudget(
     // rediscovery; execution permissions stay in the tool runtime.
     const activeToolsRetained = [...used].every(name => selectedNames.has(name))
     if (gateway !== undefined && selectedNames.has(gateway.name) && fitted.estimatedTokens <= fitted.inputBudgetTokens) {
-      return recoverLocalTextHistory(fitted, prior, contextWindow, desiredMaxOutput, tokensPerChar)
+      return recoverLocalTextHistory(fitted, prior, contextWindow, desiredMaxOutput, tokensPerChar, maxInlineFileBytes)
     }
     if (gateway === undefined && selectedNames.size > 0 && activeToolsRetained && fitted.estimatedTokens <= fitted.inputBudgetTokens) {
       return fitted
@@ -804,7 +831,7 @@ function fitPhoenixLocalTextTurnAtBudget(
         const compacted = compactLocalSpillPreviews(projected, previewChars)
         if (compacted === projected) continue
         const candidate = fitHeadroom(
-          selectToolsForPressureBudget(compacted, Math.max(1, schemaBudget(projectedFit.inputBudgetTokens))),
+          selectToolsForPressureBudget(compacted, Math.max(1, schemaBudget(projectedFit.inputBudgetTokens)), maxInlineFileBytes),
           contextWindow, desiredMaxOutput, true,
         )
         const names = new Set(candidate.options.tools?.map(tool => tool.name))
@@ -830,6 +857,7 @@ function fitPhoenixLocalTextTurnAtBudget(
     : selectToolsForPressureBudget(
       condensed,
       Math.max(1, schemaBudget(localRegular.inputBudgetTokens)),
+      maxInlineFileBytes,
     )
   const localCompacted = fitHeadroom(selected, contextWindow, desiredMaxOutput, true)
   if (localCompacted.estimatedTokens <= localCompacted.inputBudgetTokens) return localCompacted
@@ -894,7 +922,7 @@ function fitPhoenixLocalTextTurnAtBudget(
     fit = evaluated
   }
   return recoverLocalTextHistory(fit, messages.slice(0, currentUserIndex),
-    contextWindow, desiredMaxOutput, tokensPerChar, LOCAL_LITE_HISTORY_BUDGET_TOKENS)
+    contextWindow, desiredMaxOutput, tokensPerChar, maxInlineFileBytes, LOCAL_LITE_HISTORY_BUDGET_TOKENS)
 }
 
 /** Join the text blocks of a harness message. */
@@ -962,14 +990,13 @@ async function userContent(
         let projection
         let previewRange: string | undefined
         try {
-          const page = maxInlineFileBytes >= 4 && maxInlineFileBytes <= MAX_TEXT_ATTACHMENT_PAGE_BYTES
-            && maxInlineFileBytes < stored.data.byteLength && isTextFile(block.attachment)
+          const page = usesBoundedTextPage(block.attachment, maxInlineFileBytes)
             ? readTextAttachmentPage(block.attachment, stored.data, 0, maxInlineFileBytes)
             : undefined
           projection = page === undefined
             ? projectFileContent(block.attachment, stored.data, maxInlineFileBytes)
             : { text: page.text.replace(/^\uFEFF/u, ''), truncated: page.nextByte !== null }
-          if (page !== undefined) previewRange = `bytes [0, ${page.endByte}) of ${page.totalBytes}; remaining bytes not included`
+          if (page !== undefined) previewRange = filePreviewRange(page.endByte, page.totalBytes)
         } catch (error: unknown) {
           throw new LlmError(
             `pi-ai request file "${name}" is not valid UTF-8 text.`,
@@ -986,7 +1013,7 @@ async function userContent(
         }
         content.push({
           type: 'text',
-          text: `Attached file "${name}" (${block.attachment.mediaType}, ${block.attachment.bytes} bytes):\n`
+          text: filePreviewHeading(block.attachment)
             + `${projection.text}${projection.truncated ? `\n[file preview: ${previewRange ?? `truncated at ${maxInlineFileBytes}-byte limit`}]` : ''}\n`,
         })
         break
@@ -1016,6 +1043,14 @@ function safeFileName(ref: FileAttachmentRef): string {
   return name === undefined || name.length === 0
     ? `attachment-${String(ref.attachmentId).slice(-8)}`
     : name.slice(0, 255)
+}
+
+function filePreviewHeading(ref: FileAttachmentRef): string {
+  return `Attached file "${safeFileName(ref)}" (${ref.mediaType}, ${ref.bytes} bytes):\n`
+}
+
+function filePreviewRange(endByte: number, totalBytes: number): string {
+  return `bytes [0, ${endByte}) of ${totalBytes}; remaining bytes not included`
 }
 
 function collectImageRefs(

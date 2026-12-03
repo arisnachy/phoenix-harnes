@@ -519,6 +519,23 @@ describe('pi-ai request context conversion', () => {
     ])
   })
 
+  it('keeps bounded attachment estimates separate from default and binary estimates', () => {
+    const text = request([user([{ type: 'file', attachment: fileRef({ bytes: 28_000 }) }])])
+    const binary = request([user([{
+      type: 'file', attachment: fileRef({ bytes: 28_000, name: 'report.pdf', mediaType: 'application/pdf' }),
+    }])])
+    const original = estimateGenerateOptionsTokens(text)
+    const small = estimateGenerateOptionsTokens(text, 512)
+    const large = estimateGenerateOptionsTokens(text, 4_096)
+    expect(small).toBeGreaterThan(512 / 4)
+    expect(large).toBeGreaterThan(small)
+    expect(original).toBeGreaterThan(large)
+    expect(estimateGenerateOptionsTokens(text, 512)).toBe(small)
+    expect(estimateGenerateOptionsTokens(text)).toBe(original)
+    expect(estimateGenerateOptionsTokens(binary, 512)).toBe(estimateGenerateOptionsTokens(binary))
+    expect(estimateGenerateOptionsTokens(text, 32_768)).toBe(original)
+  })
+
   it('projects durable file attachments into the pi-ai user message', async () => {
     const ref = fileRef()
     const context = await toPiContext(request([user([

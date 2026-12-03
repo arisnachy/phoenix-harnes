@@ -556,11 +556,12 @@ export class PiAiAdapter extends LlmAdapter {
 
     try {
       const localCompletions = options.provider === 'phoenix-local' && wireModel.api === 'openai-completions'
+      const localPreviewCap = localCompletions ? profile.maxInlineFileBytes : undefined
       const desiredMaxOutput = localCompletions
         ? Math.min(options.maxTokens ?? model.maxTokens, model.maxTokens)
         : options.maxTokens ?? model.maxTokens
       const fitted = localCompletions
-        ? fitPhoenixLocalTextTurn(options, model.contextWindow, desiredMaxOutput, localModel?.promptTokensPerChar)
+        ? fitPhoenixLocalTextTurn(options, model.contextWindow, desiredMaxOutput, localModel?.promptTokensPerChar, localPreviewCap)
         : fitGenerateOptionsToContext(options, model.contextWindow, desiredMaxOutput)
       if (options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT === '1') {
         // The agent-loop INPUT audit measures the assembled request BEFORE the
@@ -589,7 +590,7 @@ export class PiAiAdapter extends LlmAdapter {
         // Report aggregate request sizes only: useful for diagnosing residual
         // harness bloat without logging private instructions or tool contents.
         const projectedTokens = (request: GenerateOptions): number =>
-          Math.ceil(estimateGenerateOptionsTokens(request) * 4 * (localModel?.promptTokensPerChar ?? 1 / 3.5))
+          Math.ceil(estimateGenerateOptionsTokens(request, localPreviewCap) * 4 * (localModel?.promptTokensPerChar ?? 1 / 3.5))
         const localDetails = options.provider === 'phoenix-local'
           ? ' Desglose estimado: instrucciones ' + projectedTokens({ ...fitted.options, messages: [], tools: [] })
             + ', mensajes/contexto ' + projectedTokens({ ...fitted.options, system: '', tools: [] })

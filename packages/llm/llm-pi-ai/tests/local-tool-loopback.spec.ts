@@ -1,3 +1,8 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { AttachmentStore } from '@phoenix-ai/dsh-attachment'
+import { LocalAttachmentStore } from '../../../attachment/attachment-local/src/index.ts'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -41,6 +46,7 @@ const provider = 'phoenix-local'
 async function loopback(
   mode: 'native' | 'constrained',
   nextReply: (body: unknown, step: number) => FixtureReply,
+  fileConfig?: { store: AttachmentStore; cap: number | undefined },
 ) {
   const model = getLocalModel('qwen3.5-2b-ollama-q4-k-m')
   if (model?.backend !== 'ollama') throw new Error('Missing Ollama fixture')
@@ -94,6 +100,7 @@ async function loopback(
         api: 'openai-completions', baseURL: base(proxy) + '/v1', headers,
         compat: { maxTokensField: 'max_tokens', supportsStore: false },
         models: [{ id: provider, contextWindow: 4_096, maxTokens: 768 }],
+        ...(fileConfig?.cap === undefined ? {} : { maxInlineFileBytes: fileConfig.cap }),
       },
     }),
     resolveApiKey: () => Promise.resolve(undefined),
@@ -103,6 +110,7 @@ async function loopback(
       return await response.json() as { selectedModelId: string; contextWindow: number; maxTokens: number }
     },
     auth: memoryAuth(),
+    ...(fileConfig === undefined ? {} : { resolveAttachments: () => fileConfig.store }),
   }))
 
   return { ctx, requestBodies, paths, model }
@@ -265,4 +273,37 @@ it('does not silently send a partial request when the complete current text stil
   expect(requestBodies).toHaveLength(0)
   expect(paths).toHaveLength(0)
   expect(user.content).toEqual([{ type: 'text', text }])
+})
+
+it.each([512, undefined])('admits only the explicitly bounded preview of a large durable file (cap: %s)', async (cap) => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-local-preview-'))
+  try {
+    const store = new LocalAttachmentStore(new Context(), {
+      dshHome: root, maxFileBytes: 100_000, maxMessageFileBytes: 100_000,
+    })
+    const data = new TextEncoder().encode('FIRST_PAGE Café\n' + 'offline note '.repeat(2_000) + '\nPRIVATE_TAIL')
+    const attachment = await store.saveFile({ name: 'document.txt', mediaType: 'text/plain', data })
+    const { ctx, requestBodies, paths } = await loopback('native', () => ({ text: 'Local preview received' }), { store, cap })
+    const user = createUserMessage({
+      content: [{ type: 'file', attachment }, { type: 'text', text: 'Summarize only what you received.' }],
+      source: { kind: 'user' },
+    })
+    const result = await assemble(ctx, { provider, model: provider, messages: [user], maxTokens: 768 })
+    if (cap === undefined) {
+      expect(result.finish).toMatchObject({ kind: 'error', failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE } })
+      expect(paths).toHaveLength(0)
+    } else {
+      expect(result.message.content).toEqual([{ type: 'text', text: 'Local preview received' }])
+      expect(paths).toEqual(['/api/chat'])
+      const body = JSON.stringify(requestBodies[0])
+      expect(body).toContain('FIRST_PAGE Café')
+      expect(body).toContain(`bytes [0, ${cap}) of ${data.byteLength}; remaining bytes not included`)
+      expect(body).toContain('Summarize only what you received.')
+      expect(body).not.toContain('PRIVATE_TAIL')
+      expect(requestBodies[0]).toMatchObject({ options: { num_ctx: 4096, num_predict: 768 } })
+    }
+    expect((await store.readFile(attachment)).data).toEqual(data)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
