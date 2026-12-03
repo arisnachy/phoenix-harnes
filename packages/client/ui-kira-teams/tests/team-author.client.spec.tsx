@@ -9,14 +9,15 @@ const t = () => 'Coordination / orchestration'
 
 describe('Kira actual model badge', () => {
   it.each([
-    ['gpt-6-sol', '☀'], ['gpt-6-luna', '☾'], ['gpt-6-astra', '★'], ['deepseek-v4-flash', 'ϟ'],
-  ])('shows %s beside the unchanged Kira portrait', (model, icon) => {
+    ['gpt-6-sol', '☀', 'Sol'], ['gpt-6-luna', '☾', 'Luna'], ['gpt-6-astra', '★', 'Astra'],
+    ['deepseek-v4-flash', 'ϟ', 'deepseek-v4-flash'],
+  ])('shows the exact %s beside the unchanged Kira portrait', (model, icon, label) => {
     const { container } = render(<TeamAuthor t={t} provenance={{ provider: 'openai-codex', model }} />)
     const badge = screen.getByLabelText(new RegExp(`openai-codex · ${model}`))
     expect(badge.getAttribute('data-engine-model')).toBe(model)
     expect(badge.getAttribute('data-engine-mark')).toBe(icon)
-    expect(badge.textContent).toContain(model.includes('sol') ? 'Sol'
-      : model.includes('luna') ? 'Luna' : model.includes('astra') ? 'Astra' : 'Orión')
+    expect(badge.textContent).toContain(model)
+    expect(badge.getAttribute('aria-label')).toBe(`${label} · openai-codex · ${model}`)
     expect(badge.parentElement?.getAttribute('data-team-author')).toBe('kira')
     expect(badge.closest('[data-avatar]')).toBeNull()
     expect(container.querySelector('[data-team-audience="user"]')).toBeTruthy()
@@ -26,7 +27,10 @@ describe('Kira actual model badge', () => {
   })
   it.each(['gpt-6-sol', 'gpt-6-luna', 'gpt-6-astra'])('keeps a non-Codex %s in the other-provider family', (model) => {
     render(<TeamAuthor t={t} provenance={{ provider: 'custom-provider', model }} />)
-    expect(screen.getByLabelText(new RegExp(`custom-provider · ${model}`)).textContent).toContain('Orión')
+    const badge = screen.getByLabelText(`${model} · custom-provider · ${model}`)
+    expect(badge.textContent).toContain(model)
+    expect(badge.getAttribute('data-engine-family')).toBe('other')
+    expect(badge.getAttribute('data-provider-mark')).not.toBe('orion')
   })
   it('does not invent a model for output without provenance', () => {
     const { container, rerender } = render(<TeamAuthor t={t} />)
