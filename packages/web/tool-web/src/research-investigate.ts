@@ -197,7 +197,7 @@ export async function investigateResearch(
   const candidates = (): InvestigationDocument[] => {
     const currentlyRead = new Set([...inspected.values()]
       .filter(doc => doc.status === 'read_relevant').map(doc => sourceOwner(doc.url)))
-    return leads.filter(lead => {
+    return leads.filter((lead) => {
       const host = sourceOwner(lead.url)
       return !inspected.has(lead.url) && !blockedHosts.has(host)
         && (attemptsByHost.get(host) ?? 0) < 2
@@ -275,21 +275,30 @@ export async function investigateResearch(
         group.push(lead)
       }
       if (!group.length) break
-      let checked: InvestigationDocument[]
+      // Keep each result as it settles. A timed-out peer must not discard
+      // evidence already read, while a caller cancellation still aborts the report.
+      const checked = new Map<string, InvestigationDocument>()
       try {
-        checked = await Promise.all(group.map(lead => readLead(ctx, input.question, lead, budgetSignal)))
+        await Promise.all(group.map(async (lead) => {
+          const doc = await readLead(ctx, input.question, lead, budgetSignal)
+          if (!budgetSignal.aborted) checked.set(lead.url, doc)
+        }))
       } catch (error) {
         if (signal.aborted) throw signal.reason ?? error
-        if (budgetSignal.aborted) { budgetExhausted = true; break }
-        throw error
+        if (!budgetSignal.aborted) throw error
       }
-      readsThisBatch += checked.length
-      for (const doc of checked) {
+      signal.throwIfAborted()
+      budgetExhausted = budgetSignal.aborted
+      readsThisBatch += checked.size
+      for (const lead of group) {
+        const doc = checked.get(lead.url)
+        if (doc === undefined) continue
         inspected.set(doc.url, doc)
         const host = sourceOwner(doc.url)
         attemptsByHost.set(host, (attemptsByHost.get(host) ?? 0) + 1)
         if (doc.status === 'challenge') blockedHosts.add(host)
       }
+      if (budgetExhausted) break
     }
     if (budgetExhausted || independent().count >= targetIndependent || inspected.size >= maxToRead) break
   }

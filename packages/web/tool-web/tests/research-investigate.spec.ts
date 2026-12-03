@@ -3,7 +3,7 @@ import type { Context } from '@phoenix-ai/cordis'
 import { assessResearchRelevance, conciseResearchQuery, readableResearchExcerpt,
   isBlockedResearchBody } from '../src/research-relevance.ts'
 import { investigateResearch } from '../src/research-investigate.ts'
-import { planResearch, executeResearch } from '../src/research.ts'
+import { planResearch, executeResearch, type ResearchOutcome } from '../src/research.ts'
 
 const signal = new AbortController().signal
 const nasaText = 'NASA confirms Artemis II mission: the crew launch requires technical reviews and a scheduled launch window. '.repeat(5)
@@ -82,6 +82,37 @@ describe('end-to-end autonomous investigation contract', () => {
     expect(report.evidenceStatus).toBe('retrieved_unverified')
     expect(fetch).toHaveBeenCalledOnce()
     expect(report.sources.every(s => !s.url.includes('movies.example'))).toBe(true)
+  })
+
+  it('keeps an independent page that finished while a parallel page hits the budget', async () => {
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    const reason = new DOMException('Test investigation budget elapsed', 'TimeoutError')
+    const slow = { url: 'https://other.example/artemis-ii', title: 'Artemis II mission schedule' }
+    let expire: ReturnType<typeof setTimeout> | undefined
+    const { ctx, fetch } = webFixture([nasaLead, slow], async (url) => {
+      if (new URL(url).hostname === 'other.example') {
+        return await new Promise<FixtureResponse>((_resolve, reject) => {
+          deadline.signal.addEventListener('abort', () => { reject(reason) }, { once: true })
+          expire = setTimeout(() => { deadline.abort(reason) }, 0)
+        })
+      }
+      return { url, statusCode: 200, body: { kind: 'text', content: nasaText }, truncated: false }
+    })
+    try {
+      const report = await investigateResearch(ctx, { question: 'Artemis II mission launch' }, signal, planResearch, executeResearch)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(report).toMatchObject({
+        budgetExhausted: true, readRelevantCount: 1, independentReadCount: 1, evidenceStatus: 'retrieved_unverified',
+        sources: [
+          { url: nasaLead.url, status: 'read_relevant', excerpt: expect.stringContaining('Artemis II') },
+          { url: slow.url, status: 'not_checked' },
+        ],
+      })
+    } finally {
+      clearTimeout(expire)
+      timeout.mockRestore()
+    }
   })
 
   it('does not count an HTTP-200 CAPTCHA as read evidence', async () => {
@@ -264,5 +295,106 @@ describe('independence and excerpt accuracy', () => {
     expect(result.readRelevantCount).toBe(1)
     expect(quote).toContain('launch schedule')
     expect(body).toContain(quote)
+  })
+})
+
+
+describe('investigation evidence boundaries', () => {
+  const question = 'Artemis II mission launch'
+  const request = { question, depth: 'expert' } as const
+
+  function searchOutcome(sources: ResearchOutcome['sources'], failedQueries: string[] = []): ResearchOutcome {
+    return {
+      domain: 'general', queries: ['fixture'], candidates: [], sources, failedQueries,
+      batch: 0, totalBatches: 2, offTopicDropped: 0, truncated: false, status: 'partial', note: 'fixture',
+    }
+  }
+
+  it('keeps successful partial results, visibly classifies retrieval failures and never reads an invalid lead', async () => {
+    const good = 'https://report.example/artemis-ii'
+    const missing = 'https://missing.example/artemis-ii'
+    const short = 'https://short.example/artemis-ii'
+    const offline = 'https://offline.example/artemis-ii'
+    const { ctx, fetch } = webFixture([], async (url) => {
+      if (url === offline) throw new Error('Transport unavailable')
+      if (url === short) return { url, statusCode: 200, body: { kind: 'text', content: 'Artemis II' }, truncated: false }
+      if (url === missing) return { url, statusCode: 404, body: { kind: 'text', content: 'Not found' }, truncated: false }
+      return { url, statusCode: 200, body: { kind: 'text', content: nasaText }, truncated: true }
+    })
+    const outcome = searchOutcome([
+      { url: 'invalid URL', title: 'Artemis II' },
+      { url: good + '#first', publishedAt: '2026-04-01' },
+      { url: good + '#duplicate' },
+      { url: missing }, { url: short }, { url: offline },
+    ], ['fixture query not available'])
+    const search = vi.fn(async () => outcome)
+    const report = await investigateResearch(ctx, request, signal, planResearch, search)
+
+    expect(report).toMatchObject({ depth: 'expert', readRelevantCount: 1, failedQueries: ['fixture query not available'] })
+    expect(report.sources).toEqual(expect.arrayContaining([
+      expect.objectContaining({ url: good, title: 'report.example', publishedAt: '2026-04-01',
+        status: 'read_relevant', detail: expect.stringContaining('truncated') }),
+      expect.objectContaining({ url: missing, status: 'unavailable', httpStatus: 404 }),
+      expect.objectContaining({ url: short, status: 'unavailable', detail: expect.stringContaining('too short') }),
+      expect.objectContaining({ url: offline, status: 'unavailable', detail: 'Transport unavailable' }),
+    ]))
+    expect(fetch.mock.calls.map(([source]) => source.url).sort()).toEqual([good, missing, short, offline].sort())
+  })
+
+  it('does not convert an unexpected search failure or deliberate cancellation into research evidence', async () => {
+    const { ctx, fetch } = webFixture([], async () => { throw new Error('Unexpected fetch') })
+    const issue = new Error('Search unavailable')
+    const cancel = new AbortController()
+    await expect(investigateResearch(ctx, request, cancel.signal, planResearch,
+      async () => { throw issue })).rejects.toBe(issue)
+    await expect(investigateResearch(ctx, request, cancel.signal, planResearch,
+      async () => { cancel.abort(issue); throw new Error('transport closed') })).rejects.toBe(issue)
+    const search = vi.fn(async () => searchOutcome([]))
+    await expect(investigateResearch(ctx, request, cancel.signal, planResearch, search)).rejects.toBe(issue)
+    expect(search).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('stops a cancelled read without returning partial evidence or fetching another lead', async () => {
+    const caller = new AbortController()
+    const cancelled = new Error('Caller cancelled the investigation')
+    const { ctx, fetch } = webFixture([nasaLead], async () => {
+      caller.abort(cancelled)
+      throw new Error('The transport stopped')
+    })
+    await expect(investigateResearch(ctx, request, caller.signal, planResearch, executeResearch)).rejects.toBe(cancelled)
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it('does not promote a response that only arrived after the read deadline', async () => {
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    const { ctx } = webFixture([nasaLead], async (url) => {
+      deadline.abort(new DOMException('Late response', 'TimeoutError'))
+      return { url, statusCode: 200, body: { kind: 'text', content: nasaText }, truncated: false }
+    })
+    try {
+      const result = await investigateResearch(ctx, request, signal, planResearch, executeResearch)
+      expect(result).toMatchObject({ budgetExhausted: true, readRelevantCount: 0,
+        sources: [{ url: nasaLead.url, status: 'not_checked' }] })
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
+  it('reports a search budget deadline without claiming a source was checked', async () => {
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    const { ctx, fetch } = webFixture([], async () => { throw new Error('Unexpected fetch') })
+    try {
+      const result = await investigateResearch(ctx, request, signal, planResearch, async () => {
+        deadline.abort(new DOMException('Test deadline', 'TimeoutError'))
+        throw deadline.signal.reason
+      })
+      expect(result).toMatchObject({ budgetExhausted: true, sources: [], evidenceStatus: 'no_evidence' })
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      timeout.mockRestore()
+    }
   })
 })
