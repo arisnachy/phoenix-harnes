@@ -14,6 +14,7 @@ const RETRY_MS = 5 * 60_000
 const CITY_CODES = new Set(['PPLC', 'PPLA', 'PPLA2', 'PPLA3', 'PPLA4', 'PPL'])
 const UNINHABITED = new Set(['PPLH', 'PPLQ', 'PPLW'])
 
+/** Indexed populated-place entry with geographic coordinates and administrative identifiers. */
 export interface GazetteerPoint {
   readonly id: string
   readonly name: string
@@ -26,6 +27,7 @@ export interface GazetteerPoint {
   readonly population: number
 }
 
+/** Conservative resolved location with administrative and settlement labels. */
 export interface GazetteerLocation {
   readonly country: string
   readonly region: string | null
@@ -44,7 +46,11 @@ function clean(value: string | undefined): string {
   return value !== undefined && value.length <= 200 && !/[\u0000-\u001f\u007f]/u.test(value) ? value.trim() : ''
 }
 
-/** Parse GeoNames 19-column TSV; exclude historical and abandoned settlements. */
+/**
+ * Parse GeoNames 19-column TSV; exclude historical and abandoned settlements.
+ * @param text - Untrusted GeoNames TSV content.
+ * @returns Validated populated-place records.
+ */
 export function parseGazetteer(text: string): GazetteerPoint[] {
   const points: GazetteerPoint[] = []
   for (const line of text.split(/\r?\n/u)) {
@@ -61,7 +67,11 @@ export function parseGazetteer(text: string): GazetteerPoint[] {
   return points
 }
 
-/** Province/state names, keyed by GeoNames country.admin1 code. */
+/**
+ * Province/state names, keyed by GeoNames country.admin1 code.
+ * @param text - GeoNames administrative-code TSV content.
+ * @returns Map of administrative codes to names.
+ */
 export function parseAdminNames(text: string): Map<string, string> {
   const result = new Map<string, string>()
   for (const line of text.split(/\r?\n/u)) {
@@ -90,6 +100,13 @@ export class GazetteerIndex {
     }
   }
 
+  /**
+   * Find indexed populated places within a bounded geographic radius.
+   * @param latitude - Latitude in decimal degrees.
+   * @param longitude - Longitude in decimal degrees.
+   * @param meters - Search radius in meters.
+   * @returns Nearby points with measured distance in meters.
+   */
   nearby(latitude: number, longitude: number, meters: number): { point: GazetteerPoint; meters: number }[] {
     const result: { point: GazetteerPoint; meters: number }[] = []
     const degrees = meters / 110_000
@@ -108,8 +125,17 @@ function countryName(code: string): string {
   catch { return code }
 }
 
-/** Nearest named place, not administrative-boundary or street-address proof.
- * Reject poor fixes and ambiguous borders. Sector is deliberately conservative. */
+/**
+ * Nearest named place, not administrative-boundary or street-address proof.
+ * Reject poor fixes and ambiguous borders. Sector is deliberately conservative.
+ * @param global - Global populated-place index.
+ * @param detail - Optional country-level detail index.
+ * @param admin - Administrative-code name map.
+ * @param latitude - Latitude in decimal degrees.
+ * @param longitude - Longitude in decimal degrees.
+ * @param accuracy - Reported horizontal accuracy in meters, or null if unknown.
+ * @returns Conservative resolved location or undefined for insufficient evidence.
+ */
 export function resolveGazetteer(
   global: GazetteerIndex, detail: GazetteerIndex | undefined, admin: ReadonlyMap<string,string>,
   latitude: number, longitude: number, accuracy: number | null,
@@ -141,7 +167,12 @@ export function resolveGazetteer(
     countryCode:city.point.countryCode, geonameId:city.point.id }
 }
 
-/** Extract only an expected TSV entry, bounded before inflation. No file extraction. */
+/**
+ * Extract only an expected TSV entry, bounded before inflation. No file extraction.
+ * @param zip - ZIP archive bytes.
+ * @param filename - Exact expected TSV entry name.
+ * @returns Decoded entry text.
+ */
 export function extractGazetteerZip(zip: Buffer, filename: string): string {
   if (zip.length < 22 || zip.length > MAX_ZIP) throw Error('invalid archive')
   let end = -1
@@ -238,6 +269,13 @@ export class RealityGazetteer {
     return this.job
   }
 
+  /**
+   * Resolve against the loaded global and matching country detail indexes.
+   * @param latitude - Latitude in decimal degrees.
+   * @param longitude - Longitude in decimal degrees.
+   * @param accuracy - Reported horizontal accuracy in meters, or null if unknown.
+   * @returns Resolved location or undefined when unavailable or uncertain.
+   */
   resolve(latitude:number,longitude:number,accuracy:number|null):GazetteerLocation|undefined {
     if(!this.global) return undefined
     const base=resolveGazetteer(this.global,undefined,this.admin,latitude,longitude,accuracy)
@@ -245,6 +283,12 @@ export class RealityGazetteer {
     return resolveGazetteer(this.global,this.detail.index,this.admin,latitude,longitude,accuracy)
   }
 
+  /**
+   * Load the global index and prepare eligible country-level detail without replacing a valid fix with a guess.
+   * @param latitude - Latitude in decimal degrees.
+   * @param longitude - Longitude in decimal degrees.
+   * @param accuracy - Reported horizontal accuracy in meters, or null if unknown.
+   */
   async prepare(latitude:number,longitude:number,accuracy:number|null):Promise<void>{
     await this.load()
     const base=this.resolve(latitude,longitude,accuracy)
