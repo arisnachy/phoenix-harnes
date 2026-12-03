@@ -354,10 +354,15 @@ export class UserProfileForm {
   }
 
   private invalidAgainst(value: UserProfileSettings): boolean {
+    // Automatic mode relinquishes the manual value. The Host may resolve a
+    // default or infer a different value before returning the saved snapshot.
+    const genderMismatch = this.draft.assistantGenderSource === 'auto'
+      ? value.assistantGenderSource === 'manual'
+      : this.draft.assistantGender !== value.assistantGender
+        || this.draft.assistantGenderSource !== value.assistantGenderSource
     return this.draft.specialDates.trim() !== (value.specialDates?.map(row => `${row.date} | ${row.label}${row.solemn ? ' | solemn' : ''}`).join('\n') ?? '')
       || this.draft.assistantName.trim() !== textValue(value.assistantName)
-      || this.draft.assistantGender !== value.assistantGender
-      || this.draft.assistantGenderSource !== (value.assistantGenderSource ?? 'auto')
+      || genderMismatch
       || this.draft.addressingMode !== (value.addressingMode ?? 'automatic')
       || this.draft.dateOfBirth.trim() !== textValue(value.dateOfBirth)
       || this.draft.family.trim() !== (value.family?.map(member => member.name === undefined ? member.relationship : `${member.relationship} | ${member.name}`).join('\n') ?? '')

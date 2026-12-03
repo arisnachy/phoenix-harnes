@@ -35,6 +35,8 @@ function view(options: {
   failUnset?: boolean
   pending?: Promise<undefined>
   profile?: UserProfileSettings
+  automatic?: Pick<UserProfileSettings, 'assistantGender' | 'assistantGenderSource'>
+  retainManual?: boolean
 } = {}) {
   const subscribers = new Set<() => void>()
   let current: SettingsScopeSnapshot<UserProfileSettings> = {
@@ -59,9 +61,13 @@ function view(options: {
         await options.pending
         if (options.failUnset) throw new Error('Host refused the profile deletion')
         current = { ...current, value: undefined }
-      } else if (current.value !== undefined && key !== 'assistantGender') {
+      } else if (current.value !== undefined) {
         const value = { ...current.value }
-        Reflect.deleteProperty(value, key)
+        if (key === 'assistantGender' || key === 'assistantGenderSource') {
+          if (options.retainManual) return
+          if (key === 'assistantGenderSource') delete value.assistantGenderSource
+          if (key === 'assistantGender' && options.automatic !== undefined) Object.assign(value, options.automatic)
+        } else Reflect.deleteProperty(value, key)
         current = { ...current, value }
       }
       for (const listener of subscribers) listener()
@@ -180,6 +186,29 @@ describe('Profile settings row', () => {
     expect(scope.set).toHaveBeenCalledWith('momentsTimeZone', 'UTC')
     expect(scope.set).toHaveBeenCalledWith('consent', expect.objectContaining({ profession: true, dateOfBirth: true, moments: false }))
     expect(screen.getByText('✓ ' + en.saved)).toBeDefined()
+  })
+
+  it.each([undefined, 'inferred'] as const)('accepts the Host’s %s gender after saving automatic mode', async (source) => {
+    const automatic = { assistantGender: 'feminine', ...(source === undefined ? {} : { assistantGenderSource: source }) } as const
+    const { scope } = view({ profile: { ...profile, assistantGenderSource: 'manual' }, automatic })
+    const gender = screen.getByLabelText<HTMLSelectElement>(en.assistantGender, { exact: true })
+    fireEvent.change(gender, { target: { value: 'masculine' } })
+    fireEvent.click(button(en.assistantGenderUseAutomatic))
+    await act(async () => { fireEvent.click(button(en.save)) })
+    expect(scope.unset).toHaveBeenCalledWith('assistantGender')
+    expect(scope.unset).toHaveBeenCalledWith('assistantGenderSource')
+    expect(scope.set).not.toHaveBeenCalledWith('assistantGender', expect.anything())
+    expect(gender.value).toBe('feminine')
+    expect(screen.getByText('✓ ' + en.saved)).toBeDefined()
+    expect(screen.getByText(source === 'inferred' ? en.assistantGenderInferred : en.assistantGenderAutomatic)).toBeDefined()
+  })
+
+  it('does not report success when the Host still has a manual override', async () => {
+    view({ profile: { ...profile, assistantGenderSource: 'manual' }, retainManual: true })
+    fireEvent.click(button(en.assistantGenderUseAutomatic))
+    await act(async () => { fireEvent.click(button(en.save)) })
+    expect(screen.getByText(en.saveFailed)).toBeDefined()
+    expect(screen.queryByText('✓ ' + en.saved)).toBeNull()
   })
 
   it('only offers desktop logout with a bridge and never calls it during rendering', () => {
