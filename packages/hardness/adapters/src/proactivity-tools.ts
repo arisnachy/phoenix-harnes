@@ -365,7 +365,7 @@ export function createFinixDelegateTool(engine: ProactivityEngine): ToolDefiniti
       }
       const existing = (await engine.list()).find(task => task.executionPolicy === 'companion-local'
         && task.targetAgentId === id && task.title === title && task.instruction === instruction
-        && (task.status === 'scheduled' || task.status === 'running'))
+        && task.recurrence.kind === 'once' && (task.status === 'scheduled' || task.status === 'running'))
       if (existing !== undefined) return taskView(existing)
       return taskView(await engine.create({ title, instruction, createdBy: 'user', runAt: new Date().toISOString(),
         targetAgentId: id, delivery: 'work', executionPolicy: 'companion-local', attentionMode: 'result' }))
