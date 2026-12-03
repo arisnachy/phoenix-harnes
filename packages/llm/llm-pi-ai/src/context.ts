@@ -578,13 +578,24 @@ function recoverLocalTextHistory(
   if (terms.size < 2) return fit
   const present = new Set(fit.options.messages.map(message => message.id))
   const candidates: { index: number; messages: [Message, Message]; score: number }[] = []
-  for (let index = Math.max(0, prior.length - 256); index + 1 < prior.length; index++) {
+  const budget = Math.min(fit.inputBudgetTokens, fit.estimatedTokens + Math.floor(fit.inputBudgetTokens / 4))
+  const maxPairChars = Math.max(0, (budget - fit.estimatedTokens) / tokensPerChar)
+  // Keep a fixed scan cost but include the beginning and midpoint as well as
+  // recent history. This is relevance recovery, not a full transcript review.
+  const midpoint = Math.floor(prior.length / 2)
+  const ranges = [[0, 64], [midpoint - 32, midpoint + 32], [prior.length - 256, prior.length]]
+  const scanned = new Set<number>()
+  for (const [start = 0, end = 0] of ranges) {
+    for (let index = Math.max(0, start); index < end && index + 1 < prior.length; index++) scanned.add(index)
+  }
+  for (const index of scanned) {
     const user = prior[index]
     const answer = prior[index + 1]
     if (user === undefined || answer === undefined || present.has(user.id) || present.has(answer.id)
       || user.role !== 'user' || user.source.kind !== 'user' || answer.role !== 'assistant'
       || answer.source.kind !== 'model' || ![user, answer].every(message => message.content.length > 0
         && message.content.every(block => block.type === 'text'))) continue
+    if (estimateContentBlocksChars(user.content) + estimateContentBlocksChars(answer.content) > maxPairChars) continue
     const text = [user, answer].flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : [])).join(' ')
     const found = words(text)
     const score = [...terms].filter(term => found.has(term)).length
@@ -593,7 +604,6 @@ function recoverLocalTextHistory(
   candidates.sort((a, b) => b.score - a.score || b.index - a.index)
   const retained: typeof candidates = []
   const originalOrder = new Map(prior.map((message, index) => [message.id, index]))
-  const budget = Math.min(fit.inputBudgetTokens, fit.estimatedTokens + Math.floor(fit.inputBudgetTokens / 4))
   let result = fit
   for (const candidate of candidates.slice(0, 16)) {
     const selected = [...retained, candidate]

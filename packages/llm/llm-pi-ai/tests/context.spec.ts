@@ -1146,6 +1146,23 @@ it('recovers relevant whole prior text turns without reviving unrelated history 
   expect(options.messages).toHaveLength(4)
 })
 
+it('recovers relevant decisions from the beginning and middle of long trimmed history', () => {
+  const ask = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+  const answer = (text: string) => createMessage({ role: 'assistant', content: [{ type: 'text', text }],
+    source: { kind: 'model', provider: 'phoenix-local', model: 'phoenix-local' } })
+  const first = [ask('Proyecto inventario: presupuesto aprobado.'), answer('El presupuesto aprobado es 5000.')]
+  const middle = [ask('Proyecto inventario: entrega confirmada.'), answer('La entrega confirmada es el viernes.')]
+  const filler = Array.from({ length: 620 }, (_, index) => ask('anotación secundaria ' + index + ' ' + 'z'.repeat(400)))
+  const current = ask('Para el proyecto inventario, combina presupuesto aprobado y entrega confirmada con el dato de hoy: hay dos equipos.')
+  const messages = [...first, ...filler.slice(0, 310), ...middle, ...filler.slice(310), current]
+  const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local', messages,
+    tools: [{ name: 'tool_search', description: 'Discover tools', parameters: { type: 'object' } }] }
+  const fit = fitPhoenixLocalTextTurn(options, 4096, 512)
+  expect(fit.options.messages).toEqual([...first, ...middle, current])
+  expect(fit.estimatedTokens).toBeLessThanOrEqual(fit.inputBudgetTokens)
+  expect(options.messages).toHaveLength(625)
+})
+
 describe('Phoenix Local calibrated admission regression', () => {
   it('uses observed token density before admitting active browser tool results', () => {
     const task = createUserMessage({ content: [{ type: 'text', text: 'Compare browser evidence' }], source: { kind: 'user' } })
