@@ -120,7 +120,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     const controller = new AbortController()
     let pending = false
     const refresh = async (): Promise<void> => {
-      if (pending || controller.signal.aborted) return
+      if (pending || controller.signal.aborted || document.hidden) return
       pending = true
       try {
         const value = await loadOutput(controller.signal)
@@ -129,9 +129,15 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
       } finally { pending = false }
     }
+    const onVisibilityChange = (): void => { void refresh() }
+    document.addEventListener('visibilitychange', onVisibilityChange)
     void refresh()
     const timer = window.setInterval(() => { void refresh() }, open ? 2000 : 15000)
-    return () => { controller.abort(); window.clearInterval(timer) }
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
   }, [loadOutput, open, refreshRevision])
   const running = !error && rows.some(row => row.status === 'running')
   const pose: MascotPose = running ? 'plan' : !error && rows.some(row => row.status === 'failed') ? 'tools' : 'ready'

@@ -194,3 +194,19 @@ it('shows a repeated material alert only after Finix observed that the issue cle
   await act(async () => { view.rerender(<CompanionDock open={false} onToggle={toggle} loadOutput={load} />) })
   expect(view.getByText(row.initiative)).toBeTruthy()
 })
+
+it('does not poll an invisible tab and refreshes immediately on return', async () => {
+  let hidden = true
+  const visibility = vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden)
+  const loadOutput = vi.fn(async () => [])
+  try {
+    render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
+    expect(loadOutput).not.toHaveBeenCalled()
+
+    hidden = false
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(loadOutput).toHaveBeenCalledOnce()
+  } finally {
+    visibility.mockRestore()
+  }
+})
