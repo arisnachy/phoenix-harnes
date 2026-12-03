@@ -8,27 +8,32 @@ export interface BlenderLocalState {
 
 /** ClawHub entries are catalog metadata, never proof a third-party package is executable. */
 export type ClawHubFamily = 'skill' | 'code-plugin' | 'bundle-plugin'
+/** Metadata for one discoverable ClawHub package, including its family and version. */
 export interface ClawHubListing {
   readonly name: string
   readonly family: ClawHubFamily
   readonly description: string
   readonly version: string
 }
+/** Search text, package family and optional result limit for a ClawHub lookup. */
 export interface ClawHubQuery {
   readonly query: string
   readonly family: ClawHubFamily
   readonly limit?: number
 }
+/** Exact package name and family requested for installation. */
 export interface ClawHubInstallRequest {
   readonly name: string
   readonly family: ClawHubFamily
 }
+/** Reported installation outcome, distinguishing skills from OpenClaw runtime packages. */
 export interface ClawHubInstallReceipt {
   readonly name: string
   readonly family: ClawHubFamily
   readonly status: 'installed-skill' | 'installed-in-openclaw'
   readonly detail: string
 }
+/** Host-observed ClawHub CLI readiness, runtime availability and sanitized failure details. */
 export interface ClawHubState {
   readonly cli: 'managed' | 'global' | 'missing'
   readonly openclaw: 'available' | 'missing'
@@ -51,6 +56,7 @@ export interface ClawHubCatalogRequest {
   readonly officialOnly?: boolean
   readonly limit?: number
 }
+/** Registry entry with display metadata and local installation status. */
 export interface ClawHubCatalogItem {
   readonly name: string
   readonly displayName: string
@@ -60,6 +66,7 @@ export interface ClawHubCatalogItem {
   readonly official: boolean
   readonly installed: boolean
 }
+/** ClawHub catalog results scoped to the requested package family. */
 export interface ClawHubCatalogSnapshot {
   readonly source: 'clawhub'
   readonly family: ClawHubFamily
@@ -161,6 +168,7 @@ export interface LocalTrainingTelemetry {
   readonly curve?: readonly { readonly step: number; readonly loss: number }[]
 }
 
+/** Token recording preference, recorded usage and separately reported memory and training evidence. */
 export interface TokenTelemetrySnapshot {
   readonly enabled: boolean
   readonly records: readonly TokenTelemetryRecord[]
@@ -240,6 +248,7 @@ export interface BusinessLibraryProduct {
   readonly buildStatus: 'not-built' | 'current' | 'stale'
   readonly listingStage: 'not-prepared' | 'assets-missing' | 'review-required' | 'integrity-failed'
 }
+/** Bounded product inventory with total count and truncation indicator. */
 export interface BusinessLibrarySnapshot {
   readonly totalCount: number
   readonly truncated: boolean
@@ -602,6 +611,7 @@ export interface OpenClawConnectorSnapshot {
 
 /** CLI readiness is not proof of live runtime state or granted capabilities. */
 export type OpenClawProbeState = 'not-installed' | 'responded' | 'unavailable'
+/** Observed OpenClaw capability probe states, without claiming native PHOENIX plugin routing. */
 export interface OpenClawRuntimeSnapshot {
   /** Runtime compatibility of PHOENIX's Host Node, not the Gateway Node. */
   readonly hostNodeSupported: boolean
@@ -621,32 +631,38 @@ export interface OpenClawRoutedTool {
   readonly imported: boolean
   readonly approved: boolean
 }
+/** Installed OpenClaw plugin identity and reported enablement and load state. */
 export interface OpenClawInstalledPlugin {
   readonly id: string
   readonly enabled: boolean
   readonly loaded: boolean
   readonly status: 'loaded' | 'enabled' | 'disabled' | 'error' | 'unknown'
 }
+/** Gateway credential readiness and discovered plugin/tool routing state. */
 export interface OpenClawRoutingSnapshot {
   readonly gatewayCredentialConfigured: boolean
   readonly tools: readonly OpenClawRoutedTool[]
   readonly plugins: readonly OpenClawInstalledPlugin[]
   readonly inspectionAvailable: boolean
 }
+/** Desired enablement state for an exact OpenClaw plugin identity. */
 export interface OpenClawPluginActivationRequest {
   readonly pluginId: string
   readonly enabled: boolean
 }
+/** Credential configuration metadata and optional trusted-UI pairing URL; not the token itself. */
 export interface OpenClawGatewayCredentialState {
   readonly configured: boolean
   readonly source: 'vault' | 'environment' | 'none'
   /** Short-lived local pairing link; only sent to the trusted Settings UI. */
   readonly authorizationUrl?: string
 }
+/** Gateway credential configuration input with optional automatic setup. */
 export interface OpenClawGatewayCredentialRequest {
   readonly token?: string
   readonly auto?: boolean
 }
+/** Approval or revocation for an exact plugin and tool pair. */
 export interface OpenClawRoutingRequest {
   readonly pluginId: string
   readonly toolName: string
@@ -659,6 +675,7 @@ export type XMcpIdentity = 'user' | 'phoenix'
 /** Medical research packages are separate from Cordis plugin toggles. */
 export type AnatomyConnectorId='slicerheart'|'monai-nnunet'|'totalsegmentator'|
   'ohif-cornerstone'|'simvascular'|'opencarp'|'three-vtk'
+/** Installation and operational readiness reported for one anatomy research connector. */
 export interface AnatomyConnectorEntry {
   readonly id:AnatomyConnectorId
   readonly title:string
@@ -669,6 +686,7 @@ export interface AnatomyConnectorEntry {
   readonly detail:string
   readonly docs?:string
 }
+/** Anatomy connector inventory and installation progress; clinical validation remains unestablished. */
 export interface AnatomyConnectorSnapshot {
   readonly entries:readonly AnatomyConnectorEntry[]
   readonly running:boolean
@@ -676,7 +694,9 @@ export interface AnatomyConnectorSnapshot {
   readonly readyCount:number
   readonly clinicalValidation:'not-validated'
 }
+/** Select one anatomy connector or all connectors for installation. */
 export interface AnatomyConnectorInstallRequest {readonly id:AnatomyConnectorId|'all'}
+/** Admission or failure status for the requested anatomy connector installation. */
 export interface AnatomyConnectorInstallReceipt {
   readonly id:AnatomyConnectorId|'all'
   readonly status:'started'|'running'|'blocked'|'error'
@@ -685,15 +705,18 @@ export interface AnatomyConnectorInstallReceipt {
 
 /** Owner-selected external agent mode, not a native model route. */
 export type OpenClawEngineMode = 'native' | 'direct' | 'hybrid'
+/** Owner-selected OpenClaw engine mode, agent identity and port. */
 export interface OpenClawEngineConfig {
   readonly mode: OpenClawEngineMode
   readonly agent: string
   readonly port: number
 }
+/** User or assistant text in an OpenClaw conversation. */
 export interface OpenClawConversationMessage {
   readonly role: 'user' | 'assistant'
   readonly text: string
 }
+/** Current OpenClaw configuration, thread, messages and generation phase. */
 export interface OpenClawConversationSnapshot {
   readonly config: OpenClawEngineConfig
   readonly thread: string
@@ -701,6 +724,7 @@ export interface OpenClawConversationSnapshot {
   readonly phase: 'idle' | 'running' | 'failed' | 'unconfirmed'
   readonly partial: string
 }
+/** Text submitted to an identified OpenClaw thread. */
 export interface OpenClawConversationSend {
   readonly thread: string
   readonly text: string
@@ -739,6 +763,7 @@ export interface LocalLibrarySnapshot {
 
 /** Browser-safe state of a Host-owned Strata maintenance operation. */
 export type StrataOperation = 'bootstrap' | 'check' | 'update'
+/** Phase, action and optional status message of a Strata maintenance job. */
 export interface StrataJob {
   readonly phase: 'idle' | 'running' | 'success' | 'error'
   readonly action?: StrataOperation

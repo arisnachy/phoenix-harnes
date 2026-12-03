@@ -21,7 +21,11 @@ function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown> : undefined
 }
-/** Validate the owner-created schedule; never accept arbitrary commands or Python modules. */
+/**
+ * Validate the owner-created schedule; never accept arbitrary commands or Python modules.
+ * @param value - untrusted schedule data read from local storage.
+ * @returns the validated idle training job, or undefined if admission rules fail.
+ */
 export function parseIdleJob(value: unknown): IdleJob | undefined {
   const v = object(value)
   if (!v || v.enabled !== true || v.reviewedData !== true
@@ -60,6 +64,7 @@ export class IdleLearningScheduler {
   constructor(private readonly idle: () => Promise<boolean>,
     private readonly root = dshHomePath('local-learning')) {}
 
+  /** Start the periodic idle check unless a polling timer already exists. */
   start(): void {
     if (this.timer !== undefined) return
     this.timer = setInterval(() => { void this.tick() }, 5_000)
@@ -75,6 +80,7 @@ export class IdleLearningScheduler {
     }
   }
 
+  /** Stop polling, interrupt any active worker and await its settlement. */
   async stop(): Promise<void> {
     this.stopped = true
     if (this.timer !== undefined) clearInterval(this.timer)

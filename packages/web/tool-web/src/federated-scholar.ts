@@ -2,11 +2,15 @@
 import { defineTool, ToolArgsError, type JsonValue, type ToolDefinition } from '@phoenix-ai/dsh-tools'
 import { searchEuropePmc, type ScholarlyRecord } from './scholarly.ts'
 
+/** Supported public scholarly metadata providers. */
 export const FEDERATED_SOURCES = ['europepmc', 'crossref', 'openalex', 'datacite', 'semanticscholar'] as const
+/** Identifier of a supported federated scholarly provider. */
 export type FederatedSource = typeof FEDERATED_SOURCES[number]
+/** Scholarly record enriched with the providers that returned it. */
 export interface FederatedRecord extends ScholarlyRecord {
   providers: string[]
 }
+/** Bounded search response with merged records, retrieval time and per-source availability. */
 export interface FederatedResponse {
   state: 'ok' | 'partial' | 'empty' | 'unavailable'
   retrievedAt: string

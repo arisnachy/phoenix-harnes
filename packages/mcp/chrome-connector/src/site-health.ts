@@ -15,6 +15,7 @@ export interface SitePageHealth {
   scriptCount: number
 }
 
+/** Redacted classification of main-page visibility, loading and resource failures. */
 export type SiteHealthKind =
   | 'partial_or_embedded_block'
   | 'page_reports_blocked'
@@ -23,6 +24,11 @@ export type SiteHealthKind =
   | 'loading'
   | 'content_visible'
 
+/**
+ * Classify a page from redacted DOM and resource observations.
+ * @param p - observed page readiness, text lengths and failure indicators.
+ * @returns the most relevant site-health category.
+ */
 export function classifySiteHealth(p: SitePageHealth): SiteHealthKind {
   if (p.blockedMarker && (p.mainTextLength > 90 || p.crossOriginFrames > 0)) return 'partial_or_embedded_block'
   if (p.blockedMarker) return 'page_reports_blocked'
@@ -32,6 +38,7 @@ export function classifySiteHealth(p: SitePageHealth): SiteHealthKind {
   return 'content_visible'
 }
 
+/** Browser-side expression returning redacted health observations as JSON. */
 export const siteHealthExpression = `(() => {
   const body = document.body;
   const visible = (body?.innerText || '').slice(0, 15000);
@@ -66,6 +73,11 @@ export const siteHealthExpression = `(() => {
   });
 })()`
 
+/**
+ * Suggest a bounded recovery action without bypassing access controls.
+ * @param kind - observed site-health category.
+ * @returns Spanish guidance for the next inspection or navigation step.
+ */
 export function nextSiteRecoveryStep(kind: SiteHealthKind): string {
   switch (kind) {
     case 'loading':

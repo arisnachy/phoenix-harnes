@@ -10,6 +10,7 @@ export interface NavigationEvidence {
   readonly visibleTextLength: number
   readonly contentElements: number
 }
+/** Outcome of comparing observed page evidence with the requested navigation. */
 export type NavigationVerdict = 'verified' | 'redirected' | 'empty' | 'loading'
 
 /**
