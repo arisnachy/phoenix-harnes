@@ -32,6 +32,11 @@ export interface ProactivityRuntimeConfig {
   readonly pollMs: number
   readonly privateWorkProvider: string
   readonly privateWorkResultChars: number
+  /** Subscribe to status transitions across live sessions, including newly opened foreground sessions.
+   * @param listener Receives an agent when its foreground driver enters running.
+   * @returns Unsubscribe from agent status transitions.
+   */
+  readonly observeAgentRunning?: (listener: (agent: Agent) => void) => () => void
   readonly executeResident?: (input: ProactivityExecution) => ProactivityExecutionResult
   /** Same-session completed companion messages, bounded and read-only. */
   readonly companionHistory?: (input: ProactivityExecution) => string
@@ -362,12 +367,16 @@ export function createProactivityExecutor(
       if (companion && (!subagents?.getProvider('spawn')?.capabilities.toolFilter || !subagents.getProvider('spawn')?.capabilities.persona)) throw new ProactivityDeferredError('local companion requires tool filtering and persona support')
       const lease = await acquireExecutionAgent(agents, input.task.targetAgentId, config)
       const parent = lease.agent
+      const background = companion && input.task.recurrence.kind !== 'once'
+      const foregroundDeferred = (): ProactivityDeferredError =>
+        new ProactivityDeferredError('Finix background mission is waiting for the foreground agent')
       const yieldToForeground = (): void => {
-        if (companion && input.task.recurrence.kind !== 'once'
-          && (parent.status === 'running' || agents.roots().some(root => root.status === 'running'))) {
-          throw new ProactivityDeferredError('Finix background mission is waiting for the foreground agent')
+        if (background && (parent.status === 'running' || agents.roots().some(root => root.status === 'running'))) {
+          throw foregroundDeferred()
         }
       }
+      let unsubscribe: (() => void) | undefined
+      let interruption: ProactivityDeferredError | undefined
       const missionStillActive = (): boolean => input.task.missionScope === undefined
         || scheduledMissionScopeActive(parent.session, input.task.missionScope)
       const skipped = (): ProactivityExecutionResult => ({
@@ -454,6 +463,15 @@ export function createProactivityExecutor(
         if (!missionStillActive()) return skipped()
         yieldToForeground()
         const controller = new AbortController()
+        if (background) {
+          unsubscribe = config.observeAgentRunning?.((agent) => {
+            if (interruption !== undefined || (agent !== parent && !agents.roots().includes(agent))) return
+            interruption = foregroundDeferred()
+            controller.abort(interruption)
+          })
+        }
+        yieldToForeground()
+        controller.signal.throwIfAborted()
         const run = await subagents.start(config.privateWorkProvider, {
           label: input.phase === 'prepare' ? `Prepare: ${input.task.title}` : `Scheduled: ${input.task.title}`,
           prompt: [{ type: 'text', text: companion
@@ -469,6 +487,7 @@ export function createProactivityExecutor(
         })
         try {
           const result = await run.result
+          controller.signal.throwIfAborted()
           if (result.stopReason !== 'completed') {
             if (companion) {
               const end = run.localAgent?.session.events.findLast(event => event.type === 'turn/end')
@@ -496,8 +515,9 @@ export function createProactivityExecutor(
           const engineReceipts = companion ? companionEngineReceipts(run.localAgent?.session.events ?? []) : []
           const postflight = cognitivePlan !== undefined && run.localAgent !== undefined
             && (cognitivePlan.profile.persistent || cognitivePlan.profile.previousFailure || inspectCognition)
-            ? await companionOperationalEngine(run.localAgent, 'metrics', AbortSignal.timeout(3000))
+            ? await companionOperationalEngine(run.localAgent, 'metrics', AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]))
             : undefined
+          controller.signal.throwIfAborted()
           if (!missionStillActive()) return skipped()
           const includeReceipt = cognitivePlan !== undefined
             && (inspectCognition || compileReceipt !== undefined || engineReceipts.length > 0 || operational.length > 0)
@@ -506,9 +526,14 @@ export function createProactivityExecutor(
             : summary
           return { summary: reportedSummary, ...(conditionEvidence === undefined ? {} : { terminal: true }) }
         } finally {
+          unsubscribe?.()
+          unsubscribe = undefined
           await run.dispose()
         }
+      } catch (error) {
+        throw interruption ?? error
       } finally {
+        unsubscribe?.()
         await lease.release()
       }
     },

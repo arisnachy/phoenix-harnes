@@ -50,7 +50,7 @@ import { acquireRealityContext } from './reality-registry.ts'
 import { installRealityProtocol } from './reality-protocol.ts'
 import { installRealityContextProjection, realityConfigFromEnvironment, type RealityPromptRegistrar } from './reality-context.ts'
 import { createRealitySnapshotTool } from './reality-tool.ts'
-import { createProactivityExecutor, installProactivityRuntime } from './proactivity-runtime.ts'
+import { createProactivityExecutor, installProactivityRuntime, type ProactivityRuntimeConfig } from './proactivity-runtime.ts'
 import { createProactivityTools } from './proactivity-tools.ts'
 import { acquireWakeEngine } from './wake-registry.ts'
 import { wakeEvent } from './wake-engine.ts'
@@ -690,8 +690,11 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
           return task.recipient === undefined || mailAddress(task.recipient) === ownership.to
         },
       }, baseRuntimeConfig)
-      const runtimeConfig = {
+      const runtimeConfig: ProactivityRuntimeConfig = {
         ...baseRuntimeConfig,
+        observeAgentRunning: listener => ctx.on('agent/status', ({ agent, status }) => {
+          if (status === 'running') listener(agent)
+        }),
         executeResident: (input: import('./proactivity-engine.ts').ProactivityExecution) => executeFinixResident(input, proactivity.engine, hardness, tools.schemas().length),
         companionHistory: (input: import('./proactivity-engine.ts').ProactivityExecution): string => {
           const session = input.task.targetAgentId

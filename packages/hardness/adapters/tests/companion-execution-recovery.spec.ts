@@ -50,6 +50,66 @@ describe('Finix execution recovery', () => {
     expect(start).toHaveBeenCalledTimes(2)
     expect(await engine.get(background.id)).toMatchObject({ status: 'scheduled', history: [{ status: 'completed' }] })
   })
+  it('interrupts an in-flight recurring read-only run and retries its original occurrence after Kira is idle', async () => {
+    const parent = { status: 'idle', ctx: { tools: { schemas: () => [] } } }
+    const kira = { status: 'idle' }
+    const child = { status: 'running' }
+    const listeners = new Set<(agent: typeof kira) => void>()
+    const started = Promise.withResolvers<AbortSignal>()
+    const finish = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
+    const dispose = vi.fn(async () => {})
+    const start = vi.fn(async (_provider: string, { signal }: { signal: AbortSignal }) => {
+      if (start.mock.calls.length > 1) {
+        return { result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'Revisión final' }] }), dispose }
+      }
+      signal.addEventListener('abort', () => finish.resolve({ stopReason: 'aborted', output: [] }), { once: true })
+      started.resolve(signal)
+      return { result: finish.promise, dispose }
+    })
+    const agents = { get: () => parent, roots: () => [parent, kira], list: () => [parent, kira, child] }
+    const subagents = { getProvider: () => ({ capabilities: { toolFilter: true, persona: true } }), start }
+    const observeAgentRunning = (listener: (agent: typeof kira) => void) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    }
+    const executor = createProactivityExecutor(agents as never, subagents as never, {
+      pollMs: 15000, privateWorkProvider: 'spawn', privateWorkResultChars: 2000, observeAgentRunning,
+    })
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), executor)
+    const runAt = new Date().toISOString()
+    const task = await engine.create({
+      targetAgentId: 'kira-conversation', runAt, title: 'Revisión recurrente', instruction: 'Revisa el estado local.',
+      createdBy: 'user', delivery: 'work', executionPolicy: 'companion-local',
+      recurrence: { kind: 'interval', everyMs: 3600000 },
+    })
+    const now = new Date(Date.now() + 1000)
+    const pending = engine.runDue(now)
+    const signal = await started.promise
+    for (const listener of listeners) listener(child)
+    const interruptedByChild = signal.aborted
+    kira.status = 'running'
+    for (const listener of listeners) listener(kira)
+    const interruptedByKira = signal.aborted
+    // Make the regression finish promptly even before interruption is implemented.
+    finish.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'No publicar' }] })
+    await pending
+    expect(interruptedByChild).toBe(false)
+    expect(interruptedByKira).toBe(true)
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(listeners.size).toBe(0)
+    expect(await engine.get(task.id)).toMatchObject({ status: 'scheduled', nextRunAt: runAt, history: [] })
+
+    await engine.runDue(now)
+    expect(start).toHaveBeenCalledOnce()
+    kira.status = 'idle'
+    await engine.runDue(now)
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(listeners.size).toBe(0)
+    expect(await engine.get(task.id)).toMatchObject({
+      status: 'scheduled', history: [{ status: 'completed', scheduledFor: runAt, summary: expect.stringContaining('Revisión final') }],
+    })
+  })
+
   it('classifies known local engine failures without exposing raw diagnostic content', () => {
     expect(companionFailure('error', 'Phoenix Local está apagado en Settings. secret=abc')).toContain('[LOCAL_DISABLED]')
     expect(companionFailure('error', 'No hay memoria libre suficiente')).toContain('[LOCAL_MEMORY]')
