@@ -34,7 +34,7 @@ it.each([
 ])('discovers a scoped tool and respects its permission through Ollama $protocol (allowed=$allowed)', async ({ native, allowed }) => {
   const catalog = getLocalModel('qwen3.5-2b-ollama-q4-k-m')
   if (catalog?.backend !== 'ollama') throw new Error('Ollama fixture missing')
-  const model = { ...catalog, capabilities: native ? ['completion', 'tools'] as const : ['completion'] as const }
+  const model = { ...catalog, capabilities: native ? ['completion', 'tools'] : ['completion'] }
   const name = 'inventory_count_read'
   const evidence = 'LOCAL-INVENTORY-RECEIPT: 43'
   const denial = 'Inventory permission was denied.'
@@ -74,12 +74,27 @@ it.each([
   let proxy: Server | undefined
   const ctx = new Context()
   try {
-    const manager = {
+    const unexpectedLifecycle = async (): Promise<never> => {
+      throw new Error('The chat request must not use management operations')
+    }
+    const manager: LocalModelRuntimeManager = {
       ensureRunning: async () => `${loopback(daemon)}/v1`,
       refreshSelectedOllamaContext: async () => {},
       selectedModelMetadata: () => model,
       snapshot: () => ({ selectedModelId: model.id, installedModelIds: [model.id], mode: 'always-on', phase: 'running' }),
-    } as LocalModelRuntimeManager
+      subscribe: () => () => {},
+      install: unexpectedLifecycle,
+      start: unexpectedLifecycle,
+      stop: unexpectedLifecycle,
+      uninstall: unexpectedLifecycle,
+      setMode: unexpectedLifecycle,
+      setDefaultModel: unexpectedLifecycle,
+      refreshThinking: unexpectedLifecycle,
+      refreshCatalog: unexpectedLifecycle,
+      deleteOllamaModel: unexpectedLifecycle,
+      setThinking: unexpectedLifecycle,
+      dispose: unexpectedLifecycle,
+    }
     proxy = await startPhoenixLocalProxy(Promise.resolve(manager), { port: 0 })
     const profile = { ...phoenixLocalProfile(), baseURL: `${loopback(proxy)}/v1` }
     const adapter = new PiAiAdapter({

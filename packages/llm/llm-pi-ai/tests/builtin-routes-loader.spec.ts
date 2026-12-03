@@ -142,13 +142,61 @@ describe('llm-pi-ai built-in route lifecycle', () => {
       .resolves.toMatchObject({ context: { contextWindow: 131_072 }, defaultMaxTokens: 4096 })
   })
 
-  it('registers Phoenix Local and OpenCode Free without image-only runtime services', async () => {
+  it.each([
+    { selectedModelId: 'strata:Qwen_3.5-Q4_K-M', contextWindow: 81_920, maxTokens: 4096 },
+    { selectedModelId: 'strata:q2_0', contextWindow: 2048, maxTokens: 512 },
+  ])('fits and pins the actual Strata variant $selectedModelId', async (selected) => {
+    const dispatched = vi.fn<(variant: string | string[] | undefined) => void>()
+    localServer = createServer((request, response) => {
+      if (request.url === '/v1/phoenix-local/metadata') {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify(selected))
+        return
+      }
+      if (request.url !== '/v1/chat/completions') {
+        response.writeHead(404).end()
+        return
+      }
+      dispatched(request.headers['x-phoenix-local-model-id'])
+      request.resume()
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      for (const event of textEvents) response.write(`data: ${event}\n\n`)
+      response.end()
+    })
+    localServer.listen(17_842, '127.0.0.1')
+    await once(localServer, 'listening')
+
+    const ctx = await loadBareModelRuntime()
+    const provider = LlmPiAi.PHOENIX_LOCAL_PROVIDER
+    const model = LlmPiAi.PHOENIX_LOCAL_MODEL
+    await expect(ctx.llm.resolveModelInfo(provider, model)).resolves.toMatchObject({
+      context: { contextWindow: selected.contextWindow },
+      defaultMaxTokens: selected.maxTokens,
+    })
+    const result = await assemble(ctx, { provider, model, messages: [] })
+    expect(result.finish).toEqual({ kind: 'stop' })
+    expect(dispatched).toHaveBeenCalledExactlyOnceWith(selected.selectedModelId)
+  })
+
+  it('does not accept a Strata identity outside of its artifact grammar', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async () => Response.json({
+      selectedModelId: 'strata:another/variant', contextWindow: 32_768, maxTokens: 4096,
+    })))
+    const ctx = await loadBareModelRuntime()
+    await expect(ctx.llm.resolveModelInfo(LlmPiAi.PHOENIX_LOCAL_PROVIDER, LlmPiAi.PHOENIX_LOCAL_MODEL))
+      .resolves.toMatchObject({ context: { contextWindow: 4096 }, defaultMaxTokens: 256 })
+  })
+
+  it('registers the supported built-in routes without image-only runtime services', async () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 404 })))
     const ctx = await loadBareModelRuntime()
 
     expect(ctx.llm.listProviders().map(provider => provider.id).sort()).toEqual([
+      'google-account',
+      'google-antigravity',
       'opencode-free',
       'phoenix-local',
+      'phoenix-nexus',
     ])
     await expect(ctx.llm.resolveModelInfo(
       LlmPiAi.PHOENIX_LOCAL_PROVIDER,

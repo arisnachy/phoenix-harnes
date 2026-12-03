@@ -1,3 +1,4 @@
+import type { Agent } from '@phoenix-ai/dsh-agent'
 import { describe, expect, it, vi } from 'vitest'
 import { companionGreeting, companionFailure } from '../src/companion-local-policy.ts'
 import { createProactivityExecutor } from '../src/proactivity-runtime.ts'
@@ -54,7 +55,7 @@ describe('Finix execution recovery', () => {
     const parent = { status: 'idle', ctx: { tools: { schemas: () => [] } } }
     const kira = { status: 'idle' }
     const child = { status: 'running' }
-    const listeners = new Set<(agent: typeof kira) => void>()
+    const listeners = new Set<(agent: Agent) => void>()
     const started = Promise.withResolvers<AbortSignal>()
     const finish = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
     const dispose = vi.fn(async () => {})
@@ -68,7 +69,7 @@ describe('Finix execution recovery', () => {
     })
     const agents = { get: () => parent, roots: () => [parent, kira], list: () => [parent, kira, child] }
     const subagents = { getProvider: () => ({ capabilities: { toolFilter: true, persona: true } }), start }
-    const observeAgentRunning = (listener: (agent: typeof kira) => void) => {
+    const observeAgentRunning = (listener: (agent: Agent) => void) => {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     }
@@ -85,10 +86,10 @@ describe('Finix execution recovery', () => {
     const now = new Date(Date.now() + 1000)
     const pending = engine.runDue(now)
     const signal = await started.promise
-    for (const listener of listeners) listener(child)
+    for (const listener of listeners) listener(child as Agent)
     const interruptedByChild = signal.aborted
     kira.status = 'running'
-    for (const listener of listeners) listener(kira)
+    for (const listener of listeners) listener(kira as Agent)
     const interruptedByKira = signal.aborted
     // Make the regression finish promptly even before interruption is implemented.
     finish.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'No publicar' }] })

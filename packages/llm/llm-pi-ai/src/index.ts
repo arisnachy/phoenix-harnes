@@ -162,11 +162,16 @@ async function resolvePhoenixLocalModel(
       return undefined
     }
     const metadata = await response.json() as Partial<PhoenixLocalModelMetadata> | null
-    if (metadata === null || typeof metadata.selectedModelId !== 'string'
-      || metadata.selectedModelId.length > 167
-      || !/^(?:[a-z0-9][a-z0-9.-]*|ollama:[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*(?::[a-zA-Z0-9][a-zA-Z0-9._-]*)?)$/u.test(metadata.selectedModelId)
+    if (metadata === null || typeof metadata.selectedModelId !== 'string' || metadata.selectedModelId.length > 167) return undefined
+    // Match the Host's installed Strata artifact grammar, including its
+    // smaller supported windows. Keep the legacy bounds for other backends.
+    const strata = /^strata:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/u.test(metadata.selectedModelId)
+    const catalog = /^[a-z0-9][a-z0-9.-]*$/u.test(metadata.selectedModelId)
+    const ollama = /^ollama:[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*(?::[a-zA-Z0-9][a-zA-Z0-9._-]*)?$/u
+      .test(metadata.selectedModelId)
+    if ((!strata && !catalog && !ollama)
       || typeof metadata.contextWindow !== 'number' || !Number.isSafeInteger(metadata.contextWindow)
-      || metadata.contextWindow < 4_096
+      || metadata.contextWindow < (strata ? 1024 : 4096)
       || typeof metadata.maxTokens !== 'number' || !Number.isSafeInteger(metadata.maxTokens)
       || metadata.maxTokens < 1 || metadata.maxTokens >= metadata.contextWindow) return undefined
     return {
@@ -303,10 +308,12 @@ export function apply(ctx: Context, config: Config): void {
       && memoized !== undefined
     ) return memoized
 
-    const providers = { ...nvidiaCatalog.overlayProviders(codexCatalog.overlayProviders(raw.providers ?? {})) }
-    // The native CLI owns this route; never register it as a generic API model.
-    delete providers[GOOGLE_ACCOUNT_PROVIDER]
-    delete providers[ANTIGRAVITY_MODEL_PROVIDER]
+    // The native CLI owns these routes; never register them as generic API models.
+    const {
+      [GOOGLE_ACCOUNT_PROVIDER]: _googleAccount,
+      [ANTIGRAVITY_MODEL_PROVIDER]: _googleAntigravity,
+      ...providers
+    } = nvidiaCatalog.overlayProviders(codexCatalog.overlayProviders(raw.providers ?? {}))
     const next = resolveProfiles({
       ...providers,
       [PHOENIX_LOCAL_PROVIDER]: phoenixLocalProfile(),
@@ -466,7 +473,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(['tools'], (toolCtx) => {
     type InspectionRegistry = {
       tools: { register(definition: {
-        name: string; description: string; parameters: Record<string, unknown>
+        name: string
+        description: string
+        parameters: Record<string, unknown>
         output: { schema: Record<string, unknown>; render(args: unknown, value: unknown): { type: 'text'; text: string }[] }
         timeoutMs: number
         execute(args: unknown, exec: { signal: AbortSignal; agent?: { session?: { id?: string } } }): Promise<unknown>
