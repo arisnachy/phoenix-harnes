@@ -1,8 +1,8 @@
 # Agent Note: Preserve Windows staging during online cleanup
 
-English | [中文](2026-11-27-windows-online-staging-retention.zh.md)
-
 Status: implemented
+
+English | [中文](2026-11-27-windows-online-staging-retention.zh.md)
 
 ## Problem
 

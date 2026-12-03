@@ -1,8 +1,8 @@
 # Agent Note: Keep Windows probe working directories outside runtimes
 
-English | [中文](2026-11-27-windows-reality-probe-directory.zh.md)
-
 Status: implemented
+
+English | [中文](2026-11-27-windows-reality-probe-directory.zh.md)
 
 ## Problem
 

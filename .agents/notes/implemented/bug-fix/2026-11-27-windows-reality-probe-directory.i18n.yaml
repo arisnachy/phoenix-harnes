@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-27-windows-reality-probe-directory.md
-2026-11-27-windows-reality-probe-directory.md: 18c201cb479cd3712c69acb4bca826c3a0fb2205
+2026-11-27-windows-reality-probe-directory.md: 5b9b3f175d42e4d76089de10fea59b7c09c2cd85
 2026-11-27-windows-reality-probe-directory.zh.md: 593ea2488af0d5dd2bc2631cdbdd44dffe66cd2f

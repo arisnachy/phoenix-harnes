@@ -1,8 +1,8 @@
 # Agent Note: Keep isolated updates moving past one detached runtime
 
-English | [中文](2026-11-27-detached-windows-runtime-capacity.zh.md)
-
 Status: implemented
+
+English | [中文](2026-11-27-detached-windows-runtime-capacity.zh.md)
 
 ## Problem
 

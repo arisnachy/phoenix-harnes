@@ -1,8 +1,8 @@
 # Agent Note: Ollama resident context admission
 
-English | [中文](2026-12-02-ollama-resident-context-admission.zh.md)
-
 Status: implemented
+
+English | [中文](2026-12-02-ollama-resident-context-admission.zh.md)
 
 ## Problem
 
