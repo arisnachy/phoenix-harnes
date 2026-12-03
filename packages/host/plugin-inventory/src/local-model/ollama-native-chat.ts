@@ -405,6 +405,26 @@ function usageOf(chunk: NativeChatChunk): Record<string, number> {
 const MAX_NATIVE_JSON_BYTES = 4 * 1024 * 1024
 const MAX_STRUCTURED_JSON_BYTES = 128 * 1024
 
+async function readNativeErrorPreview(response: Response): Promise<string> {
+  const reader = response.body?.getReader()
+  if (reader === undefined) return ''
+  const decoder = new TextDecoder()
+  let remaining = 800
+  let preview = ''
+  try {
+    while (remaining > 0) {
+      const { done, value } = await reader.read()
+      if (done) return preview + decoder.decode()
+      const slice = value.subarray(0, remaining)
+      preview += decoder.decode(slice, { stream: true })
+      remaining -= slice.byteLength
+    }
+    // Keep the HTTP rejection, but do not wait for an arbitrarily long body.
+    void reader.cancel().catch(() => undefined)
+    return preview
+  } finally { reader.releaseLock() }
+}
+
 async function readBoundedNativeJson(response: Response, structured = false): Promise<NativeChatChunk> {
   const maxBytes = structured ? MAX_STRUCTURED_JSON_BYTES : MAX_NATIVE_JSON_BYTES
   const reader = response.body?.getReader()
@@ -520,7 +540,7 @@ export async function relayNativeOllamaChat(
   // old Phoenix runtime still forwarding to Ollama's /v1 endpoint.
   downstream.setHeader('x-phoenix-local-backend', 'ollama-native')
   if (!upstream.ok) {
-    const detail = (await upstream.text()).slice(0, 800)
+    const detail = await readNativeErrorPreview(upstream)
     throw new NativeOllamaChatError(
       `Ollama rechazó la solicitud (HTTP ${upstream.status}): ${detail}`,
       upstream.status >= 400 && upstream.status < 500 ? 400 : 502,

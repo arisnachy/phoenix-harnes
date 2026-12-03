@@ -262,6 +262,27 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     await disconnected.promise
   })
 
+  it('preserves an Ollama rejection without waiting for an oversized error body to finish', async () => {
+    const disconnected = Promise.withResolvers<undefined>()
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.once('close', () => { disconnected.resolve(undefined) })
+      response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+      response.write('Solicitud inválida: ' + 'x'.repeat(900) + 'outside-preview')
+    })
+    const proxy = await startProxy(ollama)
+    const response = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'hola' }], stream: false }),
+      signal: AbortSignal.timeout(1_000),
+    })
+    expect(response.status).toBe(400)
+    const body = await response.json() as { error: { message: string } }
+    expect(body.error.message).toContain('Solicitud inválida:')
+    expect(body.error.message).not.toContain('outside-preview')
+    await disconnected.promise
+  })
+
   it('translates a nonstreaming native reply into a complete OpenAI response', async () => {
     const ollama = await serve(async (request, response) => {
       await captureRequest(request)
