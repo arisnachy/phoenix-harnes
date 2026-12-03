@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** ui-kira-teams browser half: overlay registration, injected actions, lineage read model. */
+/** ui-kira-teams browser half: activity seat registration, injected actions, lineage read model. */
 import { Context } from '@phoenix-ai/cordis'
 import { stubSettingsScope } from '@phoenix-ai/dsh-client-test-runtime'
 import { describe, expect, it, vi } from 'vitest'
@@ -59,6 +59,7 @@ async function provideSlotFaces(ctx: Context): Promise<void> {
     children: {
       'shell.workspace': { kind: 'list', scope: 'root' },
       'shell.overlay': { kind: 'list', scope: 'root' },
+      'conversation.side.activity': { kind: 'list', scope: 'root' },
       'conversation.chat.message-actions': { kind: 'list', scope: 'session' },
       'conversation.chat.message-author': { kind: 'list', scope: 'session' },
       'conversation.input.dock': { kind: 'list', scope: 'session' },
@@ -72,7 +73,8 @@ async function fullBench(sessions: SessionSummary[], current?: SessionId) {
   const ctx = new Context()
   const face = sessionsWith(sessions, current)
   ctx.provide('sessions', face)
-  ctx.provide('connection', { api: { settings: {} }, isLoopback: false } as never)
+  const teamRpc = { call: vi.fn() }
+  ctx.provide('connection', { api: { settings: {} }, rpc: teamRpc, isLoopback: false } as never)
   const agentTeams = { chatMessages: vi.fn(async () => ({ ok: true, value: { messages: [], participants: [{ id: 'c1', name: 'Zenith' }, { id: 'c2', name: 'Argo' }] } })), chatReply: vi.fn(async (_request: unknown) => ({ ok: true, value: { messageId: 'reply' } })), chatReact: vi.fn(async () => ({ ok: true, value: undefined })) }
   ctx.provide('remote', { $on: () => () => {}, agentTeams } as never)
   ctx.provide('remote.agentTeams', agentTeams as never)
@@ -90,7 +92,7 @@ async function fullBench(sessions: SessionSummary[], current?: SessionId) {
   await provideSlotFaces(ctx)
   await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
   await ctx.plugin({ inject: [...inject], apply }).await()
-  return { face, ctx, layout, agentTeams }
+  return { face, ctx, layout, agentTeams, teamRpc }
 }
 
 const FAMILY: SessionSummary[] = [
@@ -241,25 +243,29 @@ describe('team chat identity', () => {
 
 describe('apply', () => {
   it('declares the services it binds', () => {
-    expect(inject).toEqual(['sessions', 'slots', 'locale', 'layout', 'conversation', 'remote', 'remote.agentTeams'])
+    expect(inject).toEqual(['sessions', 'slots', 'locale', 'layout', 'conversation', 'remote', 'remote.agentTeams', 'connection'])
   })
 
-  it('registers one shell.overlay entry so KIRA never reserves conversation width', async () => {
-    const { ctx, face, layout } = await fullBench(FAMILY, sid('root'))
-    const entry = ctx.slots.entries('shell.overlay')
-      .find(slotEntry => slotEntry.component === KiraTeamsDock)!
-    expect(entry).toBeDefined()
+  it('registers Kira once inside the shared Finix activity seat, not in a second shell panel', async () => {
+    const { ctx, face, layout, teamRpc } = await fullBench(FAMILY, sid('root'))
+    const entries = ctx.slots.entries('conversation.side.activity')
+      .filter(slotEntry => slotEntry.component === KiraTeamsDock)
+    expect(entries).toHaveLength(1)
+    const [entry] = entries
+    expect(ctx.slots.entries('shell.overlay').some(slotEntry => slotEntry.component === KiraTeamsDock)).toBe(false)
     expect(ctx.slots.entries('shell.workspace').some(slotEntry => slotEntry.component === KiraTeamsDock)).toBe(false)
     expect(ctx.slots.entries('conversation.chat.node')
       .some(slotEntry => slotEntry.component === KiraTeamMessageView)).toBe(true)
-    const injected = (entry.inject as unknown as () => {
+    const injected = (entry?.inject as unknown as () => {
       hooks: { list: { getSnapshot(): SessionListState } }
       layout: unknown
+      teamRpc: unknown
       openChild: (address: SubagentAddress) => void
       refresh: (parentSessionId: SessionId) => void
     })()
     expect(injected.hooks.list.getSnapshot().current).toBe(sid('root'))
     expect(injected.layout).toBe(layout)
+    expect(injected.teamRpc).toBe(teamRpc)
     const address: SubagentAddress = {
       parentSessionId: sid('root'),
       childSessionId: sid('c1'),
