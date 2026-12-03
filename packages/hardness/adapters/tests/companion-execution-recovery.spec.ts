@@ -1,7 +1,10 @@
+import { CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import { describe, expect, it, vi } from 'vitest'
+import { directFinixConversation } from '../src/finix-conversation.ts'
+import { parseFinixChat } from '../src/proactivity-rpc-input.ts'
 import { companionGreeting, companionFailure } from '../src/companion-local-policy.ts'
-import { createProactivityExecutor } from '../src/proactivity-runtime.ts'
+import { buildProactivityAttentionItems, createProactivityExecutor } from '../src/proactivity-runtime.ts'
 import { MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
 describe('Finix execution recovery', () => {
   it('handles exact greetings without an agent, model or tool provider', async () => {
@@ -109,6 +112,54 @@ describe('Finix execution recovery', () => {
     expect(await engine.get(task.id)).toMatchObject({
       status: 'scheduled', history: [{ status: 'completed', scheduledFor: runAt, summary: expect.stringContaining('Revisión final') }],
     })
+  })
+
+  it('does not deliver private intermediate blocks or mark an unanswered local turn complete', async () => {
+    const parent = { status: 'idle', ctx: { tools: { schemas: () => [] } } }
+    const agents = { get: () => parent, roots: () => [parent], list: () => [parent] }
+    const callId = CallId('intermediate-call')
+    const internal: ContentBlock[] = [
+      { type: 'reasoning', text: 'private model intermediate' },
+      { type: 'tool-call', id: callId, name: 'read_file', arguments: '{"path":"private.txt"}' },
+      { type: 'tool-result', toolCallId: callId, content: [{ type: 'text', text: 'private raw tool data' }] },
+    ]
+    const outputs: ContentBlock[][] = [
+      [],
+      [{ type: 'text', text: '  ' }, ...internal],
+      [...internal, { type: 'text', text: 'Resultado comprobado.' }],
+    ]
+    const dispose = vi.fn(async () => {})
+    const start = vi.fn(async () => ({
+      result: Promise.resolve({ stopReason: 'completed', output: outputs.shift() ?? [] }),
+      dispose,
+    }))
+    const subagents = { getProvider: () => ({ capabilities: { toolFilter: true, persona: true } }), start }
+    const executor = createProactivityExecutor(agents as never, subagents as never, {
+      pollMs: 15000, privateWorkProvider: 'spawn', privateWorkResultChars: 2000,
+    })
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), executor)
+    const tasks = []
+    for (const instruction of ['Describe el estado.', 'Explica el resultado.', 'Resume la respuesta.']) {
+      tasks.push(await engine.createBrowserTask(parseFinixChat({ sessionId: 'kira-session', instruction }), 'finix'))
+    }
+    const now = new Date(Date.now() + 1000)
+    await engine.runDue(now)
+    const [empty, thoughtOnly, answered] = await Promise.all(tasks.map(task => engine.get(task.id)))
+    for (const task of [empty, thoughtOnly]) {
+      expect(task).toMatchObject({ status: 'failed', history: [{ status: 'failed', error: expect.stringContaining('[LOCAL_EMPTY_OUTPUT]') }] })
+      expect(task?.history[0]?.summary).toBeUndefined()
+    }
+    expect(answered).toMatchObject({ status: 'completed', history: [{ status: 'completed', summary: 'Resultado comprobado.' }] })
+    const attention = buildProactivityAttentionItems(await engine.list(), now)
+    expect(attention).toMatchObject([{ taskId: answered?.id, kind: 'result', detail: 'Resultado comprobado.' }])
+    const next = await engine.createBrowserTask(parseFinixChat({ sessionId: 'kira-session', instruction: '¿Algo más?' }), 'finix')
+    const ledger = await engine.list()
+    expect(JSON.stringify(ledger)).not.toMatch(/private model intermediate|private raw tool data|private\.txt/u)
+    const context = directFinixConversation(next, ledger)
+    expect(context).toContain('Resultado comprobado.')
+    expect(context).not.toMatch(/Describe el estado|Explica el resultado/u)
+    expect(start).toHaveBeenCalledTimes(3)
+    expect(dispose).toHaveBeenCalledTimes(3)
   })
 
   it('classifies known local engine failures without exposing raw diagnostic content', () => {

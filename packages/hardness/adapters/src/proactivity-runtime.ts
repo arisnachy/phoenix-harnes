@@ -503,8 +503,16 @@ export function createProactivityExecutor(
             }
             throw new Error(result.diagnostic ?? `private proactive work ended with ${result.stopReason}`)
           }
-          const summary = plainOutput(result.output, config.privateWorkResultChars)
           if (!missionStillActive()) return skipped()
+          // The child can stop normally with only intermediate reasoning or tool
+          // blocks. Those are neither a deliverable nor safe to retain as chat.
+          const visibleOutput = companion
+            ? result.output.filter(block => block.type === 'text' || block.type === 'image' || block.type === 'file')
+            : result.output
+          const summary = plainOutput(visibleOutput, config.privateWorkResultChars)
+          if (companion && summary.length === 0) {
+            throw new Error('Finix [LOCAL_EMPTY_OUTPUT]: El modelo local terminó sin generar una respuesta visible. La solicitud no se completó.')
+          }
           if (input.phase === 'deliver' && input.task.delivery === 'email' && input.task.senderIdentity !== 'user' && config.sendMail !== undefined) {
             if (summary.length === 0) throw new Error('scheduled email produced no message body')
             if (resolvedRecipient === undefined) throw new ProactivityDeferredError('scheduled email has no recipient')
