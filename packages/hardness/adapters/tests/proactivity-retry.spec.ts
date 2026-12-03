@@ -85,17 +85,23 @@ describe('proactivity automatic retry', () => {
     expect(await restarted.get(oom.id)).toMatchObject({ status: 'failed' })
   })
 
-  it('keeps a repeated Kira handoff on the same durable memory-admission retry after restart', async () => {
+  it.each(['delegated', 'direct'] as const)('keeps a repeated %s Finix request on the same durable memory retry after restart', async (origin) => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-09-13T16:00:00.000Z'))
     const directory = await mkdtemp(join(tmpdir(), 'phoenix-local-handoff-'))
     const path = join(directory, 'tasks.json')
     const request = { title: 'Revisar el estado', instruction: 'Comprueba el estado local.', targetAgentId: 'kira-a' }
+    const submit = (engine: ProactivityEngine) => origin === 'delegated'
+      ? engine.createFinixDelegation(request)
+      : engine.createBrowserTask({
+        ...request, runAt: new Date().toISOString(), createdBy: 'user',
+        delivery: 'work', executionPolicy: 'companion-local',
+      }, 'finix')
     try {
       const first = new ProactivityEngine(new JsonProactivityStore(path), {
         execute: async () => { throw new Error(companionFailure('error', 'phoenix_local_memory_pressure')) },
       })
-      const handoff = await first.createFinixDelegation(request)
+      const handoff = await submit(first)
       await first.runDue(new Date())
       const failed = await first.get(handoff.id)
       expect(failed).toMatchObject({ status: 'failed', history: [{ error: expect.stringContaining('[LOCAL_ADMISSION_MEMORY]') }] })
@@ -103,7 +109,7 @@ describe('proactivity automatic retry', () => {
       const execute = vi.fn(async (_input: ProactivityExecution) => ({ summary: 'Resultado local verificado.' }))
       const restarted = new ProactivityEngine(new JsonProactivityStore(path), { execute })
       vi.setSystemTime(new Date('2026-09-13T16:00:59.000Z'))
-      const repeats = await Promise.all([restarted.createFinixDelegation(request), restarted.createFinixDelegation(request)])
+      const repeats = await Promise.all([submit(restarted), submit(restarted)])
       expect(repeats.map(task => task.id)).toEqual([handoff.id, handoff.id])
       expect(await restarted.list()).toHaveLength(1)
       expect(await retryFailedProactivityTasks(restarted)).toBe(0)
@@ -120,7 +126,7 @@ describe('proactivity automatic retry', () => {
         status: 'completed', summary: 'Resultado local verificado.',
       })
 
-      const newRequest = await restarted.createFinixDelegation(request)
+      const newRequest = await submit(restarted)
       expect(newRequest.id).not.toBe(handoff.id)
       expect(newRequest.status).toBe('scheduled')
     } finally {

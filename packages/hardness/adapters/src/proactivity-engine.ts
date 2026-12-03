@@ -761,7 +761,9 @@ export class ProactivityEngine {
             && candidate.targetAgentId === task.targetAgentId
             && candidate.instruction === task.instruction
             && (candidate.status === 'scheduled' || candidate.status === 'running'
-              || (task.recurrence.kind === 'interval' && candidate.status === 'paused'))
+              || (task.recurrence.kind === 'interval' && candidate.status === 'paused')
+              || (task.recurrence.kind === 'once' && candidate.status === 'failed'
+                && awaitsLocalAdmissionRetry(candidate.history)))
             && JSON.stringify(candidate.recurrence) === JSON.stringify(task.recurrence))
           if (existing !== undefined) return cloneTask(existing)
         }
