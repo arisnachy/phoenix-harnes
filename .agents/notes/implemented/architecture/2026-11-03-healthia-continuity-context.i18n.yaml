@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-03-healthia-continuity-context.md
+2026-11-03-healthia-continuity-context.md: fc227437624f54ea1f16e330e856d38c106b28e4
+2026-11-03-healthia-continuity-context.zh.md: e8b8da50a5684ff47fbcdf8156c833fb8b44e8c5
