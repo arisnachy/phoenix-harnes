@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { ScheduledMissionScope } from './mission-scope.ts'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { awaitsLocalAdmissionRetry } from './proactivity-retry.ts'
 
 /** Durable lifecycle states for a proactive task. */
 export type ProactivityTaskStatus = 'scheduled' | 'running' | 'completed' | 'failed' | 'paused' | 'cancelled'
@@ -737,16 +738,18 @@ export class ProactivityEngine {
         history: [],
       }
       if (mode === 'finix-delegation') {
-        const existing = snapshot.tasks.find(candidate =>
-          (candidate.status === 'scheduled' || candidate.status === 'running')
-          && candidate.visibility === 'visible'
+        const existing = snapshot.tasks.findLast(candidate =>
+          candidate.visibility === 'visible'
           && candidate.recurrence.kind === 'once'
           && candidate.finixOrigin === 'delegated'
           && candidate.executionPolicy === 'companion-local'
           && candidate.targetAgentId === task.targetAgentId
           && candidate.title === task.title
           && candidate.instruction === task.instruction)
-        if (existing !== undefined) return cloneTask(existing)
+        // A Host rejection before inference can already be waiting for its
+        // bounded retry. A repeated handoff must not start a second run early.
+        if (existing !== undefined && (existing.status === 'scheduled' || existing.status === 'running'
+          || (existing.status === 'failed' && awaitsLocalAdmissionRetry(existing.history)))) return cloneTask(existing)
       }
       if (mode === 'finix-browser' || mode === 'browser-form') {
         const nowMs = Date.parse(now)

@@ -42,6 +42,18 @@ function failedAttempts(history: readonly ProactivityHistoryEntry[], latest: Pro
     && row.scheduledFor === latest.scheduledFor).length
 }
 
+/**
+ * Identify a memory admission denial that still has a default scheduler retry.
+ * @param history - Persisted attempts for the same task.
+ * @returns Whether a repeated handoff can reuse this task without bypassing backoff.
+ */
+export function awaitsLocalAdmissionRetry(history: readonly ProactivityHistoryEntry[]): boolean {
+  const latest = history.at(-1)
+  return latest?.status === 'failed' && latest.phase === 'deliver'
+    && latest.error?.startsWith('Finix [LOCAL_ADMISSION_MEMORY]:') === true
+    && failedAttempts(history, latest) < DEFAULT_PROACTIVITY_RETRY_POLICY.maxAttempts
+}
+
 function delayForAttempt(attempt: number, policy: ProactivityRetryPolicy): number {
   const exponent = Math.max(0, attempt - 1)
   const multiplier = 2 ** Math.min(exponent, 30)

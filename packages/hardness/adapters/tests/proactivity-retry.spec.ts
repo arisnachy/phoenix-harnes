@@ -1,6 +1,10 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { companionFailure } from '../src/companion-local-policy.ts'
-import { MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
+import { JsonProactivityStore, MemoryProactivityStore, ProactivityEngine, type ProactivityExecution } from '../src/proactivity-engine.ts'
+import { DEFAULT_PROACTIVITY_RETRY_POLICY } from '../src/proactivity-retry.ts'
 import { retryFailedProactivityTasks } from '../src/proactivity-runtime.ts'
 
 describe('proactivity automatic retry', () => {
@@ -79,6 +83,71 @@ describe('proactivity automatic retry', () => {
       status: 'completed', scheduledFor: previous?.scheduledFor, idempotencyKey: previous?.idempotencyKey,
     })
     expect(await restarted.get(oom.id)).toMatchObject({ status: 'failed' })
+  })
+
+  it('keeps a repeated Kira handoff on the same durable memory-admission retry after restart', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-09-13T16:00:00.000Z'))
+    const directory = await mkdtemp(join(tmpdir(), 'phoenix-local-handoff-'))
+    const path = join(directory, 'tasks.json')
+    const request = { title: 'Revisar el estado', instruction: 'Comprueba el estado local.', targetAgentId: 'kira-a' }
+    try {
+      const first = new ProactivityEngine(new JsonProactivityStore(path), {
+        execute: async () => { throw new Error(companionFailure('error', 'phoenix_local_memory_pressure')) },
+      })
+      const handoff = await first.createFinixDelegation(request)
+      await first.runDue(new Date())
+      const failed = await first.get(handoff.id)
+      expect(failed).toMatchObject({ status: 'failed', history: [{ error: expect.stringContaining('[LOCAL_ADMISSION_MEMORY]') }] })
+
+      const execute = vi.fn(async (_input: ProactivityExecution) => ({ summary: 'Resultado local verificado.' }))
+      const restarted = new ProactivityEngine(new JsonProactivityStore(path), { execute })
+      vi.setSystemTime(new Date('2026-09-13T16:00:59.000Z'))
+      const repeats = await Promise.all([restarted.createFinixDelegation(request), restarted.createFinixDelegation(request)])
+      expect(repeats.map(task => task.id)).toEqual([handoff.id, handoff.id])
+      expect(await restarted.list()).toHaveLength(1)
+      expect(await retryFailedProactivityTasks(restarted)).toBe(0)
+      await restarted.runDue(new Date())
+      expect(execute).not.toHaveBeenCalled()
+
+      vi.setSystemTime(new Date('2026-09-13T16:01:00.000Z'))
+      expect(await retryFailedProactivityTasks(restarted)).toBe(1)
+      await restarted.runDue(new Date())
+      expect(execute).toHaveBeenCalledOnce()
+      expect((await restarted.get(handoff.id))?.history.at(-1)).toMatchObject({
+        idempotencyKey: failed?.history[0]?.idempotencyKey,
+        scheduledFor: failed?.history[0]?.scheduledFor,
+        status: 'completed', summary: 'Resultado local verificado.',
+      })
+
+      const newRequest = await restarted.createFinixDelegation(request)
+      expect(newRequest.id).not.toBe(handoff.id)
+      expect(newRequest.status).toBe('scheduled')
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('does not reuse an exhausted memory-admission retry on a fresh Kira handoff', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-09-13T16:00:00.000Z'))
+    const execute = vi.fn(async () => { throw new Error(companionFailure('error', 'phoenix_local_memory_pressure')) })
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute })
+    const request = { title: 'Revisar', instruction: 'Comprueba el estado local.', targetAgentId: 'kira-a' }
+    const first = await engine.createFinixDelegation(request)
+    await engine.runDue(new Date())
+    const { maxAttempts, retryMaxMs } = DEFAULT_PROACTIVITY_RETRY_POLICY
+    for (let index = 1; index < maxAttempts; index += 1) {
+      vi.setSystemTime(Date.now() + retryMaxMs)
+      expect(await retryFailedProactivityTasks(engine)).toBe(1)
+      await engine.runDue(new Date())
+    }
+    vi.setSystemTime(Date.now() + retryMaxMs)
+    expect(await retryFailedProactivityTasks(engine)).toBe(0)
+    expect(execute).toHaveBeenCalledTimes(maxAttempts)
+    const fresh = await engine.createFinixDelegation(request)
+    expect(fresh.id).not.toBe(first.id)
+    expect(fresh).toMatchObject({ status: 'scheduled', history: [] })
   })
 
   it('does not undo a manual pause between failed-task discovery and retry admission', async () => {
