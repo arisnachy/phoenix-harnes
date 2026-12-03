@@ -38,6 +38,8 @@ export interface InvestigationDocument {
   readonly quote?: string
   /** Hash of the bounded rendered text, used to detect mirrored content. */
   readonly contentSha256?: string
+  /** Publisher of the document actually read after any governed redirects. */
+  readonly evidenceOwner?: string
   readonly detail?: string
 }
 
@@ -176,7 +178,7 @@ async function readLead(
         detail: 'The retrieved text does not establish topical relevance; discarded from evidence.' }
     }
     return { ...source, status: 'read_relevant', httpStatus: result.statusCode, accessedAt,
-      excerpt, quote: excerpt.slice(0, 280),
+      excerpt, quote: excerpt.slice(0, 280), evidenceOwner: sourceOwner(result.url),
       contentSha256: createHash('sha256').update(content, 'utf8').digest('hex'),
       ...(result.truncated ? { detail: 'Source was truncated: verify full text before quoting conclusions.' } : {}) }
   } catch (error) {
@@ -223,7 +225,7 @@ export async function investigateResearch(
   /** Rank an unvisited result while preferring independently owned domains. */
   const candidates = (): InvestigationDocument[] => {
     const currentlyRead = new Set([...inspected.values()]
-      .filter(doc => doc.status === 'read_relevant').map(doc => sourceOwner(doc.url)))
+      .flatMap(doc => doc.evidenceOwner === undefined ? [] : [doc.evidenceOwner]))
     return leads.filter((lead) => {
       const host = sourceOwner(lead.url)
       return !inspected.has(lead.url) && !blockedHosts.has(host)
@@ -245,8 +247,8 @@ export async function investigateResearch(
     let count = 0
     let duplicates = 0
     for (const doc of inspected.values()) {
-      if (doc.status !== 'read_relevant') continue
-      const host = sourceOwner(doc.url)
+      if (doc.status !== 'read_relevant' || doc.evidenceOwner === undefined) continue
+      const host = doc.evidenceOwner
       const duplicate = doc.contentSha256 !== undefined && allReadBodies.has(doc.contentSha256)
       if (duplicate) duplicates++
       // Every document fingerprint is tracked, even when its host was already

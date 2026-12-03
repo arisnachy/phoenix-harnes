@@ -223,6 +223,23 @@ describe('adaptive evidence acquisition rather than fixed top-three fetches', ()
         && row.contentSha256?.length === 64)).toBe(true)
   })
 
+  it('counts distinct articles reached through redirects to the same publisher only once', async () => {
+    const { ctx } = webFixture([
+      { url: 'https://first.example/artemis-ii', title: 'Artemis II mission launch' },
+      { url: 'https://second.example/artemis-ii', title: 'Artemis II launch report' },
+    ], async (url) => {
+      const first = new URL(url).hostname === 'first.example'
+      return { url: first ? 'https://publisher.example/mission' : 'https://www.publisher.example/report',
+        statusCode: 200, body: { kind: 'text', content: first ? quote1 : quote2 }, truncated: false }
+    })
+    const report = await investigateResearch(ctx, { question: 'Artemis II launch status 2026' },
+      signal, planResearch, executeResearch)
+    expect(report.readRelevantCount).toBe(2)
+    expect(report.duplicateContentCount).toBe(0)
+    expect(report.independentReadCount).toBe(1)
+    expect(report.limitations.some(line => line.includes('Falta corroboración'))).toBe(true)
+  })
+
   it('does not count word-for-word mirrored pages as two independent corroborating sources', async () => {
     const text = 'Artemis II mission launch reviews are planned and documented by a public source. '.repeat(6)
     const { ctx } = webFixture([
