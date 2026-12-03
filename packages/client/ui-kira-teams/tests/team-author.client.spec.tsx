@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
+import { setTeamAvatarStyle } from '../src/client/FinixFriends.tsx'
 import { TeamAuthor } from '../src/client/TeamAuthor.tsx'
 import { portraitSrcForKind } from '../src/client/ModelActivityAvatar.tsx'
 
@@ -31,6 +32,21 @@ describe('Kira actual model badge', () => {
     expect(badge.textContent).toContain(model)
     expect(badge.getAttribute('data-engine-family')).toBe('other')
     expect(badge.getAttribute('data-provider-mark')).not.toBe('orion')
+  })
+  it('switches the visual header to Finix without changing its real model or runtime identity', () => {
+    const provenance = { provider: 'openai-codex', model: 'gpt-6-sol' }
+    const { container } = render(<TeamAuthor t={t} provenance={provenance} />)
+    expect(screen.getByText('Kira')).toBeTruthy()
+    try {
+      act(() => { setTeamAvatarStyle('finix') })
+      expect(screen.getByText('Finix')).toBeTruthy()
+      expect(screen.queryByText('Kira')).toBeNull()
+      expect(container.querySelector('[data-team-author]')?.getAttribute('data-team-author')).toBe('kira')
+      expect(screen.getByLabelText('Sol · openai-codex · gpt-6-sol')).toBeTruthy()
+    } finally {
+      act(() => { setTeamAvatarStyle('kira') })
+      window.localStorage.removeItem('phoenix.team.avatar-style.default.v1')
+    }
   })
   it('does not invent a model for output without provenance', () => {
     const { container, rerender } = render(<TeamAuthor t={t} />)
