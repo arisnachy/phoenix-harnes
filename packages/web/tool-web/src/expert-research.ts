@@ -25,16 +25,16 @@ export interface ExpertResearchContract {
   readonly deliveryRules: readonly string[]
 }
 
-const DOMAINS: Record<string, ExpertDiscipline> = {
-  medicine: 'medicine', neuroscience: 'neuroscience',
-  public_health: 'public_health', science: 'science', patents: 'science',
-  agriculture: 'science', environment: 'science',
-  energy: 'engineering', transport: 'engineering', geography: 'engineering',
-  software: 'software', cybersecurity: 'software', law: 'law',
-  economics: 'economics', businesses: 'economics',
-  finance: 'finance', fx: 'finance', crypto: 'finance',
-  sports: 'sports', education: 'education',
-}
+const DOMAINS = new Map<string, ExpertDiscipline>([
+  ['medicine', 'medicine'], ['neuroscience', 'neuroscience'],
+  ['public_health', 'public_health'], ['science', 'science'], ['patents', 'science'],
+  ['agriculture', 'science'], ['environment', 'science'],
+  ['energy', 'engineering'], ['transport', 'engineering'], ['geography', 'engineering'],
+  ['software', 'software'], ['cybersecurity', 'software'], ['law', 'law'],
+  ['economics', 'economics'], ['businesses', 'economics'],
+  ['finance', 'finance'], ['fx', 'finance'], ['crypto', 'finance'],
+  ['sports', 'sports'], ['education', 'education'],
+])
 
 const TECHNICAL: Record<ExpertDiscipline, readonly string[]> = {
   medicine: ['Anatomía, fisiología y fisiopatología pertinentes',
@@ -80,7 +80,8 @@ const BASIC_SECTIONS = [
  * @returns Expert discipline, not a professional credential.
  */
 export function resolveExpertDiscipline(question: string, domain: string): ExpertDiscipline {
-  if (Object.hasOwn(DOMAINS, domain)) return DOMAINS[domain] ?? 'general'
+  const routed = DOMAINS.get(domain)
+  if (routed !== undefined) return routed
   const q = question.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/gu, '')
   if (/\b(neurociencia|cerebral|cerebal|cerebro|hipotalamo|hipocampo|neurofisiologia)\b/u.test(q))
     return 'neuroscience'
