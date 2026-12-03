@@ -46,6 +46,30 @@ describe('proactivity automatic retry', () => {
     expect((await restarted.get('retryable'))?.status).toBe('completed')
   })
 
+  it('does not undo a manual pause between failed-task discovery and retry admission', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-09-13T16:00:00.000Z'))
+    const execute = vi.fn(async () => { throw new Error('temporary local connection failure') })
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute })
+    const task = await engine.create({
+      title: 'Local task', instruction: 'Check status.',
+      runAt: new Date().toISOString(), createdBy: 'user', delivery: 'work', executionPolicy: 'companion-local',
+    })
+    await engine.runDue(new Date())
+    const list = engine.list.bind(engine)
+    vi.spyOn(engine, 'list').mockImplementationOnce(async (options) => {
+      const snapshot = await list(options)
+      await engine.pause(task.id)
+      return snapshot
+    })
+    vi.setSystemTime(new Date('2026-09-13T16:02:00.000Z'))
+
+    expect(await retryFailedProactivityTasks(engine)).toBe(0)
+    await engine.runDue(new Date())
+    expect(await engine.get(task.id)).toMatchObject({ status: 'paused', history: [{ status: 'failed' }] })
+    expect(execute).toHaveBeenCalledOnce()
+  })
+
   it('stops retrying after the configured attempt ceiling', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-09-13T16:00:00.000Z'))

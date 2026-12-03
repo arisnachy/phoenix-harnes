@@ -881,6 +881,23 @@ export class ProactivityEngine {
    */
   resume(id: string): Promise<ProactivityTask> { return this.setStatus(id, 'scheduled') }
   /**
+   * Requeue only the failed revision whose persisted backoff was evaluated.
+   * @param expected - Failed snapshot read by the retry policy.
+   * @returns Whether that exact failed revision was requeued.
+   */
+  async resumeFailedRevision(expected: Pick<ProactivityTask, 'id' | 'updatedAt' | 'history'>): Promise<boolean> {
+    return this.exclusive(async () => {
+      const state = await this.snapshot()
+      const current = state.tasks.find(task => task.id === expected.id)
+      if (current?.status !== 'failed' || current.updatedAt !== expected.updatedAt
+        || current.history.length !== expected.history.length) return false
+      const next: ProactivityTask = { ...current, status: 'scheduled', updatedAt: new Date().toISOString() }
+      await this.commit(state.tasks.map(task => task.id === current.id ? next : task))
+      return true
+    })
+  }
+
+  /**
    * Cancel a proactive task permanently.
    * @param id - Durable task identifier.
    * @returns Updated terminal task snapshot.
