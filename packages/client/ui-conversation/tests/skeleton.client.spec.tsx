@@ -4,7 +4,7 @@
 // owned draft, and the hero workspace picker (switching = retargetWorkspace).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { bindSnapshotSelector } from '@phoenix-ai/dsh-client-test-runtime'
 import {
   createSnapshotStore, EMPTY_CHAT_SNAPSHOT, EMPTY_CONVERSATION_VIEWS,
@@ -323,7 +323,10 @@ describe('Approved welcome chrome', () => {
     window.addEventListener('phoenix:open-settings-section', onSettings)
     try {
       fireEvent.click(b.view.getByRole('button', { name: 'Abrir perfil' }))
-      fireEvent.click(b.view.getByRole('button', { name: 'Descubrir herramientas' }))
+      fireEvent.click(b.view.getByRole('button', { name: 'Aplicaciones PHOENIX' }))
+      const applications = b.view.getByRole('dialog', { name: 'Espacios de trabajo PHOENIX' })
+      fireEvent.click(within(applications).getByRole('button', { name: 'Conectores y extensiones' }))
+      expect(b.view.queryByRole('dialog', { name: 'Espacios de trabajo PHOENIX' })).toBeNull()
       expect(sections).toEqual(['profile', 'plugins'])
     } finally {
       window.removeEventListener('phoenix:open-settings-section', onSettings)
@@ -483,6 +486,7 @@ describe('ConversationRoot resident composer', () => {
         { ...workspace('one'), sessionIds: [SID] },
         { ...workspace('second'), title: 'Selected Folder' },
       ],
+      undefined, { summaryBlank: true },
     )
     // Hero chrome present, view ring absent; scroll host already wraps the
     // resident composer so the blank → active flip does not remount it.

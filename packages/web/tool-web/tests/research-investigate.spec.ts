@@ -10,9 +10,23 @@ const nasaText = 'NASA confirms Artemis II mission: the crew launch requires tec
 const nasaLead = { url: 'https://www.nasa.gov/artemis-ii', title: 'NASA Artemis II mission and launch schedule',
   snippet: 'Artemis II astronauts and mission status' }
 
-function webFixture(sources: Array<{ url: string; title: string; snippet?: string }>,
-  fetcher: (url: string) => Promise<{ url: string; statusCode: number;
-    body: { kind: 'text' | 'html'; content: string }; truncated: boolean }>) {
+interface FixtureSource {
+  url: string
+  title: string
+  snippet?: string
+}
+
+interface FixtureResponse {
+  url: string
+  statusCode: number
+  body: {
+    kind: 'text' | 'html'
+    content: string
+  }
+  truncated: boolean
+}
+
+function webFixture(sources: FixtureSource[], fetcher: (url: string) => Promise<FixtureResponse>) {
   const search = vi.fn(async () => ({ sources, truncated: false }))
   const fetch = vi.fn(async ({ url }: { url: string }) => fetcher(url))
   const ctx = { web: { search, fetch } } as unknown as Pick<Context,'web'>
@@ -103,7 +117,9 @@ describe('end-to-end autonomous investigation contract', () => {
       signal, planResearch, executeResearch)
     expect(report.sources).toEqual([])
     expect(report.evidenceStatus).toBe('no_evidence')
-    expect(report.nextActions.some(t => t.includes('fuentes oficiales'))).toBe(true)
+    expect(report.nextActions).toEqual(expect.arrayContaining([
+      expect.stringMatching(/fuente primaria independiente.*documento oficial/u),
+    ]))
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -111,7 +127,7 @@ describe('end-to-end autonomous investigation contract', () => {
     const question = 'Dengue República Dominicana 2026'
     const { ctx, search } = webFixture([
       { url: 'https://epidemiologia.gob.do/dengue', title: 'Dengue boletín epidemiológico' },
-    ], async url => { throw new Error('WEB_ROBOTS_DISALLOWED: forbidden ' + url) })
+    ], async (url) => { throw new Error('WEB_ROBOTS_DISALLOWED: forbidden ' + url) })
     const report = await investigateResearch(ctx, { question, depth: 'deep' },
       signal, planResearch, executeResearch)
     expect(report.batchesSearched).toBe(3)
@@ -157,7 +173,7 @@ describe('adaptive evidence acquisition rather than fixed top-three fetches', ()
     const second = { url: 'https://www.esa.int/artemis-ii', title: 'ESA Artemis II international mission' }
     const third = { url: 'https://science.nature.com/artemis-ii', title: 'Artemis II launch planning report' }
     const calls: string[] = []
-    const { ctx } = webFixture([first, blockedMirror, second, third], async url => {
+    const { ctx } = webFixture([first, blockedMirror, second, third], async (url) => {
       calls.push(url)
       if (url.includes('nasa.gov')) return { url, statusCode: 403,
         body: { kind: 'text', content: 'Forbidden' }, truncated: false }
