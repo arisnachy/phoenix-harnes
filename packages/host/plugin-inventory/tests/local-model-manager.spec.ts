@@ -187,6 +187,41 @@ describe('LocalModelRuntimeManager', () => {
     expect(readState().installedModelIds).not.toContain(modelId)
   })
 
+  it.each([
+    { action: 'off', outcome: 'ready' },
+    { action: 'off', outcome: 'failed' },
+    { action: 'stop', outcome: 'ready' },
+  ] as const)('preserves $action when a pending Ollama probe returns $outcome', async ({ action, outcome }) => {
+    const id = 'qwen3.5-2b-ollama-q4-k-m'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const entered = Promise.withResolvers<undefined>()
+    const probe = Promise.withResolvers<undefined>()
+    vi.mocked(dependencies.probeOllamaModel).mockImplementationOnce(async () => {
+      entered.resolve(undefined)
+      return probe.promise
+    })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const startup = manager.ensureRunning()
+    const result = expect(startup).rejects.toMatchObject({
+      code: action === 'off' ? 'local-model-disabled' : 'local-model-busy',
+    })
+    await entered.promise
+    if (action === 'off') await manager.setMode('off')
+    else await manager.stop()
+    if (outcome === 'ready') probe.resolve(undefined)
+    else probe.reject(new Error('Late daemon error'))
+    await result
+    const stopped = manager.snapshot()
+    expect(stopped).toMatchObject({
+      phase: 'ready', mode: action === 'off' ? 'off' : 'on-demand', selectedModelId: id,
+    })
+    expect(stopped.baseUrl).toBeUndefined()
+    expect(stopped.error).toBeUndefined()
+    await manager.setMode('on-demand')
+    await expect(manager.ensureRunning()).resolves.toBe('http://127.0.0.1:11434/v1')
+    expect(dependencies.probeOllamaModel).toHaveBeenCalledTimes(2)
+  })
+
   it('fails with a clear Ollama error if the requested tag is absent', async () => {
     const { dependencies } = harness()
     dependencies.probeOllamaModel = vi.fn(async () => { throw new Error('missing Qwen') })

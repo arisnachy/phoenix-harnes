@@ -142,6 +142,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private lastOllamaCatalogRead = 0
   private ollamaCatalogInflight: Promise<LocalModelRuntimeSnapshot> | undefined
   private ollamaContextProbe: Promise<void> | undefined
+  private ollamaStartEpoch = 0
 
   constructor(
     private readonly dependencies: LocalModelRuntimeManagerDependencies,
@@ -323,6 +324,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (this.persistent.selectedModelId !== next.selectedModelId) {
       this.contextPlan = undefined
       this.ollamaContextProbe = undefined
+      this.ollamaStartEpoch++
     }
     this.persistent = structuredClone(next)
     this.current = { ...this.current, ...structuredClone(next) }
@@ -511,6 +513,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
     return this.snapshot()
   }
 
+  private assertCurrentOllamaStart(epoch: number): void {
+    if (this.persistent.mode === 'off') {
+      throw new LocalModelRuntimeFault('local-model-disabled', 'Phoenix Local está apagado en Settings.')
+    }
+    if (epoch !== this.ollamaStartEpoch) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'La conexión local cambió mientras se iniciaba.')
+    }
+  }
+
   async start(): Promise<LocalModelRuntimeSnapshot> {
     if (this.selectedRemoval) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
     // Refresh even the pinned Ollama model before its first request so the
@@ -531,10 +542,12 @@ class RuntimeManager implements LocalModelRuntimeManager {
       throw new LocalModelRuntimeFault('model-not-installed', 'Phoenix Local no está instalado. Instálalo desde Settings → Models.')
     }
     if (model.backend === 'ollama') {
+      const epoch = this.ollamaStartEpoch
       this.publishPhase('starting')
       try {
         if (!model.ollamaModel) throw new LocalModelRuntimeFault('invalid-model', 'Falta el identificador de Ollama.')
         await this.dependencies.probeOllamaModel(model.ollamaModel)
+        this.assertCurrentOllamaStart(epoch)
         this.publish({
           ...this.current,
           phase: 'running',
@@ -542,8 +555,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
           baseUrl: 'http://127.0.0.1:11434/v1',
         })
         await this.refreshThinking()
+        this.assertCurrentOllamaStart(epoch)
         return this.snapshot()
       } catch (error) {
+        // A late daemon result must not reopen or overwrite disconnected state.
+        this.assertCurrentOllamaStart(epoch)
         const runtimeError = fault(error, 'ollama-unavailable', 'Ollama no está disponible en 127.0.0.1:11434.')
         this.publishError(runtimeError)
         throw runtimeError
@@ -744,6 +760,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   async stop(): Promise<LocalModelRuntimeSnapshot> {
     if (getLocalModel(this.persistent.selectedModelId)?.backend === 'strata' && this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy','Strata está respondiendo; no se detuvo el motor.')
+    this.ollamaStartEpoch++
     const handle = this.server
     if (handle === undefined) {
       // Ollama is an external user-owned service: disconnect without killing it.
