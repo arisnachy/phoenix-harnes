@@ -84,7 +84,24 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const [drafts, setDrafts] = useState(() => new Map<string, string>())
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
-  const [receipt, setReceipt] = useState<{ session: string; text: string; failed: boolean }>()
+  type Receipt = { text: string; failed: boolean }
+  const [receipts, setReceipts] = useState(() => new Map<string, Receipt>())
+  const receipt = composerSession === undefined ? undefined : receipts.get(composerSession)
+  const setReceipt = (session: string, nextReceipt?: Receipt): void => {
+    setReceipts((previous) => {
+      if (nextReceipt === undefined && !previous.has(session)) return previous
+      const next = new Map(previous)
+      next.delete(session)
+      if (nextReceipt !== undefined) {
+        next.set(session, nextReceipt)
+        if (next.size > 100) {
+          const oldest = next.keys().next().value
+          if (oldest !== undefined) next.delete(oldest)
+        }
+      }
+      return next
+    })
+  }
   const [refreshRevision, setRefreshRevision] = useState(0)
   const [playingPreview, setPlayingPreview] = useState<string>()
   const [previewFailed, setPreviewFailed] = useState<string>()
@@ -105,7 +122,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const setDraft = (value: string): void => {
     if (composerSession === undefined) return
     setDrafts(previous => new Map(previous).set(composerSession, value))
-    setReceipt(undefined)
+    setReceipt(composerSession)
   }
   const sendMessage = async (): Promise<void> => {
     if (composerSession === undefined || submitMessage === undefined || sendingRef.current || !draft.trim()) return
@@ -113,7 +130,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     const instruction = draft.trim()
     sendingRef.current = true
     setSending(true)
-    setReceipt(undefined)
+    setReceipt(session)
     try {
       await submitMessage(instruction, new AbortController().signal)
       setDrafts((previous) => {
@@ -121,11 +138,11 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         if (next.get(session)?.trim() === instruction) next.delete(session)
         return next
       })
-      setReceipt({ session, text: 'Solicitud aceptada por el Host.', failed: false })
+      setReceipt(session, { text: 'Solicitud aceptada por el Host.', failed: false })
       follow.current = true
       setRefreshRevision(value => value + 1)
     } catch (cause) {
-      setReceipt({ session, text: cause instanceof Error ? cause.message : String(cause), failed: true })
+      setReceipt(session, { text: cause instanceof Error ? cause.message : String(cause), failed: true })
     } finally {
       sendingRef.current = false
       setSending(false)
@@ -212,7 +229,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         </article>)}
       </div>
       <form className={css.composer} aria-label="Enviar mensaje directo a Finix" onSubmit={(event) => { event.preventDefault(); void sendMessage() }}>
-        {receipt !== undefined && receipt.session === composerSession && <p className={css.composerReceipt} role={receipt.failed ? 'alert' : 'status'}>{receipt.text}</p>}
+        {receipt !== undefined && <p className={css.composerReceipt} role={receipt.failed ? 'alert' : 'status'}>{receipt.text}</p>}
         <div className={css.composerRow}>
           <textarea aria-label={'Mensaje para ' + name} placeholder={composerSession === undefined ? 'Abre una conversación…' : 'Habla con ' + name + '…'} rows={1} maxLength={6000} value={draft}
             disabled={submitMessage === undefined || composerSession === undefined || sending}

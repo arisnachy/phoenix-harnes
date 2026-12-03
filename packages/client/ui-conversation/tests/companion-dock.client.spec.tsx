@@ -261,3 +261,26 @@ it('never sends the text of a Finix preview to a Host without Kokoro-only suppor
     dispose()
   }
 })
+
+it('retains each conversation receipt when sending from another conversation', async () => {
+  const submitMessage = vi.fn(async (text: string) => {
+    if (text === 'Primer encargo') throw new Error('No se recibió el primer encargo')
+  })
+  const toggle = vi.fn()
+  const panel = (session: string) => <CompanionDock open onToggle={toggle} composerSession={session} submitMessage={submitMessage} />
+  const view = render(panel('session-a'))
+  const send = (text: string): void => {
+    fireEvent.change(view.getByRole('textbox', { name: 'Mensaje para Finix' }), { target: { value: text } })
+    fireEvent.click(view.getByRole('button', { name: 'Enviar a Finix' }))
+  }
+  send('Primer encargo')
+  await waitFor(() => expect(view.getByRole('alert').textContent).toBe('No se recibió el primer encargo'))
+  view.rerender(panel('session-b'))
+  expect(view.queryByRole('alert')).toBeNull()
+  send('Segundo encargo')
+  await waitFor(() => expect(view.getByText('Solicitud aceptada por el Host.')).toBeTruthy())
+  view.rerender(panel('session-a'))
+  expect(view.queryByText('Solicitud aceptada por el Host.')).toBeNull()
+  expect(view.getByRole('alert').textContent).toBe('No se recibió el primer encargo')
+  expect((view.getByRole('textbox', { name: 'Mensaje para Finix' }) as HTMLTextAreaElement).value).toBe('Primer encargo')
+})
