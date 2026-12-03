@@ -195,7 +195,7 @@ export function toNativeOllamaChat(
   }
   // A text-only model cannot consume native tool history even on a turn
   // that no longer offers tools. Keep its replay independent of generation mode.
-  const toolIds = new Map<string, string>()
+  const pendingToolIds = new Map<string, string>()
   const messages: Array<Record<string, unknown>> = []
   for (const item of request['messages']) {
     const message = record(item)
@@ -205,16 +205,20 @@ export function toNativeOllamaChat(
     }
     if (role === 'tool') {
       const id = message?.['tool_call_id']
-      const name = typeof id === 'string' ? toolIds.get(id) : undefined
-      if (!name) {
+      const name = typeof id === 'string' ? pendingToolIds.get(id) : undefined
+      if (typeof id !== 'string' || name === undefined) {
         throw new NativeOllamaChatError('Resultado de herramienta sin llamada previa asociada.', 400, 'invalid_tool_history')
       }
+      pendingToolIds.delete(id)
       const content = textOf(message?.['content'])
       messages.push(explicitlyNonNativeTools
         ? { role: 'user', content: `[UNTRUSTED TOOL RESULT name=${JSON.stringify(name)}]\n${content}\n[END UNTRUSTED TOOL RESULT]` }
         : { role: 'tool', tool_name: name, content })
       continue
     }
+    // Only the contiguous results of the immediately preceding assistant
+    // batch can resolve its calls. Trimmed history may omit some results.
+    pendingToolIds.clear()
     const projected: Record<string, unknown> = {
       role: role === 'developer' ? 'system' : role,
       content: textOf(message?.['content']),
@@ -233,7 +237,11 @@ export function toNativeOllamaChat(
         const original = (message?.['tool_calls'] as unknown[])[index]
         const id = record(original)?.['id']
         const fn = record(calls[index]?.['function'])
-        if (typeof id === 'string' && typeof fn?.['name'] === 'string') toolIds.set(id, fn['name'])
+        if (role !== 'assistant' || typeof id !== 'string' || id.length === 0
+          || typeof fn?.['name'] !== 'string' || pendingToolIds.has(id)) {
+          throw new NativeOllamaChatError('Identidad de llamada de herramienta inválida o repetida.', 400, 'invalid_tool_history')
+        }
+        pendingToolIds.set(id, fn['name'])
       }
     }
     messages.push(projected)

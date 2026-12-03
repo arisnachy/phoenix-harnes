@@ -329,6 +329,61 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     })
   })
 
+  it.each([
+    ['duplicate result', [{ role: 'tool', tool_call_id: 'sum-1', content: '43' }], false],
+    ['stale result', [{ role: 'user', content: 'Next turn' }, { role: 'tool', tool_call_id: 'sum-1', content: '43' }], false],
+    ['duplicate call ID', [], true],
+  ] as const)('rejects %s before forwarding tool history', async (_kind, tail, duplicateCall) => {
+    let forwarded = 0
+    const ollama = await serve((_, response) => {
+      forwarded++
+      response.end(JSON.stringify({ done: true, message: { role: 'assistant', content: '42' } }))
+    })
+    const proxy = await startProxy(ollama)
+    const call = { id: 'sum-1', type: 'function', function: { name: 'sumar', arguments: '{"a":17,"b":25}' } }
+    const response = await fetch(route(proxy), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', messages: [
+        { role: 'user', content: 'Sumar' },
+        { role: 'assistant', tool_calls: duplicateCall ? [call, call] : [call] },
+        ...(tail[0]?.role === 'user' ? [] : [{ role: 'tool', tool_call_id: 'sum-1', content: '42' }]),
+        ...tail,
+      ] }),
+    })
+    expect(response.status).toBe(400)
+    expect(await response.text()).toContain('invalid_tool_history')
+    expect(forwarded).toBe(0)
+  })
+
+  it('correlates distinct results in a batch and permits the same provider ID in a later batch', async () => {
+    let forwarded: Record<string, unknown> = {}
+    const ollama = await serve(async (request, response) => {
+      forwarded = await captureRequest(request)
+      response.end(JSON.stringify({ done: true, message: { role: 'assistant', content: '92' } }))
+    })
+    const proxy = await startProxy(ollama)
+    const call = (id: string, name: string) => ({ id, type: 'function', function: { name, arguments: '{}' } })
+    const result = (tool_call_id: string, content: string) => ({ role: 'tool', tool_call_id, content })
+    const response = await fetch(route(proxy), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', messages: [
+        { role: 'user', content: 'Calculate' },
+        { role: 'assistant', tool_calls: [call('one', 'sumar'), call('two', 'restar')] },
+        result('two', '8'), result('one', '42'),
+        { role: 'user', content: 'Now multiply' },
+        { role: 'assistant', tool_calls: [call('one', 'multiplicar')] },
+        result('one', '92'),
+      ] }),
+    })
+    expect(response.status).toBe(200)
+    await response.text()
+    expect((forwarded['messages'] as { role: string }[]).filter(message => message.role === 'tool')).toEqual([
+      { role: 'tool', tool_name: 'restar', content: '8' },
+      { role: 'tool', tool_name: 'sumar', content: '42' },
+      { role: 'tool', tool_name: 'multiplicar', content: '92' },
+    ])
+  })
+
   it.each([false, true])('rejects an unoffered native call in a batch (stream=%s)', async (stream) => {
     const valid = { function: { name: 'sumar', arguments: { a: 1, b: 2 } } }
     const invalid = { function: { name: 'not_offered', arguments: {} } }
