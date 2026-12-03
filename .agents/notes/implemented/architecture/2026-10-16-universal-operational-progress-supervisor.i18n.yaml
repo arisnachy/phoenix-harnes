@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-10-16-universal-operational-progress-supervisor.md
+2026-10-16-universal-operational-progress-supervisor.md: eb29e2ff0b02866ebc8a76a2951d3276f802c988
+2026-10-16-universal-operational-progress-supervisor.zh.md: 04848e494a0b3e9cc9b30a67993becf37f48dc16
