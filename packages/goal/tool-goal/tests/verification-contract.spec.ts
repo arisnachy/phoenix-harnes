@@ -29,16 +29,20 @@ describe('verification contract', () => {
     ]))
   })
 
-  it('keeps universal risk obligations on non-software work without forcing software-only edges', () => {
+  it('retains report provenance without forcing software-only edges', () => {
     const contract = buildVerificationContract('Write a concise executive summary of the attached report.')
     expect(contract.softwareLike).toBe(false)
+    expect(contract.requiresBuilderTestAudit).toBe(false)
     expect(contract.criteria.map(item => item.id)).toEqual([
       'REQ-ROOT',
       'RISK-AMBIGUITY',
       'RISK-SCOPE-ASSUMPTIONS',
       'RISK-LIMITATIONS',
       'RISK-REPORT-INTEGRITY',
+      'EDGE-PROVENANCE',
     ])
+    expect(contract.criteria.find(item => item.id === 'EDGE-PROVENANCE'))
+      .toMatchObject({ mandatory: true, source: 'edge' })
   })
 
   it('audits alternatives and independent numbers for non-code planning', () => {
