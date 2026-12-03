@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-03-healthia-continuity-context.zh.md)
+
 PHOENIX remains universal; changes are confined to the optional local HealthIA clinical pilot.
 
 ## Problem
