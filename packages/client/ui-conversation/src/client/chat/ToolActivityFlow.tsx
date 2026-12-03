@@ -856,6 +856,11 @@ const evidenceLabels = {
   oracle: 'ORÁCULO · Investigación y pronóstico científico',
   healthia: 'Tarjeta clínica de HealthIA',
 } as const
+const evidenceFlowKinds = {
+  sports: 'sports-evidence',
+  oracle: 'oracle-evidence',
+  healthia: 'healthia-evidence',
+} as const
 
 /** Tool-backed evidence remains in the conversation, never a tool disclosure. */
 function EvidenceSurface({ kind, blocks, inputActions }: {
@@ -863,7 +868,7 @@ function EvidenceSurface({ kind, blocks, inputActions }: {
   readonly blocks: readonly GenerativeUiBlock[]
   readonly inputActions: ChatViewSlotProps['inputActions']
 }) {
-  return <section data-chat-flow-kind={kind + '-evidence'} aria-label={evidenceLabels[kind]}>
+  return <section data-chat-flow-kind={evidenceFlowKinds[kind]} aria-label={evidenceLabels[kind]}>
     {blocks.map((block, index) => <GenerativeUi key={index} block={block}
       onAction={(prompt, mode) => {
         inputActions.setDraft(prompt)

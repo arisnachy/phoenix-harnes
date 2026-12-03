@@ -482,6 +482,7 @@ describe('chat tool activity grouping', () => {
       content:[{ type:'text' as const,text:JSON.stringify({ uiBlocks:[card] }) }] }
     renderChat([user(1,'Kira, muestra los juegos de hoy'),tool,assistantWithReasoning(4)])
     const sports=screen.getByRole('region',{ name:'Panel deportivo de Kira' })
+    expect(sports.getAttribute('data-chat-flow-kind')).toBe('sports-evidence')
     expect(sports.querySelector('[data-generative-ui="sports_game_card"]')).toBeTruthy()
     expect(sports.textContent).toContain('Rays @ Brewers')
     expect(screen.getAllByRole('button',{ name:'Tools' })).toHaveLength(1)
