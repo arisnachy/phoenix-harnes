@@ -658,6 +658,23 @@ export async function relayNativeOllamaChat(
     }
     const decoder = new TextDecoder()
     let buffer = ''
+    const acceptDecoded = (decoded: string): void => {
+      // A transport read can include multiple complete events. Apply the limit
+      // to each raw line and its unfinished prefix, not the transport chunk.
+      for (let start = 0; start < decoded.length;) {
+        const newline = decoded.indexOf('\n', start)
+        const end = newline < 0 ? decoded.length : newline
+        if (buffer.length + end - start > 1_048_576) {
+          throw new NativeOllamaChatError('Un evento de Ollama excedió el límite de tamaño.', 502, 'oversized_ollama_event')
+        }
+        buffer += decoded.slice(start, end)
+        if (newline < 0) break
+        const line = buffer.trim()
+        buffer = ''
+        if (line.length > 0) onChunk(JSON.parse(line) as NativeChatChunk)
+        start = newline + 1
+      }
+    }
     const previousTerminal: NativeChatChunk | undefined = terminal
     const previousTextLength = visibleText.length
     const previousToolCount = toolCalls.length
@@ -667,19 +684,10 @@ export async function relayNativeOllamaChat(
         const { done, value } = await reader.read()
         if (done) break
         if (value.byteLength > 0) onUpstreamActivity?.()
-        buffer += decoder.decode(value, { stream: true })
-        if (buffer.length > 1_048_576) {
-          throw new NativeOllamaChatError('Un evento de Ollama excedió el límite de tamaño.', 502, 'oversized_ollama_event')
-        }
-        while (true) {
-          const newline = buffer.indexOf('\n')
-          if (newline < 0) break
-          const line = buffer.slice(0, newline).trim()
-          buffer = buffer.slice(newline + 1)
-          if (line.length > 0) onChunk(JSON.parse(line) as NativeChatChunk)
-        }
+        acceptDecoded(decoder.decode(value, { stream: true }))
       }
-      const tail = (buffer + decoder.decode()).trim()
+      acceptDecoded(decoder.decode())
+      const tail = buffer.trim()
       if (tail.length > 0) onChunk(JSON.parse(tail) as NativeChatChunk)
       if (terminal === undefined) {
         throw new NativeOllamaChatError('La transmisión de Ollama terminó sin evento final.', 502, 'ollama_truncated_stream')
