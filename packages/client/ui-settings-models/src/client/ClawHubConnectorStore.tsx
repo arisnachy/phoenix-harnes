@@ -142,7 +142,7 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
     ).finally(() => { setGatewaySaving(false) })
   }
 
-  const fresh = (items ?? []).filter(item => !duplicate(item, connectedIds))
+  const fresh = (items ?? []).filter(item => item.installed || !duplicate(item, connectedIds))
     .sort((left, right) => Number(right.installed) - Number(left.installed))
   const hidden = (items?.length ?? 0) - fresh.length
   const familyLabel = (value: ClawHubFamily): string => value === 'skill'
@@ -158,8 +158,8 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
   }
 
   const installNative = (item: ClawHubCatalogItem): void => {
-    if (item.family === 'skill' || busy !== null || installPackage === undefined
-      || runtime?.openclaw !== 'available') return
+    if (item.family === 'skill' || item.installed || installedPlugins.includes(item.name)
+      || busy !== null || installPackage === undefined || runtime?.openclaw !== 'available') return
     setBusy(item.name)
     setNotice('')
     void installPackage({ name: item.name, family: item.family }).then(
@@ -251,9 +251,9 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
                 <div className={css.toolbar}>
                   <button className={css.compactButton} type="button"
                     disabled={busy !== null || installPackage === undefined
-                      || runtime?.openclaw !== 'available' || installedPlugins.includes(item.name)}
+                      || runtime?.openclaw !== 'available' || item.installed || installedPlugins.includes(item.name)}
                     onClick={() => { installNative(item) }}>
-                    {installedPlugins.includes(item.name) ? t('storeNativeInstalledStatus')
+                    {item.installed || installedPlugins.includes(item.name) ? t('storeNativeInstalledStatus')
                       : busy === item.name ? t('storeInstalling') : t('storeNativeInstall')}
                   </button>
                   {runtime?.openclaw !== 'available' ? (

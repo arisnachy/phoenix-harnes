@@ -119,3 +119,72 @@ it('does not request a permission for a tool the Host has not imported', async (
   expect(screen.getByText('storeRoutingMissingToken')).toBeTruthy()
   expect(screen.getByText('storePluginNeedsRuntime')).toBeTruthy()
 })
+
+it('shows installed native-duplicate resources without offering another installation', async () => {
+  const standard = result('fixture-plugin')
+  const alreadyInstalled = {
+    ...standard.items[0]!,
+    name: 'fixture-owner/google-workspace', displayName: 'Installed workspace fixture', installed: true,
+  }
+  const client = registry(async () => ({
+    ...standard,
+    items: [...standard.items, alreadyInstalled,
+      { ...alreadyInstalled, name: 'new-owner/google-workspace', displayName: 'Uninstalled workspace fixture', installed: false }],
+  }))
+  const install = vi.fn(async (): Promise<never> => { throw new Error('Unexpected installation') })
+  client.clawHubInstallPackage = install
+  render(<ClawHubConnectorStore registry={client} t={t} connectedIds={[]} />)
+  const item = await screen.findByText('Installed workspace fixture', { selector: 'strong' })
+  expect(item.closest('article')?.querySelector('button')?.disabled).toBe(true)
+  expect(screen.queryByText('Uninstalled workspace fixture')).toBeNull()
+  expect((await screen.findByRole('button', { name: 'storeNativeInstalledStatus' })).hasAttribute('disabled')).toBe(true)
+  expect(install).not.toHaveBeenCalled()
+})
+
+it('increases the requested page only to the catalog cap', async () => {
+  const standard = result('fixture-plugin')
+  const catalog = vi.fn<NonNullable<McpRegistryClient['clawHubCatalog']>>(async ({ limit = 0 }) => ({
+    ...standard,
+    items: Array.from({ length: limit }, (_, index) => ({
+      ...standard.items[0]!, name: 'fixture-' + index, displayName: 'Fixture ' + index,
+    })),
+  }))
+  render(<ClawHubConnectorStore registry={registry(catalog)} t={t} connectedIds={[]} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'storeShowMore' }))
+  await screen.findByText('Fixture 47', { selector: 'strong' })
+  fireEvent.click(screen.getByRole('button', { name: 'storeShowMore' }))
+  await screen.findByText('Fixture 59', { selector: 'strong' })
+  expect(screen.queryByRole('button', { name: 'storeShowMore' })).toBeNull()
+  expect(catalog.mock.calls.map(([params]) => params.limit)).toEqual([24, 48, 60])
+})
+
+it.each([false, true])('reports the simulated skill install outcome (success: %s)', async (success) => {
+  const base = result('fixture-skill')
+  const client = registry(async ({ family }) => ({
+    ...base, family,
+    items: family === 'skill' ? [{ ...base.items[0]!, family }] : [],
+  }))
+  const install: NonNullable<McpRegistryClient['clawHubInstallSkill']> = async (request) => {
+    if (!success) throw new Error('Synthetic installation failure')
+    return { ...request, status: 'installed-skill', detail: 'Synthetic receipt' }
+  }
+  client.clawHubInstallSkill = vi.fn(install)
+  render(<ClawHubConnectorStore registry={client} t={t} connectedIds={[]} />)
+  fireEvent.click(screen.getByRole('button', { name: 'storeSkills' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'storeInstall' }))
+  expect(await screen.findByText(success ? 'storeInstalled' : 'storeInstallFailed')).toBeTruthy()
+  expect(client.clawHubInstallSkill).toHaveBeenCalledExactlyOnceWith({ name: 'fixture-skill', family: 'skill' })
+})
+
+it.each([false, true])('reports the simulated local CLI preparation outcome (success: %s)', async (success) => {
+  const client = registry(async () => result('fixture-plugin'))
+  const prepare: NonNullable<McpRegistryClient['prepareClawHubCli']> = async () => {
+    if (!success) throw new Error('Synthetic CLI failure')
+    return runtime
+  }
+  client.prepareClawHubCli = vi.fn(prepare)
+  render(<ClawHubConnectorStore registry={client} t={t} connectedIds={[]} />)
+  fireEvent.click(screen.getByRole('button', { name: 'storeCliRepair' }))
+  expect(await screen.findByText(success ? 'storeCliRepairSuccess' : 'storeCliRepairError')).toBeTruthy()
+  expect(client.prepareClawHubCli).toHaveBeenCalledOnce()
+})
