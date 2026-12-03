@@ -1,3 +1,4 @@
+import { clearTimeout, setTimeout } from 'node:timers'
 import { describe, expect, it, vi } from 'vitest'
 import { projectEuropePmcRecords, searchEuropePmc, createScholarlySearchTool } from '../src/scholarly.ts'
 
@@ -48,16 +49,19 @@ describe('Europe PMC official scholarly metadata', () => {
       cancel() { cancelled = true },
     })
     const fetcher = vi.fn(async () => new Response(stream))
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let cancelDeadline: (() => void) | undefined
     try {
       const result = await Promise.race([
         searchEuropePmc('Artemis publications', 3, undefined, fetcher as typeof fetch),
-        new Promise<undefined>((resolve) => { timer = setTimeout(resolve, 75) }),
+        new Promise<undefined>((resolve) => {
+          const timer = setTimeout(() => { resolve(undefined) }, 75)
+          cancelDeadline = () => { clearTimeout(timer) }
+        }),
       ])
       expect(result).toMatchObject({ state: 'unavailable', records: [], error: 'provider response exceeded safe length' })
       expect(cancelled).toBe(true)
     } finally {
-      clearTimeout(timer)
+      cancelDeadline?.()
       if (!cancelled) handle?.close()
     }
   })
