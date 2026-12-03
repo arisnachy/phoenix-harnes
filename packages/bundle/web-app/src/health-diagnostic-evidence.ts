@@ -50,7 +50,31 @@ export interface StudyEvidenceInput {
  * @param input - Study modality, original-source review status and optional observations.
  * @returns Sanitized evidence receipt with provenance, review state and non-validation flags.
  */
-export function evaluateStudyEvidence(input:StudyEvidenceInput) {
+export function evaluateStudyEvidence(input:StudyEvidenceInput): {
+  modality: StudyModality
+  modalityLabel: string
+  sourceMime: string
+  customModality: string | null
+  family: string
+  nativeSourceFormat: string
+  sourceRequirement: string
+  sourceModalityRecognized: boolean
+  nativeStudyDataParsed: boolean
+  sourceFileMayBeIncomplete: boolean
+  sourceReviewedByClinician: boolean
+  evidenceState: StudyEvidenceState
+  observations: string
+  preliminaryInterpretation: string
+  studyContext: string
+  criticalConcern: string
+  aiImageInterpreted: boolean
+  aiModelId: null
+  automatedDiagnosis: boolean
+  diagnosticValidation: 'NOT_VALIDATED'
+  originalSeriesVerified: boolean
+  limitations: string[]
+  notice: string
+} {
   const modality=String(input.modality) as StudyModality
   if(!Object.hasOwn(STUDY_MODALITIES,modality))throw new Error('Modalidad diagnóstica no admitida')
   const sourceMime=String(input.sourceMime)
