@@ -15,38 +15,54 @@ const txt=(x:unknown,n=120):string=>typeof x==='string'||typeof x==='number'?
 const id=(x:unknown)=>/^\d{1,18}$/u.test(String(x??''))?String(x):''
 const abbr=(x:unknown)=>/^[A-Z]{2,4}$/u.test(String(x??''))?String(x):''
 const localized=(x:unknown)=>txt(o(x).default??o(x).en??x)
+/**
+ * Validate a real calendar date without permitting rollover.
+ * @param s - Candidate YYYY-MM-DD date.
+ * @returns Whether the date is canonical and valid.
+ */
 export const validHockeyDate=(s:string):boolean=>/^\d{4}-\d{2}-\d{2}$/u.test(s)&&
   Number.isFinite(Date.parse(s+'T00:00:00Z'))&&
   new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s
+/** Official game identity, schedule, state, teams and venue. */
 export type HockeyFixture={id:string;date:string;state:string;season:string;
   home:{id:string;abbrev:string;name:string};away:{id:string;abbrev:string;name:string};
   venue:string}
+/** Observed skater or goalie profile with explicit provider identity and unconfirmed starter status. */
 export type HockeyPlayer={id:string;team:string;name:string;role:'forward'|'defense'|'goalie';
   stats:Record<string,string>;last5:Array<{date:string;summary:string}>;
   starterConfirmed:false;idProvider?:'NHL'|'ESPN';
   /** NHL athlete ID only, never ESPN ID: up to 20 regular-season games. */
   last20?:NhlGameHistory[];homeRoadSplits?:NhlGameSplits}
+/** Source retrieval receipt recording URL, observation time and missing or failed evidence. */
 export type HockeyEvidenceSource={url:string;status:'verified'|'missing'|'error';checkedAt:string;
   error?:string}
+/** Exact-event bookmaker market observation that remains unapproved pending review. */
 export type HockeyMarket={bookmaker:string;market:string;selection:string;point:number|null;
   odds:number;updatedAt:string;verifiedEvent:true;approved:false;reason:string}
+/** Completed team game with opponent, score, location and known or unknown finish type. */
 export type HockeyTeamGame={date:string;opponent:string;goalsFor:number;
   goalsAgainst:number;outcome:'REG'|'OT'|'SO'|'unknown';location:'home'|'away'}
+/** Recent team results, rest and regulation versus extra-time outcomes. */
 export type HockeyTeamForm={games:number;wins:number;losses:number;
   regulationWins?:number;regulationLosses?:number;
   overtimeWins?:number;shootoutWins?:number;extraTimeLosses?:number;
   outcomeUnknown?:number;
   homeGames:number;awayGames:number;restHours:number|null;
   last5:HockeyTeamGame[];last10:HockeyTeamGame[];last20:HockeyTeamGame[]}
+/** Power-play and penalty-kill percentages, with null for missing observations. */
 export type NhlSpecialTeamsSide={powerPlayPct:number|null;penaltyKillPct:number|null}
+/** Official two-team special-teams evidence and completeness receipt. */
 export type NhlSpecialTeams={
   home:NhlSpecialTeamsSide;away:NhlSpecialTeamsSide
   complete:boolean;source:'NHL Stats REST';checkedAt:string
 }
+/** Observed season-level shots and goals for and against per game. */
 export type NhlTeamShots={shotsForPerGame:number|null;shotsAgainstPerGame:number|null;
   goalsForPerGame:number|null;goalsAgainstPerGame:number|null}
+/** Official team-summary shot and goal rates with source and completeness metadata. */
 export type NhlOfficialShots={home:NhlTeamShots;away:NhlTeamShots;
   complete:boolean;source:'NHL Stats REST team/summary';checkedAt:string}
+/** Exact-game research dossier combining source receipts, player and team evidence, and market observations. */
 export type HockeyDossier={fixture:HockeyFixture;checkedAt:string;sources:HockeyEvidenceSource[];
   specialTeams:NhlSpecialTeams;officialShots:NhlOfficialShots;
   advanced:NhlMoneyPuckEvidence;
@@ -100,6 +116,13 @@ function parseGame(v:unknown):HockeyFixture|null{
   return{id:gameId,date,state:txt(g.gameState,18),season:txt(g.season,12),
     home,away,venue:localized(g.venue)||'Estadio no verificado'}
 }
+/**
+ * Retrieve the official NHL schedule for one date without asserting worldwide coverage.
+ * @param date - Requested calendar date in YYYY-MM-DD format.
+ * @param fetcher - Injected or default HTTP fetch implementation.
+ * @param now - Reference observation time in milliseconds since the Unix epoch.
+ * @returns Date-scoped game list and source receipts.
+ */
 export async function nhlSlate(date:string,fetcher:typeof fetch=fetch,now=Date.now()):
   Promise<{date:string;games:HockeyFixture[];sources:HockeyEvidenceSource[];globalCoverage:false}>{
   if(!validHockeyDate(date))throw Error('Fecha NHL inválida')
@@ -110,8 +133,14 @@ export async function nhlSlate(date:string,fetcher:typeof fetch=fetch,now=Date.n
   return{date,games:[...unique.values()].sort((a,b)=>a.date.localeCompare(b.date)),
     sources,globalCoverage:false}
 }
-/** Only league-reported percentages count; shots, roster entries and goals
+/**
+ * Only league-reported percentages count; shots, roster entries and goals
  * do NOT substitute for PP/PK or for private 5v5 xG / GSAx.
+ * @param fixture - Home and away team identities from the selected fixture.
+ * @param powerplay - Untrusted official power-play statistics response.
+ * @param penaltykill - Untrusted official penalty-kill statistics response.
+ * @param now - Reference observation time in milliseconds since the Unix epoch.
+ * @returns Team percentages and completeness indicator.
  */
 export function parseNhlSpecialTeams(
   fixture:Pick<HockeyFixture,'home'|'away'>,
@@ -140,7 +169,13 @@ export function parseNhlSpecialTeams(
   ].every(value=>value!==null),source:'NHL Stats REST',
     checkedAt:new Date(now).toISOString()}
 }
-/** NHL team-season shot rates; these are NOT expected goals or 5v5-only rates. */
+/**
+ * NHL team-season shot rates; these are NOT expected goals or 5v5-only rates.
+ * @param fixture - Home and away team identities from the selected fixture.
+ * @param payload - Untrusted official team-summary response.
+ * @param now - Reference observation time in milliseconds since the Unix epoch.
+ * @returns Team shot and goal rates with missing data preserved.
+ */
 export function parseNhlOfficialShots(
   fixture:Pick<HockeyFixture,'home'|'away'>,payload:unknown,now=Date.now(),
 ):NhlOfficialShots{
@@ -353,7 +388,17 @@ function dashboard(d:Omit<HockeyDossier,'uiBlock'>):HockeyDossier['uiBlock']{
     note:'Investigación descriptiva; no predicción calibrada ni ticket aprobado. '+
       'Moneyline puede incluir OT/SO, pero 3-way regulation se liquida a los 60 minutos.'}}
 }
-/** Investigate only a future NHL game ID appearing in official same-day slate. */
+/**
+ * Investigate only a future NHL game ID appearing in official same-day slate.
+ * @param date - Requested calendar date in YYYY-MM-DD format.
+ * @param gameId - Exact official NHL game identifier.
+ * @param fetcher - Injected or default HTTP fetch implementation.
+ * @param now - Reference observation time in milliseconds since the Unix epoch.
+ * @param quotes - Observed market outcomes for exact-event comparison.
+ * @param maxSkaters - Maximum number of skaters to research per team.
+ * @param deadlineAt - Absolute execution deadline in milliseconds since the Unix epoch.
+ * @returns Bounded game dossier with source and evidence limitations.
+ */
 export async function investigateNhl(date:string,gameId:string,fetcher:typeof fetch=fetch,
   now=Date.now(),quotes:MarketOutcome[]|Promise<MarketOutcome[]>=[],maxSkaters=8,
   deadlineAt=Number.POSITIVE_INFINITY):Promise<HockeyDossier>{
