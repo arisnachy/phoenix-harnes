@@ -169,6 +169,58 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(startCalls).toBe(0)
   })
 
+  it('rejects unsupported and malformed Strata inference before waking the backend', async () => {
+    const model = strataFixture()
+    let starts = 0
+    let dispatches = 0
+    let leases = 0
+    let payload: unknown
+    const backend = await serve(async (request, response) => {
+      dispatches += 1
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(Buffer.from(chunk))
+      payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'Listo' } }] }))
+    })
+    const baseUrl = `http://127.0.0.1:${port(backend)}/v1`
+    const manager = runtimeManager(model.id, async () => {
+      starts += 1
+      return baseUrl
+    })
+    const snapshot = manager.snapshot
+    manager.snapshot = () => ({ ...snapshot(), baseUrl })
+    manager.selectedModelMetadata = () => model
+    manager.acquireInference = () => {
+      leases += 1
+      return () => {}
+    }
+    const proxy = await startProxy(manager)
+    const request = (route: string, body: unknown) => fetch(`http://127.0.0.1:${port(proxy)}/v1${route}`, {
+      method: 'POST', headers: { [PHOENIX_LOCAL_MODEL_HEADER]: model.id },
+      body: JSON.stringify(body),
+    })
+    const messages = [{ role: 'user', content: 'Hola' }]
+    for (const [route, body, status, errorType] of [
+      ['/responses', { input: 'Hola' }, 404, 'phoenix_local_unsupported_route'],
+      ['/chat/completions', {}, 400, 'phoenix_local_invalid_request'],
+      ['/chat/completions', { messages: 'Hola' }, 400, 'phoenix_local_invalid_request'],
+      ['/chat/completions', { messages: [] }, 400, 'phoenix_local_invalid_request'],
+      ['/chat/completions', { messages, stream: 'true' }, 400, 'phoenix_local_invalid_request'],
+    ] as const) {
+      const rejected = await request(route, body)
+      expect(rejected.status, route + ': ' + JSON.stringify(body)).toBe(status)
+      await expect(rejected.json()).resolves.toMatchObject({ error: { type: errorType } })
+    }
+    expect({ starts, dispatches, leases }).toEqual({ starts: 0, dispatches: 0, leases: 0 })
+    const tools = [{ type: 'function', function: { name: 'clock' } }]
+    const accepted = await request('/chat/completions', { messages, tools })
+    expect(accepted.status).toBe(200)
+    await expect(accepted.json()).resolves.toMatchObject({ choices: [{ message: { content: 'Listo' } }] })
+    expect(payload).toMatchObject({ model: model.strataModelName, messages, tools })
+    expect({ starts, dispatches, leases }).toEqual({ starts: 1, dispatches: 1, leases: 1 })
+  })
+
   it('lets Strata repair its own stale backend before leasing the stream', async () => {
     const model = strataFixture()
     let active = 0

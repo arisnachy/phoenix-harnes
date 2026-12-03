@@ -73,12 +73,15 @@ function jsonResponse(response: ServerResponse, statusCode: number, payload: unk
   response.end(encoded)
 }
 
-function ggufChatStreamFlag(body: Uint8Array | undefined): boolean | undefined {
+function ggufChatStreamFlag(body: Uint8Array | undefined, isStrata: boolean): boolean | undefined {
   if (body === undefined || body.byteLength === 0) return undefined
   try {
     const parsed: unknown = JSON.parse(Buffer.from(body).toString('utf8'))
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
-    return (parsed as { stream?: unknown }).stream === true
+    const { messages, stream } = parsed as { messages?: unknown; stream?: unknown }
+    if (isStrata && (!Array.isArray(messages) || messages.length === 0
+      || (stream !== undefined && typeof stream !== 'boolean'))) return undefined
+    return stream === true
   } catch {
     return undefined
   }
@@ -277,14 +280,29 @@ async function forward(
       })
       return
     }
-    // Parse the stream flag before taking a slot or waking a cold GGUF model.
+    const isStrata = selected.backend === 'strata'
+    if (isStrata && request.method === 'POST' && route === '/responses') {
+      jsonResponse(response, 404, {
+        error: {
+          message: 'Strata admite /chat/completions, no /responses.',
+          type: 'phoenix_local_unsupported_route',
+        },
+      })
+      return
+    }
+    // Validate the request before taking a slot or waking a cold GGUF model.
     let ggufStreaming = false
     if (request.method === 'POST' && route === '/chat/completions'
-      && (selected.backend === 'llama-server' || selected.backend === 'strata')) {
-      const streamFlag = ggufChatStreamFlag(body)
+      && (selected.backend === 'llama-server' || isStrata)) {
+      const streamFlag = ggufChatStreamFlag(body, isStrata)
       if (streamFlag === undefined) {
         jsonResponse(response, 400, {
-          error: { message: 'Phoenix Local requiere un objeto JSON válido para el chat.', type: 'phoenix_local_invalid_request' },
+          error: {
+            message: isStrata
+              ? 'Strata requiere un JSON con mensajes y un valor booleano si se indica stream.'
+              : 'Phoenix Local requiere un objeto JSON válido para el chat.',
+            type: 'phoenix_local_invalid_request',
+          },
         })
         return
       }
@@ -311,7 +329,6 @@ async function forward(
       return
     }
     const isOllama = selected.backend === 'ollama'
-    const isStrata = selected.backend === 'strata'
     backendName = isOllama ? 'Ollama' : isStrata ? 'Strata' : 'llama-server'
     const nativeOllamaRequest = request.method === 'POST' && route === '/chat/completions' && isOllama
     const allowContinuation = request.headers['x-phoenix-local-auto-continue'] === '1'
