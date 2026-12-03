@@ -887,3 +887,71 @@ describe('scrubToolSchemas', () => {
     expect(scrubToolSchemas(out)).toBe(out)
   })
 })
+
+describe('narrow snapshot normalization boundaries', () => {
+  const advice = {
+    type: 'text',
+    text: 'Mientras trabajas, antes de usar una herramienta o cambiar de acción, escribe una sola frase breve para orientar.',
+  }
+  const message = { type: 'text', text: 'El usuario pidió verificar el estado.' }
+
+  it('normalizes only the matching live activity guidance in direct and spliced user rows', () => {
+    const retained = [message, null, 7, ['legacy'], { type: 'image' }, { type: 'text', text: 42 }]
+    const user = { source: { kind: 'user' }, content: [advice, ...retained] }
+    const plugin = { source: { kind: 'plugin' }, content: [advice] }
+    const shapes = [null, 'opaque', [], { source: null }, { source: [] }, { source: { kind: 'user' }, content: 'opaque' }]
+    const untouched = [
+      ...shapes.map(data => ({ type: 'user/message', data })),
+      ...[null, 'opaque', [], { inserted: 'opaque' }].map(data => ({ type: 'agent/inbox/spliced', data })),
+    ]
+    const rows = [
+      ...untouched,
+      { type: 'user/message', data: user },
+      { type: 'agent/inbox/spliced', data: { inserted: [user, plugin, ...shapes], removed: [] } },
+      { type: 'assistant/message', data: user },
+    ]
+    const normalized = normalizeSessionLog(rows.map(row => JSON.stringify(row)).join('\n'), ctx)
+    const expected = [
+      ...untouched,
+      { type: 'user/message', data: { ...user, content: retained } },
+      { type: 'agent/inbox/spliced', data: { inserted: [{ ...user, content: retained }, plugin, ...shapes], removed: [] } },
+      { type: 'assistant/message', data: user },
+    ]
+    expect(normalized).toBe(expected.map(row => JSON.stringify(row)).join('\n') + '\n')
+  })
+
+  it('normalizes only present approval deadline timestamps and keeps approval evidence', () => {
+    const rows = [
+      { type: 'approval/asked', data: { question: 'Example', deadline: null } },
+      { type: 'approval/asked', data: { choice: 'deny', deadline: { requestedAt: 123 } } },
+      { type: 'approval/asked', data: { choice: 'ask', deadline: { expiresAt: 456 } } },
+      { type: 'approval/resolved', data: { choice: 'deny', deadline: { expiresAt: 789 } } },
+    ]
+    const out = normalizeSessionLog(rows.map(row => JSON.stringify(row)).join('\n'), ctx)
+    expect(out).toContain('"deadline":null')
+    expect(out).toContain('"choice":"deny","deadline":{"requestedAt":0}')
+    expect(out).toContain('"choice":"ask","deadline":{"expiresAt":0}')
+    expect(out).toContain('"choice":"deny","deadline":{"expiresAt":789}')
+  })
+
+  it('keeps malformed reality envelopes and normalizes only numeric disk free bytes in a valid mixed fixture', () => {
+    const valid = '<phoenix_reality_context>'
+      + '{"device":{"disk":{"freeBytes":22,"totalBytes":170},"evidence":[{"disk":{"freeBytes":false}}]}}'
+      + '</phoenix_reality_context>'
+    const missingJson = '<phoenix_reality_context>not JSON</phoenix_reality_context>'
+    const incomplete = '<phoenix_reality_context>{"unclosed":true}'
+    const line = JSON.stringify({ method: 'session/update', params: { content: [valid, missingJson, incomplete] } })
+    const normalized = JSON.parse(normalizeStdout(line, ctx)) as { params: { content: string[] } }
+    expect(normalized.params.content).toEqual([
+      valid.replace('"freeBytes":22', '"freeBytes":0'), missingJson, incomplete,
+    ])
+  })
+
+  it('canonicalizes escaped cwd values inside serialized arrays without altering their sibling values', () => {
+    const windows = { sessionIds: [], cwd: String.raw`C:\work\phoenix-fixture` }
+    const value = JSON.stringify([{ path: windows.cwd + String.raw`\report.txt`, keep: 7 }])
+    const line = JSON.stringify({ method: 'session/update', params: { content: value } })
+    const normalized = JSON.parse(normalizeStdout(line, windows)) as { params: { content: string } }
+    expect(JSON.parse(normalized.params.content)).toEqual([{ path: '{{cwd}}/report.txt', keep: 7 }])
+  })
+})
