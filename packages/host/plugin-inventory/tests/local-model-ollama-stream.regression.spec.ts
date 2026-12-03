@@ -1,8 +1,9 @@
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
+import { LocalInferenceAdmissionError, localInferenceAdmission } from '../src/local-model/inference-admission.js'
 import { createOllamaToolFallback } from '../src/local-model/ollama-tool-fallback.ts'
 import { startPhoenixLocalProxy } from '../src/local-model/proxy.js'
 import type { LocalModelRuntimeManager } from '../src/local-model/manager.js'
@@ -115,6 +116,35 @@ afterEach(async () => {
 })
 
 describe('Phoenix Local Ollama native chat compatibility', () => {
+  it('rejects malformed Ollama envelopes before memory admission but still admits valid requests', async () => {
+    const cold = manager('http://127.0.0.1:1/v1')
+    const start = vi.spyOn(cold, 'ensureRunning')
+    const admit = vi.spyOn(localInferenceAdmission, 'acquire').mockRejectedValue(
+      new LocalInferenceAdmissionError('memory-pressure', 'Synthetic memory pressure'),
+    )
+    try {
+      const proxy = await startPhoenixLocalProxy(Promise.resolve(cold), { port: 0 })
+      servers.push(proxy)
+      const send = (body: string) => fetch(route(proxy), {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body,
+      })
+      for (const body of ['{"messages":', '{"messages":"hola"}', '[]']) {
+        const result = await send(body)
+        expect(result.status).toBe(400)
+        expect(await result.json()).toMatchObject({ error: { type: 'invalid_request' } })
+      }
+      expect(admit).not.toHaveBeenCalled()
+
+      const valid = await send(JSON.stringify({ messages: [{ role: 'user', content: 'hola' }] }))
+      expect(valid.status).toBe(429)
+      expect(await valid.json()).toMatchObject({ error: { type: 'phoenix_local_memory_pressure' } })
+      expect(admit).toHaveBeenCalledTimes(1)
+      expect(start).not.toHaveBeenCalled()
+    } finally {
+      admit.mockRestore()
+    }
+  })
+
   it.each(['{"messages":', '[]'])('rejects a malformed GGUF chat body without waking the backend: %s', async (body) => {
     let starts = 0
     const cold = manager('http://127.0.0.1:1/v1', 'gemma-4-e2b-it-q4-0')

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
 import { rewriteOllamaOpenAiBody } from '../src/local-model/proxy.js'
-import { toNativeOllamaChat, estimateNativePromptTokens, observeNativePromptTokens } from '../src/local-model/ollama-native-chat.js'
+import { parseNativeOllamaEnvelope, toNativeOllamaChat, estimateNativePromptTokens, observeNativePromptTokens } from '../src/local-model/ollama-native-chat.js'
 
 const qwen = getLocalModel('qwen3.5-2b-ollama-q4-k-m')
 const native = getLocalModel('gemma-4-e2b-it-q4-0')
@@ -22,13 +22,13 @@ describe('Phoenix Local Ollama proxy', () => {
   it('honors native off, enabled, model-defined levels and Ollama default', () => {
     if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
     const request = encode({ model: 'phoenix-local', messages: [{ role: 'user', content: 'hola' }] })
-    const high = toNativeOllamaChat(request, qwen, false, 'high')
+    const high = toNativeOllamaChat(parseNativeOllamaEnvelope(request), qwen, false, 'high')
     expect(high.payload.think).toBe('high')
     expect((high.payload.options as { num_ctx: number }).num_ctx).toBeLessThanOrEqual(qwen.contextWindow)
     expect((high.payload.options as { num_ctx: number }).num_ctx).toBeGreaterThanOrEqual(4096)
-    expect(toNativeOllamaChat(request, qwen, false, true).payload.think).toBe(true)
-    expect(toNativeOllamaChat(request, qwen, false, false).payload.think).toBe(false)
-    expect(toNativeOllamaChat(request, qwen, false, null).payload).not.toHaveProperty('think')
+    expect(toNativeOllamaChat(parseNativeOllamaEnvelope(request), qwen, false, true).payload.think).toBe(true)
+    expect(toNativeOllamaChat(parseNativeOllamaEnvelope(request), qwen, false, false).payload.think).toBe(false)
+    expect(toNativeOllamaChat(parseNativeOllamaEnvelope(request), qwen, false, null).payload).not.toHaveProperty('think')
   })
 
   it('maps the generic Phoenix model to the installed tag while preserving tool calls and streaming', () => {
@@ -101,7 +101,7 @@ describe('Phoenix Local Ollama proxy', () => {
       model: 'phoenix-local', max_tokens: 512,
       messages: [{ role: 'user', content: 'This is long. '.repeat(8_000) }],
     })
-    expect(() => toNativeOllamaChat(payload, small, false, false)).toThrow(/tokens/)
+    expect(() => toNativeOllamaChat(parseNativeOllamaEnvelope(payload), small, false, false)).toThrow(/tokens/)
   })
 })
 

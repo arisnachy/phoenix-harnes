@@ -5,7 +5,7 @@ import { getLocalModel } from './catalog.js'
 import { LocalInferenceAdmissionError, localInferenceAdmission, type InferenceAdmissionLease } from './inference-admission.js'
 import { getStrataRuntimeStatus, runStrataBenchmark } from './strata-runtime.ts'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
-import { NativeOllamaChatError, nativePromptTokensPerChar, relayNativeOllamaChat, toNativeOllamaChat, getNativeLocalMetrics } from './ollama-native-chat.js'
+import { NativeOllamaChatError, nativePromptTokensPerChar, parseNativeOllamaEnvelope, relayNativeOllamaChat, toNativeOllamaChat, getNativeLocalMetrics } from './ollama-native-chat.js'
 
 /** Stable loopback port exposed to the normal Phoenix LLM provider. */
 export const PHOENIX_LOCAL_PROXY_PORT = 17_842
@@ -299,6 +299,7 @@ async function forward(
       return
     }
     const isStrata = selected.backend === 'strata'
+    const isOllama = selected.backend === 'ollama'
     if (isStrata && request.method === 'POST' && route === '/responses') {
       jsonResponse(response, 404, {
         error: {
@@ -326,6 +327,8 @@ async function forward(
       }
       ggufStreaming = streamFlag
     }
+    const ollamaEnvelope = request.method === 'POST' && route === '/chat/completions' && isOllama
+      ? parseNativeOllamaEnvelope(body) : undefined
     if (request.method === 'POST' && (route === '/chat/completions' || route === '/responses')) {
       admission = await localInferenceAdmission.acquire({
         profile: { key: selected.id, reservationBytes: body?.byteLength ?? 0 },
@@ -346,9 +349,7 @@ async function forward(
       })
       return
     }
-    const isOllama = selected.backend === 'ollama'
     backendName = isOllama ? 'Ollama' : isStrata ? 'Strata' : 'llama-server'
-    const nativeOllamaRequest = request.method === 'POST' && route === '/chat/completions' && isOllama
     const allowContinuation = request.headers['x-phoenix-local-auto-continue'] === '1'
     const admittedThinking = admittedRuntime.thinking === undefined ? false : admittedRuntime.thinking
     const currentOllamaModel = () => {
@@ -358,11 +359,11 @@ async function forward(
       }
       return model
     }
-    // Check the latest native context and request shape before waking a cold
-    // model; its inventory may have refreshed while waiting for admission.
-    const admittedOllamaModel = nativeOllamaRequest ? currentOllamaModel() : undefined
-    let nativeChat = admittedOllamaModel === undefined
-      ? undefined : toNativeOllamaChat(body, admittedOllamaModel, allowContinuation, admittedThinking)
+    // Validate the request against current capabilities and memory only after
+    // admission: the selected model inventory may have refreshed while queued.
+    const admittedOllamaModel = ollamaEnvelope === undefined ? undefined : currentOllamaModel()
+    let nativeChat = ollamaEnvelope === undefined || admittedOllamaModel === undefined
+      ? undefined : toNativeOllamaChat(ollamaEnvelope, admittedOllamaModel, allowContinuation, admittedThinking)
     // Strata recovery may stop and replace its own stale backend. Don't take
     // the active-stream lease until that recovery has succeeded; the global
     // admission slot still serializes chat and benchmark work during startup.
@@ -398,10 +399,10 @@ async function forward(
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
     // Inventory can update the allocation or capabilities without changing the
     // selected ID during startup. Never dispatch a request using a stale plan.
-    if (admittedOllamaModel !== undefined) {
+    if (admittedOllamaModel !== undefined && ollamaEnvelope !== undefined) {
       const startedOllamaModel = currentOllamaModel()
       if (startedOllamaModel !== admittedOllamaModel || thinking !== admittedThinking) {
-        nativeChat = toNativeOllamaChat(body, startedOllamaModel, allowContinuation, thinking)
+        nativeChat = toNativeOllamaChat(ollamaEnvelope, startedOllamaModel, allowContinuation, thinking)
       }
     }
     const forwardedBody = nativeChat === undefined

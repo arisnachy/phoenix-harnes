@@ -152,19 +152,15 @@ function toolCallsOf(value: unknown): Array<Record<string, unknown>> {
   })
 }
 
+type NativeOllamaEnvelope = Record<string, unknown> & { messages: unknown[] }
+
 /**
- * Convert the stable OpenAI chat envelope to the native Ollama wire.
+ * Parse the model-independent envelope before taking an inference slot.
  * @param raw - Incoming JSON bytes from pi-ai.
- * @param model - Selected locally installed Ollama catalog entry.
- * @returns Validated native Ollama chat request honoring the selected thinking mode.
+ * @returns The request with an array of messages.
  */
-export function toNativeOllamaChat(
-  raw: Uint8Array<ArrayBuffer> | undefined,
-  model: LocalModelCatalogEntry,
-  allowContinuation = false,
-  thinking: LocalThinking = false,
-): NativeBridgeRequest {
-  if (raw === undefined || model.backend !== 'ollama') {
+export function parseNativeOllamaEnvelope(raw: Uint8Array<ArrayBuffer> | undefined): NativeOllamaEnvelope {
+  if (raw === undefined) {
     throw new NativeOllamaChatError('Modelo local incompatible.', 400, 'invalid_model')
   }
   let decoded: unknown
@@ -174,6 +170,26 @@ export function toNativeOllamaChat(
   const request = record(decoded)
   if (request === undefined || !Array.isArray(request['messages'])) {
     throw new NativeOllamaChatError('Se requiere una lista de mensajes.', 400, 'invalid_request')
+  }
+  return request as NativeOllamaEnvelope
+}
+
+/**
+ * Convert the stable OpenAI chat envelope to the native Ollama wire.
+ * @param request - Validated incoming chat envelope.
+ * @param model - Selected locally installed Ollama catalog entry.
+ * @param allowContinuation - Whether bounded automatic continuation is enabled.
+ * @param thinking - Selected native thinking mode.
+ * @returns Validated native Ollama chat request honoring the selected thinking mode.
+ */
+export function toNativeOllamaChat(
+  request: NativeOllamaEnvelope,
+  model: LocalModelCatalogEntry,
+  allowContinuation = false,
+  thinking: LocalThinking = false,
+): NativeBridgeRequest {
+  if (model.backend !== 'ollama') {
+    throw new NativeOllamaChatError('Modelo local incompatible.', 400, 'invalid_model')
   }
   const offeredTools = request['tools']
   const toolChoice = request['tool_choice']
