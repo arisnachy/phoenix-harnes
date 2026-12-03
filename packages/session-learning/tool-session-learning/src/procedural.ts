@@ -1,8 +1,9 @@
 /** Evidence-backed procedural learning for Phoenix. */
 
 import type { Context } from '@phoenix-ai/cordis'
+import { cognitiveRow, createLessonMemoryStore } from './lesson-memory-store.ts'
 import { hasUnclearedGoal, learningOwnerSessionId } from './team-learning-context.ts'
-import type { CognitiveMemoryHit, CognitiveMemoryRecord } from '@phoenix-ai/dsh-session-learning'
+import type { CognitiveMemoryHit } from '@phoenix-ai/dsh-session-learning'
 import {
   decodeTaskFingerprint,
   fingerprintTask,
@@ -548,7 +549,9 @@ export function installProceduralLearning(
   ctx: Context,
   taskContext?: ProceduralTaskContextProvider,
 ): ProceduralLearningEngine {
-  const engine = new ProceduralLearningEngine(cognitiveStore(ctx))
+  const engine = new ProceduralLearningEngine(createLessonMemoryStore(ctx.learningMemory, [
+    'autobiographical', 'episodic', 'semantic', 'procedural', 'temporal',
+  ]))
   const trace = new ProceduralExperienceTrace()
   // A tool call is only an *attempt*. Teach reusable procedures from observed
   // non-error results, never failed, rejected or merely dispatched actions.
@@ -569,7 +572,10 @@ export function installProceduralLearning(
         let perSession = pendingTools.get(sessionId)
         if (!perSession) { perSession = new Map(); pendingTools.set(sessionId, perSession) }
         perSession.set(data.callId, data.name)
-        if (perSession.size > 128) perSession.delete(perSession.keys().next().value!)
+        if (perSession.size > 128) {
+          const oldest = perSession.keys().next()
+          if (oldest.done !== true) perSession.delete(oldest.value)
+        }
         return
       }
       if (eventType === 'tool/result' && isRecord(data)) {
@@ -669,48 +675,6 @@ export function installProceduralLearning(
     })
   })
   return engine
-}
-
-function cognitiveStore(ctx: Context): ProceduralMemoryStore {
-  return {
-    timeline(query = {}) {
-      return ctx.learningMemory.timeline({
-        ...query.projectId === undefined ? {} : { projectId: query.projectId },
-        ...query.sessionId === undefined ? {} : { sessionId: query.sessionId },
-        ...query.includeHistory === undefined ? {} : { includeHistory: query.includeHistory },
-      }).map(cognitiveRow)
-    },
-    async remember(input) {
-      await ctx.learningMemory.rememberCognitive({
-        sessionId: input.sessionId,
-        eventSeq: input.eventSeq,
-        kind: 'lesson',
-        layers: ['autobiographical', 'episodic', 'semantic', 'procedural', 'temporal'],
-        content: input.summary,
-        summary: input.summary,
-        sourceEventType: input.sourceEventType,
-        occurredAt: input.occurredAt,
-        subject: input.subject,
-        value: input.value,
-        confidence: input.confidence,
-        importance: input.importance,
-        ...input.projectId === undefined ? {} : { projectId: input.projectId },
-      })
-    },
-  }
-}
-
-function cognitiveRow(record: CognitiveMemoryRecord): ProceduralStoredMemory {
-  return {
-    summary: record.summary,
-    sessionId: record.sessionId,
-    status: record.status,
-    occurredAt: record.provenance.occurredAt,
-    sourceEventType: record.provenance.sourceEventType,
-    ...record.subject === undefined ? {} : { subject: record.subject },
-    ...record.value === undefined ? {} : { value: record.value },
-    ...record.projectId === undefined ? {} : { projectId: record.projectId },
-  }
 }
 
 /** Only successful observed tool results may teach an active workflow.

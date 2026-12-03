@@ -9,6 +9,8 @@ import SystemPrompt, { renderContextSnapshot } from '@phoenix-ai/dsh-system-prom
 import ToolRegistry from '@phoenix-ai/dsh-tools'
 import LearningMemoryService from '@phoenix-ai/dsh-session-learning'
 import * as plugin from '../src/index.ts'
+import { installAdaptiveLearning } from '../src/adaptive.ts'
+import { installProceduralLearning } from '../src/procedural.ts'
 
 const roots: string[] = []
 const runtimes = new Set<Fiber>()
@@ -42,6 +44,49 @@ async function createRuntime(memoryPath: string): Promise<{ ctx: Context; stop: 
 }
 
 describe('durable experiential recall across restart', () => {
+  it('preserves both policies, scopes and source events through a shared lesson store and restart', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'phoenix-lesson-store-'))
+    roots.push(root)
+    const path = join(root, 'lessons.jsonl')
+    const first = await createRuntime(path)
+    const adaptive = installAdaptiveLearning(first.ctx)
+    const procedural = installProceduralLearning(first.ctx)
+    const occurredAt = Date.now()
+
+    await adaptive.recordOutcome({
+      strategy: 'Check the generated index', evidence: 'A fixture index matched.',
+      outcome: 'success', sessionId: 'adaptive-lesson-session', eventSeq: 7,
+      occurredAt, projectId: 'project-a', sourceEventType: 'goal/verified',
+    })
+    await procedural.recordExperience({
+      title: 'Verify the generated receipt', trigger: 'Generated receipt',
+      scope: 'project-b', steps: ['Read the receipt'], evidence: 'A fixture receipt matched.',
+      verified: true, sessionId: 'procedural-lesson-session', eventSeq: 9, occurredAt, projectId: 'project-b',
+    })
+    await first.stop()
+
+    const { ctx } = await createRuntime(path)
+    const adaptiveRows = ctx.learningMemory.timeline({
+      sessionId: 'adaptive-lesson-session', projectId: 'project-a', includeHistory: true,
+    })
+    const proceduralRows = ctx.learningMemory.timeline({
+      sessionId: 'procedural-lesson-session', projectId: 'project-b', includeHistory: true,
+    })
+    expect(adaptiveRows).toHaveLength(1)
+    expect(proceduralRows).toHaveLength(1)
+    expect(adaptiveRows[0]).toMatchObject({
+      kind: 'lesson', layers: ['autobiographical', 'semantic', 'procedural', 'temporal'],
+      projectId: 'project-a', provenance: { sessionId: 'adaptive-lesson-session', sourceEventType: 'adaptive/goal/verified/success', eventSeq: 7 },
+    })
+    expect(proceduralRows[0]).toMatchObject({
+      kind: 'lesson', layers: ['autobiographical', 'episodic', 'semantic', 'procedural', 'temporal'],
+      projectId: 'project-b', provenance: { sessionId: 'procedural-lesson-session', eventSeq: 9 },
+    })
+    expect(ctx.learningMemory.timeline({ projectId: 'project-a', sessionId: 'procedural-lesson-session' })).toEqual([])
+    expect(installAdaptiveLearning(ctx).recommend({ projectId: 'project-b' })).toEqual([])
+    expect(installProceduralLearning(ctx).recommend({ projectId: 'project-b' })).toHaveLength(1)
+  })
+
   it('reloads a verified correction on request after restart and keeps provenance private', async () => {
     const root = await mkdtemp(join(tmpdir(), 'phoenix-learning-restart-'))
     roots.push(root)
