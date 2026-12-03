@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-09-phoenix-voice-orb-audio-unlock.zh.md)
+
 ## Problem
 The 158px floating Kira portrait was absolutely positioned above the composer, where it could overlap the latest user bubble. Independently, a browser refusing HTMLAudioElement.play() during an authorized Codex WebRTC response left no in-chat user gesture for resuming audio. An upstream Quicksilver v2 refusal or a post-connect `usage_check_failed` service rejection is a distinct server capability error and cannot be corrected by a visual change.
 
