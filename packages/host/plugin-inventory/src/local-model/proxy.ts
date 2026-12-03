@@ -1,4 +1,4 @@
-import { once } from 'node:events'
+import { addAbortListener, once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
@@ -167,6 +167,24 @@ function responseHeaders(source: Headers, target: ServerResponse): void {
       || name.toLowerCase() === 'connection') return
     target.setHeader(name, value)
   })
+}
+
+/**
+ * Stop waiting for a disconnected caller without cancelling the manager's
+ * shared startup. Another admitted request can wait on that same operation.
+ */
+async function waitForRuntimeStartup(manager: LocalModelRuntimeManager, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted()
+  const cancelled = Promise.withResolvers<never>()
+  const listener = addAbortListener(signal, () => {
+    const reason: unknown = signal.reason
+    cancelled.reject(reason instanceof Error ? reason : new DOMException('Local request cancelled', 'AbortError'))
+  })
+  try {
+    return await Promise.race([manager.ensureRunning(), cancelled.promise])
+  } finally {
+    listener[Symbol.dispose]()
+  }
 }
 
 async function forward(
@@ -349,7 +367,7 @@ async function forward(
     // the active-stream lease until that recovery has succeeded; the global
     // admission slot still serializes chat and benchmark work during startup.
     if (!isStrata) releaseInference = manager.acquireInference?.(runtime.selectedModelId)
-    const backendBaseUrl = await manager.ensureRunning()
+    const backendBaseUrl = await waitForRuntimeStartup(manager, clientClosed.signal)
     if (response.destroyed) return
     // Starting a managed backend can await a download/process health check.
     // Re-read the selection before rewriting or forwarding so a concurrent

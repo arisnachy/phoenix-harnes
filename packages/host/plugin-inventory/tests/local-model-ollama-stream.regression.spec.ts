@@ -844,6 +844,65 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(count).toBe(2)
   })
 
+  it('releases an abandoned startup reservation while the next request can share the same model startup', async () => {
+    const startup = Promise.withResolvers<string>()
+    const firstWaiter = Promise.withResolvers<boolean>()
+    let requestedStartup = 0
+    let activeLeases = 0
+    let inferenceCalls = 0
+    const ollama = await serve(async (request, response) => {
+      const body = await captureRequest(request)
+      inferenceCalls++
+      response.end(JSON.stringify({
+        message: { role: 'assistant', content: JSON.stringify(body).includes('second query') ? 'second answer' : 'unexpected first' },
+        done: true,
+        done_reason: 'stop',
+      }))
+    })
+    const baseUrl = `http://127.0.0.1:${port(ollama)}/v1`
+    const local = {
+      ...manager(baseUrl),
+      ensureRunning: () => {
+        requestedStartup++
+        firstWaiter.resolve(true)
+        return startup.promise
+      },
+      acquireInference: () => {
+        activeLeases++
+        return () => { activeLeases-- }
+      },
+    }
+    const proxy = await startPhoenixLocalProxy(Promise.resolve(local), { port: 0, ollamaDeadlineMs: 2_000 })
+    servers.push(proxy)
+    const abort = new AbortController()
+    const ask = (query: string, signal: AbortSignal) => fetch(route(proxy), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', stream: false, messages: [{ role: 'user', content: query }] }),
+      signal,
+    })
+    const first = ask('first query', abort.signal).catch((error: unknown) => error)
+    let second: Promise<unknown> | undefined
+    try {
+      await firstWaiter.promise
+      expect(activeLeases).toBe(1)
+      abort.abort()
+      expect(await first).toMatchObject({ name: 'AbortError' })
+      await expect.poll(() => activeLeases, { timeout: 600 }).toBe(0)
+
+      second = ask('second query', AbortSignal.timeout(2_000)).then(response => response.json()).catch((error: unknown) => error)
+      await expect.poll(() => requestedStartup).toBe(2)
+      expect(inferenceCalls).toBe(0)
+      startup.resolve(baseUrl)
+      expect(await second).toMatchObject({ choices: [{ message: { content: 'second answer' } }] })
+      expect(inferenceCalls).toBe(1)
+      await expect.poll(() => activeLeases).toBe(0)
+    } finally {
+      startup.resolve(baseUrl)
+      await second
+    }
+  })
+
   it('returns a bounded timeout error rather than waiting five minutes on a hung native service', async () => {
     const ollama = await serve((_request, _response) => {
       // Simulate an Ollama daemon accepting a request without returning headers.
