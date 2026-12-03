@@ -70,7 +70,9 @@ export function companionCognitiveContext(plan: CognitiveWorkflowPlan): string {
  */
 export function companionWantsCognitiveReceipt(instruction: string): boolean {
   const text = instruction.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-  return /\b(motor(?:es)?|engines?|cognitiv\w*|hardness|reasoningbank|reflexion|elephant.goldfish|superpowers|rlm|dspy|gepa|graphiti|como (?:piensas|funcionas|razonas)|pasos? (?:que|sigues|haces)|how (?:you|do you) (?:think|work|reason))\b/u.test(text)
+  return /\b(motor(?:es)?|engines?|cognitiv\w*|hardness)\b/u.test(text)
+    || /\b(reasoningbank|reflexion|elephant.goldfish|superpowers|rlm|dspy|gepa|graphiti)\b/u.test(text)
+    || /\b(como (?:piensas|funcionas|razonas)|pasos? (?:que|sigues|haces)|how (?:you|do you) (?:think|work|reason))\b/u.test(text)
 }
 
 /** Actual planner receipt, deliberately not a receipt for model inference or downstream flows.
@@ -127,7 +129,11 @@ export function companionEngineReceipts(events: readonly SessionEvent[]): readon
  * @param signal - Bounded cancellation signal.
  * @returns Measured compiler outcome.
  */
-export async function companionCompilePlan(plan: CognitiveWorkflowPlan, agent: Agent, signal: AbortSignal): Promise<CompanionEngineReceipt> {
+export async function companionCompilePlan(
+  plan: CognitiveWorkflowPlan,
+  agent: Agent,
+  signal: AbortSignal,
+): Promise<CompanionEngineReceipt> {
   const engine = 'phoenix_amplifier/compile'
   const began = performance.now()
   if (!agent.ctx.tools.schemas(agent).some(schema => schema.name === 'phoenix_amplifier')) return { engine, status: 'unavailable' }
@@ -233,6 +239,12 @@ export function companionGreeting(text: string): string | undefined {
 /** Only fixed, actionable categories leave the host. Raw model errors may contain secrets. */
 export function companionFailure(reason: string, evidence = ''): string {
   if (/local-model-disabled|phoenix local est[aá] apagado|local model (?:is )?disabled/i.test(evidence)) return 'Finix [LOCAL_DISABLED]: Phoenix Local está desactivado. Puedes habilitarlo en Configuración → Modelos; no utilizaré un proveedor externo sin autorización.'
+  // The local gateway may preserve either the error type or only the HTTP message.
+  // This response is an admission denial, not an OOM during model execution.
+  if (/\bphoenix_local_memory_pressure\b|Host memory pressure prevents this local inference request from starting\./iu.test(evidence)) {
+    return 'Finix [LOCAL_ADMISSION_MEMORY]: El Host no inició la inferencia por falta de memoria. '
+      + 'La solicitud queda guardada para un reintento local con espera; no se enviará a la nube.'
+  }
   if (/insufficient-memory|no hay memoria libre suficiente|out of memory|not enough (?:free )?memory/i.test(evidence)) return 'Finix [LOCAL_MEMORY]: No hay suficiente memoria para iniciar el modelo local. Libera memoria o selecciona un modelo local más ligero.'
   if (/installation-incomplete|not installed|instalaci[oó]n.*incompleta|model.*not found|modelo.*no.*instalado/i.test(evidence)) return 'Finix [LOCAL_INSTALL]: El modelo local seleccionado no está disponible o su instalación está incompleta. Comprueba Configuración → Modelos.'
   if (/idle timeout|timed? ?out|timeout|tiempo de espera/i.test(evidence)) return 'Finix [LOCAL_TIMEOUT]: El modelo local no respondió dentro del tiempo permitido. Se conservará tu solicitud.'

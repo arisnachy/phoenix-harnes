@@ -77,6 +77,8 @@ export async function retryFailedProactivityTasks(
     const recoverGreeting = task.executionPolicy === 'companion-local' && task.createdBy === 'user'
       && task.recurrence.kind === 'once' && task.preparationInstruction === undefined && companionGreeting(task.instruction) !== undefined
       && !task.history.some(row => row.status === 'completed' && row.phase === 'deliver')
+    // A gateway admission denial (LOCAL_ADMISSION_MEMORY) can use normal
+    // bounded backoff. A generic runtime OOM (LOCAL_MEMORY) still requires review.
     if (!recoverGreeting && task.executionPolicy === 'companion-local' && /^Finix \[LOCAL_(?:DISABLED|INSTALL|MEMORY|CONTEXT|REFUSAL|ABORTED)\]/u.test(latest.error ?? '')) continue
     const attempts = failedAttempts(task.history, latest)
     if (!recoverGreeting && attempts >= policy.maxAttempts) continue

@@ -165,6 +165,8 @@ describe('Finix execution recovery', () => {
   it('classifies known local engine failures without exposing raw diagnostic content', () => {
     expect(companionFailure('error', 'Phoenix Local está apagado en Settings. secret=abc')).toContain('[LOCAL_DISABLED]')
     expect(companionFailure('error', 'No hay memoria libre suficiente')).toContain('[LOCAL_MEMORY]')
+    expect(companionFailure('error', 'phoenix_local_memory_pressure')).toContain('[LOCAL_ADMISSION_MEMORY]')
+    expect(companionFailure('error', 'GPU out of memory after starting inference')).toContain('[LOCAL_MEMORY]')
     expect(companionFailure('error', 'pi-ai stream idle timeout')).toContain('[LOCAL_TIMEOUT]')
     expect(companionFailure('error', 'secret=abc')).not.toContain('secret=abc')
     expect(companionFailure('error', 'unclassified')).toContain('[LOCAL_UNKNOWN]')

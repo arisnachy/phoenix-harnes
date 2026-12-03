@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { companionFailure } from '../src/companion-local-policy.ts'
 import { MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
 import { retryFailedProactivityTasks } from '../src/proactivity-runtime.ts'
 
@@ -44,6 +45,40 @@ describe('proactivity automatic retry', () => {
 
     expect(execute).toHaveBeenCalledTimes(1)
     expect((await restarted.get('retryable'))?.status).toBe('completed')
+  })
+
+  it('retries a confirmed Host memory admission wait, not a generic runtime OOM', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-09-13T16:00:00.000Z'))
+    const store = new MemoryProactivityStore()
+    const hostEvidence = '429 Host memory pressure prevents this local inference request from starting. Private host sample.'
+    const initial = new ProactivityEngine(store, {
+      execute: async (input) => {
+        throw new Error(companionFailure('error', input.instruction === 'first' ? hostEvidence : 'out of memory'))
+      },
+    })
+    const common = { title: 'Local task', runAt: new Date().toISOString(), createdBy: 'user',
+      delivery: 'work', executionPolicy: 'companion-local' } as const
+    const admission = await initial.create({ ...common, instruction: 'first' })
+    const oom = await initial.create({ ...common, instruction: 'second' })
+    await initial.runDue(new Date())
+    const previous = (await initial.get(admission.id))?.history[0]
+    expect(previous?.error).toContain('[LOCAL_ADMISSION_MEMORY]')
+    expect(previous?.error).not.toContain('Private host sample')
+    expect((await initial.get(oom.id))?.history[0]?.error).toContain('[LOCAL_MEMORY]')
+
+    const execute = vi.fn(async () => ({ summary: 'Local result after memory recovered' }))
+    const restarted = new ProactivityEngine(store, { execute })
+    vi.setSystemTime(new Date('2026-09-13T16:00:59.000Z'))
+    expect(await retryFailedProactivityTasks(restarted)).toBe(0)
+    vi.setSystemTime(new Date('2026-09-13T16:01:00.000Z'))
+    expect(await retryFailedProactivityTasks(restarted)).toBe(1)
+    await restarted.runDue(new Date())
+    expect(execute).toHaveBeenCalledOnce()
+    expect((await restarted.get(admission.id))?.history[1]).toMatchObject({
+      status: 'completed', scheduledFor: previous?.scheduledFor, idempotencyKey: previous?.idempotencyKey,
+    })
+    expect(await restarted.get(oom.id)).toMatchObject({ status: 'failed' })
   })
 
   it('does not undo a manual pause between failed-task discovery and retry admission', async () => {
