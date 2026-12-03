@@ -76,6 +76,7 @@ interface Waiter {
   readonly resolve: (lease: InferenceAdmissionLease) => void
   readonly reject: (error: LocalInferenceAdmissionError) => void
   readonly onAbort: () => void
+  readonly deadlineAt: number
   timer: ReturnType<typeof setTimeout> | undefined
   settled: boolean
   pressure: MemorySnapshot | undefined
@@ -131,19 +132,19 @@ export class InferenceAdmission {
     }
 
     nonNegativeFinite(request.profile.reservationBytes, 'reservationBytes')
-    const timeoutMs = Math.min(request.timeoutMs ?? this.#queueTimeoutMs, this.#queueTimeoutMs)
+    const requestedTimeout = positiveInteger(request.timeoutMs ?? this.#queueTimeoutMs, 'timeoutMs')
+    const timeoutMs = Math.min(requestedTimeout, this.#queueTimeoutMs)
+    const deadlineAt = performance.now() + timeoutMs
     return new Promise<InferenceAdmissionLease>((resolve, reject) => {
       const onAbort = () => {
         if (waiter.settled || !this.#remove(waiter)) return
         this.#settleRejected(waiter, new LocalInferenceAdmissionError('aborted', 'Inference request was cancelled while waiting'))
         this.#drain()
       }
-      const waiter: Waiter = { request, resolve, reject, onAbort, timer: undefined, settled: false, pressure: undefined }
+      const waiter: Waiter = { request, resolve, reject, onAbort, deadlineAt, timer: undefined, settled: false, pressure: undefined }
       waiter.timer = setTimeout(() => {
         if (waiter.settled || !this.#remove(waiter)) return
-        this.#settleRejected(waiter, waiter.pressure === undefined
-          ? new LocalInferenceAdmissionError('wait-timeout', 'Timed out waiting for local inference capacity')
-          : this.#pressureError(waiter, waiter.pressure))
+        this.#rejectExpired(waiter)
         this.#drain()
       }, timeoutMs)
       request.signal.addEventListener('abort', onAbort, { once: true })
@@ -176,6 +177,12 @@ export class InferenceAdmission {
     waiter.settled = true
     this.#cleanup(waiter)
     waiter.reject(error)
+  }
+
+  #rejectExpired(waiter: Waiter): void {
+    this.#settleRejected(waiter, waiter.pressure === undefined
+      ? new LocalInferenceAdmissionError('wait-timeout', 'Timed out waiting for local inference capacity')
+      : this.#pressureError(waiter, waiter.pressure))
   }
 
   #sampleBatchMemory(): MemorySnapshot {
@@ -229,6 +236,13 @@ export class InferenceAdmission {
     while (this.#activeCount < this.#maxActive) {
       const waiter = this.#queue[0]
       if (waiter === undefined) break
+      // If the event loop was busy, release can drain the queue before the
+      // timeout callback runs. Never begin inference past the original deadline.
+      if (performance.now() >= waiter.deadlineAt) {
+        this.#queue.shift()
+        this.#rejectExpired(waiter)
+        continue
+      }
       const reservationBytes = waiter.request.profile.reservationBytes
       if (!batchMemory.pressureSafe || reservationBytes > batchMemory.capacityBytes) {
         if (this.#memoryRetryMs > 0) {

@@ -155,6 +155,28 @@ describe('local inference admission', () => {
     next.release()
   })
 
+  it('does not grant an expired request when release beats the timer callback', async () => {
+    let now = 1_000
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const admission = createInferenceAdmission({
+      sampleMemory: () => memory(100), minFreeMemoryBytes: 0, reserveFraction: 0, queueTimeoutMs: 1_000,
+    })
+    const signal = new AbortController().signal
+    try {
+      const active = await admission.acquire({ profile: profile('active'), signal })
+      const stale = admission.acquire({ profile: profile('expired'), signal, timeoutMs: 100 })
+        .then((lease) => { lease.release(); return 'admitted' }, (error: unknown) => error)
+      const next = admission.acquire({ profile: profile('next'), signal })
+      now += 120
+      active.release()
+      expect(await stale).toMatchObject({ code: 'wait-timeout' })
+      const admitted = await next
+      admitted.release()
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('removes an aborted waiter and reports a typed cancellation error', async () => {
     const admission = createInferenceAdmission({
       sampleMemory: () => memory(100),
