@@ -1,6 +1,9 @@
 /** Curated public research catalog: metadata and access eligibility, not live API health. */
 import { defineTool, ToolArgsError, type JsonValue, type ToolDefinition } from '@phoenix-ai/dsh-tools'
 
+/** Describes a curated research source, its endpoint, access conditions and intended use.
+ * The productionVerified flag records verification status, not current endpoint availability.
+ */
 export interface ResearchCatalogEntry {
   readonly id: string
   readonly name: string
@@ -126,6 +129,9 @@ const ANONYMOUS_ACCESS = new Set(['none', 'none_limited'])
 
 /**
  * Explicitly keep key-only and conditional sources out of automatic anonymous dispatch.
+ * @param discipline - Optional accent-insensitive substring matched against discipline, name and purpose.
+ * @param mode - Anonymous access only, or all catalog entries including credentialed sources.
+ * @param limit - Maximum returned entries; an integer from 1 to 100.
  * @returns Catalog size, matching source count and the bounded list of source metadata.
  */
 export function listResearchCatalog(
