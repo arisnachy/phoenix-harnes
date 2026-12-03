@@ -37,6 +37,7 @@ function parse(text:string):Record<string,unknown>|null{
 }
 const integer=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0?v:null
 const label=(v:unknown)=>typeof v==='string'?v.replace(/[\x00-\x1f\x7f]/gu,'').slice(0,80):null
+/** Windows private-network observation and explicitly approved bounded discovery and OpenWrt administration. */
 export class NetworkIntelligence {
   private readonly salt=randomBytes(32)
   private previous:{key:string;time:number;received:number|null;sent:number|null;ids:Set<string>}|null=null
@@ -64,6 +65,10 @@ export class NetworkIntelligence {
     return h
   }
   private key(h:Host){return h.gateway+'|'+h.address+'|'+h.prefix+'|'+h.index}
+  /**
+   * Reads the confirmed on-link Windows route, neighbor cache and local interface counters.
+   * @returns Local network observations and their limitations; cache entries are not proof of reachability.
+   */
   async inventory(){
     const h=await this.host()
     if(!h)return {status:'unavailable',reason:'PRIVATE_ON_LINK_WINDOWS_ROUTE_NOT_CONFIRMED'}
@@ -71,6 +76,10 @@ export class NetworkIntelligence {
     return {status:'completed',observedAt:new Date(this.now()).toISOString(),gateway:h.gateway,localAddress:h.address,prefix:h.prefix,
       devices,traffic:{receivedBytes:h.received,sentBytes:h.sent},limitations:['Neighbor cache is not a complete device list. Stale entries are not proof of online status. IP addresses can be reassigned. Traffic counters are for the local host interface only.']}
   }
+  /**
+   * Compares consecutive samples for the same local interface and computes counter deltas.
+   * @returns Local traffic rates and neighbor changes, or unavailable status; not router-wide throughput.
+   */
   async monitor(){
     const h=await this.host()
     if(!h)return {status:'unavailable'}
@@ -84,6 +93,12 @@ export class NetworkIntelligence {
       newlyObserved:old?[...ids].filter(id=>!old.ids.has(id)):null,noLongerObserved:old?[...old.ids].filter(id=>!ids.has(id)):null,
       limitations:['Session-local samples only; missing cache entries do not prove disconnection. Not router-wide traffic.']}
   }
+  /**
+   * Requests approval for bounded ICMP discovery on the current private subnet and rechecks the route.
+   * @param approve - Human approval callback for the exact subnet and probe scope.
+   * @param signal - Optional cancellation signal.
+   * @returns Probe counts and responding addresses or denial/cancellation; responses do not grant access.
+   */
   async discover(approve:Approval,signal?:AbortSignal){
     const before=await this.host()
     if(!before||before.prefix<24||signal?.aborted)return {status:'denied',reason:'CONFIRMED_PRIVATE_SUBNET_24_OR_SMALLER_REQUIRED'}
@@ -113,6 +128,14 @@ export class NetworkIntelligence {
   private ssh(host:string,user:string,command:string){
     return this.call('ssh',['-F','none','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=5','-o','ClearAllForwardings=yes','-o','ForwardAgent=no','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no',user+'@'+host,command])
   }
+  /**
+   * Performs an allowlisted OpenWrt operation only after approval and router identity checks.
+   * @param user - Explicit validated SSH username with existing authorization.
+   * @param operation - Inspect, reboot or reload wireless configuration.
+   * @param approve - Human approval callback for the selected operation and impact.
+   * @param signal - Optional cancellation signal.
+   * @returns Sanitized observations, denial or unverified command outcome.
+   */
   async router(user:string,operation:'inspect'|'reboot'|'wifi-reload',approve:Approval,signal?:AbortSignal){
     const before=await this.host()
     if(!before||!/^[a-z_][a-z0-9_-]{0,31}$/u.test(user)||signal?.aborted)return {status:'denied',reason:'CONFIRMED_GATEWAY_AND_EXPLICIT_SSH_USER_REQUIRED'}

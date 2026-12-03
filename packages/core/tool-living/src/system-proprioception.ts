@@ -85,15 +85,19 @@ try {
 } | ConvertTo-Json -Depth 5 -Compress
 `
 
+/** Observed availability of a local command, app or native API. */
 export type ToolState = 'detected' | 'not-detected' | 'not-checked'
 const NATIVE_WINDOWS = ['uia','app-actions','windows-ocr','windows-ml'] as const
 
+/** Explicit marker that inventory does not authorize launching or executing tools. */
 export type PermissionState = 'requires-tool-authorization'
+/** A local capability detection result with its separate permission requirement. */
 export interface LocalCapability {
   readonly id: string
   readonly command: ToolState
   readonly launchPermission: PermissionState
 }
+/** Privacy-minimized current-host observation with platform, resources and capability limitations. */
 export interface SystemSelfSnapshot {
   readonly schema: 'phoenix.system-self.v1'
   readonly source: 'current-host'
@@ -141,6 +145,11 @@ function formFactor(raw: RawProbe): SystemSelfSnapshot['formFactor'] {
   if (raw.systemType === 1 || raw.systemType === 3) return 'desktop'
   return 'unknown'
 }
+/**
+ * Reads bounded current-host resource and capability indicators using a fixed probe on Windows.
+ * @param options - Optional platform, resource and probe overrides for deterministic inspection.
+ * @returns A sanitized self snapshot that does not grant access or execution permission.
+ */
 export function inspectSystemEnvironment(options: {
   readonly platform?: string
   readonly arch?: string
@@ -242,6 +251,9 @@ export function inspectSystemEnvironment(options: {
  * On-demand search for a USER-SPECIFIED application name in Windows StartApps.
  * Never enumerate the full installed-program catalog, paths, AppIDs or processes
  * in a model context. Presence is NOT permission or launch readiness.
+ * @param query - User-specified application name filter.
+ * @param options - Optional platform and fixed probe runner overrides.
+ * @returns Bounded matching names or a diagnostic status, with authorization always false.
  */
 export function searchLocalApps(query:string, options:{
   platform?:string;runner?:ProbeRunner

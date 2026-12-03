@@ -1,8 +1,17 @@
 /** Session-scoped, evidence-based choice of the next self-management step.
  * No credentials, raw messages, execution grants, background jobs or model switching. */
 import { summarizeEvolutionEvents } from './evolution.ts'
+/** Supported self-management goals for session-scoped advisory planning. */
 export const SELF_GOALS=['auto','diagnose','adapt','capability','resource','verify'] as const
+/** One of the supported advisory self-management goals. */
 export type SelfGoal=typeof SELF_GOALS[number]
+/**
+ * Selects a read-only next step from observed session failures and registered capabilities.
+ * @param goal - Requested self-management goal, or auto for evidence-based selection.
+ * @param events - Session events used to summarize failures and retries.
+ * @param registered - Currently registered tool names.
+ * @returns Advisory evidence and candidate tools, without granting execution or scheduling work.
+ */
 export function assessSelfInitiative(goal:SelfGoal,events:readonly {type:string;data:unknown}[],registered:readonly string[]){
   const metrics=summarizeEvolutionEvents(events)
   const observedFailure=metrics.retries>=2||metrics.toolErrors>=2||metrics.failedTurns>=2

@@ -37,6 +37,7 @@ function rows(reply:Reply): Record<string,unknown>[]|null {
     return a.filter((x):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x)).slice(0,128)
   } catch {return null}
 }
+/** Local device inventory and bounded diagnostics with explicit approval for supported restarts. */
 export class DeviceAdapters {
   private readonly salt=randomBytes(32)
   constructor(private readonly run:Runner=runLocal,private readonly platform:string=process.platform){}
@@ -67,14 +68,27 @@ export class DeviceAdapters {
     }
     return {targets:[...new Map(result.map(x=>[x.id,x])).values()],probes:{fastboot:fb.ok,ios:ios.ok,peripherals:peripheralRows!==null}}
   }
+  /**
+   * Enumerates detected USB, Fastboot and Windows peripherals without returning raw hardware identifiers.
+   * @returns Probe availability, opaque target identifiers and detection limitations.
+   */
   async inventory(){
     const found=await this.targets()
     return {schema:'phoenix.device-adapters.v1',probes:found.probes,targets:found.targets.map(({id,kind,label,state,deviceClass})=>({id,kind,label,state,deviceClass})),limitations:['Detection is not permission or a health verdict. Peripheral names are untrusted labels.','No serial numbers or instance IDs are returned.']}
   }
+  /**
+   * Checks presence of supported local diagnostic utilities using fixed version probes.
+   * @returns Tool availability and limits on firmware and electronics operations.
+   */
   async capabilities(){
     const states=await Promise.all(TOOL_PROBES.map(async ([name,args])=>({name,available:(await this.call(name,[...args])).ok})))
     return {tools:states,firmware:'official-workflow-only',electronics:'tool-presence-only',cost:'local-tools-no-service-fee'}
   }
+  /**
+   * Reads limited diagnostic fields for a currently detected device.
+   * @param id - Opaque target identifier from this adapter instance.
+   * @returns Available diagnostic evidence or an unavailable/partial status, not a verified health verdict.
+   */
   async diagnose(id:string){
     const t=(await this.targets()).targets.find(x=>x.id===id)
     if(!t)return {status:'unavailable',reason:'TARGET_CHANGED'}
@@ -91,6 +105,10 @@ export class DeviceAdapters {
     }
     return {status:'completed',id,kind:t.kind,label:t.label,deviceClass:t.deviceClass,pnpStatus:t.state,health:'not-verified'}
   }
+  /**
+   * Reads bounded disk, battery and network-adapter indicators on the Windows host.
+   * @returns Sanitized host observations or unavailable status.
+   */
   async host(){
     const r=await this.ps(HOST)
     const report=rows(r)?.[0]
@@ -101,10 +119,21 @@ export class DeviceAdapters {
       network:array(report.network).map(x=>({status:safe(x.Status),linkSpeed:safe(x.LinkSpeed)})),
       limitations:['Local Windows only; empty subreports may mean an unsupported provider.']}
   }
+  /**
+   * Summarizes passive Windows IPv4 neighbor-cache entries by state.
+   * @returns Counts and probe status without remote access or active scanning.
+   */
   async network(){
     const r=rows(await this.ps(NEIGHBORS))
     return {status:r===null?'unavailable':'completed',mode:'passive-local-neighbor-cache',groups:(r??[]).filter(x=>['Reachable','Stale','Delay','Probe'].includes(String(x.Name))&&typeof x.Count==='number'&&Number.isSafeInteger(x.Count)&&x.Count>0).map(x=>({state:x.Name,count:x.Count})),limitations:['No active scans, addresses or access to remote devices; cache entries may be stale.']}
   }
+  /**
+   * Requests one-time approval and rechecks the selected supported target before restarting it.
+   * @param id - Opaque target identifier from inventory.
+   * @param approve - Human approval callback for the specific target and effect.
+   * @param signal - Optional cancellation signal.
+   * @returns Denial, command acceptance or unknown outcome; reconnection remains unverified.
+   */
   async restart(id:string,approve:Approval,signal?:AbortSignal){
     const before=(await this.targets()).targets.find(x=>x.id===id)
     if(!before||signal?.aborted||before.kind==='fastboot'||(before.kind==='peripheral'&&!RESTARTABLE.has(before.deviceClass??'')))return {status:'denied',reason:'UNSUPPORTED_OR_CHANGED_TARGET'}
@@ -119,6 +148,11 @@ export class DeviceAdapters {
     const r=after.kind==='ios'?await this.call('idevicediagnostics',['-u',after.raw,'restart']):await this.call('pnputil.exe',['/restart-device',after.raw])
     return {status:r.ok?'command-accepted':'unknown-outcome',verified:false,id,next:'Read back the target after reconnection. Do not retry automatically.'}
   }
+  /**
+   * Provides an official recovery reference without executing firmware operations.
+   * @param vendor - Supported manufacturer or platform key.
+   * @returns Official guidance when known and a pre-recovery safety checklist.
+   */
   recovery(vendor:string){
     const url=Object.prototype.hasOwnProperty.call(SUPPORT,vendor)?SUPPORT[vendor as keyof typeof SUPPORT]:null
     return {status:url?'official-guidance':'manufacturer-required',url,checklist:['Verify exact hardware model and region.','Confirm ownership and account recovery through the official provider.','Back up data and obtain recovery keys before changes.','Use official compatible signed firmware and stable power.','Review data loss and verify restoration afterward.'],executed:false}

@@ -13,6 +13,7 @@ const PNP = "$ErrorActionPreference='Stop'; @(Get-PnpDevice -PresentOnly | Where
 const clean = (value: string) => value.replace(/[\x00-\x1f\x7f]/gu, '').trim().slice(0, 100)
 const classes = new Set(['USB','Bluetooth','WPD','Monitor','AudioEndpoint','Media','Printer','Net','DiskDrive','Camera','Image','Ports'])
 type Android = { serial: string; target: string; state: string; model: string | null }
+/** Bounded local Windows peripheral and USB Android observation with supervised restart support. */
 export class DeviceIntelligence {
   private readonly salt = randomBytes(32)
   constructor(private readonly run: Runner = runLocal, private readonly platform: string = process.platform) {}
@@ -33,6 +34,10 @@ export class DeviceIntelligence {
     }
     return { ok: result.ok, devices: devices.slice(0, 32) }
   }
+  /**
+   * Collects grouped Windows PnP counts and locally connected Android targets.
+   * @returns Sanitized device observations and probe limitations without raw serial numbers.
+   */
   async inventory() {
     const pnp = this.platform === 'win32'
       ? this.call('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(PNP,'utf16le').toString('base64')])
@@ -52,6 +57,11 @@ export class DeviceIntelligence {
       android:{state:adb.ok?'completed':'adb-unavailable',devices:adb.devices.map(({target,state,model})=>({target,state,model}))},
       limitations:['PnP groups include internal peripherals; detection is not proof of external access or health.','ADB may start its local server; no remote connection is initiated.','Device labels are untrusted data. No serials, addresses or credentials are returned.','Network, firmware flashing, account recovery and non-Android repair adapters are not implemented.'] }
   }
+  /**
+   * Reads model, OS release and battery indicators for an authorized USB Android target.
+   * @param target - Opaque identifier from the current adapter inventory.
+   * @returns Diagnostic observations or unavailable/partial status; no health verdict.
+   */
   async diagnose(target: string) {
     const adb = await this.android()
     const device = adb.devices.find(d => d.target === target)
@@ -72,6 +82,13 @@ export class DeviceIntelligence {
       battery:{levelPercent:field('level',0,100),temperatureDeciC:field('temperature',-300,1000),healthCode:field('health',1,7)},
       nextStep:'If a reboot is appropriate, request one-time human approval. No health diagnosis from charge or temperature alone.'}
   }
+  /**
+   * Requests human approval and rechecks device identity before issuing a normal Android restart.
+   * @param target - Opaque identifier of the authorized USB Android device.
+   * @param approve - Callback for approval of the specific target and interruption.
+   * @param signal - Optional cancellation signal.
+   * @returns Denial or command outcome, with physical restart verification still required.
+   */
   async reboot(target: string, approve: (detail: {target:string;model:string|null;effect:string})=>Promise<boolean>, signal?: AbortSignal) {
     const before = (await this.android()).devices.find(d=>d.target===target && d.state==='device')
     if (!before || signal?.aborted) return {status:'denied',reason:'TARGET_NOT_AUTHORIZED_OR_CHANGED'}

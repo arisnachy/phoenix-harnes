@@ -15,6 +15,7 @@ function privateIPv4(value:string){
   const [a,b]=value.split('.').map(Number)
   return a===10||(a===172&&b!==undefined&&b>=16&&b<=31)||(a===192&&b===168)
 }
+/** Limited diagnostics for existing authorized network devices and read-only recovery-mode detection. */
 export class DeviceNetworkRecovery {
   private readonly salt=randomBytes(32)
   constructor(private readonly run:Runner=local){}
@@ -34,10 +35,19 @@ export class DeviceNetworkRecovery {
     }
     return {ok:r.ok,found:found.slice(0,32)}
   }
+  /**
+   * Lists already-connected private IPv4 ADB targets without initiating pairing or scanning.
+   * @returns Opaque identifiers, connection states and model labels.
+   */
   async networkInventory(){
     const r=await this.wifiAndroid()
     return {status:r.ok?'completed':'adb-unavailable',devices:r.found.map(({id,state,model})=>({id,state,model})),scope:'already-connected-private-IPv4-ADB-targets-only',limitations:['Includes compatible TVs and phones already connected by ADB; no automatic pairing or port scan.']}
   }
+  /**
+   * Reads allowlisted Android properties from a currently authorized network ADB target.
+   * @param id - Opaque target identifier from network inventory.
+   * @returns Model, release and television classification evidence or unavailable status.
+   */
   async androidNetworkDiagnose(id:string){
     const t=(await this.wifiAndroid()).found.find(d=>d.id===id&&d.state==='device')
     if(!t)return {status:'unavailable',reason:'TARGET_NOT_AUTHORIZED_OR_CHANGED'}
@@ -47,6 +57,13 @@ export class DeviceNetworkRecovery {
     return {status:product?.ok&&version?.ok?'completed':'partial',id,model:value(product),androidVersion:value(version),television:kind===null?null:kind.split(',').some(x=>x.trim()==='tv'),repairVerified:false}
   }
 
+  /**
+   * Requests one-time approval and revalidates the network target and hardware identity before reboot.
+   * @param id - Opaque identifier of the selected authorized ADB target.
+   * @param approve - Human approval callback describing the restart and interruption.
+   * @param signal - Optional cancellation signal.
+   * @returns Denial or command outcome; successful device reconnection is not verified.
+   */
   async androidNetworkRestart(id:string,approve:Approval,signal?:AbortSignal){
     const before=(await this.wifiAndroid()).found.find(d=>d.id===id&&d.state==='device')
     if(!before||signal?.aborted)return {status:'denied',reason:'TARGET_NOT_AUTHORIZED_OR_CHANGED'}
@@ -66,6 +83,10 @@ export class DeviceNetworkRecovery {
     return {status:result.ok?'command-accepted':'unknown-outcome',verified:false,id,next:'Verify the same device reconnects and test the reported issue; do not retry automatically.'}
   }
 
+  /**
+   * Checks for Samsung download mode and Apple recovery devices using read-only local probes.
+   * @returns Mode and product observations without flashing or exposing hardware identifiers.
+   */
   async recoveryModes(){
     const [samsung,apple]=await Promise.all([this.call('heimdall',['detect']),this.call('irecovery',['-q'])])
     const raw=apple.stdout+'\n'+(apple.stderr??'')
@@ -75,6 +96,14 @@ export class DeviceNetworkRecovery {
       apple:{state:apple.ok&&mode?'recovery-device-detected':'not-confirmed',mode:apple.ok?mode:null,product:apple.ok?product:null},
       limitations:['Read-only queries; no flashing, mode changes, serials or ECID values. Disconnect other recovery devices before using manufacturer tools.']}
   }
+  /**
+   * Reads kernel family and root filesystem usage through an approved existing SSH connection.
+   * @param host - Explicit private IPv4 address.
+   * @param user - Explicit validated SSH username.
+   * @param approve - Human approval callback for this read-only operation.
+   * @param signal - Optional cancellation signal.
+   * @returns Denial, unavailable status or bounded Linux and storage observations.
+   */
   async remoteLinux(host:string,user:string,approve:Approval,signal?:AbortSignal){
     if(!privateIPv4(host)||!/^[a-z_][a-z0-9_-]{0,31}$/u.test(user)||signal?.aborted)return {status:'denied',reason:'EXPLICIT_PRIVATE_IPV4_AND_USER_REQUIRED'}
     let allowed=false
