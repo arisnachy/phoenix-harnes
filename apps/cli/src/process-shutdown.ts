@@ -9,6 +9,8 @@ export interface ProcessShutdown {
   shutdown(code: number): Promise<void>
   /** Start graceful disposal followed by exit, or force exit when shutdown is already running. */
   interrupt(code: number): void
+  /** Start an optional worker only before this invocation enters shutdown. */
+  startBackgroundWork(start: () => void): void
 }
 
 /**
@@ -63,6 +65,9 @@ export function createProcessShutdown(
   }
 
   return {
+    startBackgroundWork(start) {
+      if (pending === undefined) start()
+    },
     shutdown(code) {
       return start(code, false)
     },

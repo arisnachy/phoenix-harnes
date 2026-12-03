@@ -37,6 +37,38 @@ describe('Europe PMC official scholarly metadata', () => {
     expect(response.records[0]?.key).toBe('pmid12345678')
     expect(fetcher).toHaveBeenCalledOnce()
   })
+  it('rejects an oversized metadata stream without waiting for the provider to finish', async () => {
+    let handle: ReadableStreamDefaultController<Uint8Array> | undefined
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        handle = controller
+        controller.enqueue(new Uint8Array(1_800_001).fill(0x78))
+      },
+      cancel() { cancelled = true },
+    })
+    const fetcher = vi.fn(async () => new Response(stream))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const result = await Promise.race([
+        searchEuropePmc('Artemis publications', 3, undefined, fetcher as typeof fetch),
+        new Promise<undefined>((resolve) => { timer = setTimeout(resolve, 75) }),
+      ])
+      expect(result).toMatchObject({ state: 'unavailable', records: [], error: 'provider response exceeded safe length' })
+      expect(cancelled).toBe(true)
+    } finally {
+      clearTimeout(timer)
+      if (!cancelled) handle?.close()
+    }
+  })
+  it('preserves the HTTP diagnostic when discarding an error body fails', async () => {
+    const cancel = vi.fn(() => Promise.reject(new Error('test transport already closed')))
+    const stream = new ReadableStream<Uint8Array>({ cancel })
+    const fetcher = vi.fn(async () => new Response(stream, { status: 503 }))
+    const result = await searchEuropePmc('Artemis publications', 3, undefined, fetcher as typeof fetch)
+    expect(result).toMatchObject({ state: 'unavailable', records: [], error: 'provider HTTP 503' })
+    expect(cancel).toHaveBeenCalledOnce()
+  })
   it('reports genuine provider unavailability instead of fabricated articles', async () => {
     const fail = vi.fn(async () => { throw new Error('connection unavailable') }) as unknown as typeof fetch
     const response = await searchEuropePmc('Alzheimer', 2, undefined, fail)

@@ -3,6 +3,7 @@
  * A missing observation remains null; metadata and provenance are not replaced by model inference.
  */
 import { defineTool, ToolArgsError, type JsonValue, type ToolDefinition } from '@phoenix-ai/dsh-tools'
+import { fetchBoundedProviderText } from './bounded-provider-text.ts'
 
 /** Published World Bank indicator codes and display units; no model-estimated values. */
 export const HEALTH_INDICATORS = {
@@ -37,30 +38,6 @@ type SeriesOutcome = {
 }
 
 const MAX_SERIES_BODY_BYTES = 250_000
-
-/** Bound retained data even when a provider omits the response size. */
-async function readSeriesBody(response: Response): Promise<string> {
-  if (response.body === null) return ''
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let received = 0
-  let text = ''
-  try {
-    while (true) {
-      const chunk = await reader.read()
-      if (chunk.done) return text + decoder.decode()
-      received += chunk.value.byteLength
-      if (received > MAX_SERIES_BODY_BYTES) {
-        // Do not wait for a remote or custom stream to acknowledge cancellation.
-        void reader.cancel().catch(() => {})
-        throw new Error('API response exceeded safe size')
-      }
-      text += decoder.decode(chunk.value, { stream: true })
-    }
-  } finally {
-    reader.releaseLock()
-  }
-}
 
 /**
  * Retrieve a verified provider response, preserving sparse and unavailable years.
@@ -106,13 +83,7 @@ export async function fetchWorldBankHealthSeries(
     unit: HEALTH_INDICATORS[code].unit,
   }
   try {
-    const response = await request(url.href, {
-      headers: { Accept: 'application/json' },
-      signal: signal === undefined ? AbortSignal.timeout(20000)
-        : AbortSignal.any([signal, AbortSignal.timeout(20000)]),
-    })
-    if (!response.ok) throw new Error('HTTP ' + String(response.status))
-    const raw = await readSeriesBody(response)
+    const raw = await fetchBoundedProviderText(request, url.href, MAX_SERIES_BODY_BYTES, 'HTTP ', 'API response exceeded safe size', signal)
     const body: unknown = JSON.parse(raw)
     if (!Array.isArray(body) || !Array.isArray(body[1])) {
       throw new Error('The provider did not return an indicator series')
