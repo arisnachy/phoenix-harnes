@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
+import { parseInstalledStrata } from '../src/local-model/strata-runtime.ts'
 import type { LocalModelRuntimeManager } from '../src/local-model/manager.js'
 import {
   PHOENIX_LOCAL_METADATA_PATH,
@@ -43,6 +44,17 @@ function runtimeManager(
       phase: 'running',
     }),
   } as LocalModelRuntimeManager
+}
+
+function strataFixture() {
+  const model = parseInstalledStrata(
+    { families: [{ title: 'Qwen', sizes: [{ id: 'q2_0', model: 'Q2', installed: true, on_this_pc: 'fits' }] }] },
+    { installed: { models: [{
+      model: 'q2_0', model_name: 'Qwen Q2', host: '127.0.0.1', api_key_set: false, ready: true, context: 8192,
+    }] } },
+  )[0]
+  if (model === undefined) throw new Error('Missing installed Strata fixture')
+  return model
 }
 
 async function startProxy(manager: LocalModelRuntimeManager): Promise<Server> {
@@ -155,6 +167,98 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect((await fetch(base + PHOENIX_LOCAL_STRATA_STATUS_PATH, { headers })).status).toBe(409)
     expect((await fetch(base + PHOENIX_LOCAL_STRATA_BENCHMARK_PATH, { method: 'POST', headers })).status).toBe(409)
     expect(startCalls).toBe(0)
+  })
+
+  it('lets Strata repair its own stale backend before leasing the stream', async () => {
+    const model = strataFixture()
+    let active = 0
+    let repairs = 0
+    let ready = false
+    let reply: ServerResponse | undefined
+    let modelOnWire: string | undefined
+    let leaseAtDispatch: number | undefined
+    const backend = await serve((request, response) => {
+      leaseAtDispatch = active
+      let encoded = ''
+      request.setEncoding('utf8')
+      request.on('data', (chunk: string) => { encoded += chunk })
+      request.on('end', () => {
+        const payload: { model?: string } = JSON.parse(encoded)
+        modelOnWire = payload.model
+        reply = response
+        response.writeHead(200, { 'content-type': 'text/event-stream' })
+        response.write('data: {"choices":[]}\n\n')
+      })
+    })
+    const baseUrl = `http://127.0.0.1:${port(backend)}/v1`
+    const manager = runtimeManager(model.id, async () => {
+      // Real manager.stop() refuses to stop Strata with any active inference.
+      if (active !== 0) throw new Error('Strata cannot recover while inference is active')
+      repairs += 1
+      ready = true
+      return baseUrl
+    })
+    const snapshot = manager.snapshot
+    manager.snapshot = () => ({ ...snapshot(), ...(ready ? { baseUrl } : {}) })
+    manager.selectedModelMetadata = () => model
+    manager.acquireInference = (id) => {
+      expect(id).toBe(model.id)
+      active += 1
+      return () => { active -= 1 }
+    }
+    const proxy = await startProxy(manager)
+    const response = await fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST', headers: { [PHOENIX_LOCAL_MODEL_HEADER]: model.id },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Hola' }], stream: true }),
+    })
+    expect(response.status).toBe(200)
+    expect(repairs).toBe(1)
+    expect(leaseAtDispatch).toBe(1)
+    expect(active).toBe(1)
+    expect(modelOnWire).toBe(model.strataModelName)
+    reply?.end('data: [DONE]\n\n')
+    expect(await response.text()).toContain('[DONE]')
+    expect(active).toBe(0)
+  })
+
+  it.each(['selection', 'mode', 'endpoint'] as const)('does not dispatch after Strata %s changes while starting', async (change) => {
+    const model = strataFixture()
+    let dispatched = 0
+    const backend = await serve((_request, response) => {
+      dispatched += 1
+      response.end('Unexpected completion')
+    })
+    const baseUrl = `http://127.0.0.1:${port(backend)}/v1`
+    let ready = false
+    const manager = runtimeManager(model.id, async () => {
+      ready = true
+      return baseUrl
+    })
+    const snapshot = manager.snapshot
+    manager.snapshot = () => {
+      const original = { ...snapshot(), baseUrl }
+      if (!ready) return original
+      if (change === 'selection') return { ...original, selectedModelId: GEMMA_ID }
+      if (change === 'mode') return { ...original, mode: 'off' }
+      return { ...original, baseUrl: 'http://127.0.0.1:9/v1' }
+    }
+    manager.selectedModelMetadata = () => model
+    let leases = 0
+    manager.acquireInference = () => {
+      leases += 1
+      return () => {}
+    }
+    const proxy = await startProxy(manager)
+    const response = await fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST', headers: { [PHOENIX_LOCAL_MODEL_HEADER]: model.id },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Hola' }], stream: false }),
+    })
+    expect(response.status).toBe(409)
+    await expect(response.json()).resolves.toMatchObject({ error: {
+      type: change === 'selection' ? 'phoenix_local_model_mismatch' : 'phoenix_local_strata_not_running',
+    } })
+    expect(dispatched).toBe(0)
+    expect(leases).toBe(0)
   })
 
   it('holds a second completion at the proxy until the first stream ends', async () => {

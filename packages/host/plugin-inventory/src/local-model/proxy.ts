@@ -311,13 +311,17 @@ async function forward(
       return
     }
     const isOllama = selected.backend === 'ollama'
-    backendName = isOllama ? 'Ollama' : selected.backend === 'strata' ? 'Strata' : 'llama-server'
+    const isStrata = selected.backend === 'strata'
+    backendName = isOllama ? 'Ollama' : isStrata ? 'Strata' : 'llama-server'
     const nativeOllamaRequest = request.method === 'POST' && route === '/chat/completions' && isOllama
     const allowContinuation = request.headers['x-phoenix-local-auto-continue'] === '1'
     const admittedThinking = admittedRuntime.thinking === undefined ? false : admittedRuntime.thinking
     // Check native context and request shape before waking a cold model.
     let nativeChat = nativeOllamaRequest ? toNativeOllamaChat(body, selected, allowContinuation, admittedThinking) : undefined
-    releaseInference = manager.acquireInference?.(runtime.selectedModelId)
+    // Strata recovery may stop and replace its own stale backend. Don't take
+    // the active-stream lease until that recovery has succeeded; the global
+    // admission slot still serializes chat and benchmark work during startup.
+    if (!isStrata) releaseInference = manager.acquireInference?.(runtime.selectedModelId)
     const backendBaseUrl = await manager.ensureRunning()
     if (response.destroyed) return
     // Starting a managed backend can await a download/process health check.
@@ -335,6 +339,16 @@ async function forward(
         },
       })
       return
+    }
+    if (isStrata) {
+      if (startedRuntime.mode === 'off' || startedRuntime.phase !== 'running' || startedRuntime.baseUrl !== backendBaseUrl) {
+        jsonResponse(response, 409, { error: {
+          message: 'El motor Strata cambió durante el arranque. Reintenta con el modelo local seleccionado.',
+          type: 'phoenix_local_strata_not_running',
+        } })
+        return
+      }
+      releaseInference = manager.acquireInference?.(startedRuntime.selectedModelId)
     }
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
     // A settings update during startup must still control the native think field.
@@ -377,7 +391,7 @@ async function forward(
       : new URL('/api/chat', backendBaseUrl), {
       method: request.method ?? 'POST',
       headers: requestHeaders(request),
-      ...(selected.backend === 'strata' ? { redirect:'error' as const } : {}),
+      ...(isStrata ? { redirect: 'error' as const } : {}),
       ...(forwardedBody === undefined ? {} : { body: forwardedBody }),
       signal,
     })
