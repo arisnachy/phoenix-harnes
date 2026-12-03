@@ -412,7 +412,10 @@ export class PluginInventoryGateway extends TypertRemoteService {
    * Read Phoenix Local state and installable catalog without exposing machine paths.
    * @returns Current sanitized Phoenix Local state and catalog.
    */
-  /** Read local products without exposing contents, orders or filesystem paths. */
+  /**
+   * Read bounded local product metadata without exposing contents, orders or filesystem paths.
+   * @returns Secret-free business library snapshot.
+   */
   @Remote('businessLibrary')
   async businessLibrary(): Promise<BusinessLibrarySnapshot> {
     return readBusinessLibrarySnapshot()
@@ -427,14 +430,25 @@ export class PluginInventoryGateway extends TypertRemoteService {
     return searchLocalLibrary(request)
   }
 
-  /** Read the state of the Host-owned Strata maintenance operation. */
+  /**
+   * Read the state of Host-owned Strata maintenance.
+   * @returns Current maintenance phase and progress.
+   */
   @Remote('strataMaintenanceState')
   strataMaintenanceState(): StrataJob { return strataJobState() }
 
-  /** Explicit Settings maintenance action; no arbitrary command or path. */
+  /**
+   * Start an explicit allowlisted Settings maintenance operation.
+   * @param request - Requested Strata maintenance action.
+   * @returns Immediate job state; completion is reported separately.
+   */
   @Remote('strataMaintenance')
   strataMaintenance(request: { action: StrataOperation }): StrataJob { return startStrataOperation(request.action) }
 
+  /**
+   * Refresh the local model catalog and thinking capabilities when the runtime is idle.
+   * @returns Sanitized Phoenix Local runtime and catalog state.
+   */
   @Remote('localModelState')
   async localModelState(): Promise<PhoenixLocalModelSnapshot> {
     const local = await this.localModel
@@ -462,36 +476,58 @@ export class PluginInventoryGateway extends TypertRemoteService {
    * @param request - sanitized registry search query and result bound.
    * @returns normalized public registry search snapshot.
    */
-  /** Optional external OpenClaw command readiness; never executes plugins or captures a screen. */
+  /**
+   * Inspect external OpenClaw command readiness without executing plugins or capturing screens.
+   * @returns Observed runtime compatibility and readiness.
+   */
   @Remote('openClawRuntimeState')
   async openClawRuntimeState(): Promise<OpenClawRuntimeSnapshot> {
     return readOpenClawRuntimeSnapshot()
   }
 
-  /** The official ClawHub registry is browseable even when OpenClaw Gateway is offline. */
+  /**
+   * Browse the official ClawHub registry even if the OpenClaw Gateway is offline.
+   * @param request - Registry family, query and catalog options.
+   * @returns Public catalog snapshot.
+   */
   @Remote('clawHubCatalog')
   async clawHubCatalog(request: ClawHubCatalogRequest): Promise<ClawHubCatalogSnapshot> {
     return readClawHubCatalog(request)
   }
 
+  /**
+   * Inspect local ClawHub CLI and OpenClaw availability.
+   * @returns Current toolchain and skill directory status.
+   */
   @Remote('clawHubState')
   async clawHubState(): Promise<ClawHubState> {
     return clawHubState()
   }
-  /** Repair/update the ClawHub CLI in the user's PHOENIX toolchain on explicit click. */
+  /**
+   * Repair or update the managed ClawHub CLI on explicit request.
+   * @returns Resulting toolchain state.
+   */
   @Remote('prepareClawHubCli')
   async prepareClawHubCli(): Promise<ClawHubState> {
     return prepareClawHubCli()
   }
 
-  /** Only an explicitly clicked skill installation; plugins are never auto-executed. */
+  /**
+   * Install an explicitly selected skill, never auto-executing native plugins.
+   * @param request - Skill identifier and family.
+   * @returns Installation outcome.
+   */
   @Remote('clawHubInstallSkill')
   async clawHubInstallSkill(request: ClawHubInstallRequest): Promise<ClawHubInstallReceipt> {
     if (request.family !== 'skill') throw new Error('Native ClawHub plugins require runtime review')
     return clawHubInstall(request)
   }
 
-  /** Explicitly install an OpenClaw-native ClawHub plugin disabled, pending configuration. */
+  /**
+   * Install an explicitly selected native package disabled pending configuration.
+   * @param request - Native code or bundle plugin identifier and family.
+   * @returns Installation outcome.
+   */
   @Remote('clawHubInstallPackage')
   async clawHubInstallPackage(request: ClawHubInstallRequest): Promise<ClawHubInstallReceipt> {
     if (request.family !== 'code-plugin' && request.family !== 'bundle-plugin') {
@@ -501,7 +537,10 @@ export class PluginInventoryGateway extends TypertRemoteService {
   }
 
   /** Inspect the actual OpenClaw plugin runtime; no tool execution or account data. */
-  /** Gateway operator token is stored only in the trusted credential vault. */
+  /**
+   * Inspect the trusted vault or environment for gateway credential readiness without disclosing its value.
+   * @returns Redacted credential configuration status.
+   */
   @Remote('openClawGatewayCredential')
   async openClawGatewayCredential(): Promise<OpenClawGatewayCredentialState> {
     const service = (this.ctx.get as (key: string) => unknown)('credentials') as {
@@ -517,7 +556,11 @@ export class PluginInventoryGateway extends TypertRemoteService {
         : { configured: false, source: 'none' }
   }
 
-  /** Explicit owner-supplied operator token; it never crosses the model prompt. */
+  /**
+   * Configure an owner-supplied operator token or explicitly prepare a local gateway handoff.
+   * @param request - Trusted Settings credential configuration request.
+   * @returns Redacted configuration outcome and optional pairing link.
+   */
   @Remote('configureOpenClawGatewayCredential')
   async configureOpenClawGatewayCredential(
     request: OpenClawGatewayCredentialRequest,
@@ -545,30 +588,60 @@ export class PluginInventoryGateway extends TypertRemoteService {
     return { configured: true, source: 'vault' }
   }
 
+  /**
+   * Read the current OpenClaw conversation state.
+   * @returns Conversation snapshot.
+   */
   @Remote('openClawConversation')
   openClawConversation(): OpenClawConversationSnapshot { return this.openClawChat.snapshot() }
 
+  /**
+   * Configure the selected OpenClaw engine and endpoint.
+   * @param request - Engine mode, agent and port configuration.
+   * @returns Updated conversation snapshot.
+   */
   @Remote('configureOpenClawEngine')
   configureOpenClawEngine(request: OpenClawEngineConfig): OpenClawConversationSnapshot {
     return this.openClawChat.configure(request)
   }
 
+  /**
+   * Probe availability of the configured engine.
+   * @returns Availability result.
+   */
   @Remote('checkOpenClawEngine')
   async checkOpenClawEngine(): Promise<{ available: boolean }> {
     return { available: await this.openClawChat.available() }
   }
 
+  /**
+   * Start a text request in the selected conversation thread.
+   * @param request - Thread identifier and user text.
+   * @returns Immediate conversation snapshot.
+   */
   @Remote('sendOpenClawConversation')
   sendOpenClawConversation(request: OpenClawConversationSend): OpenClawConversationSnapshot {
     return this.openClawChat.start(request)
   }
 
+  /**
+   * Start a fresh OpenClaw conversation thread.
+   * @returns New conversation snapshot.
+   */
   @Remote('newOpenClawConversation')
   newOpenClawConversation(): OpenClawConversationSnapshot { return this.openClawChat.newThread() }
 
+  /**
+   * Cancel the current OpenClaw conversation operation.
+   * @returns Updated conversation snapshot.
+   */
   @Remote('cancelOpenClawConversation')
   cancelOpenClawConversation(): OpenClawConversationSnapshot { return this.openClawChat.cancel() }
 
+  /**
+   * Read observed OpenClaw plugin routing and credential readiness.
+   * @returns Routing snapshot with credential configuration status.
+   */
   @Remote('openClawPluginTools')
   async openClawPluginTools(): Promise<OpenClawRoutingSnapshot> {
     const [snapshot, credential] = await Promise.all([
@@ -577,7 +650,11 @@ export class PluginInventoryGateway extends TypertRemoteService {
     return { ...snapshot, gatewayCredentialConfigured: credential.configured }
   }
 
-  /** Owner-approved single-tool routing, stored outside the model's reach. */
+  /**
+   * Apply an owner-approved routing decision for one native plugin tool.
+   * @param request - Plugin, tool and approval decision.
+   * @returns Updated routing snapshot.
+   */
   @Remote('setOpenClawPluginTool')
   async setOpenClawPluginTool(request: OpenClawRoutingRequest): Promise<OpenClawRoutingSnapshot> {
     const [snapshot, credential] = await Promise.all([
@@ -586,7 +663,11 @@ export class PluginInventoryGateway extends TypertRemoteService {
     return { ...snapshot, gatewayCredentialConfigured: credential.configured }
   }
 
-  /** Explicit activation or deactivation of an installed OpenClaw-native plugin. */
+  /**
+   * Explicitly activate or deactivate an installed native plugin.
+   * @param request - Plugin identifier and desired activation state.
+   * @returns Updated routing snapshot.
+   */
   @Remote('setOpenClawPluginEnabled')
   async setOpenClawPluginEnabled(request: OpenClawPluginActivationRequest): Promise<OpenClawRoutingSnapshot> {
     const [snapshot, credential] = await Promise.all([
@@ -605,18 +686,30 @@ export class PluginInventoryGateway extends TypertRemoteService {
     return readBlenderLocalState()
   }
 
-  /** Read live installed status, not configured flags. No patient data leaves Host. */
+  /**
+   * Read live anatomy connector installation status without exporting patient data.
+   * @returns Connector inventory and installation progress.
+   */
   @Remote('anatomyConnectors')
   anatomyConnectors():AnatomyConnectorSnapshot {
     return readAnatomyConnectors()
   }
 
-  /** Explicit trusted Settings action; allowlisted local installers only. */
+  /**
+   * Start an allowlisted local anatomy connector installation from trusted Settings.
+   * @param request - Explicit connector installation target.
+   * @returns Immediate installation admission receipt.
+   */
   @Remote('installAnatomyConnector')
   installAnatomyConnector(request:AnatomyConnectorInstallRequest):AnatomyConnectorInstallReceipt {
     return installAnatomyConnector(request.id)
   }
 
+  /**
+   * Search the official MCP registry through the Host.
+   * @param request - Registry query and result bounds.
+   * @returns Normalized public registry search snapshot.
+   */
   @Remote('searchMcpRegistry')
   async searchMcpRegistry(request: McpRegistrySearchRequest): Promise<McpRegistrySearchSnapshot> {
     return searchOfficialMcpRegistry(request)
@@ -723,45 +816,68 @@ export class PluginInventoryGateway extends TypertRemoteService {
     return this.managedMcp.repair(request)
   }
 
-  /** List optional sports connectors as vault metadata; no secret ever crosses to Kira. */
+  /**
+   * List optional sports connector credential metadata without exposing secret values.
+   * @returns Redacted provider credential states.
+   */
   @Remote('sportsApiKeyStates')
   async sportsApiKeyStates():Promise<SportsApiKeyState[]>{
     return sportsApiKeyStates(this.ctx)
   }
 
-  /** Owner-only secure input: keep the raw secret out of prompts and settings. */
+  /**
+   * Store an owner-entered sports API key only in the secure vault.
+   * @param request - Allowlisted provider identifier and supplied key.
+   * @returns Redacted updated credential state.
+   */
   @Remote('saveSportsApiKey')
   async saveSportsApiKey(request:SportsApiKeySaveRequest):Promise<SportsApiKeyState>{
     return saveSportsApiKey(this.ctx,request.id,request.apiKey)
   }
 
-  /** Remove a vault-owned credential by exact allowlisted provider ID. */
+  /**
+   * Remove a vault-owned sports API credential.
+   * @param request - Exact allowlisted provider identifier.
+   * @returns Redacted updated credential state.
+   */
   @Remote('removeSportsApiKey')
   async removeSportsApiKey(request:SportsApiKeySelectRequest):Promise<SportsApiKeyState>{
     return removeSportsApiKey(this.ctx,request.id)
   }
 
-  /** Check a provider without passing its key to the client/model. */
+  /**
+   * Probe a sports provider without exposing the key to the client or model.
+   * @param request - Exact allowlisted provider identifier.
+   * @returns Redacted verification state.
+   */
   @Remote('verifySportsApiKey')
   async verifySportsApiKey(request:SportsApiKeySelectRequest):Promise<SportsApiKeyState>{
     return verifySportsApiKey(this.ctx,request.id)
   }
 
-  /** Read The Odds API vault state and verify using the provider's zero-credit sports catalog.
-   * The returned snapshot contains no key, endpoint URL, or user secrets.
+  /**
+   * Read The Odds API vault status through its zero-credit sports catalog.
+   * @returns Secret-free connector state.
    */
   @Remote('theOddsApiState')
   async theOddsApiState():Promise<OddsApiConnectorState>{
     return theOddsApiConnectorState(this.ctx)
   }
 
-  /** Save an owner-entered The Odds API v4 key only in the Host credential vault. */
+  /**
+   * Store an owner-entered The Odds API key in the Host vault.
+   * @param request - Provider API key supplied by trusted Settings.
+   * @returns Redacted connector configuration outcome.
+   */
   @Remote('configureTheOddsApi')
   async configureTheOddsApi(request:{apiKey:string}):Promise<OddsApiConnectorState>{
     return configureTheOddsApiConnector(this.ctx,request.apiKey)
   }
 
-  /** Forget the vault-owned The Odds API key without modifying ambient environment. */
+  /**
+   * Remove the vault-owned Odds API key without modifying the environment.
+   * @returns Updated redacted connector state.
+   */
   @Remote('disconnectTheOddsApi')
   async disconnectTheOddsApi():Promise<OddsApiConnectorState>{
     return disconnectTheOddsApiConnector(this.ctx)
@@ -958,9 +1074,9 @@ export class PluginInventoryGateway extends TypertRemoteService {
   }
 
   /**
-   * Store X Developer App credentials in the Host credential provider, never
-   * in an MCP configuration or a chat response. The caller must be a trusted
-   * Settings session; the bridge receives values through envCredentialRefs.
+   * Store X Developer App credentials only through trusted Settings and the Host credential provider.
+   * @param request - X application client identifier and secret.
+   * @returns Confirmation flags without credential values.
    */
   @Remote('configureXDeveloperApplication')
   async configureXDeveloperApplication(request: {
@@ -1071,7 +1187,11 @@ export class PluginInventoryGateway extends TypertRemoteService {
     return publicLocalSnapshot(await (await this.localModel).uninstall(request.modelId))
   }
 
-  /** Permanently remove a user-confirmed Ollama model from the local daemon. */
+  /**
+   * Permanently remove an explicitly confirmed model from the local Ollama daemon.
+   * @param request - Exact local model identifier selected by the user.
+   * @returns Updated sanitized local model state.
+   */
   @Remote('deleteInstalledOllamaModel')
   async deleteInstalledOllamaModel(request: PhoenixLocalModelRequest): Promise<PhoenixLocalModelSnapshot> {
     return publicLocalSnapshot(await (await this.localModel).deleteOllamaModel(request.modelId))
@@ -1092,12 +1212,21 @@ export class PluginInventoryGateway extends TypertRemoteService {
    * @param request - Requested default local model.
    * @returns Updated sanitized Phoenix Local state.
    */
-  /** Apply only a thinking value supported by Ollama's live model metadata. */
+  /**
+   * Apply a thinking value supported by the live Ollama model metadata.
+   * @param request - Requested thinking value.
+   * @returns Updated sanitized local model state.
+   */
   @Remote('setLocalModelThinking')
   async setLocalModelThinking(request: PhoenixLocalThinkingRequest): Promise<PhoenixLocalModelSnapshot> {
     return publicLocalSnapshot(await (await this.localModel).setThinking(request.thinking))
   }
 
+  /**
+   * Choose which local model the stable Phoenix route represents.
+   * @param request - Requested model identifier and optional installed-only restriction.
+   * @returns Updated sanitized local model state.
+   */
   @Remote('setDefaultLocalModel')
   async setDefaultLocalModel(request: PhoenixLocalModelRequest): Promise<PhoenixLocalModelSnapshot> {
     return publicLocalSnapshot(await (await this.localModel).setDefaultModel(request.modelId, request.installedOnly))
