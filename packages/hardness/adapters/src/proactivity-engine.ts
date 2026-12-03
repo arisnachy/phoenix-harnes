@@ -73,6 +73,8 @@ export interface ProactivityTask {
   readonly attentionPriority?: ProactivityAttentionPriority
   /** Optional concise copy for an upcoming occurrence. */
   readonly attentionText?: string
+  /** Original user text for a direct, one-time Finix chat message. */
+  readonly finixRequestText?: string
   readonly status: ProactivityTaskStatus
   readonly history: readonly ProactivityHistoryEntry[]
 }
@@ -402,6 +404,10 @@ function parseTask(raw: unknown): ProactivityTask {
     throw new Error('invalid proactivity task')
   }
   const recurrence = parseRecurrence(raw.recurrence)
+  const finixRequestText = raw.finixRequestText
+  if (finixRequestText !== undefined && (typeof finixRequestText !== 'string'
+    || raw.createdBy !== 'user' || raw.visibility !== 'visible' || typeof raw.targetAgentId !== 'string'
+    || raw.executionPolicy !== 'companion-local' || recurrence.kind !== 'once')) throw new Error('invalid Finix request text')
   if (raw.revealAt !== undefined && typeof raw.revealAt !== 'string') throw new Error('invalid revealAt')
   if (raw.preparationInstruction !== undefined && typeof raw.preparationInstruction !== 'string') throw new Error('invalid preparationInstruction')
   if (raw.prepareLeadMs !== undefined && typeof raw.prepareLeadMs !== 'number') throw new Error('invalid prepareLeadMs')
@@ -448,6 +454,7 @@ function parseTask(raw: unknown): ProactivityTask {
     ...(raw.attentionMode === undefined ? {} : { attentionMode: raw.attentionMode }),
     ...(raw.attentionPriority === undefined ? {} : { attentionPriority: raw.attentionPriority }),
     ...(raw.attentionText === undefined ? {} : { attentionText: boundedNonEmpty(raw.attentionText, 'attentionText', 320) }),
+    ...(finixRequestText === undefined ? {} : { finixRequestText: boundedNonEmpty(finixRequestText, 'Finix request text', 6000) }),
     status: raw.status,
     history: parseHistory(raw.history),
   }
@@ -653,6 +660,10 @@ export class ProactivityEngine {
         ...(input.attentionMode === undefined ? {} : { attentionMode: input.attentionMode }),
         ...(input.attentionPriority === undefined ? {} : { attentionPriority: input.attentionPriority }),
         ...(input.attentionText === undefined ? {} : { attentionText: boundedNonEmpty(input.attentionText, 'attentionText', 320) }),
+        ...(options.browserAdmission === 'finix-chat' && input.createdBy === 'user'
+          && input.executionPolicy === 'companion-local' && input.targetAgentId !== undefined
+          && (input.visibility ?? 'visible') === 'visible' && normalizedRecurrence.kind === 'once'
+          ? { finixRequestText: boundedNonEmpty(input.instruction, 'Finix request text', 6000) } : {}),
         status: 'scheduled',
         history: [],
       }

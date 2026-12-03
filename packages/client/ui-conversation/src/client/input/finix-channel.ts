@@ -19,6 +19,7 @@ export function finixInstruction(text: string, name = readCompanionName()): stri
 export interface FinixOutput {
   readonly id: string
   readonly title: string
+  readonly requestText?: string
   readonly status: string
   readonly resident?: boolean
   readonly recurring?: boolean
@@ -74,10 +75,13 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
     const latest = history.at(-1)
     const initiative = resident && latest?.status === 'completed' && typeof latest.summary === 'string' ? residentInitiative(latest.summary) : undefined
     const recurring = !resident && record(row.recurrence) && row.recurrence.kind !== 'once'
+    const requestText = !resident && !recurring && typeof row.requestText === 'string'
+      && row.requestText.length <= 6000 && row.requestText.trim().length > 0 ? row.requestText : undefined
     const revision = typeof latest?.finishedAt === 'string' ? latest.finishedAt : undefined
     return {
       id: row.id,
       title: row.title,
+      ...(requestText === undefined ? {} : { requestText }),
       status: row.status,
       ...(recurring ? { recurring: true } : {}),
       ...(revision === undefined ? {} : { revision }),

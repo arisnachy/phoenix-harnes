@@ -301,3 +301,15 @@ it('never presents another conversation’s last good Finix result during or aft
   view.rerender(<CompanionDock open onToggle={toggle} composerSession="scope-a" loadOutput={loadA} />)
   expect(await view.findByText('Resultado exclusivo de A')).toBeTruthy()
 })
+
+it('shows the full direct user message instead of the scheduler’s truncated title', async () => {
+  const requestText = 'Primera línea\n\n' + 'detalle de prueba '.repeat(10) + '<b>Final literal</b>'
+  const view = render(<CompanionDock open onToggle={vi.fn()} composerSession="full-chat"
+    loadOutput={async () => [{ id: 'full-chat-1', title: 'Título recortado', status: 'completed',
+      requestText, recentHistory: [{ status: 'completed', summary: 'Resultado de prueba' }] }]} />)
+  const result = await view.findByText('Resultado de prueba')
+  const article = result.closest('article')
+  expect(article?.textContent).toContain(requestText)
+  expect(article?.textContent).not.toContain('Título recortado')
+  expect(article?.querySelector('b')).toBeNull()
+})

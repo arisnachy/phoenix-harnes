@@ -217,7 +217,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         {!loaded && !error && <p>Consultando el Host…</p>}
         {loaded && visibleRows.length === 0 && <p>Tu conversación está limpia. Las misiones continúan activas.</p>}
         {[...visibleRows].reverse().map(row => <article className={row.resident ? css.resident : css.thread} key={row.id}>
-          {!row.resident && <div className={css.request}>{row.recurring ? 'Misión · ' : ''}{row.title}</div>}
+          {!row.resident && <div className={css.request}>{row.recurring ? 'Misión · ' : ''}{row.requestText ?? row.title}</div>}
           <div className={css.byline}><span className={css.miniAvatar}><LivingMascot pose={row.status === 'running' && !error ? 'plan' : row.status === 'failed' ? 'tools' : 'ready'} /></span><strong>{name}</strong><span>· {row.resident ? 'Iniciativa propia' : 'Respuesta'}</span></div>
           {row.resident && row.initiative && <div className={css.result}>{row.initiative}</div>}
           {!row.resident && row.recentHistory.slice(-1)

@@ -83,6 +83,8 @@ export interface ProactivityTaskView {
   readonly title: string
   readonly editable?: boolean
   readonly instruction?: string
+  /** Original direct message, projected only in its own scoped Finix feed. */
+  readonly requestText?: string
   readonly status: ProactivityTask['status']
   readonly nextRunAt: string
   readonly recurrence: ProactivityTask['recurrence']
@@ -671,8 +673,13 @@ function installProactivityRpc(connection: HostConnectionHandle,
       if (endpoint === 'list') return { ok: true, value: tasks.map(taskView) }
       if (endpoint === 'finix-output') {
         const sessionId = parseFinixFeedScope(input)
-        return { ok: true, value: tasks.filter(task => task.executionPolicy === 'companion-resident'
-          || (task.executionPolicy === 'companion-local' && task.targetAgentId === sessionId)).map(taskView) }
+        const scoped = tasks.filter(task => task.executionPolicy === 'companion-resident'
+          || (task.executionPolicy === 'companion-local' && task.targetAgentId === sessionId))
+        return { ok: true, value: scoped.map(task => ({
+          ...taskView(task),
+          ...(sessionId === undefined || task.targetAgentId !== sessionId || task.finixRequestText === undefined
+            ? {} : { requestText: task.finixRequestText }),
+        })) }
       }
       if (endpoint === 'update') {
         const { id, patch } = parseScheduledTaskUpdate(input)

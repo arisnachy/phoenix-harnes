@@ -23,7 +23,7 @@
 .items { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 13px 11px; display: flex; flex-direction: column; gap: 18px; }
 .items > p { font-size: 12px; color: var(--dsw-alias-label-secondary); line-height: 1.5; margin: 0; }
 .thread { min-width: 0; display: flex; flex-direction: column; gap: 9px; }
-.request { align-self: flex-end; max-width: 92%; padding: 8px 10px; border-radius: 14px 14px 4px 14px; background: color-mix(in srgb, var(--dsw-specific-phoenix-accent, #ef5c20) 8%, var(--dsw-alias-bg-base)); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.request { align-self: flex-end; max-width: 92%; padding: 8px 10px; border-radius: 14px 14px 4px 14px; background: color-mix(in srgb, var(--dsw-specific-phoenix-accent, #ef5c20) 8%, var(--dsw-alias-bg-base)); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .byline { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--dsw-alias-label-secondary); }
 .byline strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .miniAvatar { display: grid; place-items: center; flex: none; width: 24px; height: 24px; }

@@ -110,7 +110,7 @@ it('admits concurrent browser retries as one Finix message without merging sessi
   const stop = installProactivityRuntime(ctx, engine, 60_000)
   const send = (sessionId: string, instruction: string) => dispatch('finix-chat', { sessionId, instruction })
   try {
-    const message = 'Revisar evidencia de prueba'
+    const message = 'Revisar evidencia de prueba\n\n' + 'detalle adicional '.repeat(12) + 'FIN del mensaje'
     const [original, retry, other, recurring] = await Promise.all([
       send('session-a', message), send('session-a', message), send('session-b', message), send('session-a', 'misión: ' + message),
     ])
@@ -126,8 +126,15 @@ it('admits concurrent browser retries as one Finix message without merging sessi
     expect((await store.load()).tasks).toHaveLength(3)
     if (!original.ok || !other.ok) throw new Error('Missing conversation receipts')
     expect(await dispatch('finix-output', { sessionId: 'session-a' })).toMatchObject({
-      ok: true, value: [original.value, expect.objectContaining({ id: recurring.value.id })],
+      ok: true, value: [expect.objectContaining({ ...original.value, requestText: message }),
+        expect.objectContaining({ id: recurring.value.id })],
     })
+    expect(await dispatch('list', {})).not.toEqual(expect.objectContaining({
+      value: expect.arrayContaining([expect.objectContaining({ requestText: expect.any(String) })]),
+    }))
+    expect(await dispatch('finix-output', { sessionId: 'session-a' })).not.toEqual(expect.objectContaining({
+      value: expect.arrayContaining([expect.objectContaining({ id: recurring.value.id, requestText: expect.any(String) })]),
+    }))
     expect(await dispatch('finix-output', { sessionId: 'session-b' })).toMatchObject({ ok: true, value: [other.value] })
     expect(await dispatch('finix-output', {})).toEqual({ ok: true, value: [] })
     for (let i = 0; i < 196; i++) {
@@ -143,5 +150,27 @@ it('admits concurrent browser retries as one Finix message without merging sessi
     expect(await send('session-a', message)).toEqual(original)
   } finally {
     stop()
+  }
+})
+
+it('restores original direct Finix text from disk after a scheduler restart', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'finix-chat-original-'))
+  const path = join(root, 'tasks.json')
+  const executor = { execute: async () => ({ summary: 'Synthetic local result' }) }
+  try {
+    const instruction = 'Primera línea\n\n' + 'contenido adicional '.repeat(12) + 'Última línea'
+    const engine = new ProactivityEngine(new JsonProactivityStore(path), executor)
+    const task = await engine.create(parseFinixChat({ sessionId: 'retained-finix', instruction }), {
+      browserAdmission: 'finix-chat',
+    })
+    expect(task.title).not.toEqual(instruction)
+    const restarted = new ProactivityEngine(new JsonProactivityStore(path), executor)
+    expect(await restarted.get(task.id)).toMatchObject({ finixRequestText: instruction, targetAgentId: 'retained-finix' })
+    await restarted.runDue(new Date(Date.now() + 1000))
+    expect(await new ProactivityEngine(new JsonProactivityStore(path), executor).get(task.id)).toMatchObject({
+      finixRequestText: instruction, status: 'completed',
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
