@@ -9,6 +9,16 @@ function ref(mediaType: string, name: string): { mediaType: string; name: string
 }
 
 describe('projectFileContent', () => {
+  it('projects a bounded prefix without cutting a valid UTF-8 character in half', () => {
+    const file = ref('text/plain', 'notes.txt')
+    const original = encoder.encode('Café 🐦 sigue')
+    for (const [limit, text] of [[4, 'Caf'], [8, 'Café '], [10, 'Café 🐦']] as const) {
+      expect(projectFileContent(file, original, limit)).toEqual({ text, format: 'text', truncated: true })
+    }
+    expect(() => projectFileContent(file, Uint8Array.of(0x61, 0xc3), 2)).toThrow()
+    expect(() => projectFileContent(file, Uint8Array.of(0x61, 0xc3, 0x28, 0x62), 3)).toThrow()
+  })
+
   it('projects bounded UTF-8 text and marks truncation', () => {
     const projection = projectFileContent(ref('text/plain', 'notes.txt'), encoder.encode('alpha beta'), 5)
 

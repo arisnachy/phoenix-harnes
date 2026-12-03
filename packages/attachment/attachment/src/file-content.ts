@@ -66,12 +66,12 @@ export function projectFileContent(
 
 function textProjection(data: Uint8Array, maxBytes: number): FileContentProjection {
   const bytes = data.subarray(0, maxBytes)
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  return {
-    text,
-    format: 'text',
-    truncated: data.byteLength > maxBytes,
-  }
+  const truncated = bytes.byteLength < data.byteLength
+  // A preview may stop in the middle of a code point. Leave that incomplete
+  // suffix buffered rather than reporting valid source text as corrupt.
+  // Fatal decoding still rejects an invalid sequence in the inspected bytes.
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: truncated })
+  return { text, format: 'text', truncated }
 }
 
 function boundedProjection(

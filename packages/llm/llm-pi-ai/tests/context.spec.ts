@@ -536,6 +536,21 @@ describe('pi-ai request context conversion', () => {
     }])
   })
 
+  it('labels a bounded multilingual attachment preview without losing the current instruction', async () => {
+    const data = new TextEncoder().encode('Café 🐦 resto importante')
+    const ref = fileRef({ bytes: data.byteLength })
+    const context = await toPiContext(request([user([
+      { type: 'file', attachment: ref },
+      { type: 'text', text: 'Indica qué parte leíste.' },
+    ])]), fileStore(async value => ({ ref: value, data })), undefined, undefined, undefined, 8)
+    expect(context.messages).toEqual([{
+      role: 'user',
+      content: expect.stringContaining('Café \n[file content truncated after 8 bytes]\nIndica qué parte leíste.'),
+      timestamp: 0,
+    }])
+    expect(JSON.stringify(context.messages)).not.toContain('resto importante')
+  })
+
   it('keeps binary attachments visible without trying to decode their bytes', async () => {
     const ref = fileRef({ mediaType: 'application/pdf', name: 'report.pdf', bytes: 3 })
     const context = await toPiContext(request([user([
