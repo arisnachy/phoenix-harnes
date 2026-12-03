@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[English](2026-11-30-portable-adaptive-visual-studio.md) | 中文
+
 ## Problem
 
 现有工作室可以编辑布局元数据，但无法主动预览窄屏布局或导出独立原型。
