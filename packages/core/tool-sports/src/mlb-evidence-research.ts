@@ -29,12 +29,17 @@ const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/gu,'')
 const trimNum=(n:number|null)=>n===null?'—':String(n)
 const scoreOf=(team:Obj):number|null=>numeric(team.score)
 const allowedMetric=(v:unknown)=>v===null||v===undefined||v===''?null:word(v,22)
+/** Receipt for an observed MLB research endpoint, including empty and failed retrievals. */
 export type MlbSource={endpoint:string;observedAt:string;status:'verified'|'empty'|'error';detail?:string}
+/** Official team identity, game side, observed score and probable starter if reported. */
 export type MlbTeam={id:number;name:string;side:'home'|'away';score:number|null;probableStarter:{id:number;name:string}|null}
+/** Official MLB game identifier, scheduled date, state, teams and venue. */
 export type MlbFixture={gamePk:number;date:string;status:string;league:'mlb';home:MlbTeam;away:MlbTeam;venue:{id:number|null;name:string}}
+/** Recent team results and home/away record with run totals. */
 export type MlbForm={games:number;wins:number;losses:number;runsFor:number;runsAgainst:number;
   home:{wins:number;losses:number};away:{wins:number;losses:number};
   lastResults:Array<{date:string;opponentId:number;scored:number;allowed:number;side:'home'|'away'}>}
+/** Player evidence including role, handedness, lineup confirmation, season and recent performance. */
 export type MlbAthlete={id:number;name:string;teamId:number;role:'batter'|'pitcher';batSide:string;
   pitchHand:string;lineupOrder:number|null;lineupConfirmed:boolean;position:string;
   season:Record<string,string>;lastFive:Record<string,string>;
@@ -43,15 +48,19 @@ export type MlbAthlete={id:number;name:string;teamId:number;role:'batter'|'pitch
   recentStarts:Array<{date:string;opponentId:number|null;innings:string;pitches:string;
     earnedRuns:string;strikeouts:string;walks:string}>;
   evidence:'observed'|'partial'|'missing'}
+/** Batter-pitcher comparison preserving missing evidence and requiring human review. */
 export type MlbMatchup={batterId:number;batter:string;pitcherId:number;pitcher:string;
   pitcherRole:'probable-starter'|'active-bullpen';batterSide:string;pitcherHand:string;
   observations:string[];bvp:Record<string,string>|null;missing:string[];assessment:'requires-review'}
+/** Observed venue-area weather without inferring roof status or wind direction relative to the field. */
 export type MlbWeather={time:string;temperatureC:number|null;humidityPercent:number|null;
   precipitationPercent:number|null;windSpeedKmh:number|null;windDirectionDegrees:number|null;
   rooftop:'unknown';windRelativeToField:'unknown'}
+/** Unpriced research candidate or abstention with missing evidence and readiness indicators. */
 export type MlbOpportunity={eventId:string;sport:'baseball';league:'mlb';source:'MLB Stats API';
   matchup:string;state:'investigate'|'abstain';reason:string;
   evidenceCount:number;missingEvidence:string[];marketResearchReady:boolean;priced:false}
+/** Exact-game baseball research dossier with official source receipts and bounded supporting evidence. */
 export type MlbCase={
   fixture:MlbFixture;checkedAt:string;season:number;
   sources:MlbSource[];teamForm:Record<'home'|'away',MlbForm|null>;
@@ -305,7 +314,13 @@ function makePanel(result:Omit<MlbCase,'uiBlock'>):MlbCase['uiBlock']{
       'Enfrentamientos directos BvP, últimas salidas, alineaciones y bullpen deben confirmarse por fuente; '+
       'el roster activo NO confirma participación.'}}
 }
-/** Bounded MLB slate from the official schedule, with genuine IDs. */
+/**
+ * Bounded MLB slate from the official schedule, with genuine IDs.
+ * @param date - Requested calendar date in YYYY-MM-DD format.
+ * @param fetcher - Injected or default HTTP fetch implementation.
+ * @param now - Reference observation time in milliseconds since the Unix epoch.
+ * @returns Official fixtures for the requested day and their source receipts.
+ */
 export async function discoverMlbDay(date:string,fetcher:typeof fetch=fetch,now=Date.now()):
   Promise<{date:string;fixtures:MlbFixture[];sources:MlbSource[]}>{
   if(!day(date))throw Error('Fecha MLB inválida')
@@ -320,6 +335,13 @@ export async function discoverMlbDay(date:string,fetcher:typeof fetch=fetch,now=
 /**
  * Investigate one MLB game; never infer starting lineups or player availability.
  * The user must request a real gamePk present in official schedule for that day.
+ * @param date - Requested calendar date in YYYY-MM-DD format.
+ * @param gamePk - Exact official MLB game identifier.
+ * @param fetcher - Injected or default HTTP fetch implementation.
+ * @param now - Reference observation time in milliseconds since the Unix epoch.
+ * @param env - Environment carrying operator sports permissions.
+ * @param quotes - Observed market outcomes for exact-event comparison.
+ * @returns Game-specific dossier with evidence provenance and limitations.
  */
 export async function researchMlbCase(
   date:string,gamePk:number,fetcher:typeof fetch=fetch,now=Date.now(),
@@ -606,7 +628,16 @@ export async function researchMlbCase(
     venue:site,weather,injuries,news,externalHeadlines,odds,scenarioAnalysis:scenarios,missingEvidence,opportunity}
   return{...dossier,uiBlock:makePanel(dossier)}
 }
-/** Date-scoped, no implicit future fixtures: return a verifiable board or exact-game dossier. */
+/**
+ * Date-scoped, no implicit future fixtures: return a verifiable board or exact-game dossier.
+ * @param date - Requested calendar date in YYYY-MM-DD format.
+ * @param gamePk - Optional official game identifier; omit to discover the daily slate.
+ * @param fetcher - Injected or default HTTP fetch implementation.
+ * @param now - Reference observation time in milliseconds since the Unix epoch.
+ * @param env - Environment carrying operator sports permissions.
+ * @param quotes - Observed market outcomes for exact-event comparison.
+ * @returns Schedule discovery or exact-game dossier, distinguished by mode.
+ */
 export async function mlbResearch(
   date=defaultDate(Date.now()),gamePk?:number,fetcher:typeof fetch=fetch,
   now=Date.now(),env:NodeJS.ProcessEnv=process.env,quotes:MarketOutcome[]=[],
