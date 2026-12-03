@@ -111,6 +111,28 @@ function hasReadableSubject(question: string, url: string, excerpt: string): boo
 }
 
 /**
+ * Bound the wait even when a transport ignores the signal it receives. Keep
+ * its rejection observed after abort, and remove listeners after each wait.
+ */
+async function waitForResearchWork<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted()
+  return new Promise<T>((resolve, reject) => {
+    const stopWaiting = () => { reject(signal.reason) }
+    signal.addEventListener('abort', stopWaiting, { once: true })
+    void Promise.resolve().then(() => {
+      signal.throwIfAborted()
+      return work()
+    }).then((result) => {
+      signal.removeEventListener('abort', stopWaiting)
+      resolve(result)
+    }, (error: unknown) => {
+      signal.removeEventListener('abort', stopWaiting)
+      reject(error)
+    })
+  })
+}
+
+/**
  * Read a ranked lead through the safe existing HTTP(S) fetch provider.
  * @param ctx - PHOENIX web service preserving robots, SSRF and cancellation policy.
  * @param question - Original user objective for body relevance checks.
@@ -122,9 +144,9 @@ async function readLead(
   ctx: Pick<Context, 'web'>, question: string,
   source: InvestigationDocument, signal: AbortSignal,
 ): Promise<InvestigationDocument> {
-  if (signal.aborted) throw signal.reason ?? new Error('Research cancelled')
+  signal.throwIfAborted()
   try {
-    const result = await ctx.web.fetch({ url: source.url }, signal)
+    const result = await waitForResearchWork(signal, () => ctx.web.fetch({ url: source.url }, signal))
     const accessedAt = new Date().toISOString()
     if (result.statusCode === 403 || result.statusCode === 429 || result.statusCode === 503) {
       return { ...source, status: 'challenge', httpStatus: result.statusCode, accessedAt,
@@ -153,7 +175,7 @@ async function readLead(
       contentSha256: createHash('sha256').update(content, 'utf8').digest('hex'),
       ...(result.truncated ? { detail: 'Source was truncated: verify full text before quoting conclusions.' } : {}) }
   } catch (error) {
-    if (signal.aborted) throw signal.reason ?? error
+    signal.throwIfAborted()
     const detail = safeDetail(error)
     return { ...source,
       status: /(?:WEB_ROBOTS_|CAPTCHA|WEB_PROVIDER_RATE_LIMIT|challenge)/iu.test(detail)
@@ -236,14 +258,15 @@ export async function investigateResearch(
   // only if accessible evidence remains weak. This avoids spending the entire
   // budget on a blocked SERP or six pages from the same host.
   for (let batch = 0; batch < maxBatches; batch++) {
-    if (signal.aborted) throw signal.reason ?? new Error('Research cancelled')
+    signal.throwIfAborted()
     if (budgetSignal.aborted) { budgetExhausted = true; break }
     const queryPlan = batch === 0 ? initial : plan(input.question, input.domain, batch)
     let outcome: ResearchOutcome
     try {
-      outcome = await search(ctx, queryPlan, 8, budgetSignal)
+      outcome = await waitForResearchWork(budgetSignal, () => search(ctx, queryPlan, 8, budgetSignal))
+      budgetSignal.throwIfAborted()
     } catch (error) {
-      if (signal.aborted) throw signal.reason ?? error
+      signal.throwIfAborted()
       if (budgetSignal.aborted) { budgetExhausted = true; break }
       throw error
     }
@@ -284,7 +307,7 @@ export async function investigateResearch(
           if (!budgetSignal.aborted) checked.set(lead.url, doc)
         }))
       } catch (error) {
-        if (signal.aborted) throw signal.reason ?? error
+        signal.throwIfAborted()
         if (!budgetSignal.aborted) throw error
       }
       signal.throwIfAborted()

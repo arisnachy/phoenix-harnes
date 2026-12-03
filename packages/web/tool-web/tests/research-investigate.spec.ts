@@ -382,6 +382,57 @@ describe('investigation evidence boundaries', () => {
     }
   })
 
+  it.each(['search', 'read'] as const)('keeps its deadline when the %s provider ignores cancellation', async (lane) => {
+    const deadline = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    const slow = { url: 'https://other.example/artemis-ii', title: 'Artemis II mission schedule' }
+    const { ctx } = webFixture([nasaLead, slow], async (url) => {
+      if (url === slow.url) return new Promise<FixtureResponse>(() => {
+        setTimeout(() => { deadline.abort(new DOMException('Read deadline', 'TimeoutError')) }, 0)
+      })
+      return { url, statusCode: 200, body: { kind: 'text', content: nasaText }, truncated: false }
+    })
+    const search = lane === 'read' ? executeResearch : (): Promise<ResearchOutcome> => new Promise(() => {
+      setTimeout(() => { deadline.abort(new DOMException('Search deadline', 'TimeoutError')) }, 0)
+    })
+    let watchdog: ReturnType<typeof setTimeout> | undefined
+    try {
+      const result = await Promise.race([
+        investigateResearch(ctx, request, signal, planResearch, search),
+        new Promise<never>((_resolve, reject) => {
+          watchdog = setTimeout(() => { reject(new Error('Investigation stayed pending after the deadline')) }, 150)
+        }),
+      ])
+      expect(result.budgetExhausted).toBe(true)
+      if (lane === 'read') {
+        expect(result.sources).toMatchObject([
+          { url: nasaLead.url, status: 'read_relevant' },
+          { url: slow.url, status: 'not_checked' },
+        ])
+      } else {
+        expect(result).toMatchObject({ batchesSearched: 0, sources: [], evidenceStatus: 'no_evidence' })
+      }
+    } finally {
+      clearTimeout(watchdog)
+      timeout.mockRestore()
+    }
+  })
+
+  it('does not contact the search provider when its budget already expired', async () => {
+    const expired = AbortSignal.abort(new DOMException('Expired before search', 'TimeoutError'))
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(expired)
+    const { ctx, fetch } = webFixture([], async () => { throw new Error('Unexpected fetch') })
+    const search = vi.fn(async () => searchOutcome([]))
+    try {
+      const result = await investigateResearch(ctx, request, signal, planResearch, search)
+      expect(result).toMatchObject({ budgetExhausted: true, batchesSearched: 0, sources: [] })
+      expect(search).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
   it('reports a search budget deadline without claiming a source was checked', async () => {
     const deadline = new AbortController()
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
