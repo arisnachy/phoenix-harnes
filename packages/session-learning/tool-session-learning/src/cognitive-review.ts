@@ -5,7 +5,10 @@ import { assessMetaEvidence, compareMetaExperience } from './metacognition.ts'
 
 type NextAction = 'discover' | 'diagnose' | 'verify' | 'compare' | 'reuse'
 
-/** Derive a bounded review; historical costs are not live quota or causal predictions. */
+/** Derive a bounded review; historical costs are not live quota or causal predictions.
+ * @param state - Matched durable task experience, if available.
+ * @returns Conservative evidence, friction and reuse guidance without new model calls or authority.
+ */
 export function reviewCognition(state: ExperienceAggregate | undefined) {
   const evidence = assessMetaEvidence(state ?? { runs: 0, verifiedSuccesses: 0, failures: 0 })
   const rows = evidence.attempts === 0 ? [] : state?.recentRuns.slice(-12) ?? []
@@ -44,7 +47,10 @@ export function reviewCognition(state: ExperienceAggregate | undefined) {
   } as const
 }
 
-/** Inject only actionable guidance for a matched task, never raw task history. */
+/** Inject only actionable guidance for a matched task, never raw task history.
+ * @param state - Matched durable task experience, if available.
+ * @returns A diagnostic, verification, comparison or reuse instruction, or an empty string.
+ */
 export function cognitionGuidance(state: ExperienceAggregate | undefined): string {
   if (state === undefined) return ''
   const review = reviewCognition(state)

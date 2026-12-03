@@ -78,7 +78,7 @@ export function metaResultCallId(message: unknown): string | undefined {
  * @param runs - Earlier and later episodes of the same matched task.
  * @returns A bounded comparison or undefined when no useful baseline exists.
  */
-export function compareMetaExperience(runs: readonly ExperienceRunMetrics[]) {
+export function compareMetaExperience(runs: readonly ExperienceRunMetrics[]): { earlier: { attempts: number; verified: number; averageWallMs: number | null; averageReportedTokens: number | null }; recent: { attempts: number; verified: number; averageWallMs: number | null; averageReportedTokens: number | null }; causalConclusion: false } | undefined {
   if (runs.length < 4) return undefined
   const split = Math.floor(runs.length / 2)
   function cohort(rows: readonly ExperienceRunMetrics[]) {
@@ -91,7 +91,10 @@ export function compareMetaExperience(runs: readonly ExperienceRunMetrics[]) {
   return { earlier: cohort(runs.slice(0, split)), recent: cohort(runs.slice(split)), causalConclusion: false as const }
 }
 
-/** Present a bounded historical comparison only when deliberate review is warranted. */
+/** Present a bounded historical comparison only when deliberate review is warranted.
+ * @param runs - Historical episodes of the same matched task.
+ * @returns Formatted observational comparison or an empty string when insufficient evidence exists.
+ */
 export function formatMetaComparison(runs: readonly ExperienceRunMetrics[]): string {
   const comparison = compareMetaExperience(runs)
   if (comparison === undefined) return ''

@@ -3,6 +3,10 @@ import type { CognitiveMemoryHit } from '@phoenix-ai/dsh-session-learning'
 /** Build a bounded relational view of active, explicitly scoped search results.
  * Relations are stored assertions, not independently verified facts.
  * The canonical ledger remains the authority for forgetting and supersession.
+ * @param hits - Canonical memory-search results to filter and project.
+ * @param sessionId - Owning conversation identifier used for scope isolation.
+ * @param now - Time in Unix epoch milliseconds for record validity checks.
+ * @returns Bounded technical nodes and stored relationships, not independently verified facts.
  */
 export function projectGnosisMemory(hits: readonly CognitiveMemoryHit[], sessionId: string, now = Date.now()) {
   const eligible = hits.filter(({record}) => record.sessionId === sessionId && record.status === 'active'
