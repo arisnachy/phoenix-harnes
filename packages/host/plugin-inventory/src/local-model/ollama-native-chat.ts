@@ -293,16 +293,49 @@ export function toNativeOllamaChat(
   }
 }
 
-function openAiTools(calls: NativeToolCall[]): Array<Record<string, unknown>> {
-  return calls.map((call, index) => ({
+interface OutputToolCall {
+  readonly name: string
+  readonly arguments: string
+}
+
+function offeredOutputTools(request: NativeBridgeRequest): ReadonlySet<string> {
+  if (request.toolFallback !== undefined) return new Set(request.toolFallback.tools.map(tool => tool.name))
+  const tools = request.payload['tools']
+  if (!Array.isArray(tools)) return new Set()
+  return new Set(tools.flatMap((tool: unknown) => {
+    const name = record(record(tool)?.['function'])?.['name']
+    return typeof name === 'string' ? [name] : []
+  }))
+}
+
+function invalidToolOutput(): never {
+  throw new NativeOllamaChatError('Ollama devolvió una llamada no ofrecida o inválida.', 502, 'invalid_ollama_tool_output')
+}
+
+function outputToolCalls(chunk: NativeChatChunk, offered: ReadonlySet<string>): OutputToolCall[] {
+  const calls = chunk.message?.tool_calls
+  if (calls == null) return []
+  if (!Array.isArray(calls)) return invalidToolOutput()
+  return calls.map((call: unknown) => {
+    const fn = record(record(call)?.['function'])
+    const name = fn?.['name']
+    if (typeof name !== 'string' || !offered.has(name)) return invalidToolOutput()
+    let args: unknown = fn?.['arguments'] ?? {}
+    if (typeof args === 'string') {
+      try { args = JSON.parse(args) as unknown } catch { return invalidToolOutput() }
+    }
+    const objectArgs = record(args)
+    if (objectArgs === undefined) return invalidToolOutput()
+    return { name, arguments: JSON.stringify(objectArgs) }
+  })
+}
+
+function openAiTool(call: OutputToolCall): Record<string, unknown> {
+  return {
     id: `call_${randomUUID().replace(/-/g, '').slice(0, 24)}`,
     type: 'function',
-    function: {
-      name: call.function?.name ?? '',
-      arguments: JSON.stringify(call.function?.arguments ?? {}),
-    },
-    index,
-  }))
+    function: { name: call.name, arguments: call.arguments },
+  }
 }
 
 /** Most recent completed native pass, containing numeric timings only. */
@@ -401,8 +434,8 @@ function emptyResult(): never {
 }
 
 /** Build a non-streaming OpenAI-compatible response from native Ollama data. */
-function nativeOllamaCompletion(chunk: NativeChatChunk, model: string): Record<string, unknown> {
-  const calls = openAiTools(chunk.message?.tool_calls ?? [])
+function nativeOllamaCompletion(chunk: NativeChatChunk, model: string, offered: ReadonlySet<string>): Record<string, unknown> {
+  const calls = outputToolCalls(chunk, offered).map(openAiTool)
   const content = chunk.message?.content ?? ''
   if (!content.trim() && calls.length === 0) emptyResult()
   return {
@@ -415,7 +448,7 @@ function nativeOllamaCompletion(chunk: NativeChatChunk, model: string): Record<s
       message: {
         role: 'assistant',
         content: content.length > 0 ? content : null,
-        ...calls.length > 0 ? { tool_calls: calls.map(({ index: _index, ...call }) => call) } : {},
+        ...calls.length > 0 ? { tool_calls: calls } : {},
       },
       finish_reason: finishReason(chunk, calls.length > 0),
     }],
@@ -464,6 +497,7 @@ export async function relayNativeOllamaChat(
     )
   }
 
+  const offered = offeredOutputTools(request)
   if (!request.stream) {
     let initial = request.toolFallback === undefined
       ? await upstream.json() as NativeChatChunk
@@ -487,6 +521,7 @@ export async function relayNativeOllamaChat(
         const followUp = await sendContinuation(continuationPayload(request, initial.message?.content ?? ''))
         if (followUp.ok) {
           const next = await followUp.json() as NativeChatChunk
+          outputToolCalls(next, offered)
           if ((next.message?.content ?? '').trim() || (next.message?.tool_calls?.length ?? 0) > 0) {
             raw = {
               ...next,
@@ -503,7 +538,7 @@ export async function relayNativeOllamaChat(
         // Keep the first truthful length stop if the optional follow-up fails.
       }
     }
-    const result = nativeOllamaCompletion(raw, request.model)
+    const result = nativeOllamaCompletion(raw, request.model, offered)
     downstream.statusCode = 200
     downstream.setHeader('content-type', 'application/json; charset=utf-8')
     downstream.end(JSON.stringify(result))
@@ -517,7 +552,8 @@ export async function relayNativeOllamaChat(
   let visibleText = ''
   let fallbackText = ''
   let fallbackBytes = 0
-  const toolCalls: NativeToolCall[] = []
+  const toolCalls: OutputToolCall[] = []
+  let toolBytes = 0
   let terminal: NativeChatChunk | undefined
   const resetTerminal = (): void => { terminal = undefined }
   const responseId = `chatcmpl-${randomUUID()}`
@@ -540,19 +576,12 @@ export async function relayNativeOllamaChat(
       visibleText += chunk.message.content
       sendSse(downstream, frame({ content: chunk.message.content }, null))
     }
-    for (const call of chunk.message?.tool_calls ?? []) {
-      if (typeof call.function?.name !== 'string' || call.function.name.length === 0) continue
-      start()
-      const index = toolCalls.length
+    // Expose tool calls only after the complete batch and its stream terminator
+    // have been validated. A later invalid frame must not release a valid prefix.
+    for (const call of outputToolCalls(chunk, offered)) {
+      toolBytes += Buffer.byteLength(call.name, 'utf8') + Buffer.byteLength(call.arguments, 'utf8')
+      if (toolBytes > 1_048_576) return invalidToolOutput()
       toolCalls.push(call)
-      sendSse(downstream, frame({
-        tool_calls: [{
-          index,
-          id: `call_${randomUUID().replace(/-/g, '').slice(0, 24)}`,
-          type: 'function',
-          function: { name: call.function.name, arguments: JSON.stringify(call.function.arguments ?? {}) },
-        }],
-      }, null))
     }
     if (chunk.done) terminal = chunk
   }
@@ -655,6 +684,9 @@ export async function relayNativeOllamaChat(
   }
   if (!visibleText.trim() && toolCalls.length === 0) emptyResult()
   start()
+  for (const [index, call] of toolCalls.entries()) {
+    sendSse(downstream, frame({ tool_calls: [{ index, ...openAiTool(call) }] }, null))
+  }
   sendSse(downstream, frame({}, finishReason(terminal, toolCalls.length > 0)))
   sendSse(downstream, {
     id: responseId,
