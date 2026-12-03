@@ -1,3 +1,6 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): git blob hashes
-2026-11-07-sports-market-price-audit.md: 630ec1734935fce8becd0f784056cdd1a1a542ee
-2026-11-07-sports-market-price-audit.zh.md: 7dd66447c52bda8ba4d51525533596b550eb95d7
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-07-sports-market-price-audit.md
+2026-11-07-sports-market-price-audit.md: 16125926ac7b55e0e3b68fba1b3f94992820b03a
+2026-11-07-sports-market-price-audit.zh.md: fcd169d1c18bae9b39a9bc5f0a27462630aa35ca
