@@ -6,7 +6,11 @@
 export type BrowserVaultPresence =
   | { known: false; reason: 'vault-unavailable' | 'no-web-origin' }
   | { known: true; saved: boolean; automatic: boolean; relatedSaved: boolean; relatedOrigin?: string }
-/** Agent-readable instruction derived only from verified Vault metadata. */
+/**
+ * Provide agent-readable instructions derived only from verified Vault metadata.
+ * @param state - read-only credential presence and reuse metadata for the current origin.
+ * @returns Spanish guidance preserving the distinction between unknown and missing access.
+ */
 export function browserVaultHint(state: BrowserVaultPresence): string {
   if (!state.known) return 'Estado de bóveda desconocido: no afirmes que faltan credenciales; usa Acceso seguro para verificar.'
   if (state.saved) return state.automatic
@@ -17,6 +21,13 @@ export function browserVaultHint(state: BrowserVaultPresence): string {
   return 'No hay un acceso guardado para este origen exacto en Phoenix; esto no demuestra que el navegador o un dominio distinto carezcan de credenciales.'
 }
 
+/**
+ * Inspect credential presence for the selected page through the local Vault status endpoint.
+ * @param pageUrl - actual selected browser page URL.
+ * @param query - fetch implementation used for the bounded local request.
+ * @param localPort - local PHOENIX web service port.
+ * @returns redacted presence metadata or an explicit unknown reason; never a credential.
+ */
 export async function inspectVaultPresence(
   pageUrl: string,
   query: typeof fetch = fetch,

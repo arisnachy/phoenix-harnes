@@ -6,7 +6,11 @@ type Execute = (args: readonly string[], input?: string, signal?: AbortSignal) =
 const obj = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 
-/** Native headless /usage was introduced in 1.1.11. Older CLI may run inference. */
+/**
+ * Check support for native headless /usage introduced in version 1.1.11.
+ * @param version - CLI version output to parse.
+ * @returns true for a recognized version at or above the minimum supported release.
+ */
 export function supportsNativeQuota(version: string): boolean {
   const m = version.match(/\b(\d+)\.(\d+)\.(\d+)\b/u)
   if (!m) return false
@@ -14,6 +18,12 @@ export function supportsNativeQuota(version: string): boolean {
   return major! > 1 || (major === 1 && (minor! > 1 || (minor === 1 && patch! >= 11)))
 }
 
+/**
+ * Validate the native usage receipt and normalize only provider-reported quota buckets.
+ * @param raw - CLI usage JSON response.
+ * @param observedAt - timestamp associated with the quota observation.
+ * @returns validated quota groups, or undefined if the receipt provides no valid groups.
+ */
 export function parseAntigravityQuota(raw: string, observedAt: number): Groups | undefined {
   let parsed: unknown
   try { parsed = JSON.parse(raw) } catch { return undefined }
@@ -45,8 +55,12 @@ export function parseAntigravityQuota(raw: string, observedAt: number): Groups |
   return groups.length ? groups : undefined
 }
 
-/** Coalesce concurrent reads. A cached sample keeps its original observation time. */
-export function createAntigravityQuotaReader(execute: Execute) {
+/**
+ * Coalesce concurrent quota reads while preserving each cached sample's original observation time.
+ * @param execute - CLI command runner used for version and usage requests.
+ * @returns a throttled quota reader that accepts an optional cancellation signal.
+ */
+export function createAntigravityQuotaReader(execute: Execute): (signal?: AbortSignal) => Promise<Groups | undefined> {
   let lastAttempt = -Infinity
   let last: Groups | undefined
   let pending: Promise<Groups | undefined> | undefined

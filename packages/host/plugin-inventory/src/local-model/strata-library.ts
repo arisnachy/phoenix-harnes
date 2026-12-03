@@ -10,6 +10,7 @@ const upstream = 'https://github.com/Niko1221/Strata'
 const maxOutput = 4_000_000
 const ttl = 5 * 60_000
 let cached: LocalLibrarySnapshot | undefined
+/** Discard the in-memory catalog so the next search refreshes it. */
 export function invalidateStrataLibrary(): void { cached = undefined }
 let inflight: Promise<LocalLibrarySnapshot> | undefined
 
@@ -23,7 +24,11 @@ function size(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
 }
 
-/** Normalize Strata's official read-only MCP result; never convert it into an Ollama tag. */
+/**
+ * Normalize Strata's official read-only MCP result; never convert it into an Ollama tag.
+ * @param value - untrusted catalog response from the Strata MCP server.
+ * @returns deduplicated, bounded model entries with validated Strata identities.
+ */
 export function parseStrataLibrary(value: unknown): LocalLibraryEntry[] {
   const root = object(value)
   if (!Array.isArray(root.families)) throw new Error('Invalid Strata catalog')
@@ -84,7 +89,13 @@ async function saveCache(snapshot: LocalLibrarySnapshot): Promise<void> {
   finally { await rm(temp, { force: true }).catch(() => undefined) }
 }
 
-/** Bounded official stdio JSON-RPC client. No shell or arbitrary tool names. */
+/**
+ * Bounded official stdio JSON-RPC client. No shell or arbitrary tool names.
+ * @param tool - allowlisted Strata operation to invoke.
+ * @param args - arguments passed to the selected MCP operation.
+ * @param timeoutMs - maximum time allowed for the child process to respond.
+ * @returns the decoded structured result, rejecting on transport or RPC failure.
+ */
 export function callStrataTool(tool: 'strata_models' | 'strata_status' | 'strata_benchmark' | 'strata_start' | 'strata_stop' | 'strata_install', args: object, timeoutMs = 30_000): Promise<unknown> {
   const control = discoverStrata()
   const root = control.root
@@ -139,6 +150,11 @@ export function callStrataTool(tool: 'strata_models' | 'strata_status' | 'strata
   })
 }
 
+/**
+ * Search the refreshed Strata catalog, falling back to a stale cached snapshot when available.
+ * @param query - case-insensitive substring of the model name or Strata identity.
+ * @returns timestamped catalog snapshot containing up to 100 matching entries.
+ */
 export async function searchStrataLibrary(query: string): Promise<LocalLibrarySnapshot> {
   await ensureStrataControl()
   refreshStrataFeedIfDue()

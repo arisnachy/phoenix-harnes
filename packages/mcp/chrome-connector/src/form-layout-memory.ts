@@ -16,7 +16,9 @@ const SIMPLE_NAME = /^[a-zA-Z_][\w:-]{0,59}$/
 const SIMPLE_SELECTOR = /^(?:[a-zA-Z][\w-]{0,30})?(?:#[a-zA-Z_][\w-]{0,59}|\.[a-zA-Z_][\w-]{0,59})$/
 const DISALLOWED = /password|passwd|secret|token|credential|authorization|api.?key|otp|cvv|credit.?card|card.?number|account.?number|session|cookie|bearer|email|phone|address/i
 
+/** Value-free selector or control name paired with a supported form operation. */
 export type LayoutLocator = { selector?: string; name?: string; operation: 'fill'|'select'|'check'|'verify' }
+/** Versioned, value-free form mapping with previously verified control locators. */
 export interface LearnedFormLayout {
   version: 1
   learnedAt: number
@@ -36,7 +38,13 @@ function safeLocator(step: BrowserInteraction): LayoutLocator | undefined {
   return undefined
 }
 
-/** Drops every field value, clicked option, label and free-form user text. */
+/**
+ * Drop every field value, clicked option, label and free-form user text.
+ * @param phases - recorded interaction phases to reduce to safe locators.
+ * @param checks - verification operations observed after the interactions.
+ * @param learnedAt - timestamp assigned to the sanitized layout.
+ * @returns bounded value-free layout, or undefined without safe verification locators.
+ */
 export function sanitizeFormLayout(
   phases: readonly (readonly BrowserInteraction[])[],
   checks: readonly BrowserInteraction[],
@@ -54,7 +62,11 @@ export function sanitizeFormLayout(
   return { version: 1, learnedAt, steps, verifiedChecks }
 }
 
-/** Page query parameters and fragment never affect a site's reusable mapping. */
+/**
+ * Derive a route-scoped key, ignoring query parameters and fragments.
+ * @param pageUrl - current HTTP(S) page URL; insecure external origins are rejected.
+ * @returns SHA-256 hex digest of the origin and pathname.
+ */
 export function formLayoutKey(pageUrl: string): string {
   const url = new URL(pageUrl)
   if (!['https:', 'http:'].includes(url.protocol)) throw new TypeError('Invalid form origin')
@@ -66,6 +78,14 @@ export function formLayoutKey(pageUrl: string): string {
 function fileFor(pageUrl: string, directory: string): string {
   return join(directory, formLayoutKey(pageUrl) + '.json')
 }
+/**
+ * Atomically persist a sanitized layout without recording field values.
+ * @param pageUrl - verified page URL used to scope the layout.
+ * @param phases - recorded interaction phases.
+ * @param checks - observed verification operations.
+ * @param directory - storage directory for route-scoped layouts.
+ * @returns true after a successful write, or false if the layout cannot be sanitized.
+ */
 export async function saveVerifiedFormLayout(
   pageUrl: string,
   phases: readonly (readonly BrowserInteraction[])[],
@@ -85,6 +105,13 @@ export async function saveVerifiedFormLayout(
   }
   return true
 }
+/**
+ * Read and revalidate a previously saved, route-scoped layout.
+ * @param pageUrl - current page URL used to locate the mapping.
+ * @param directory - storage directory for saved layouts.
+ * @param now - current timestamp used to reject expired or future-dated records.
+ * @returns sanitized layout, or undefined when missing, stale or invalid.
+ */
 export async function recallVerifiedFormLayout(
   pageUrl: string, directory = DEFAULT_DIRECTORY, now = Date.now(),
 ): Promise<LearnedFormLayout | undefined> {
@@ -116,8 +143,12 @@ export interface LearnedFieldValue {
   value?: string
   checked?: boolean
 }
-/** Rebuild a strictly non-submitting form workflow from proven locators.
+/**
+ * Rebuild a strictly non-submitting form workflow from proven locators.
  * A stale/unknown/ambiguous field fails before any page mutation.
+ * @param layout - previously sanitized mapping of form controls.
+ * @param entries - fresh field values or checked states for this request.
+ * @returns interaction phases and matching checks, or undefined for unsupported input.
  */
 export function prepareLearnedFormWorkflow(
   layout: LearnedFormLayout,
