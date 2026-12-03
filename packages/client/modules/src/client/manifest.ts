@@ -278,10 +278,12 @@ export interface ClientModuleLoader {
    * No-op for materialized bootstrap ids. A registered graph row still
    * registers any unresolved declared requests before skipping its own script;
    * concurrent arrivals share one in-flight task. To force a fresh load (HMR),
-   * {@link invalidate} first.
+   * pass the exact revision announced by the Host. Normal boot callers can
+   * omit the revision and reuse the existing registration.
    * @param id - graph entry name.
+   * @param revision - HMR revision whose immutable asset URL must be loaded.
    */
-  prefetch(id: string): Promise<void>
+  prefetch(id: string, revision?: string): Promise<void>
   /**
    * Full reset of one non-bootstrap module: drop its registered factory and
    * materialized record so the next prefetch/import reloads it (the HMR

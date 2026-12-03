@@ -177,6 +177,48 @@ describe('lazy CJS arrival', () => {
   })
 })
 
+describe('immutable bundle revision updates', () => {
+  it('invalidates an old asset URL and prefetches the exact revision announced by HMR', async () => {
+    const id = '@fixture/client-widget'
+    const module = row(id, { rev: '000000000001', url: '/plugins/@fixture/client-widget/client.js?rev=000000000001' })
+    let revision = 'old'
+    const b = bench([module], { [id]: () => ({ revision }) })
+    expect(await b.loader.import(id, '', {})).toEqual({ revision: 'old' })
+    revision = 'new'
+
+    // The host no longer serves the new bytes under the old immutable URL.
+    await b.loader.prefetch(id, '000000000002')
+    expect(b.fetched).toEqual([
+      '/plugins/@fixture/client-widget/client.js?rev=000000000001',
+      '/plugins/@fixture/client-widget/client.js?rev=000000000002',
+    ])
+    expect(await b.loader.import(id, '', {})).toEqual({ revision: 'new' })
+    expect(module.rev).toBe('000000000001')
+  })
+
+  it('waits for a concurrent boot arrival before loading the new revision', async () => {
+    const before = '/plugins/a/client.js?rev=000000000001'
+    const after = '/plugins/a/client.js?rev=000000000002'
+    const b = bench([row('a', { url: before, rev: '000000000001' })], { a: () => ({}) }, { gated: [before] })
+    const boot = b.loader.prefetch('a')
+    await expect.poll(() => b.gates.has(before)).toBe(true)
+    const hot = b.loader.prefetch('a', '000000000002')
+    expect(b.fetched).toEqual([before])
+    b.gates.get(before)?.()
+    await Promise.all([boot, hot])
+    expect(b.fetched).toEqual([before, after])
+  })
+
+  it('rejects an invalid revision without invalidating the live factory', async () => {
+    const b = bench([row('a')], { a: () => ({}) })
+    const current = await b.loader.import('a', '', {})
+    await expect(b.loader.prefetch('a', 'invalid-revision')).rejects.toThrow('invalid bundle revision')
+    expect(await b.loader.import('a', '', {})).toBe(current)
+    expect(b.fetched).toEqual(['/plugins/a/client.js?rev=0'])
+  })
+
+})
+
 describe('require resolution', () => {
   it('a factory requiring a registered-but-unmaterialized module materializes it recursively', async () => {
     const order: string[] = []
