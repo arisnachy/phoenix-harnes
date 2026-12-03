@@ -355,6 +355,63 @@ describe('LocalModelRuntimeManager', () => {
     expect(dependencies.probeOllamaModel).not.toHaveBeenCalled()
   })
 
+  it('shares overlapping Ollama context probes without caching a completed allocation', async () => {
+    const tag = 'hf.co/fixture/qwen35:coalesced-context'
+    const id = `ollama:${tag}`
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const observation = { tag, sizeBytes: 3_000_000_000, estimatedRamBytes: 4_000_000_000,
+      contextWindow: 20_480, nativeContextWindow: 262_144, maxTokens: 2048 }
+    const firstProbe = Promise.withResolvers<typeof observation>()
+    const inspect = vi.fn(async () => ({ ...observation, contextWindow: 8_192 }))
+      .mockImplementationOnce(async () => firstProbe.promise)
+    dependencies.inspectOllamaModel = inspect
+    const manager = await createLocalModelRuntimeManager(dependencies)
+
+    const first = manager.refreshSelectedOllamaContext()
+    const second = manager.refreshSelectedOllamaContext()
+    try {
+      expect(inspect).toHaveBeenCalledOnce()
+    } finally {
+      firstProbe.resolve(observation)
+      await Promise.all([first, second])
+    }
+    expect(manager.selectedModelMetadata?.()).toMatchObject({ id, contextWindow: 20_480 })
+
+    await manager.refreshSelectedOllamaContext()
+    expect(inspect).toHaveBeenCalledTimes(2)
+    expect(manager.selectedModelMetadata?.()).toMatchObject({ id, contextWindow: 8_192 })
+    expect(dependencies.probeOllamaModel).not.toHaveBeenCalled()
+  })
+
+  it('ignores a stale context probe when a selected Ollama model is switched away and back', async () => {
+    const tag = 'hf.co/fixture/qwen35:context-selection'
+    const id = `ollama:${tag}`
+    const gguf = 'gemma-4-e2b-it-q4-0'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id, gguf] })
+    const observation = { tag, sizeBytes: 3_000_000_000, estimatedRamBytes: 4_000_000_000,
+      contextWindow: 20_480, nativeContextWindow: 262_144, maxTokens: 2048 }
+    const staleProbe = Promise.withResolvers<typeof observation>()
+    const inspect = vi.fn(async () => ({ ...observation, contextWindow: 8_192 }))
+      .mockResolvedValueOnce(observation)
+      .mockImplementationOnce(async () => staleProbe.promise)
+    dependencies.inspectOllamaModel = inspect
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.refreshSelectedOllamaContext()
+    const stale = manager.refreshSelectedOllamaContext()
+
+    try {
+      await manager.setDefaultModel(gguf)
+      await manager.setDefaultModel(id)
+      await manager.refreshSelectedOllamaContext()
+      expect(inspect).toHaveBeenCalledTimes(3)
+      expect(manager.selectedModelMetadata?.()).toMatchObject({ id, contextWindow: 8_192 })
+    } finally {
+      staleProbe.resolve(observation)
+      await stale
+    }
+    expect(manager.selectedModelMetadata?.()).toMatchObject({ id, contextWindow: 8_192 })
+  })
+
   it('downloads an Ollama tag only after an explicit install request, while unlink remains non-destructive', async () => {
     const tag = 'gemma4:e2b'
     const id = `ollama:${tag}`

@@ -141,6 +141,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private selectedRemoval = false
   private lastOllamaCatalogRead = 0
   private ollamaCatalogInflight: Promise<LocalModelRuntimeSnapshot> | undefined
+  private ollamaContextProbe: Promise<void> | undefined
 
   constructor(
     private readonly dependencies: LocalModelRuntimeManagerDependencies,
@@ -177,17 +178,29 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async refreshSelectedOllamaContext(): Promise<void> {
-    if (this.dependencies.inspectOllamaModel === undefined) return
+    const inspect = this.dependencies.inspectOllamaModel
+    if (inspect === undefined) return
+    if (this.ollamaContextProbe !== undefined) return this.ollamaContextProbe
     const selectedId = this.persistent.selectedModelId
     const selected = getLocalModel(selectedId)
     const tag = selected?.backend === 'ollama' ? selected.ollamaModel
       : selected === undefined && selectedId.startsWith('ollama:') && this.persistent.installedModelIds.includes(selectedId)
         ? selectedId.slice('ollama:'.length) : undefined
     if (tag === undefined || !validOllamaTag(tag)) return
-    const observed = await this.dependencies.inspectOllamaModel(tag, selected?.sizeBytes ?? 0)
-    if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== selectedId
-      || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)) return
-    registerOllamaCandidate(tag, observed)
+    // Coalesce only pending inspections. A subsequent turn must be able to
+    // observe changed allocation, and an old selection must not replace it.
+    const observedModel = async () => inspect.call(this.dependencies, tag, selected?.sizeBytes ?? 0)
+    const probe: Promise<void> = observedModel().then((observed) => {
+      if (this.ollamaContextProbe !== probe || observed?.nativeContextWindow === undefined
+        || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)) return
+      registerOllamaCandidate(tag, observed)
+    })
+    this.ollamaContextProbe = probe
+    try {
+      await probe
+    } finally {
+      if (this.ollamaContextProbe === probe) this.ollamaContextProbe = undefined
+    }
   }
 
   /** Rate-limited live inventory: avoid flooding the daemon during a model pull. */
@@ -307,7 +320,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   private async savePersistent(next: LocalModelPersistentState): Promise<void> {
     await this.dependencies.stateStore.save(next)
-    if (this.persistent.selectedModelId !== next.selectedModelId) this.contextPlan = undefined
+    if (this.persistent.selectedModelId !== next.selectedModelId) {
+      this.contextPlan = undefined
+      this.ollamaContextProbe = undefined
+    }
     this.persistent = structuredClone(next)
     this.current = { ...this.current, ...structuredClone(next) }
   }
