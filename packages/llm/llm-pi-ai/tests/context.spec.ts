@@ -1083,6 +1083,39 @@ describe('Phoenix Local long active tool chain', () => {
     }
   })
 
+  it.each([false, true])('preserves active evidence after the tool menu closes under pressure (oversized evidence: %s)', (oversized) => {
+    const old = createUserMessage({
+      content: [{ type: 'text', text: 'obsolete unrelated discussion '.repeat(8_000) }],
+      source: { kind: 'user' },
+    })
+    const instruction = history('system', [{ type: 'text', text: 'Report actual evidence; do not run more tools.' }])
+    const task = createUserMessage({
+      content: [{ type: 'text', text: 'Summarize the current inventory result.' }],
+      source: { kind: 'user' },
+    })
+    const id = CallId('closed-menu-lookup')
+    const call = history('assistant', [{ type: 'tool-call', id, name: 'inventory_lookup', arguments: '{}' }])
+    const result = user([{
+      type: 'tool-result',
+      toolCallId: id,
+      content: [{ type: 'text', text: oversized ? 'unspilled evidence '.repeat(4_000) : 'Inventory count: 42.' }],
+    }])
+    const system = 'Keep relevant policy and evidence.'
+    const options: GenerateOptions = {
+      provider: 'phoenix-local',
+      model: 'phoenix-local',
+      system,
+      tools: [],
+      messages: [instruction, old, task, call, result],
+    }
+    const fitted = fitPhoenixLocalTextTurn(options, 4_096, 512)
+    expect(fitted.estimatedTokens <= fitted.inputBudgetTokens).toBe(!oversized)
+    expect(fitted.options.system).toBe(system)
+    expect(fitted.options.messages).toEqual([instruction, task, call, result])
+    expect(fitted.options.tools).toEqual([])
+    expect(options.messages).toEqual([instruction, old, task, call, result])
+  })
+
   it('never silently clips an oversized unspilled result', () => {
     const task = createUserMessage({ content: [{ type: 'text', text: 'Inspect browser evidence' }], source: { kind: 'user' } })
     const id = CallId('raw-browser')

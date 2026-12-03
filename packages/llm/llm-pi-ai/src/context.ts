@@ -666,7 +666,12 @@ export function fitPhoenixLocalTextTurn(
   // previous step collected evidence. Keep that objective and its policy
   // rather than looking back to the last human turn in the lite fallback.
   const scheduled = current >= 0 && runtimeProjected.messages[current]?.source.kind === 'plugin'
-  if (scheduled || gateway !== undefined || (options.tools?.length ?? 0) > 0) {
+  // A tool-bearing turn can close its menu before the final synthesis. Keep
+  // the active exchange and drop stale history without re-offering any tools.
+  const currentExchange = current < 0 ? [] : runtimeProjected.messages.slice(current + 1)
+  const hasActiveToolEvidence = currentExchange.some(message => message.source.kind === 'tool'
+    || message.content.some(block => block.type === 'tool-call' || block.type === 'tool-result'))
+  if (scheduled || hasActiveToolEvidence || gateway !== undefined || (options.tools?.length ?? 0) > 0) {
     if (current < 0 && gateway !== undefined) return runtimeFit
     const retained = current < 0 ? runtimeProjected.messages : runtimeProjected.messages.slice(current)
     const prior = current < 0 ? [] : runtimeProjected.messages.slice(0, current)
@@ -742,7 +747,7 @@ export function fitPhoenixLocalTextTurn(
           && (gateway !== undefined ? names.has(gateway.name) : names.has('read') && [...used].every(name => names.has(name)))) return candidate
       }
     }
-    if (scheduled || gateway !== undefined || used.size > 0) return projectedFit
+    if (scheduled || hasActiveToolEvidence || gateway !== undefined || used.size > 0) return projectedFit
     // Only an ordinary text turn without active tools can use the existing lite fallback.
   }
 

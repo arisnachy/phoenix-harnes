@@ -35,7 +35,7 @@ interface FixtureCall {
   arguments: Readonly<Record<string, string>>
 }
 
-type FixtureReply = { call: FixtureCall } | { text: string }
+type FixtureReply = { call: FixtureCall } | { text: string; menuClosed?: true }
 const provider = 'phoenix-local'
 
 async function loopback(
@@ -55,7 +55,7 @@ async function loopback(
       const body: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
       requestBodies.push(body)
       const step = nextReply(body, requestBodies.length)
-      const reply = mode === 'constrained'
+      const reply = mode === 'constrained' && !('menuClosed' in step)
         ? { content: JSON.stringify('call' in step ? { kind: 'tools', calls: [step.call] } : { kind: 'final', text: step.text }) }
         : 'call' in step ? { tool_calls: [{ function: step.call }] } : { content: step.text }
       response.writeHead(200, { 'content-type': 'application/x-ndjson' })
@@ -108,12 +108,14 @@ async function loopback(
   return { ctx, requestBodies, paths, model }
 }
 
-it.each(['native', 'constrained'] as const)('streams one %s Ollama tool call and returns its correlated result', async (mode) => {
+it.each([
+  ['native', false], ['constrained', false], ['native', true], ['constrained', true],
+] as const)('returns the correlated %s Ollama tool result (menu closed: %s)', async (mode, closed) => {
   const evidence = 'synthetic-ticket-green-174'
   const lookup = vi.fn((id: string) => id === 'ticket-174' ? evidence : 'unknown ticket')
   const { ctx, requestBodies, paths, model } = await loopback(mode, (body, step) => step === 1
     ? { call: { name: 'lookup', arguments: { id: 'ticket-174' } } }
-    : { text: JSON.stringify(body).includes(evidence) ? evidence : 'missing tool result' })
+    : { text: JSON.stringify(body).includes(evidence) ? evidence : 'missing tool result', ...(closed ? { menuClosed: true } : {}) })
 
   const user = createUserMessage({ content: [{ type: 'text', text: 'Look up ticket-174 and report its status.' }], source: { kind: 'user' } })
   const tools = [{
@@ -134,7 +136,16 @@ it.each(['native', 'constrained'] as const)('streams one %s Ollama tool call and
   const result = createToolResultMessage({
     callId: call.id, content: [{ type: 'text', text: lookup(args.id) }], isError: false,
   })
-  const second = await assemble(ctx, markAgentLoopRequest({ provider, model: provider, messages: [user, first.message, result], tools }))
+  const stale = createUserMessage({
+    content: [{ type: 'text', text: 'Discard unrelated archived context. '.repeat(3_000) }],
+    source: { kind: 'user' },
+  })
+  const secondRequest = markAgentLoopRequest({
+    provider, model: provider,
+    messages: closed ? [stale, user, first.message, result] : [user, first.message, result],
+    tools: closed ? [] : tools,
+  })
+  const second = await assemble(ctx, secondRequest)
   expect(second.finish).toMatchObject({ kind: 'stop' })
   expect(second.message.content).toEqual([{ type: 'text', text: evidence }])
   expect(lookup).toHaveBeenCalledExactlyOnceWith('ticket-174')
@@ -142,6 +153,13 @@ it.each(['native', 'constrained'] as const)('streams one %s Ollama tool call and
   expect(requestBodies[0]).toMatchObject({ model: model.ollamaModel, stream: true })
   expect(JSON.stringify(requestBodies[1])).toContain(evidence)
   const secondWire = requestBodies[1] as { messages: unknown[] }
+  if (closed) {
+    expect(secondWire).not.toHaveProperty('tools')
+    expect(secondWire).not.toHaveProperty('format')
+    expect(JSON.stringify(secondWire.messages)).not.toContain('Discard unrelated archived context.')
+    expect(JSON.stringify(secondWire.messages)).toContain('Look up ticket-174 and report its status.')
+    expect(secondRequest.messages[0]).toBe(stale)
+  }
   if (mode === 'native') {
     expect(secondWire.messages).toContainEqual({ role: 'tool', tool_name: 'lookup', content: evidence })
   } else {
