@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { CompanionDock } from '../src/client/skeleton/CompanionDock.tsx'
 afterEach(cleanup)
 describe('Finix output', () => {
@@ -172,4 +172,25 @@ it('does not claim saved results on a first connection failure', async () => {
   const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
   const notice = await view.findByRole('status')
   expect(notice.textContent).toBe('Host desconectado. Todavía no hay resultados disponibles.')
+})
+
+it('shows a repeated material alert only after Finix observed that the issue cleared', async () => {
+  const row = { id: 'resident-cycle', title: 'Monitor', status: 'scheduled', resident: true,
+    initiative: 'Detecté presión de memoria.', recentHistory: [] }
+  const toggle = vi.fn()
+  const load = vi.fn(async () => [row])
+  const view = render(<CompanionDock open={false} onToggle={toggle} loadOutput={load} />)
+  expect(await view.findByText(row.initiative)).toBeTruthy()
+  fireEvent.click(view.getByRole('button', { name: 'Descartar aviso de Finix' }))
+
+  const offline = async () => { throw new Error('Host desconectado') }
+  await act(async () => { view.rerender(<CompanionDock open={false} onToggle={toggle} loadOutput={offline} />) })
+  const reconnect = async () => [row]
+  await act(async () => { view.rerender(<CompanionDock open={false} onToggle={toggle} loadOutput={reconnect} />) })
+  expect(view.queryByText(row.initiative)).toBeNull()
+
+  const healthy = async () => [{ id: row.id, title: row.title, status: row.status, resident: true, recentHistory: [] }]
+  await act(async () => { view.rerender(<CompanionDock open={false} onToggle={toggle} loadOutput={healthy} />) })
+  await act(async () => { view.rerender(<CompanionDock open={false} onToggle={toggle} loadOutput={load} />) })
+  expect(view.getByText(row.initiative)).toBeTruthy()
 })

@@ -137,7 +137,11 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const pose: MascotPose = running ? 'plan' : !error && rows.some(row => row.status === 'failed') ? 'tools' : 'ready'
   const notice = !error ? visibleRows.find(row => row.resident && row.initiative !== undefined)?.initiative : undefined
   const [acknowledged, setAcknowledged] = useState<string | undefined>()
-  useEffect(() => { if (open && notice !== undefined) setAcknowledged(notice) }, [open, notice])
+  useEffect(() => {
+    if (error !== undefined || !loaded) return
+    // A confirmed healthy read rearms a dismissed alert; a disconnect does not.
+    if (notice === undefined || open) setAcknowledged(notice)
+  }, [error, loaded, notice, open])
   const showNotice = !open && notice !== undefined && notice !== acknowledged
   return <aside className={css.dock} data-finix-dock="" data-open={open ? 'true' : 'false'} data-hero={hero ? 'true' : 'false'} data-available={available ? 'true' : 'false'} aria-label="Centro de actividad de Finix y Kira">
     <div className={css.team} data-shared-kira-seat="">{team}</div>
