@@ -839,12 +839,15 @@ export function fitPhoenixLocalTextTurn(
   // return the original oversized error instead.
   if (fit.estimatedTokens > fit.inputBudgetTokens) return localCompacted
 
-  // Keep only a few complete plain-text messages that fit. Durable history
-  // and current model selection are not changed by this request projection.
+  // Keep recent chat only. Plugin notices can use a user/assistant role, but
+  // they are not conversation turns and may depend on instructions omitted here.
+  // Neither durable history nor the selected local model changes.
   const recent: Message[] = []
   for (let index = currentUserIndex - 1; index >= 0 && recent.length < 4; index--) {
     const previous = messages[index]
     if (previous === undefined || !isPlainLocalTextMessage(previous)) continue
+    if (!(previous.role === 'user' && previous.source.kind === 'user')
+      && !(previous.role === 'assistant' && previous.source.kind === 'model')) continue
     const candidate: GenerateOptions = {
       ...reduced,
       messages: [previous, ...recent, currentUser],

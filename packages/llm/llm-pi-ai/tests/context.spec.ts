@@ -187,12 +187,14 @@ describe('Phoenix Local text-only small-model fallback', () => {
     expect(fitted.options.tools).toEqual([])
   })
 
-  it('retains the original latest user message and only bounded prior chat', () => {
-    const previous = user([{ type: 'text', text: 'Qué tal' }])
-    const assistant = history('assistant', [{ type: 'text', text: 'Bien' }])
-    const last = user([{ type: 'text', text: 'hola' }])
+  it('retains the actual chat without injecting historical plugin notices in the lightweight view', () => {
+    const previous = createUserMessage({ content: [{ type: 'text', text: 'Qué tal' }], source: { kind: 'user' } })
+    const notice = user([{ type: 'text', text: 'Nota de diagnóstico anterior de otro flujo' }])
+    const assistant = createMessage({ role: 'assistant', content: [{ type: 'text', text: 'Bien' }],
+      source: { kind: 'model', provider: 'phoenix-local', model: 'phoenix-local' } })
+    const last = createUserMessage({ content: [{ type: 'text', text: 'hola' }], source: { kind: 'user' } })
     const options: GenerateOptions = {
-      ...request([previous, assistant, last]),
+      ...request([previous, assistant, notice, last]),
       provider: 'phoenix-local',
       model: 'phoenix-local',
       system: big,
@@ -200,6 +202,7 @@ describe('Phoenix Local text-only small-model fallback', () => {
     const fitted = fitPhoenixLocalTextTurn(options, 16_384, 256)
     expect(fitted.options.messages).toEqual([previous, assistant, last])
     expect(fitted.options.messages.at(-1)).toBe(last)
+    expect(options.messages).toContain(notice)
   })
 
   it('does not discard in-flight tool cycles to hide a context failure', () => {
