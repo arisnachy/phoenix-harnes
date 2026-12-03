@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { JsonProactivityStore, MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
 import { createFinixDelegateTool } from '../src/proactivity-tools.ts'
 import { parseFinixChat } from '../src/proactivity-rpc-input.ts'
+import { installProactivityRuntime } from '../src/proactivity-runtime.ts'
 describe('Finix direct chat admission', () => {
   it('targets the actual conversation, using the host clock and local route', () => {
     expect(parseFinixChat({ sessionId:'session-1',instruction:'Hola' },0)).toMatchObject({
@@ -80,4 +81,58 @@ it('commits one durable handoff for simultaneous retries and preserves separate 
   expect(separate).not.toEqual(original)
   const saved = await store.load()
   expect(saved.tasks.map(task => task.targetAgentId)).toEqual(['kira-a', 'kira-b'])
+})
+
+
+it('admits concurrent browser retries as one Finix message without merging sessions or schedules', async () => {
+  const store = new MemoryProactivityStore()
+  const engine = new ProactivityEngine(store, { execute: async () => ({}) })
+  type Reply = { ok: true; value: { id: string } } | { ok: false }
+  let dispatch: (endpoint: string, input: unknown) => Promise<Reply> = async () => {
+    throw new Error('Finix RPC handler not registered')
+  }
+  const connection = {
+    rpc: {
+      handle: (_route: string, handler: typeof dispatch) => {
+        dispatch = handler
+        return async () => {}
+      },
+    },
+  }
+  const ctx = {
+    get: (key: string) => key === 'connection' ? connection : undefined,
+    on: () => () => {},
+    logger: { warn: () => {} },
+  } as never
+  const stop = installProactivityRuntime(ctx, engine, 60_000)
+  const send = (sessionId: string, instruction: string) => dispatch('finix-chat', { sessionId, instruction })
+  try {
+    const message = 'Revisar evidencia de prueba'
+    const [original, retry, other, recurring] = await Promise.all([
+      send('session-a', message), send('session-a', message), send('session-b', message), send('session-a', 'misión: ' + message),
+    ])
+    expect(original.ok).toBe(true)
+    expect(retry).toEqual(original)
+    expect(other.ok && recurring.ok).toBe(true)
+    expect(other).not.toEqual(original)
+    expect(recurring).not.toEqual(original)
+    expect((await store.load()).tasks).toHaveLength(3)
+    if (!recurring.ok) throw new Error('Missing recurring receipt')
+    await engine.pause(recurring.value.id)
+    expect(await send('session-a', 'misión: ' + message)).toMatchObject({ ok: true, value: { id: recurring.value.id } })
+    expect((await store.load()).tasks).toHaveLength(3)
+    for (let i = 0; i < 196; i++) {
+      await engine.create(parseFinixChat({ sessionId: 'session-a', instruction: 'Tarea de prueba ' + i }))
+    }
+    const ordinary = () => dispatch('create', {
+      title: 'Última tarea convencional', instruction: 'Verificar el contador sin ejecutar esta tarea',
+      runAt: new Date(Date.now() + 60_000).toISOString(),
+    })
+    const lastSlots = await Promise.all([send('session-a', 'Último A'), ordinary()])
+    expect(lastSlots.filter(result => result.ok)).toHaveLength(1)
+    expect((await store.load()).tasks).toHaveLength(200)
+    expect(await send('session-a', message)).toEqual(original)
+  } finally {
+    stop()
+  }
 })

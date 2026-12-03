@@ -661,31 +661,14 @@ function installProactivityRpc(connection: HostConnectionHandle,
   extraAttention?: () => Promise<readonly ProactivityAttentionItem[]>): () => Promise<void> {
   return connection.rpc.handle('/phoenix-tasks', async (endpoint, input): Promise<RpcResult<readonly ProactivityTaskView[] | readonly ProactivityAttentionItem[] | ProactivityTaskView | null>> => {
     try {
+      if (endpoint === 'finix-chat' || endpoint === 'create') {
+        const request = endpoint === 'finix-chat' ? parseFinixChat(input) : parseScheduledTaskCreation(input)
+        return { ok: true, value: taskView(await engine.create(request, { browserAdmission: endpoint })) }
+      }
       // `list()` intentionally omits surprises until reveal time. Hidden task
       // content therefore never crosses the browser transport ahead of time.
       const tasks = await engine.list()
       if (endpoint === 'list') return { ok: true, value: tasks.map(taskView) }
-      if (endpoint === 'finix-chat') {
-        const request = parseFinixChat(input)
-        const active = tasks.find(task => task.executionPolicy === 'companion-local'
-          && task.targetAgentId === request.targetAgentId && task.instruction === request.instruction
-          && (task.status === 'scheduled' || task.status === 'running' || (request.recurrence?.kind === 'interval' && task.status === 'paused'))
-          && JSON.stringify(task.recurrence) === JSON.stringify(request.recurrence ?? { kind: 'once' }))
-        if (active !== undefined) return { ok: true, value: taskView(active) }
-        if (tasks.filter(task => task.createdBy === 'user'
-          && (task.status === 'scheduled' || task.status === 'paused' || task.status === 'running')).length >= 200) {
-          return rpcFailure('scheduled task limit reached; archive or cancel an existing task')
-        }
-        return { ok: true, value: taskView(await engine.create(request)) }
-      }
-      if (endpoint === 'create') {
-        const request = parseScheduledTaskCreation(input)
-        if (tasks.filter(task => task.createdBy === 'user'
-          && (task.status === 'scheduled' || task.status === 'paused' || task.status === 'running')).length >= 200) {
-          return rpcFailure('scheduled task limit reached; archive or cancel an existing task')
-        }
-        return { ok: true, value: taskView(await engine.create(request)) }
-      }
       if (endpoint === 'update') {
         const { id, patch } = parseScheduledTaskUpdate(input)
         if (!tasks.some(task => task.id === id)) return rpcFailure('scheduled task not found')

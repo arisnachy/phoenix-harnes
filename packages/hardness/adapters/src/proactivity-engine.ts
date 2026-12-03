@@ -575,10 +575,13 @@ export class ProactivityEngine {
   /**
    * Create and persist a normalized proactive task.
    * @param input - User- or harness-supplied task definition.
-   * @param options - Trusted caller may reuse an equivalent active Finix handoff.
+   * @param options - Trusted admission settings for Finix retries and the browser task limit.
    * @returns Persisted task snapshot.
    */
-  async create(input: CreateProactivityTaskInput, options: { readonly reuseActiveFinixHandoff?: true } = {}): Promise<ProactivityTask> {
+  async create(input: CreateProactivityTaskInput, options: {
+    readonly reuseActiveFinixHandoff?: true
+    readonly browserAdmission?: 'create' | 'finix-chat'
+  } = {}): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
       const now = new Date().toISOString()
@@ -663,6 +666,22 @@ export class ProactivityEngine {
           && candidate.title === task.title && candidate.instruction === task.instruction
           && candidate.recurrence.kind === 'once' && (candidate.status === 'scheduled' || candidate.status === 'running'))
         if (active !== undefined) return cloneTask(active)
+      }
+      if (options.browserAdmission !== undefined) {
+        const nowMs = Date.parse(now)
+        const visible = snapshot.tasks.filter(candidate => candidate.visibility !== 'surprise'
+          || nowMs >= Date.parse(candidate.revealAt ?? candidate.nextRunAt))
+        if (options.browserAdmission === 'finix-chat') {
+          const active = visible.find(candidate => candidate.executionPolicy === 'companion-local'
+            && candidate.targetAgentId === task.targetAgentId && candidate.instruction === task.instruction
+            && (candidate.status === 'scheduled' || candidate.status === 'running'
+              || (task.recurrence.kind === 'interval' && candidate.status === 'paused'))
+            && JSON.stringify(candidate.recurrence) === JSON.stringify(task.recurrence))
+          if (active !== undefined) return cloneTask(active)
+        }
+        const activeUserCount = visible.filter(candidate => candidate.createdBy === 'user'
+          && (candidate.status === 'scheduled' || candidate.status === 'paused' || candidate.status === 'running')).length
+        if (activeUserCount >= 200) throw new Error('scheduled task limit reached; archive or cancel an existing task')
       }
       // Phoenix-created follow-ups are idempotent while the same mission is
       // active. Ordinary user-requested copies remain deliberate.
