@@ -731,6 +731,25 @@ export class PiAiAdapter extends LlmAdapter {
             pendingUsage = result.value
             continue
           }
+          if (!emittedChunk && !recoveredModel && localModel != null
+            && result.value.type === 'finish' && result.value.reason.kind === 'error'
+            && result.value.reason.failure.code === CONTEXT_WINDOW_EXCEEDED_CODE
+            && (/\blocal_context_exceeded\b/iu.test(result.value.reason.failure.message)
+              || /\bEl turno necesita aproximadamente \d+ tokens pero [^\r\n]+ tiene \d+ asignados\./u.test(
+                result.value.reason.failure.message,
+              ))) {
+            // Ollama can report a smaller allocation after this turn was fitted.
+            // Refit only on the same model and immutable route, before any text
+            // or tool event escaped. A failed refresh leaves the original error.
+            const fresh = await this.localModelFor(snapshot, options.provider, options.model, watchdog.signal)
+              ?.catch(() => undefined)
+            if (fresh?.selectedModelId === localModel.selectedModelId
+              && fresh.contextWindow < localModel.contextWindow && !watchdog.signal.aborted) {
+              consumer.abort('Phoenix Local is refitting an undispatched turn')
+              yield* this.streamWithSnapshot(options, snapshot, liveReasoning, recoveredSchema, true, fresh)
+              return
+            }
+          }
           if (!emittedChunk && !recoveredModel
             && result.value.type === 'finish'
             && result.value.reason.kind === 'error'

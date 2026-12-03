@@ -128,6 +128,57 @@ describe('PiAiAdapter provider routing', () => {
     })
   }, 20_000)
 
+  it.each([
+    ['same model with less context', 'qwen-2b', 4_096, false, 2],
+    ['different selected model', 'gemma-4-e2b', 4_096, false, 1],
+    ['unchanged allocation', 'qwen-2b', 32_768, false, 1],
+    ['second context error', 'qwen-2b', 4_096, true, 2],
+  ] as const)('bounds Phoenix Local context recovery: %s', async (_label, nextId, nextWindow, repeatError, attempts) => {
+    const overflow = {
+      status: 413,
+      body: JSON.stringify({ error: {
+        message: 'El turno necesita aproximadamente 9000 tokens pero qwen tiene 4096 asignados.',
+        type: 'local_context_exceeded',
+      } }),
+    }
+    const server = await mockServer([overflow, repeatError ? overflow : { events: textEvents }])
+    const resolveLocalModel = vi.fn()
+      .mockResolvedValueOnce({ selectedModelId: 'qwen-2b', contextWindow: 32_768, maxTokens: 2_048 })
+      .mockResolvedValue({ selectedModelId: nextId, contextWindow: nextWindow, maxTokens: 2_048 })
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({
+        'phoenix-local': {
+          api: 'openai-completions', baseURL: server.url,
+          headers: { Authorization: 'Bearer phoenix-local' },
+          compat: { maxTokensField: 'max_tokens', supportsStore: false },
+          models: [{ id: 'phoenix-local', contextWindow: 32_768, maxTokens: 2_048 }],
+        },
+      }),
+      resolveApiKey: () => Promise.resolve(undefined),
+      resolveLocalModel,
+      auth: memoryAuth(),
+    })
+    const prepared = await adapter.prepareCall('phoenix-local', 'phoenix-local')
+    const user = createUserMessage({ content: [{ type: 'text', text: 'Conserva esta pregunta' }], source: { kind: 'user' } })
+    const chunks = []
+    for await (const chunk of prepared.stream({
+      provider: 'phoenix-local', model: 'phoenix-local', system: 'Contexto anterior '.repeat(900), messages: [user],
+    })) chunks.push(chunk)
+
+    expect(server.paths).toEqual(Array.from({ length: attempts }, () => '/chat/completions'))
+    expect(resolveLocalModel).toHaveBeenCalledTimes(2)
+    expect(server.headers.every(header => header['x-phoenix-local-model-id'] === 'qwen-2b')).toBe(true)
+    const finishes = chunks.filter(chunk => chunk.type === 'finish')
+    expect(finishes).toHaveLength(1)
+    if (attempts === 2 && !repeatError) {
+      expect(finishes[0]?.reason.kind).toBe('stop')
+      expect(JSON.stringify(server.requests[1])).toContain('Conserva esta pregunta')
+      expect(JSON.stringify(server.requests[1]).length).toBeLessThan(JSON.stringify(server.requests[0]).length)
+    } else {
+      expect(finishes[0]?.reason).toMatchObject({ kind: 'error', failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE } })
+    }
+  })
+
   it('refreshes and filters the advertised catalog without removing dispatchable models', async () => {
     let providers: Record<string, LlmPiAi.PiAiProviderProfile> = { deepseek: {} }
     const refreshModels = vi.fn(async (provider: string): Promise<readonly string[]> => {
