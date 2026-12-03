@@ -123,7 +123,7 @@ describe('rendered interactive visual intelligence',()=>{
     expect(surface?.getAttribute('data-expanded')).toBe('false')
   })
   it('filters sorts groups and pages tables without round trips',()=>{
-    const rows=Array.from({ length:36 },(_,i)=>['Especialidad '+(i+1),i%3,100+i])
+    const rows=Array.from({ length:36 },(_,i)=>[`Especialidad ${i+1}`,i%3,100+i])
     const spec=parsed({ ...base,props:{ ...base.props,rows,view:'table' } })
     render(<VisualIntelligence spec={spec}/>)
     expect(screen.getByText(/36 de 36 filas/)).not.toBeNull()
@@ -196,7 +196,7 @@ describe('rendered interactive visual intelligence',()=>{
     const { container }=render(<VisualIntelligence spec={spec}/>)
     expect(container.querySelector('[data-selected-view="dashboard"]')).not.toBeNull()
     expect(screen.getByText(/presencia no implica validación independiente/)).not.toBeNull()
-    expect((screen.getByRole('button',{ name:'Enviar a Kira' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole('button',{ name:'Enviar a Kira' })).toHaveProperty('disabled',true)
   })
   it('routes authorized external action only after user clicks',()=>{
     const action=vi.fn()
@@ -206,13 +206,34 @@ describe('rendered interactive visual intelligence',()=>{
     fireEvent.click(screen.getByRole('button',{ name:'Preparar' }))
     expect(action).toHaveBeenCalledWith('Preparar informe','draft')
   })
+  it.each([
+    ['valid', { distance: 6_200, duration: 540, geometry: { coordinates: [[-70.7, 19.45], [-70.65, 19.5]] } }, /6.2 km.*9 min/],
+    ['negative distance', { distance: -6_200, duration: 540, geometry: { coordinates: [[-70.7, 19.45], [-70.65, 19.5]] } }, /Ruta no verificable/],
+    ['invalid coordinate', { distance: 6_200, duration: 540, geometry: { coordinates: [[-70.7, 19.45], [200, 19.5], [-70.65, 19.5]] } }, /Ruta no verificable/],
+  ])('validates %s route data from a mocked OSRM response', async (_name, route, expected) => {
+    const request = vi.fn(async () => Response.json({ routes: [route] }))
+    vi.stubGlobal('fetch', request)
+    const spec = parsed({ ...base, props: {
+      id: 'rutas', title: 'Rutas', view: 'map', places: [
+        { label: 'Origen', lng: -70.7, lat: 19.45 },
+        { label: 'Destino', lng: -70.65, lat: 19.5 },
+      ],
+    } })
+    render(<VisualIntelligence spec={spec}/>)
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /Calcular ruta entre/ }))
+    expect(await screen.findByText(expected)).not.toBeNull()
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      'https://router.project-osrm.org/route/v1/driving/-70.7,19.45;-70.65,19.5?overview=full&geometries=geojson',
+    )
+  })
   it('does not claim live data until same-origin endpoint responds',async()=>{
     const response={ ok:true,json:async()=>({ metrics:[{ label:'Ventas',value:'24' }] }) }
     const fetcher=vi.fn().mockResolvedValue(response)
     vi.stubGlobal('fetch',fetcher)
     const spec=parsed({ ...base,props:{ ...base.props,columns:undefined,rows:undefined,live:{ endpoint:'/api/visual/live',intervalSeconds:120 } } })
     render(<VisualIntelligence spec={spec}/>)
-    await waitFor(()=>expect(screen.getByText('24')).not.toBeNull())
+    await waitFor(()=>{ expect(screen.getByText('24')).not.toBeNull() })
     expect(fetcher).toHaveBeenCalledWith('/api/visual/live',expect.objectContaining({ credentials:'same-origin',cache:'no-store' }))
     expect(screen.getByText(/Última actualización real:/)).not.toBeNull()
   })
