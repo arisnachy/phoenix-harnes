@@ -50,6 +50,20 @@ describe('Finix local browser submissions', () => {
     } finally { dispose() }
   })
 
+  it('keeps a Kira handoff distinct from a direct message with identical text', async () => {
+    const { engine, rpc, dispose } = browserTasks()
+    try {
+      const instruction = 'Revisa el estado'
+      const handoff = await engine.createFinixDelegation({ title: instruction, instruction, targetAgentId: 'a' })
+      const message = await rpc('finix-chat', { sessionId: 'a', instruction })
+      if (!message.ok) throw new Error(message.error.message)
+      expect(message.value.id).not.toBe(handoff.id)
+      expect(await rpc('finix-chat', { sessionId: 'a', instruction })).toEqual(message)
+      expect(await engine.createFinixDelegation({ title: instruction, instruction, targetAgentId: 'a' })).toEqual(handoff)
+      expect(await engine.list()).toHaveLength(2)
+    } finally { dispose() }
+  })
+
   it('shares the last permitted browser task slot across ordinary and Finix submissions', async () => {
     const { engine, rpc, dispose } = browserTasks()
     try {

@@ -65,6 +65,8 @@ export interface ProactivityTask {
   readonly recipient?: string
   readonly targetAgentId?: string
   readonly executionPolicy?: 'companion-local' | 'companion-resident'
+  /** Host-stamped source distinguishing direct messages from Kira handoffs. */
+  readonly finixOrigin?: 'direct' | 'delegated'
   /** An automatic task that belongs to a finite UME mission (not a user recurring task). */
   readonly missionScope?: ScheduledMissionScope
   /** Optional home-feed policy; omitted keeps the adaptive default. */
@@ -426,6 +428,10 @@ function parseTask(raw: unknown): ProactivityTask {
   if (raw.executionPolicy !== undefined && raw.executionPolicy !== 'companion-local' && raw.executionPolicy !== 'companion-resident') throw new Error('invalid executionPolicy')
   if (raw.executionPolicy === 'companion-local' && raw.delivery !== 'work') throw new Error('companion-local requires work delivery')
   if (raw.executionPolicy === 'companion-resident' && (raw.createdBy !== 'system' || raw.delivery !== 'work' || raw.condition !== undefined || raw.preparationInstruction !== undefined)) throw new Error('invalid companion-resident policy')
+  if (raw.finixOrigin !== undefined && ((raw.finixOrigin !== 'direct' && raw.finixOrigin !== 'delegated')
+    || raw.executionPolicy !== 'companion-local' || raw.createdBy !== 'user' || raw.visibility !== 'visible'
+    || typeof raw.targetAgentId !== 'string' || raw.targetAgentId.length === 0
+    || (raw.finixOrigin === 'delegated' && recurrence.kind !== 'once'))) throw new Error('invalid finixOrigin')
   const missionScope = raw.missionScope
   if (missionScope !== undefined && (!isRecord(missionScope)
     || typeof missionScope.sessionId !== 'string' || missionScope.sessionId.length === 0
@@ -460,6 +466,7 @@ function parseTask(raw: unknown): ProactivityTask {
     ...(raw.recipient === undefined ? {} : { recipient: nonEmpty(raw.recipient, 'recipient') }),
     ...(raw.targetAgentId === undefined ? {} : { targetAgentId: nonEmpty(raw.targetAgentId, 'targetAgentId') }),
     ...((raw.executionPolicy === 'companion-local' || raw.executionPolicy === 'companion-resident') ? { executionPolicy: raw.executionPolicy } : {}),
+    ...(raw.finixOrigin === undefined ? {} : { finixOrigin: raw.finixOrigin }),
     ...(missionScope === undefined ? {} : { missionScope: missionScope as unknown as ScheduledMissionScope }),
     ...(raw.attentionMode === undefined ? {} : { attentionMode: raw.attentionMode }),
     ...(raw.attentionPriority === undefined ? {} : { attentionPriority: raw.attentionPriority }),
@@ -684,6 +691,8 @@ export class ProactivityEngine {
         ...(input.recipient === undefined ? {} : { recipient: nonEmpty(input.recipient, 'recipient') }),
         ...(input.targetAgentId === undefined ? {} : { targetAgentId: nonEmpty(input.targetAgentId, 'targetAgentId') }),
         ...(input.executionPolicy === undefined ? {} : { executionPolicy: input.executionPolicy }),
+        ...(mode === 'finix-browser' ? { finixOrigin: 'direct' as const } : {}),
+        ...(mode === 'finix-delegation' ? { finixOrigin: 'delegated' as const } : {}),
         ...(input.missionScope === undefined || input.createdBy === 'user' ? {} : {
           missionScope: {
             sessionId: nonEmpty(input.missionScope.sessionId, 'missionScope.sessionId'),
@@ -702,6 +711,7 @@ export class ProactivityEngine {
           (candidate.status === 'scheduled' || candidate.status === 'running')
           && candidate.visibility === 'visible'
           && candidate.recurrence.kind === 'once'
+          && candidate.finixOrigin === 'delegated'
           && candidate.executionPolicy === 'companion-local'
           && candidate.targetAgentId === task.targetAgentId
           && candidate.title === task.title
@@ -714,6 +724,7 @@ export class ProactivityEngine {
           || nowMs >= Date.parse(candidate.revealAt ?? candidate.nextRunAt))
         if (mode === 'finix-browser') {
           const existing = visible.find(candidate => candidate.executionPolicy === 'companion-local'
+            && candidate.finixOrigin === 'direct'
             && candidate.targetAgentId === task.targetAgentId
             && candidate.instruction === task.instruction
             && (candidate.status === 'scheduled' || candidate.status === 'running'
