@@ -542,6 +542,8 @@ export interface ProactivityAttentionItem {
   readonly taskId: string
   readonly kind: 'result' | 'failure' | 'upcoming'
   readonly title: string
+  /** Silent entries remain visible but must not enter global voice output. */
+  readonly speech?: 'silent'
   readonly detail?: string
   readonly at: string
   readonly score: number

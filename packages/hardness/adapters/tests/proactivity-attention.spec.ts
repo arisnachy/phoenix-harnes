@@ -111,3 +111,18 @@ it('retains lower-ranked candidates until persisted acknowledgments have been ap
   const tasks = Array.from({ length: 12 }, (_, index) => task({ id: `candidate-${index}`, recurrence: { kind: 'once' } }))
   expect(buildProactivityAttentionItems(tasks, NOW)).toHaveLength(12)
 })
+
+it('keeps Finix deliveries visible but marks them silent on the shared attention feed', () => {
+  const history = [{
+    phase: 'deliver', scheduledFor: '2026-09-29T15:00:00.000Z', idempotencyKey: 'local',
+    startedAt: '2026-09-29T15:00:00.000Z', finishedAt: '2026-09-29T15:01:00.000Z',
+    status: 'completed', summary: 'The requested local calculation is ready for review.',
+  }] as const
+  const rows = buildProactivityAttentionItems([
+    task({ id: 'finix', executionPolicy: 'companion-local', attentionMode: 'result', history }),
+    task({ id: 'standard', history }),
+  ], NOW)
+  expect(rows[0]).toMatchObject({ taskId: 'finix', kind: 'result', speech: 'silent' })
+  expect(rows[1]).toMatchObject({ taskId: 'standard', kind: 'result' })
+  expect(rows[1]).not.toHaveProperty('speech')
+})

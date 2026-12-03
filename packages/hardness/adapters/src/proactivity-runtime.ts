@@ -70,6 +70,8 @@ export interface ProactivityAttentionItem {
   readonly taskId: string
   readonly kind: ProactivityAttentionKind
   readonly title: string
+  /** Silent entries remain visible but must not enter global voice output. */
+  readonly speech?: 'silent'
   readonly detail?: string
   readonly at: string
   readonly score: number
@@ -451,7 +453,11 @@ export function createProactivityExecutor(
             : proactivePrompt(input, config, conditionEvidence, resolvedRecipient) }],
           parent,
           signal: controller.signal,
-          ...(companion ? { agentOptions: COMPANION_LOCAL_MODEL, toolFilter: companionAvailableTools(parent.ctx.tools.schemas().map(schema => schema.name)), persona: COMPANION_LOCAL_PERSONA } : {}),
+          ...(companion ? {
+            agentOptions: COMPANION_LOCAL_MODEL,
+            toolFilter: companionAvailableTools(parent.ctx.tools.schemas().map(schema => schema.name)),
+            persona: COMPANION_LOCAL_PERSONA,
+          } : {}),
         })
         try {
           const result = await run.result
@@ -480,11 +486,14 @@ export function createProactivityExecutor(
             return { summary: `email sent to ${resolvedRecipient}: ${summary}`, ...(conditionEvidence === undefined ? {} : { terminal: true }) }
           }
           const engineReceipts = companion ? companionEngineReceipts(run.localAgent?.session.events ?? []) : []
-          const postflight = cognitivePlan !== undefined && (cognitivePlan.profile.persistent || cognitivePlan.profile.previousFailure || inspectCognition) && run.localAgent !== undefined
+          const postflight = cognitivePlan !== undefined
+            && (cognitivePlan.profile.persistent || cognitivePlan.profile.previousFailure || inspectCognition)
+            && run.localAgent !== undefined
             ? await companionOperationalEngine(run.localAgent, 'metrics', AbortSignal.timeout(3000))
             : undefined
           if (!missionStillActive()) return skipped()
-          const includeReceipt = cognitivePlan !== undefined && (inspectCognition || compileReceipt !== undefined || engineReceipts.length > 0 || operational.length > 0)
+          const includeReceipt = cognitivePlan !== undefined
+            && (inspectCognition || compileReceipt !== undefined || engineReceipts.length > 0 || operational.length > 0)
           const reportedSummary = includeReceipt
             ? companionCognitiveReceipt(cognitivePlan) + '\n' + companionEngineSummary([{ engine: 'HARDNESS/planner', status: 'completed', elapsedMs: planningElapsed }, ...(compileReceipt === undefined ? [] : [compileReceipt]), ...operational.map(item => item.receipt), ...engineReceipts, ...(postflight === undefined ? [] : [{ ...postflight.receipt, engine: postflight.receipt.engine + '/child' }])]) + '\n\n' + summary
             : summary
@@ -571,6 +580,8 @@ export function buildProactivityAttentionItems(
   for (const task of tasks) {
     const mode = task.attentionMode ?? 'auto'
     if (mode === 'off') continue
+    const speech = task.executionPolicy === 'companion-local' || task.executionPolicy === 'companion-resident'
+      ? { speech: 'silent' as const } : {}
     const priority = attentionPriority(task)
     const latestOutcome = task.history.at(-1)
     const failed = latestOutcome?.status === 'failed' ? latestOutcome : undefined
@@ -580,6 +591,7 @@ export function buildProactivityAttentionItems(
         id: `${task.id}:failure:${failed.finishedAt}`,
         revision: attentionRevision(task.title, failureDetail, failed.finishedAt),
         taskId: task.id,
+        ...speech,
         kind: 'failure',
         title: task.title,
         detail: failureDetail,
@@ -600,6 +612,7 @@ export function buildProactivityAttentionItems(
         id: `${task.id}:result:${latestDelivery.finishedAt}`,
         revision: attentionRevision(task.title, summary, latestDelivery.finishedAt),
         taskId: task.id,
+        ...speech,
         kind: 'result',
         title: task.title,
         detail: summary,
@@ -619,6 +632,7 @@ export function buildProactivityAttentionItems(
         id: `${task.id}:upcoming:${task.nextRunAt}`,
         revision: attentionRevision(task.title, detail, task.nextRunAt),
         taskId: task.id,
+        ...speech,
         kind: 'upcoming',
         title: task.title,
         ...(detail === undefined ? {} : { detail }),

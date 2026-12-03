@@ -62,3 +62,13 @@ it('removes the selected revision only after the host commits its receipt', asyn
   expect(store.getSnapshot()).toHaveLength(0)
   expect(call).toHaveBeenLastCalledWith('/phoenix-tasks', 'attention-record', { itemId: ROW.id, revision: ROW.revision, state: 'handled' })
 })
+
+it('preserves a silent-only row for the visual feed across otherwise identical revisions', async () => {
+  const call = vi.fn().mockResolvedValueOnce({ ok: true, value: [ROW] })
+    .mockResolvedValueOnce({ ok: true, value: [{ ...ROW, speech: 'silent' }] })
+  const store = createSnapshotStore<readonly ProactivityAttentionItem[]>([])
+  const connection = { rpc: { call } } as never
+  await refreshProactivityAttention(connection, store)
+  await refreshProactivityAttention(connection, store)
+  expect(store.getSnapshot()).toEqual([expect.objectContaining({ taskId: ROW.taskId, speech: 'silent' })])
+})
