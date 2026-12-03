@@ -11,9 +11,9 @@
  * @module @phoenix-ai/dsh/profile-boot
  */
 
-import { writeFileSync } from 'node:fs'
+import { lstatSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FiberState, type Context } from '@phoenix-ai/cordis'
 import type { PatchOptions } from '@phoenix-ai/cordis-plugin-include'
@@ -106,6 +106,64 @@ export function homePatchPath(): string {
 
 /** Absolute path of this dsh installation's package.json (both anchors: src/ and lib/ sit one level under apps/cli). */
 export const INSTALL_ANCHOR = fileURLToPath(new URL('../package.json', import.meta.url))
+
+const FASTSD_ROW_ID = 'mcp-fastsd-images'
+const FASTSD_WORKER = 'phoenix-fastsd-mcp.mjs'
+const FASTSD_SETUP = 'phoenix-fastsd-setup.ps1'
+
+function resolveBundledFastsd(installAnchor: string): { worker: string; root: string } | undefined {
+  if (!isAbsolute(installAnchor)) return undefined
+  try {
+    const packageDir = dirname(realpathSync(installAnchor))
+    const parent = dirname(packageDir)
+    // Source and in-place builds live under apps/cli; Windows managed
+    // builds deploy to runtime-app beside the versioned scripts directory.
+    const root = basename(packageDir) === 'runtime-app' ? parent
+      : basename(packageDir) === 'cli' && basename(parent) === 'apps' ? dirname(parent)
+        : undefined
+    if (root === undefined) return undefined
+    const scripts = join(root, 'scripts')
+    const worker = join(scripts, FASTSD_WORKER)
+    // Don't resolve an install-path symlink to an unrelated workspace.
+    if (realpathSync(scripts) !== scripts || !lstatSync(worker).isFile()
+      || !lstatSync(join(scripts, FASTSD_SETUP)).isFile()) return undefined
+    return { worker, root }
+  } catch {
+    // npm tarballs need not include the optional versioned runtime scripts.
+    return undefined
+  }
+}
+
+/**
+ * Pin the shipped default FastSD MCP launch to the installation that owns the
+ * CLI, or disable that default if the optional worker was not shipped.
+ * @param row - Effective FastSD row after user and CLI overlays.
+ * @param installAnchor - Absolute CLI package.json path for this installation.
+ * @param nodeExecutable - Node executable running this CLI.
+ * @returns A patch for the exact legacy launch, or no patch for custom rows.
+ */
+export function bundledFastsdConnectorPatch(
+  row: EntryOptions | undefined,
+  installAnchor = INSTALL_ANCHOR,
+  nodeExecutable = process.execPath,
+): PatchOptions | undefined {
+  if (row?.id !== FASTSD_ROW_ID || row.name !== '@phoenix-ai/dsh-mcp-client') return undefined
+  const config = row.config as Record<string, unknown> | undefined
+  if (config?.command !== 'node' || config.serverName !== 'fastsd' || config.transport !== 'stdio'
+    || !Array.isArray(config.args) || config.args.length !== 1 || config.args[0] !== `scripts/${FASTSD_WORKER}`) return undefined
+  const bundled = resolveBundledFastsd(installAnchor)
+  if (bundled === undefined) return { id: FASTSD_ROW_ID, disabled: true }
+  return {
+    id: FASTSD_ROW_ID,
+    config: { ...config, command: nodeExecutable, args: [bundled.worker], cwd: bundled.root },
+  }
+}
+
+function withBundledFastsd(patches: PatchOptions[]): PatchOptions[] {
+  const effective = composeEntries([structuredClone(patches)]).find(row => row.id === FASTSD_ROW_ID)
+  const patch = bundledFastsdConnectorPatch(effective)
+  return patch === undefined ? patches : [...patches, patch]
+}
 
 /** The session-telemetry row id the DSH_TELEMETRY_DISABLED switch targets. */
 const TELEMETRY_ROW_ID = 'session-telemetry-otel'
@@ -297,15 +355,15 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
   // objects in place. Reusing one parsed patch object across applications
   // would bake a user override into the bundle's in-memory insert row, so
   // removing the override could never revert the row to the bundle default.
-  const composeLive = (): PatchOptions[] => structuredClone([
+  const composeLive = (): PatchOptions[] => structuredClone(withBundledFastsd([
     ...composed.bundlePatches,
     ...loadOptionalPatches(NAME, composed.profile.patchPath) ?? [],
     ...loadOptionalPatches(NAME, homePatchPath()) ?? [],
     ...composed.overlays,
-  ])
+  ]))
   // Cloned for the same insert-aliasing reason as composeLive: the boot
   // application must not mutate the objects later reloads recompose from.
-  const ctx = await boot(NAME, rootConfig, structuredClone(allPatches(composed)), (hostCtx) => {
+  const ctx = await boot(NAME, rootConfig, structuredClone(withBundledFastsd(allPatches(composed))), (hostCtx) => {
     app.current = hostCtx
     // Before any config-tree entry mounts, so plugins resolve all launch-time
     // environment values from the same immutable provenance snapshot.
