@@ -698,12 +698,14 @@ function rpcFailure(message: string): RpcResult<never> {
 /** Mount the loopback endpoints used by the browser task and attention surfaces. */
 function installProactivityRpc(connection: HostConnectionHandle,
   engine: ProactivityEngine,
+  wakeFinix: () => void,
   attention?: AttentionStore,
   extraAttention?: () => Promise<readonly ProactivityAttentionItem[]>): () => Promise<void> {
   return connection.rpc.handle('/phoenix-tasks', async (endpoint, input): Promise<RpcResult<readonly ProactivityTaskView[] | readonly ProactivityAttentionItem[] | ProactivityTaskView | null>> => {
     try {
       if (endpoint === 'finix-chat') {
         const task = await engine.createBrowserTask(parseFinixChat(input), 'finix')
+        if (task.status === 'scheduled' && task.recurrence.kind === 'once') wakeFinix()
         return { ok: true, value: taskView(task) }
       }
       if (endpoint === 'create') {
@@ -776,6 +778,7 @@ export function installProactivityRuntime(ctx: Context,
   requirePositive(pollMs, 'pollMs')
   let disposed = false
   let pumping = false
+  let finixWakePending = false
   let residentEnsured = false
   let activeConnection: HostConnectionHandle | undefined
   let rpcDispose: (() => Promise<void>) | undefined
@@ -789,7 +792,7 @@ export function installProactivityRuntime(ctx: Context,
     if (previous !== undefined) void previous()
     if (connection === undefined) return
     activeConnection = connection
-    rpcDispose = installProactivityRpc(connection, engine, attention, extraAttention)
+    rpcDispose = installProactivityRpc(connection, engine, wakeFinix, attention, extraAttention)
   }
 
   const pump = async (): Promise<void> => {
@@ -811,7 +814,19 @@ export function installProactivityRuntime(ctx: Context,
       ctx.logger.warn(`proactivity task pump failed: ${error instanceof Error ? error.message : String(error)}`)
     } finally {
       pumping = false
+      if (finixWakePending) {
+        finixWakePending = false
+        queueMicrotask(wakeFinix)
+      }
     }
+  }
+
+  // Interactive messages should not have to wait for the periodic scheduler.
+  // A single pending wake is enough: the next pass re-reads the durable queue.
+  function wakeFinix(): void {
+    if (disposed) return
+    if (pumping) finixWakePending = true
+    else void pump()
   }
 
   syncRpc()

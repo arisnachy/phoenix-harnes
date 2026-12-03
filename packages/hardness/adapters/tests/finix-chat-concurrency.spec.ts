@@ -6,11 +6,13 @@ import { installProactivityRuntime } from '../src/proactivity-runtime.ts'
 type Reply = { ok: true; value: Pick<ProactivityTask, 'id' | 'status' | 'recurrence'> } | { ok: false; error: { message: string } }
 type Handler = (endpoint: string, input: unknown) => Promise<Reply>
 
-function browserTasks() {
+function browserTasks(execute?: ConstructorParameters<typeof ProactivityEngine>[1]['execute']) {
   const ctx = new Context()
-  const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
-  // These tests exercise submission and the ledger, not the background timer.
-  vi.spyOn(engine, 'runDue').mockResolvedValue(undefined)
+  const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: execute ?? (async () => ({})) })
+  if (execute === undefined) {
+    // Admission-only tests must not allow the pump to complete pending submissions.
+    vi.spyOn(engine, 'runDue').mockResolvedValue(undefined)
+  }
   let handler: Handler | undefined
   ctx.provide('connection', {
     rpc: { handle(path: string, mount: Handler, options: unknown) {
@@ -29,6 +31,35 @@ function browserTasks() {
 }
 
 describe('Finix local browser submissions', () => {
+  it('wakes a direct turn promptly and remembers arrivals during an active pump', async () => {
+    const firstAnswer = Promise.withResolvers<string>()
+    const execute = vi.fn(async ({ instruction }: { instruction: string }) => ({
+      summary: instruction === 'Primera pregunta' ? await firstAnswer.promise : 'Segunda respuesta',
+    }))
+    const { engine, rpc, dispose } = browserTasks(execute)
+    try {
+      const first = await rpc('finix-chat', { sessionId: 'a', instruction: 'Primera pregunta' })
+      if (!first.ok) throw new Error(first.error.message)
+      // The timer is set to 60 seconds; an interactive message must wake it now.
+      await vi.waitFor(() => { expect(execute).toHaveBeenCalledTimes(1) }, { timeout: 700, interval: 10 })
+      expect((await engine.get(first.value.id))?.status).toBe('running')
+      const second = await rpc('finix-chat', { sessionId: 'a', instruction: 'Segunda pregunta' })
+      if (!second.ok) throw new Error(second.error.message)
+      expect(await rpc('finix-chat', { sessionId: 'a', instruction: 'Segunda pregunta' })).toEqual(second)
+      expect(execute).toHaveBeenCalledTimes(1)
+      firstAnswer.resolve('Primera respuesta')
+      await vi.waitFor(async () => {
+        expect(await engine.get(second.value.id)).toMatchObject({
+          status: 'completed', history: [{ status: 'completed', summary: 'Segunda respuesta' }],
+        })
+      }, { timeout: 700, interval: 10 })
+      expect(execute.mock.calls.map(([input]) => input.instruction)).toEqual(['Primera pregunta', 'Segunda pregunta'])
+    } finally {
+      firstAnswer.resolve('Primera respuesta')
+      dispose()
+    }
+  })
+
   it('coalesces simultaneous requests only in the same session and recurrence, including paused missions', async () => {
     const { engine, rpc, dispose } = browserTasks()
     try {
