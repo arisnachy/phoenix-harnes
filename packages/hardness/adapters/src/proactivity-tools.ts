@@ -363,12 +363,7 @@ export function createFinixDelegateTool(engine: ProactivityEngine): ToolDefiniti
       if (id === undefined || title.length === 0 || title.length > 120 || instruction.length === 0 || instruction.length > 6000) {
         throw new ToolArgsError(['Finix requires a current session and a bounded title and instruction'])
       }
-      const existing = (await engine.list()).find(task => task.executionPolicy === 'companion-local'
-        && task.targetAgentId === id && task.title === title && task.instruction === instruction
-        && (task.status === 'scheduled' || task.status === 'running'))
-      if (existing !== undefined) return taskView(existing)
-      return taskView(await engine.create({ title, instruction, createdBy: 'user', runAt: new Date().toISOString(),
-        targetAgentId: id, delivery: 'work', executionPolicy: 'companion-local', attentionMode: 'result' }))
+      return taskView(await engine.createFinixDelegation({ title, instruction, targetAgentId: id }))
     },
     presentCall(args) { return { card: 'generic', title: 'Finix · ' + args.title, kind: 'execute' } },
   })

@@ -1,6 +1,47 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
-import { createProactivityCreateTool } from '../src/proactivity-tools.ts'
+import { JsonProactivityStore, MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
+import { createFinixDelegateTool, createProactivityCreateTool } from '../src/proactivity-tools.ts'
+
+describe('phoenix_finix_delegate', () => {
+  it('persists one active local handoff for simultaneous requests in the same session', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'phoenix-finix-delegation-'))
+    const path = join(directory, 'tasks.json')
+    const executions: string[] = []
+    const executor = { execute: async (input: { task: { id: string } }) => {
+      executions.push(input.task.id)
+      return { summary: 'verified' }
+    } }
+    try {
+      const engine = new ProactivityEngine(new JsonProactivityStore(path), executor)
+      const tool = createFinixDelegateTool(engine)
+      const args = { title: 'Check the queue', instruction: 'Read the local queue and report any blocked work.' }
+      const owner = { agent: { id: 'session-a' } } as never
+      const [first, retry, other] = await Promise.all([
+        tool.execute(args, owner), tool.execute(args, owner),
+        tool.execute(args, { agent: { id: 'session-b' } } as never),
+      ])
+      expect(first).toEqual(retry)
+      expect(first).not.toEqual(other)
+
+      const restarted = new ProactivityEngine(new JsonProactivityStore(path), executor)
+      const pending = await restarted.list()
+      expect(pending.map(task => task.targetAgentId).sort()).toEqual(['session-a', 'session-b'])
+      expect(pending.every(task => task.executionPolicy === 'companion-local' && task.delivery === 'work')).toBe(true)
+      const now = new Date(Date.now() + 1_000)
+      await restarted.runDue(now)
+      const reloaded = new ProactivityEngine(new JsonProactivityStore(path), executor)
+      await reloaded.runDue(now)
+      expect(executions.sort()).toEqual(pending.map(task => task.id).sort())
+      const newRequest = await createFinixDelegateTool(reloaded).execute(args, owner)
+      expect(newRequest).not.toMatchObject({ id: (first as { id: string }).id })
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('phoenix_task_create email delivery', () => {
   it('resolves and persists the connected account email before accepting the task', async () => {

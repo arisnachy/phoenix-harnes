@@ -578,6 +578,23 @@ export class ProactivityEngine {
    * @returns Persisted task snapshot.
    */
   async create(input: CreateProactivityTaskInput): Promise<ProactivityTask> {
+    return this.persistTask(input, false)
+  }
+
+  /**
+   * Queue one private, local handoff or return the matching active handoff in this session.
+   * @param input - The bounded title, instruction and current caller's session.
+   * @returns The persisted, possibly existing, local task.
+   */
+  async createFinixDelegation(input: { title: string; instruction: string; targetAgentId: string }): Promise<ProactivityTask> {
+    return this.persistTask({
+      title: input.title, instruction: input.instruction, targetAgentId: input.targetAgentId,
+      createdBy: 'user', runAt: new Date().toISOString(), delivery: 'work',
+      executionPolicy: 'companion-local', attentionMode: 'result',
+    }, true)
+  }
+
+  private async persistTask(input: CreateProactivityTaskInput, deduplicateFinixDelegation: boolean): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
       const now = new Date().toISOString()
@@ -651,6 +668,17 @@ export class ProactivityEngine {
         ...(input.attentionText === undefined ? {} : { attentionText: boundedNonEmpty(input.attentionText, 'attentionText', 320) }),
         status: 'scheduled',
         history: [],
+      }
+      if (deduplicateFinixDelegation) {
+        const existing = snapshot.tasks.find(candidate =>
+          (candidate.status === 'scheduled' || candidate.status === 'running')
+          && candidate.visibility === 'visible'
+          && candidate.recurrence.kind === 'once'
+          && candidate.executionPolicy === 'companion-local'
+          && candidate.targetAgentId === task.targetAgentId
+          && candidate.title === task.title
+          && candidate.instruction === task.instruction)
+        if (existing !== undefined) return cloneTask(existing)
       }
       // Phoenix-created follow-ups are idempotent while the same mission is
       // active. User-requested copies remain deliberate and are not collapsed.
@@ -759,7 +787,11 @@ export class ProactivityEngine {
    * @param patch - User-authorized editable fields.
    * @returns Persisted task snapshot.
    */
-  async update(id: string, patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp }, requireScheduled = false): Promise<ProactivityTask> {
+  async update(
+    id: string,
+    patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp },
+    requireScheduled = false,
+  ): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
       const current = snapshot.tasks.find(task => task.id === id)
