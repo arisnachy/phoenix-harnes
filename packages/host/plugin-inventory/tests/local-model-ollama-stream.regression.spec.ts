@@ -242,6 +242,26 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     })
   })
 
+  it('rejects an oversized ordinary Ollama reply before its nonstreaming body finishes', async () => {
+    const disconnected = Promise.withResolvers<undefined>()
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.once('close', () => { disconnected.resolve(undefined) })
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.write('{"message":{"content":"' + 'x'.repeat(4 * 1024 * 1024))
+      // Keep the response open: a capped reader must not wait for EOF.
+    })
+    const proxy = await startProxy(ollama)
+    const response = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'hola' }], stream: false }),
+      signal: AbortSignal.timeout(1_000),
+    })
+    expect(response.status).toBe(502)
+    expect(await response.json()).toMatchObject({ error: { type: 'oversized_ollama_response' } })
+    await disconnected.promise
+  })
+
   it('translates a nonstreaming native reply into a complete OpenAI response', async () => {
     const ollama = await serve(async (request, response) => {
       await captureRequest(request)
@@ -694,12 +714,16 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(calls).toBe(2)
   })
 
-  it('continues a nonstreaming local response and reports combined usage', async () => {
+  it.each(['valid', 'oversized'] as const)('handles a %s nonstreaming continuation without losing first-pass usage', async (continuation) => {
     let calls = 0
     const ollama = await serve(async (request, response) => {
       await captureRequest(request)
       calls++
       response.writeHead(200, { 'content-type': 'application/json' })
+      if (calls === 2 && continuation === 'oversized') {
+        response.write('{"message":{"content":"' + 'x'.repeat(4 * 1024 * 1024))
+        return
+      }
       response.end(JSON.stringify({
         message: { role: 'assistant', content: calls === 1 ? 'Primera parte. ' : 'Segunda parte.' },
         done: true, done_reason: calls === 1 ? 'length' : 'stop',
@@ -709,6 +733,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     const proxy = await startProxy(ollama)
     const result = await fetch(route(proxy), {
       method: 'POST',
+      signal: AbortSignal.timeout(1_000),
       headers: { 'content-type': 'application/json', 'x-phoenix-local-auto-continue': '1' },
       body: JSON.stringify({
         model: 'phoenix-local', stream: false, max_tokens: 768,
@@ -716,9 +741,13 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       }),
     })
     expect(result.status).toBe(200)
-    expect(await result.json()).toMatchObject({
+    const payload: unknown = await result.json()
+    expect(payload).toMatchObject(continuation === 'valid' ? {
       choices: [{ message: { content: 'Primera parte. Segunda parte.' }, finish_reason: 'stop' }],
       usage: { prompt_tokens: 20, completion_tokens: 783 },
+    } : {
+      choices: [{ message: { content: 'Primera parte. ' }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 10, completion_tokens: 768 },
     })
     expect(calls).toBe(2)
   })

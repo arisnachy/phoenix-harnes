@@ -402,7 +402,11 @@ function usageOf(chunk: NativeChatChunk): Record<string, number> {
   return { prompt_tokens: input, completion_tokens: output, total_tokens: input + output }
 }
 
-async function readBoundedNativeJson(response: Response, maxBytes: number): Promise<NativeChatChunk> {
+const MAX_NATIVE_JSON_BYTES = 4 * 1024 * 1024
+const MAX_STRUCTURED_JSON_BYTES = 128 * 1024
+
+async function readBoundedNativeJson(response: Response, structured = false): Promise<NativeChatChunk> {
+  const maxBytes = structured ? MAX_STRUCTURED_JSON_BYTES : MAX_NATIVE_JSON_BYTES
   const reader = response.body?.getReader()
   if (reader === undefined) throw new NativeOllamaChatError('Ollama devolvió una respuesta vacía.', 502, 'ollama_empty_response')
   const chunks: Uint8Array[] = []
@@ -413,8 +417,10 @@ async function readBoundedNativeJson(response: Response, maxBytes: number): Prom
       if (done) break
       bytes += value.byteLength
       if (bytes > maxBytes) {
-        await reader.cancel().catch(() => undefined)
-        throw new NativeOllamaChatError('La respuesta estructurada de herramientas excedió su límite.', 502, 'oversized_tool_fallback')
+        void reader.cancel().catch(() => undefined)
+        throw structured
+          ? new NativeOllamaChatError('La respuesta estructurada de herramientas excedió su límite.', 502, 'oversized_tool_fallback')
+          : new NativeOllamaChatError('La respuesta de Ollama excedió su límite de tamaño.', 502, 'oversized_ollama_response')
       }
       chunks.push(value)
     }
@@ -523,9 +529,7 @@ export async function relayNativeOllamaChat(
 
   const offered = offeredOutputTools(request)
   if (!request.stream) {
-    let initial = request.toolFallback === undefined
-      ? await upstream.json() as NativeChatChunk
-      : await readBoundedNativeJson(upstream, 128 * 1024)
+    let initial = await readBoundedNativeJson(upstream, request.toolFallback !== undefined)
     if (request.toolFallback !== undefined) {
       const decoded = parseOllamaToolFallback(initial.message?.content ?? '', request.toolFallback)
       if (decoded === undefined) {
@@ -544,7 +548,7 @@ export async function relayNativeOllamaChat(
       try {
         const followUp = await sendContinuation(continuationPayload(request, initial.message?.content ?? ''))
         if (followUp.ok) {
-          const next = await followUp.json() as NativeChatChunk
+          const next = await readBoundedNativeJson(followUp)
           outputToolCalls(next, offered)
           if ((next.message?.content ?? '').trim() || (next.message?.tool_calls?.length ?? 0) > 0) {
             raw = {
