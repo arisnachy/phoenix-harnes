@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { finixInstruction, parseFinixOutput, resolveFinixMessage, sendFinixMessage, setFinixRecipient } from '../src/client/input/finix-channel.ts'
+import { finixInstruction, loadFinixOutput, parseFinixOutput, resolveFinixMessage, sendFinixMessage, setFinixRecipient } from '../src/client/input/finix-channel.ts'
 describe('Finix shared composer', () => {
   it('recognizes exact leading addresses and custom names, not file mentions', () => {
     expect(finixInstruction('@finix revisa esto', 'Finix')).toBe('revisa esto')
@@ -53,4 +53,20 @@ it('uses the same resident RPC without switching the selected main recipient', a
   await expect(sendFinixMessage(connection, 'direct-dock', 'a'.repeat(6001), signal)).rejects.toThrow()
   await expect(sendFinixMessage(undefined, 'direct-dock', 'Hola', signal)).rejects.toThrow('Host desconectado')
   expect(call).toHaveBeenCalledTimes(1)
+})
+
+it('loads the selected Finix feed and never falls back to the global task list', async () => {
+  const call = vi.fn().mockResolvedValueOnce({ ok: true, value: [] })
+    .mockResolvedValueOnce({ ok: true, value: [] })
+    .mockResolvedValueOnce({ ok: false, error: { message: 'Ruta no disponible' } })
+  const connection = { rpc: { call } } as unknown as Parameters<typeof loadFinixOutput>[0]
+  const signal = new AbortController().signal
+  await expect(loadFinixOutput(connection, signal, 'a')).resolves.toEqual([])
+  await expect(loadFinixOutput(connection, signal)).resolves.toEqual([])
+  expect(call.mock.calls).toEqual([
+    ['/phoenix-tasks', 'finix-feed', { sessionId: 'a' }, signal],
+    ['/phoenix-tasks', 'finix-feed', {}, signal],
+  ])
+  await expect(loadFinixOutput(connection, signal, 'b')).rejects.toThrow('Ruta no disponible')
+  expect(call).toHaveBeenCalledTimes(3)
 })

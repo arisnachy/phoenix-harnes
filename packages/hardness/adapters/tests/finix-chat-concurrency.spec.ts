@@ -110,6 +110,35 @@ describe('Finix local browser submissions', () => {
     }
   })
 
+  it('projects Finix results for the requested conversation without changing the global task list', async () => {
+    const { engine, rpc, dispose } = browserTasks()
+    try {
+      const own = await rpc('finix-chat', { sessionId: 'a', instruction: 'Conversación A' })
+      const other = await rpc('finix-chat', { sessionId: 'b', instruction: 'Conversación B' })
+      if (!own.ok || !other.ok) throw new Error('missing browser tasks')
+      const delegated = await engine.createFinixDelegation({
+        title: 'Encargo explícito', instruction: 'Encargo explícito', targetAgentId: 'a',
+      })
+      const unrelated = await engine.create({
+        title: 'Tarea sin vínculo', instruction: 'No pertenece al chat', targetAgentId: 'a',
+        runAt: new Date().toISOString(), delivery: 'work', createdBy: 'user', executionPolicy: 'companion-local',
+      })
+      const resident = await engine.create({
+        title: 'Estado del sistema', instruction: 'Resumen de salud', runAt: new Date().toISOString(),
+        delivery: 'work', createdBy: 'system', executionPolicy: 'companion-resident',
+      })
+      expect(await rpc('finix-feed', { sessionId: 'a' })).toMatchObject({
+        ok: true, value: [{ id: own.value.id }, { id: delegated.id }, { id: resident.id }],
+      })
+      expect(await rpc('finix-feed', { sessionId: 'b' })).toMatchObject({ ok: true, value: [{ id: other.value.id }, { id: resident.id }] })
+      expect(await rpc('finix-feed', {})).toMatchObject({ ok: true, value: [{ id: resident.id }] })
+      expect(await rpc('finix-feed', { sessionId: 'a', includeHidden: true })).toMatchObject({ ok: false })
+      expect(await rpc('list', {})).toMatchObject({
+        ok: true, value: [{ id: own.value.id }, { id: other.value.id }, { id: delegated.id }, { id: unrelated.id }, { id: resident.id }],
+      })
+    } finally { dispose() }
+  })
+
   it('coalesces simultaneous requests only in the same session and recurrence, including paused missions', async () => {
     const { engine, rpc, dispose } = browserTasks()
     try {

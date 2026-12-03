@@ -22,6 +22,13 @@ export function companionPose(items: readonly ProactivityAttentionItem[]): Masco
   return 'ready'
 }
 const statusText: Record<string, string> = { scheduled: 'En espera de ejecución', running: 'Trabajando', completed: 'Completado', failed: 'Necesita atención', paused: 'Pausado', cancelled: 'Cancelado' }
+const EMPTY_ROWS: readonly FinixOutput[] = []
+interface ScopedFeed {
+  readonly session: string | undefined
+  readonly rows: readonly FinixOutput[]
+  readonly error?: string
+  readonly loaded: boolean
+}
 const CLEAR_KEY = 'phoenix.finix.feed-cleared.v1'
 function readCleared(): Map<string, string> {
   try {
@@ -40,7 +47,13 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const [name, setName] = useState(readCompanionName)
   const [editingName, setEditingName] = useState(false)
   const [draftName, setDraftName] = useState(name)
-  const [rows, setRows] = useState<readonly FinixOutput[]>([])
+  const [output, setOutput] = useState<ScopedFeed>()
+  // Do not display the previous conversation, even for the render before the
+  // replacement polling effect has had time to run.
+  const scoped = output?.session === composerSession ? output : undefined
+  const rows = scoped?.rows ?? EMPTY_ROWS
+  const error = scoped?.error
+  const loaded = scoped?.loaded ?? false
   const [cleared, setCleared] = useState(readCleared)
   const visibleRows = rows.filter(row => cleared.get(row.id) !== outputRevision(row) && (!row.resident || row.initiative !== undefined))
   const clearConversation = (): void => {
@@ -53,8 +66,6 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   useEffect(() => {
     if (open && follow.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight
   }, [open, rows])
-  const [error, setError] = useState<string>()
-  const [loaded, setLoaded] = useState(false)
   const [drafts, setDrafts] = useState(() => new Map<string, string>())
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
@@ -75,7 +86,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     setReceipt(undefined)
     try {
       await submitMessage(instruction, new AbortController().signal)
-      setDrafts(previous => {
+      setDrafts((previous) => {
         const next = new Map(previous)
         if (next.get(session)?.trim() === instruction) next.delete(session)
         return next
@@ -99,15 +110,21 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
       pending = true
       try {
         const value = await loadOutput(controller.signal)
-        if (!controller.signal.aborted) { setRows(value); setError(undefined); setLoaded(true) }
+        if (!controller.signal.aborted) setOutput({ session: composerSession, rows: value, loaded: true })
       } catch (cause) {
-        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
+        if (!controller.signal.aborted) setOutput((previous) => {
+          const last = previous?.session === composerSession ? previous : undefined
+          return {
+            session: composerSession, rows: last?.rows ?? EMPTY_ROWS, loaded: last?.loaded ?? false,
+            error: cause instanceof Error ? cause.message : String(cause),
+          }
+        })
       } finally { pending = false }
     }
     void refresh()
     const timer = window.setInterval(() => { void refresh() }, open ? 2000 : 15000)
     return () => { controller.abort(); window.clearInterval(timer) }
-  }, [loadOutput, open, refreshRevision])
+  }, [loadOutput, composerSession, open, refreshRevision])
   const running = !error && rows.some(row => row.status === 'running')
   const pose: MascotPose = running ? 'plan' : !error && rows.some(row => row.status === 'failed') ? 'tools' : 'ready'
   const notice = !error ? visibleRows.find(row => row.resident && row.initiative !== undefined)?.initiative : undefined
@@ -124,10 +141,10 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         <button type="button" className={css.rename} aria-label="Personalizar nombre de Finix" onClick={() => { setDraftName(name); setEditingName(value => !value) }}>✎</button>
         <button type="button" className={css.close} aria-label="Cerrar salida de Finix" onClick={onToggle}>×</button>
       </div>
-      {editingName && <form className={css.nameForm} onSubmit={event => {
+      {editingName && <form className={css.nameForm} onSubmit={(event) => {
         event.preventDefault(); setName(saveCompanionName(draftName)); setEditingName(false)
       }}><label>Nombre<input aria-label="Nombre de tu compañero" value={draftName} maxLength={24} onChange={event => setDraftName(event.currentTarget.value)} /></label><button type="submit">Guardar</button></form>}
-      <div className={css.items} ref={feed} role="log" aria-label="Conversación de Finix" onScroll={event => {
+      <div className={css.items} ref={feed} role="log" aria-label="Conversación de Finix" onScroll={(event) => {
         const el = event.currentTarget
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
       }}>
@@ -138,17 +155,18 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
           {!row.resident && <div className={css.request}>{row.recurring ? 'Misión · ' : ''}{row.title}</div>}
           <div className={css.byline}><span className={css.miniAvatar}><LivingMascot pose={row.status === 'running' && !error ? 'plan' : row.status === 'failed' ? 'tools' : 'ready'} /></span><strong>{name}</strong><span>· {row.resident ? 'Iniciativa propia' : 'Respuesta'}</span></div>
           {row.resident && row.initiative && <div className={css.result}>{row.initiative}</div>}
-          {!row.resident && row.recentHistory.filter(item => item.summary !== undefined || item.error !== undefined).slice(-1).map((item, i) =>
-            <div className={css.result} key={i}><MarkdownText text={item.summary ?? item.error ?? ''} /></div>)}
+          {!row.resident && row.recentHistory.filter(item => item.summary !== undefined || item.error !== undefined).slice(-1)
+            .map((item, i) => <div className={css.result} key={i}><MarkdownText text={item.summary ?? item.error ?? ''} /></div>)}
           {(error || row.status === 'running' || row.status === 'failed' || row.status === 'paused' || row.status === 'cancelled') && <span className={css.state}>{error ? 'Estado anterior · sin conexión actual' : statusText[row.status] ?? row.status}</span>}
         </article>)}
       </div>
-      <form className={css.composer} aria-label="Enviar mensaje directo a Finix" onSubmit={event => { event.preventDefault(); void sendMessage() }}>
+      <form className={css.composer} aria-label="Enviar mensaje directo a Finix" onSubmit={(event) => { event.preventDefault(); void sendMessage() }}>
         {receipt !== undefined && receipt.session === composerSession && <p className={css.composerReceipt} role={receipt.failed ? 'alert' : 'status'}>{receipt.text}</p>}
         <div className={css.composerRow}>
           <textarea aria-label={'Mensaje para ' + name} placeholder={composerSession === undefined ? 'Abre una conversación…' : 'Habla con ' + name + '…'} rows={1} maxLength={6000} value={draft}
-            disabled={submitMessage === undefined || composerSession === undefined || sending} onChange={event => setDraft(event.currentTarget.value)}
-            onKeyDown={event => {
+            disabled={submitMessage === undefined || composerSession === undefined || sending}
+            onChange={event => setDraft(event.currentTarget.value)}
+            onKeyDown={(event) => {
               if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
               event.preventDefault()
               void sendMessage()

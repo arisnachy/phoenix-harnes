@@ -100,6 +100,23 @@ export function parseScheduledTaskCreation(value: unknown, now = Date.now()): Cr
   }
 }
 
+function finixSessionId(value: unknown): string {
+  const sessionId = boundedString(value, 'sessionId', 128)
+  if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) throw new Error('invalid sessionId')
+  return sessionId
+}
+
+/**
+ * Read the browser's selected Finix conversation, not a global history query.
+ * @param input - Loopback feed request.
+ * @returns The selected session or undefined for the resident-only home feed.
+ */
+export function parseFinixFeed(input: unknown): string | undefined {
+  const row = record(input, 'Finix feed')
+  exactKeys(row, ['sessionId'])
+  return row.sessionId === undefined ? undefined : finixSessionId(row.sessionId)
+}
+
 /**
  * Parse immediate companion chat separately from the general task form.
  * @param input - Loopback submission from the current conversation.
@@ -109,8 +126,7 @@ export function parseScheduledTaskCreation(value: unknown, now = Date.now()): Cr
 export function parseFinixChat(input: unknown, now = Date.now()): CreateProactivityTaskInput {
   const row = record(input, 'Finix message')
   exactKeys(row, ['sessionId', 'instruction'])
-  const sessionId = boundedString(row.sessionId, 'sessionId', 128)
-  if (!/^[a-zA-Z0-9_-]+$/.test(sessionId)) throw new Error('invalid sessionId')
+  const sessionId = finixSessionId(row.sessionId)
   const message = boundedString(row.instruction, 'instruction', 6000)
   // Explicit syntax: no implicit scheduling from model output or ordinary chat.
   const mission = /^misi[oó]n(?:\s+cada\s+(\d{1,3})\s+horas?)?\s*:\s*(.*)$/isu.exec(message)

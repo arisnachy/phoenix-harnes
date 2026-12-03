@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { COMPANION_LOCAL_MODEL, companionAvailableTools, COMPANION_LOCAL_PERSONA, companionGreeting, companionFailure, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionCompilePlan, companionEngineReceipts, companionEngineSummary, companionOperationalChecks, companionOperationalEngine, type CompanionOperationalResult } from './companion-local-policy.ts'
 import { AttentionStore, parseAttentionReceipt } from './proactivity-attention-store.ts'
-import { parseFinixChat, parseScheduledTaskCreation, parseScheduledTaskId, parseScheduledTaskUpdate } from './proactivity-rpc-input.ts'
+import { parseFinixChat, parseFinixFeed, parseScheduledTaskCreation, parseScheduledTaskId, parseScheduledTaskUpdate } from './proactivity-rpc-input.ts'
 import { scheduledMissionScopeActive } from './mission-scope.ts'
 import type { Context } from '@phoenix-ai/cordis'
 import type { Agent, AgentRegistry } from '@phoenix-ai/dsh-agent'
@@ -715,6 +715,13 @@ function installProactivityRpc(connection: HostConnectionHandle,
       // `list()` intentionally omits surprises until reveal time. Hidden task
       // content therefore never crosses the browser transport ahead of time.
       const tasks = await engine.list()
+      if (endpoint === 'finix-feed') {
+        const sessionId = parseFinixFeed(input)
+        const rows = tasks.filter(task => task.executionPolicy === 'companion-resident'
+          || (sessionId !== undefined && task.targetAgentId === sessionId && task.executionPolicy === 'companion-local'
+            && (task.finixOrigin === 'direct' || task.finixOrigin === 'delegated')))
+        return { ok: true, value: rows.map(taskView) }
+      }
       if (endpoint === 'list') return { ok: true, value: tasks.map(taskView) }
       if (endpoint === 'update') {
         const { id, patch } = parseScheduledTaskUpdate(input)

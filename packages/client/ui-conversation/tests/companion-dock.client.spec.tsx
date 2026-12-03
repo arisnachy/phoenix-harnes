@@ -2,7 +2,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import type { FinixOutput } from '../src/client/input/finix-channel.ts'
 import { CompanionDock } from '../src/client/skeleton/CompanionDock.tsx'
 afterEach(cleanup)
 describe('Finix output', () => {
@@ -32,7 +33,7 @@ describe('Finix output', () => {
     expect(view.getByLabelText('Salida de Finix').closest('[data-finix-dock]')).toBe(agent.closest('[data-finix-dock]'))
   })
   it('reads actual output and shows the shared-input instruction', async () => {
-    const loadOutput = vi.fn(async () => [{id:'1',title:'Hola',status:'completed',recentHistory:[{status:'completed',summary:'Hola, soy Finix'}]}])
+    const loadOutput = vi.fn(async () => [{ id:'1',title:'Hola',status:'completed',recentHistory:[{ status:'completed',summary:'Hola, soy Finix' }] }])
     const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
     await waitFor(() => expect(view.getByText('Hola, soy Finix')).toBeTruthy())
     expect(view.getByText(/Selecciona un espacio y una conversación/)).toBeTruthy()
@@ -41,7 +42,7 @@ describe('Finix output', () => {
 })
 
 it('shows a dismissible speech bubble for a material initiative only when minimized', async () => {
-  const loadOutput = vi.fn(async () => [{id:'r',title:'Monitor',status:'scheduled',resident:true,initiative:'Detecté 3 tareas fallidas.',recentHistory:[]}])
+  const loadOutput = vi.fn(async () => [{ id:'r',title:'Monitor',status:'scheduled',resident:true,initiative:'Detecté 3 tareas fallidas.',recentHistory:[] }])
   const view = render(<CompanionDock open={false} onToggle={vi.fn()} loadOutput={loadOutput} />)
   await waitFor(() => expect(view.getByText('Detecté 3 tareas fallidas.')).toBeTruthy())
   fireEvent.click(view.getByRole('button', { name: 'Descartar aviso de Finix' }))
@@ -52,10 +53,10 @@ it('clears the conversation locally without removing the durable mission and sho
   window.localStorage.removeItem('phoenix.finix.feed-cleared.v1')
   let revision = '2026-11-29T12:00:00Z'
   let summary = 'Hallazgo anterior'
-  const loadOutput = vi.fn(async () => [{id:'mission-1',title:'Mejorar PHOENIX',status:'scheduled',recurring:true,revision,recentHistory:[{status:'completed',summary}]}])
+  const loadOutput = vi.fn(async () => [{ id:'mission-1',title:'Mejorar PHOENIX',status:'scheduled',recurring:true,revision,recentHistory:[{ status:'completed',summary }] }])
   const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
   await waitFor(() => expect(view.getByText('Hallazgo anterior')).toBeTruthy())
-  fireEvent.click(view.getByRole('button', {name:'Limpiar conversación de Finix'}))
+  fireEvent.click(view.getByRole('button', { name:'Limpiar conversación de Finix' }))
   expect(view.queryByText('Hallazgo anterior')).toBeNull()
   expect(view.queryByText('Completado')).toBeNull()
   view.unmount()
@@ -95,4 +96,26 @@ it('preserves an unsent draft on failure and isolates drafts by session', async 
   view.rerender(<CompanionDock open={false} onToggle={toggle} composerSession="session-a" submitMessage={submitMessage} />)
   view.rerender(<CompanionDock open onToggle={toggle} composerSession="session-a" submitMessage={submitMessage} />)
   expect((view.getByRole('textbox', { name: 'Mensaje para Finix' }) as HTMLTextAreaElement).value).toBe('Conservar mensaje')
+})
+
+
+it('does not display a previous session’s results while reading the selected conversation', async () => {
+  const a = [{ id: 'alpha', title: 'Salida A', status: 'completed', recentHistory: [] }]
+  const b = [{ id: 'beta', title: 'Salida B', status: 'completed', recentHistory: [] }]
+  const next = Promise.withResolvers<readonly FinixOutput[]>()
+  const stale = Promise.withResolvers<readonly FinixOutput[]>()
+  const loadOutput = vi.fn<() => Promise<readonly FinixOutput[]>>()
+    .mockResolvedValueOnce(a).mockReturnValueOnce(stale.promise).mockReturnValue(next.promise)
+  const onToggle = vi.fn()
+  const view = render(<CompanionDock open onToggle={onToggle} composerSession="a" loadOutput={loadOutput} />)
+  await waitFor(() => { expect(view.getByText('Salida A')).toBeDefined() })
+  view.rerender(<CompanionDock open={false} onToggle={onToggle} composerSession="a" loadOutput={loadOutput} />)
+  expect(loadOutput).toHaveBeenCalledTimes(2)
+  view.rerender(<CompanionDock open onToggle={onToggle} composerSession="b" loadOutput={loadOutput} />)
+  expect(view.queryByText('Salida A')).toBeNull()
+  expect(view.getByText('Consultando el Host…')).toBeDefined()
+  await act(async () => { next.resolve(b) })
+  await act(async () => { stale.resolve(a) })
+  expect(view.getByText('Salida B')).toBeDefined()
+  expect(view.queryByText('Salida A')).toBeNull()
 })
