@@ -236,7 +236,7 @@ async function forward(
       clientClosed.signal.throwIfAborted()
       releaseInference = manager.acquireInference?.(model.id)
       const measurement = isStrataBenchmark
-        ? await runStrataBenchmark(model, runtime.port)
+        ? await runStrataBenchmark(model, runtime.port, clientClosed.signal)
         : await getStrataRuntimeStatus(model, runtime.port)
       if (!response.destroyed) jsonResponse(response, 200, measurement)
       return

@@ -47,6 +47,16 @@ describe('Strata local measurements',()=>{
     expect(result).toMatchObject({ backend:'strata',status:'running',port:8123,engineVersion:'0.8.3',engineBackend:'llama.cpp',resourceProfile:{ hostRamGb:31.9,gpus:[{ vramGb:24,unifiedGb:31.9,uma:true }] } })
     expect(callStrataTool).toHaveBeenCalledWith('strata_status',{ port:8123,hardware:true })
   })
+  it('does not launch the benchmark if the request is canceled during preflight', async () => {
+    const controller = new AbortController()
+    const preflight = Promise.withResolvers<unknown>()
+    vi.mocked(callStrataTool).mockResolvedValueOnce(preflight.promise)
+    const pending = runStrataBenchmark(model, 8123, controller.signal)
+    controller.abort()
+    preflight.resolve(status())
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(callStrataTool).toHaveBeenCalledExactlyOnceWith('strata_status', { port: 8123, hardware: false })
+  })
   it('does not invoke a benchmark while Strata reports busy or queued work',async()=>{
     vi.mocked(callStrataTool).mockResolvedValue(status({ busy:true,activity:{ queued:1 } }))
     expect(await runStrataBenchmark(model,8123)).toMatchObject({ status:'busy' })

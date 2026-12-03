@@ -219,18 +219,24 @@ export async function getStrataRuntimeStatus(model: StrataEntry, port: number): 
 /** Explicit, bounded probe of the already loaded exact Strata model.
  * @param model Exact installed Strata catalog entry selected by the Host.
  * @param port Managed Strata loopback port.
+ * @param signal Optional client signal; an abandoned preflight cannot launch a benchmark.
  * @returns A serializable measured result or a typed busy/failure status.
  */
-export async function runStrataBenchmark(model: StrataEntry, port: number): Promise<StrataBenchmarkResult> {
+export async function runStrataBenchmark(model: StrataEntry, port: number, signal?: AbortSignal): Promise<StrataBenchmarkResult> {
   const base = { backend: 'strata' as const, port, model: reportModel(model) }
   if (!validPort(port)) return { ...base, status: 'failed', error: { code: 'invalid_port' } }
   try {
+    signal?.throwIfAborted()
     const preflight = await readStrataStatus(model, port, false)
+    signal?.throwIfAborted()
     if (!preflight.row) return { ...base, status: 'not-running' }
     if (!preflight.health) return { ...base, status: 'identity-mismatch' }
     if (preflight.row.busy === true || (queuedCount(preflight.row) ?? 0) > 0) return { ...base, status: 'busy' }
     const result = obj(await callStrataTool('strata_benchmark', { port, max_tokens: 64 }, 120_000))
+    // Keep the caller's admission lease until the in-flight RPC settles.
+    signal?.throwIfAborted()
     const after = await readStrataStatus(model, port, false)
+    signal?.throwIfAborted()
     if (!after.row) return { ...base, status: 'not-running' }
     if (!after.health) return { ...base, status: 'identity-mismatch' }
     const promptTokens = finite(result.prompt_tokens)
@@ -254,6 +260,7 @@ export async function runStrataBenchmark(model: StrataEntry, port: number): Prom
       },
     }
   } catch {
+    signal?.throwIfAborted()
     // Strata reports MCP ToolError for a busy benchmark, so re-read its status
     // to distinguish that expected refusal from an unavailable benchmark.
     try {
