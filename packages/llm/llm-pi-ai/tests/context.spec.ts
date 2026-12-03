@@ -1258,3 +1258,20 @@ describe('Phoenix Local scheduled work context', () => {
     expect(options.messages).toEqual([obsolete, mission, call, result])
   })
 })
+
+it.each([false, true])('recovers the exact PR reference without pulling a different ticket (tool gateway: %s)', (gateway) => {
+  const ask = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+  const answer = (text: string) => createMessage({ role: 'assistant', content: [{ type: 'text', text }],
+    source: { kind: 'model', provider: 'phoenix-local', model: 'phoenix-local' } })
+  const wanted = [ask('PR #2439: deja la validación lista.'), answer('La cobertura del candidato sigue pendiente.')]
+  const wrong = [ask('PR #24390: deja la validación lista.'), answer('El candidato fue fusionado.')]
+  const fillers = Array.from({ length: 620 }, (_, i) => ask('nota independiente ' + i + ' ' + 'z'.repeat(400)))
+  const current = ask('¿Y el PR #2439?')
+  const original = [...wanted, ...wrong, ...fillers, current]
+  const fit = fitPhoenixLocalTextTurn({ provider: 'phoenix-local', model: 'phoenix-local', messages: original,
+    ...(gateway ? { tools: [{ name: 'tool_search', description: 'Discover tools', parameters: { type: 'object' } }] } : {}),
+  }, 4096, 512)
+  expect(fit.options.messages.filter(message => !fillers.includes(message))).toEqual([...wanted, current])
+  expect(fit.estimatedTokens).toBeLessThanOrEqual(fit.inputBudgetTokens)
+  expect(original).toHaveLength(625)
+})

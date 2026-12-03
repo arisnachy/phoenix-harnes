@@ -568,17 +568,25 @@ function compactLocalSpillPreviews(options: GenerateOptions, previewChars: numbe
  */
 function recoverLocalTextHistory(
   fit: ContextBudgetFit, prior: readonly Message[], contextWindow: number, desiredMaxOutput: number, tokensPerChar: number,
+  inputCeiling = fit.inputBudgetTokens,
 ): ContextBudgetFit {
   if (fit.estimatedTokens >= fit.inputBudgetTokens || prior.length < 2) return fit
   const query = latestUserText(fit.options.messages, true)
   const words = (text: string): Set<string> => new Set(
     text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().match(/[\p{L}\p{N}_-]{5,}/gu) ?? [],
   )
+  // Exact numbered work references can be useful even in a two-word follow-up.
+  // Do not elevate bare dates or allow a partial match against a longer ID.
+  const references = (text: string): Set<string> => new Set(
+    [...text.matchAll(/(?<![\p{L}\p{N}_])(?:#|(?:pr|issue|ticket)\s+#?)(\d{2,8})(?![\p{L}\p{N}_])/giu)]
+      .flatMap(match => match[1] === undefined ? [] : [match[1]]),
+  )
   const terms = words(query)
-  if (terms.size < 2) return fit
+  const requestedRefs = references(query)
+  if (terms.size < 2 && requestedRefs.size === 0) return fit
   const present = new Set(fit.options.messages.map(message => message.id))
   const candidates: { index: number; messages: [Message, Message]; score: number }[] = []
-  const budget = Math.min(fit.inputBudgetTokens, fit.estimatedTokens + Math.floor(fit.inputBudgetTokens / 4))
+  const budget = Math.min(inputCeiling, fit.inputBudgetTokens, fit.estimatedTokens + Math.floor(fit.inputBudgetTokens / 4))
   const maxPairChars = Math.max(0, (budget - fit.estimatedTokens) / tokensPerChar)
   // Keep a fixed scan cost but include the beginning and midpoint as well as
   // recent history. This is relevance recovery, not a full transcript review.
@@ -598,8 +606,12 @@ function recoverLocalTextHistory(
     if (estimateContentBlocksChars(user.content) + estimateContentBlocksChars(answer.content) > maxPairChars) continue
     const text = [user, answer].flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : [])).join(' ')
     const found = words(text)
-    const score = [...terms].filter(term => found.has(term)).length
-    if (score >= 2) candidates.push({ index, messages: [user, answer], score })
+    const wordScore = [...terms].filter(term => found.has(term)).length
+    const historicalRefs = requestedRefs.size === 0 ? undefined : references(text)
+    const referenceScore = [...requestedRefs].filter(id => historicalRefs?.has(id)).length
+    if (requestedRefs.size > 0 ? referenceScore > 0 : wordScore >= 2) {
+      candidates.push({ index, messages: [user, answer], score: 2 * referenceScore + wordScore })
+    }
   }
   candidates.sort((a, b) => b.score - a.score || b.index - a.index)
   const retained: typeof candidates = []
@@ -835,7 +847,8 @@ export function fitPhoenixLocalTextTurn(
     recent.unshift(previous)
     fit = evaluated
   }
-  return { ...fit, compacted: true }
+  return recoverLocalTextHistory(fit, messages.slice(0, currentUserIndex),
+    contextWindow, desiredMaxOutput, tokensPerChar, LOCAL_LITE_HISTORY_BUDGET_TOKENS)
 }
 
 /** Join the text blocks of a harness message. */
