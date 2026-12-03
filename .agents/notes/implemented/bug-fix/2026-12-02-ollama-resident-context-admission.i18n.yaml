@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-02-ollama-resident-context-admission.md
+2026-12-02-ollama-resident-context-admission.md: 4005b3a3dd2e230ca2fd7d0b01a985b1065620a5
+2026-12-02-ollama-resident-context-admission.zh.md: a95d9c67074be3e430d7c464b1b6d9c9df390574
