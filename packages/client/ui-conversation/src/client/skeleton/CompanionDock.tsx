@@ -109,17 +109,30 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const [refreshRevision, setRefreshRevision] = useState(0)
   const [playingPreview, setPlayingPreview] = useState<string>()
   const [previewFailed, setPreviewFailed] = useState<string>()
-  const previewBusy = useRef(false)
+  const previewController = useRef<AbortController>()
+  useEffect(() => {
+    setPlayingPreview(undefined)
+    setPreviewFailed(undefined)
+    return () => {
+      const controller = previewController.current
+      previewController.current = undefined
+      controller?.abort()
+    }
+  }, [available, composerSession, open])
   const playPreview = async (rowId: string, text: string): Promise<void> => {
-    if (previewBusy.current || error !== undefined) return
-    previewBusy.current = true
+    if (!open || !available || previewController.current !== undefined || error !== undefined) return
+    const controller = new AbortController()
+    previewController.current = controller
     setPlayingPreview(rowId)
     setPreviewFailed(undefined)
     try {
-      if (!await speakFinixPreview(text)) setPreviewFailed(rowId)
+      const played = await speakFinixPreview(text, controller.signal)
+      if (!played && !controller.signal.aborted) setPreviewFailed(rowId)
     } finally {
-      previewBusy.current = false
-      setPlayingPreview(undefined)
+      if (previewController.current === controller) {
+        previewController.current = undefined
+        setPlayingPreview(undefined)
+      }
     }
   }
   const draft = composerSession === undefined ? '' : drafts.get(composerSession) ?? ''

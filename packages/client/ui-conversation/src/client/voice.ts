@@ -2101,24 +2101,29 @@ let finixPreviewSequence = 0
 /**
  * Read only a user-selected Finix preview through a verified Kokoro-only Host.
  * @param result - Visible Finix result picked by the user.
+ * @param signal - Cancels this preview if its panel or conversation closes.
  * @returns Whether local Kokoro completed playback.
  */
-export async function speakFinixPreview(result: string): Promise<boolean> {
+export async function speakFinixPreview(result: string, signal?: AbortSignal): Promise<boolean> {
   const remote = voiceAssistantRemote
   const text = conversationalSpeechText(result.slice(0, 2_000))
-  if (remote === undefined || text === '' || voiceAssistantSnapshot.active) return false
+  if (remote === undefined || text === '' || voiceAssistantSnapshot.active || signal?.aborted) return false
   try {
     const status = await remote.conversationStatus()
     // Older Hosts treat unknown keys as ordinary speech. Never send them the text.
     if (!status.ok || !status.value.enabled || status.value.finixKokoro !== true
-      || voiceAssistantRemote !== remote || voiceAssistantSnapshot.active) return false
+      || voiceAssistantRemote !== remote || voiceAssistantSnapshot.active || signal?.aborted) return false
     const sequence = ++finixPreviewSequence
-    const key = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${sequence}`
+    const key = 'phoenix:finix-kokoro:' + (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${sequence}`)
     const language = spokenLanguage(text, typeof document === 'undefined' ? 'es-DO' : document.documentElement.lang || 'es-DO')
-    const response = await remote.conversationSpeak({
-      key: 'phoenix:finix-kokoro:' + key, sequence, text, language, final: true,
-    })
-    return response.ok && response.value.accepted && response.value.provider === 'kokoro'
+    const cancel = (): void => { void remote.conversationCancel({ key }).catch(() => {}) }
+    signal?.addEventListener('abort', cancel, { once: true })
+    try {
+      const response = await remote.conversationSpeak({ key, sequence, text, language, final: true })
+      return !signal?.aborted && response.ok && response.value.accepted && response.value.provider === 'kokoro'
+    } finally {
+      signal?.removeEventListener('abort', cancel)
+    }
   } catch {
     return false
   }

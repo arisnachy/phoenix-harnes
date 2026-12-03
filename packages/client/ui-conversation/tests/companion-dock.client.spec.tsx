@@ -313,3 +313,57 @@ it('shows the full direct user message instead of the scheduler’s truncated ti
   expect(article?.textContent).not.toContain('Título recortado')
   expect(article?.querySelector('b')).toBeNull()
 })
+
+it('does not send a preview after switching Finix conversations during the Kokoro check', async () => {
+  type Status = { ok: true; value: { enabled: true; natural: true; finixKokoro: true } }
+  let finishStatus: (status: Status) => void = () => {}
+  const status = vi.fn(() => new Promise<Status>((resolveStatus) => { finishStatus = resolveStatus }))
+  const speak = vi.fn(async () => ({ ok: true as const, value: { accepted: true, provider: 'kokoro' } }))
+  const dispose = configureVoiceAssistantRemote({
+    conversationStatus: status, conversationSpeak: speak,
+    conversationCancel: vi.fn(async () => ({ ok: true as const, value: { cancelled: 0 } })),
+  })
+  const first = async () => [{ id: 'a', title: 'Primero', status: 'completed',
+    recentHistory: [{ status: 'completed', summary: 'Solamente visible en la conversación A.' }] }]
+  const second = async () => [{ id: 'b', title: 'Segundo', status: 'completed',
+    recentHistory: [{ status: 'completed', summary: 'Resultado de la conversación B.' }] }]
+  try {
+    const view = render(<CompanionDock open composerSession="a" onToggle={() => {}} loadOutput={first} />)
+    const button = await view.findByRole('button', { name: 'Escuchar extracto con Kokoro' })
+    const beforePlay = status.mock.calls.length
+    fireEvent.click(button)
+    expect(status).toHaveBeenCalledTimes(beforePlay + 1)
+    view.rerender(<CompanionDock open composerSession="b" onToggle={() => {}} loadOutput={second} />)
+    expect(await view.findByText('Resultado de la conversación B.')).toBeTruthy()
+    await act(async () => { finishStatus({ ok: true, value: { enabled: true, natural: true, finixKokoro: true } }) })
+    expect(speak).not.toHaveBeenCalled()
+  } finally {
+    dispose()
+  }
+})
+
+it('cancels only the exact Finix playback key when the panel closes', async () => {
+  type Reply = { ok: true; value: { accepted: true; provider: 'kokoro' } }
+  let finishSpeech: (reply: Reply) => void = () => {}
+  const speak = vi.fn((_request: { key: string }) => new Promise<Reply>((resolveSpeech) => { finishSpeech = resolveSpeech }))
+  const cancel = vi.fn(async () => ({ ok: true as const, value: { cancelled: 1 } }))
+  const dispose = configureVoiceAssistantRemote({
+    conversationStatus: vi.fn(async () => ({ ok: true as const, value: { enabled: true, natural: true, finixKokoro: true as const } })),
+    conversationSpeak: speak, conversationCancel: cancel,
+  })
+  const loadOutput = async () => [{ id: 'a', title: 'Primero', status: 'completed',
+    recentHistory: [{ status: 'completed', summary: 'Extracto local.' }] }]
+  try {
+    const view = render(<CompanionDock open composerSession="a" onToggle={() => {}} loadOutput={loadOutput} />)
+    fireEvent.click(await view.findByRole('button', { name: 'Escuchar extracto con Kokoro' }))
+    await waitFor(() => { expect(speak).toHaveBeenCalledOnce() })
+    const key = speak.mock.calls[0]?.[0].key
+    expect(key).toMatch(/^phoenix:finix-kokoro:/u)
+    view.rerender(<CompanionDock open={false} composerSession="a" onToggle={() => {}} loadOutput={loadOutput} />)
+    expect(cancel).toHaveBeenCalledExactlyOnceWith({ key })
+    await act(async () => { finishSpeech({ ok: true, value: { accepted: true, provider: 'kokoro' } }) })
+    expect(view.queryByText('Kokoro no pudo reproducir el extracto.')).toBeNull()
+  } finally {
+    dispose()
+  }
+})
