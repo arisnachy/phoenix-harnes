@@ -161,7 +161,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         const el = event.currentTarget
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
       }}>
-        {error && <p role="status">{error}. Se muestran los últimos resultados disponibles.</p>}
+        {error && <p role="status">{error}. {visibleRows.length > 0 ? 'Se muestran los últimos resultados disponibles.' : 'Todavía no hay resultados disponibles.'}</p>}
         {!loaded && !error && <p>Consultando el Host…</p>}
         {loaded && visibleRows.length === 0 && <p>Tu conversación está limpia. Las misiones continúan activas.</p>}
         {[...visibleRows].reverse().map(row => <article className={row.resident ? css.resident : css.thread} key={row.id}>

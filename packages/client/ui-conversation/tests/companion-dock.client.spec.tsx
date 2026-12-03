@@ -166,3 +166,10 @@ it('does not present an older failure as the result of a later successful run', 
   expect(await view.findByText('Completado')).toBeTruthy()
   expect(view.queryByText('Falló el primer intento')).toBeNull()
 })
+
+it('does not claim saved results on a first connection failure', async () => {
+  const loadOutput = vi.fn(async () => { throw new Error('Host desconectado') })
+  const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
+  const notice = await view.findByRole('status')
+  expect(notice.textContent).toBe('Host desconectado. Todavía no hay resultados disponibles.')
+})
