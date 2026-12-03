@@ -168,9 +168,9 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
           {!row.resident && <div className={css.request}>{row.recurring ? 'Misión · ' : ''}{row.title}</div>}
           <div className={css.byline}><span className={css.miniAvatar}><LivingMascot pose={row.status === 'running' && !error ? 'plan' : row.status === 'failed' ? 'tools' : 'ready'} /></span><strong>{name}</strong><span>· {row.resident ? 'Iniciativa propia' : 'Respuesta'}</span></div>
           {row.resident && row.initiative && <div className={css.result}>{row.initiative}</div>}
-          {!row.resident && row.recentHistory
+          {!row.resident && row.recentHistory.slice(-1)
             .filter(item => item.summary !== undefined || item.error !== undefined)
-            .slice(-1).map((item, i) =>
+            .map((item, i) =>
               <div className={css.result} key={i}><MarkdownText text={item.summary ?? item.error ?? ''} /></div>)}
           {(error || !row.resident || row.status === 'running' || row.status === 'failed' || row.status === 'paused'
             || row.status === 'cancelled') &&

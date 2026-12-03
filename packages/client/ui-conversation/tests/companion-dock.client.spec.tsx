@@ -156,3 +156,13 @@ it('preserves an unsent draft on failure and isolates drafts by session', async 
   view.rerender(<CompanionDock open onToggle={toggle} composerSession="session-a" submitMessage={submitMessage} />)
   expect((view.getByRole('textbox', { name: 'Mensaje para Finix' }) as HTMLTextAreaElement).value).toBe('Conservar mensaje')
 })
+
+it('does not present an older failure as the result of a later successful run', async () => {
+  const loadOutput = vi.fn(async () => [{
+    id: 'retry', title: 'Misión recuperada', status: 'completed',
+    recentHistory: [{ status: 'failed', error: 'Falló el primer intento' }, { status: 'completed' }],
+  }])
+  const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
+  expect(await view.findByText('Completado')).toBeTruthy()
+  expect(view.queryByText('Falló el primer intento')).toBeNull()
+})
