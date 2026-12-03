@@ -23,16 +23,19 @@ import {sameEspnTeam} from './sports-exact-espn-winner.ts'
 import {discoverMlbDay,researchMlbCase,type MlbMatchup} from './mlb-evidence-research.ts'
 import {tennisSlate,investigateTennis,type TennisTour} from './tennis-evidence-research.ts'
 
+/** Observed team and player evidence for side-by-side specialist comparison. */
 export type ComparativeTeam={name:string;recentResults:string[];
   teamStats:Array<{name:string;value:string}>;
   players:Array<{name:string;role:string;dataStatus:string;
     starterConfirmed:boolean;stats:Array<{name:string;value:string}>;
     recent:Array<{name:string;value:string}>;
     splits:Array<{name:string;value:string}>}>}
+/** Exact event identity, competition, date, teams and scheduled kickoff. */
 export type SpecialistFixture={
   sport:string;league:string;eventId:string;date:string;
   home:string;away:string;kickoff:string
 }
+/** Research coverage receipt that distinguishes verified and pending steps without betting approval. */
 export type SpecialistGate={
   sport:string;league:string;eventId:string;specialist:string;
   status:'researched'|'incomplete'|'unavailable'
@@ -85,7 +88,13 @@ const closeTime=(a:string,b:string)=>
   Number.isFinite(Date.parse(a))&&Number.isFinite(Date.parse(b))&&
   Math.abs(Date.parse(a)-Date.parse(b))<=90*60_000
 
-/** Publish actual historical MLB batter-versus-pitcher results separately from possible duels. */
+/**
+ * Publish actual historical MLB batter-versus-pitcher results separately from possible duels.
+ * @param duels - Observed or potential batter-pitcher matchups.
+ * @param homeBatterIds - Official identifiers of home batters.
+ * @param awayBatterIds - Official identifiers of away batters.
+ * @returns Side-specific matchup evidence separating observed history from potential duels.
+ */
 export function visibleMlbBvpDuels(duels:readonly MlbMatchup[],
   homeBatterIds:ReadonlySet<number>,awayBatterIds:ReadonlySet<number>)
   :NonNullable<SpecialistGate['playerMatchups']>{
@@ -109,7 +118,12 @@ export function visibleMlbBvpDuels(duels:readonly MlbMatchup[],
   return [...evidence(homeBatterIds),...evidence(awayBatterIds)]
 }
 
-/** The official NHL game ID must identify exactly one matching fixture. */
+/**
+ * The official NHL game ID must identify exactly one matching fixture.
+ * @param slate - Official NHL fixtures for comparison.
+ * @param target - Requested team names and kickoff.
+ * @returns Unique matching fixture or null if absent or ambiguous.
+ */
 export function resolveNhlTicketMatch<T extends {
   id:string;date:string;home:{name:string};away:{name:string}
 }>(slate:readonly T[],target:Pick<SpecialistFixture,'home'|'away'|'kickoff'>):T|null{
@@ -123,7 +137,14 @@ export function resolveNhlTicketMatch<T extends {
   return matches.length===1?matches[0]!:null
 }
 
-/** Pure decision function, independently testable without providers. */
+/**
+ * Pure decision function, independently testable without providers.
+ * @param level - Reported evidence grade, or null if unavailable.
+ * @param hasTeamEvidence - Whether team-level evidence was observed.
+ * @param steps - Verified research steps.
+ * @param pending - Outstanding research steps.
+ * @returns Coverage decision with verified and pending steps; never grants betting approval.
+ */
 export function classifySpecialistCoverage(
   level:'A'|'B'|'C'|'D'|null,hasTeamEvidence:boolean,
   steps:readonly string[],pending:readonly string[],
@@ -159,6 +180,15 @@ export function ticketSpecialistSupported(game:Pick<SpecialistFixture,'sport'|'l
     ||game.sport==='tennis'&&['atp','wta'].includes(game.league)
 }
 
+/**
+ * Dispatch one exact fixture to the supported sport-specific research specialist.
+ * @param game - Requested fixture identity.
+ * @param fetcher - Injected or default HTTP fetch implementation.
+ * @param now - Observation time in milliseconds since the Unix epoch.
+ * @param env - Environment carrying operator sports permissions.
+ * @param quotes - Observed market outcomes for the event.
+ * @returns Specialist coverage receipt with evidence limitations.
+ */
 export async function investigateTicketSpecialist(
   game:SpecialistFixture,fetcher:typeof fetch=fetch,
   now=Date.now(),env:NodeJS.ProcessEnv=process.env,
@@ -781,7 +811,16 @@ export async function investigateTicketSpecialist(
   }
 }
 
-/** Bound the expensive dossier calls and maintain exact event order. */
+/**
+ * Bound the expensive dossier calls and maintain exact event order.
+ * @param games - Fixtures in the requested result order.
+ * @param fetcher - Injected or default HTTP fetch implementation.
+ * @param now - Observation time in milliseconds since the Unix epoch.
+ * @param env - Environment carrying operator sports permissions.
+ * @param quotes - Observed market outcomes for exact-event comparison.
+ * @param deadlineMs - Maximum research duration in milliseconds.
+ * @returns Ordered specialist receipts, including incomplete or unavailable evidence.
+ */
 export async function investigateTicketSpecialists(
   games:readonly SpecialistFixture[],fetcher:typeof fetch=fetch,
   now=Date.now(),env:NodeJS.ProcessEnv=process.env,
