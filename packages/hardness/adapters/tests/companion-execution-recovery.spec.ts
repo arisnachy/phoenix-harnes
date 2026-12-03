@@ -118,3 +118,52 @@ describe('Finix execution recovery', () => {
     expect(companionFailure('error', 'unclassified')).toContain('[LOCAL_UNKNOWN]')
   })
 })
+
+describe('Finix manual stops', () => {
+  it.each(['pause', 'cancel'] as const)('aborts running inference on %s without publishing a stale result', async (action) => {
+    const parent = { status: 'idle', ctx: { tools: { schemas: () => [] } } }
+    const agents = { get: () => parent, roots: () => [parent], list: () => [parent] }
+    const started = Promise.withResolvers<AbortSignal>()
+    const finish = Promise.withResolvers<{ stopReason: string; output: { type: string; text: string }[] }>()
+    const dispose = vi.fn(async () => {})
+    const start = vi.fn(async (_provider: string, { signal }: { signal: AbortSignal }) => {
+      if (start.mock.calls.length > 1) {
+        return { result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'Resultado nuevo' }] }), dispose }
+      }
+      started.resolve(signal)
+      signal.addEventListener('abort', () => finish.resolve({ stopReason: 'aborted', output: [] }), { once: true })
+      return { result: finish.promise, dispose }
+    })
+    const subagents = { getProvider: () => ({ capabilities: { toolFilter: true, persona: true } }), start }
+    const executor = createProactivityExecutor(agents as never, subagents as never,
+      { pollMs: 15000, privateWorkProvider: 'spawn', privateWorkResultChars: 2000 })
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), executor)
+    const runAt = new Date().toISOString()
+    const task = await engine.createFinixDelegation({
+      title: 'Revisar trabajo', instruction: 'Revisa el trabajo local pendiente.', targetAgentId: 'kira-session',
+    })
+    const due = new Date(Date.parse(runAt) + 1000)
+    const pass = engine.runDue(due)
+    const signal = await started.promise
+    const stopped = await engine[action](task.id)
+    const aborted = signal.aborted
+    finish.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'Resultado descartado' }] })
+    await pass
+    expect(aborted).toBe(true)
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(await engine.get(task.id)).toMatchObject({
+      status: action === 'pause' ? 'paused' : 'cancelled', nextRunAt: stopped.nextRunAt, history: [],
+    })
+    if (action === 'pause') await engine.resume(task.id)
+    await engine.runDue(due)
+    if (action === 'pause') {
+      expect(start).toHaveBeenCalledTimes(2)
+      expect(await engine.get(task.id)).toMatchObject({
+        status: 'completed', history: [{ status: 'completed', summary: expect.stringContaining('Resultado nuevo') }],
+      })
+    } else {
+      expect(start).toHaveBeenCalledOnce()
+      expect(await engine.get(task.id)).toMatchObject({ status: 'cancelled', history: [] })
+    }
+  })
+})

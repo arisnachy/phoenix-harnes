@@ -114,6 +114,8 @@ export interface ProactivityExecution {
   readonly idempotencyKey: string
   readonly instruction: string
   readonly preparationResult?: string
+  /** Manual-stop signal for isolated read-only companion work. */
+  readonly signal?: AbortSignal
 }
 
 /** Safe execution result retained as history and optionally passed from preparation to delivery. */
@@ -544,6 +546,7 @@ export class ProactivityEngine {
   private tail: Promise<void> = Promise.resolve()
   private runTail: Promise<void> = Promise.resolve()
   private recovered = false
+  private readonly companionRuns = new Map<string, AbortController>()
   private readonly id: () => string
   private readonly maxCatchUpOccurrences: number
 
@@ -788,6 +791,7 @@ export class ProactivityEngine {
       const tasks = [...snapshot.tasks]
       tasks[index] = next
       await this.commit(tasks)
+      if (status !== 'scheduled') this.companionRuns.get(id)?.abort(new Error(`Finix task ${status}`))
       return cloneTask(next)
     })
   }
@@ -907,6 +911,7 @@ export class ProactivityEngine {
   private async executePhase(taskId: string, phase: ProactivityPhase, scheduledFor: string): Promise<ProactivityTask> {
     const startedAt = new Date().toISOString()
     const idempotencyKey = occurrenceKey(taskId, phase, scheduledFor)
+    const controller = new AbortController()
     const leased = await this.exclusive(async () => {
       const state = await this.snapshot()
       const current = state.tasks.find(task => task.id === taskId)
@@ -914,6 +919,7 @@ export class ProactivityEngine {
       if (current.status !== 'scheduled' || hasCompleted(current, phase, scheduledFor)) return cloneTask(current)
       const running: ProactivityTask = { ...current, status: 'running', updatedAt: startedAt }
       await this.commit(state.tasks.map(item => item.id === taskId ? running : item))
+      if (running.executionPolicy === 'companion-local') this.companionRuns.set(taskId, controller)
       return cloneTask(running)
     })
 
@@ -929,13 +935,15 @@ export class ProactivityEngine {
         scheduledFor,
         idempotencyKey,
         instruction,
+        ...(leased.executionPolicy === 'companion-local' ? { signal: controller.signal } : {}),
         ...(preparationResult === undefined ? {} : { preparationResult }),
       })
       const finishedAt = new Date().toISOString()
-      return this.exclusive(async () => {
+      return await this.exclusive(async () => {
         const state = await this.snapshot()
         const current = state.tasks.find(task => task.id === taskId)
         if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+        if (controller.signal.aborted) return cloneTask(current)
         const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
         const next: ProactivityTask = {
           ...current,
@@ -951,11 +959,11 @@ export class ProactivityEngine {
       })
     } catch (error: unknown) {
       if (error instanceof ProactivityDeferredError) {
-        return this.exclusive(async () => {
+        return await this.exclusive(async () => {
           const state = await this.snapshot()
           const current = state.tasks.find(task => task.id === taskId)
           if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
-          if (current.status !== 'running') return cloneTask(current)
+          if (controller.signal.aborted || current.status !== 'running') return cloneTask(current)
           const next: ProactivityTask = { ...current, status: 'scheduled', updatedAt: new Date().toISOString() }
           await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
           return cloneTask(next)
@@ -963,10 +971,11 @@ export class ProactivityEngine {
       }
       const finishedAt = new Date().toISOString()
       const message = error instanceof Error ? error.message : String(error)
-      return this.exclusive(async () => {
+      return await this.exclusive(async () => {
         const state = await this.snapshot()
         const current = state.tasks.find(task => task.id === taskId)
         if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+        if (controller.signal.aborted) return cloneTask(current)
         const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
         const next: ProactivityTask = {
           ...current,
@@ -979,6 +988,8 @@ export class ProactivityEngine {
         await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
         return cloneTask(next)
       })
+    } finally {
+      if (this.companionRuns.get(taskId) === controller) this.companionRuns.delete(taskId)
     }
   }
 
