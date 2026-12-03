@@ -1275,3 +1275,22 @@ it.each([false, true])('recovers the exact PR reference without pulling a differ
   expect(fit.estimatedTokens).toBeLessThanOrEqual(fit.inputBudgetTokens)
   expect(original).toHaveLength(625)
 })
+
+it.each([
+  { count: 720, insertion: 183 },
+  { count: 1_440, insertion: 1_080 },
+])('recovers a relevant local decision at index $insertion of $count prior notes', ({ count, insertion }) => {
+  const ask = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+  const previous = ask('Proyecto Aurora: ¿qué sucursal recibirá el inventario aprobado?')
+  const answer = createMessage({ role: 'assistant', content: [{ type: 'text', text: 'El inventario aprobado se recibirá en la sucursal Norte.' }],
+    source: { kind: 'model', provider: 'phoenix-local', model: 'phoenix-local' } })
+  const filler = Array.from({ length: count }, (_, index) => ask('nota secundaria ' + index + ' ' + 'z'.repeat(400)))
+  const current = ask('Recuérdame la sucursal del inventario aprobado del proyecto Aurora.')
+  const messages = [...filler.slice(0, insertion), previous, answer, ...filler.slice(insertion), current]
+  const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local', messages,
+    tools: [{ name: 'tool_search', description: 'Discover tools', parameters: { type: 'object' } }] }
+  const fit = fitPhoenixLocalTextTurn(options, 4096, 512)
+  expect(fit.options.messages).toEqual([previous, answer, current])
+  expect(fit.estimatedTokens).toBeLessThanOrEqual(fit.inputBudgetTokens)
+  expect(options.messages).toHaveLength(count + 3)
+})

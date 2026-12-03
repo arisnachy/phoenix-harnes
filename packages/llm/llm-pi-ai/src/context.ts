@@ -588,10 +588,17 @@ function recoverLocalTextHistory(
   const candidates: { index: number; messages: [Message, Message]; score: number }[] = []
   const budget = Math.min(inputCeiling, fit.inputBudgetTokens, fit.estimatedTokens + Math.floor(fit.inputBudgetTokens / 4))
   const maxPairChars = Math.max(0, (budget - fit.estimatedTokens) / tokensPerChar)
-  // Keep a fixed scan cost but include the beginning and midpoint as well as
-  // recent history. This is relevance recovery, not a full transcript review.
-  const midpoint = Math.floor(prior.length / 2)
-  const ranges = [[0, 64], [midpoint - 32, midpoint + 32], [prior.length - 256, prior.length]]
+  // Within the scan budget, consider every prior turn. For longer transcripts
+  // preserve recent history plus windows around the beginning and quartiles.
+  // This remains relevance recovery, not evidence of full transcript review.
+  const length = prior.length
+  const rangeAround = (fraction: number, radius: number): [number, number] => {
+    const center = Math.floor(length * fraction)
+    return [center - radius, center + radius]
+  }
+  const ranges = length <= 1_024
+    ? [[0, length]]
+    : [[0, 64], rangeAround(0.25, 16), rangeAround(0.5, 32), rangeAround(0.75, 16), [length - 256, length]]
   const scanned = new Set<number>()
   for (const [start = 0, end = 0] of ranges) {
     for (let index = Math.max(0, start); index < end && index + 1 < prior.length; index++) scanned.add(index)
