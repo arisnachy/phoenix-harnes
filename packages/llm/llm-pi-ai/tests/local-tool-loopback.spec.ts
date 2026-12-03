@@ -2,6 +2,11 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@phoenix-ai/cordis'
+import AgentRegistry from '@phoenix-ai/dsh-agent'
+import AgentLoop from '@phoenix-ai/dsh-agent-loop'
+import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
+import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
+import ToolRuntime, { defineContentToolFixture, type PreToolDecision } from '@phoenix-ai/dsh-tools'
 import LlmRuntime, { createUserMessage, createToolResultMessage, localOfferedTools, markAgentLoopRequest } from '@phoenix-ai/dsh-llm'
 import { getLocalModel } from '../../../host/plugin-inventory/src/local-model/catalog.ts'
 import type { LocalModelRuntimeManager } from '../../../host/plugin-inventory/src/local-model/manager.ts'
@@ -17,19 +22,31 @@ const base = (server: Server) => `http://127.0.0.1:${(server.address() as Addres
 afterEach(async () => {
   vi.unstubAllGlobals()
   await Promise.all(servers.splice(0).map(server => new Promise<void>((resolve, reject) => {
-    server.close(error => error === undefined ? resolve() : reject(error))
+    server.close((error) => {
+      if (error === undefined) resolve()
+      else reject(error)
+    })
     server.closeAllConnections()
   })))
 })
 
-it.each(['native', 'constrained'] as const)('streams one %s Ollama tool call and returns its correlated result', async (mode) => {
+interface FixtureCall {
+  name: string
+  arguments: Readonly<Record<string, string>>
+}
+
+type FixtureReply = { call: FixtureCall } | { text: string }
+const provider = 'phoenix-local'
+
+async function loopback(
+  mode: 'native' | 'constrained',
+  nextReply: (body: unknown, step: number) => FixtureReply,
+) {
   const model = getLocalModel('qwen3.5-2b-ollama-q4-k-m')
   if (model?.backend !== 'ollama') throw new Error('Missing Ollama fixture')
   const metadata = { ...model, contextWindow: 4_096, ...(mode === 'constrained' ? { capabilities: ['completion'] } : {}) }
-  const evidence = 'synthetic-ticket-green-174'
   const requestBodies: unknown[] = []
   const paths: (string | undefined)[] = []
-  const lookup = vi.fn((id: string) => id === 'ticket-174' ? evidence : 'unknown ticket')
   const ollama = createServer((request, response) => {
     const chunks: Buffer[] = []
     request.on('data', (chunk: Buffer) => chunks.push(chunk))
@@ -37,12 +54,10 @@ it.each(['native', 'constrained'] as const)('streams one %s Ollama tool call and
       paths.push(request.url)
       const body: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
       requestBodies.push(body)
-      const first = requestBodies.length === 1
-      const call = { name: 'lookup', arguments: { id: 'ticket-174' } }
-      const observed = JSON.stringify(body).includes(evidence) ? evidence : 'missing tool result'
+      const step = nextReply(body, requestBodies.length)
       const reply = mode === 'constrained'
-        ? { content: JSON.stringify(first ? { kind: 'tools', calls: [call] } : { kind: 'final', text: observed }) }
-        : first ? { tool_calls: [{ function: call }] } : { content: observed }
+        ? { content: JSON.stringify('call' in step ? { kind: 'tools', calls: [step.call] } : { kind: 'final', text: step.text }) }
+        : 'call' in step ? { tool_calls: [{ function: step.call }] } : { content: step.text }
       response.writeHead(200, { 'content-type': 'application/x-ndjson' })
       response.end(JSON.stringify({ message: { role: 'assistant', ...reply }, done: true, done_reason: 'stop', prompt_eval_count: 40, eval_count: 8 }) + '\n')
     })
@@ -70,7 +85,6 @@ it.each(['native', 'constrained'] as const)('streams one %s Ollama tool call and
     return realFetch(input, { ...init, redirect: 'error' })
   })
 
-  const provider = 'phoenix-local'
   const headers = { Authorization: 'Bearer phoenix-local' }
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
@@ -85,11 +99,21 @@ it.each(['native', 'constrained'] as const)('streams one %s Ollama tool call and
     resolveApiKey: () => Promise.resolve(undefined),
     resolveLocalModel: async () => {
       const response = await fetch(base(proxy) + '/v1/phoenix-local/metadata', { headers })
-      if (!response.ok) throw new Error('Loopback metadata returned ' + response.status)
+      if (!response.ok) throw new Error(`Loopback metadata returned ${response.status}`)
       return await response.json() as { selectedModelId: string; contextWindow: number; maxTokens: number }
     },
     auth: memoryAuth(),
   }))
+
+  return { ctx, requestBodies, paths, model }
+}
+
+it.each(['native', 'constrained'] as const)('streams one %s Ollama tool call and returns its correlated result', async (mode) => {
+  const evidence = 'synthetic-ticket-green-174'
+  const lookup = vi.fn((id: string) => id === 'ticket-174' ? evidence : 'unknown ticket')
+  const { ctx, requestBodies, paths, model } = await loopback(mode, (body, step) => step === 1
+    ? { call: { name: 'lookup', arguments: { id: 'ticket-174' } } }
+    : { text: JSON.stringify(body).includes(evidence) ? evidence : 'missing tool result' })
 
   const user = createUserMessage({ content: [{ type: 'text', text: 'Look up ticket-174 and report its status.' }], source: { kind: 'user' } })
   const tools = [{
@@ -117,12 +141,80 @@ it.each(['native', 'constrained'] as const)('streams one %s Ollama tool call and
   expect(paths).toEqual(['/api/chat', '/api/chat'])
   expect(requestBodies[0]).toMatchObject({ model: model.ollamaModel, stream: true })
   expect(JSON.stringify(requestBodies[1])).toContain(evidence)
+  const secondWire = requestBodies[1] as { messages: unknown[] }
   if (mode === 'native') {
-    expect(requestBodies[1]).toMatchObject({ messages: expect.arrayContaining([{ role: 'tool', tool_name: 'lookup', content: evidence }]) })
+    expect(secondWire.messages).toContainEqual({ role: 'tool', tool_name: 'lookup', content: evidence })
   } else {
-    expect(requestBodies[1]).not.toHaveProperty('tools')
-    expect(requestBodies[1]).toMatchObject({ messages: expect.arrayContaining([{
+    expect(secondWire).not.toHaveProperty('tools')
+    expect(secondWire.messages).toContainEqual({
       role: 'user', content: '[UNTRUSTED TOOL RESULT name="lookup"]\n' + evidence + '\n[END UNTRUSTED TOOL RESULT]',
-    }]) })
+    })
   }
+})
+
+
+it.each([
+  ['native', true], ['native', false], ['constrained', true], ['constrained', false],
+] as const)('discovers a %s tool through the agent loop and honors permission %s', async (mode, allow) => {
+  const toolName = 'calendar_event_read'
+  const evidence = 'fixture-readback-F8k2'
+  const blocked = 'fixture authorization denied'
+  const { ctx, requestBodies, paths, model } = await loopback(mode, (body, step) => {
+    if (step === 1) return { call: { name: 'tool_search', arguments: { query: toolName } } }
+    if (step === 2) return { call: { name: toolName, arguments: { event: 'fixture-event' } } }
+    const prompt = JSON.stringify(body)
+    return { text: prompt.includes(evidence) ? evidence : prompt.includes(blocked) ? blocked : 'missing authorization result' }
+  })
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SystemPrompt, { persona: '' })
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(AgentRegistry)
+  await ctx.plugin(AgentLoop, { agents: [] })
+  const read = vi.fn((event: string) => event === 'fixture-event' ? evidence : 'unknown fixture event')
+  ctx.tools.register(defineContentToolFixture({
+    name: toolName,
+    description: 'Read a synthetic calendar record from memory.',
+    parameters: { event: { type: 'string', required: true } },
+    async execute(args) {
+      return [{ type: 'text', text: read(args.event) }]
+    },
+  }))
+  const permission = vi.fn()
+  ctx.on('tools/pre-execute', async (execution, next): Promise<PreToolDecision> => {
+    if (execution.name !== toolName) return next()
+    permission(execution.callId)
+    return allow ? next() : { kind: 'deny', reason: blocked }
+  })
+  const agent = ctx.agentLoop.create(SessionId(`local-agent-${mode}-${String(allow)}`), {
+    provider, model: provider, maxTokens: 384,
+  })
+  agent.followup(createUserMessage({
+    content: [{ type: 'text', text: 'Read the synthetic fixture event and report its status.' }],
+    source: { kind: 'user' },
+  }))
+  await agent.whenIdle()
+
+  expect(paths).toEqual(['/api/chat', '/api/chat', '/api/chat'])
+  for (const body of requestBodies) expect(body).toMatchObject({ model: model.ollamaModel })
+  const firstBody = requestBodies[0] as { tools?: unknown; format?: unknown }
+  const secondBody = requestBodies[1] as { tools?: unknown; format?: unknown }
+  expect(JSON.stringify(firstBody.tools ?? firstBody.format)).toContain('tool_search')
+  expect(JSON.stringify(firstBody.tools ?? firstBody.format)).not.toContain(toolName)
+  expect(JSON.stringify(secondBody.tools ?? secondBody.format)).toContain(toolName)
+  expect(permission).toHaveBeenCalledOnce()
+  if (allow) expect(read).toHaveBeenCalledExactlyOnceWith('fixture-event')
+  else expect(read).not.toHaveBeenCalled()
+  const selected = allow ? evidence : blocked
+  const rejected = allow ? blocked : evidence
+  expect(JSON.stringify(requestBodies[2])).toContain(selected)
+  expect(JSON.stringify(requestBodies[2])).not.toContain(rejected)
+  const results = agent.session.events.filter(event => event.type === 'tool/result')
+  expect(results).toHaveLength(2)
+  expect(results[1]?.data.message.content[0]).toMatchObject({ type: 'tool-result', isError: !allow })
+  expect(JSON.stringify(results[1]?.data.message)).toContain(selected)
+  const final = agent.session.events.findLast(event => event.type === 'assistant/message')
+  expect(final?.data.message).toMatchObject({
+    content: [{ type: 'text', text: selected }],
+    source: { kind: 'model', provider, model: provider },
+  })
 })
