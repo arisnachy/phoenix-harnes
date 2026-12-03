@@ -115,6 +115,23 @@ afterEach(async () => {
 })
 
 describe('Phoenix Local Ollama native chat compatibility', () => {
+  it.each(['{"messages":', '[]'])('rejects a malformed GGUF chat body without waking the backend: %s', async (body) => {
+    let starts = 0
+    const cold = manager('http://127.0.0.1:1/v1', 'gemma-4-e2b-it-q4-0')
+    cold.ensureRunning = async () => {
+      starts++
+      throw new Error('An invalid request must not wake the backend')
+    }
+    const proxy = await startPhoenixLocalProxy(Promise.resolve(cold), { port: 0 })
+    servers.push(proxy)
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body,
+    })
+    expect(starts).toBe(0)
+    expect(result.status).toBe(400)
+    expect(await result.json()).toMatchObject({ error: { type: 'phoenix_local_invalid_request' } })
+  })
+
   it('returns a backend-specific timeout for a silent GGUF stream', async () => {
     const llama = await serve((_request, _response) => undefined)
     const proxy = await startPhoenixLocalProxy(Promise.resolve(manager(
@@ -672,6 +689,52 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(result.ok).toBe(false)
     await result.text()
     await expect.poll(() => upstreamClosed).toBe(true)
+  })
+
+  it('closes canceled local inference and admits the next request without replay', async () => {
+    let count = 0
+    let closed = false
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      count++
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      if (count === 1) {
+        response.once('close', () => { closed = true })
+        response.write(JSON.stringify({ message: { role: 'assistant', content: 'partial' }, done: false }) + '\n')
+        return
+      }
+      response.end(JSON.stringify({ message: { role: 'assistant', content: 'next' }, done: true, done_reason: 'stop' }) + '\n')
+    })
+    const proxy = await startProxy(ollama, 10_000)
+    const abort = new AbortController()
+    const ask = (stream: boolean, signal: AbortSignal) => fetch(route(proxy), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream, messages: [{ role: 'user', content: 'Test local cancellation.' }],
+      }),
+      signal,
+    })
+    const response = await ask(true, abort.signal)
+    const reader = response.body?.getReader()
+    if (reader === undefined) throw new Error('Expected a live stream')
+    try {
+      const decoder = new TextDecoder()
+      let received = ''
+      while (!received.includes('partial')) {
+        const { done, value } = await reader.read()
+        if (done) throw new Error('Local inference ended before emitting the partial token')
+        received += decoder.decode(value, { stream: true })
+      }
+      abort.abort()
+      await expect.poll(() => closed).toBe(true)
+    } finally {
+      abort.abort()
+      reader.releaseLock()
+    }
+    const next = await ask(false, AbortSignal.timeout(2_000))
+    expect(await next.json()).toMatchObject({ choices: [{ message: { content: 'next' }, finish_reason: 'stop' }] })
+    expect(count).toBe(2)
   })
 
   it('returns a bounded timeout error rather than waiting five minutes on a hung native service', async () => {

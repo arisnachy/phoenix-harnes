@@ -73,6 +73,17 @@ function jsonResponse(response: ServerResponse, statusCode: number, payload: unk
   response.end(encoded)
 }
 
+function ggufChatStreamFlag(body: Uint8Array | undefined): boolean | undefined {
+  if (body === undefined || body.byteLength === 0) return undefined
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(body).toString('utf8'))
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    return (parsed as { stream?: unknown }).stream === true
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Adapt Phoenix's stable provider model name to the model already in Ollama.
  * Preserve explicitly configured Ollama thinking levels while capping CPU
@@ -266,6 +277,19 @@ async function forward(
       })
       return
     }
+    // Parse the stream flag before taking a slot or waking a cold GGUF model.
+    let ggufStreaming = false
+    if (request.method === 'POST' && route === '/chat/completions'
+      && (selected.backend === 'llama-server' || selected.backend === 'strata')) {
+      const streamFlag = ggufChatStreamFlag(body)
+      if (streamFlag === undefined) {
+        jsonResponse(response, 400, {
+          error: { message: 'Phoenix Local requiere un objeto JSON válido para el chat.', type: 'phoenix_local_invalid_request' },
+        })
+        return
+      }
+      ggufStreaming = streamFlag
+    }
     if (request.method === 'POST' && (route === '/chat/completions' || route === '/responses')) {
       admission = await localInferenceAdmission.acquire({
         profile: { key: selected.id, reservationBytes: body?.byteLength ?? 0 },
@@ -327,11 +351,8 @@ async function forward(
       })()
     // Larger GGUF prompts need time for CPU prefill. Renew the idle deadline
     // on each nonempty upstream chunk. Nonstreaming cannot report progress.
-    const isGgufChat = (selected.backend === 'llama-server' || selected.backend === 'strata') && request.method === 'POST'
-      && suffix.split('?')[0] === '/chat/completions' && body !== undefined
-    const ggufStreaming = isGgufChat && (JSON.parse(Buffer.from(body).toString('utf8')) as { stream?: unknown } | null)?.stream === true
     const idleMs = nativeChat?.stream === true ? (options.ollamaDeadlineMs ?? OLLAMA_STREAM_IDLE_TIMEOUT_MS)
-      : ggufStreaming ? (options.ggufDeadlineMs ?? Math.min(OLLAMA_STREAM_IDLE_TIMEOUT_MS, 45_000 + body.byteLength * 4))
+      : ggufStreaming ? (options.ggufDeadlineMs ?? Math.min(OLLAMA_STREAM_IDLE_TIMEOUT_MS, 45_000 + (body?.byteLength ?? 0) * 4))
         : undefined
     const streamIdle = new AbortController()
     let idleTimer: ReturnType<typeof setTimeout> | undefined
