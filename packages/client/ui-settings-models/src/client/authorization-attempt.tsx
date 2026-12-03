@@ -26,15 +26,21 @@ function safeOAuthConsentUrl(value: string): string | undefined {
 
 /** Translate a failed Host-start transport into an actionable, local-safe message. */
 function authorizationBeginFailure(error: unknown, key: string): string {
-  if (error instanceof Error && (error.name === 'TimeoutError'
-    || /(?:timed? out|timeout|operation was aborted due to timeout)/i.test(error.message))) {
+  // Fetch can reject with a DOMException from a different browser realm.
+  // Error identity is not portable across realms; inspect only text fields.
+  const detail = typeof error === 'object' && error !== null ? error : undefined
+  const name = detail !== undefined && 'name' in detail ? detail.name : undefined
+  const message = detail !== undefined && 'message' in detail && typeof detail.message === 'string'
+    ? detail.message
+    : undefined
+  if (name === 'TimeoutError' || (message !== undefined && /(?:timed? out|timeout)/i.test(message))) {
     const connector = key === 'mcp-client/slack' ? 'Slack'
       : key === 'mcp-client/meta-devtools' ? 'Meta Social Technologies'
         : key === 'mcp-client/meta-whatsapp-business' ? 'WhatsApp Business'
           : key.split('/').at(-1) ?? 'solicitado'
     return `El Host de PHOENIX no respondió a authorization.begin en 12 segundos para ${connector}. La solicitud se detuvo antes de confirmar el inicio de OAuth; revisa el registro y la disponibilidad del Host. No se ha autorizado el conector.`
   }
-  if (error instanceof Error && /(?:failed to fetch|networkerror|econnrefused|connection refused)/i.test(error.message)) {
+  if (message !== undefined && /(?:failed to fetch|networkerror|econnrefused|connection refused)/i.test(message)) {
     return 'PHOENIX perdió la conexión con el Host al iniciar OAuth. Comprueba que el servidor local 127.0.0.1:3080 sigue funcionando.'
   }
   return String(error)
@@ -441,7 +447,10 @@ export function AuthorizationAttemptProgress(props: {
   const legacyPrompt = antigravity && /^(?:INSTALAR|VERIFICAR)$/iu.test(attempt.prompt?.placeholder ?? '')
   if (legacyPrompt) {
     return <div role="alert" className={styles['error']}>
-      <p>El servicio activo de PHOENIX todavía utiliza la autenticación anterior. Cancela este intento y reinicia PHOENIX después de aplicar la actualización. No pegues el código en este campo.</p>
+      <p>
+        El servicio activo de PHOENIX todavía utiliza la autenticación anterior.
+        Cancela este intento y reinicia PHOENIX después de aplicar la actualización. No pegues el código en este campo.
+      </p>
       <button type="button" className={styles['secondaryButton']} onClick={props.cancel}>{props.t('cancel')}</button>
     </div>
   }
