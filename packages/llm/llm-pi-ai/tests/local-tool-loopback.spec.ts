@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AttachmentStore } from '@phoenix-ai/dsh-attachment'
 import { LocalAttachmentStore } from '../../../attachment/attachment-local/src/index.ts'
+import { applyReadAttachmentPageTool } from '../../../fs/tool-fs/src/read-attachment-page.ts'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -37,7 +38,7 @@ afterEach(async () => {
 
 interface FixtureCall {
   name: string
-  arguments: Readonly<Record<string, string>>
+  arguments: Readonly<Record<string, string | number>>
 }
 
 type FixtureReply = { call: FixtureCall } | { text: string; menuClosed?: true }
@@ -303,6 +304,49 @@ it.each([512, undefined])('admits only the explicitly bounded preview of a large
       expect(requestBodies[0]).toMatchObject({ options: { num_ctx: 4096, num_predict: 768 } })
     }
     expect((await store.readFile(attachment)).data).toEqual(data)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.each([true, false])('uses local attachment pages only through the normal tool permission gate (%s)', async (allow) => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-local-attachment-tool-'))
+  const config = { dshHome: root, maxFileBytes: 100_000, maxMessageFileBytes: 100_000 }
+  try {
+    const store = new LocalAttachmentStore(new Context(), config)
+    const secretTail = 'fixture-evidence-7C'
+    const data = new TextEncoder().encode('a'.repeat(128) + secretTail)
+    const ref = await store.saveFile({ name: 'fixture.txt', mediaType: 'text/plain', data })
+    const name = 'read_attachment_page'
+    const blocked = 'fixture attachment permission denied'
+    const { ctx, requestBodies, paths } = await loopback('native', (body, step) => {
+      if (step === 1) return { call: { name: 'tool_search', arguments: { query: name } } }
+      if (step === 2) return { call: { name, arguments: { fileIndex: 1, offset: 128, maxBytes: 64 } } }
+      const prompt = JSON.stringify(body)
+      return { text: prompt.includes(secretTail) ? 'Page received' : prompt.includes(blocked) ? 'Page denied' : 'No page result' }
+    }, { store, cap: 64 })
+    await ctx.plugin(LocalAttachmentStore, config)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SystemPrompt, { persona: '' })
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(AgentLoop, { agents: [] })
+    applyReadAttachmentPageTool(ctx)
+    const read = vi.spyOn(ctx.attachments, 'readFile')
+    ctx.on('tools/pre-execute', async (execution, next): Promise<PreToolDecision> =>
+      execution.name === name && !allow ? { kind: 'deny', reason: blocked } : next())
+    const agent = ctx.agentLoop.create(SessionId('attachment-page-' + String(allow)), { provider, model: provider, maxTokens: 384 })
+    agent.followup(createUserMessage({
+      content: [{ type: 'file', attachment: ref }, { type: 'text', text: 'Read the last page of the file.' }],
+      source: { kind: 'user' },
+    }))
+    await agent.whenIdle()
+    expect(paths).toEqual(['/api/chat', '/api/chat', '/api/chat'])
+    expect(JSON.stringify(requestBodies.slice(0, 2))).not.toContain(secretTail)
+    expect(JSON.stringify(requestBodies[2])).toContain(allow ? secretTail : blocked)
+    expect(read).toHaveBeenCalledTimes(allow ? 1 : 0)
+    const final = agent.session.events.findLast(event => event.type === 'assistant/message')
+    expect(final?.data.message.content).toEqual([{ type: 'text', text: allow ? 'Page received' : 'Page denied' }])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -1,5 +1,5 @@
 /**
- * Model-facing read, read_image, write, and edit tools over `ctx.fs`. This package owns schemas, validation,
+ * Model-facing filesystem tools and current-turn text attachment paging. This package owns schemas, validation,
  * read windows, formatting, and observation events, never a concrete provider. An optional
  * event policy supplies mutation guards; without one the tools use unconditional provider calls.
  * @module @phoenix-ai/dsh-tool-fs
@@ -12,6 +12,7 @@ import { applyReadTool, READ_LIMIT, STREAM_MIN_SIZE } from './read.ts'
 import { applyWriteTool } from './write.ts'
 import { applyEditTool } from './edit.ts'
 import { applyReadImageTool } from './read-image.ts'
+import { applyReadAttachmentPageTool } from './read-attachment-page.ts'
 import { applyStatusTool } from './status.ts'
 import { READ_MAX_BYTES, READ_MAX_LINE_LENGTH } from './read-render.ts'
 import { FsSandboxController } from './sandbox.ts'
@@ -51,7 +52,11 @@ function assertPositiveInteger(name: string, value: number): void {
   }
 }
 
-/** Register the full `fs_status`/`read`/`write`/`edit` filesystem tool suite, plus `read_image` while `attachments` is mounted. */
+/**
+ * Register the filesystem tool suite and enable attachment-backed tools only while the store is mounted.
+ * @param ctx - Composition context supplying the tools, filesystem and prompt services.
+ * @param config - Resolved read window limits.
+ */
 export function apply(ctx: Context, config: Config): void {
   // schemastery (Config) has already filled every defaulted field.
   const resolved = config as ResolvedConfig
@@ -66,11 +71,11 @@ export function apply(ctx: Context, config: Config): void {
     maxBytes: resolved.readMaxBytes,
     streamMinSize: resolved.readStreamMinSize,
   })
-  // read_image is composition-conditional: without a mounted attachment store
-  // the deployment cannot durably commit image bytes, so the tool never
-  // registers; the execute body keeps a defensive re-check for direct callers.
+  // The scope withdraws both tools if the attachment store is unmounted.
+  // Their execute paths still recheck the store at call time.
   ctx.inject(['attachments'], (imageCtx) => {
     applyReadImageTool(imageCtx)
+    applyReadAttachmentPageTool(imageCtx)
   })
   // One escalation API shared by both mutating tools: advertisement gating,
   // per-call policy resolution, and denial-marker mapping, all keyed off whether

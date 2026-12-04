@@ -558,7 +558,7 @@ describe('image admission failures', () => {
 })
 
 describe('registration surface', () => {
-  it('withdraws read_image when the tool-fs fiber or the attachment store is disposed (HMR safety)', async () => {
+  it('withdraws attachment-dependent tools when their fiber or backing store is disposed', async () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime, { mode: 'native' })
@@ -567,18 +567,18 @@ describe('registration surface', () => {
     const attachmentsFiber = await ctx.plugin(LocalAttachmentStore, { dshHome: home })
     const toolFsFiber = await ctx.plugin(ToolFs)
     const names = () => ctx.tools.schemas().map(schema => schema.name).sort()
-    expect(names()).toEqual(['edit', 'read', 'read_image', 'write'])
+    expect(names()).toEqual(['edit', 'fs_status', 'read', 'read_attachment_page', 'read_image', 'write'])
 
     // Disposing only the attachment store tears down the scoped inject fiber:
-    // read_image withdraws while the unconditional tools stay registered.
+    // Both attachment-dependent tools withdraw while the unconditional tools stay registered.
     await attachmentsFiber.dispose()
-    expect(names()).toEqual(['edit', 'read', 'write'])
+    expect(names()).toEqual(['edit', 'fs_status', 'read', 'write'])
 
     // Remounting the store restores the conditional registration.
     const remounted = await ctx.plugin(LocalAttachmentStore, { dshHome: home })
-    expect(names()).toEqual(['edit', 'read', 'read_image', 'write'])
+    expect(names()).toEqual(['edit', 'fs_status', 'read', 'read_attachment_page', 'read_image', 'write'])
 
-    // Disposing the whole plugin withdraws every tool, read_image included.
+    // Disposing the whole plugin withdraws every tool.
     await toolFsFiber.dispose()
     expect(names()).toEqual([])
     await remounted.dispose()
