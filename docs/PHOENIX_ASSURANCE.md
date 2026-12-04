@@ -1,5 +1,7 @@
 # PHOENIX operational assurance
 
+English | [中文](PHOENIX_ASSURANCE.zh.md)
+
 These commands exercise existing PHOENIX tools; installing a package alone is not an assurance result. The command reports actual subprocess outcomes rather than converting a missing browser, missing API, or failed test into success.
 
 ## Commands

@@ -310,6 +310,33 @@ describe('Hero chrome', () => {
 })
 
 describe('Approved welcome chrome', () => {
+  it('launches App Studio and asks for capability inspection only after toolbar clicks', () => {
+    const b = mount(conversationSnapshot())
+    const intents: unknown[] = []
+    const onMission = (event: Event) => { intents.push((event as CustomEvent<unknown>).detail) }
+    const onInspect = vi.fn()
+    window.addEventListener('phoenix:adaptive-app-mission', onMission)
+    window.addEventListener('phoenix:adaptive-self-inspect-request', onInspect)
+    try {
+      expect(intents).toEqual([])
+      expect(onInspect).not.toHaveBeenCalled()
+      const launch = b.view.getByRole('button', { name: 'Aplicaciones PHOENIX' })
+      fireEvent.click(launch)
+      const dialog = () => b.view.getByRole('dialog', { name: 'Espacios de trabajo PHOENIX' })
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Crear aplicación con Kira' }))
+      expect(intents).toEqual([{ intent: 'new-app' }])
+      expect(b.view.queryByRole('dialog', { name: 'Espacios de trabajo PHOENIX' })).toBeNull()
+      expect(b.view.queryByRole('textbox', { name: 'Nombre de nueva aplicación' })).toBeNull()
+      expect(b.view.getByRole('textbox')).toBeTruthy()
+      fireEvent.click(launch)
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Inspeccionar capacidades con Kira' }))
+      expect(onInspect).toHaveBeenCalledOnce()
+    } finally {
+      window.removeEventListener('phoenix:adaptive-app-mission', onMission)
+      window.removeEventListener('phoenix:adaptive-self-inspect-request', onInspect)
+    }
+  })
+
   it('keeps global tools without duplicating the composer model selector', () => {
     const b = mount(conversationSnapshot({ composerPhase: 'blank', blank: true }))
     expect(b.view.getByRole('button', { name: 'Buscar sesiones' })).toBeTruthy()

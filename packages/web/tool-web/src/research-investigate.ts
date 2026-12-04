@@ -240,25 +240,38 @@ export async function investigateResearch(
     })
   }
 
-  /** Count distinct hosts with distinct bodies; duplicated syndication is not corroboration. */
+  /** Count evidence groups linked by a publisher or shared content, regardless of read order. */
   const independent = (): { count: number; duplicates: number } => {
-    const countedOwners = new Set<string>()
-    const allReadBodies = new Set<string>()
-    let count = 0
+    const ownerRoots = new Map<string, string>()
+    const firstOwnerByBody = new Map<string, string>()
     let duplicates = 0
+
+    const root = (owner: string): string => {
+      let current = owner
+      for (;;) {
+        const parent = ownerRoots.get(current)
+        if (parent === undefined || parent === current) return current
+        current = parent
+      }
+    }
+
     for (const doc of inspected.values()) {
       if (doc.status !== 'read_relevant' || doc.evidenceOwner === undefined) continue
-      const host = doc.evidenceOwner
-      const duplicate = doc.contentSha256 !== undefined && allReadBodies.has(doc.contentSha256)
-      if (duplicate) duplicates++
-      // Every document fingerprint is tracked, even when its host was already
-      // counted; syndication of the second article must still be detected.
-      if (doc.contentSha256 !== undefined) allReadBodies.add(doc.contentSha256)
-      if (countedOwners.has(host) || duplicate) continue
-      countedOwners.add(host)
-      count++
+      const owner = doc.evidenceOwner
+      if (!ownerRoots.has(owner)) ownerRoots.set(owner, owner)
+      const body = doc.contentSha256
+      if (body === undefined) continue
+      const firstOwner = firstOwnerByBody.get(body)
+      if (firstOwner === undefined) {
+        firstOwnerByBody.set(body, owner)
+      } else {
+        duplicates++
+        // A publisher and a mirror are one corroboration group even if another
+        // article from that publisher was seen before the shared article.
+        ownerRoots.set(root(owner), root(firstOwner))
+      }
     }
-    return { count, duplicates }
+    return { count: new Set([...ownerRoots.keys()].map(root)).size, duplicates }
   }
 
   // Search a small batch, inspect its best independent candidates, then widen

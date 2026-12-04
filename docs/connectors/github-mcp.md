@@ -1,53 +1,56 @@
-# GitHub MCP en PHOENIX: crear y configurar un token personal
+# GitHub MCP in PHOENIX: create and configure a personal access token
 
-GitHub MCP permite a Kira consultar repositorios, commits, issues, pull requests, releases y flujos de GitHub Actions desde PHOENIX.
+English | [中文](github-mcp.zh.md)
 
-**No es GitHub Copilot.** GitHub Copilot es un proveedor de modelos independiente. El servidor remoto oficial de GitHub MCP está en `https://api.githubcopilot.com/mcp/`, pero ese nombre de dominio no obliga a iniciar sesión en GitHub Copilot.
+GitHub MCP lets Kira read repositories, commits, issues, pull requests, releases, and GitHub Actions workflows from PHOENIX.
 
-## 1. Crear un fine-grained personal access token
+**This is not GitHub Copilot.** GitHub Copilot is a separate model provider. The official remote GitHub MCP server is at `https://api.githubcopilot.com/mcp/`, but that hostname does not require you to sign in to GitHub Copilot.
 
-1. Abre **[Crear token de GitHub (Fine-grained PAT)](https://github.com/settings/personal-access-tokens/new)** e inicia sesión.
-2. En **Token name**, escribe `Phoenix GitHub MCP`.
-3. En **Expiration**, elige una caducidad limitada, por ejemplo **90 días**.
-4. En **Resource owner**, selecciona tu cuenta o una organización que te autorice a usar sus repositorios. Algunas organizaciones deben aprobar estos tokens.
-5. En **Repository access**, elige **Only select repositories** y selecciona exclusivamente los que usará PHOENIX.
-6. En **Repository permissions**, concede únicamente los permisos necesarios:
+## 1. Create a fine-grained personal access token
 
-   | Permiso | Para empezar | Cuándo ampliar |
+1. Open [Create a fine-grained GitHub PAT](https://github.com/settings/personal-access-tokens/new) and sign in.
+2. For **Token name**, enter `Phoenix GitHub MCP`.
+3. Under **Expiration**, choose a limited lifetime, for example **90 days**.
+4. Under **Resource owner**, select your own account or an organization that authorizes you to use its repositories. Some organizations must approve these tokens.
+5. Under **Repository access**, choose **Only select repositories** and select only the repositories PHOENIX needs.
+6. Under **Repository permissions**, grant only what you need:
+
+   | Permission | Starting access | When to expand |
    |---|---|---|
-   | **Metadata** | Read (automático) | No hace falta ampliarlo |
-   | **Contents** | Read-only | Read and write para crear/editar archivos |
-   | **Issues** | Read-only | Read and write para abrir o modificar issues |
-   | **Pull requests** | Read-only | Read and write para crear o modificar PR |
-   | **Actions** | Read-only si se van a consultar CI y workflows | Ampliar solo para gestionar ejecuciones |
-   
-   GitHub puede solicitar permisos adicionales para operaciones específicas. No concedas acceso de escritura para tareas que solo consultan información.
-7. Pulsa **Generate token**. Cópialo una vez: GitHub no volverá a mostrar su valor.
+   | **Metadata** | Read (automatic) | No expansion needed |
+   | **Contents** | Read-only | Read and write to create or edit files |
+   | **Issues** | Read-only | Read and write to open or edit issues |
+   | **Pull requests** | Read-only | Read and write to create or edit pull requests |
+   | **Actions** | Read-only to view CI and workflows | Expand only to manage runs |
 
-## 2. Conectarlo en PHOENIX
+   GitHub may require additional permissions for specific operations. Do not grant write access for read-only tasks.
+7. Select **Generate token** and copy it once. GitHub will not display its value again.
 
-1. Actualiza PHOENIX a una versión que admita GitHub MCP mediante PAT y reinicia el Host.
-2. Abre **Configuración → Conectores → GitHub**.
-3. Si todavía no está instalado, pulsa **Instalar MCP GitHub**.
-4. Pulsa **Configurar token GitHub**; escribe el token **en el campo secreto de la tarjeta GitHub**, nunca en la conversación.
-5. Pulsa **Continuar**. PHOENIX guardará el token en el vault local bajo la referencia `GITHUB_MCP_TOKEN` y reconectará el servidor. El archivo `managed.patch.yml` guarda **solo el nombre de la referencia**, nunca el valor.
-6. Comprueba que el estado es **operativo**, que hay herramientas MCP disponibles y que una consulta de solo lectura puede listar tus repositorios.
+## 2. Connect it in PHOENIX
 
-## 3. Si GitHub sigue sin conectar
+1. Update to a PHOENIX version that supports GitHub MCP through a PAT and restart Host.
+2. Open **Settings → Connectors → GitHub**.
+3. If it is not installed yet, select **Install GitHub MCP**.
+4. Select **Configure GitHub token** and enter the token **in the secret field on the GitHub card**, never in the conversation.
+5. Select **Continue**. PHOENIX stores the token in the local vault under `GITHUB_MCP_TOKEN` and reconnects the server. The `managed.patch.yml` file stores **only the reference name**, never the value.
+6. Verify the status is **operational**, the MCP tools are available, and a read-only query can list your repositories.
 
-- **Se rechaza el token (401/403):** verifica caducidad, propietario del recurso, repositorios autorizados, políticas de la organización y permisos finos.
-- **Conectado pero sin herramientas:** verifica el estado real del runtime del MCP, no únicamente `gh auth status`. GitHub CLI y GitHub MCP son rutas distintas.
-- **Registro dinámico OAuth rechazado:** actualiza el Host. El servidor remoto de GitHub no admite DCR; PHOENIX debe usar su flujo de token PAT, sin solicitar una página OAuth inexistente.
-- **`managed MCP patch row N is invalid`:** actualiza a una versión que reconozca exactamente la configuración GitHub PAT. No borres el archivo ni pegues su contenido (puede contener referencias/configuración sensible).
-- **Token revocado o expirado:** usa otra vez **Configurar token GitHub** para reemplazarlo, y comprueba que las herramientas se reconectan.
+## 3. If GitHub still does not connect
 
-## Seguridad
+- **Token rejected (401/403):** Check expiration, resource owner, selected repositories, organization policy, and fine-grained permissions.
+- **Connected but no tools:** Check the actual MCP runtime status, not just `gh auth status`. GitHub CLI and GitHub MCP are separate.
+- **OAuth dynamic registration rejected:** Update Host. The remote GitHub server does not support DCR. PHOENIX must use its PAT flow rather than requesting a nonexistent OAuth page.
+- **`managed MCP patch row N is invalid`:** Update to a version that recognizes the exact GitHub PAT configuration. Do not delete the file or paste its contents; it can contain sensitive configuration or references.
+- **Token revoked or expired:** Open **Configure GitHub token** again, replace the token, and verify that the tools reconnect.
 
-- No publiques tokens en chats, capturas, repositorios, logs ni enlaces compartidos.
-- Prefiere un **fine-grained PAT** con acceso limitado a los repositorios necesarios.
-- Revisa y revoca tokens desde [GitHub → Settings → Personal access tokens](https://github.com/settings/personal-access-tokens).
-- El inicio de sesión OAuth de **GitHub Copilot (modelos)** es distinto del token de **GitHub MCP (repositorios)**.
+## Security
 
-Referencias oficiales:
+- Do not post tokens in chats, screenshots, repositories, logs, or shared links.
+- Prefer a **fine-grained PAT** limited to the repositories you need.
+- Review and revoke tokens under [GitHub → Settings → Personal access tokens](https://github.com/settings/personal-access-tokens).
+- **GitHub Copilot OAuth (models)** is separate from **GitHub MCP token access (repositories)**.
+
+Official references:
+
 - [GitHub: managing personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
 - [GitHub MCP Server](https://github.com/github/github-mcp-server)

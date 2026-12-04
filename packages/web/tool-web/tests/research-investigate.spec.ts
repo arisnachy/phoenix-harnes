@@ -398,6 +398,24 @@ describe('investigation evidence boundaries', () => {
     expect(fetch.mock.calls.map(([source]) => source.url)).toEqual([first, blocked, later])
   })
 
+  it('recognizes syndication of a second article from an already counted owner', async () => {
+    const original = 'https://report.example/artemis-ii/first'
+    const followup = 'https://report.example/artemis-ii/followup'
+    const syndication = 'https://mirror.example/artemis-ii/followup'
+    const followupText = nasaText + 'A later Artemis II mission report discusses the launch readiness review.'
+    const { ctx, fetch } = webFixture([], async url => ({
+      url,
+      statusCode: 200,
+      body: { kind: 'text', content: url === original ? nasaText : followupText },
+      truncated: false,
+    }))
+    const outcome = searchOutcome([ { url: original }, { url: followup }, { url: syndication } ])
+    const report = await investigateResearch(ctx, request, signal, planResearch, async () => outcome)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(report).toMatchObject({ readRelevantCount: 3, independentReadCount: 1, duplicateContentCount: 1 })
+    expect(report.limitations).toContainEqual(expect.stringContaining('Falta corroboración'))
+  })
+
   it('does not convert an unexpected search failure or deliberate cancellation into research evidence', async () => {
     const { ctx, fetch } = webFixture([], async () => { throw new Error('Unexpected fetch') })
     const issue = new Error('Search unavailable')
