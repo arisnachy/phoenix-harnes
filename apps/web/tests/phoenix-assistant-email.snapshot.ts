@@ -198,10 +198,14 @@ describe('Phoenix local email assistant', () => {
     const result = page.getByRole('button', { name: /Encargo local.*El encargo fue revisado/u })
     await result.waitFor()
     await result.click()
+    const composer = page.locator('textarea').first()
+    await expect.poll(() => composer.inputValue()).toContain('Encargo local. El encargo fue revisado.')
+    // Opening a result drafts a prompt; only explicit dismissal acknowledges it.
+    expect(await result.count()).toBe(1)
+    await page.getByRole('button', { name: 'Descartar Encargo local', exact: true }).click()
     await expect.poll(() => result.count()).toBe(0)
     await page.reload()
     await page.waitForSelector('[class*="frame"]')
-    expect(await result.count()).toBe(0)
     expect(await page.getByRole('textbox').count()).toBeGreaterThan(0)
     requestId = 'request-2'
     const nextSocket = await activeMailSocket()
@@ -210,6 +214,7 @@ describe('Phoenix local email assistant', () => {
     await page.reload()
     const fresh = page.getByRole('button', { name: /Encargo nuevo.*Segundo encargo revisado/u })
     await fresh.waitFor()
+    expect(await result.count()).toBe(0)
     await page.setViewportSize({ width: 390, height: 844 })
     const bounds = await fresh.boundingBox()
     expect(bounds).not.toBeNull()
