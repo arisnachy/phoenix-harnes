@@ -94,6 +94,7 @@ export interface VoiceConversationRealtimeStopReceipt {
 
 /** Session-scoped, single-claim command for the foreground voice client. */
 export type VoiceAgentRealtimeAction = 'open' | 'close' | 'speak' | 'authorize' | 'ui-inspect' | 'ui-compact' | 'ui-expand' | 'ui-highlight-sidebar' | 'ui-highlight-composer' | 'ui-highlight-details' | 'ui-clear-highlight' | 'ui-open-details' | 'ui-close-details' | 'ui-focus-chat' | 'ui-expand-panels'
+/** Expiring command claimed by the foreground voice client; carries the requested action, voice gender and optional speech text. */
 export interface VoiceAgentRealtimeCommand {
   readonly id: string
   readonly action: VoiceAgentRealtimeAction
@@ -101,12 +102,14 @@ export interface VoiceAgentRealtimeCommand {
   readonly expiresAt: number
   readonly text?: string
 }
+/** Lifecycle receipt for a realtime command, including its identifier and optional failure reason or provider. */
 export interface VoiceAgentRealtimeResult {
   readonly state: 'queued' | 'claimed' | 'completed' | 'failed'
   readonly id?: string
   readonly reason?: string
   readonly provider?: string
 }
+/** Completion report correlating a claimed command with its session key and reporting acceptance or failure. */
 export interface VoiceAgentRealtimeCompletion {
   readonly key: string
   readonly id: string
