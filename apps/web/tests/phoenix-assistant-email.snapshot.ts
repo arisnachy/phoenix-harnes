@@ -17,6 +17,13 @@ class MailSocket extends EventTarget {
   close(): void {}
 }
 
+async function openMailSettings(page: Page) {
+  await page.getByRole('button', { name: /^Settings/u }).click({ timeout: 10_000 })
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Intelligent mail', exact: true }).click()
+  await dialog.locator('[data-phoenix-settings-page="mail"]').waitFor({ state: 'visible' })
+}
+
 describe('Phoenix local email assistant', () => {
   let scaffold: WebScaffold
   let browser: Browser
@@ -92,10 +99,8 @@ describe('Phoenix local email assistant', () => {
     await scaffold?.close()
     vi.unstubAllGlobals()
   })
-  it('enrolls through Integrations, works without the browser and shows one acknowledged result after reload', async () => {
-    await page.getByRole('button', { name: /^Settings/u }).click({ timeout: 10_000 })
-    const dialog = page.getByRole('dialog')
-    await dialog.getByRole('button', { name: 'Connectors', exact: true }).click()
+  it('enrolls through Intelligent mail, works without the browser and shows one acknowledged result after reload', async () => {
+    await openMailSettings(page)
     await page.getByLabel('Tu correo para recibir el código de verificación').fill('owner@example.com')
     await page.getByRole('button', { name: 'Configurar correo de Kira' }).click({ timeout: 10_000 })
     await page.getByRole('button', { name: 'Recuperar y continuar' }).click({ timeout: 10_000 })
@@ -190,8 +195,7 @@ describe('Phoenix local email assistant', () => {
   }, 30_000)
   it('creates another verified-account inbox through Settings while retaining the owner and workspace', async () => {
     await page.setViewportSize({ width: 1680, height: 1000 })
-    await page.getByRole('button', { name: /^Settings/u }).click({ timeout: 10_000 })
-    await page.getByRole('dialog').getByRole('button', { name: 'Connectors', exact: true }).click()
+    await openMailSettings(page)
     await page.getByRole('button', { name: 'Crear otro buzón', exact: true }).click()
     await expect.poll(() => inboxCreations).toBe(1)
     await expect.poll(() => page.locator('[class*="addressRow"] strong').textContent()).toMatch(/^kira-[a-f0-9]{8}@agentmail\.to$/u)
