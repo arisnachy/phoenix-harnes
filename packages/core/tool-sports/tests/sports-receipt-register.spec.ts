@@ -103,3 +103,20 @@ test('invalid market values at the untyped receipt boundary are rejected before 
   await expect(registerSportsReceipt({ ...receipt, legs: [invalid] }, fetcher, {}, now)).rejects.toThrow(/Mercado fuera/)
   expect(fetcher).not.toHaveBeenCalled()
 })
+
+test('an explicit fixture ID does not match alternatives or unlabeled games', async () => {
+  const source = mockFeed({ events: [{ date: kickoff }, event('10'), event('11')] })
+  const result = await registerSportsReceipt({ ...receipt, legs: [{ ...leg, eventId: '11' }] }, source, {}, now)
+  expect(result.linkedEvents.map(({ eventId }) => eventId)).toEqual(['11'])
+  await expect(registerSportsReceipt({
+    ...receipt, legs: [{ ...leg, eventId: '999' }],
+  }, source, {}, now)).rejects.toThrow(/inequívoca/)
+})
+
+test('three-way selection rejects an incompatible total side before any lookup', async () => {
+  const fetcher = mockFeed({ events: [] })
+  await expect(registerSportsReceipt({
+    ...receipt, legs: [{ ...leg, market: 'three-way', side: 'under' }],
+  }, fetcher, {}, now)).rejects.toThrow(/Selección sin condición/)
+  expect(fetcher).not.toHaveBeenCalled()
+})
