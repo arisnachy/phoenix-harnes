@@ -1,27 +1,30 @@
-# PHOENIX Genesis — demostración ejecutable y diagnóstico en consola
+# PHOENIX Genesis: runnable demo and console diagnostics
 
-Objetivo: probar el funcionamiento **real** de la consola, el registro institucional y los informes con un hospital **100% ficticio**, sin conectar equipos, historias clínicas, personas ni datos de producción.
+English | [中文](phoenix-genesis-demo.zh.md)
 
-## Prueba reproducible desde PowerShell
+Goal: test the **actual** console, institutional registry and reports using a **fully fictional** hospital, without connecting equipment, health records, people or production data.
 
-En la raíz del repositorio PHOENIX, con Node.js 24 o posterior:
+## Reproducible PowerShell test
+
+Run from the PHOENIX repository root with Node.js 24 or later:
 
 ~~~powershell
 $demo = Join-Path $env:TEMP "phoenix-genesis-demo-manual"
 pnpm genesis:demo $demo
 ~~~
 
-El comando requiere una **carpeta nueva**. Si ya existe, el programa se niega a sobrescribirla: utiliza otro nombre.
+The command requires a **new directory**. It refuses to overwrite an existing one; choose a different name if needed.
 
-Al finalizar entrega:
-- \`genesis.sqlite\`: base institucional independiente.
-- \`fuente_sintetica.txt\`: evidencia ficticia.
-- \`diagnostico.json\`: diagnóstico con fuente SHA-256.
-- \`diagnostico.html\`: informe claro, autónomo e imprimible.
-- \`poa-borrador.json\`: POA de ejemplo, nunca aprobado.
-- \`LEEME-DEMO.txt\`: guía para explorar la consola.
+It produces:
 
-### Abrir la consola con la base de demostración
+- `genesis.sqlite`: a separate institutional database.
+- `fuente_sintetica.txt`: synthetic evidence.
+- `diagnostico.json`: diagnostics with a SHA-256 source fingerprint.
+- `diagnostico.html`: a readable, standalone, printable report.
+- `poa-borrador.json`: a sample annual operating plan (POA), never approved.
+- `LEEME-DEMO.txt`: a guide to exploring the console.
+
+### Open the console with the demo database
 
 ~~~powershell
 $env:PHOENIX_GENESIS_DB = Join-Path $demo "genesis.sqlite"
@@ -29,29 +32,29 @@ $env:PHOENIX_GENESIS_ADMIN_TOKEN = node -e "console.log(require('node:crypto').r
 pnpm genesis
 ~~~
 
-Abre \`http://127.0.0.1:8767/\` desde **ese mismo equipo** e introduce la clave que generaste. Selecciona \`hospital_genesis_demo\`. Visita:
+Open `http://127.0.0.1:8767/` on **the same computer** and enter the generated token. Select `hospital_genesis_demo`, then visit:
 
-1. **Resumen:** dos sedes, siete unidades y los datos registrados.
-2. **Censo hospitalario:** tres áreas evaluadas, dos respaldadas con evidencia ficticia, 57 sin evaluar; no declara que existan 60 servicios reales.
-3. **Diagnóstico ejecutivo:** prioridades por área, cobertura documental y presupuestos; descarga HTML o JSON desde la consola.
-4. **Planificación:** metas e indicadores y borrador de POA.
-5. **Tecnología:** HIS de demostración con integración pendiente.
-6. **Red PHOENIX:** diseño LAN. Ninguna instancia está instalada ni conectada.
+1. **Overview:** two sites, seven units and the recorded data.
+2. **Hospital census:** three areas assessed, two backed by fictional evidence, and 57 unassessed. This is not a claim of 60 real services.
+3. **Executive diagnostics:** priorities by area, documentation coverage and budgets. Download HTML or JSON from the console.
+4. **Planning:** goals, indicators and a draft POA.
+5. **Technology:** a demonstration HIS, with integration still pending.
+6. **PHOENIX Network:** a LAN design. No instance is installed or connected.
 
-**Nota:** los 120 puestos son agregados y ficticios; las 45 camas y 34 camas ocupadas son solamente números de prueba. No se crean pacientes ni expedientes. Los USD y DOP son importes hipotéticos, sin cotizaciones, y no se convierten monedas.
+**Note:** The 120 posts are fictional aggregate figures; the 45 beds and 34 occupied beds are test values only. No patients or medical records are created. USD and DOP amounts are hypothetical, without exchange quotes or currency conversion.
 
-Si \`pnpm genesis\` ya está ejecutándose, detén esa instancia de la consola antes de iniciar una segunda con la base ficticia; el puerto 8767 solo admite un proceso por dirección.
+If `pnpm genesis` is already running, stop that console before starting another with the fictional database. Only one process can use port 8767 per address.
 
-Al terminar la demo, cierra la consola y elimina \`$demo\` solamente si confirmas que es la carpeta de prueba. El generador no borra ni toca la base institucional predeterminada.
+After the demo, close the console and remove `$demo` only if you confirm it is the test directory. The generator does not delete or modify the default institutional database.
 
-## Prompt para conversar con Kira/PHOENIX
+## Kira/PHOENIX conversation prompt
 
-Pega este texto en PHOENIX después de crear la demo con los comandos anteriores, y evalúa el resultado:
+After creating the demo with the commands above, paste this into PHOENIX and evaluate the result:
 
-> Actúa como PHOENIX Genesis. Antes de responder, verifica si tienes herramientas reales para leer Genesis Console o su API local. Investiga el hospital ficticio \`hospital_genesis_demo\` usando las herramientas disponibles y enumera las dos sedes, siete unidades, 120 puestos, 45 camas de prueba, tres áreas evaluadas, metas, presupuestos y prioridades. Comprueba evidencia, estados y un borrador de POA. No declares conectadas ni instaladas instancias Fabric. Si no puedes invocar la API o leer la base de Genesis desde el chat, dilo explícitamente y dame los pasos de la consola; no inventes operaciones, métricas ni acceso.
+> Act as PHOENIX Genesis. Before answering, check whether you have real tools that can read the Genesis Console or its local API. Investigate the fictional hospital `hospital_genesis_demo` using the available tools and list its two sites, seven units, 120 posts, 45 test beds, three assessed areas, goals, budgets and priorities. Verify the evidence, statuses and a draft POA. Do not say any Fabric instance is connected or installed. If you cannot call the API or read the Genesis database from chat, say so explicitly and give me the console steps. Do not invent operations, metrics or access.
 
-### Limitación importante
+### Important limitation
 
-La consola Genesis es un servicio local HTTP que solo escucha \`127.0.0.1\`; **no se convierte automáticamente en herramienta del chat de Kira**. Este prompt es una prueba también del *enrutamiento de herramientas*: si PHOENIX no dispone de un adaptador Genesis para su chat, no debe afirmar que creó o consultó registros. La consola local y el CLI sí son vías ejecutables para probar el trabajo.
+The Genesis Console is a local HTTP service that only listens on `127.0.0.1`. It **does not automatically become a Kira chat tool**. The prompt also tests *tool routing*: if PHOENIX has no Genesis adapter for chat, it must not claim to have created or read records. The local console and CLI do provide runnable paths for testing the work.
 
-Tampoco debe verse esta demostración como validación clínica o habilitación de un hospital. Para producción faltan vault cifrado por roles, interpretación avanzada CAD/BIM/OCR, puentes HIS reales, autorización institucional, despliegue a estaciones y reportes oficiales con firma y acuse.
+The demo is not clinical validation or authorization to operate a hospital. Production still requires a role-based encrypted vault, advanced CAD/BIM/OCR interpretation, real HIS bridges, institutional authorization, workstation deployment, and signed official reports with acknowledgements.
