@@ -7,6 +7,7 @@ import { dirname } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@phoenix-ai/dsh-atomic-write'
 import { dshHomePath } from '@phoenix-ai/dsh-home-paths'
 
+/** Durable Loader preference keyed by entry identity and exact module name. */
 export interface PluginEnablementChoice {
   readonly entryId: string
   readonly moduleName: string
