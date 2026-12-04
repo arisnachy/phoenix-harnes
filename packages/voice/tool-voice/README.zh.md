@@ -15,7 +15,7 @@ PHOENIX 为 Kira 提供音频感知和语音工具。基础包在运行时注册
 
 ## Configuration
 
-PHOENIX 使用 `PHOENIX_VOICE_ENABLED`、`PHOENIX_VOICE_LANGUAGE` （默认 `es-DO`）以及现有本地语音服务。原生音频需要 Windows 上的 `Phoenix.exe` 桥接，并且每段音频都要用户明确授权。可选的 `PHOENIX_AUDIO_ALLOWED_DIRS` 环境变量以分号分隔被批准的媒体目录。 本地转写通过 `uv` 按需安装 `faster-whisper` 并在 CPU 上执行。
+PHOENIX 使用 `PHOENIX_VOICE_ENABLED`、`PHOENIX_VOICE_LANGUAGE`（默认 `es-DO`）以及现有本地语音服务。原生音频需要 Windows 上的 `Phoenix.exe` 桥接，并在首次请求时显示授权提示；用户也可以授予仅限当前会话和指定音源的 15 分钟临时权限。可选的 `PHOENIX_AUDIO_ALLOWED_DIRS` 环境变量以分号分隔获准访问的本地媒体目录。本地转写通过 `uv` 按需安装 `faster-whisper`，并在 CPU 上执行。
 
 ## Model Experience
 
@@ -37,4 +37,4 @@ PHOENIX 使用 `PHOENIX_VOICE_ENABLED`、`PHOENIX_VOICE_LANGUAGE` （默认 `es-
 
 - 这些工具不能持续监听，不能识别所有环境声音或确认说话人，也不能绕过受保护媒体。
 - 语音合成回执不证明用户听到了声音；查看器处于可用状态也不证明已收到图像。
-- 首次 Windows 音频采集都要人工批准。
+- 首次 Windows 音频请求需要用户在原生界面明确决定。会话内针对指定音源的 15 分钟临时授权可避免反复弹窗；麦克风和音频输出的授权彼此独立。
