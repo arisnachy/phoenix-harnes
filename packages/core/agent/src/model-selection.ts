@@ -416,6 +416,50 @@ const AUTO_EXECUTION_CONTINUATION =
   'Execute the next concrete action instead of only saying what you will do, ' +
   'and keep working until the requested task is actually complete or a concrete external blocker requires user action.'
 
+/** Explicit machine-readable responses cannot contain a public planning message. */
+function strictJsonOutput(text: string): boolean {
+  return /\bjson\b/iu.test(text)
+    && /(?:\b(?:only|solely|exclusively|únicamente|unicamente|solamente|solo|sólo)\b[^\n]{0,100}\bjson\b|\bjson\b[^\n]{0,120}\b(?:only|sin texto|without text|no markdown|sin markdown|sin bloques)\b)/iu.test(text)
+}
+
+const STRUCTURED_PLANNER_TOOLS = new Set(['hardness_workflow', 'skill', 'todo_write'])
+const STRUCTURED_PLANNING_LIMIT = 3
+
+/** Read the first nonempty execution brief recorded by the existing todo tool. */
+function structuredExecutionBrief(events: readonly PhoenixAutoEvent[]): string | undefined {
+  let step = 1
+  for (const event of events) {
+    if (event.type === 'step/start') {
+      step = (event.data as { readonly step: number }).step
+    }
+    if (step > STRUCTURED_PLANNING_LIMIT) break
+    if (event.type !== 'todo/write') continue
+    const todos = (event.data as { readonly todos?: readonly {
+      readonly content: string
+      readonly status: string
+    }[] }).todos
+    if (!todos || todos.length < 2 || !todos.some(todo => todo.status !== 'completed')) continue
+    return todos.map(todo => todo.content).join('\n')
+  }
+  return undefined
+}
+
+const STRUCTURED_SOL_POLICY =
+  'This request requires a strict JSON-only final answer. You are Kira in the Sol planning seat. ' +
+  'Do NOT emit any assistant prose, draft JSON, partial answer, or visible Plan. ' +
+  'Use hardness_workflow if offered to materialize the cognitive workflow; load phoenix-egm via skill when ' +
+  'available and warranted by uncertainty. Record the actual constraints, assumptions, execution steps, ' +
+  'verification criteria and required output schema via todo_write, with unfinished tasks. ' +
+  'Use the tool calls rather than an assistant text response. After todo_write, Luna will execute this brief. ' +
+  'Do not claim an independent Elephant-Goldfish review unless an actual independent reviewer ran.'
+
+const STRUCTURED_FINAL_POLICY =
+  'The original user request requires a single valid JSON response and no assistant prose or Markdown. ' +
+  'Use appropriate available tools for deterministic verification; check every constraint, uniqueness, types and checksum before finalizing. ' +
+  'Treat any inherited plan as provisional, not proof. Do not fabricate values, use null as a fake assignment, or claim success for an inconsistent problem. ' +
+  'If no valid assignment exists, use the requested error representation if available; otherwise return a minimal truthful JSON error. ' +
+  'Do not emit a second plan or progress message. Return the final JSON object only.'
+
 const AUTO_VISIBLE_PLAN_POLICY =
   'Phoenix Auto is a real two-stage workflow, not hidden role-play. ' +
   'For an actionable multi-step user request, you are Kira herself, preparing the execution brief in this FIRST step. ' +
@@ -1473,6 +1517,7 @@ export function installModelSelection(
     return isKiraCodexAutoLead(preference?.selection, agent) ? preference?.selection : undefined
   }
 
+  let structuredPlannerAvailable = false
   const disposeAssembly = agentCtx.on('system-prompt/assemble', async (_assembly, _context, next) => {
     const selected = effectiveSelection(agentCtx.agent)
     // The selector is the authority for the next assembled step. Reused blank
@@ -1547,7 +1592,16 @@ export function installModelSelection(
       ? eclipseCurrentWorkContract(scopedAgent.session.events, {
         allowUnattributedAssessment: humanVisual,
       }) : undefined
-    const autoPolicy = supervisionStep ? AUTO_SOL_FINAL_SUPERVISION_POLICY
+    structuredPlannerAvailable = tools.some(tool => tool.name === 'todo_write')
+    const strictOutput = autoStep !== undefined && !humanVisual && strictJsonOutput(currentRequest)
+      && (strategyProfile?.mode === undefined || strategyProfile.mode === 'automatic')
+    const structuredBrief = strictOutput && scopedAgent !== undefined && currentTurnNumber !== undefined
+      ? structuredExecutionBrief(turnEvents(scopedAgent, currentTurnNumber)) : undefined
+    const structuredPlanning = strictOutput && structuredPlannerAvailable && structuredBrief === undefined
+      && autoStep !== undefined && autoStep <= STRUCTURED_PLANNING_LIMIT
+    const autoPolicy = strictOutput
+      ? structuredPlanning ? STRUCTURED_SOL_POLICY : STRUCTURED_FINAL_POLICY
+      : supervisionStep ? AUTO_SOL_FINAL_SUPERVISION_POLICY
       : strategyRescueStep ? AUTO_SOL_STRATEGY_POLICY
       : autoStep === 1
         && !humanVisual
@@ -1557,8 +1611,11 @@ export function installModelSelection(
         && !isStandaloneVisualPreviewRequest(currentRequest)
         && !isBriefTeamDemonstration(currentRequest) ? AUTO_VISIBLE_PLAN_POLICY
         : autoStep !== undefined && autoStep > 1 ? AUTO_LUNA_COORDINATION_POLICY : undefined
-    const planHandoff = workContract === undefined ? undefined
-      : eclipseCoordinatorContractInstruction(workContract)
+    const planHandoff = strictOutput
+      ? structuredBrief === undefined ? undefined
+        : eclipseCoordinatorContractInstruction({ kind: 'plan', step: 1, sourceModel: PHOENIX_CODEX_AUTO_PLANNER_MODEL,
+          brief: structuredBrief })
+      : workContract === undefined ? undefined : eclipseCoordinatorContractInstruction(workContract)
     return {
       ...assembled,
       sections: [
@@ -1578,7 +1635,8 @@ export function installModelSelection(
       ],
       // Planner and final reviewer do not execute tools. Luna gets the
       // original work contract plus normal execution tools at its own step.
-      tools: autoPolicy === AUTO_VISIBLE_PLAN_POLICY
+      tools: structuredPlanning ? tools.filter(tool => STRUCTURED_PLANNER_TOOLS.has(tool.name))
+        : autoPolicy === AUTO_VISIBLE_PLAN_POLICY
         || autoPolicy === AUTO_SOL_STRATEGY_POLICY
         || autoPolicy === AUTO_SOL_FINAL_SUPERVISION_POLICY ? [] : tools,
       variables: {
@@ -1654,6 +1712,19 @@ export function installModelSelection(
           }
         }
         const eclipseProfile = isPhoenixCodexAutoSelection(selected) ? configuredEclipse(agentCtx) : undefined
+        if (!uploadedImage && strictJsonOutput(directText)
+          && (eclipseProfile?.mode === undefined || eclipseProfile.mode === 'automatic')) {
+          const brief = structuredExecutionBrief(turnEvents(_payload.agent, _payload.turn))
+          // No valid plan receipt: retain Sol, including the bounded single-model fallback.
+          // Only a recorded current-turn plan permits a switch to Luna.
+          const { reasoningEffort: _oldEffort, ...withoutOldEffort } = resolved
+          return {
+            ...withoutOldEffort,
+            provider: 'openai-codex',
+            model: brief === undefined ? PHOENIX_CODEX_AUTO_PLANNER_MODEL : PHOENIX_CODEX_AUTO_WORKER_MODEL,
+            reasoningEffort: ReasoningEffortId('max'),
+          }
+        }
         const automatic = phoenixAutoRoute(
           _payload.agent,
           _payload.turn,
@@ -1734,6 +1805,11 @@ export function installModelSelection(
     if ((selection.assembledToolCount ?? 0) === 0) return
 
     const directText = directUserTextForTurn(agent, turn)
+    const profile = configuredEclipse(agentCtx)
+    // Tool-call steps already continue through the agent loop. Never append a
+    // second assistant answer after a JSON-only terminal response.
+    if (!humanImageInTurn(agent.session.events, turn) && strictJsonOutput(directText)
+      && (profile?.mode === undefined || profile.mode === 'automatic')) return
     const continuationLimit = isBriefTeamDemonstration(directText)
       ? BRIEF_TEAM_CONTINUATION_LIMIT : AUTO_CONTINUATION_LIMIT
     // Team blockers have their own authorized continuation; they need not
