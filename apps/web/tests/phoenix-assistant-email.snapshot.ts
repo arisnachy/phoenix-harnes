@@ -216,9 +216,10 @@ describe('Phoenix local email assistant', () => {
     await fresh.waitFor()
     expect(await result.count()).toBe(0)
     await page.setViewportSize({ width: 390, height: 844 })
-    const bounds = await fresh.boundingBox()
-    expect(bounds).not.toBeNull()
-    expect(bounds?.width).toBeGreaterThan(40)
+    // The frame applies ResizeObserver measurements on the next animation frame.
+    // Measure the actual narrow layout, not a mobile viewport with desktop tracks.
+    await page.locator('[data-sidebar-collapsed="true"][data-details-collapsed]').waitFor()
+    await expect.poll(async () => (await fresh.boundingBox())?.width ?? 0).toBeGreaterThan(40)
     expect(await page.locator('[aria-label="Atención proactiva de Phoenix"]').locator('[class*="attentionEntry"]').count()).toBeLessThanOrEqual(3)
     await page.getByRole('button', { name: 'Descartar Encargo nuevo' }).click()
     await expect.poll(() => fresh.count()).toBe(0)
