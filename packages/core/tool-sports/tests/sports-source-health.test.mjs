@@ -150,3 +150,24 @@ test('explicit operator or CI disable never starts a sports installer from Kira'
   ]
   for(const env of rows)assert.equal((await ensureSportsSourcesStarted(env)).status,'disabled')
 })
+
+test('malformed diagnostic objects are not rendered as installer error details', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-sports-diagnostic-'))
+  try {
+    await writeFile(join(root, 'manifest.json'), JSON.stringify({
+      schema: 3,
+      components: {
+        'OddsHarvester + Playwright': { status: 'error', message: { private: 'hidden' } },
+        'Other source': { status: 'error', message: 17 },
+      },
+    }))
+    const env = { PHOENIX_SPORTS_SOURCE_HOME: root }
+    const report = managedSportsInstallStatus(env)
+    assert.deepEqual(report.components.map(row => row.lastError), ['Error sin detalle', '17'])
+    const rows = await sportsSourcesHealth(env, async () => false, async () => false)
+    assert.match(find(rows, 'jordantete/OddsHarvester').note, /Error sin detalle/u)
+    assert.doesNotMatch(JSON.stringify(rows), /hidden|\[object Object\]/u)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
