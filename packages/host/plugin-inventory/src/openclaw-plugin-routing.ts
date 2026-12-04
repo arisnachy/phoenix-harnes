@@ -14,22 +14,26 @@ export interface OpenClawRoutedTool {
   readonly imported: boolean
   readonly approved: boolean
 }
+/** Installed external plugin identity and observed activation/load status. */
 export interface OpenClawInstalledPlugin {
   readonly id: string
   readonly enabled: boolean
   readonly loaded: boolean
   readonly status: 'loaded' | 'enabled' | 'disabled' | 'error' | 'unknown'
 }
+/** Runtime inspection results, credential presence and owner-approved tool inventory. */
 export interface OpenClawRoutingSnapshot {
   readonly gatewayCredentialConfigured: boolean
   readonly tools: readonly OpenClawRoutedTool[]
   readonly plugins: readonly OpenClawInstalledPlugin[]
   readonly inspectionAvailable: boolean
 }
+/** Owner request to enable or disable an already-installed plugin by identity. */
 export interface OpenClawPluginActivationRequest {
   readonly pluginId: string
   readonly enabled: boolean
 }
+/** Owner decision to grant or revoke routing permission for a specific plugin tool. */
 export interface OpenClawRoutingRequest {
   readonly pluginId: string
   readonly toolName: string
@@ -69,6 +73,11 @@ function names(v: unknown): string[] {
   }
   return result
 }
+/**
+ * Extract actual runtime registrations, excluding forbidden and invalid tool names.
+ * @param report - Untrusted plugin inspection response.
+ * @returns Import evidence and up to 70 distinct eligible runtime tool names.
+ */
 export function normalizedRuntimeTools(report: unknown): { imported: boolean; tools: string[] } {
   const v = obj(report)
   const runtime = obj(v.runtime)
