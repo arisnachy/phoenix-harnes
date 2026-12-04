@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { OpenClawEngineConfig, OpenClawConversationSnapshot } from '@phoenix-ai/dsh-api-remotes/client'
 import type { McpRegistryClient } from './AuthorizationPanel.tsx'
 import css from './ConnectorsSection.module.css'
@@ -16,7 +16,7 @@ export function OpenClawEnginePanel({ registry }: { registry?: McpRegistryClient
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const requests = useRef({ sequence: 0, lastApplied: 0, busy: false })
-  const load = registry?.openClawConversation
+  const load = useMemo(() => registry?.openClawConversation?.bind(registry), [registry])
   useEffect(() => {
     if (!load) return
     let active = true
@@ -29,10 +29,10 @@ export function OpenClawEnginePanel({ registry }: { registry?: McpRegistryClient
         gate.lastApplied = version
         update()
       }
-      void load().then(value => apply(() => {
+      void load().then((value) => { apply(() => {
         setState(value)
         setDraft(old => old ?? value.config)
-      }), () => apply(() => { setNotice('OpenClaw connection state unavailable') }))
+      }) }, () => { apply(() => { setNotice('OpenClaw connection state unavailable') }) })
     }
     poll()
     const timer = window.setInterval(poll, 1000)
@@ -80,11 +80,11 @@ export function OpenClawEnginePanel({ registry }: { registry?: McpRegistryClient
       </label>
       {draft.mode !== 'native' && <>
         <label className={styles.field}>Dedicated OpenClaw agent ID
-          <input value={draft.agent} disabled={disabled} onChange={event => setDraft({ ...draft, agent: event.target.value })} />
+          <input value={draft.agent} disabled={disabled} onChange={(event) => { setDraft({ ...draft, agent: event.target.value }) }} />
         </label>
         <label className={styles.field}>Local Gateway / SSH tunnel port
           <input type="number" min={1024} max={65535} value={draft.port} disabled={disabled}
-            onChange={event => setDraft({ ...draft, port: Number(event.target.value) })} />
+            onChange={(event) => { setDraft({ ...draft, port: Number(event.target.value) }) }} />
         </label>
         <p className={css.safetyNote}>
           Use an agent with minimal permissions. Only explicit tasks are sent. Remote Gateways require an owner-managed SSH tunnel.
@@ -92,14 +92,14 @@ export function OpenClawEnginePanel({ registry }: { registry?: McpRegistryClient
       </>}
       <div className={css.toolbar}>
         <button type="button" className={css.compactButton} disabled={disabled || !changed || !configure}
-          onClick={configure === undefined ? undefined : () => requestConversation(() => configure(draft), (value) => {
+          onClick={configure === undefined ? undefined : () => { requestConversation(() => configure(draft), (value) => {
             setState(value)
             setDraft(value.config)
-          })}>Save engine</button>
+          }) }}>Save engine</button>
         <button type="button" className={css.compactButton} disabled={disabled || changed || state.config.mode === 'native' || !verify}
-          onClick={verify === undefined ? undefined : () => run(verify,
+          onClick={verify === undefined ? undefined : () => { run(verify,
             (result) => { setNotice(result.available ? 'Agent verified by Gateway' : 'Agent unavailable') },
-            'Gateway verification failed')}>Verify connection</button>
+            'Gateway verification failed') }}>Verify connection</button>
       </div>
       {state.config.mode === 'hybrid' && <p className={css.safetyNote}>Restart PHOENIX to register hybrid tools; Kira can then delegate explicit tasks. Native PHOENIX stays active.</p>}
       {state.config.mode === 'direct' && <>
@@ -113,17 +113,17 @@ export function OpenClawEnginePanel({ registry }: { registry?: McpRegistryClient
         {state.phase === 'failed' && <p role="alert">Connection or agent verification failed before submission. You can retry.</p>}
         {state.phase === 'unconfirmed' && <p role="alert">Previous run not confirmed. Inspect OpenClaw before retrying, or start a new thread.</p>}
         <textarea className={styles.input} aria-label="Message to OpenClaw" value={text} disabled={disabled || state.phase === 'unconfirmed'}
-          onChange={event => setText(event.target.value)} />
+          onChange={(event) => { setText(event.target.value) }} />
         <div className={css.toolbar}>
           <button type="button" className={css.compactButton} disabled={disabled || changed || state.phase === 'unconfirmed' || !text.trim() || !send}
-            onClick={send === undefined ? undefined : () => requestConversation(() => send({ thread: state.thread, text }), (value) => {
+            onClick={send === undefined ? undefined : () => { requestConversation(() => send({ thread: state.thread, text }), (value) => {
               setState(value)
               setText('')
-            })}>Send to OpenClaw</button>
+            }) }}>Send to OpenClaw</button>
           <button type="button" className={css.compactButton} disabled={!running || busy || !cancel}
-            onClick={cancel === undefined ? undefined : () => requestConversation(cancel)}>Cancel</button>
+            onClick={cancel === undefined ? undefined : () => { requestConversation(cancel) }}>Cancel</button>
           <button type="button" className={css.compactButton} disabled={disabled || !newThread}
-            onClick={newThread === undefined ? undefined : () => requestConversation(newThread)}>New thread</button>
+            onClick={newThread === undefined ? undefined : () => { requestConversation(newThread) }}>New thread</button>
         </div>
       </>}
       {notice && <p role="status">{notice}</p>}
