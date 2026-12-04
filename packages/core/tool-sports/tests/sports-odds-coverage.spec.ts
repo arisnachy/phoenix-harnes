@@ -1,4 +1,4 @@
-import { test } from 'vitest'
+import { test, vi } from 'vitest'
 import assert from 'node:assert/strict'
 import { belongsToLeague, scanOddsDisciplines } from '../src/sports-odds-coverage.ts'
 
@@ -48,10 +48,11 @@ test('league matching requires the correct competition and geographic evidence',
 
 test('scan distinguishes observed, empty, errors and disabled probes', async () => {
   const quote = { home: 'H', away: 'A', bookmaker: 'B', market: 'h2h', selection: 'H', price: 2, updatedAt: '2026-10-29T18:05:00Z' }
+  const rejectExternalValue = vi.fn<() => Promise<never>>().mockRejectedValue('untyped failure')
   const result = await scanOddsDisciplines({}, async (sport) => {
     if (sport === 'football') return [quote, { ...quote, league: 'Premier League' }]
     if (sport === 'baseball') throw new Error('a'.repeat(800))
-    if (sport === 'american-football') return Promise.reject('untyped failure')
+    if (sport === 'american-football') return rejectExternalValue()
     return []
   })
   assert.deepEqual(result.checked.map(row => row.status), ['observed', 'empty', 'error', 'error'])
