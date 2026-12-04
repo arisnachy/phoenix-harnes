@@ -9,7 +9,11 @@ interface LoginInteraction {
   prompt: (prompt: AuthorizationPrompt) => Promise<string>
 }
 
-/** Accept only complete Google OAuth consent links from the CLI, never arbitrary output. */
+/**
+ * Accept only complete Google OAuth consent links from the CLI, never arbitrary output.
+ * @param output - CLI text that may contain ANSI escape sequences and consent links.
+ * @returns The first trusted Google consent URL, or undefined when none matches.
+ */
 export function googleCliConsentUrl(output: string): string | undefined {
   const cleaned = output.replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, '')
   for (const match of cleaned.matchAll(/https:\/\/[^\s<>"']+(?=\s|$)/gu)) {
@@ -25,13 +29,22 @@ export function googleCliConsentUrl(output: string): string | undefined {
   return undefined
 }
 
-/** Some CLI versions open the browser themselves and only print a code prompt. */
+/**
+ * Detect a request for an authorization code when the CLI opens the browser itself.
+ * @param output - CLI text whose last 4096 characters after ANSI removal are inspected.
+ * @returns Whether the inspected text matches an authorization-code prompt.
+ */
 export function googleCliRequestsCode(output: string): boolean {
   const cleaned = output.replace(/\u001b\[[0-?]*[ -/]*[@-~]/gu, '').slice(-4096)
   return /(?:paste|enter|provide|input|type|pega|introduce|ingresa)[^\r\n]{0,120}(?:authorization|authentication|verification|oauth|auth|autorizaci[oó]n|verificaci[oó]n)?\s*(?:code|c[oó]digo)|(?:authorization|authentication|verification|oauth|auth)\s+code\s*:/iu.test(cleaned)
 }
 
-/** Keep stdin open until the code is submitted to this same login process. */
+/**
+ * Keep stdin open until the code is submitted to this same login process.
+ * @param child - Running CLI process with piped standard input, output and error streams.
+ * @param interaction - Secure notice and secret prompt callbacks with cancellation signal.
+ * @returns A promise that resolves on successful CLI exit and rejects on cancellation, timeout or login failure.
+ */
 export function relayGoogleCliLogin(child: ChildProcessWithoutNullStreams, interaction: LoginInteraction): Promise<void> {
   return new Promise((resolve, reject) => {
     const promptAbort = new AbortController()
