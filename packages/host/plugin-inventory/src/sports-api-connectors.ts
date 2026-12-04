@@ -8,6 +8,7 @@ import {verifyTheOddsApiKey} from './odds-api-connector.ts'
 import type {SportsApiKeyId,SportsApiKeyState} from './types.ts'
 
 type Provider={id:SportsApiKeyId;name:string;signup:string;purpose:string}
+/** Allowlisted sports credential identifiers and public signup metadata, without secret values. */
 export const SPORTS_API_PROVIDERS:readonly Provider[]=[
   {id:'THE_ODDS_API_KEY',name:'The Odds API v4',signup:'https://the-odds-api.com/',purpose:'Cuotas NBA, NHL, NFL, MLB y fútbol'},
   {id:'THEODDSAPI_API_KEY',name:'TheOddsAPI',signup:'https://theoddsapi.com/pricing',purpose:'Cuotas multideporte independientes'},
