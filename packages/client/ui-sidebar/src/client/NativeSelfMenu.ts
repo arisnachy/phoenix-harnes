@@ -1,14 +1,21 @@
 /** Native navigation self-model. Only first-party destinations; no scripts, URLs or privileges. */
 export const NATIVE_MENU_KEY = 'phoenix.self.navigation.v1'
+/** Local storage key for the most recent validated navigation recovery point. */
 export const NATIVE_CHECKPOINT_KEY = 'phoenix.self.navigation.checkpoint.v1'
+/** Allowed built-in destinations for native navigation entries. */
 export const NATIVE_TARGETS = ['home','tasks','connectors','team','library','healthia'] as const
+/** Identifier of an allowed built-in destination. */
 export type NativeTarget = typeof NATIVE_TARGETS[number]
+/** Stable menu entry targeted at an existing destination, with an optional label override. */
 export type NativeEntry = { readonly id:string; readonly target:NativeTarget; readonly label?:string }
+/** Versioned set of navigation entries used to detect stale updates. */
 export type NativeRevision = { readonly revision:number; readonly entries:readonly NativeEntry[] }
 type Ledger = { readonly current:NativeRevision; readonly previous?:NativeRevision }
 type Store = Pick<Storage,'getItem'|'setItem'>
+/** Operations recognized by the native navigation command parser. */
 export const NATIVE_ACTIONS = ['inspect','open','rename','move','add','remove','restore'] as const
 type NativeAction = typeof NATIVE_ACTIONS[number]
+/** Validated navigation operation, carrying the expected revision when edits require it. */
 export type NativeCommand = { readonly appId:'general'; readonly operation:'native-menu'; readonly menuAction:NativeAction; readonly sectionId?:string; readonly label?:string; readonly target?:NativeTarget; readonly direction?:'up'|'down'; readonly expectedRevision?:number }
 const id = (v:unknown):v is string => typeof v==='string'&&/^[a-z][a-z0-9-]{0,47}$/u.test(v)
 const label = (v:unknown):v is string => typeof v==='string'&&v===v.trim()&&v.length>0&&v.length<=60&&!/[<>\u0000-\u001f\u007f]/u.test(v)
@@ -35,6 +42,11 @@ function read(store:Store):Ledger {
   if(!record(v)||!validRevision(v.current)||(v.previous!==undefined&&!validRevision(v.previous)))throw Error('NATIVE_MENU_STORAGE_INVALID')
   return {current:v.current,...(v.previous?{previous:v.previous as NativeRevision}:{})}
 }
+/**
+ * Read the current navigation revision with a safe default on invalid storage.
+ * @param store - Local storage interface for the menu ledger.
+ * @returns Current valid revision or the built-in default navigation.
+ */
 export function readNativeMenu(store:Store):NativeRevision {
   try{return read(store).current}catch{return defaults()}
 }
@@ -46,8 +58,14 @@ function candidate(raw:string|null):NativeRevision|undefined{
   if(!raw||raw.length>20000)return undefined
   try{const value:unknown=JSON.parse(raw);return validRevision(value)?value:undefined}catch{return undefined}
 }
+/** Navigation state and outcome from inspecting or recovering its local ledger. */
 export type NativeRecovery = {state:NativeRevision;status:'healthy'|'restored'|'defaulted'|'unavailable'}
-/** Bounded, local, automatic recovery; never changes permissions, app records or routes. */
+/**
+ * Bounded, local, automatic recovery; never changes permissions, app records or routes.
+ * @param store - Local storage interface for the ledger and recovery checkpoint.
+ * @param now - Timestamp used as a lower bound for the new revision when valid.
+ * @returns Current, restored, or default navigation state plus recovery status.
+ */
 export function recoverNativeMenu(store:Store,now=Date.now()):NativeRecovery {
   try{
     const raw=store.getItem(NATIVE_MENU_KEY)
@@ -81,6 +99,11 @@ export function recoverNativeMenu(store:Store,now=Date.now()):NativeRecovery {
     return {state,status:newest?'restored':'defaulted'}
   }catch{return {state:readNativeMenu(store),status:'unavailable'}}
 }
+/**
+ * Reject malformed operations and unknown action-specific fields.
+ * @param value - Untrusted command payload to validate.
+ * @returns Validated native navigation command or null.
+ */
 export function parseNativeMenuCommand(value:unknown):NativeCommand|null {
   if(!record(value)||value.appId!=='general'||value.operation!=='native-menu'||!NATIVE_ACTIONS.includes(value.menuAction as NativeAction))return null
   const action=value.menuAction as NativeAction
@@ -94,6 +117,13 @@ export function parseNativeMenuCommand(value:unknown):NativeCommand|null {
   if(action==='move'&&!['up','down'].includes(String(value.direction)))return null
   return value as unknown as NativeCommand
 }
+/**
+ * Inspect, open, preview, or apply a native menu operation.
+ * @param store - Local storage interface for the menu ledger and checkpoint.
+ * @param raw - Command payload to validate before handling.
+ * @param apply - Whether a valid edit should persist; false performs a preflight.
+ * @returns Observed state, any opened destination, and the operation outcome code.
+ */
 export function nativeMenuOperation(store:Store,raw:unknown,apply=false):{state:NativeRevision;opened?:NativeTarget;reason:string}{
   const cmd=parseNativeMenuCommand(raw)
   if(!cmd)throw Error('INVALID_NATIVE_MENU_COMMAND')

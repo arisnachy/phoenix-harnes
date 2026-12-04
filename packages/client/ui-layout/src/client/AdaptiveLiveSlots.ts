@@ -7,13 +7,16 @@ export const INSPECTABLE_SLOTS = [
   'sidebar', 'conversation', 'details', 'shell.overlay', 'shell.workspace',
   'conversation.composer.bar', 'conversation.view',
 ] as const
+/** Renderer slot identifier included in bounded local UI inspection. */
 export type InspectableSlot = (typeof INSPECTABLE_SLOTS)[number]
 
+/** Observed registration count and presentation status for one renderer slot. */
 export interface AdaptiveLiveSlot {
   readonly id: InspectableSlot
   readonly registrations: number
   readonly state: 'registered' | 'unavailable'
 }
+/** Presentation-only inventory that grants no backend or device privileges. */
 export interface AdaptiveLiveSnapshot {
   readonly schema: 'phoenix.adaptive.live-ui.v1'
   readonly observedAt: number
@@ -21,6 +24,12 @@ export interface AdaptiveLiveSnapshot {
   readonly privilegesGranted: false
   readonly slots: readonly AdaptiveLiveSlot[]
 }
+/**
+ * Summarize registrations without claiming backend availability.
+ * @param count - Callback that reads the renderer registration count for a slot.
+ * @param observedAt - Timestamp to attach to the observation.
+ * @returns Presentation-only snapshot with invalid registration counts treated as unavailable.
+ */
 export function inspectAdaptiveLiveSlots(
   count: (id: InspectableSlot) => number,
   observedAt = Date.now(),
@@ -42,9 +51,15 @@ export function inspectAdaptiveLiveSlots(
 
 /** Permanent local presentation capability; no model or connector grants are created. */
 export const LIVING_PRESENCE_ENABLED = true as const
+/** Local seasonal treatment or no seasonal decoration. */
 export type LivingSeason = 'christmas' | 'none'
 
-/** Respect the local calendar, without polling a model or a network service. */
+/**
+ * Respect the local calendar, without polling a model or a network service.
+ * @param now - Date evaluated in the local calendar.
+ * @param enabled - Whether seasonal decoration is enabled.
+ * @returns Christmas in December through January 6, otherwise none.
+ */
 export function livingSeason(now: Date, enabled: boolean): LivingSeason {
   if (!enabled || !Number.isFinite(now.getTime())) return 'none'
   const month = now.getMonth()
