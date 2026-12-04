@@ -7,6 +7,7 @@ import { choosePhoenixUiIcon, isPhoenixUiIconName, type PhoenixUiIconName } from
 
 type Role = 'doctor' | 'patient'
 type IconStore = Pick<Storage, 'getItem' | 'setItem'>
+/** Validated icon preferences keyed by exact application, role and section. */
 export type PhoenixNavigationIconOverrides = Readonly<Record<string, PhoenixUiIconName>>
 
 const STORAGE_KEY = 'phoenix.navigation-icons.v1'
@@ -53,6 +54,13 @@ function browserStore(): IconStore | undefined {
   catch { return undefined }
 }
 
+/**
+ * Build an exact preference key after validating application, role and section.
+ * @param app - Stable application identifier.
+ * @param role - Doctor or patient navigation context.
+ * @param section - Stable navigation section identifier.
+ * @returns The validated app.role.section key.
+ */
 export function phoenixNavigationIconScope(app: string, role: Role, section: string): string {
   if (!ID.test(app) || !ID.test(section) || (role !== 'doctor' && role !== 'patient')) {
     throw new Error('NAVIGATION_ICON_INVALID_SCOPE')
@@ -60,6 +68,11 @@ export function phoenixNavigationIconScope(app: string, role: Role, section: str
   return `${app}.${role}.${section}`
 }
 
+/**
+ * Read the browser icon preferences without accepting malformed snapshots.
+ * @param store - Icon preference storage, defaulting to browser local storage.
+ * @returns Validated overrides or an empty map if storage or data is unavailable.
+ */
 export function readPhoenixNavigationIcons(store: IconStore | undefined = browserStore()): PhoenixNavigationIconOverrides {
   if (!store) return {}
   try {
@@ -77,7 +90,15 @@ export function readPhoenixNavigationIcons(store: IconStore | undefined = browse
   } catch { return {} }
 }
 
-/** User action: save/restore a validated icon for one exact app/role/section. */
+/**
+ * Save or clear one exact scoped icon override after a user action.
+ * @param app - Stable application identifier.
+ * @param role - Doctor or patient navigation context.
+ * @param section - Stable navigation section identifier.
+ * @param icon - Supported icon name, or undefined to remove the override.
+ * @param store - Icon preference storage receiving the validated snapshot.
+ * @returns The complete updated override map.
+ */
 export function writePhoenixNavigationIcon(
   app: string, role: Role, section: string, icon: unknown,
   store: IconStore | undefined = browserStore(),
@@ -85,9 +106,10 @@ export function writePhoenixNavigationIcon(
   const key = phoenixNavigationIconScope(app, role, section)
   if (icon !== undefined && !isPhoenixUiIconName(icon)) throw new Error('NAVIGATION_ICON_INVALID_NAME')
   if (!store) throw new Error('NAVIGATION_ICON_STORAGE_UNAVAILABLE')
-  const next: Record<string, PhoenixUiIconName> = { ...readPhoenixNavigationIcons(store) }
-  if (icon === undefined) delete next[key]
-  else next[key] = icon as PhoenixUiIconName
+  const previous = readPhoenixNavigationIcons(store)
+  const next = icon === undefined
+    ? Object.fromEntries(Object.entries(previous).filter(([scope]) => scope !== key))
+    : { ...previous, [key]: icon }
   if (Object.keys(next).length > MAX_ENTRIES) throw new Error('NAVIGATION_ICON_LIMIT')
   const serialized = JSON.stringify({ version: 1, icons: next })
   if (serialized.length > MAX_BYTES) throw new Error('NAVIGATION_ICON_LIMIT')
@@ -95,7 +117,15 @@ export function writePhoenixNavigationIcon(
   return next
 }
 
-/** Resolves user override > stable Healthia ID > shared semantic classification > safe fallback. */
+/**
+ * Resolve overrides before fixed Healthia defaults, inferred icons and the grid fallback.
+ * @param app - Stable application identifier.
+ * @param role - Doctor or patient navigation context.
+ * @param section - Stable navigation section identifier.
+ * @param label - Visible label used for semantic inference.
+ * @param overrides - Optional validated icon preferences keyed by navigation scope.
+ * @returns A supported navigation icon name.
+ */
 export function choosePhoenixNavigationIcon(
   app: string, role: Role, section: string, label: string,
   overrides: PhoenixNavigationIconOverrides = {},
