@@ -12,9 +12,50 @@ import { connectFreshWorkspace, newEnglishPage } from './support.ts'
 
 const mailSockets: MailSocket[] = []
 class MailSocket extends EventTarget {
-  constructor(_url: string) { super(); mailSockets.push(this); queueMicrotask(() => { this.dispatchEvent(new Event('open')) }) }
-  send(_data: string): void {}
-  close(): void {}
+  inboxId: string | undefined
+  constructor(_url: string) {
+    super()
+    mailSockets.push(this)
+    queueMicrotask(() => { this.dispatchEvent(new Event('open')) })
+  }
+
+  private frame(payload: unknown): void {
+    this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(payload) }))
+  }
+
+  send(data: string): void {
+    const request = JSON.parse(data) as { type?: string; inbox_ids?: string[]; event_types?: string[] }
+    const inboxId = request.inbox_ids?.[0]
+    if (request.type !== 'subscribe' || request.inbox_ids?.length !== 1 || inboxId === undefined
+      || request.event_types?.length !== 1 || request.event_types[0] !== 'message.received') {
+      throw new Error('Unexpected synthetic mail subscription')
+    }
+    queueMicrotask(() => {
+      this.inboxId = inboxId
+      this.frame({ type: 'subscribed', inbox_ids: [inboxId] })
+    })
+  }
+
+  receive(): void {
+    if (this.inboxId === undefined) throw new Error('Synthetic mail inbox was not subscribed')
+    this.frame({
+      type: 'message_received',
+      event_type: 'message.received',
+      message: { inbox_id: this.inboxId },
+    })
+  }
+
+  close(): void {
+    this.inboxId = undefined
+    this.dispatchEvent(new Event('close'))
+  }
+}
+
+async function activeMailSocket(): Promise<MailSocket> {
+  await expect.poll(() => mailSockets.at(-1)?.inboxId).toBe('kira-keyless@agentmail.to')
+  const socket = mailSockets.at(-1)
+  if (socket === undefined) throw new Error('Synthetic mail socket is unavailable')
+  return socket
 }
 
 async function openMailSettings(page: Page) {
@@ -109,10 +150,10 @@ describe('Phoenix local email assistant', () => {
     await page.getByLabel('Código de verificación').fill('123456')
     await page.getByRole('button', { name: 'Verificar y activar' }).click()
     await page.getByText(/Correo verificado/u).waitFor()
-    await expect.poll(() => mailSockets.length).toBeGreaterThan(0)
+    const socket = await activeMailSocket()
     await page.close()
     incoming = true
-    mailSockets.at(-1)!.dispatchEvent(new Event('message'))
+    socket.receive()
     const connection = { rpc: { call: async (_channel: string,
       method: string,
       payload: unknown): Promise<{ ok: boolean
@@ -163,7 +204,8 @@ describe('Phoenix local email assistant', () => {
     expect(await result.count()).toBe(0)
     expect(await page.getByRole('textbox').count()).toBeGreaterThan(0)
     requestId = 'request-2'
-    mailSockets.at(-1)!.dispatchEvent(new Event('message'))
+    const nextSocket = await activeMailSocket()
+    nextSocket.receive()
     await expect.poll(() => replies.size, { timeout: 15_000 }).toBe(2)
     await page.reload()
     const fresh = page.getByRole('button', { name: /Encargo nuevo.*Segundo encargo revisado/u })
