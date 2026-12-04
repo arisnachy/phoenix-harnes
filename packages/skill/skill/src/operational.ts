@@ -49,6 +49,8 @@ const RUNTIME_TOOL_NAMES = [
 ] as const
 
 const CLI_REQUIREMENT = /\b([a-z][a-z0-9-]*)\s+CLI\b/gi
+// Articles and conjunctions can precede a generic CLI mention in prose.
+const CLI_PROSE_PREFIXES = new Set(['a', 'an', 'and', 'the', 'el', 'la', 'los', 'las', 'su', 'tu', 'y', 'o'])
 const TOOL_TOKEN = new RegExp(
   `\\b(?:${[
     'ask_user_question', 'edit', 'glob', 'grep', 'read', 'read_image', 'web_fetch',
@@ -84,7 +86,9 @@ export function buildOperationalProfile(
   const normalizedCapabilities = new Set([...capabilities].map(normalizeToolName))
   const documented = new Set<string>()
   for (const match of source.matchAll(TOOL_TOKEN)) documented.add(match[0])
-  for (const match of source.matchAll(CLI_REQUIREMENT)) documented.add(`${match[1]} CLI`)
+  const cliRequirements = [...source.matchAll(CLI_REQUIREMENT)].flatMap(([, name]) =>
+    name === undefined || CLI_PROSE_PREFIXES.has(name.toLowerCase()) ? [] : [`${name} CLI`])
+  for (const requirement of cliRequirements) documented.add(requirement)
 
   const toolMappings = [...documented].sort().map((name) => {
     const runtimeName = resolveRuntimeTool(name)
@@ -94,7 +98,7 @@ export function buildOperationalProfile(
       : { documented: name, available }
   })
 
-  const externalRequirements = [...new Set([...source.matchAll(CLI_REQUIREMENT)].map(match => `${match[1]} CLI`))]
+  const externalRequirements = [...new Set(cliRequirements)]
   if (/\b(?:API|OAuth|token|credential|secret)\b/i.test(source)) externalRequirements.push('La autenticación documentada por la skill')
   const uniqueRequirements = [...new Set(externalRequirements)].sort()
   const isWeather = skill.name.toLowerCase() === 'openclaw-weather' || skill.name.toLowerCase() === 'weather'
