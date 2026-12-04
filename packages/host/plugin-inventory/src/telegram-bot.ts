@@ -8,6 +8,7 @@ import { SessionId } from '@phoenix-ai/dsh-session'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { TelegramBotSnapshot } from './types.ts'
 
+/** Credential vault reference for the bot token, not the token itself. */
 export const TELEGRAM_BOT_TOKEN_REF = 'PHOENIX_TELEGRAM_BOT_TOKEN'
 const OWNER_REF = 'PHOENIX_TELEGRAM_OWNER_CHAT_ID'
 const OFFSET_REF = 'PHOENIX_TELEGRAM_UPDATE_OFFSET'
@@ -160,6 +161,7 @@ export class TelegramInbox {
       if (controller.signal.aborted) this.phase = 'idle'
     })
   }
+  /** Abort polling and clear the in-memory token and polling timestamp. */
   stop(): void {
     this.controller?.abort()
     this.token = undefined
@@ -196,10 +198,13 @@ export class TelegramInbox {
     await creds.unset(ref(PAIR_REF))
     return undefined
   }
+  /** @returns Whether polling is active and the last successful poll was less than 50 seconds ago. */
   isPolling(): boolean {
     return this.phase === 'polling' && Date.now() - this.lastPoll < 50_000
   }
+  /** @returns The last recorded worker failure, if any. */
   error(): string | undefined { return this.failure }
+  /** @returns Whether the vault contains a numeric owner chat identifier. */
   async isPaired(): Promise<boolean> {
     const creds = vault(this.ctx)
     if (creds === undefined) return false
@@ -412,6 +417,10 @@ export class TelegramInbox {
 
 /** Isolated Host lifecycle. Remote Settings and the worker share this instance. */
 const inboxes = new WeakMap<Context, TelegramInbox>()
+/** Get or create the inbox shared by services in a Host context.
+ * @param ctx - Host context used as the instance key.
+ * @returns The context-specific inbox.
+ */
 export function telegramInbox(ctx: Context): TelegramInbox {
   let inbox = inboxes.get(ctx)
   if (inbox === undefined) {
@@ -420,6 +429,11 @@ export function telegramInbox(ctx: Context): TelegramInbox {
   }
   return inbox
 }
+/** Inspect stored configuration, verify bot identity and report worker status without exposing the token.
+ * @param ctx - Host context providing credential storage.
+ * @param receiver - Optional inbox to inspect instead of the shared instance.
+ * @returns Configuration, verification, pairing and polling snapshot.
+ */
 export async function readTelegramBotState(ctx: Context, receiver?: TelegramInbox): Promise<TelegramBotSnapshot> {
   const creds = vault(ctx)
   if (creds === undefined) return { configured: false, verified: false, phase: 'credentials-unavailable', inboxActive: false, paired: false }
@@ -437,6 +451,12 @@ export async function readTelegramBotState(ctx: Context, receiver?: TelegramInbo
       ...(reason === undefined ? {} : { reason }) }
   }
 }
+/** Verify and persist a bot token, clearing pairing and session metadata when the token changes.
+ * @param ctx - Host context providing credential storage.
+ * @param value - Candidate bot token, trimmed before verification.
+ * @param receiver - Optional inbox to restart instead of the shared instance.
+ * @returns Verified configuration snapshot after requesting a worker restart.
+ */
 export async function saveTelegramBot(ctx: Context, value: string, receiver?: TelegramInbox): Promise<TelegramBotSnapshot> {
   const creds = vault(ctx)
   if (creds === undefined) throw new Error('Telegram credential storage unavailable')
@@ -452,6 +472,11 @@ export async function saveTelegramBot(ctx: Context, value: string, receiver?: Te
   return { configured: true, verified: true, phase: 'verified', inboxActive: worker.isPolling(),
     paired: previous === token && await worker.isPaired(), ...verified }
 }
+/** Stop the inbox and remove bot credentials, pairing, offset and session references.
+ * @param ctx - Host context providing credential storage.
+ * @param receiver - Optional inbox to stop instead of the shared instance.
+ * @returns Unconfigured bot snapshot.
+ */
 export async function removeTelegramBot(ctx: Context, receiver?: TelegramInbox): Promise<TelegramBotSnapshot> {
   const creds = vault(ctx)
   if (creds === undefined) throw new Error('Telegram credential storage unavailable')
