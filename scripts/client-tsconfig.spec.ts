@@ -61,6 +61,12 @@ describe('client TypeScript aggregate', () => {
     expect(misplaced).toEqual([])
   })
 
+  it('checks the scaffold-backed chat recovery spec in the Host program', () => {
+    const testPath = resolve(root, 'apps/web/tests/multiagent-chat-blank-recovery.e2e.ts').replaceAll(sep, '/')
+    expect(aggregateFiles('host').has(testPath)).toBe(true)
+    expect(aggregateFiles('client').has(testPath)).toBe(false)
+  })
+
   it('loads package CSS declarations without relying on workspace-link realpaths', () => {
     const configPath = resolve(root, 'tsconfig.client.json')
     const read = ts.readConfigFile(configPath, file => ts.sys.readFile(file))

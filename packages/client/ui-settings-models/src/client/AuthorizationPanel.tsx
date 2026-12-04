@@ -132,18 +132,21 @@ export interface McpRegistryClient {
   blenderState?(): Promise<{ blenderDetected: boolean; uvxDetected: boolean; addonBridgeListening: boolean }>
   /** Secret-free X user/Phoenix account and developer credential status. */
   xState?(): Promise<{
-    clientIdConfigured: boolean; clientSecretConfigured: boolean;
-    api: { configured: boolean; status?: string };
-    phoenixApi: { configured: boolean; status?: string };
-    docs: { configured: boolean; status?: string };
+    clientIdConfigured: boolean
+    clientSecretConfigured: boolean
+    api: { configured: boolean; status?: string }
+    phoenixApi: { configured: boolean; status?: string }
+    docs: { configured: boolean; status?: string }
   }>
   /** Save credentials only through the trusted Host vault; never through a chat/tool response. */
   configureX?(request: { clientId: string; clientSecret: string }): Promise<{
-    saved: true; clientIdConfigured: true; clientSecretConfigured: true
+    saved: true
+    clientIdConfigured: true
+    clientSecretConfigured: true
   }>
   /** Install one separately authorized X OAuth identity without registry lookup. */
   connectX?(request: { identity?: 'user' | 'phoenix'; username?: string }): Promise<{
-    api: { status: 'installed' | 'already-installed'; connector: { serverName: string; entryId: string; url: string } };
+    api: { status: 'installed' | 'already-installed'; connector: { serverName: string; entryId: string; url: string } }
     docs: { status: 'installed' | 'already-installed'; connector: { serverName: string; entryId: string; url: string } }
   }>
   /** Retry one already-installed live MCP without clearing its stored authorization. */
@@ -572,7 +575,10 @@ function accountGrantConnectsCatalogEntry(account: Entry | undefined): boolean {
   return scopedConnectors === undefined || scopedConnectors.length === 0
 }
 
-function CatalogCard({ definition, live, account, mcpRuntime, managed, blenderState, openClaw, openClawRuntime, onRefreshOpenClaw, clawHubFeatured, telegram, oddsApi, oddsApiSnapshot, onOddsApiStatus, connected, reauthorizeCodex, t, authorizationProgress,
+function CatalogCard({
+  definition, live, account, mcpRuntime, managed, blenderState, openClaw, openClawRuntime,
+  onRefreshOpenClaw, clawHubFeatured, telegram, oddsApi, oddsApiSnapshot, onOddsApiStatus,
+  connected, reauthorizeCodex, t, authorizationProgress,
   onAuthorize, onDisconnect, onConfigure, onInstallCurated, onFindOfficial, onFindRegistry, onReconnect, onRepair, onRemove, onChanged,
   pending, installingCurated, reconnecting,
   repairing, removing }: {
@@ -628,8 +634,8 @@ function CatalogCard({ definition, live, account, mcpRuntime, managed, blenderSt
           ? { text: 'MCP y puente local detectados · prueba una herramienta con Kira', className: connectorStyles['connectorStatusReady'] ?? '' }
           : { text: 'MCP cargado · complemento sin verificar', className: connectorStyles['connectorStatusWarn'] ?? '' }
         : needsIndependentVerification
-        ? { text: 'MCP iniciado · verifica OAuth con Kira', className: connectorStyles['connectorStatusWarn'] ?? '' }
-        : { text: t('callableStatus'), className: connectorStyles['connectorStatusReady'] ?? '' }
+          ? { text: 'MCP iniciado · verifica OAuth con Kira', className: connectorStyles['connectorStatusWarn'] ?? '' }
+          : { text: t('callableStatus'), className: connectorStyles['connectorStatusReady'] ?? '' }
       : { text: t('registryNoToolsStatus'), className: connectorStyles['connectorStatusWarn'] ?? '' }
     : mcpRuntime?.status === 'starting'
       ? { text: t('connectingStatus'), className: connectorStyles['connectorStatusInfo'] ?? '' }
@@ -648,10 +654,10 @@ function CatalogCard({ definition, live, account, mcpRuntime, managed, blenderSt
   // Only a ready namespace with advertised tools warrants a callable label.
   const companionStatus = definition.id === 'openclaw'
     ? {
-        text: openClawRuntime === undefined ? t('ocWaiting')
-          : openClawRuntime.installed ? t('ocDetected') : t('ocMissing'),
-        className: connectorStyles['connectorStatusWarn'] ?? '',
-      }
+      text: openClawRuntime === undefined ? t('ocWaiting')
+        : openClawRuntime.installed ? t('ocDetected') : t('ocMissing'),
+      className: connectorStyles['connectorStatusWarn'] ?? '',
+    }
     : undefined
   const openClawStatus = openClaw?.connected === true
     ? { text: t('openClawConnectedStatus'), className: connectorStyles['connectorStatusReady'] ?? '' }
@@ -659,12 +665,12 @@ function CatalogCard({ definition, live, account, mcpRuntime, managed, blenderSt
   // MCP state is authoritative whenever installed: a gh CLI session cannot
   // hide a failed or unauthenticated GitHub MCP.
   const status = (definition.id==='the-odds-api' && oddsApiSnapshot!==undefined
-    ? {text:oddsApiSnapshot.verified?'API verificada':oddsApiSnapshot.configured?'Clave guardada · sin verificar':'Clave pendiente',
-      className:oddsApiSnapshot.verified?(connectorStyles['connectorStatusReady']??''):(connectorStyles['connectorStatusWarn']??'')}
+    ? { text:oddsApiSnapshot.verified?'API verificada':oddsApiSnapshot.configured?'Clave guardada · sin verificar':'Clave pendiente',
+      className:oddsApiSnapshot.verified?(connectorStyles['connectorStatusReady']??''):(connectorStyles['connectorStatusWarn']??'') }
     : undefined)
     ?? (definition.id === 'binance' && mcpRuntime !== undefined && mcpRuntime.status !== 'ready'
-    ? { text: 'Agentic OAuth: aprobación de Binance pendiente', className: connectorStyles['connectorStatusWarn'] ?? '' }
-    : undefined)
+      ? { text: 'Agentic OAuth: aprobación de Binance pendiente', className: connectorStyles['connectorStatusWarn'] ?? '' }
+      : undefined)
     ?? (reauthorizeCodex ? { text: t('reconnectRequiredStatus'), className: connectorStyles['connectorStatusWarn'] ?? '' } : undefined)
     ?? (managed !== undefined || mcpRuntime !== undefined ? mcpStatus : undefined)
     ?? companionStatus ?? openClawStatus ?? mcpStatus ?? liveStatus ?? (connectedByAccount
@@ -782,11 +788,11 @@ function CatalogCard({ definition, live, account, mcpRuntime, managed, blenderSt
               : clawHubFeatured === null ? <p>{t('ocClawHubUnavailable')}</p>
                 : clawHubFeatured.length === 0 ? <p>{t('ocClawHubNone')}</p>
                   : <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      {clawHubFeatured.map(item => (
-                        <span key={item.name} className={connectorStyles['connectorCategory']}
-                          title={item.description}>{item.displayName}</span>
-                      ))}
-                    </div>}
+                    {clawHubFeatured.map(item => (
+                      <span key={item.name} className={connectorStyles['connectorCategory']}
+                        title={item.description}>{item.displayName}</span>
+                    ))}
+                  </div>}
             <p>{t('ocClawHubMore')}</p>
           </div>
           {onRefreshOpenClaw === undefined ? null : (
@@ -818,7 +824,8 @@ function CatalogCard({ definition, live, account, mcpRuntime, managed, blenderSt
               <li>En Token name escribe «Phoenix GitHub MCP» y elige una caducidad (por ejemplo, 90 días).</li>
               <li>En Resource owner elige tu cuenta o la organización autorizada.</li>
               <li>En Repository access selecciona solo los repositorios que utilizará Phoenix.</li>
-              <li>En Repository permissions concede Contents, Issues, Pull requests y Actions en Read-only según lo que necesites. Metadata es automático.</li>
+              <li>En Repository permissions concede Contents, Issues, Pull requests y Actions en Read-only
+                según lo que necesites. Metadata es automático.</li>
               <li>Solo si Kira debe modificar repositorios, aumenta a Read and write los permisos concretos necesarios.</li>
               <li>Pulsa Generate token, cópialo una vez y pégalo únicamente en «Configurar token GitHub» dentro de Phoenix.</li>
             </ol>
@@ -869,9 +876,13 @@ function CatalogCard({ definition, live, account, mcpRuntime, managed, blenderSt
             <ol>
               <li>Verifica el callback en el portal de desarrolladores X, incluido puerto 8080.</li>
               <li>Comprueba que el puerto 8080 está libre y que el navegador puede acceder al equipo donde corre Phoenix.</li>
-              <li>En la terminal del mismo usuario Windows, ejecuta <code>npx -y @xdevplatform/xurl auth status</code> para ver el estado (sin copiar tokens al chat).</li>
-              <li>Si no aparece la ventana de autorización, usa la ruta oficial <code>npx -y @xdevplatform/xurl auth oauth2 --headless</code> y sigue las instrucciones locales. El código de retorno no debe pegarse en el chat.</li>
-              <li>Si OAuth funciona pero X devuelve <code>client-not-enrolled</code>, revisa la asignación del plan de API y el entorno Production en el portal X; pueden existir costes.</li>
+              <li>En la terminal del mismo usuario Windows, ejecuta <code>npx -y @xdevplatform/xurl auth status</code>
+                para ver el estado (sin copiar tokens al chat).</li>
+              <li>Si no aparece la ventana de autorización, usa la ruta oficial
+                <code>npx -y @xdevplatform/xurl auth oauth2 --headless</code>
+                y sigue las instrucciones locales. El código de retorno no debe pegarse en el chat.</li>
+              <li>Si OAuth funciona pero X devuelve <code>client-not-enrolled</code>, revisa la asignación del plan de API
+                y el entorno Production en el portal X; pueden existir costes.</li>
             </ol>
             <p>Después reconecta el MCP y prueba una lectura real. No marcar como cuenta conectada solamente por ver herramientas.</p>
             <a href="https://github.com/xdevplatform/xurl" target="_blank" rel="noopener noreferrer">Documentación oficial xurl</a>
@@ -895,8 +906,8 @@ function CatalogCard({ definition, live, account, mcpRuntime, managed, blenderSt
             <code>npx -y @microsoft/workiq accept-eula</code>. No se aceptará automáticamente.</p>
           <p><a href="https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/cli"
             target="_blank" rel="noopener noreferrer">Requisitos oficiales</a>
-            {' '}·{' '}<a href="https://github.com/arisnachy/phoenix-harnes/blob/stable/docs/connectors/microsoft-mcp.md"
-              target="_blank" rel="noopener noreferrer">Guía Phoenix</a></p>
+          {' '}·{' '}<a href="https://github.com/arisnachy/phoenix-harnes/blob/stable/docs/connectors/microsoft-mcp.md"
+            target="_blank" rel="noopener noreferrer">Guía Phoenix</a></p>
         </div>
       ) : null}
       {definition.id === 'microsoft-azure' ? (
@@ -907,8 +918,8 @@ function CatalogCard({ definition, live, account, mcpRuntime, managed, blenderSt
             El modo consolidado reduce el volumen de herramientas.</p>
           <p><a href="https://learn.microsoft.com/en-us/azure/developer/azure-mcp-server/concepts"
             target="_blank" rel="noopener noreferrer">Documentación oficial</a>
-            {' '}·{' '}<a href="https://github.com/arisnachy/phoenix-harnes/blob/stable/docs/connectors/microsoft-mcp.md"
-              target="_blank" rel="noopener noreferrer">Guía Phoenix</a></p>
+          {' '}·{' '}<a href="https://github.com/arisnachy/phoenix-harnes/blob/stable/docs/connectors/microsoft-mcp.md"
+            target="_blank" rel="noopener noreferrer">Guía Phoenix</a></p>
         </div>
       ) : null}
       {serviceGraph ? (
@@ -916,7 +927,7 @@ function CatalogCard({ definition, live, account, mcpRuntime, managed, blenderSt
           <p><strong>OAuth Microsoft independiente:</strong> pulsa Instalar y luego pide a Kira
             «Conecta {definition.name} con Microsoft». Kira debe ejecutar <code>microsoft_status</code>,
             solicitar una sola vez el Application (client) ID público si falta mediante
-            <code>microsoft_setup</code>, iniciar <code>microsoft_login_start</code>, mostrar
+          <code>microsoft_setup</code>, iniciar <code>microsoft_login_start</code>, mostrar
             el código y la URL oficial, completar <code>microsoft_login_complete</code> y
             comprobar <code>microsoft_profile</code>. El dispositivo pide tu consentimiento;
             no se debe pedir contraseña ni mostrar el conector como autenticado por iniciar su MCP.</p>
@@ -1337,7 +1348,11 @@ export function ConnectorsSettingsSection({ api,
   const [registryBusy, setRegistryBusy] = useState(false)
   const [registryFailure, setRegistryFailure] = useState(false)
   const [mcpHub, setMcpHub] = useState<McpConnectorHubSnapshot>({ runtime: [], managed: [] })
-  const [blenderState, setBlenderState] = useState<{ blenderDetected: boolean; uvxDetected: boolean; addonBridgeListening: boolean } | undefined>()
+  const [blenderState, setBlenderState] = useState<{
+    blenderDetected: boolean
+    uvxDetected: boolean
+    addonBridgeListening: boolean
+  } | undefined>()
   const [openClaw, setOpenClaw] = useState<OpenClawConnectorSnapshot>({ connectors: [] })
   const [openClawRuntime, setOpenClawRuntime] = useState<OpenClawRuntimeSnapshot | undefined>()
   const [runtimeRefresh, setRuntimeRefresh] = useState(0)
@@ -1382,7 +1397,7 @@ export function ConnectorsSettingsSection({ api,
     if (oddsApi===undefined)return
     let stale=false
     void readConnectorRemoteWithRetry(()=>oddsApi.state(),()=>stale).then(
-      snapshot=>{if(!stale)setOddsApiSnapshot(snapshot)},
+      (snapshot)=>{if(!stale)setOddsApiSnapshot(snapshot)},
       ()=>{if(!stale)setOddsApiSnapshot({
         configured:false,verified:false,source:'none',status:'vault-unavailable',
       })},
@@ -1434,7 +1449,7 @@ export function ConnectorsSettingsSection({ api,
     if (mcpRegistry?.blenderState === undefined) return
     let stale = false
     void mcpRegistry.blenderState().then(
-      value => { if (!stale) setBlenderState(value) },
+      (value) => { if (!stale) setBlenderState(value) },
       () => { if (!stale) setBlenderState(undefined) },
     )
     return () => { stale = true }
@@ -1515,7 +1530,7 @@ export function ConnectorsSettingsSection({ api,
     if (probe === undefined) return
     let stale = false
     void probe().then(
-      value => { if (!stale) setOpenClawRuntime(value) },
+      (value) => { if (!stale) setOpenClawRuntime(value) },
       () => { if (!stale) setOpenClawRuntime(undefined) },
     )
     return () => { stale = true }
@@ -1595,7 +1610,7 @@ export function ConnectorsSettingsSection({ api,
     return [...CONNECTOR_CATALOG, ...providers]
   }, [entries, connectorT])
 
-  const catalogRows = useMemo(() => catalogDefinitions.filter(definition => {
+  const catalogRows = useMemo(() => catalogDefinitions.filter((definition) => {
     const mail = definition.id === 'google-workspace' || definition.id === 'outlook-mail'
     if (pageScope === 'mail') return mail
     if (pageScope === 'browser') return false
@@ -1665,7 +1680,7 @@ export function ConnectorsSettingsSection({ api,
     attention: catalogRows.filter(needsAttention).length,
     available: catalogRows.filter(row => !row.connected && !needsAttention(row)).length,
   }
-  const visibleRows = catalogRows.filter(row => {
+  const visibleRows = catalogRows.filter((row) => {
     const { definition, connected } = row
     if (filter === 'connected' && !connected) return false
     if (filter === 'attention' && !needsAttention(row)) return false
@@ -1750,7 +1765,8 @@ export function ConnectorsSettingsSection({ api,
       },
       () => {
         setRegistrySnapshot(undefined)
-        setRegistryFailure(true)
+        // A request from a catalog card is reported there. Only background
+        // registry searches use the separate registry error state.
         setCatalogFailure(connectorT('registryUnavailable'))
       },
     ).finally(() => { setRegistryBusy(false) })
@@ -1990,25 +2006,27 @@ export function ConnectorsSettingsSection({ api,
   const setupX = (identity: 'user' | 'phoenix'): void => {
     const xConnector = mcpRegistry
     if (xBusy || xConnector?.connectX === undefined) return
+    const connectX = xConnector.connectX.bind(xConnector)
+    const configureX = xConnector.configureX?.bind(xConnector)
     const username = xPhoenixUsername.trim().replace(/^@/u, '')
     if (identity === 'phoenix' && !/^[A-Za-z0-9_]{1,15}$/u.test(username)) {
       setXNotice('Primero crea realmente el perfil de marca en X y escribe su @usuario (máximo 15 caracteres).')
       return
     }
     const hasInput = xClientId.trim().length > 0 || xClientSecret.length > 0
-    if (hasInput && (xClientId.trim().length === 0 || xClientSecret.length === 0 || xConnector.configureX === undefined)) {
+    if (hasInput && (xClientId.trim().length === 0 || xClientSecret.length === 0 || configureX === undefined)) {
       setXNotice('Introduce ambos valores de la aplicación X, o deja ambos vacíos si ya están almacenados.')
       return
     }
     setXBusy(true)
     setXNotice(undefined)
-    const save = hasInput
-      ? xConnector.configureX!({ clientId: xClientId.trim(), clientSecret: xClientSecret })
+    const save = hasInput && configureX !== undefined
+      ? configureX({ clientId: xClientId.trim(), clientSecret: xClientSecret })
       : Promise.resolve(undefined)
     void save.then(() => {
       setXClientId('')
       setXClientSecret('')
-      return xConnector.connectX!({ identity, ...(identity === 'phoenix' ? { username } : {}) })
+      return connectX({ identity, ...(identity === 'phoenix' ? { username } : {}) })
     }).then(async (receipt) => {
       // Reinstalling an already-running xurl bridge does not inject newly saved
       // vault credentials into its existing child. Restart that exact namespace
@@ -2060,15 +2078,15 @@ export function ConnectorsSettingsSection({ api,
       {pageScope !== 'all' && pageScope !== 'mcp' ? null : <details className={hubStyles['intelligenceDisclosure']}>
         <summary>{connectorT('intelligenceTitle')}</summary>
         <div className={hubStyles['intelligenceBanner']}>
-        <div className={hubStyles['intelligenceIcon']} aria-hidden="true">✦</div>
-        <div className={hubStyles['intelligenceCopy']}>
-          <strong>{connectorT('intelligenceTitle')}</strong>
-          <span>{connectorT('intelligenceHint')}</span>
-        </div>
-        <div className={hubStyles['intelligenceChecks']}>
-          <span>✓ {connectorT('intelligenceAuth')}</span>
-          <span>✓ {connectorT('intelligenceOfficial')}</span>
-        </div>
+          <div className={hubStyles['intelligenceIcon']} aria-hidden="true">✦</div>
+          <div className={hubStyles['intelligenceCopy']}>
+            <strong>{connectorT('intelligenceTitle')}</strong>
+            <span>{connectorT('intelligenceHint')}</span>
+          </div>
+          <div className={hubStyles['intelligenceChecks']}>
+            <span>✓ {connectorT('intelligenceAuth')}</span>
+            <span>✓ {connectorT('intelligenceOfficial')}</span>
+          </div>
         </div>
         <p className={hubStyles['safetyNote']}>{connectorT('setupHint')}</p>
       </details>}
@@ -2242,7 +2260,7 @@ export function ConnectorsSettingsSection({ api,
         <div className={hubStyles['toolbar']}>
           <input ref={catalogSearch} className={hubStyles['search']} type="search" aria-label={connectorT('search')} placeholder={connectorT('searchRegistry')} value={query} onChange={(event) => { setQuery(event.target.value) }} />
           <select className={hubStyles['categorySelect']} aria-label={connectorT('hubCategory')} value={category}
-            onChange={event => { setCategory(event.target.value) }}>
+            onChange={(event) => { setCategory(event.target.value) }}>
             <option value="">{connectorT('hubCategory')}</option>
             {categories.map(value => <option key={value} value={value}>{value}</option>)}
           </select>
@@ -2364,19 +2382,19 @@ export function ConnectorsSettingsSection({ api,
             <label className={styles['field']}>
               <span className={styles['fieldLabel']}>X Developer Client ID</span>
               <input className={styles['input']} type="text" autoComplete="off"
-                value={xClientId} onChange={event => { setXClientId(event.target.value) }}
+                value={xClientId} onChange={(event) => { setXClientId(event.target.value) }}
                 placeholder="Dejar vacío si ya está guardado" />
             </label>
             <label className={styles['field']}>
               <span className={styles['fieldLabel']}>X Developer Client Secret</span>
               <input className={styles['input']} type="password" autoComplete="new-password"
-                value={xClientSecret} onChange={event => { setXClientSecret(event.target.value) }}
+                value={xClientSecret} onChange={(event) => { setXClientSecret(event.target.value) }}
                 placeholder="Se almacena solo en el vault del Host" />
             </label>
             <label className={styles['field']}>
               <span className={styles['fieldLabel']}>Usuario X creado para Phoenix (opcional)</span>
               <input className={styles['input']} type="text" autoComplete="off"
-                value={xPhoenixUsername} onChange={event => { setXPhoenixUsername(event.target.value) }}
+                value={xPhoenixUsername} onChange={(event) => { setXPhoenixUsername(event.target.value) }}
                 placeholder="@PhoenixIA" />
             </label>
             {xNotice === undefined ? null : <p role="status" className={styles['advancedHint']}>{xNotice}</p>}

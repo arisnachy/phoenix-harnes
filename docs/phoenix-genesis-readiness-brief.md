@@ -1,21 +1,23 @@
-# PHOENIX Genesis — informe ejecutivo de preparación institucional
+# PHOENIX Genesis: institutional readiness brief
 
-PHOENIX Genesis puede generar un **borrador reproducible** para que Dirección, Planificación y las jefaturas conozcan lo que falta investigar antes de digitalizar o instalar servicios.
+English | [中文](phoenix-genesis-readiness-brief.zh.md)
 
-El documento combina exclusivamente información que Genesis tiene registrada: entrevista institucional, unidades, inventario, software, presupuestos, catálogo de áreas y evaluación de su existencia.
+PHOENIX Genesis can generate a **reproducible draft** for management, planning teams, and department heads to see what still needs investigation before digitizing or setting up services.
 
-**No equivale a POA/POE aprobado, habilitación de servicios o informe regulatorio.** No consulta APIs externas ni inventa valores.
+The brief combines only information recorded in Genesis: the institutional interview, units, inventory, software, budgets, the department catalog, and assessments of whether those departments exist.
 
-## Dos formatos
+**It is not an approved POA/POE, a service authorization, or a regulatory report.** It neither queries external APIs nor invents values.
 
-- **HTML autónomo, imprimible y de tema claro:** seis indicadores, barra de evaluación de las áreas, avance por macrodominio, acciones pendientes ordenadas y costos declarados por moneda.
-- **JSON:** documento estructurado con todas las acciones de investigación, fuentes, clasificación y huella SHA-256 para futuras integraciones con tableros, sistemas de POA, auditoría y análisis de datos.
+## Two formats
 
-Los HTML codifican el contenido institucional, para que un dato malicioso no se interprete como script. No cargan fuentes, imágenes ni recursos desde Internet.
+- **Self-contained, printable light-theme HTML:** six indicators, a department assessment bar, progress by broad domain, prioritized pending actions, and declared costs by currency.
+- **JSON:** a structured document with all research actions, sources, classifications, and a SHA-256 fingerprint for future integrations with dashboards, POA systems, audit tools, and data analysis.
 
-## Comandos
+The HTML escapes institutional content so malicious input is not interpreted as a script. It does not load fonts, images, or resources from the internet.
 
-Desde PHOENIX, con Node.js 24 o superior y una institución ya registrada:
+## Commands
+
+Run these commands from PHOENIX with Node.js 24 or later and an already registered institution:
 
 ~~~powershell
 node scripts/phoenix-genesis-readiness-cli.mjs summary hospital_ejemplo
@@ -23,31 +25,31 @@ node scripts/phoenix-genesis-readiness-cli.mjs html hospital_ejemplo C:\Informes
 node scripts/phoenix-genesis-readiness-cli.mjs json hospital_ejemplo C:\Informes\genesis_diagnostico.json
 ~~~
 
-En Windows, las rutas deben ser absolutas y la carpeta destino debe existir. Genesis **no sobreescribe archivos existentes**. Los datos fuente permanecen en la base institucional protegida, fuera de los runtimes temporales del actualizador.
+On Windows, use absolute paths and an existing destination directory. Genesis **does not overwrite existing files**. Source data remains in the protected institutional database, outside the updater's temporary runtimes.
 
-La variable \`PHOENIX_GENESIS_DB\` permite usar otra base institucional autorizada (sin copiarla dentro del repositorio).
+The `PHOENIX_GENESIS_DB` variable selects another authorized institutional database without copying it into the repository.
 
-## Cálculos y trazabilidad
+## Calculations and traceability
 
-- **Cobertura de entrevista:** preguntas respondidas respecto al conjunto de descubrimiento vigente.
-- **Áreas revisadas/verificadas:** del censo hospitalario de 60 referencias, con estado y evidencia separados.
-- **Inventario y documentación:** suma de conteos institucionales, sin identificar empleados ni pacientes.
-- **Prioridades:** áreas existentes o tercerizadas sin evidencia, áreas sin entrevistar, respuestas generales pendientes y sistemas tradicionales sin permiso de integración.
-- **Presupuesto:** partidas reales introducidas, separadas por moneda y periodicidad, nunca convertidas sin tasa verificada.
-- **Fuente SHA-256:** huella reproducible del estado del inventario y censo usado para generar el informe. Si cambian los hechos, cambia la huella.
+- **Interview coverage:** answered questions relative to the current discovery question set.
+- **Reviewed and verified departments:** based on the hospital census of 60 reference entries, with status and evidence tracked separately.
+- **Inventory and documentation:** sum of institutional counts without identifying employees or patients.
+- **Priorities:** existing or outsourced departments without evidence, departments not yet interviewed, pending general responses, and legacy systems without integration permission.
+- **Budget:** actual budget items entered, separated by currency and frequency; amounts are never converted without a verified exchange rate.
+- **Source SHA-256:** a reproducible fingerprint of the inventory and census state used to produce the brief. When the facts change, the fingerprint changes.
 
-La fecha de generación no altera la huella de la fuente. Un informe sin áreas clínicas es válido para otros sectores y no recibe artificialmente 60 departamentos de un hospital.
+The generation date does not change the source fingerprint. A brief without clinical departments is valid in other sectors and does not acquire 60 artificial hospital departments.
 
-## Consideraciones de seguridad
+## Security considerations
 
-Los archivos exportados pueden contener datos operativos y nombres de departamentos. La institución debe guardarlos en un directorio con control de acceso y respaldo; Genesis crea los archivos con permisos restrictivos donde el sistema operativo los respeta.
+Exports may contain operational data and department names. The institution must store them in an access-controlled, backed-up directory. Genesis creates files with restrictive permissions where the operating system honors them.
 
-No deben incorporarse datos de pacientes, CV, nóminas ni secretos a la base preliminar de Genesis. Las evidencias etiquetadas como validadas siguen necesitando revisión profesional y reglas de custodia. La entrega de un reporte al gobierno, o su firma y aprobación oficial, están fuera de esta función.
+Do not add patient data, résumés, payroll records, or secrets to the preliminary Genesis database. Evidence labeled validated still requires professional review and custody rules. Submitting a report to the government, signing it, or granting official approval is outside this feature.
 
-## Pruebas
+## Tests
 
 ~~~powershell
 node --test scripts/phoenix-genesis-readiness-brief.test.mjs
 ~~~
 
-Incluye informe inicial sin hechos inventados, casos con áreas existentes sin evidencia, presupuesto USD/DOP, sectores no sanitarios, protección contra HTML inyectado, salida autónoma, JSON y prevención de sobrescritura accidental.
+The tests cover an initial brief without invented facts, existing departments without evidence, USD/DOP budgets, non-health sectors, protection against injected HTML, self-contained output, JSON, and prevention of accidental overwrites.

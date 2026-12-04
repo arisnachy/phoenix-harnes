@@ -441,6 +441,27 @@ describe('investigation evidence boundaries', () => {
     expect(fetch).toHaveBeenCalledOnce()
   })
 
+  it('rejects the whole report when the caller cancels after one parallel read completed', async () => {
+    const caller = new AbortController()
+    const cancelled = new Error('Caller cancelled after the first response')
+    const slow = { url: 'https://other.example/artemis-ii', title: 'Artemis II mission schedule' }
+    let stop: ReturnType<typeof setTimeout> | undefined
+    const search = vi.fn(async () => searchOutcome([nasaLead, slow]))
+    const { ctx, fetch } = webFixture([], async (url) => {
+      if (url === slow.url) return new Promise<FixtureResponse>(() => {
+        stop = setTimeout(() => { caller.abort(cancelled) }, 0)
+      })
+      return { url, statusCode: 200, body: { kind: 'text', content: nasaText }, truncated: false }
+    })
+    try {
+      await expect(investigateResearch(ctx, request, caller.signal, planResearch, search)).rejects.toBe(cancelled)
+      expect(search).toHaveBeenCalledOnce()
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally {
+      clearTimeout(stop)
+    }
+  })
+
   it('does not promote a response that only arrived after the read deadline', async () => {
     const deadline = new AbortController()
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
