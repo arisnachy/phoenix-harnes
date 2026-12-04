@@ -2,46 +2,60 @@
  * A successful fetch is not proof of a starting lineup, calibrated edge, or permission
  * to describe a leg as approved. Absent/partial specialist research fails closed.
  */
-import type {MarketOutcome} from './sports.ts'
-import {crosscheckFreeFixture,type BackupFinding} from './free-sports-source-audit.ts'
-import {auditSportChecklist,type SportChecklist,type StepObservation} from './daily-specialist-checklist.ts'
-import {fetchEspnInjuryBackup,type InjuryBackup} from './espn-injury-backup.ts'
-import {inspectKeylessInjurySources,type FreeInjurySource} from './free-injury-web.ts'
-import {investigateNfl} from './nfl-evidence-research.ts'
-import {researchBasketballCase} from './basketball-evidence-dossier.ts'
-import {auditBasketballGranularEvidence} from './basketball-granular-evidence.ts'
-import {nflDeepSignals,nhlDeepSignals,mlbDeepSignals,
-  soccerDeepSignals,tennisDeepSignals} from './sports-granular-bridge.ts'
-import {investigateSoccer} from './soccer-worldwide-dossier.ts'
-import {assessSoccerDrawRisk,type SoccerDrawAudit} from './soccer-draw-risk.ts'
-import {probeNhlOfficialStarters,type NhlStarterProbe} from './nhl-official-starters.ts'
-import {probeNhlPregameScratches,type NhlScratchProbe} from './nhl-pregame-scratches.ts'
-import {nhlSlate,investigateNhl,type NhlOfficialShots} from './nhl-evidence-research.ts'
-import {nhlGoalieEvidence,type NhlGoalieForm} from './nhl-goalie-evidence.ts'
-import type {NhlSkaterImpact} from './nhl-skater-impact.ts'
-import {sameEspnTeam} from './sports-exact-espn-winner.ts'
-import {discoverMlbDay,researchMlbCase,type MlbMatchup} from './mlb-evidence-research.ts'
-import {tennisSlate,investigateTennis,type TennisTour} from './tennis-evidence-research.ts'
+import type { MarketOutcome } from './sports.ts'
+import { crosscheckFreeFixture,type BackupFinding } from './free-sports-source-audit.ts'
+import { auditSportChecklist,type SportChecklist,type StepObservation } from './daily-specialist-checklist.ts'
+import { fetchEspnInjuryBackup,type InjuryBackup } from './espn-injury-backup.ts'
+import { inspectKeylessInjurySources,type FreeInjurySource } from './free-injury-web.ts'
+import { investigateNfl } from './nfl-evidence-research.ts'
+import { researchBasketballCase } from './basketball-evidence-dossier.ts'
+import { auditBasketballGranularEvidence } from './basketball-granular-evidence.ts'
+import { nflDeepSignals,nhlDeepSignals,mlbDeepSignals,
+  soccerDeepSignals,tennisDeepSignals } from './sports-granular-bridge.ts'
+import { investigateSoccer } from './soccer-worldwide-dossier.ts'
+import { assessSoccerDrawRisk,type SoccerDrawAudit } from './soccer-draw-risk.ts'
+import { probeNhlOfficialStarters,type NhlStarterProbe } from './nhl-official-starters.ts'
+import { probeNhlPregameScratches,type NhlScratchProbe } from './nhl-pregame-scratches.ts'
+import { nhlSlate,investigateNhl,type NhlOfficialShots } from './nhl-evidence-research.ts'
+import { nhlGoalieEvidence,type NhlGoalieForm } from './nhl-goalie-evidence.ts'
+import type { NhlSkaterImpact } from './nhl-skater-impact.ts'
+import { sameEspnTeam } from './sports-exact-espn-winner.ts'
+import { discoverMlbDay,researchMlbCase,type MlbMatchup } from './mlb-evidence-research.ts'
+import { tennisSlate,investigateTennis } from './tennis-evidence-research.ts'
 
 /** Observed team and player evidence for side-by-side specialist comparison. */
-export type ComparativeTeam={name:string;recentResults:string[];
-  teamStats:Array<{name:string;value:string}>;
-  players:Array<{name:string;role:string;dataStatus:string;
-    starterConfirmed:boolean;stats:Array<{name:string;value:string}>;
-    recent:Array<{name:string;value:string}>;
-    splits:Array<{name:string;value:string}>}>}
+export type ComparativeTeam={ name:string
+  recentResults:string[]
+  teamStats:Array<{ name:string;value:string }>
+  players:Array<{ name:string
+    role:string
+    dataStatus:string
+    starterConfirmed:boolean
+    stats:Array<{ name:string;value:string }>
+    recent:Array<{ name:string;value:string }>
+    splits:Array<{ name:string;value:string }> }> }
 /** Exact event identity, competition, date, teams and scheduled kickoff. */
 export type SpecialistFixture={
-  sport:string;league:string;eventId:string;date:string;
-  home:string;away:string;kickoff:string
+  sport:string
+  league:string
+  eventId:string
+  date:string
+  home:string
+  away:string
+  kickoff:string
 }
 /** Research coverage receipt that distinguishes verified and pending steps without betting approval. */
 export type SpecialistGate={
-  sport:string;league:string;eventId:string;specialist:string;
+  sport:string
+  league:string
+  eventId:string
+  specialist:string
   status:'researched'|'incomplete'|'unavailable'
-  verifiedSteps:string[];pendingSteps:string[];
+  verifiedSteps:string[]
+  pendingSteps:string[]
   /** No existing specialist currently supplies calibrated betting approval. */
-  approvedForBetting:false;checkedAt:string
+  approvedForBetting:false
+  checkedAt:string
   /** Mandatory per-sport steps; an API response is not a completed step. */
   checklist?:SportChecklist
   /** Secondary fixtures are not bookmaker offers or confirmed starters. */
@@ -50,18 +64,23 @@ export type SpecialistGate={
    * establish starter confirmation or an official pre-tipoff inactive list. */
   injuryAudit?:InjuryBackup
   /** NBA unavailable reports reconciled by exact athlete ID to both current rosters. */
-  rosterMatchedInjuries?:{home:Array<{athlete:string;status:string;reportedAt:string|null}>;
-    away:Array<{athlete:string;status:string;reportedAt:string|null}>}
+  rosterMatchedInjuries?:{ home:Array<{ athlete:string;status:string;reportedAt:string|null }>
+    away:Array<{ athlete:string;status:string;reportedAt:string|null }> }
   /** Rest measured from the researched NBA/WNBA fixture; not an inferred B2B. */
-  restHours?:{home:number|null;away:number|null}
+  restHours?:{ home:number|null;away:number|null }
   /** Actual bilateral roster/player statistics for Kira to read, never a score. */
-  teamComparison?:{home:ComparativeTeam;away:ComparativeTeam}
+  teamComparison?:{ home:ComparativeTeam;away:ComparativeTeam }
   /** Published/indexed headlines; none is verification of the article body. */
-  newsFindings?:Array<{title:string;publisher:string;publishedAt:string|null;
-    status:'reported-headline'|'indexed-headline-only'}>
+  newsFindings?:Array<{ title:string
+    publisher:string
+    publishedAt:string|null
+    status:'reported-headline'|'indexed-headline-only' }>
   /** Opponent-specific evidence: potential positional duels are NOT historical matchups. */
-  playerMatchups?:Array<{athlete:string;opponent:string;detail:string;
-    status:'observed'|'candidate';source:string}>
+  playerMatchups?:Array<{ athlete:string
+    opponent:string
+    detail:string
+    status:'observed'|'candidate'
+    source:string }>
   /** Independent empirical draw-risk assessment, not proof of 1X2 odds. */
   soccerDrawAudit?:SoccerDrawAudit
   /** Official NHL gamecenter starter flags, never inferred from roster. */
@@ -69,16 +88,22 @@ export type SpecialistGate={
   /** NHL right-rail observations; never a certified final lineup. */
   nhlScratchAudit?:NhlScratchProbe
   /** Actual appearances / weighted save fraction, not a starter prediction. */
-  nhlGoalieFormAudit?:{home:NhlGoalieForm[];away:NhlGoalieForm[]}
+  nhlGoalieFormAudit?:{ home:NhlGoalieForm[];away:NhlGoalieForm[] }
   nhlTeamShotsAudit?:NhlOfficialShots
-  nhlSkaterImpactAudit?:{home:NhlSkaterImpact[];away:NhlSkaterImpact[]}
+  nhlSkaterImpactAudit?:{ home:NhlSkaterImpact[];away:NhlSkaterImpact[] }
   /** No-key official-report link and cautious secondary injury observations. */
   freeInjuryChecks?:FreeInjurySource[]
   /** Actual source URLs and their results; a 200 without data is not verified. */
-  endpointAudit?:Array<{url:string;status:'verified'|'empty'|'error';
-    checkedAt:string;detail:string}>
-  playerHistoryAudit?:{provider:string;rosterPlayers:number;inspectedPlayers:number;
-    gameLogsFound:number;homeAwaySplitsFound:number;note:string}
+  endpointAudit?:Array<{ url:string
+    status:'verified'|'empty'|'error'
+    checkedAt:string
+    detail:string }>
+  playerHistoryAudit?:{ provider:string
+    rosterPlayers:number
+    inspectedPlayers:number
+    gameLogsFound:number
+    homeAwaySplitsFound:number
+    note:string }
 }
 const norm=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/gu,'')
   .toLowerCase().replace(/[^a-z0-9]/gu,'')
@@ -103,9 +128,9 @@ export function visibleMlbBvpDuels(duels:readonly MlbMatchup[],
     const observed=candidates.filter(d=>Number(d.bvp?.atBats??0)>0).slice(0,5)
     const proposed=candidates.filter(d=>d.pitcherRole==='probable-starter'&&
       !(Number(d.bvp?.atBats??0)>0)).slice(0,2)
-    return [...observed,...proposed].map(d=>{
+    return [...observed,...proposed].map((d)=>{
       const historical=Number(d.bvp?.atBats??0)>0
-      return{athlete:d.batter,opponent:d.pitcher,
+      return{ athlete:d.batter,opponent:d.pitcher,
         detail:historical?
           d.observations.filter(x=>x.startsWith('BvP registrado:')).join(' · '):
           'Cruce posible con abridor probable, sin turnos BvP comprobados',
@@ -125,7 +150,10 @@ export function visibleMlbBvpDuels(duels:readonly MlbMatchup[],
  * @returns Unique matching fixture or null if absent or ambiguous.
  */
 export function resolveNhlTicketMatch<T extends {
-  id:string;date:string;home:{name:string};away:{name:string}
+  id:string
+  date:string
+  home:{ name:string }
+  away:{ name:string }
 }>(slate:readonly T[],target:Pick<SpecialistFixture,'home'|'away'|'kickoff'>):T|null{
   // Official NHL score feeds may expose unambiguous nicknames only (e.g.
   // "Kraken" vs ESPN "Seattle Kraken"). Use the existing exact NHL franchise
@@ -134,7 +162,7 @@ export function resolveNhlTicketMatch<T extends {
     sameEspnTeam(x.home.name,target.home,'icehockey_nhl')&&
     sameEspnTeam(x.away.name,target.away,'icehockey_nhl')&&
     closeTime(x.date,target.kickoff))
-  return matches.length===1?matches[0]!:null
+  return matches.length===1?(matches[0]??null):null
 }
 
 /**
@@ -150,12 +178,12 @@ export function classifySpecialistCoverage(
   steps:readonly string[],pending:readonly string[],
 ):Pick<SpecialistGate,'status'|'verifiedSteps'|'pendingSteps'|'approvedForBetting'>{
   const reviewed=(level==='A'||level==='B')&&hasTeamEvidence&&steps.length>=2
-  return{status:reviewed?'researched':'incomplete',
+  return{ status:reviewed?'researched':'incomplete',
     verifiedSteps:[...steps],
     pendingSteps:reviewed?[...pending]:[
       'Investigación especializada insuficiente: se requiere expediente individual de ambos rivales',
       ...pending],
-    approvedForBetting:false}
+    approvedForBetting:false }
 }
 const errorResult=(game:SpecialistFixture,message:string):SpecialistGate=>({
   sport:game.sport,league:game.league,eventId:game.eventId,
@@ -194,7 +222,7 @@ export async function investigateTicketSpecialist(
   now=Date.now(),env:NodeJS.ProcessEnv=process.env,
   quotes:MarketOutcome[]=[],
 ):Promise<SpecialistGate>{
-  const base={sport:game.sport,league:game.league,eventId:game.eventId}
+  const base={ sport:game.sport,league:game.league,eventId:game.eventId }
   const eligible=ticketSpecialistSupported(game)
   // Source verification overlaps the specialist: no serial network waterfall.
   // Failures are isolated; absence in a small feed cannot negate an ESPN game.
@@ -229,7 +257,7 @@ export async function investigateTicketSpecialist(
   let nhlTeamShotsAudit:NhlOfficialShots|undefined
   let nhlSkaterImpactAudit:SpecialistGate['nhlSkaterImpactAudit']
   const mark=(key:string,state:StepObservation['state'],detail:string)=>{
-    signals[key]={state,detail}
+    signals[key]={ state,detail }
   }
   const observed=(key:string,yes:boolean,detail:string)=>{
     mark(key,yes?'verified':'missing',detail)
@@ -252,19 +280,19 @@ export async function investigateTicketSpecialist(
         recentResults:d.teams[side].recent.map(x=>x.date+' '+x.opponent+
           ' '+x.pts+'-'+x.allowed+' '+x.homeAway),
         teamStats:d.teams[side].teamStats,
-        players:d.teams[side].roster.map(p=>({name:p.name,role:p.role,
+        players:d.teams[side].roster.map(p=>({ name:p.name,role:p.role,
           dataStatus:p.status,starterConfirmed:p.confirmedOffense||p.confirmedDefense,
-          stats:p.statistics,recent:p.lastGames,splits:[]})),
+          stats:p.statistics,recent:p.lastGames,splits:[] })),
       })
-      teamComparison={home:comparative('home'),away:comparative('away')}
-      playerMatchups=d.matchups.slice(0,16).map(x=>({athlete:x.attacker,
+      teamComparison={ home:comparative('home'),away:comparative('away') }
+      playerMatchups=d.matchups.slice(0,16).map(x=>({ athlete:x.attacker,
         opponent:x.against,detail:'Duelo posicional posible: '+
           x.candidates.slice(0,3).map(p=>p.name+' ('+p.role+')').join(', '),
-        status:'candidate' as const,source:'Roster NFL; sin jugadas directas confirmadas'}))
-      newsFindings=[...d.news.map(x=>({title:x.title,publisher:x.source,
-        publishedAt:x.published,status:'reported-headline' as const})),
-        ...d.editorial.map(x=>({title:x.title,publisher:x.publisher,
-          publishedAt:null,status:'indexed-headline-only' as const}))].slice(0,16)
+        status:'candidate' as const,source:'Roster NFL; sin jugadas directas confirmadas' }))
+      newsFindings=[...d.news.map(x=>({ title:x.title,publisher:x.source,
+        publishedAt:x.published,status:'reported-headline' as const })),
+      ...d.editorial.map(x=>({ title:x.title,publisher:x.publisher,
+        publishedAt:null,status:'indexed-headline-only' as const }))].slice(0,16)
       teams=d.teams.home.roster.length>0&&d.teams.away.roster.length>0
       steps=['Rosters NFL '+d.coverage.verifiedPlayers+' jugadores',
         'Resultados recientes '+d.coverage.formGames+' observaciones',
@@ -282,7 +310,7 @@ export async function investigateTicketSpecialist(
       mark('qb',qb?'verified':
         (['home','away'] as const).every(side=>d.teams[side].roster.some(p=>p.role==='quarterback'))
           ?'partial':'missing',
-        'QB en roster no implica titular confirmado para hoy')
+      'QB en roster no implica titular confirmado para hoy')
       mark('matchups',d.matchups.length?'partial':'missing',
         d.matchups.length+' enfrentamientos de candidatos; disponibilidad actual por confirmar')
       mark('weather',d.weather?.timestamp?'partial':'missing',
@@ -297,28 +325,28 @@ export async function investigateTicketSpecialist(
         ||!closeTime(d.opportunity.scheduledAt,game.kickoff))
         throw Error('NBA/WNBA: identidad u horario del evento no coinciden')
       level=d.coverage.level
-      restHours={home:d.context.restHours.home,away:d.context.restHours.away}
+      restHours={ home:d.context.restHours.home,away:d.context.restHours.away }
       const comparative=(side:'home'|'away'):ComparativeTeam=>({
         name:d.teams[side].name,
         recentResults:d.teams[side].lastGames.map(g=>g.date+' '+g.opponent+
           ' '+g.pts+'-'+g.allowed+' '+g.location),
         teamStats:d.teams[side].teamStats,
-        players:d.teams[side].roster.map(p=>({name:p.name,role:p.position,
+        players:d.teams[side].roster.map(p=>({ name:p.name,role:p.position,
           dataStatus:p.status,starterConfirmed:p.confirmedStarter,
-          stats:p.stats,recent:p.lastGames,splits:p.splits})),
+          stats:p.stats,recent:p.lastGames,splits:p.splits })),
       })
-      teamComparison={home:comparative('home'),away:comparative('away')}
-      playerMatchups=d.matchups.slice(0,16).map(x=>({athlete:x.attacker,
+      teamComparison={ home:comparative('home'),away:comparative('away') }
+      playerMatchups=d.matchups.slice(0,16).map(x=>({ athlete:x.attacker,
         opponent:x.opponents.slice(0,3).map(p=>p.name).join(', '),detail:x.note,
         status:'candidate' as const,
-        source:'Duelo de roster NBA/WNBA, no histórico directo documentado'}))
-      newsFindings=[...d.news.map(x=>({title:x.headline,publisher:x.source,
-        publishedAt:x.published,status:'reported-headline' as const})),
-        ...d.editorial.map(x=>({title:x.headline,publisher:x.publisher,
-          publishedAt:x.date,status:'indexed-headline-only' as const}))].slice(0,16)
+        source:'Duelo de roster NBA/WNBA, no histórico directo documentado' }))
+      newsFindings=[...d.news.map(x=>({ title:x.headline,publisher:x.source,
+        publishedAt:x.published,status:'reported-headline' as const })),
+      ...d.editorial.map(x=>({ title:x.headline,publisher:x.publisher,
+        publishedAt:x.date,status:'indexed-headline-only' as const }))].slice(0,16)
       endpointAudit=[
-        ...d.sources.map(x=>({url:x.url,status:x.status,checkedAt:x.observedAt,
-          detail:x.reason??'ESPN: respuesta y datos clasificados por la fuente'})),
+        ...d.sources.map(x=>({ url:x.url,status:x.status,checkedAt:x.observedAt,
+          detail:x.reason??'ESPN: respuesta y datos clasificados por la fuente' })),
         ...(['home','away'] as const).flatMap(side=>d.teams[side].sourceCoverage.map(x=>({
           url:x.endpoint,checkedAt:d.checkedAt,
           status:x.status==='available'?'verified' as const:
@@ -337,11 +365,11 @@ export async function investigateTicketSpecialist(
         homeAwaySplitsFound:observedPlayers.filter(p=>
           p.splits.some(x=>/home|local/iu.test(x.name))&&
           p.splits.some(x=>/away|road|visit/iu.test(x.name))).length,
-        note:'Cada jugador contiene hasta 20 partidos y sus splits por sede; '+ 
+        note:'Cada jugador contiene hasta 20 partidos y sus splits por sede; '+
           'una respuesta vacía no se declara verificada.',
       }
-      rosterIds={home:new Set(d.teams.home.roster.map(p=>p.id)),
-        away:new Set(d.teams.away.roster.map(p=>p.id))}
+      rosterIds={ home:new Set(d.teams.home.roster.map(p=>p.id)),
+        away:new Set(d.teams.away.roster.map(p=>p.id)) }
       steps=['Jugadores en roster '+d.coverage.players,
         'Resultados recientes '+d.coverage.formGames,
         'Quintetos confirmados '+d.coverage.starters+'/10',
@@ -383,21 +411,21 @@ export async function investigateTicketSpecialist(
         name:d.teams[side].name,
         recentResults:d.teams[side].recent.map(g=>g.date+' '+g.opponent+
           ' '+g.scored+'-'+g.allowed+' '+g.homeAway),
-        teamStats:[{name:'récord publicado',value:d.teams[side].record.join('; ')}],
-        players:d.teams[side].roster.map(p=>({name:p.name,role:p.position,
+        teamStats:[{ name:'récord publicado',value:d.teams[side].record.join('; ') }],
+        players:d.teams[side].roster.map(p=>({ name:p.name,role:p.position,
           dataStatus:'plantilla publicada; lesiones en informe aparte',
           starterConfirmed:p.confirmedStarter,
-          stats:p.facts.map(f=>({name:f.label,value:f.value})),recent:[],splits:[]})),
+          stats:p.facts.map(f=>({ name:f.label,value:f.value })),recent:[],splits:[] })),
       })
-      teamComparison={home:comparativeSoccer('home'),away:comparativeSoccer('away')}
-      playerMatchups=d.duels.slice(0,16).map(x=>({athlete:x.attacker,
+      teamComparison={ home:comparativeSoccer('home'),away:comparativeSoccer('away') }
+      playerMatchups=d.duels.slice(0,16).map(x=>({ athlete:x.attacker,
         opponent:x.opponents.slice(0,3).map(p=>p.name).join(', '),
         detail:x.limitations.slice(0,2).join('; '),status:'candidate' as const,
-        source:'Fútbol: formación de roster, sin enfrentamiento directo comprobado'}))
-      newsFindings=[...d.headlines.map(x=>({title:x.title,publisher:x.source,
-        publishedAt:x.published,status:'reported-headline' as const})),
-        ...d.editorial.map(x=>({title:x.title,publisher:x.publisher,
-          publishedAt:x.published,status:'indexed-headline-only' as const}))].slice(0,16)
+        source:'Fútbol: formación de roster, sin enfrentamiento directo comprobado' }))
+      newsFindings=[...d.headlines.map(x=>({ title:x.title,publisher:x.source,
+        publishedAt:x.published,status:'reported-headline' as const })),
+      ...d.editorial.map(x=>({ title:x.title,publisher:x.publisher,
+        publishedAt:x.published,status:'indexed-headline-only' as const }))].slice(0,16)
       teams=d.teams.home.roster.length>0&&d.teams.away.roster.length>0
       steps=['Jugadores disponibles '+d.coverage.players,
         'Resultados recientes '+d.coverage.recentGames,
@@ -408,8 +436,8 @@ export async function investigateTicketSpecialist(
       // chronological, venue-aware results instead of adding unsupported
       // calls to an xG vendor for leagues it does not cover.
       soccerDrawAudit=assessSoccerDrawRisk({
-        home:{name:d.teams.home.name,recent:d.teams.home.recent},
-        away:{name:d.teams.away.name,recent:d.teams.away.recent},
+        home:{ name:d.teams.home.name,recent:d.teams.home.recent },
+        away:{ name:d.teams.away.name,recent:d.teams.away.recent },
         kickoff:d.fixture.scheduledAt,statistics:d.teamStatistics,
       })
       steps.push(...soccerDrawAudit.indicators)
@@ -431,7 +459,7 @@ export async function investigateTicketSpecialist(
         'Bajas observadas; sin reporte completo de ambos clubes no se certifica disponibilidad')
       mark('draw',soccerDrawAudit.status==='assessed'?'verified':
         soccerDrawAudit.status==='partial'?'partial':'missing',
-        'Análisis independiente de empate: '+soccerDrawAudit.status+
+      'Análisis independiente de empate: '+soccerDrawAudit.status+
         ' · '+soccerDrawAudit.tier+' · promedio histórico '+
         (soccerDrawAudit.averageHistoricalDrawPct??'?')+
         '%. No es una probabilidad calibrada ni acredita cuotas 1X2')
@@ -464,24 +492,24 @@ export async function investigateTicketSpecialist(
         throw Error('NHL: informe de porteros pertenece a otro partido; datos descartados')
       level=d.opportunity.decision==='investigate'?'B':'C'
       teams=d.players.home.length>0&&d.players.away.length>0
-      restHours={home:d.form.home?.restHours??null,away:d.form.away?.restHours??null}
+      restHours={ home:d.form.home?.restHours??null,away:d.form.away?.restHours??null }
       const comparative=(side:'home'|'away'):ComparativeTeam=>({
         name:side==='home'?game.home:game.away,
         recentResults:(d.form[side]?.last10??[]).map(g=>g.date+' '+g.opponent+
           ' '+g.goalsFor+'-'+g.goalsAgainst+' '+g.location+' '+g.outcome),
         teamStats:[
-          {name:'Power play %',value:String(d.specialTeams[side].powerPlayPct??'no disponible')},
-          {name:'Penalty kill %',value:String(d.specialTeams[side].penaltyKillPct??'no disponible')},
+          { name:'Power play %',value:String(d.specialTeams[side].powerPlayPct??'no disponible') },
+          { name:'Penalty kill %',value:String(d.specialTeams[side].penaltyKillPct??'no disponible') },
           ...Object.entries(d.officialShots[side]).map(([name,value])=>({
-            name,value:value===null?'no disponible':String(value)})),
+            name,value:value===null?'no disponible':String(value) })),
         ],
-        players:d.players[side].map(p=>({name:p.name,role:p.role,
+        players:d.players[side].map(p=>({ name:p.name,role:p.role,
           dataStatus:'estadísticas de roster; disponibilidad física no inferida',
           starterConfirmed:p.starterConfirmed,
-          stats:Object.entries(p.stats).map(([name,value])=>({name,value})),
-          recent:p.last5.map(g=>({name:g.date,value:g.summary})),splits:[]})),
+          stats:Object.entries(p.stats).map(([name,value])=>({ name,value })),
+          recent:p.last5.map(g=>({ name:g.date,value:g.summary })),splits:[] })),
       })
-      teamComparison={home:comparative('home'),away:comparative('away')}
+      teamComparison={ home:comparative('home'),away:comparative('away') }
       playerMatchups=d.possibleMatchups.slice(0,14).map(x=>({
         athlete:x.attacker,opponent:x.againstGoalies.join(', '),
         detail:'Candidatos según roster; sin enfrentamiento histórico publicado',
@@ -512,15 +540,15 @@ export async function investigateTicketSpecialist(
       nhlStarterAudit=starterReport
       nhlScratchAudit=scratchReport
       endpointAudit??=[]
-      endpointAudit.push({url:nhlStarterAudit.url,
+      endpointAudit.push({ url:nhlStarterAudit.url,
         status:nhlStarterAudit.state==='confirmed'?'verified':
           nhlStarterAudit.state==='unavailable'?'error':'empty',
-        checkedAt:nhlStarterAudit.checkedAt,detail:nhlStarterAudit.note})
-      endpointAudit.push({url:nhlScratchAudit.url,
+        checkedAt:nhlStarterAudit.checkedAt,detail:nhlStarterAudit.note })
+      endpointAudit.push({ url:nhlScratchAudit.url,
         status:nhlScratchAudit.state==='observed'?'verified':
           nhlScratchAudit.state==='unavailable'?'error':'empty',
         checkedAt:nhlScratchAudit.checkedAt,
-        detail:nhlScratchAudit.note+'; jamás confirma la planilla final'})
+        detail:nhlScratchAudit.note+'; jamás confirma la planilla final' })
       pending=nhlStarterAudit.state==='confirmed'?
         d.missingEvidence.filter(x=>!/Ningún portero confirmado/iu.test(x)):
         d.missingEvidence
@@ -542,11 +570,11 @@ export async function investigateTicketSpecialist(
       observed('rosters',teams,'Jugadores NHL por club')
       mark('goalies',nhlStarterAudit.state==='confirmed'?'verified':
         d.goalieCandidates.home.length&&d.goalieCandidates.away.length?'partial':'missing',
-        nhlStarterAudit.state==='confirmed'?
-          'NHL oficial: local '+nhlStarterAudit.homeGoalie+
+      nhlStarterAudit.state==='confirmed'?
+        'NHL oficial: local '+nhlStarterAudit.homeGoalie+
           ' · visitante '+nhlStarterAudit.awayGoalie+
           '; titulares explícitos antes del inicio, sujetos a cambio de última hora':
-          'Porteros sin confirmación oficial: '+nhlStarterAudit.note)
+        'Porteros sin confirmación oficial: '+nhlStarterAudit.note)
       // Expected goals and GSAx are different from NHL shots and save percentage.
       // Keep the unobserved private metric missing; the compact research
       // checklist treats it as an advanced uncertainty, not a hard stop.
@@ -588,32 +616,32 @@ export async function investigateTicketSpecialist(
         name:match[side].name,
         recentResults:(d.teamForm[side]?.lastResults??[]).map(g=>g.date+' '+
           g.opponentId+' '+g.scored+'-'+g.allowed+' '+g.side),
-        teamStats:d.seasonRecord[side]?[{name:'season wins',value:String(d.seasonRecord[side]!.wins)},
-          {name:'season losses',value:String(d.seasonRecord[side]!.losses)}]:[],
-        players:d.rosters[side].map(p=>({name:p.name,role:p.role+' '+p.position,
+        teamStats:d.seasonRecord[side]?[{ name:'season wins',value:String(d.seasonRecord[side].wins) },
+          { name:'season losses',value:String(d.seasonRecord[side].losses) }]:[],
+        players:d.rosters[side].map(p=>({ name:p.name,role:p.role+' '+p.position,
           dataStatus:p.evidence+'; lesiones y alineación por confirmar',
           starterConfirmed:p.lineupConfirmed,
-          stats:Object.entries(p.season).map(([name,value])=>({name,value})),
-          recent:[...Object.entries(p.lastFive).map(([name,value])=>({name,value})),
-            ...p.recentStarts.slice(0,3).map(g=>({name:g.date+' start',
-              value:g.innings+' IP; '+g.pitches+' pitches'})),
-            ...p.reliefUsage72h.slice(0,3).map(g=>({name:g.date+' bullpen',
-              value:g.innings+' IP; '+g.pitches+' pitches'}))],splits:[]})),
+          stats:Object.entries(p.season).map(([name,value])=>({ name,value })),
+          recent:[...Object.entries(p.lastFive).map(([name,value])=>({ name,value })),
+            ...p.recentStarts.slice(0,3).map(g=>({ name:g.date+' start',
+              value:g.innings+' IP; '+g.pitches+' pitches' })),
+            ...p.reliefUsage72h.slice(0,3).map(g=>({ name:g.date+' bullpen',
+              value:g.innings+' IP; '+g.pitches+' pitches' }))],splits:[] })),
       })
-      teamComparison={home:comparativeMlb('home'),away:comparativeMlb('away')}
-      playerMatchups=d.matchups.slice(0,18).map(x=>({athlete:x.batter,
+      teamComparison={ home:comparativeMlb('home'),away:comparativeMlb('away') }
+      playerMatchups=d.matchups.slice(0,18).map(x=>({ athlete:x.batter,
         opponent:x.pitcher,detail:x.bvp?Object.entries(x.bvp).map(([key,value])=>
           key+': '+value).join('; '):x.observations.slice(0,2).join('; '),
         status:x.bvp?'observed' as const:'candidate' as const,
         source:x.bvp?'MLB Stats API · enfrentamiento BvP observado':
-          'Cruce de rol bateador-lanzador, historial BvP no disponible'}))
+          'Cruce de rol bateador-lanzador, historial BvP no disponible' }))
       playerMatchups=visibleMlbBvpDuels(d.matchups,
         new Set(d.rosters.home.filter(p=>p.role==='batter').map(p=>p.id)),
         new Set(d.rosters.away.filter(p=>p.role==='batter').map(p=>p.id)))
-      newsFindings=[...d.news.map(x=>({title:x.headline,publisher:x.source,
-        publishedAt:x.published,status:'reported-headline' as const})),
-        ...d.externalHeadlines.map(x=>({title:x.headline,publisher:x.source,
-          publishedAt:x.published,status:'indexed-headline-only' as const}))].slice(0,16)
+      newsFindings=[...d.news.map(x=>({ title:x.headline,publisher:x.source,
+        publishedAt:x.published,status:'reported-headline' as const })),
+      ...d.externalHeadlines.map(x=>({ title:x.headline,publisher:x.source,
+        publishedAt:x.published,status:'indexed-headline-only' as const }))].slice(0,16)
       teams=d.rosters.home.length>0&&d.rosters.away.length>0
       steps=['Abridores '+Number(d.starters.home!==null&&d.starters.away!==null)+'/1 pareja',
         'Rosters '+(d.rosters.home.length+d.rosters.away.length),
@@ -642,7 +670,7 @@ export async function investigateTicketSpecialist(
         'Líneas cotejadas; condiciones del mercado por confirmar')
     }else if(game.sport==='tennis'&&(game.league==='atp'||game.league==='wta')){
       specialist='Tenis: superficie, servicio/devolución, fatiga y H2H'
-      const tour=game.league as TennisTour
+      const tour=game.league
       const slate=await tennisSlate(tour,game.date,fetcher,now,env)
       const match=slate.matches.find(x=>x.eventId===game.eventId&&
         closeTime(x.start,game.kickoff))
@@ -651,17 +679,17 @@ export async function investigateTicketSpecialist(
       level=d.coverage.level
       const comparativeTennis=(index:0|1):ComparativeTeam=>{
         const player=d.players[index]
-        return{name:player.player.name,
+        return{ name:player.player.name,
           recentResults:player.lastMatches.map(g=>g.date+' '+g.opponent+' '+g.result),
-          teamStats:[{name:'ranking',value:String(player.player.ranking??'no verificado')},
-            {name:'superficie',value:match.surface??'no verificada'}],
-          players:[{name:player.player.name,role:'singles',
+          teamStats:[{ name:'ranking',value:String(player.player.ranking??'no verificado') },
+            { name:'superficie',value:match.surface??'no verificada' }],
+          players:[{ name:player.player.name,role:'singles',
             dataStatus:player.profileAvailable?'perfil observado':'perfil incompleto',
             starterConfirmed:false,stats:player.statistics,recent:player.lastMatches.map(g=>({
-              name:g.date,value:g.opponent+' '+g.result})),splits:[]}],
+              name:g.date,value:g.opponent+' '+g.result })),splits:[] }],
         }
       }
-      teamComparison={home:comparativeTennis(0),away:comparativeTennis(1)}
+      teamComparison={ home:comparativeTennis(0),away:comparativeTennis(1) }
       teams=d.players.every(x=>x.profileAvailable)
       steps=['Superficie verificada '+String(d.coverage.surfaceObserved),
         'Rankings verificados '+d.coverage.rankCount+'/2',
@@ -690,66 +718,66 @@ export async function investigateTicketSpecialist(
       if(!injury){
         pending.push('ESPN lesiones: lectura fallida; conservar expediente deportivo')
       }else{
-      injuryAudit=injury
-      if(injury.status==='verified'||injury.status==='partial'){
+        injuryAudit=injury
+        if(injury.status==='verified'||injury.status==='partial'){
         // A feed can identify reported injuries, but never guarantees a final
         // inactive list, starting lineup or availability at tipoff/kickoff.
-        mark('injuries','partial',
-          'ESPN reporte bilateral '+injury.status+
+          mark('injuries','partial',
+            'ESPN reporte bilateral '+injury.status+
           ' · '+(injury.feedUpdatedAt??'sin hora')+
           ' · local '+injury.home.injuries.length+' y visitante '+
           injury.away.injuries.length+' registros; sin confirmar quinteto final')
-        // ESPN day-to-day/questionable is an uncertain availability report,
-        // never a confirmed absence or a definitive NBA/NFL inactive list.
-        const injured=[...injury.home.injuries,...injury.away.injuries]
-        // ESPN's league feed can include a past transaction, a player outside
-        // today's active roster or ambiguous team affiliation. Preserve every
-        // original record in injuryAudit but do not promote it to a confirmed
-        // absence for the selected team's current roster.
-        const unmatched=rosterIds?(['home','away'] as const).flatMap(side=>
-          injury[side].injuries.filter(x=>!x.athleteId||
-            !rosterIds![side].has(x.athleteId))):[]
-        if(unmatched.length){
-          injury.notes.push('ESPN lesiones: '+unmatched.length+
+          // ESPN day-to-day/questionable is an uncertain availability report,
+          // never a confirmed absence or a definitive NBA/NFL inactive list.
+          const injured=[...injury.home.injuries,...injury.away.injuries]
+          // ESPN's league feed can include a past transaction, a player outside
+          // today's active roster or ambiguous team affiliation. Preserve every
+          // original record in injuryAudit but do not promote it to a confirmed
+          // absence for the selected team's current roster.
+          const unmatched=rosterIds?(['home','away'] as const).flatMap(side=>
+            injury[side].injuries.filter(x=>!x.athleteId||
+            !rosterIds[side].has(x.athleteId))):[]
+          if(unmatched.length){
+            injury.notes.push('ESPN lesiones: '+unmatched.length+
             ' registros NO conciliados con roster de ambos clubes; '+
             'conservar como referencia, NO usarlos como bajas confirmadas')
-          pending.push('Conciliación de lesiones pendiente: '+unmatched.length+
+            pending.push('Conciliación de lesiones pendiente: '+unmatched.length+
             ' atletas fuera del roster vigente o sin ID verificado')
-        }
-        const verifiedRosterInjuries=rosterIds?injured.filter(x=>
-          (injury.home.injuries.includes(x)&&x.athleteId&&rosterIds!.home.has(x.athleteId))||
-          (injury.away.injuries.includes(x)&&x.athleteId&&rosterIds!.away.has(x.athleteId))):injured
-        // Injury feeds often omit a healthy/opponent team entirely. Preserve
-        // independently matched rows for either side; a missing team group is
-        // NOT proof that the opponent has zero injuries.
-        if(rosterIds&&(injury.home.matched||injury.away.matched)){
-          const lean=(rows:typeof verifiedRosterInjuries)=>rows.map(x=>({
-            athlete:x.athlete,status:x.status,reportedAt:x.reportedAt,
-          }))
-          rosterMatchedInjuries={
-            home:lean(verifiedRosterInjuries.filter(x=>injury.home.injuries.includes(x))),
-            away:lean(verifiedRosterInjuries.filter(x=>injury.away.injuries.includes(x))),
           }
-        }
-        const note=verifiedRosterInjuries.slice(0,8).map(x=>x.athlete+' ('+x.status+
+          const verifiedRosterInjuries=rosterIds?injured.filter(x=>
+            (injury.home.injuries.includes(x)&&x.athleteId&&rosterIds.home.has(x.athleteId))||
+          (injury.away.injuries.includes(x)&&x.athleteId&&rosterIds.away.has(x.athleteId))):injured
+          // Injury feeds often omit a healthy/opponent team entirely. Preserve
+          // independently matched rows for either side; a missing team group is
+          // NOT proof that the opponent has zero injuries.
+          if(rosterIds&&(injury.home.matched||injury.away.matched)){
+            const lean=(rows:typeof verifiedRosterInjuries)=>rows.map(x=>({
+              athlete:x.athlete,status:x.status,reportedAt:x.reportedAt,
+            }))
+            rosterMatchedInjuries={
+              home:lean(verifiedRosterInjuries.filter(x=>injury.home.injuries.includes(x))),
+              away:lean(verifiedRosterInjuries.filter(x=>injury.away.injuries.includes(x))),
+            }
+          }
+          const note=verifiedRosterInjuries.slice(0,8).map(x=>x.athlete+' ('+x.status+
           ', '+(x.reportedAt??'sin fecha')+')').join('; ')
-        const detail='ESPN '+injury.source+'; local '+
+          const detail='ESPN '+injury.source+'; local '+
           injury.home.injuries.length+', visitante '+
           injury.away.injuries.length+'; '+note
-        if(game.sport==='basketball'){
-          mark('B08','partial',detail+
+          if(game.sport==='basketball'){
+            mark('B08','partial',detail+
             '; pendiente parte oficial NBA/WNBA y efecto en rotación')
-          mark('U05','partial',detail+
+            mark('U05','partial',detail+
             '; pendiente confirmación de quinteto y minutos')
-        }
-        steps.push('ESPN lesiones '+injury.status+': local '+
+          }
+          steps.push('ESPN lesiones '+injury.status+': local '+
           injury.home.injuries.length+' · visitante '+injury.away.injuries.length+
           ' · fuente '+injury.source)
-        for(const item of verifiedRosterInjuries.slice(0,12))
-          steps.push('ESPN baja · '+item.team+' · '+item.athlete+
+          for(const item of verifiedRosterInjuries.slice(0,12))
+            steps.push('ESPN baja · '+item.team+' · '+item.athlete+
             ' · '+item.status+' · '+(item.reportedAt??'sin fecha'))
-      }else pending.push('ESPN lesiones '+injury.status+': '+injury.source)
-      pending.push(...injury.notes.slice(0,4))
+        }else pending.push('ESPN lesiones '+injury.status+': '+injury.source)
+        pending.push(...injury.notes.slice(0,4))
       }
     }
     const freeInjuryChecks=await freeInjuryTask
@@ -757,11 +785,11 @@ export async function investigateTicketSpecialist(
       endpointAudit??=[]
       for(const check of freeInjuryChecks){
         const counted=check.players.length
-        endpointAudit.push({url:check.reportUrl??check.url,checkedAt:new Date(now).toISOString(),
+        endpointAudit.push({ url:check.reportUrl??check.url,checkedAt:new Date(now).toISOString(),
           status:check.state==='matched'||check.state==='linked'?'verified':
             check.state==='unavailable'?'error':'empty',
           detail:check.provider+': '+check.note+'; jugadores '+counted+
-            '. Esta lectura NO confirma el quinteto titular ni el estado final.'})
+            '. Esta lectura NO confirma el quinteto titular ni el estado final.' })
         if(check.state==='linked'){
           steps.push('NBA parte oficial fechado identificado: '+check.reportUrl)
           pending.push('Leer y conciliar PDF NBA oficial antes del inicio: '+check.reportUrl)
@@ -789,23 +817,23 @@ export async function investigateTicketSpecialist(
       pending.push('Pasos obligatorios sin cerrar ('+
         checklist.criticalPending.length+'): '+
         checklist.criticalPending.slice(0,3).join('; '))
-    return{...base,specialist,...classifySpecialistCoverage(level,teams,steps,pending),
-      sourceChecks,checklist,...(injuryAudit?{injuryAudit}:{}),
-      ...(rosterMatchedInjuries?{rosterMatchedInjuries}:{}),
-      ...(restHours?{restHours}:{}),
-      ...(teamComparison?{teamComparison}:{}),
-      ...(newsFindings?{newsFindings}:{}),
-      ...(playerMatchups?{playerMatchups}:{}),
-      ...(soccerDrawAudit?{soccerDrawAudit}:{}),
-      ...(nhlStarterAudit?{nhlStarterAudit}:{}),
-      ...(nhlScratchAudit?{nhlScratchAudit}:{}),
-      ...(nhlGoalieFormAudit?{nhlGoalieFormAudit}:{}),
-      ...(nhlTeamShotsAudit?{nhlTeamShotsAudit}:{}),
-      ...(nhlSkaterImpactAudit?{nhlSkaterImpactAudit}:{}),
-      ...(freeInjuryChecks.length?{freeInjuryChecks}:{}),
-      ...(endpointAudit?{endpointAudit}:{}),
-      ...(playerHistoryAudit?{playerHistoryAudit}:{}),
-      checkedAt:new Date(now).toISOString()}
+    return{ ...base,specialist,...classifySpecialistCoverage(level,teams,steps,pending),
+      sourceChecks,checklist,...(injuryAudit?{ injuryAudit }:{}),
+      ...(rosterMatchedInjuries?{ rosterMatchedInjuries }:{}),
+      ...(restHours?{ restHours }:{}),
+      ...(teamComparison?{ teamComparison }:{}),
+      ...(newsFindings?{ newsFindings }:{}),
+      ...(playerMatchups?{ playerMatchups }:{}),
+      ...(soccerDrawAudit?{ soccerDrawAudit }:{}),
+      ...(nhlStarterAudit?{ nhlStarterAudit }:{}),
+      ...(nhlScratchAudit?{ nhlScratchAudit }:{}),
+      ...(nhlGoalieFormAudit?{ nhlGoalieFormAudit }:{}),
+      ...(nhlTeamShotsAudit?{ nhlTeamShotsAudit }:{}),
+      ...(nhlSkaterImpactAudit?{ nhlSkaterImpactAudit }:{}),
+      ...(freeInjuryChecks.length?{ freeInjuryChecks }:{}),
+      ...(endpointAudit?{ endpointAudit }:{}),
+      ...(playerHistoryAudit?{ playerHistoryAudit }:{}),
+      checkedAt:new Date(now).toISOString() }
   }catch(error){
     return errorResult(game,(error instanceof Error?error.message:String(error)))
   }
@@ -834,12 +862,12 @@ export async function investigateTicketSpecialists(
     // Preserve the provider's own timeout AND the ticket-wide leg budget.
     const guardedFetch:typeof fetch=(input,init)=>{
       const signal=init?.signal?AbortSignal.any([init.signal,controller.signal]):controller.signal
-      return fetcher(input,{...init,signal})
+      return fetcher(input,{ ...init,signal })
     }
     try{
       const result=await Promise.race([
         investigateTicketSpecialist(game,guardedFetch,now,env,quotes),
-        new Promise<SpecialistGate>(resolve=>{
+        new Promise<SpecialistGate>((resolve)=>{
           timer=setTimeout(()=>{
             controller.abort()
             resolve(errorResult(game,'Límite de investigación ('+deadlineMs+
@@ -859,13 +887,13 @@ export async function investigateTicketSpecialists(
         const signal=init?.signal?
           AbortSignal.any([init.signal,fallbackController.signal]):
           fallbackController.signal
-        return fetcher(input,{...init,signal})
+        return fetcher(input,{ ...init,signal })
       }
       let rescueTimer:ReturnType<typeof setTimeout>|undefined
       try{
         const injury=await Promise.race([
           fetchEspnInjuryBackup(game,rescueFetch,now).catch(()=>null),
-          new Promise<null>(resolve=>{
+          new Promise<null>((resolve)=>{
             rescueTimer=setTimeout(()=>{
               fallbackController.abort()
               resolve(null)
@@ -874,7 +902,7 @@ export async function investigateTicketSpecialists(
         ])
         if(!injury||!['verified','partial'].includes(injury.status))
           return result
-        return{...result,status:'incomplete',
+        return{ ...result,status:'incomplete',
           specialist:game.sport+' · datos parciales recuperados',
           verifiedSteps:['ESPN reporte de lesiones '+injury.status+
             ' · local '+injury.home.injuries.length+
@@ -882,7 +910,7 @@ export async function investigateTicketSpecialists(
           pendingSteps:[...result.pendingSteps,
             'Investigar roster, titulares y métricas restantes sin descartar el parte ESPN',
             ...injury.notes.slice(0,3)],
-          injuryAudit:injury,approvedForBetting:false}
+          injuryAudit:injury,approvedForBetting:false }
       }finally{
         if(rescueTimer!==undefined)clearTimeout(rescueTimer)
       }
