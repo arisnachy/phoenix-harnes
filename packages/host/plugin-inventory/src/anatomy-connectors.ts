@@ -157,10 +157,11 @@ export function readAnatomyConnectors():AnatomyConnectorSnapshot{
   ]
   const b=m.bootstrap
   const current = b?.current
-  const progress=b?.component==='all'&&typeof b.completed==='number'&&b.total===7?
-    { completed:Math.max(0,Math.min(7,b.completed)),total:7,
-      ...(current !== undefined && valid(current) ? { current } : {}),
-      status: b.status === 'running' || b.status === 'error' ? b.status : 'finished' as const }:undefined
+  const progress: AnatomyConnectorSnapshot['progress'] =
+    b?.component === 'all' && typeof b.completed === 'number' && b.total === 7 ?
+      { completed:Math.max(0,Math.min(7,b.completed)),total:7,
+        ...(current !== undefined && valid(current) ? { current } : {}),
+        status: b.status === 'running' || b.status === 'error' ? b.status : 'finished' } : undefined
   return { entries,running:lockAlive(),readyCount:entries.filter(x=>x.installed).length,
     ...(progress?{ progress }:{}),clinicalValidation:'not-validated' }
 }
