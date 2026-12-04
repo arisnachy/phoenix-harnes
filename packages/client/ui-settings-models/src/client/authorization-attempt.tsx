@@ -467,7 +467,7 @@ export function AuthorizationAttemptProgress(props: {
         <div className={styles['authorizationPrompt']}>
           <p>{attempt.prompt.message}</p>
           {attempt.prompt.options.map(option => (
-            <button key={option.id} type="button" className={styles['secondaryButton']} onClick={() => props.submitAnswer(option.id)}>{option.label}</button>
+            <button key={option.id} type="button" className={styles['secondaryButton']} onClick={() => { props.submitAnswer(option.id) }}>{option.label}</button>
           ))}
         </div>
       ) : (
@@ -496,7 +496,7 @@ export function AuthorizationAttemptProgress(props: {
                 />
               )}
           </label>
-          <button type="button" className={styles['secondaryButton']} disabled={antigravity && props.answer.trim() === ''} onClick={() => props.submitAnswer()}>{antigravity && attempt.prompt.kind === 'secret' ? 'Completar autenticación' : props.t('continueAuthorization')}</button>
+          <button type="button" className={styles['secondaryButton']} disabled={antigravity && props.answer.trim() === ''} onClick={() => { props.submitAnswer() }}>{antigravity && attempt.prompt.kind === 'secret' ? 'Completar autenticación' : props.t('continueAuthorization')}</button>
         </div>
       )}
       {attempt.status === 'pending'
