@@ -1,18 +1,20 @@
-# Phoenix Geo Intelligence — contrato de UI integrada (v1)
+# Phoenix Geo Intelligence: Integrated UI contract (v1)
 
-**Estado:** base cartográfica nativa UI v1. No implica geocodificación, enrutamiento ni análisis espacial de servidor. Forma parte de Phoenix Universal Mission Engine; no es una aplicación separada.
+English | [中文](phoenix-geo-intelligence.zh.md)
 
-## Entrega cartográfica nativa con herramienta real
+**Status:** Native mapping UI v1. This does not provide server-side geocoding, routing, or spatial analysis. It is part of Phoenix Universal Mission Engine, not a separate application.
 
-El motor contiene el visor React `GeoMap`, pero un mapa NO se publica simplemente porque la respuesta de Kira afirme que existe. Para geografías reales, Kira llama a `phoenix_geo_map` con `title`, `map.source` y capas WGS84 verificadas. El resultado proyecta un artefacto persistente con MIME `application/vnd.phoenix.geo+json` dentro del chat; utiliza el mismo visor que los bloques `generative-ui`. El recibo `artifactId` confirma emisión del contrato, **no** un clic ni una captura de pantalla del cliente.
+## Native map delivery through a real tool
 
-No usar `phoenix_scene_map` para República Dominicana o mapas reales. Si una investigación no ofrece coordenadas verificables ni estadísticas territoriales comparables, Kira debe declarar esa limitación y no inventar puntos, polígonos, tasas provinciales o clasificaciones. En particular, resultados de una muestra local de hipertensión no representan automáticamente el conjunto de una provincia.
+The engine includes the React `GeoMap` viewer, but it does not publish a map just because Kira says one exists. For real geography, Kira calls `phoenix_geo_map` with `title`, `map.source`, and verified WGS84 layers. The result projects a persistent artifact into chat with MIME type `application/vnd.phoenix.geo+json`, using the same viewer as `generative-ui` blocks. The `artifactId` receipt confirms that the tool emitted the artifact contract, **not** that anyone clicked it or that the client captured a screenshot.
 
-El aviso de falta de mapa en el chat distingue un posible artefacto separado de la falta de un bloque dentro del propio mensaje. Su botón solicita `phoenix_geo_map` para geografía real y `phoenix_scene_map` únicamente para mundos ficticios.
+Do not use `phoenix_scene_map` for the Dominican Republic or other real maps. If research supplies neither verifiable coordinates nor comparable regional statistics, Kira must disclose the limitation and not invent points, polygons, provincial rates, or rankings. In particular, a local hypertension sample does not automatically represent the entire province.
 
-## Generación desde Kira
+The chat's missing-map notice distinguishes a possible standalone artifact from a missing block in the message itself. Its button requests `phoenix_geo_map` for real geography and `phoenix_scene_map` only for fictional worlds.
 
-Cuando haya **coordenadas verificadas** y el usuario requiera una visualización espacial, Kira puede entregar un bloque de código **generative-ui**:
+## Generating a map from Kira
+
+When **verified coordinates** are available and the user needs a spatial visualization, Kira can return a **generative-ui** code block:
 
 ```generative-ui
 {
@@ -41,34 +43,33 @@ Cuando haya **coordenadas verificadas** y el usuario requiera una visualización
 }
 ```
 
-Solo se aceptan `geo_map` validos. Coordenadas y geometrías se expresan en orden **[longitud, latitud] (WGS84)**; la vista se define con `center: {lng,lat}`. Capas: `points`, `line`, `polygon`, `heat`. `heat` v1 es simbología circular, no interpolación de densidad. El mapa real ofrece zoom, desplazamiento, visibilidad de capas, selección, etiquetas, contexto hacia el compositor de Kira y exportaciones GeoJSON, CSV y SVG vectorial. El SVG carece de basemap raster y declara esa limitación para prevenir confusiones en informes.
+Only valid `geo_map` specifications are accepted. Coordinates and geometries use **[longitude, latitude] (WGS84)** order; the view is set with `center: {lng,lat}`. Layers: `points`, `line`, `polygon`, and `heat`. In v1, `heat` represents values with circles, not density interpolation. Real maps support zooming, panning, layer visibility, selection, labels, sending context to Kira's composer, and exports as GeoJSON, CSV, and vector SVG. The SVG has no raster basemap and states this limitation to prevent misleading reports.
 
-`conversationId` **debe** ser el ID real y estable del contexto conversacional; jamás reutilizar uno genérico entre sesiones. Persiste únicamente el centro y el zoom localmente bajo una clave aislada por conversación y mapa. La especificación es parte del propio mensaje, por lo que permanece en el historial y puede ser regenerada. Los datos se obtienen de documentos o conectores mediante las herramientas existentes: no deben inventarse lugares, cifras ni rutas.
+`conversationId` **must** be the real, stable ID of the conversational context. Never reuse a generic ID across sessions. Only map center and zoom persist locally, under a key isolated by conversation and map. The specification is part of the message, so it remains in history and can be regenerated. Existing tools retrieve data from documents or connectors; do not invent places, figures, or routes.
 
-Para informes académicos, exportar SVG y adjuntar leyenda completa, fuente, fecha, unidad, sistema de coordenadas y método. Los informes se componen mediante el flujo editorial/PDF existente; el componente no asegura generar PDF por sí solo. Se prioriza SVG de geometrías y GeoJSON para reproducibilidad.
+For academic reports, export SVG and attach the full legend, source, date, unit, coordinate system, and method. Use the existing editorial and PDF workflow to compose reports; the component itself does not guarantee PDF generation. Prefer vector geometry SVG and GeoJSON for reproducibility.
 
-## Límites y extensiones
+## Limits and extensions
 
-- Primer render sin nueva dependencia npm, teselas raster de OpenStreetMap sujetas a su política, atribución visible y sin descarga offline. Para uso comercial intenso, configurar un proveedor licenciado o un servidor propio antes de producción.
-- Carga máxima 12 capas / 3 000 geometrías / 400 vértices por entidad. Agregaciones extensas: backend futuro con PostGIS/H3/deck.gl, no ejecutarlas silenciosamente en el navegador.
-- La interacción no otorga a los modelos permisos ni acceso a ubicación del dispositivo. Selección solo añade texto al compositor, sin acciones silenciosas.
-- Acceso espacial y geocodificación externos solo con proveedores autorizados, consentimiento y trazabilidad. Evitar identificar pacientes mediante puntos o áreas pequeñas.
-- Roadmap pendiente: motor geocodificador, ruteo/isócronas, estadísticas espaciales agregadas, exportador de PDF integrado, mapas 3D/PMTiles, capas temporales e integración bidireccional con datasets persistentes del host.
+- No new npm dependency for the initial render. OpenStreetMap raster tiles are subject to its use policy, with visible attribution and no offline downloading. Configure a licensed provider or a self-hosted server before production for intensive commercial use.
+- The limits are 12 layers, 3,000 geometries, and 400 vertices per feature. Large aggregations belong in a future backend using PostGIS, H3, or deck.gl; do not run them silently in the browser.
+- Map interaction does not grant models new permissions or access to the device's location. Selection only adds text to the composer; it does not silently trigger actions.
+- External spatial access and geocoding require authorized providers, consent, and traceability. Avoid identifying patients through precise points or small areas.
+- Pending work includes a geocoding engine, routing and isochrones, aggregated spatial statistics, integrated PDF export, 3D maps and PMTiles, time layers, and two-way integration with host-persisted datasets.
 
-## Criterios de aceptación v1
+## v1 acceptance criteria
 
-Validar especificaciones inválidas sin ejecutar código, dos conversaciones con IDs distintos, carga visible de teselas con red, desplazamiento y zoom, selección que alimenta el compositor, desactivación de capas, SVG vectorial, GeoJSON válido, CSV protegido contra inyección de fórmulas y aislamiento de viewport en localStorage.
+Verify that invalid specifications do not execute code, conversations with different IDs remain isolated, tiles are visible when online, panning and zooming work, selections populate the composer, layers can be disabled, exports include vector SVG and valid GeoJSON, CSV exports protect against formula injection, and viewport state is isolated in `localStorage`.
 
-La UI aplica **automáticamente el ID real de la sesión** desde `AssistantNodeView` al renderer; el campo opcional de la especificación no puede sustituir ni invalidar el aislamiento del host. También puede renderizarse un artefacto JSON con MIME `application/vnd.phoenix.geo+json`, sin ejecutarse scripts.
+The UI **automatically passes the real session ID** from `AssistantNodeView` to the renderer. The optional specification field cannot override or invalidate host isolation. A JSON artifact with MIME type `application/vnd.phoenix.geo+json` can also render without executing scripts.
 
+## Compiling real locations
 
-## Compilador real de ubicaciones
-
-Con coordenadas verificadas en un CSV (columnas `latitud`, `longitud`, `nombre`, `ventas`/ `valor`) o en GeoJSON, el comando del motor universal permite generar la especificación cartográfica:
+Given verified coordinates in a CSV (columns `latitud`, `longitud`, `nombre`, and `ventas` or `valor`) or in GeoJSON, the universal engine's command can generate the map specification:
 
 ```powershell
 pnpm geo --input datos.geojson --output mapa.geo-map.json --source "Registro oficial" --title "Análisis territorial" --theme research --polarity neutral --report mapa-metodo.md
 pnpm test:geo
 ```
 
-El CSV también acepta encabezados en inglés. Polaridad opcional: `higher-better` (cifras altas verdes), `higher-worse` (cifras altas rojas), `neutral` (sin interpretar la métrica). Nunca asumir que alta incidencia = buen rendimiento; la dirección es una decisión explícita del estudio. Usar el JSON como archivo entregable y el Markdown como metodología de un informe científico. Los cálculos actuales son descriptivos; la distancia por carretera, isócronas y análisis epidemiológico ajustado por población todavía requieren módulos específicos.
+The CSV also accepts English headers. Optional metric direction: `higher-better` (higher figures are green), `higher-worse` (higher figures are red), or `neutral` (do not interpret the metric). Never assume that higher incidence means better performance; the study must explicitly define the direction. Deliver the JSON and use the Markdown as the methodology for a scientific report. Current calculations are descriptive; road distance, isochrones, and population-adjusted epidemiological analysis still require dedicated modules.

@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-10-08-phoenix-welcome-reference-fidelity.md
+2026-10-08-phoenix-welcome-reference-fidelity.md: 42136393f9f4268bbae31cfbadd14a7f49ebe50a
+2026-10-08-phoenix-welcome-reference-fidelity.zh.md: 78e8c9f4bf5884d88dce9ef7bfa932d02eb5e5a5

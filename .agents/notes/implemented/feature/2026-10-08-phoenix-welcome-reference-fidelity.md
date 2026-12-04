@@ -1,5 +1,7 @@
 # Agent Note: Phoenix welcome reference fidelity
 
+English | [中文](2026-10-08-phoenix-welcome-reference-fidelity.zh.md)
+
 Status: implemented
 
 ## Problem
