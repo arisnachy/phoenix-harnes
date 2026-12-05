@@ -146,7 +146,7 @@ it('increases the requested page only to the catalog cap', async () => {
   const catalog = vi.fn<NonNullable<McpRegistryClient['clawHubCatalog']>>(async ({ limit = 0 }) => ({
     ...standard,
     items: Array.from({ length: limit }, (_, index) => ({
-      ...standard.items[0]!, name: 'fixture-' + index, displayName: 'Fixture ' + index,
+      ...standard.items[0]!, name: `fixture-${index}`, displayName: `Fixture ${index}`,
     })),
   }))
   render(<ClawHubConnectorStore registry={registry(catalog)} t={t} connectedIds={[]} />)
@@ -168,12 +168,13 @@ it.each([false, true])('reports the simulated skill install outcome (success: %s
     if (!success) throw new Error('Synthetic installation failure')
     return { ...request, status: 'installed-skill', detail: 'Synthetic receipt' }
   }
-  client.clawHubInstallSkill = vi.fn(install)
+  const installSkill = vi.fn(install)
+  client.clawHubInstallSkill = installSkill
   render(<ClawHubConnectorStore registry={client} t={t} connectedIds={[]} />)
   fireEvent.click(screen.getByRole('button', { name: 'storeSkills' }))
   fireEvent.click(await screen.findByRole('button', { name: 'storeInstall' }))
   expect(await screen.findByText(success ? 'storeInstalled' : 'storeInstallFailed')).toBeTruthy()
-  expect(client.clawHubInstallSkill).toHaveBeenCalledExactlyOnceWith({ name: 'fixture-skill', family: 'skill' })
+  expect(installSkill).toHaveBeenCalledExactlyOnceWith({ name: 'fixture-skill', family: 'skill' })
 })
 
 it.each([false, true])('reports the simulated local CLI preparation outcome (success: %s)', async (success) => {
@@ -182,9 +183,10 @@ it.each([false, true])('reports the simulated local CLI preparation outcome (suc
     if (!success) throw new Error('Synthetic CLI failure')
     return runtime
   }
-  client.prepareClawHubCli = vi.fn(prepare)
+  const prepareCli = vi.fn(prepare)
+  client.prepareClawHubCli = prepareCli
   render(<ClawHubConnectorStore registry={client} t={t} connectedIds={[]} />)
   fireEvent.click(screen.getByRole('button', { name: 'storeCliRepair' }))
   expect(await screen.findByText(success ? 'storeCliRepairSuccess' : 'storeCliRepairError')).toBeTruthy()
-  expect(client.prepareClawHubCli).toHaveBeenCalledOnce()
+  expect(prepareCli).toHaveBeenCalledOnce()
 })

@@ -492,31 +492,31 @@ describe('chat tool activity grouping', () => {
       title:'PHOENIX · Ticket deportivo',source:'ESPN Site API',
       requestedLegs:count,combinedOdds:'No disponible',
       legs:Array.from({ length:count },(_,i)=>({
-        event:'Visitante '+i+' vs Local '+i,selection:'Local '+i,
+        event:`Visitante ${i} vs Local ${i}`,selection:`Local ${i}`,
         bookmaker:'Sin casa confirmada',price:'Por verificar',
-        homeTeam:'Local '+i,awayTeam:'Visitante '+i,
-        homeLogo:'https://a.espncdn.com/home'+i+'.png',
-        rationale:'Tres enfrentamientos históricos distintos verificados '+i,
+        homeTeam:`Local ${i}`,awayTeam:`Visitante ${i}`,
+        homeLogo:`https://a.espncdn.com/home${i}.png`,
+        rationale:`Tres enfrentamientos históricos distintos verificados ${i}`,
       })),
       note:'No hay cuotas reales verificadas ni garantías de resultados.',
     } }
-    const node={ ...settledTool('ticket-auto-'+count),seq:3,time:3000,
+    const node={ ...settledTool(`ticket-auto-${count}`),seq:3,time:3000,
       call:{ name:'sports_chat_ticket_research_auto',argsRaw:JSON.stringify({ count }) },
       content:[{ type:'text' as const,text:JSON.stringify({ uiBlock:ticket }) }] }
     const gameCards=Array.from({ length:13 },(_,i)=>({ component:'sports_game_card',version:1,props:{
-      title:'Cruce '+i,when:'8:00 p. m.',home:{ label:'Local '+i },
-      away:{ label:'Visitante '+i },source:'ESPN Site API',
+      title:`Cruce ${i}`,when:'8:00 p. m.',home:{ label:`Local ${i}` },
+      away:{ label:`Visitante ${i}` },source:'ESPN Site API',
     } }))
-    const lookup={ ...settledTool('ticket-follow-up-'+count),seq:4,time:4000,
+    const lookup={ ...settledTool(`ticket-follow-up-${count}`),seq:4,time:4000,
       call:{ name:'sports_chat_games',argsRaw:'{}' },
       content:[{ type:'text' as const,text:JSON.stringify({ uiBlocks:gameCards }) }] }
-    const nodes:ConversationNode[]=[user(1,'Dame un ticket de '+count+' pronósticos'),node,lookup]
+    const nodes:ConversationNode[]=[user(1,`Dame un ticket de ${count} pronósticos`),node,lookup]
     if(count===5)nodes.push(assistantWithReasoning(5))
     renderChat(nodes)
     const sports=screen.getByRole('region',{ name:'Panel deportivo de Kira' })
     expect(sports.querySelector('[data-generative-ui="sports_ticket_card"]')).toBeTruthy()
-    expect(sports.textContent).toContain(count+' / '+count)
-    expect(sports.textContent).toContain('Visitante '+(count-1))
+    expect(sports.textContent).toContain(`${count} / ${count}`)
+    expect(sports.textContent).toContain(`Visitante ${count - 1}`)
     expect(sports.querySelectorAll('[data-generative-ui="sports_ticket_card"] article')).toHaveLength(count)
     expect(sports.querySelectorAll('img').length).toBeGreaterThanOrEqual(count)
     expect(screen.getAllByText('Ver fundamento')).toHaveLength(count)
@@ -578,8 +578,8 @@ describe('chat tool activity grouping', () => {
       checkedAt:'2026-11-02T19:00:00Z',
       note:'Evidencias observadas; cuotas y resultados se verifican por separado.',
       sections:Array.from({ length:10 },(_,i)=>({
-        heading:'Área de investigación '+(i+1),kind:'list',
-        items:[{ label:'Dato de la fuente '+i,value:'Verificado '+i }] })),
+        heading:`Área de investigación ${i + 1}`,kind:'list',
+        items:[{ label:`Dato de la fuente ${i}`,value:`Verificado ${i}` }] })),
     } }
     const toolNode={ ...settledTool('sports-card-'+name),seq:3,time:3000,
       call:{ name,argsRaw:'{}' },
@@ -597,7 +597,7 @@ describe('chat tool activity grouping', () => {
 
   it('renders a fresh sports card beside each user turn instead of teleporting to an older turn',()=>{
     const make=(title:string,seq:number)=>({
-      ...settledTool('sport-'+seq),seq,time:seq*1000,
+      ...settledTool(`sport-${seq}`),seq,time:seq*1000,
       call:{ name:'sports_chat_nfl_investigate',argsRaw:'{}' },
       content:[{ type:'text' as const,text:JSON.stringify({
         uiBlock:{ component:'sports_espn_dashboard',version:1,props:{
