@@ -36,23 +36,20 @@ describe('PHOENIX Windows desktop shortcut', () => {
     expect(source).not.toContain('-WindowStyle Hidden -ExecutionPolicy Bypass -File')
     expect(source).not.toContain('$windowStyle = 7')
     expect(source).toContain('$windowStyle = 1')
-    expect(source).toContain("Join-Path $env:SystemRoot 'System32\\cmd.exe'")
-    expect(source).toContain("$arguments = '/k \"cd /d ' + $rootPath + ' && pnpm phoenix\"'")
   })
 
-  it('forces visible cmd.exe startup in the repo, bypassing stale native EXE and hidden PowerShell', async () => {
+  it('forces visible PowerShell startup using the self-healing launcher', async () => {
     const { readFileSync } = await import('node:fs')
     const shortcut = readFileSync(new URL('./phoenix-desktop-shortcut.ps1', import.meta.url), 'utf8')
-    expect(shortcut).toContain("Join-Path $env:SystemRoot 'System32\\cmd.exe'")
-    expect(shortcut).toContain("$arguments = '/k \"cd /d ' + $rootPath + ' && pnpm phoenix\"'")
-    expect(shortcut).toContain("$arguments = '/k \"cd /d \"\"' + $rootPath + '\"\" && pnpm phoenix\"'")
     expect(shortcut).toContain('$workingDirectory = $rootPath')
+    expect(shortcut).toContain('$targetPath = $powerShellExe')
+    expect(shortcut).toContain('-NoLogo -NoProfile -NoExit -Command')
+    expect(shortcut).toContain('phoenix-windows.cmd')
     expect(shortcut).toContain('$shortcut.WindowStyle = $windowStyle')
     expect(shortcut).toContain("Set-PhoenixShortcut $shortcutPath")
     expect(shortcut).toContain("Set-PhoenixShortcut $startMenuShortcutPath")
     expect(shortcut).toContain("Set-PhoenixShortcut $taskbarShortcutPath")
     expect(shortcut).not.toContain('$nativeExecutable')
-    expect(shortcut).not.toContain('$targetPath = $powerShellExe')
     expect(shortcut).not.toContain('-WindowStyle Hidden -ExecutionPolicy Bypass -File')
   })
 
