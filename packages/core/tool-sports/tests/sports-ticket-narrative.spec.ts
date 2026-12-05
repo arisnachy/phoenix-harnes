@@ -213,3 +213,18 @@ test('can enrich a saved narrative that predates the research checklist', () => 
   })
   expect(result?.explanationForChat).toContain('sin expediente de pasos individuales todavía.')
 })
+
+
+test('retains a saved research step with no source links or specialist evidence', () => {
+  const { specialistEvidence, ...prior } = composeTicketLegNarrative(event, {})
+  expect(specialistEvidence).toEqual([])
+  prior.researchSteps = [{
+    key: 'fixture', title: 'Identidad', critical: true, state: 'missing',
+    detail: 'No hay registro disponible',
+  }]
+
+  const result = enrichSpecialistNarrative(prior)
+  expect(result).toMatchObject({ researchSteps: prior.researchSteps, specialistEvidence: [] })
+  expect(result?.explanationForChat).toContain('Identidad [missing] No hay registro disponible')
+  expect(result?.explanationForChat).not.toContain('Rutas:')
+})

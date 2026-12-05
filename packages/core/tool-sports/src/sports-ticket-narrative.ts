@@ -196,9 +196,13 @@ export function composeTicketLegNarrative(
   }
 }
 
+// A prior narrative can come from an older persisted card.
+type PriorTicketNarrative = Omit<TicketNarrative, 'specialistEvidence'> &
+  Partial<Pick<TicketNarrative, 'specialistEvidence'>>
+
 /** Promote only verified specialist findings; a quote never repairs missing data. */
 export function enrichSpecialistNarrative(
-  prior:TicketNarrative|null|undefined,
+  prior:PriorTicketNarrative|null|undefined,
   specialist?:SpecialistGate,
   marketNoVigPercent?:number|null,
   externalOpinion?:{ status:'support'|'contradiction'|'unavailable';prediction?:{
@@ -278,10 +282,11 @@ export function enrichSpecialistNarrative(
   const documented=check?.status==='researched'&&check.checklist?.complete===true&&
     contradictions.length===0
   const prediction=externalOpinion?.prediction
+  const modelStatus=externalOpinion?.status??'unavailable'
   const modelPercent=prediction&&Number.isFinite(prediction.modelProbabilityPct)&&
     prediction.modelProbabilityPct>=0&&prediction.modelProbabilityPct<=100?
     prediction.modelProbabilityPct:null
-  const externalModel=prediction?{ provider:'Bet Better',status:externalOpinion?.status??'unavailable',
+  const externalModel=prediction?{ provider:'Bet Better',status:modelStatus,
     selection:clean(prediction.selection,100)||null,modelProbabilityPercent:modelPercent,
     updatedAt:Number.isFinite(Date.parse(prediction.updatedAt))?prediction.updatedAt:null,
     sourceUrl:'https://betbetter.world' } as TicketNarrative['externalModel']:
@@ -303,7 +308,7 @@ export function enrichSpecialistNarrative(
     (pending.length?'\nPendientes: '+pending.slice(0,5).join('; ')+'.':'')+
     (prediction?'\nModelo externo independiente Bet Better: pronostica '+
       clean(prediction.selection,100)+', '+(modelPercent===null?'porcentaje no verificado':
-      modelPercent.toFixed(1)+'%')+', '+(externalOpinion?.status??'unavailable')+
+      modelPercent.toFixed(1)+'%')+', '+modelStatus+
       '. Fuente https://betbetter.world, actualizado '+clean(prediction.updatedAt,45)+
       '. Es segunda opinión con licencia CC BY, no precio de bookmaker ni certeza.':
       '\nModelo externo: sin predicción comprobada para este evento.')+
