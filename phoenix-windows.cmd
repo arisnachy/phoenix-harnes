@@ -26,12 +26,12 @@ where node.exe >nul 2>nul || exit /b 1
 where git.exe >nul 2>nul || exit /b 1
 where npm.cmd >nul 2>nul || exit /b 1
 
-where corepack >nul 2>nul
+where corepack.cmd >nul 2>nul
 if errorlevel 1 (
   echo Corepack is not bundled with this Node.js release; using pinned Corepack 0.34.6.
-  set "PHOENIX_PNPM=npm exec --yes corepack@0.34.6 pnpm --"
+  set "PHOENIX_PNPM=npm.cmd exec --yes --package=corepack@0.34.6 -- corepack pnpm"
 ) else (
-  set "PHOENIX_PNPM=corepack pnpm"
+  set "PHOENIX_PNPM=corepack.cmd pnpm"
 )
 
 rem Normal stable updates are owned by the detached watcher started by the
