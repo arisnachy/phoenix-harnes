@@ -94,6 +94,20 @@ Build the installable extension with `pnpm --dir apps/vscode run package:vsix`, 
 
 **Already cloned PHOENIX?** Open PowerShell in the checkout and run `.\phoenix-windows.cmd`. The launcher checks Git, compatible Node.js and npm, refreshes PATH, installs missing prerequisites through winget, and prepares locked dependencies. No global pnpm is needed. After installation, double-click the **Phoenix** desktop shortcut to open visible PowerShell and start the application. It also appears in Start. If installation fails, review the first error and retry; do not clone again. Node.js must satisfy the repository engine requirement: 22.19 or newer within the 22 series, or 24 and newer.
 
+### First launch and common Windows errors
+
+After installation, double-click **Phoenix** on the desktop or search for it in Start. If you already have a source checkout, open PowerShell in that folder and run `.\phoenix-windows.cmd`, not `pnpm phoenix`. The launcher checks prerequisites and uses Windows `.cmd` entry points instead of PowerShell `.ps1` shims.
+
+| What you see | What to do |
+| --- | --- |
+| `git`, `node` or `npm` is not recognized | Run the official installer or source launcher again. It checks the installed tools and refreshes PATH. |
+| `pnpm.ps1 cannot be loaded` / `PSSecurityException` | Use `.\phoenix-windows.cmd`. For developer-only manual commands use `pnpm.cmd` or `npm.cmd` if installed. Do not change the system or user execution policy. |
+| `corepack.cmd` is missing | The launcher and updated updater use the pinned npm fallback. Retry the launcher; no global pnpm installation is required. |
+| Ollama is unavailable on port 11434 | In the updated local model manager, choose the model and Install or Retry. On Windows it prepares Ollama on demand, then checks the local endpoint before downloading. |
+| Installation cannot finish | Read the first reported error, accept any required Windows installation prompt, and retry. Do not delete the checkout or user data. |
+
+The installer uses a process-scoped PowerShell invocation for its own script; it does not change your permanent execution policy. Initial installation and model downloads require internet access; local inference can run offline after the model is downloaded.
+
 ### Run from source (optional, for developers)
 
 Install missing prerequisites in PowerShell. Update an existing Node.js version older than 22.19 before continuing.
