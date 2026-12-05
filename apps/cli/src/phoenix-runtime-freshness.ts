@@ -283,8 +283,13 @@ function runPnpm(root: string, args: readonly string[], label: string): void {
   const command = process.platform === 'win32'
     ? (process.env.ComSpec ?? 'cmd.exe')
     : 'corepack'
+  const corepackPresent = process.platform !== 'win32' || spawnSync(command, ['/d', '/s', '/c', 'corepack.cmd', '--version'], {
+    cwd: root, env: process.env, stdio: 'ignore', windowsHide: true,
+  }).status === 0
   const commandArgs = process.platform === 'win32'
-    ? ['/d', '/s', '/c', 'corepack.cmd', 'pnpm', ...args]
+    ? corepackPresent
+      ? ['/d', '/s', '/c', 'corepack.cmd', 'pnpm', ...args]
+      : ['/d', '/s', '/c', 'npm.cmd', 'exec', '--yes', '--package=corepack@0.34.6', '--', 'corepack', 'pnpm', ...args]
     : ['pnpm', ...args]
   const result = spawnSync(command, commandArgs, {
     cwd: root,

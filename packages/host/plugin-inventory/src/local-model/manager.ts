@@ -45,6 +45,8 @@ export interface LocalModelRuntimeManagerDependencies {
   probeHealth(baseUrl: string, timeoutMs: number): Promise<void>
   /** Validate that an exact local Ollama model tag is present; never pull implicitly. */
   probeOllamaModel(modelTag: string): Promise<void>
+  /** Prepare the loopback daemon; only explicit installation may install software. */
+  ensureOllama?(allowInstall: boolean): Promise<void>
   /** Optional metadata; old Ollama releases may omit thinking support. */
   readOllamaThinking?(modelTag: string): Promise<LocalThinkingCapabilities | undefined>
   /** Only the Host can enumerate, download or remove models at loopback Ollama. */
@@ -377,6 +379,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       this.publishPhase('installing')
       try {
         if (!model.ollamaModel) throw new LocalModelRuntimeFault('invalid-model', 'Falta el identificador de Ollama.')
+        await this.dependencies.ensureOllama?.(true)
         try {
           await this.dependencies.probeOllamaModel(model.ollamaModel)
         } catch (error) {
@@ -518,6 +521,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       this.publishPhase('starting')
       try {
         if (!model.ollamaModel) throw new LocalModelRuntimeFault('invalid-model', 'Falta el identificador de Ollama.')
+        await this.dependencies.ensureOllama?.(false)
         await this.dependencies.probeOllamaModel(model.ollamaModel)
         this.publish({
           ...this.current,
