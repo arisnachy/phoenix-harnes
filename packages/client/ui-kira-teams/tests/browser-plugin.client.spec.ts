@@ -553,7 +553,7 @@ it('retains a queued delivery if reconnect fails, and retires it after a later a
 })
 
 
-it('deduplicates in-flight chat hydration and retries an unsuccessful session read', async () => {
+it.each(['failure result', 'transport rejection'] as const)('retries chat hydration after a %s without duplicate in-flight reads', async (failure) => {
   const root = sid('root')
   const child = sid('c1')
   const { ctx, face, agentTeams } = await fullBench(FAMILY)
@@ -565,7 +565,8 @@ it('deduplicates in-flight chat hydration and retries an unsuccessful session re
     face.select(root)
     expect(agentTeams.chatMessages).toHaveBeenCalledExactlyOnceWith({ sessionId: root })
 
-    first.resolve({ ok: false, error: { message: 'Temporarily unavailable' } })
+    if (failure === 'transport rejection') first.reject(new Error('Transport unavailable'))
+    else first.resolve({ ok: false, error: { message: 'Temporarily unavailable' } })
     await vi.waitFor(() => {
       face.select(root)
       expect(agentTeams.chatMessages).toHaveBeenCalledTimes(2)
@@ -578,6 +579,31 @@ it('deduplicates in-flight chat hydration and retries an unsuccessful session re
     await Promise.resolve()
     face.select(root)
     expect(agentTeams.chatMessages).toHaveBeenCalledTimes(3)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+it('refreshes only the current chat on reconnect and tolerates a rejected refresh', async () => {
+  const root = sid('root')
+  const { ctx, face, agentTeams } = await fullBench(FAMILY)
+  try {
+    ctx.emit('connection/reset')
+    expect(agentTeams.chatMessages).not.toHaveBeenCalled()
+
+    face.select(root)
+    expect(agentTeams.chatMessages).toHaveBeenCalledExactlyOnceWith({ sessionId: root })
+    agentTeams.chatMessages.mockClear()
+    const refresh = Promise.withResolvers<never>()
+    agentTeams.chatMessages.mockReturnValueOnce(refresh.promise)
+    ctx.emit('connection/reset')
+    expect(agentTeams.chatMessages).toHaveBeenCalledExactlyOnceWith({ sessionId: root })
+    refresh.reject(new Error('Transport unavailable'))
+    await expect(refresh.promise).rejects.toThrow('Transport unavailable')
+
+    ctx.emit('connection/reset')
+    expect(agentTeams.chatMessages.mock.calls).toEqual([[{ sessionId: root }], [{ sessionId: root }]])
+    expect(agentTeams.chatReply).not.toHaveBeenCalled()
   } finally {
     await ctx.fiber.dispose()
   }
