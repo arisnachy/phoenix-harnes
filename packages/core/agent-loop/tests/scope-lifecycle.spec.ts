@@ -1228,6 +1228,9 @@ describe('local capability prompt hydration', () => {
     const small = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 12_288, 3_072, 'Busca un dato público.', false)
     expect(small.length).toBeLessThan(7_000)
     expect(small).toContain('External writes require approval; preserve this custom policy.')
+    expect(small).toContain('not the human user or the project creator')
+    expect(small).toContain('not new human turns')
+    expect(renderLocalHarnessPrompt(assembly, 'que puedes hacer')).toContain('The user is asking about tool availability.')
     expect(small).toContain('tool_search')
     expect(small).not.toContain('Detailed goal procedure.')
     expect(small).not.toContain('Detailed team procedure.')
@@ -1240,6 +1243,7 @@ describe('local capability prompt hydration', () => {
     const wideAssembly = { ...assembly, sections: [{ name: 'custom:policy', text: 'Preserve approval.' }, { name: 'tools:sdk', text: 'full SDK '.repeat(500) }] }
     const wide = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 204_800, 2048, 'realiza una investigación', false)
     expect(wide).toContain('Preserve approval.')
+    expect(wide).toContain('not the human user or the project creator')
     expect(wide).toContain('tool_search')
     expect(wide).not.toContain('full SDK '.repeat(500))
     expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 8_192, 2048, 'realiza una investigación', false)).not.toContain('full SDK '.repeat(500))
