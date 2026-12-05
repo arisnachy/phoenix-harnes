@@ -68,6 +68,23 @@ permissions:
   contents: read
 
 jobs:
+  windows-prerequisite-bootstrap:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify Node LTS without requiring global pnpm
+        shell: pwsh
+        run: |
+          & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File install-phoenix.ps1 -PrerequisitesOnly
+          if ($LASTEXITCODE -ne 0) { throw 'PHOENIX automatic prerequisite check failed' }
+          # Exercise the same fallback used when Node does not ship Corepack.
+          & npm.cmd exec --yes --package=corepack@0.34.6 -- corepack pnpm@11.7.0 --version
+          if ($LASTEXITCODE -ne 0) { throw 'PHOENIX pinned Corepack fallback failed' }
+
   windows-desktop:
     runs-on: windows-latest
     timeout-minutes: 45
