@@ -630,3 +630,56 @@ it('addresses the current participant rather than a same-named historical sender
     await ctx.fiber.dispose()
   }
 })
+
+it('coalesces reconnect notifications while a queued reply is already being retried', async () => {
+  const root = sid('root')
+  const { ctx, agentTeams } = await fullBench(FAMILY, root)
+  try {
+    const replay = Promise.withResolvers<{ ok: true; value: { messageId: string } }>()
+    agentTeams.chatReply
+      .mockResolvedValueOnce({ ok: true, value: { messageId: 'queued', queued: true } })
+      .mockReturnValueOnce(replay.promise)
+    const request = { sessionId: root, text: '@Zenith continue', hasImages: false, signal: new AbortController().signal }
+    expect(await ctx.bail('conversation/addressed-submit', request)).toEqual({ kind: 'success' })
+
+    ctx.emit('connection/reset')
+    ctx.emit('connection/reset')
+    expect(agentTeams.chatReply).toHaveBeenCalledTimes(2)
+    expect(agentTeams.chatReply.mock.calls[0]?.[0]).toEqual(agentTeams.chatReply.mock.calls[1]?.[0])
+
+    replay.resolve({ ok: true, value: { messageId: 'delivered' } })
+    await replay.promise
+    ctx.emit('connection/reset')
+    expect(agentTeams.chatReply).toHaveBeenCalledTimes(2)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+it('uses one coalesced reconnect to recover a failed replay without changing its request ID', async () => {
+  const root = sid('root')
+  const { ctx, agentTeams } = await fullBench(FAMILY, root)
+  try {
+    const replay = Promise.withResolvers<{ ok: false; error: { message: string } }>()
+    agentTeams.chatReply
+      .mockResolvedValueOnce({ ok: true, value: { messageId: 'queued', queued: true } })
+      .mockReturnValueOnce(replay.promise)
+    const request = { sessionId: root, text: '@Zenith continue', hasImages: false, signal: new AbortController().signal }
+    expect(await ctx.bail('conversation/addressed-submit', request)).toEqual({ kind: 'success' })
+
+    ctx.emit('connection/reset')
+    ctx.emit('connection/reset')
+    ctx.emit('connection/reset')
+    expect(agentTeams.chatReply).toHaveBeenCalledTimes(2)
+    replay.resolve({ ok: false, error: { message: 'Retry failed' } })
+
+    await vi.waitFor(() => { expect(agentTeams.chatReply).toHaveBeenCalledTimes(3) })
+    expect(agentTeams.chatReply.mock.calls.map(([value]) => value)).toEqual(
+      Array.from({ length: 3 }, () => agentTeams.chatReply.mock.calls[0]?.[0]),
+    )
+    ctx.emit('connection/reset')
+    expect(agentTeams.chatReply).toHaveBeenCalledTimes(3)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})

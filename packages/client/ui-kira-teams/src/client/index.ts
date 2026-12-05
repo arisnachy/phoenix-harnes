@@ -49,6 +49,7 @@ export function apply(ctx: ClientContext): void {
   }, 'ui-kira-teams: session avatar mode')
   const selectedReplies = new Map<SessionId, TeamReplyChoice>()
   const pendingRequests = new Map<string, { fingerprint: string; request: TeamChatReplyRequest }>()
+  const reconnectRetries = new Map<string, boolean>()
   const replyListeners = new Map<SessionId, Set<() => void>>()
   const publishReply = (id: SessionId) => { for (const listener of replyListeners.get(id) ?? []) listener() }
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
@@ -72,7 +73,12 @@ export function apply(ctx: ClientContext): void {
       },
     }),
   }, TeamMentionDock))
-  ctx.effect(() => () => { selectedReplies.clear(); pendingRequests.clear(); replyListeners.clear() }, 'ui-kira-teams: replies')
+  ctx.effect(() => () => {
+    selectedReplies.clear()
+    pendingRequests.clear()
+    reconnectRetries.clear()
+    replyListeners.clear()
+  }, 'ui-kira-teams: replies')
   const reactionInject = (sessionId: SessionId) => ({
     async react(messageId: string, emoji: string, active: boolean) {
       const result = await ctx.remote.agentTeams.chatReact({ sessionId, messageId, emoji, active })
@@ -152,12 +158,30 @@ export function apply(ctx: ClientContext): void {
       } catch (error) { return { kind: 'error' as const, text: error instanceof Error ? error.message : 'Error' } }
     })()
   })
-  ctx.on('connection/reset', () => {
-    for (const [id, pending] of pendingRequests) {
-      void ctx.remote.agentTeams.chatReply(pending.request).then((result) => {
-        if (result.ok && !result.value.queued && pendingRequests.get(id) === pending) pendingRequests.delete(id)
-      }, () => {})
+  const retryOnReconnect = (id: string) => {
+    const pending = pendingRequests.get(id)
+    if (pending === undefined) return
+    if (reconnectRetries.has(id)) {
+      reconnectRetries.set(id, true)
+      return
     }
+    reconnectRetries.set(id, false)
+    void (async () => {
+      let failed = true
+      try {
+        const result = await ctx.remote.agentTeams.chatReply(pending.request)
+        failed = !result.ok
+        if (result.ok && !result.value.queued && pendingRequests.get(id) === pending) pendingRequests.delete(id)
+      } finally {
+        const rerun = reconnectRetries.get(id) === true
+        reconnectRetries.delete(id)
+        // A reconnect during a failed attempt can salvage the same queued reply.
+        if (failed && rerun && pendingRequests.get(id) === pending) retryOnReconnect(id)
+      }
+    })().catch(() => {})
+  }
+  ctx.on('connection/reset', () => {
+    for (const id of pendingRequests.keys()) retryOnReconnect(id)
     const sessionId = sessions.list.getSnapshot().current
     if (sessionId !== undefined) void ctx.remote.agentTeams.chatMessages({ sessionId }).catch(() => {})
   })
