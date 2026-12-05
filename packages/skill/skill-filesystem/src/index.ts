@@ -189,7 +189,9 @@ export class FileSystemSkillProvider implements SkillProvider {
    *   failure returns readable candidates as an incomplete observation.
    */
   async list(options: SkillLookupOptions): Promise<SkillCandidate[] | SkillProviderObservation> {
+    this.assertActive()
     const roots = await this.roots(options.cwd)
+    this.assertActive()
     let complete = true
     try {
       await this.watchManager.observeRoots(roots)
@@ -203,7 +205,12 @@ export class FileSystemSkillProvider implements SkillProvider {
         candidates.push(skill)
       }
     }
+    this.assertActive()
     return complete ? candidates : { candidates, complete }
+  }
+
+  private assertActive(): void {
+    if (this.disposal !== undefined) throw new Error('skill-filesystem watcher disposed')
   }
 
   /**

@@ -160,8 +160,8 @@ describe('LearningMemoryService', () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(LearningMemoryService, { path: join(root, 'memory.jsonl') })
-    const alpha = ctx.sessions.create(SessionId('cognitive-alpha'), { meta: { cwd: 'C:\\workspace\\alpha' } })
-    const beta = ctx.sessions.create(SessionId('cognitive-beta'), { meta: { cwd: 'C:\\workspace\\beta' } })
+    const alpha = ctx.sessions.create(SessionId('cognitive-alpha'), { meta: { cwd: join(root, 'alpha') } })
+    const beta = ctx.sessions.create(SessionId('cognitive-beta'), { meta: { cwd: join(root, 'beta') } })
     alpha.append('turn/start', { turn: 1 })
     alpha.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'Remember the alpha sandbox decision.' }],
@@ -220,7 +220,7 @@ describe('LearningMemoryService', () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(LearningMemoryService, { path })
-    const sports = ctx.sessions.create(SessionId('sports-pick-alpha'), { meta: { cwd: '/workspace/sports' } })
+    const sports = ctx.sessions.create(SessionId('sports-pick-alpha'), { meta: { cwd: join(root, 'sports') } })
     sports.append('user/message', createUserMessage({
       content: [{ type: 'text', text: '¿Cuál es tu favorito en Brewers–Rays?' }],
       source: { kind: 'user' },
@@ -232,7 +232,7 @@ describe('LearningMemoryService', () => {
     sports.append('assistant/message', { turn: 1, step: 1, message: assistant('Mi favorito para Brewers–Rays es Milwaukee Brewers.') }, { surfaceOp: 'append' })
     sports.append('assistant/message', { turn: 1, step: 2, message: assistant('No tengo favorito todavía en el otro encuentro.') }, { surfaceOp: 'append' })
     sports.append('assistant/message', { turn: 1, step: 3, message: assistant('Prefiero respuestas breves.') }, { surfaceOp: 'append' })
-    const unrelated = ctx.sessions.create(SessionId('sports-pick-other'), { meta: { cwd: '/workspace/other' } })
+    const unrelated = ctx.sessions.create(SessionId('sports-pick-other'), { meta: { cwd: join(root, 'other') } })
     unrelated.append('assistant/message', { turn: 1, step: 1, message: assistant('Mi favorito para Dodgers–Mets es Los Angeles Dodgers.') }, { surfaceOp: 'append' })
 
     await ctx.learningMemory.ready()
@@ -264,7 +264,7 @@ describe('LearningMemoryService', () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(LearningMemoryService, { path })
-    const session = ctx.sessions.create(SessionId('historic-game'), { meta: { cwd: '/workspace/sports' } })
+    const session = ctx.sessions.create(SessionId('historic-game'), { meta: { cwd: join(root, 'sports') } })
     session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: '¿Quién es tu favorito para Brewers–Rays?' }],
       source: { kind: 'user' },
