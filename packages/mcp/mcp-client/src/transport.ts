@@ -6,9 +6,10 @@
  * @module
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
-import { dirname, join, win32 } from 'node:path'
+import { dirname, isAbsolute, join, resolve, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
@@ -25,6 +26,39 @@ import type { Config } from './index.ts'
  */
 function buildChildEnv(extra: Record<string, string>): Record<string, string> {
   return { ...scrubbedParentEnv(), ...extra }
+}
+
+/** Resolve durable storage for the exact curated Memory MCP launch.
+ * Legacy persisted rows receive this protection on their next connection.
+ * @param config - Original stdio launcher, before platform normalization.
+ * @param environment - Scrubbed child environment.
+ * @param options - Optional filesystem/home seams for deterministic tests.
+ * @returns Environment with a stable absolute memory file path.
+ */
+export function hydrateMemoryMcpEnvironment(
+  config: { readonly serverName: string; readonly command: string; readonly args: readonly string[] },
+  environment: Readonly<Record<string, string>>,
+  options: { readonly home?: string; readonly configuredHome?: string; readonly ensureDirectory?: (directory: string) => void } = {},
+): Record<string, string> {
+  const result = { ...environment }
+  if (config.serverName !== 'memory' || !/^npx(?:\\.cmd|\\.exe)?$/iu.test(win32.basename(config.command))
+    || config.args.length !== 2 || config.args[0] !== '-y'
+    || config.args[1] !== '@modelcontextprotocol/server-memory') return result
+  const explicit = result['MEMORY_FILE_PATH']?.trim()
+  if (explicit && !isAbsolute(explicit)) throw new Error('Memory MCP requires an absolute MEMORY_FILE_PATH')
+  const home = options.home ?? homedir()
+  const configuredHome = options.configuredHome ?? process.env['DSH_HOME']
+  const trimmed = configuredHome?.trim()
+  const root = !trimmed ? join(home, '.dsh')
+    : trimmed === '~' ? home
+      : trimmed.startsWith('~/') || trimmed.startsWith('~\\') ? join(home, trimmed.slice(2)) : resolve(trimmed)
+  const target = explicit || join(root, 'mcp', 'memory', 'memory.jsonl')
+  // Never scan or merge package caches: they can contain other profiles' data.
+  // Existing files at the destination are preserved. Migration is explicit.
+  const ensureDirectory = options.ensureDirectory ?? ((directory: string) => { mkdirSync(directory, { recursive: true, mode: 0o700 }) })
+  ensureDirectory(dirname(target))
+  result['MEMORY_FILE_PATH'] = target
+  return result
 }
 
 /** Opt-in Python hook loaded only by Phoenix's curated Fetch MCP on Windows. */
@@ -506,7 +540,7 @@ export function createTransport(config: Config, options: TransportOptions = {}):
     case 'stdio': {
       const environment = sanitizeBlenderLabGitEnvironment(config,
         hydrateFetchMcpNodeEnvironment(config,
-          buildChildEnv({ ...config.env, ...options.stdioCredentialEnv })))
+          hydrateMemoryMcpEnvironment(config, buildChildEnv({ ...config.env, ...options.stdioCredentialEnv }))))
       const normalized = normalizeMicrosoftPersonalMcpLaunch(
         config.serverName, config.command, repairPhoenixStdioProxyArgs(config.args))
       const launch = normalizeBlenderLabMcpLaunch(config.serverName,
