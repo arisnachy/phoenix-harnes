@@ -350,8 +350,7 @@ describe('addressed team submissions', () => {
   it('replays a queued reply on reconnect and stops retrying after confirmation', async () => {
     const { ctx, agentTeams } = await fullBench(FAMILY, sid('root'))
     try {
-      const queued = { ok: true, value: { messageId: 'reply', queued: true } }
-      agentTeams.chatReply.mockResolvedValueOnce(queued)
+      agentTeams.chatReply.mockResolvedValueOnce({ ok: true, value: { messageId: 'reply', queued: true } })
       const request = { sessionId: sid('root'), text: '@Zenith send the update', hasImages: false, signal: new AbortController().signal }
       expect(await ctx.bail('conversation/addressed-submit', request)).toEqual({ kind: 'success' })
       ctx.emit('connection/reset')
