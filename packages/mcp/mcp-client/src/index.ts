@@ -13,6 +13,7 @@
  * @module @phoenix-ai/dsh-mcp-client
  */
 
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@phoenix-ai/cordis'
 import z from '@phoenix-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@phoenix-ai/dsh-timeout'
@@ -391,6 +392,55 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         connection.reconnect()
       },
     }), 'mcp-client.credential-flow')
+  }
+
+  // Only the exact pinned Outlook child can drive the Host-owned account UI.
+  if (config.transport === 'stdio' && config.serverName === 'outlook-mail'
+    && config.command === 'node' && config.args.length === 2
+    && config.args[0] === 'scripts/phoenix-microsoft-personal-mcp.mjs' && config.args[1] === 'mail'
+    && authorization !== undefined && credentials !== undefined) {
+    const key = credentialKey('mcp-client', 'outlook-mail')
+    ctx.effect(() => authorization.registerFlow({
+      key,
+      label: 'Outlook Mail',
+      methods: [{ id: 'oauth', label: 'Sign in with Microsoft' }],
+      inspect: async () => {
+        try {
+          const status = await connection.microsoftAuth('microsoft_status')
+          if (status.credentialStored !== true) return undefined
+          const profile = await connection.microsoftAuth('microsoft_profile')
+          const email = typeof profile.mail === 'string' ? profile.mail : profile.userPrincipalName
+          return { kind: 'account', provider: 'Outlook Mail', accountType: 'oauth',
+            ...(typeof email === 'string' ? { email } : {}) }
+        } catch { return undefined }
+      },
+      disconnect: async () => {
+        await connection.microsoftAuth('microsoft_disconnect')
+        await credentials.deleteRecord(key)
+      },
+      run: async session => {
+        const status = await connection.microsoftAuth('microsoft_status', {}, session.signal)
+        if (status.configured !== true) throw new Error('PHOENIX must provision its Microsoft OAuth application before Outlook can connect. No personal project is required.')
+        const challenge = await connection.microsoftAuth('microsoft_login_start', { mode: 'read' }, session.signal)
+        if (typeof challenge.code !== 'string' || !/^[A-Z0-9-]{4,20}$/iu.test(challenge.code)) throw new Error('Invalid Microsoft device code')
+        session.notify({ message: `Enter code ${challenge.code} on the official Microsoft sign-in page.`, url: 'https://microsoft.com/devicelogin' })
+        const deadline = Date.now() + 15 * 60_000
+        while (Date.now() < deadline) {
+          await delay(5_000, undefined, { signal: session.signal })
+          const result = await connection.microsoftAuth('microsoft_login_complete', {}, session.signal)
+          if (result.status === 'authorized') {
+            await connection.microsoftAuth('microsoft_profile', {}, session.signal)
+            await credentials.modifyRecord(key, () => Promise.resolve({ kind: 'grant', payload: { provider: 'microsoft-device-code' } }))
+            return
+          }
+          if (result.status !== 'waiting') throw new Error('Microsoft authorization expired or was declined. Try again.')
+          const retry = typeof result.retryAfterSeconds === 'number' ? result.retryAfterSeconds : 5
+          if (retry > 5) await delay(Math.min(retry - 5, 60) * 1000, undefined, { signal: session.signal })
+        }
+        throw new Error('Microsoft authorization timed out. Try again.')
+      },
+    }), 'mcp-client.outlook-device-flow')
+    ctx.effect(() => () => { authorization.cancel(key) }, 'mcp-client.outlook-device-cancel')
   }
 
   // The GitHub remote MCP (and some custom Streamable HTTP servers) does not

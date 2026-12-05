@@ -79,10 +79,20 @@ function mcpRecommendedAction(status: McpConnectorEntry['status']): ConnectorRec
 }
 
 const GENERIC_TARGET_TOKENS = new Set([
-  'connector', 'connectors', 'service', 'services', 'tool', 'tools', 'mcp',
-  'email', 'mail', 'calendar', 'file', 'files', 'storage', 'drive',
-  'hosting', 'host', 'domain', 'domains', 'design', 'code', 'repo', 'repository',
+  'connector', 'connectors', 'conector', 'conectores', 'service', 'services', 'servicio', 'servicios', 'tool', 'tools', 'mcp',
 ])
+
+const CAPABILITY_ALIASES: Readonly<Record<string, string>> = {
+  correo: 'mail', correos: 'mail', email: 'mail', emails: 'mail', hotmail: 'outlook',
+  calendario: 'calendar', calendarios: 'calendar', agenda: 'calendar',
+  archivo: 'file', archivos: 'file', files: 'file', fichero: 'file', ficheros: 'file',
+  contactos: 'contacts', contacto: 'contacts', contact: 'contacts',
+  documentos: 'document', documento: 'document', documents: 'document', docs: 'document',
+  hojas: 'spreadsheet', spreadsheets: 'spreadsheet', sheets: 'spreadsheet',
+  repositorio: 'repository', repositorios: 'repository', repo: 'repository', repositories: 'repository',
+  diseno: 'design', reuniones: 'meeting', meetings: 'meeting',
+}
+
 
 function targetTokens(value: string): string[] {
   return value
@@ -91,6 +101,7 @@ function targetTokens(value: string): string[] {
     .replace(/[\u0300-\u036f]/g, '')
     .split(/[^a-z0-9]+/)
     .filter(token => token.length >= 2)
+    .map(token => CAPABILITY_ALIASES[token] ?? token)
 }
 
 function relevantToTarget(
@@ -99,9 +110,9 @@ function relevantToTarget(
 ): boolean {
   const requested = targetTokens(target)
   if (requested.length === 0) return false
-  const specific = requested.filter(token => !GENERIC_TARGET_TOKENS.has(token))
-  const required = specific.length > 0 ? specific : requested
-  const searchable = targetTokens(JSON.stringify(connector))
+  const required = requested.filter(token => !GENERIC_TARGET_TOKENS.has(token))
+  if (required.length === 0) return false
+  const searchable = targetTokens(JSON.stringify([connector.id, connector.label, connector.services, connector.tools ?? []]))
   const haystack = new Set(searchable)
   return required.every(token => haystack.has(token))
 }
@@ -144,7 +155,7 @@ async function projectEntry(
     label: entry.label,
     methods: entry.methods.map(method => ({ id: method.id, label: method.label })),
     status,
-    recommended_action: authorizationRecommendedAction(status),
+    recommended_action: entry.inFlight ? 'wait' : authorizationRecommendedAction(status),
     in_flight: entry.inFlight,
     ...(entry.disconnectable === true ? { disconnectable: true as const } : {}),
     services: serviceViews(telemetry, entry.connectors),
@@ -271,7 +282,20 @@ export function createConnectorListTool(
       const authorizationEntries = authorization === undefined
         ? []
         : await Promise.all(authorization.list().map(entry => projectEntry(authorization, entry)))
-      const mcpEntries = mcpConnectors?.list().map(projectMcpEntry) ?? []
+      const mcpEntries = mcpConnectors?.list().map(entry => {
+        const projected = projectMcpEntry(entry)
+        const flow = authorizationEntries.find(candidate => candidate.id === `mcp-client/${entry.serverName.toLowerCase().replaceAll('_', '-')}`)
+        if (flow === undefined) return projected
+        // A running server advertises tools even before a scoped account is authorized.
+        if (flow.in_flight) return { ...projected, recommended_action: 'wait' as const }
+        if (entry.status === 'ready' && flow.status === 'not-connected') {
+          return { ...projected, status: 'auth-required' as const, recommended_action: 'connect-or-reconnect' as const, reason_code: 'authorization-required' as const }
+        }
+        if (entry.status === 'ready' && flow.status === 'unknown') {
+          return { ...projected, recommended_action: 'inspect' as const }
+        }
+        return projected
+      }) ?? []
       const entries = [...authorizationEntries, ...mcpEntries]
       const target = args.target?.trim()
       if (target === undefined || target.length === 0) {
