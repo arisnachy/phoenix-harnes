@@ -10,7 +10,11 @@ const obj=(x:unknown):Obj=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as
 const list=(x:unknown):unknown[]=>Array.isArray(x)?x:[]
 const str=(x:unknown,max=110):string=>typeof x==='string'||typeof x==='number'?
   String(x).replace(/[\u0000-\u001f]/gu,' ').trim().slice(0,max):''
-const id=(x:unknown):string=>/^\d{1,18}$/u.test(String(x??''))?String(x):''
+const id=(x:unknown):string=>{
+  if(typeof x!=='number'&&typeof x!=='string')return ''
+  const value=String(x)
+  return /^\d{1,18}$/u.test(value)?value:''
+}
 const num=(x:unknown):number|null=>{
   if(typeof x!=='number'&&typeof x!=='string')return null
   const s=String(x)
@@ -29,18 +33,62 @@ const norm=(x:string)=>x.normalize('NFD').replace(/[\u0300-\u036f]/gu,'')
 const mean=(vals:number[]):number|null=>vals.length?
   Number((vals.reduce((a,b)=>a+b,0)/vals.length).toFixed(2)):null
 const round=(x:number)=>Number(x.toFixed(2))
-type Side={ id:string;name:string;homeAway:string;score:number|null;lines:number[]|null;logo:string }
-type Game={ id:string;date:string;state:string;venueId:string;venueName:string
-  latitude:number|null;longitude:number|null;roof:string;home:Side;away:Side }
-type RecordGame={ id:string;date:string;opponent:string;scored:number;allowed:number
-  homeAway:string;venueId:string;inningsFor:number[]|null;inningsAgainst:number[]|null }
+type Side={
+  id:string
+  name:string
+  homeAway:string
+  score:number|null
+  lines:number[]|null
+  logo:string
+}
+type Game={
+  id:string
+  date:string
+  state:string
+  venueId:string
+  venueName:string
+  latitude:number|null
+  longitude:number|null
+  roof:string
+  home:Side
+  away:Side
+}
+type RecordGame={
+  id:string
+  date:string
+  opponent:string
+  scored:number
+  allowed:number
+  homeAway:string
+  venueId:string
+  inningsFor:number[]|null
+  inningsAgainst:number[]|null
+}
 /** Exact event identity and optional bounds for matchup evidence gathering. */
 export type UniversalMatchupInput={
-  sport:string;league:string;eventId:string;date:string;lookbackDays?:number;includeOdds?:boolean
+  sport:string
+  league:string
+  eventId:string
+  date:string
+  lookbackDays?:number
+  includeOdds?:boolean
 }
-type Fact={ label:string;value?:string;detail?:string;image?:string }
-type Section={ heading:string;kind:'metrics'|'list'|'articles';items:Fact[] }
-type Coverage={ source:string;status:'verified'|'unavailable';records:number }
+type Fact={
+  label:string
+  value?:string
+  detail?:string
+  image?:string
+}
+type Section={
+  heading:string
+  kind:'metrics'|'list'|'articles'
+  items:Fact[]
+}
+type Coverage={
+  source:string
+  status:'verified'|'unavailable'
+  records:number
+}
 const side=(x:unknown):Side=>{
   const c=obj(x),team=obj(c.team),athlete=obj(c.athlete)
   const person=Object.keys(team).length?team:athlete
@@ -100,13 +148,13 @@ const matchupTypes:Record<string,string[]>={
   tennis:['Superficie y adaptación','Puntos de servicio y devolución','Fatiga y antecedentes en esa superficie'],
   mma:['Estilos de combate y alcance','Lesiones y pesaje','Rondas y método de victoria'],
 }
-const marketKey:Record<string,string>={
+const marketKey:Record<string,string|undefined>={
   'baseball|mlb':'baseball_mlb','basketball|nba':'basketball_nba','basketball|wnba':'basketball_wnba',
   'football|nfl':'americanfootball_nfl','hockey|nhl':'icehockey_nhl',
   'soccer|eng.1':'soccer_epl','soccer|esp.1':'soccer_spain_la_liga',
   'soccer|mex.1':'soccer_mexico_ligamx','soccer|usa.1':'soccer_usa_mls',
 }
-const stat=(label:string,value:unknown,detail?:string):Fact=>({
+const stat=(label:string,value:string|number|null|undefined,detail?:string):Fact=>({
   label,value:value===null||value===undefined?'No disponible':String(value),
   ...(detail?{ detail }:{}),
 })
@@ -145,10 +193,11 @@ export async function auditUniversalMatchup(
   const forecastRequest=current.latitude!==null&&current.longitude!==null&&
     current.state==='pre'&&kickoff>=now&&kickoff-now<15*86_400_000&&
     env.PHOENIX_SPORTS_WEATHER_DISABLED!=='1'?
-    getFeed<unknown>('https://api.open-meteo.com/v1/forecast?latitude='+current.latitude+
-      '&longitude='+current.longitude+
+    getFeed<unknown>('https://api.open-meteo.com/v1/forecast?latitude='+String(current.latitude)+
+      '&longitude='+String(current.longitude)+
       '&hourly=temperature_2m,wind_speed_10m,wind_direction_10m,is_day,precipitation_probability'+
       '&timezone=UTC&forecast_days=16',fetcher).catch(()=>null):Promise.resolve(null)
+  const key=marketKey[input.sport+'|'+input.league]
   const [history,context,mlbSchedule,odds,weatherData]=await Promise.all([
     Promise.allSettled(historicalDays.map(scoreboard)),
     investigateEventDeep(input.sport,input.league,input.eventId,fetcher,now,env)
@@ -156,8 +205,8 @@ export async function auditUniversalMatchup(
     input.sport==='baseball'&&input.league==='mlb'&&hasSportsPermission('mlb',env)?
       getFeed<unknown>('https://statsapi.mlb.com/api/v1/schedule?sportId=1&date='+
         input.date+'&hydrate=probablePitcher',fetcher).catch(()=>null):Promise.resolve(null),
-    input.includeOdds!==false&&marketKey[input.sport+'|'+input.league]?
-      marketOdds(marketKey[input.sport+'|'+input.league]!,
+    input.includeOdds!==false&&key?
+      marketOdds(key,
         'h2h,totals,spreads',env,fetcher).catch(()=>[]):Promise.resolve([]),
     forecastRequest,
   ])
@@ -225,11 +274,12 @@ export async function auditUniversalMatchup(
     const ha=inningAverage(home,innings,'inningsAgainst')
     const af=inningAverage(away,innings,'inningsFor')
     const aa=inningAverage(away,innings,'inningsAgainst')
-    const sufficient=[hf,ha,af,aa].every(v=>v.games>=3&&v.average!==null)
+    const exploratoryTotal=[hf,ha,af,aa].every(v=>v.games>=3)&&
+      hf.average!==null&&ha.average!==null&&af.average!==null&&aa.average!==null?
+      round(((hf.average+aa.average)/2)+((af.average+ha.average)/2)):null
     return { innings,homeScored:hf,homeAllowed:ha,awayScored:af,awayAllowed:aa,
-      exploratoryTotal:sufficient?round(((hf.average!+aa.average!)/2)+
-        ((af.average!+ha.average!)/2)):null,
-      interpretation:sufficient?'Media simple de ataque/defensa en muestras históricas; NO pronóstico calibrado':
+      exploratoryTotal,
+      interpretation:exploratoryTotal!==null?'Media simple de ataque/defensa en muestras históricas; NO pronóstico calibrado':
         'Sin al menos tres juegos completos por equipo y período',
     }
   }):[]
@@ -262,7 +312,6 @@ export async function auditUniversalMatchup(
   }))
   const starters=logs.flatMap((v,i)=>v.status==='fulfilled'?[v.value]:
     pitcherRows[i]?[{ ...pitcherRows[i],outings:[] }]:[])
-  const key=marketKey[input.sport+'|'+input.league]
   const matchingOdds=odds.filter(q=>
     norm(q.home)===norm(current.home.name)&&norm(q.away)===norm(current.away.name)&&
     Number.isFinite(Date.parse(q.timeIso??q.time))&&
@@ -288,27 +337,27 @@ export async function auditUniversalMatchup(
     if(items.length&&sections.length<8)sections.push({ heading,kind,items:items.slice(0,14) })
   }
   put('Forma reciente y descanso','metrics',[
-    { ...stat(current.home.name,homeForm.games?homeForm.wins+'V · '+homeForm.losses+'D · '+homeForm.draws+'E':'Sin muestra',
+    { ...stat(current.home.name,homeForm.games?String(homeForm.wins)+'V · '+String(homeForm.losses)+'D · '+String(homeForm.draws)+'E':'Sin muestra',
       'Local · Puntos/carreras por juego: '+String(homeForm.scoredPerGame??'N/D')+
       ' · recibidos: '+String(homeForm.allowedPerGame??'N/D')),
     ...(current.home.logo?{ image:current.home.logo }:{}) },
-    { ...stat(current.away.name,awayForm.games?awayForm.wins+'V · '+awayForm.losses+'D · '+awayForm.draws+'E':'Sin muestra',
+    { ...stat(current.away.name,awayForm.games?String(awayForm.wins)+'V · '+String(awayForm.losses)+'D · '+String(awayForm.draws)+'E':'Sin muestra',
       'Visitante · Puntos/carreras por juego: '+String(awayForm.scoredPerGame??'N/D')+
       ' · recibidos: '+String(awayForm.allowedPerGame??'N/D')),
     ...(current.away.logo?{ image:current.away.logo }:{}) },
     stat('Descanso local (horas)',home[0]?round((kickoff-Date.parse(home[0].date))/3_600_000):null),
     stat('Descanso visitante (horas)',away[0]?round((kickoff-Date.parse(away[0].date))/3_600_000):null),
     ...descriptiveAdvantages.map(a=>stat('Ventaja descriptiva · '+a.factor,
-      a.favors+' · diferencia '+a.difference,a.caution)),
+      a.favors+' · diferencia '+String(a.difference),a.caution)),
   ])
   put('Últimos resultados','list',[
     ...home.slice(0,4).map(r=>stat(current.home.name+' vs '+r.opponent,
-      r.scored+'-'+r.allowed,r.date.slice(0,10))),
+      String(r.scored)+'-'+String(r.allowed),r.date.slice(0,10))),
     ...away.slice(0,4).map(r=>stat(current.away.name+' vs '+r.opponent,
-      r.scored+'-'+r.allowed,r.date.slice(0,10))),
+      String(r.scored)+'-'+String(r.allowed),r.date.slice(0,10))),
   ])
   put('Enfrentamientos directos verificados','list',h2h.map(g=>stat(
-    g.home.name+' vs '+g.away.name,g.home.score+'-'+g.away.score,g.date.slice(0,10))))
+    g.home.name+' vs '+g.away.name,String(g.home.score)+'-'+String(g.away.score),g.date.slice(0,10))))
   put('Localía y estadio','metrics',[
     stat('Estadio',current.venueName||null),
     ...(current.roof?[stat('Techo',current.roof)]:[]),
@@ -319,22 +368,22 @@ export async function auditUniversalMatchup(
     stat('Partidos previos local en esta sede',venueGames?.home.length??null),
     stat('Partidos previos visitante en esta sede',venueGames?.away.length??null),
     ...(venueGames?.home.length?[stat('Balance local en sede',
-      summary(venueGames.home).wins+'V / '+summary(venueGames.home).losses+'D')]:[]),
+      String(summary(venueGames.home).wins)+'V / '+String(summary(venueGames.home).losses)+'D')]:[]),
   ])
   if(periods.length)put('MLB · carreras por tramos de innings','metrics',periods.map(p=>stat(
-    'Primeras '+p.innings+' entradas · total',p.exploratoryTotal===null?'Sin estimación válida':
+    'Primeras '+String(p.innings)+' entradas · total',p.exploratoryTotal===null?'Sin estimación válida':
       String(p.exploratoryTotal)+' (referencia exploratoria)',
-    'Muestras local: '+p.homeScored.games+' · visitante: '+p.awayScored.games+
+    'Muestras local: '+String(p.homeScored.games)+' · visitante: '+String(p.awayScored.games)+
       ' · '+p.interpretation)))
   if(starters.length)put('MLB · abridores probables','list',starters.map(p=>stat(
-    p.name,p.team+' · '+p.outings.length+' aperturas con registros',
-    p.outings.slice(0,3).map(o=>o.date+' '+o.inningsPitched+' IP / '+o.earnedRuns+' CL').join(' · ')||
+    p.name,p.team+' · '+String(p.outings.length)+' aperturas con registros',
+    p.outings.slice(0,3).map(o=>o.date+' '+o.inningsPitched+' IP / '+String(o.earnedRuns)+' CL').join(' · ')||
     'Últimas aperturas no verificadas')))
   if(context)put('Plantillas, bajas y noticias','list',[
     ...context.injuries.slice(0,5).map(i=>stat(i.athlete,i.status,i.team)),
     ...context.headlines.slice(0,5).map(n=>stat(n.headline,n.published,'ESPN News')),
     ...context.teams.slice(0,2).map(t=>stat('Plantilla '+t.name,
-      t.rosterSample.length+' nombres recuperados','No confirma alineación titular')),
+      String(t.rosterSample.length)+' nombres recuperados','No confirma alineación titular')),
   ])
   const moneyline=markets.find(m=>['h2h','moneyline','match_winner'].includes(m.market.toLowerCase())
     && m.selections.length>1&&m.selections.every(s=>s.noVigShare!==null))
@@ -390,8 +439,8 @@ export async function auditUniversalMatchup(
       subtitle:input.league.toUpperCase()+' · factores contrastados · '+input.date,
       source:'ESPN · MLB StatsAPI · casas (solo si verificadas)',checkedAt,sections,
       note:'Señales descriptivas, no probabilidades de victoria calibradas. '+
-        availability.filter(x=>x.status==='verified').length+'/'+availability.length+
-        ' fuentes con evidencia; faltantes: '+missing.length+'.',
+        String(availability.filter(x=>x.status==='verified').length)+'/'+String(availability.length)+
+        ' fuentes con evidencia; faltantes: '+String(missing.length)+'.',
     } },
   }
 }
