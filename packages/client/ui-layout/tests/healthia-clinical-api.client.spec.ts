@@ -76,9 +76,33 @@ describe('PHOENIX clinical API boundary',()=>{
       .rejects.toMatchObject({status:409})
     await expect(stale.saveEncounter(session,{...visit,status:'signed'},{history:'Nota',exam:'',assessment:'',plan:''}))
       .rejects.toThrow('firmada')
-    await expect(stale.saveEncounter(session,visit,{history:'a'.repeat(4001),exam:'',assessment:'',plan:''}))
+    await expect(stale.saveEncounter(session,visit,{history:'a'.repeat(16001),exam:'',assessment:'',plan:''}))
       .rejects.toThrow('límite')
     expect(new ProtectedClinicError('Prueba',401).status).toBe(401)
+  })
+
+  it('enforces the Host note limits before sending a mutation', async () => {
+    const fake = vi.fn(async () => result({ record: { ...visit, version: 2 } }))
+    const api = new HealthiaClinicalApi(fake as unknown as typeof fetch)
+    const note = { history: 'a'.repeat(16000), exam: '', assessment: '', plan: '' }
+    await expect(api.saveEncounter(session, visit, note)).resolves.toMatchObject({ version: 2 })
+    expect(fake).toHaveBeenCalledTimes(1)
+    for (const field of ['exam', 'assessment', 'plan'] as const) {
+      await expect(api.saveEncounter(session, visit, { ...note, [field]: 'a'.repeat(8001) }))
+        .rejects.toThrow('límite')
+    }
+    await expect(api.saveEncounter(session, visit, { ...note, history: 'a'.repeat(16001) }))
+      .rejects.toThrow('límite')
+    expect(fake).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects stale or unexpected revision confirmations', async () => {
+    for (const version of [visit.version, visit.version + 2]) {
+      const fake = vi.fn(async () => result({ record: { ...visit, version } }))
+      const api = new HealthiaClinicalApi(fake as unknown as typeof fetch)
+      await expect(api.saveEncounter(session, visit, { history: 'Nota', exam: '', assessment: '', plan: '' }))
+        .rejects.toThrow('Versión de consulta no confirmada')
+    }
   })
 
   it('never accepts confirmation for another patient or encounter',async()=>{

@@ -509,6 +509,8 @@ export class HealthiaClinicalApi {
     }))
     if(!encounterOf(v.record)||v.record.id!==encounter.id||v.record.patientId!==encounter.patientId)
       throw Error('Confirmación de consulta no coincide con el paciente')
+    if (v.record.version !== encounter.version + 1)
+      throw Error('Versión de consulta no confirmada; recarga antes de guardar.')
     return v.record
   }
   /**
