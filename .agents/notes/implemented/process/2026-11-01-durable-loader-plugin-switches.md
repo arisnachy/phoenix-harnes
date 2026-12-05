@@ -1,8 +1,8 @@
 # Agent Note: Durable Loader plugin switches in PHOENIX Settings
 
-English | [中文](2026-11-01-durable-loader-plugin-switches.zh.md)
-
 Status: implemented
+
+English | [中文](2026-11-01-durable-loader-plugin-switches.zh.md)
 
 ## Problem
 

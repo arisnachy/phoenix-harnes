@@ -1,8 +1,8 @@
 # Agent Note: Warm functional Phoenix welcome
 
-English | [中文](2026-10-08-phoenix-welcome-quick-actions.zh.md)
-
 Status: implemented
+
+English | [中文](2026-10-08-phoenix-welcome-quick-actions.zh.md)
 
 ## Problem
 

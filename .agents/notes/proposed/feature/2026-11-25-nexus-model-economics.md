@@ -1,8 +1,8 @@
 # Agent Note: Evidence-gated provider economics for PHOENIX Nexus
 
-English | [中文](2026-11-25-nexus-model-economics.zh.md)
-
 Status: proposed
+
+English | [中文](2026-11-25-nexus-model-economics.zh.md)
 
 ## Problem
 

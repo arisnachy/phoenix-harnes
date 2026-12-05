@@ -8,7 +8,9 @@
  * NOT evidence that a route was invoked or succeeded.
  */
 export type DeepStepState='verified'|'partial'|'missing'|'conflict'|'stale'
+/** Evidence status and the source-specific detail supplied to the audit. */
 export type DeepObservation={ state:DeepStepState;detail:string }
+/** One audited specialist or universal requirement with recovery sources. */
 export type DeepProtocolStep={
   key:string
   title:string
@@ -209,8 +211,14 @@ const D:Readonly<Record<string,readonly Requirement[]>>={
       sources:['Bookmaker elegido','ESPN/mercado con fecha','Reglas del torneo'],from:'market' },
   ],
 }
+/** Required specialist steps per sport, excluding the universal checklist. */
 export const deepProtocolCounts=Object.freeze(
   Object.fromEntries(Object.entries(D).map(([sport,rows])=>[sport,rows.length])))
+/** Audit the universal and sport-specific requirements against available evidence.
+ * @param sport - Exact lowercase sport identifier.
+ * @param observations - Evidence keyed by requirement ID or aggregate topic.
+ * @returns Audited steps, or an empty list for an unsupported sport.
+ */
 export function auditDeepProtocol(
   sport:string,observations:Readonly<Record<string,DeepObservation>>,
 ):DeepProtocolStep[]{
@@ -227,10 +235,11 @@ export function auditDeepProtocol(
         broad?.state==='conflict'?'conflict':
           broad?.state==='stale'?'stale':
             broad?.state==='verified'||broad?.state==='partial'?'partial':'missing'
-      const detail=direct&&direct.detail?.trim()?direct.detail.slice(0,220):
-        broad&&broad.detail?.trim()?
-          ('Dato general ('+r.from+'): '+broad.detail+
-          '. Falta verificar este subindicador.').slice(0,220):
+      const directDetail=direct?.detail
+      const broadDetail=broad?.detail
+      const detail=directDetail?.trim()?directDetail.slice(0,220):
+        broadDetail?.trim()?
+          (`Dato general (${String(r.from)}): ${broadDetail}. Falta verificar este subindicador.`).slice(0,220):
           'Sin cifra o fuente individual validada para este paso'
       return{ key:r.key,title:r.title,critical:r.critical,group:r.group,
         state,detail,sources:[...r.sources].slice(0,4) }

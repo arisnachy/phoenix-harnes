@@ -1,8 +1,8 @@
 # Agent Note: User-governed deletion and bulk conversation cleanup
 
-English | [中文](2026-10-23-session-deletion-and-bulk-cleanup.zh.md)
-
 Status: implemented
+
+English | [中文](2026-10-23-session-deletion-and-bulk-cleanup.zh.md)
 
 ## Problem
 
