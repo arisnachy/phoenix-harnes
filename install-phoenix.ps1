@@ -4,7 +4,9 @@ param(
   [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA 'Programs\PHOENIX'),
   [switch]$NoLaunch,
   [switch]$NoStartup,
-  [switch]$NoTaskbar
+  [switch]$NoTaskbar,
+  [switch]$PrerequisitesOnly,
+  [switch]$PrintPrerequisitePath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,31 +17,82 @@ $stableSourceBranch = 'stable'
 $stableManifestPath = '.phoenix/channel/stable.json'
 
 function Refresh-ProcessPath {
+  # Read persisted PATH even when the parent terminal predates a winget install.
+  # Keep custom process entries as well, and recover standard install locations
+  # if the installer has not yet published them to the registry.
   $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
   $user = [Environment]::GetEnvironmentVariable('Path', 'User')
-  $env:Path = "$machine;$user"
+  $locations = @()
+  foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA 'Programs'))) {
+    if ([string]::IsNullOrWhiteSpace($base)) { continue }
+    foreach ($candidate in @((Join-Path $base 'Git\cmd'), (Join-Path $base 'nodejs'))) {
+      if ((Test-Path -LiteralPath (Join-Path $candidate 'git.exe') -PathType Leaf) -or
+          (Test-Path -LiteralPath (Join-Path $candidate 'node.exe') -PathType Leaf)) {
+        $locations += $candidate
+      }
+    }
+  }
+  $entries = @($machine -split ';') + @($user -split ';') + $locations + @($env:Path -split ';')
+  $env:Path = (($entries | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique) -join ';')
+}
+
+function Invoke-DependencyWinget([string]$Operation, [string]$WingetId, [switch]$Force) {
+  if (-not (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+    throw 'Install or update Windows App Installer (winget) from Microsoft Store, then retry PHOENIX.'
+  }
+  $arguments = @($Operation, '--id', $WingetId, '--exact', '--source', 'winget', '--accept-package-agreements', '--accept-source-agreements')
+  if ($Force) { $arguments += '--force' }
+  Write-Host "PHOENIX: $Operation $WingetId..."
+  & winget.exe @arguments
+  if ($LASTEXITCODE -ne 0) { throw "winget $Operation $WingetId failed (exit $LASTEXITCODE). Review the first error and retry." }
+  Refresh-ProcessPath
 }
 
 function Require-Command([string]$Name, [string]$WingetId) {
-  if (Get-Command $Name -ErrorAction SilentlyContinue) { return }
-  if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-    throw "PHOENIX needs $Name. Install it or install Windows App Installer (winget), then retry."
-  }
-  Write-Host "Installing $Name for PHOENIX..."
-  & winget install --id $WingetId --exact --silent --accept-package-agreements --accept-source-agreements
-  if ($LASTEXITCODE -ne 0) { throw "winget could not install $Name (exit $LASTEXITCODE)." }
-  Refresh-ProcessPath
-  if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) {
-    throw "$Name was installed but is not visible yet. Open a new PowerShell window and run the installer again."
+  if (Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue) { return }
+  Invoke-DependencyWinget install $WingetId
+  if (-not (Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue)) {
+    throw "$Name was installed but could not be located. Reopen PowerShell and retry."
   }
 }
 
+function Test-CompatibleNode {
+  try {
+    $version = [Version]((& node.exe --version).TrimStart('v'))
+    return ($LASTEXITCODE -eq 0 -and (($version.Major -eq 22 -and $version -ge $minimumNode) -or $version.Major -ge 24))
+  } catch { return $false }
+}
+
+function Initialize-PhoenixPrerequisites {
+  Refresh-ProcessPath
+  Require-Command git.exe 'Git.Git'
+  Require-Command node.exe 'OpenJS.NodeJS.LTS'
+  if (-not (Test-CompatibleNode)) {
+    Invoke-DependencyWinget upgrade 'OpenJS.NodeJS.LTS'
+    if (-not (Test-CompatibleNode)) {
+      throw 'PHOENIX needs Node.js 22.19+ in the 22 series, or 24+. Check for conflicting Node installations in PATH.'
+    }
+  }
+  if (-not (Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue)) {
+    Invoke-DependencyWinget install 'OpenJS.NodeJS.LTS' -Force
+  }
+  if (-not (Get-Command npm.cmd -CommandType Application -ErrorAction SilentlyContinue)) {
+    throw 'Node.js is present but npm.cmd is missing. Repair the official Node.js LTS installation and retry.'
+  }
+  & git.exe --version
+  if ($LASTEXITCODE -ne 0) { throw 'Git failed its version check.' }
+  & node.exe --version
+  if ($LASTEXITCODE -ne 0) { throw 'Node.js failed its version check.' }
+  & npm.cmd --version
+  if ($LASTEXITCODE -ne 0) { throw 'npm failed its version check.' }
+}
+
 function Invoke-PhoenixPnpm([string[]]$Arguments) {
-  if (Get-Command corepack -ErrorAction SilentlyContinue) {
-    & corepack pnpm @Arguments
+  if (Get-Command corepack.cmd -ErrorAction SilentlyContinue) {
+    & corepack.cmd pnpm @Arguments
   } else {
     Write-Host 'Corepack is not bundled with this Node release; using pinned Corepack 0.34.6.'
-    & npm exec --yes corepack@0.34.6 pnpm -- @Arguments
+    & npm.cmd exec --yes corepack@0.34.6 pnpm -- @Arguments
   }
   if ($LASTEXITCODE -ne 0) {
     throw "PHOENIX package command failed: pnpm $($Arguments -join ' ')"
@@ -83,13 +136,13 @@ function Get-PhoenixStableManifest {
   return $manifest
 }
 
-Require-Command git 'Git.Git'
-Require-Command node 'OpenJS.NodeJS.LTS'
-
-$nodeVersion = [Version]((& node --version).TrimStart('v'))
-if ($nodeVersion -lt $minimumNode) {
-  throw "PHOENIX requires Node.js $minimumNode or newer; found $nodeVersion."
+if ($PrintPrerequisitePath) {
+  Refresh-ProcessPath
+  Write-Output $env:Path
+  return
 }
+Initialize-PhoenixPrerequisites
+if ($PrerequisitesOnly) { return }
 
 $resolvedInstallDirectory = [IO.Path]::GetFullPath($InstallDirectory)
 $existingInstall = Test-Path $resolvedInstallDirectory
@@ -181,5 +234,5 @@ if (Test-Path -LiteralPath $shortcutRepair) {
 }
 
 Write-Host "PHOENIX stable is installed at $resolvedInstallDirectory"
-Write-Host 'Desktop/Start/taskbar integration is owned by the canonical Phoenix browser shortcut.'
+Write-Host 'Desktop/Start/taskbar integration uses the canonical Phoenix shortcut and visible PowerShell launcher.'
 if (-not $NoLaunch) { & (Join-Path $resolvedInstallDirectory 'phoenix-windows.cmd') }
