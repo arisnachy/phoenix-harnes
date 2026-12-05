@@ -1,6 +1,7 @@
 import { scaleProtocolWarnings, scoreScale, type ScaleFormSpec } from './ScaleForm.tsx'
 import type { AssessmentReportData } from './AssessmentReportPdf.ts'
 import type { FormValue, SmartFormSpec, SmartResult } from './SmartFormEngine.ts'
+/** Participant, professional and contextual details supplied for a report. */
 export interface AssessmentReportIdentity {
   readonly participant:string
   readonly professional:string
@@ -15,6 +16,15 @@ const disclaimer=[
   'Revisar contexto clínico, cultura/idioma, síntomas, funcionalidad y condiciones de administración.',
   'El informe generado no equivale a una evaluación integral ni sustituye la firma y revisión profesional.',
 ]
+/**
+ * Assemble a scale report with protocol warnings and authentication-dependent interpretation.
+ * @param spec - Scale specification and scoring protocol.
+ * @param selected - Selected option indices keyed by item ID.
+ * @param identity - Participant and professional report details.
+ * @param verified - Whether the catalog provenance has been authenticated.
+ * @param date - Report date, defaulting to the current date.
+ * @returns Report data, or null when scoring or required answers are incomplete.
+ */
 export function scaleAssessmentReport(
   spec:ScaleFormSpec, selected:Readonly<Record<string,number>>,
   identity:AssessmentReportIdentity, verified=false, date=new Date(),
@@ -74,6 +84,15 @@ export function scaleAssessmentReport(
     })),rows,verified:verified&&checks.length===0,
   }
 }
+/**
+ * Assemble a descriptive report from a declarative form without claiming clinical validation.
+ * @param spec - Form specification.
+ * @param values - Entered values keyed by field ID.
+ * @param result - Calculated form outputs and readiness state.
+ * @param identity - Participant and professional report details.
+ * @param date - Report date, defaulting to the current date.
+ * @returns Report data, or null for incomplete or erroneous calculations or answers.
+ */
 export function smartAssessmentReport(
   spec:SmartFormSpec,values:Readonly<Record<string,FormValue>>,result:SmartResult,
   identity:AssessmentReportIdentity,date=new Date(),
