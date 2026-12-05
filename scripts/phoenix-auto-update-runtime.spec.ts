@@ -945,7 +945,7 @@ describe('PHOENIX supervised updater runtime isolation', () => {
       },
     }) as (root: string, args: string[]) => unknown
     corepack('checkout', ['pnpm', 'install', '--frozen-lockfile'])
-    expect(calls[1]).toEqual(['/d', '/s', '/c', 'npm.cmd', 'exec', '--yes', 'corepack@0.34.6', 'pnpm@11.7.0', 'install', '--frozen-lockfile'])
+    expect(calls[1]).toEqual(['/d', '/s', '/c', 'npm.cmd', 'exec', '--yes', '--package=corepack@0.34.6', '--', 'corepack', 'pnpm@11.7.0', 'install', '--frozen-lockfile'])
     corepackAvailable = true
     corepack('checkout', ['pnpm', 'run', 'build'])
     expect(calls[3]).toEqual(['/d', '/s', '/c', 'corepack.cmd', 'pnpm@11.7.0', 'run', 'build'])
