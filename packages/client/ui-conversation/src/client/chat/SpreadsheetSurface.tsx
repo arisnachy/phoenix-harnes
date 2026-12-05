@@ -283,7 +283,8 @@ function validFormats(value:unknown):value is Record<string,SheetFormat>{
     &&isRecord(format)&&keys(format,['bold','italic','number'])
     &&(format.bold===undefined||typeof format.bold==='boolean')
     &&(format.italic===undefined||typeof format.italic==='boolean')
-    &&(format.number===undefined||['general','currency','percent'].includes(String(format.number))))
+    &&(format.number === undefined || format.number === 'general'
+      || format.number === 'currency' || format.number === 'percent'))
 }
 const SHEET_EVENT='phoenix:sheet-draft-updated'
 const draftKey=(id:string,conversationId?:string)=>'phoenix:sheet:v2:'+encodeURIComponent(conversationId??'local-preview')+':'+id
@@ -315,15 +316,15 @@ export function applySpreadsheetPatch(store:Pick<Storage,'getItem'|'setItem'>,ke
   const columns=layout?[...layout.columns]:current.columns
   const rows=layout?layout.rows.map(r=>[...r]):current.rows.map(r=>[...r])
   for(const edit of parsed.props.edits){
-    const pos=reference(edit.cell)!
-    if(pos[0]<0||pos[0]>=200||pos[1]>=columns.length)throw Error('SHEET_RANGE_'+edit.cell)
+    const pos=reference(edit.cell)
+    if(!pos||pos[0]<0||pos[0]>=200||pos[1]>=columns.length)throw Error('SHEET_RANGE_'+edit.cell)
     if(pos[0]>=rows.length&&edit.before==='')while(rows.length<=pos[0])rows.push(columns.map(()=>''))
-    if(rows[pos[0]]?.[pos[1]]!==edit.before)throw Error('SHEET_CONFLICT_'+edit.cell)
-    rows[pos[0]]![pos[1]]=edit.after
+    const row = rows[pos[0]]
+    if(!row || row[pos[1]]!==edit.before)throw Error('SHEET_CONFLICT_'+edit.cell)
+    row[pos[1]]=edit.after
   }
   const recalculated:{ cell:string;value:string }[]=[]
-  for(let r=0;r<rows.length;r++)for(let c=0;c<rows[r]!.length;c++){
-    const cell=rows[r]![c]!
+  for(const [r, row] of rows.entries()) for(const [c, cell] of row.entries()){
     if(!cell.startsWith('='))continue
     const before=evaluateSheetCell(current.rows,r,c),after=evaluateSheetCell(rows,r,c)
     if(typeof after==='string'&&(layout||after!==before))throw Error('SHEET_FORMULA_ERROR_'+columnLetter(c)+String(r+2))
@@ -456,8 +457,8 @@ export function SpreadsheetSurface(
       if((event as CustomEvent<string>).detail===key&&!pinned)closeStudio(false)
     }
     const onSubmit=(event:Event)=>{
-      const detail=(event as CustomEvent<{ session:string;id:string }>).detail
-      if(detail?.session===conversationId&&detail.id===spec.props.id&&contextAttached&&!host)openStudio()
+      const detail=(event as CustomEvent<{ session:string;id:string } | null>).detail
+      if(detail&&detail.session===conversationId&&detail.id===spec.props.id&&contextAttached&&!host)openStudio()
     }
     window.addEventListener('phoenix:studio-user-submit',onSubmit)
     window.addEventListener('phoenix:studio-owner',onOwner)
@@ -602,7 +603,11 @@ export function SpreadsheetSurface(
     if(!current||r+values.length>200||values.some(line=>c+line.length>current.columns.length||line.some(v=>v.length>300))){setError('El rango pegado excede los límites de esta hoja.');return}
     const next=current.rows.map(row=>[...row])
     while(next.length<r+values.length)next.push(current.columns.map(()=>''))
-    values.forEach((line,ri)=>{ line.forEach((v,ci)=>{next[r+ri]![c+ci]=v}) })
+    for (const [ri, line] of values.entries()) {
+      const row = next[r + ri]
+      if (!row) return
+      for (const [ci, value] of line.entries()) row[c + ci] = value
+    }
     change(next)
   }
   const importCsv = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -654,7 +659,7 @@ export function SpreadsheetSurface(
   }
   const visibleRows=host&&!query&&rows.length<15?[...rows,...Array.from({ length:15-rows.length },()=> (latest.current?.columns??spec.props.columns).map(()=>''))]:rows
   const gridRows=visibleRows.map((row,r)=>({ row,r })).filter(({ row })=>!query||row.some(cell=>cell.toLocaleLowerCase('es').includes(query.toLocaleLowerCase('es'))))
-  const editor=<section className={host?css.studioSheet:css.surface+' '+css.studioSheet} data-live-studio={host?'sheet':undefined} data-generative-ui="spreadsheet" data-sheet-draft-key={key}>
+  const editor=<section className={host?css.studioSheet:[css.surface, css.studioSheet].filter(Boolean).join(' ')} data-live-studio={host?'sheet':undefined} data-generative-ui="spreadsheet" data-sheet-draft-key={key}>
     <header className={css.heading}><PhoenixUiIcon name="table" />
       <div><h3>{spec.props.title}</h3><p>Hoja editable · fórmulas en tiempo real · v{version}</p></div>{host&&<button type="button" className={css.studioClose} onClick={()=>{ closeStudio() }} aria-label="Cerrar editor de hoja">×</button>}</header>
     <>
