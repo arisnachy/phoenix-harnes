@@ -4,6 +4,7 @@
  * Never accept a user URL or model ID; never call a cloud provider from here.
  */
 import type {ClinicalNoteProposal} from './health-note-draft.ts'
+/** Unverified local rewrite of a recorded clinical note, with numeric additions flagged and mandatory clinician review. */
 export interface ClinicalLocalAiSuggestion extends Omit<ClinicalNoteProposal,'source'> {
   readonly source:'ollama-local-unverified'
   readonly model:string
@@ -32,6 +33,12 @@ export async function verifyProtectedOllamaModel(model:string,fetcher:Fetcher=fe
     throw Error('CLINICAL_LOCAL_AI_MODEL_UNVERIFIED')
 }
 
+/** Refine recorded clinical facts through the verified loopback Ollama model without authorizing automatic signing.
+ * @param original - Recorded-facts proposal whose history is the only clinical text sent to the model.
+ * @param config - Explicit enablement, configured model identifier and optional injected fetch implementation.
+ * @returns The unreviewed proposal with rewritten history, model provenance and newly introduced numeric tokens flagged.
+ * @throws If disabled, the draft or model is invalid, verification fails, or the response violates the expected schema.
+ */
 export async function refineProtectedHistoryLocal(
   original:ClinicalNoteProposal,
   config:{enabled:boolean;model:string|undefined;fetcher?:Fetcher},
