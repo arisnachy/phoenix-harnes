@@ -1,3 +1,4 @@
+import { applyLocalContextPreference } from './local-model/context-preference.js'
 /** Read-only Loader inventory plus trusted PHOENIX update and local-model controls. */
 
 import type { Context, FiberState } from '@phoenix-ai/cordis'
@@ -137,12 +138,15 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
     ...(snapshot.strataInstalledModelIds === undefined ? {} : {strataInstalledModelIds:[...snapshot.strataInstalledModelIds]}),
     ...(snapshot.strataActive === undefined ? {} : {strataActive:snapshot.strataActive}),
     thinking: snapshot.thinking ?? null,
+    ...(snapshot.contextPreferences === undefined ? {} : { contextPreferences: snapshot.contextPreferences }),
     ...(snapshot.thinkingCapabilities === undefined ? {} : { thinkingCapabilities: snapshot.thinkingCapabilities }),
     phase: snapshot.phase,
     ...(snapshot.installation === undefined ? {} : { installation: { ...snapshot.installation } }),
     ...snapshot.progress === undefined ? {} : { progress: { ...snapshot.progress } },
     ...snapshot.error === undefined ? {} : { error: { ...snapshot.error } },
-    catalog: getLocalModelCatalog().map(model => ({
+    catalog: getLocalModelCatalog().map(entry => {
+      const model = applyLocalContextPreference(entry, snapshot.contextPreferences?.[entry.id])
+      return {
       id: model.id,
       displayName: model.displayName,
       backend: model.backend,
@@ -158,7 +162,8 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
       ...(model.parameterSize === undefined ? {} : { parameterSize: model.parameterSize }),
       maxTokens: model.maxTokens,
       recommended: model.recommended,
-    })),
+      }
+    }),
   }
 }
 
@@ -1096,6 +1101,17 @@ export class PluginInventoryGateway extends TypertRemoteService {
   @Remote('setLocalModelThinking')
   async setLocalModelThinking(request: PhoenixLocalThinkingRequest): Promise<PhoenixLocalModelSnapshot> {
     return publicLocalSnapshot(await (await this.localModel).setThinking(request.thinking))
+  }
+
+  /** Apply an explicit per-model context target while preserving memory limits.
+   * @param request - Model identity and context preference.
+   * @returns Updated sanitized Phoenix Local state.
+   */
+  @Remote('setLocalModelContext')
+  async setLocalModelContext(request: { modelId: string; preference: 'auto' | 'max' | number }): Promise<PhoenixLocalModelSnapshot> {
+    const local = await this.localModel
+    if (local.setContextPreference === undefined) throw new Error('Context configuration is unavailable.')
+    return publicLocalSnapshot(await local.setContextPreference(request.modelId, request.preference))
   }
 
   @Remote('setDefaultLocalModel')

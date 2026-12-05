@@ -34,6 +34,7 @@ export interface PhoenixLocalModelCatalogEntry {
 }
 
 export interface PhoenixLocalModelSnapshot {
+  readonly contextPreferences?: Readonly<Record<string, 'auto' | 'max' | number>>
   readonly thinking?: boolean | string | null
   readonly thinkingCapabilities?: { readonly values: readonly (boolean | string)[]; readonly default: boolean | string | null }
   readonly mode: PhoenixLocalModelMode
@@ -62,6 +63,7 @@ export interface PhoenixLocalModelClient {
   setMode(mode: PhoenixLocalModelMode): Promise<PhoenixLocalModelSnapshot>
   setDefaultModel(modelId: string): Promise<PhoenixLocalModelSnapshot>
   setThinking(value: boolean | string | null): Promise<PhoenixLocalModelSnapshot>
+  setContextPreference?(modelId: string, preference: 'auto' | 'max' | number): Promise<PhoenixLocalModelSnapshot>
 }
 
 export interface PhoenixLocalPanelProps {
@@ -487,6 +489,28 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
 
       {selected?.backend === 'ollama' ? (
         <>
+          {client.setContextPreference !== undefined && selected.nativeContextWindow !== undefined && (
+            <>
+              <label className={styles['field']}>
+                <span className={styles['label']}>{t('contextPreference')}</span>
+                <select value={String(snapshot.contextPreferences?.[selected.id] ?? 'auto')}
+                  disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
+                  onChange={event => {
+                    const raw = event.currentTarget.value
+                    const preference = raw === 'auto' || raw === 'max' ? raw : Number(raw)
+                    const change = client.setContextPreference
+                    if (change !== undefined) void run(() => change(selected.id, preference))
+                  }}>
+                  <option value="auto">{t('contextAuto')}</option>
+                  {[4096, 8192, 16384, 32768, 65536, 131072, 262144].filter(tokens => tokens <= (selected.nativeContextWindow ?? 0)).map(tokens => (
+                    <option key={tokens} value={String(tokens)}>{tokens.toLocaleString()} tokens</option>
+                  ))}
+                  <option value="max">{t('contextMax')} · {selected.nativeContextWindow.toLocaleString()} tokens</option>
+                </select>
+              </label>
+              <p className={styles['muted']}>{t('contextSafety')}</p>
+            </>
+          )}
           <label className={styles['field']}>
             <span className={styles['label']}>{t('thinking')}</span>
             <select

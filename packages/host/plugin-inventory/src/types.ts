@@ -531,6 +531,7 @@ export interface PhoenixLocalModelError {
 
 /** Complete trusted-client snapshot of Phoenix Local. */
 export interface PhoenixLocalModelSnapshot {
+  readonly contextPreferences?: Readonly<Record<string, 'auto' | 'max' | number>>
   readonly thinking?: boolean | string | null
   readonly thinkingCapabilities?: { readonly values: readonly (boolean | string)[]; readonly default: boolean | string | null }
   readonly mode: PhoenixLocalModelMode
