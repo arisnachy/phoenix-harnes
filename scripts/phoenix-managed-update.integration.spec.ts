@@ -63,11 +63,13 @@ function makeFixture(sandbox: string) {
   write(session, original)
   write(settings, '{"theme":"test"}\n')
   write(join(toolchain, 'build.mjs'), `
-    import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-    import { resolve } from 'node:path';
+    import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
     const version = readFileSync('version.txt', 'utf8');
     if (process.env.FAIL_LIVE_FIXTURE === '1' && version === 'candidate'
-        && resolve('.') === resolve(process.env.LIVE_FIXTURE_ROOT)) process.exit(7);
+        && existsSync('.phoenix-managed-install')) {
+      console.error('Injected live fixture build failure');
+      process.exit(7);
+    }
     mkdirSync('apps/cli/lib', { recursive: true });
     writeFileSync('apps/cli/lib/bin.js', 'console.log(' + JSON.stringify(version) + ')');
   `)
@@ -116,10 +118,10 @@ describe('managed updater with a local Git fixture', () => {
           PHOENIX_UPDATE_STABLE_BRANCH: 'stable',
           PHOENIX_UPDATE_MODE: 'auto',
           FAIL_LIVE_FIXTURE: failLive ? '1' : '0',
-          LIVE_FIXTURE_ROOT: f.installed,
         },
       })
       expect(result.status, result.stderr || result.error?.message).toBe(failLive ? 13 : 0)
+      if (failLive) expect(result.stderr).toContain('recovery succeeded')
       const retained = failLive ? f.previous : f.candidate
       expect(git(f.installed, 'rev-parse', 'HEAD')).toBe(retained)
       expect(git(f.installed, 'rev-parse', 'refs/phoenix/recovery/last-good')).toBe(retained)
