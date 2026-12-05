@@ -189,20 +189,20 @@ describe('Five-leg Phoenix ticket completion and compact progress',()=>{
   })
 
   it('keeps 1/5 ESPN price visible without presenting a five-leg quoted parlay',()=>{
-    const legs=Array.from({length:5},(_,i)=>({
+    const legs=Array.from({ length:5 },(_,i)=>({
       ...makeLeg(i+1),
-      ...(i===0?{price:'1.80',bookmaker:'DraftKings',
+      ...(i===0?{ price:'1.80',bookmaker:'DraftKings',
         quoteStatus:'espn-observed',quoteSource:'ESPN Site/Core (sin clave)',
         quoteSelection:'Home 1',quoteMarket:'h2h',quoteEventId:'401100001',
         quoteObservedAt:'2026-11-16T16:00:00Z',
-        bookmakerUpdatedAt:null,quoteAcceptedByBookmaker:false}:{}),
+        bookmakerUpdatedAt:null,quoteAcceptedByBookmaker:false }:{}),
     }))
-    const fixture={component:'sports_ticket_card',version:1,props:{
+    const fixture={ component:'sports_ticket_card',version:1,props:{
       title:'ESPN parcial',source:'ESPN Site API',
       requestedLegs:5,combinedOdds:'No disponible',
       note:'Cotización parcial: solo una pata tiene cuota ESPN.',
-      legs,dataCounts:{eventsFound:5,quotedLegs:1,researchedLegs:1,
-        candidateLegs:1,conditionalLegs:5,approvedForBetting:0},
+      legs,dataCounts:{ eventsFound:5,quotedLegs:1,researchedLegs:1,
+        candidateLegs:1,conditionalLegs:5,approvedForBetting:0 },
       individualQuotes:legs.map((leg,i)=>({
         eventId:'40110000'+(i+1),selection:leg.selection,
         price:i===0?'1.80':null,bookmaker:i===0?'DraftKings':null,
@@ -210,7 +210,7 @@ describe('Five-leg Phoenix ticket completion and compact progress',()=>{
         observedAt:i===0?'2026-11-16T16:00:00Z':null,
         status:i===0?'espn-observed':'unpriced',
       })),
-    }}
+    } }
     const card=parseGenerativeUiBlock(fixture)
     expect(card).not.toBeNull()
     if(!card)throw Error('Valid partial ESPN ticket dropped by schema')
@@ -222,11 +222,11 @@ describe('Five-leg Phoenix ticket completion and compact progress',()=>{
     expect(screen.queryByText('7.50')).toBeNull()
   })
   it('rejects false claims of bookmaker acceptance on a partial ESPN line',()=>{
-    const leg={...makeLeg(1),price:'1.80',bookmaker:'DraftKings',
-      quoteStatus:'espn-observed',quoteAcceptedByBookmaker:true}
-    const card={component:'sports_ticket_card',version:1,props:{
+    const leg={ ...makeLeg(1),price:'1.80',bookmaker:'DraftKings',
+      quoteStatus:'espn-observed',quoteAcceptedByBookmaker:true }
+    const card={ component:'sports_ticket_card',version:1,props:{
       title:'Dato inválido',source:'ESPN',requestedLegs:5,
-      combinedOdds:'No disponible',note:'No aprobado',legs:[leg]}}
+      combinedOdds:'No disponible',note:'No aprobado',legs:[leg] } }
     expect(parseGenerativeUiBlock(card)).toBeNull()
   })
 
@@ -397,24 +397,24 @@ describe('ESPN universal adaptive panels',()=>{
     expect(screen.queryByText(/\bESPN\b/iu)).toBeNull()
   })
   it('previews participants, observed team performance, market prices and source-neutral projection without expanding',()=>{
-    const dashboard={component:'sports_espn_dashboard',version:1,props:{
+    const dashboard={ component:'sports_espn_dashboard',version:1,props:{
       view:'event',title:'Clippers vs Warriors',subtitle:'NBA · Encuentro',
       source:'ESPN Core',checkedAt:'2026-11-01T23:43:00Z',
       note:'Cifras observadas · estimaciones no calibradas',
       sections:[
-        {heading:'Estadísticas de temporada',kind:'metrics',items:[{label:'Warriors · Rebotes',value:'45.2'}]},
-        {heading:'Rendimiento de los equipos',kind:'metrics',items:[{label:'GS · Récord',value:'5-2'}]},
-        {heading:'Cuotas y mercados',kind:'metrics',items:[{label:'Local · h2h',value:'1.95',detail:'Vigencia sin confirmar'}]},
-        {heading:'Proyección de referencia',kind:'metrics',items:[{label:'Local',value:'55.0%',detail:'No es cuota'}]},
-        {heading:'Encuentro y participantes',kind:'list',items:[
-          {label:'Warriors',value:'home',image:'https://a.espncdn.com/warriors.png'},
-          {label:'Clippers',value:'away',image:'https://a.espncdn.com/clippers.png'},
-        ]},
+        { heading:'Estadísticas de temporada',kind:'metrics',items:[{label:'Warriors · Rebotes',value:'45.2'}] },
+        { heading:'Rendimiento de los equipos',kind:'metrics',items:[{ label:'GS · Récord',value:'5-2'}] },
+        { heading:'Cuotas y mercados',kind:'metrics',items:[{ label:'Local · h2h',value:'1.95',detail:'Vigencia sin confirmar'}]},
+        { heading:'Proyección de referencia',kind:'metrics',items:[{label:'Local',value:'55.0%',detail:'No es cuota'}]},
+        { heading:'Encuentro y participantes',kind:'list',items:[
+          { label:'Warriors',value:'home',image:'https://a.espncdn.com/warriors.png' },
+          { label:'Clippers',value:'away',image:'https://a.espncdn.com/clippers.png' },
+        ] },
       ],
-    }}
+    } }
     const block=parseGenerativeUiBlock(dashboard)
     if(!block)throw Error('Sports dossier rejected')
-    const {container}=render(<GenerativeUi block={block}/>)
+    const { container }=render(<GenerativeUi block={block}/>)
     expect(container.textContent).toContain('Warriors')
     expect(container.textContent).toContain('Clippers')
     expect(container.textContent).toContain('45.2')
@@ -425,44 +425,44 @@ describe('ESPN universal adaptive panels',()=>{
     expect(container.querySelector('[data-generative-ui="sports_espn_dashboard"]')).toBeTruthy()
   })
   it('displays both team win probabilities in the collapsed smart card',()=>{
-    const block=parseGenerativeUiBlock({component:'sports_espn_dashboard',version:1,props:{
+    const block=parseGenerativeUiBlock({ component:'sports_espn_dashboard',version:1,props:{
       view:'event',title:'Thunder vs Cavaliers',subtitle:'NBA',
       source:'PHOENIX',checkedAt:'2026-11-02T01:00:00Z',
       note:'Estimación exploratoria; no calibrada',
       sections:[
-        {heading:'Estimación orientativa',kind:'metrics',items:[
-          {label:'Cavaliers',value:'56.1%',detail:'No calibrada'},
-          {label:'Thunder',value:'43.9%',detail:'No calibrada'}]},
-        {heading:'Forma reciente',kind:'metrics',items:[{label:'CLE',value:'4V 2D'}]},
-        {heading:'Cuotas y mercados',kind:'metrics',items:[{label:'local',value:'1.95'}]},
+        { heading:'Estimación orientativa',kind:'metrics',items:[
+          { label:'Cavaliers',value:'56.1%',detail:'No calibrada' },
+          { label:'Thunder',value:'43.9%',detail:'No calibrada' }] },
+        { heading:'Forma reciente',kind:'metrics',items:[{ label:'CLE',value:'4V 2D' }] },
+        { heading:'Cuotas y mercados',kind:'metrics',items:[{ label:'local',value:'1.95' }] },
       ],
-    }})
+    } })
     if(!block)throw Error('Expected valid sports dashboard')
-    const {container}=render(<GenerativeUi block={block}/>)
+    const { container }=render(<GenerativeUi block={block}/>)
     expect(screen.getByText('Prob. ganar · Cavaliers')).toBeTruthy()
     expect(screen.getByText('Prob. ganar · Thunder')).toBeTruthy()
     expect(container.textContent).toContain('56.1%')
     expect(container.textContent).toContain('43.9%')
   })
   it('shows both verified team logos and complete market odds with attributed implied probabilities',()=>{
-    const block=parseGenerativeUiBlock({component:'sports_espn_dashboard',version:1,props:{
+    const block=parseGenerativeUiBlock({ component:'sports_espn_dashboard',version:1,props:{
       view:'event',title:'Vegas Golden Knights vs Boston Bruins',subtitle:'NHL',
       source:'ESPN · sportsbook',checkedAt:'2026-11-02T16:00:00Z',
       note:'Probabilidades implícitas de mercado: no son predicción propia',
       sections:[
-        {heading:'Forma reciente y descanso',kind:'metrics',items:[
-          {label:'Boston Bruins',value:'7V 3D',image:'https://a.espncdn.com/i/teamlogos/nhl/500/bos.png'},
-          {label:'Vegas Golden Knights',value:'5V 5D',image:'https://a.espncdn.com/i/teamlogos/nhl/500/vgk.png'}]},
-        {heading:'Probabilidades implícitas del mercado',kind:'metrics',items:[
-          {label:'Boston Bruins',value:'47.7%',detail:'Mercado; no modelo'},
-          {label:'Vegas Golden Knights',value:'52.3%',detail:'Mercado; no modelo'}]},
-        {heading:'Cuotas completas · sin promesa de acierto',kind:'list',items:[
-          {label:'h2h · BetOnline',value:'Boston Bruins 2.03 | Vegas Golden Knights 1.85',
-           detail:'Ambas cuotas de la misma casa'}]},
+        { heading:'Forma reciente y descanso',kind:'metrics',items:[
+          { label:'Boston Bruins',value:'7V 3D',image:'https://a.espncdn.com/i/teamlogos/nhl/500/bos.png' },
+          { label:'Vegas Golden Knights',value:'5V 5D',image:'https://a.espncdn.com/i/teamlogos/nhl/500/vgk.png' }] },
+        { heading:'Probabilidades implícitas del mercado',kind:'metrics',items:[
+          { label:'Boston Bruins',value:'47.7%',detail:'Mercado; no modelo' },
+          { label:'Vegas Golden Knights',value:'52.3%',detail:'Mercado; no modelo' }] },
+        { heading:'Cuotas completas · sin promesa de acierto',kind:'list',items:[
+          { label:'h2h · BetOnline',value:'Boston Bruins 2.03 | Vegas Golden Knights 1.85',
+           detail:'Ambas cuotas de la misma casa' }] },
       ],
-    }})
+    } })
     if(!block)throw Error('Missing valid preview')
-    const {container}=render(<GenerativeUi block={block}/>)
+    const { container }=render(<GenerativeUi block={block}/>)
     const cards=container.querySelector('[data-generative-ui="sports_espn_dashboard"]')
     const imgs=cards?.querySelectorAll('img')??[]
     expect(imgs).toHaveLength(2)
@@ -492,16 +492,16 @@ describe('Phoenix sports newsroom uses the shared intelligent UI contract',()=>{
       view:'news',title:'ESPN · ENG.1',subtitle:'Noticias',
       source:'ESPN Common v3',checkedAt:'2026-11-01T13:40:00Z',
       note:'Titulares de origen verificado',
-      sections:[{heading:'Últimos titulares',kind:'articles',items:[
-        {label:'Liverpool host Arsenal',value:'2026-11-01T13:41:41Z',
+      sections:[{ heading:'Últimos titulares',kind:'articles',items:[
+        { label:'Liverpool host Arsenal',value:'2026-11-01T13:41:41Z',
           detail:'Liverpool welcome Arsenal to Anfield.',
           image:'https://a.espncdn.com/news-photo.png',
-          href:'https://www.espn.com/soccer/story/_/id/42/article'},
-      ]}],
+          href:'https://www.espn.com/soccer/story/_/id/42/article' },
+      ] }],
     } }
     const block=parseGenerativeUiBlock(news)
     if(!block)throw Error('Valid news panel rejected')
-    const {container}=render(<GenerativeUi block={block}/>)
+    const { container }=render(<GenerativeUi block={block}/>)
     expect(screen.getByText('Premier League · Inglaterra')).toBeTruthy()
     expect(screen.getByText('Leer noticia')).toBeTruthy()
     expect(container.querySelector('img')?.getAttribute('src')).toContain('a.espncdn.com')
@@ -537,9 +537,9 @@ describe('Deep sports dashboard section limits',()=>{
       view:'event',title:'PHOENIX · NHL vs NFL',subtitle:'Dossier',
       source:'Fuente deportiva pública',checkedAt:'2026-11-02T20:00:00Z',
       note:'Estadísticas verificadas.',
-      sections:Array.from({length:count},(_,i)=>({
+      sections:Array.from({ length:count },(_,i)=>({
         heading:'Área '+i,kind:'list',
-        items:Array.from({length:items},(_,n)=>({label:'Estadística '+n,value:'Dato observado'})),
+        items:Array.from({ length:items },(_,n)=>({ label:'Estadística '+n,value:'Dato observado'})),
       })),
     },
   })
@@ -548,23 +548,23 @@ describe('Deep sports dashboard section limits',()=>{
       const card=parseGenerativeUiBlock(make(count))
       expect(card).not.toBeNull()
       if(card===null)throw Error('Rich sports dossier disappeared')
-      const {container,unmount}=render(<GenerativeUi block={card}/>)
+      const { container,unmount }=render(<GenerativeUi block={card}/>)
       expect(container.querySelector('[data-generative-ui="sports_espn_dashboard"]')).toBeTruthy()
       expect(container.textContent).toContain('Área '+(count-1))
       unmount()
     }
   })
   it('renders an empty live slate without manufacturing a match',()=>{
-    const empty={component:'sports_espn_dashboard',version:1,props:{
+    const empty={ component:'sports_espn_dashboard',version:1,props:{
       view:'event',title:'PHOENIX NHL · cartelera en vivo',
       subtitle:'0 eventos confirmados',source:'ESPN Site',
       checkedAt:'2026-11-02T19:00:00Z',
       note:'No hay partidos en vivo verificados por la fuente.',
-      sections:[{heading:'Partidos consultados',kind:'list',items:[]}]}}
+      sections:[{ heading:'Partidos consultados',kind:'list',items:[] }] } }
     const card=parseGenerativeUiBlock(empty)
     expect(card).not.toBeNull()
     if(card===null)throw Error('Empty live slate was incorrectly discarded')
-    const {container}=render(<GenerativeUi block={card}/>)
+    const { container }=render(<GenerativeUi block={card}/>)
     expect(container.textContent).toContain('0 eventos confirmados')
     expect(container.querySelector('[data-generative-ui="sports_espn_dashboard"]')).toBeTruthy()
   })
@@ -575,8 +575,8 @@ describe('Deep sports dashboard section limits',()=>{
     expect(parseGenerativeUiBlock(detailed)).not.toBeNull()
     expect(parseGenerativeUiBlock(make(24,20))).toBeNull()
     const unsafe=make(12)
-    unsafe.props.sections[0]?.items.push({label:'Fuente segura',value:'Dato auténtico'})
-    expect(parseGenerativeUiBlock({...unsafe,props:{...unsafe.props,onclick:'evil()'}})).toBeNull()
+    unsafe.props.sections[0]?.items.push({ label:'Fuente segura',value:'Dato auténtico'})
+    expect(parseGenerativeUiBlock({ ...unsafe,props:{ ...unsafe.props,onclick:'evil()' } })).toBeNull()
   })
 })
 
@@ -586,10 +586,10 @@ describe('Actual PHOENIX priced-ticket producer and native renderer contract',()
     discoveredEvents:15,eligibleLeagues:2,researchedLeagues:2,
     candidatesEvaluated:15,rejectedForEvidence:4,shortlistedCandidates:11,
     leaguesNotResearched:0,scanCoverage:[
-      {sport:'basketball',league:'nba',status:'available',futureEvents:4,
-        rawEvents:4,pregameOnDate:4,failedPartitions:0,reason:''},
-      {sport:'hockey',league:'nhl',status:'available',futureEvents:11,
-        rawEvents:11,pregameOnDate:11,failedPartitions:0,reason:''},
+      { sport:'basketball',league:'nba',status:'available',futureEvents:4,
+        rawEvents:4,pregameOnDate:4,failedPartitions:0,reason:'' },
+      { sport:'hockey',league:'nhl',status:'available',futureEvents:11,
+        rawEvents:11,pregameOnDate:11,failedPartitions:0,reason:'' },
     ],researchErrors:[],fixtureSample:[{
       eventId:'401909976',sport:'basketball',league:'nba',
       home:'Philadelphia 76ers',away:'Toronto Raptors',
@@ -603,10 +603,10 @@ describe('Actual PHOENIX priced-ticket producer and native renderer contract',()
       combinedOdds:'No disponible',
       note:'Ticket de investigación sin aprobación de apuestas',
       presentationStatus:'final-research',
-      dataCounts:{eventsFound:15,quotedLegs:1,researchedLegs:1,
-        candidateLegs:1,conditionalLegs:1,approvedForBetting:0},
+      dataCounts:{ eventsFound:15,quotedLegs:1,researchedLegs:1,
+        candidateLegs:1,conditionalLegs:1,approvedForBetting:0 },
       discoveryAudit:audit,
-      legs:[{event:'Toronto Raptors vs Philadelphia 76ers',
+      legs:[{ event:'Toronto Raptors vs Philadelphia 76ers',
         selection:'Philadelphia 76ers',bookmaker:'DraftKings',
         price:'1.29',sport:'basketball',league:'nba',
         eventId:'401909976',researchStatus:'conditional',
@@ -624,41 +624,41 @@ describe('Actual PHOENIX priced-ticket producer and native renderer contract',()
     expect(screen.getByText('Philadelphia 76ers')).toBeTruthy()
   })
   it('keeps unpriced tickets with verified fixture provenance and price preview',()=>{
-    const partial={...base,props:{...base.props,
+    const partial={ ...base,props:{ ...base.props,
       presentationStatus:undefined,
       combinedOdds:'No disponible',legs:[],
       note:'TICKET INCOMPLETO · fuentes auditadas, precios pendientes',
-      pricePreview:[{eventId:'401909976',sport:'basketball',league:'nba',
+      pricePreview:[{ eventId:'401909976',sport:'basketball',league:'nba',
         home:'Philadelphia 76ers',away:'Toronto Raptors',
         kickoff:'2026-11-13T00:00:00Z',attempted:true,
-        options:[{bookmaker:'DraftKings',selection:'Philadelphia 76ers',
-          market:'h2h',price:1.29,observedAt:'2026-11-12T16:00:00Z',updatedAt:null}],
+        options:[{ bookmaker:'DraftKings',selection:'Philadelphia 76ers',
+          market:'h2h',price:1.29,observedAt:'2026-11-12T16:00:00Z',updatedAt:null }],
         notes:['Precio observado; no aceptación del bookmaker']}],
       pricePreviewOffers:1,pricePreviewEvents:1,
-    }}
+    } }
     expect(parseGenerativeUiBlock(partial)).not.toBeNull()
   })
   it('shows native missing-leg slots and the real number of researched prices',()=>{
-    const partial={...base,props:{...base.props,presentationStatus:undefined,
-      dataCounts:{...base.props.dataCounts,quotedLegs:2},
+    const partial={ ...base,props:{ ...base.props,presentationStatus:undefined,
+      dataCounts:{ ...base.props.dataCounts,quotedLegs:2 },
       note:'TICKET INCOMPLETO · faltan 4 patas y oferta de casa',
-    }}
+    } }
     const card=parseGenerativeUiBlock(partial)
     expect(card).not.toBeNull()
     if(!card)throw Error('Partial ticket card rejected')
     render(<GenerativeUi block={card}/>)
     expect(screen.getByText(/2 \/ 5 selecciones con precio/)).toBeTruthy()
-    expect(screen.getByRole('region',{name:'Selecciones pendientes'})).toBeTruthy()
+    expect(screen.getByRole('region',{ name:'Selecciones pendientes' })).toBeTruthy()
     expect(screen.getByLabelText('Pata 5 pendiente')).toBeTruthy()
   })
   it('rejects unknown HTML fields, oversized previews and poisoned decision counts',()=>{
-    expect(parseGenerativeUiBlock({...base,props:{...base.props,
-      html:'<script>alert(1)</script>'}})).toBeNull()
-    expect(parseGenerativeUiBlock({...base,props:{...base.props,
-      dataCounts:{...base.props.dataCounts,quotedLegs:-1}}})).toBeNull()
-    expect(parseGenerativeUiBlock({...base,props:{...base.props,
-      legs:base.props.legs.map(x=>({...x,riskNotes:['x'.repeat(500)]}))}})).toBeNull()
-    expect(parseGenerativeUiBlock({...base,props:{...base.props,
-      pricePreview:Array.from({length:20},()=>({}))}})).toBeNull()
+    expect(parseGenerativeUiBlock({ ...base,props:{ ...base.props,
+      html:'<script>alert(1)</script>' } })).toBeNull()
+    expect(parseGenerativeUiBlock({ ...base,props:{ ...base.props,
+      dataCounts:{ ...base.props.dataCounts,quotedLegs:-1 } } })).toBeNull()
+    expect(parseGenerativeUiBlock({ ...base,props:{ ...base.props,
+      legs:base.props.legs.map(x=>({ ...x,riskNotes:['x'.repeat(500)] })) } })).toBeNull()
+    expect(parseGenerativeUiBlock({ ...base,props:{ ...base.props,
+      pricePreview:Array.from({ length:20 },()=>({})) } })).toBeNull()
   })
 })
