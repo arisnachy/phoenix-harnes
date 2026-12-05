@@ -114,7 +114,7 @@ export function composeTicketLegNarrative(
   const stated=leg.legProbabilitySource
   const kind=percent!==null&&stated==='bookmaker-market-no-vig'?'market-no-vig':
     percent!==null&&stated==='exploratory-recent-form'?'exploratory-recent-form':'unavailable'
-  const percentage={
+  const percentage: TicketNarrative['percentage'] = {
     value:kind==='unavailable'?null:percent,
     kind,
     warning:kind==='market-no-vig'?'Probabilidad implícita sin margen de la casa; no es pronóstico calibrado.':
