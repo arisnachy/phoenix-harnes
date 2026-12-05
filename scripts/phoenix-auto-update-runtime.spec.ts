@@ -981,6 +981,81 @@ describe('PHOENIX supervised updater runtime isolation', () => {
 
 })
 
+describe('managed updater activation and rollback', () => {
+  const previous = 'a'.repeat(40)
+  const target = 'b'.repeat(40)
+  const root = 'synthetic checkout'
+  const manifest = { publishedAt: '2026-12-05T00:00:00.000Z' }
+
+  function bench(failure?: 'live' | 'recovery') {
+    const start = managedUpdater.indexOf('function blockStaleStartup(reason)')
+    const stop = managedUpdater.indexOf('function normalizeMode(value)', start)
+    const recovery = managedUpdater.indexOf('function restorePrevious(root')
+    const main = managedUpdater.indexOf('async function main()', recovery)
+    const process = { exitCode: 0 }
+    const git = vi.fn()
+    const writeState = vi.fn()
+    const stageCandidate = vi.fn()
+    const cleanWorktree = vi.fn(() => true)
+    const buildAndSmoke = vi.fn((_root: string, phase: string) => {
+      if ((failure !== undefined && phase.startsWith('live stable')) ||
+          (failure === 'recovery' && phase.startsWith('recovery'))) throw new Error('Build failed')
+    })
+    const { applyStable } = runInNewContext(
+      managedUpdater.slice(start, stop) + managedUpdater.slice(recovery, main) + '\n({ applyStable })',
+      {
+        cleanWorktree, stageCandidate, git, writeState, buildAndSmoke, process,
+        STARTUP_CHECK: true, UPDATE_MODE: 'auto', console: { error: () => {} },
+      },
+    ) as { applyStable: (root: string, previous: string, next: string, metadata: typeof manifest, state: string) => void }
+    const apply = () => { applyStable(root, previous, target, manifest, 'upgrade') }
+    return { apply, git, process, writeState, stageCandidate, buildAndSmoke, cleanWorktree }
+  }
+
+  it('records the candidate as healthy only after the live build and smoke pass', () => {
+    const run = bench()
+    run.apply()
+    expect(run.stageCandidate).toHaveBeenCalledExactlyOnceWith(root, target)
+    expect(run.git).toHaveBeenNthCalledWith(3, root, ['merge', '--ff-only', target], { inherit: true })
+    expect(run.git).toHaveBeenLastCalledWith(root, ['update-ref', 'refs/phoenix/recovery/last-good', target])
+    expect(run.buildAndSmoke).toHaveBeenCalledExactlyOnceWith(root, 'live stable bbbbbbbbbbbb')
+    expect(run.writeState).toHaveBeenCalledExactlyOnceWith(root, expect.objectContaining({
+      status: 'updated', previous, current: target,
+    }))
+    expect(run.process.exitCode).toBe(0)
+  })
+
+  it('restores the exact previous revision when activation fails and blocks stale startup', () => {
+    const run = bench('live')
+    run.apply()
+    expect(run.git).toHaveBeenLastCalledWith(root, ['reset', '--hard', previous], { inherit: true })
+    expect(run.buildAndSmoke).toHaveBeenLastCalledWith(root, 'recovery aaaaaaaaaaaa')
+    expect(run.writeState).toHaveBeenCalledExactlyOnceWith(root, expect.objectContaining({
+      status: 'rolled-back', previous, failedTarget: target,
+    }))
+    expect(run.process.exitCode).toBe(13)
+  })
+
+  it('reports an unrecoverable rollback instead of claiming a healthy runtime', () => {
+    const run = bench('recovery')
+    run.apply()
+    expect(run.writeState).toHaveBeenCalledExactlyOnceWith(root, expect.objectContaining({
+      status: 'rollback-failed', previous, failedTarget: target,
+    }))
+    expect(run.process.exitCode).toBe(12)
+  })
+
+  it('refuses live writes if the checkout becomes dirty during preflight', () => {
+    const run = bench()
+    run.cleanWorktree.mockReturnValueOnce(true).mockReturnValueOnce(false)
+    expect(run.apply).toThrow(/worktree changed/u)
+    expect(run.stageCandidate).toHaveBeenCalledExactlyOnceWith(root, target)
+    expect(run.git).toHaveBeenCalledExactlyOnceWith(root, ['diff', '--check', previous, target])
+    expect(run.buildAndSmoke).not.toHaveBeenCalled()
+    expect(run.writeState).not.toHaveBeenCalled()
+  })
+})
+
 describe('PHOENIX runtime garbage collector health and quota regression', () => {
   it('keeps the rollback cushion during probation but discards inactive versions after verified health', () => {
     const start = supervisor.indexOf('function cleanupObsoleteRuntimes(')
