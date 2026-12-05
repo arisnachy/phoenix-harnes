@@ -21,6 +21,7 @@ const DENIED = new Set([
   'exec', 'spawn', 'shell', 'fs_write', 'fs_delete', 'fs_move', 'apply_patch',
   'sessions_spawn', 'sessions_send', 'cron', 'gateway', 'nodes',
 ])
+/** Exact plugin and tool identity pair authorized by the owner. */
 export interface ApprovedPluginTool { readonly pluginId: string; readonly toolName: string }
 interface RequestOptions {
   readonly token: string
@@ -37,6 +38,10 @@ function valid(entry: ApprovedPluginTool): boolean {
   return IDENT.test(entry.pluginId) && IDENT.test(entry.toolName)
     && !DENIED.has(entry.toolName.toLowerCase())
 }
+/**
+ * Read the local routing policy, rejecting invalid, denied and duplicate entries.
+ * @returns up to 80 approved identity pairs, or an empty list for invalid or absent policy.
+ */
 export function readApprovedOpenClawPluginTools(): ApprovedPluginTool[] {
   try {
     const payload = obj(JSON.parse(readFileSync(policyPath, 'utf8')) as unknown)
@@ -96,7 +101,13 @@ function audit(tool: string, passed: boolean): void {
       tool, ok: passed }) + '\n', { mode: 0o600 })
   } catch { /* audit logging cannot reveal secrets or block a valid tool call */ }
 }
-/** The owner-approved tool must still be owned by the same loaded plugin. */
+/**
+ * The owner-approved tool must still be owned by the same loaded plugin.
+ * @param entry - the exact approved plugin and tool identity pair.
+ * @param argumentsJson - a bounded JSON object containing tool arguments.
+ * @param options - owner-supplied Gateway credential, port and verification or transport options.
+ * @returns the invoked identity and a bounded JSON representation of its result.
+ */
 export async function invokeApprovedOpenClawPlugin(
   entry: ApprovedPluginTool,
   argumentsJson: string,
@@ -160,6 +171,10 @@ function openClawGatewayPort(): number {
   } catch { /* Use the conventional localhost port. */ }
   return 18789
 }
+/**
+ * Register catalog and invocation tools unless routing is explicitly disabled.
+ * @param ctx - the PHOENIX context providing tools and credential resolution.
+ */
 export function registerOpenClawPluginTools(ctx: Context): void {
   if (process.env.PHOENIX_OPENCLAW_PLUGIN_ROUTING === '0') return
   // Keep the tool registered so a freshly authorized Gateway is usable

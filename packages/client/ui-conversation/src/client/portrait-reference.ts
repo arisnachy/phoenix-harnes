@@ -2,6 +2,8 @@
  * Explicitly opted-in profile-photo reference for unambiguous self-image requests.
  * Only the original picture is used. No image goes to ordinary conversation turns.
  * The reference is read from the same browser-local IndexedDB store as Profile.
+ * @param text - the direct user request to classify.
+ * @returns whether the request explicitly asks to create or edit an image of the user.
  */
 export function isSelfImageRequest(text: string): boolean {
   const normalized = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/gu, '')
@@ -24,7 +26,12 @@ export function isSelfImageRequest(text: string): boolean {
     || /\b(?:put me in|draw me as|make me appear|generate me in)\b/u.test(normalized)
 }
 
-/** Explain that the real source photo was already attached so Kira calls image_generation instead of asking again. */
+/**
+ * Explain that the real source photo was already attached so Kira calls image_generation instead of asking again.
+ * @param text - the original user message.
+ * @param attached - whether the authorized original photo was attached to this turn.
+ * @returns the original message, augmented only when the photo is attached.
+ */
 export function messageWithProfileReference(text: string, attached: boolean): string {
   if (!attached) return text
   return text + '\n\n[PHOENIX: Ya adjunté la fotografía REAL del perfil con autorización del usuario. '
@@ -33,7 +40,11 @@ export function messageWithProfileReference(text: string, attached: boolean): st
     + 'NO pidas otra foto ni generes SVG o sustitutos textuales; si falla, informa el error real.]'
 }
 
-/** Read only when the user has deliberately enabled profile-reference sharing. */
+/**
+ * Read only when the user has deliberately enabled profile-reference sharing.
+ * @param text - the user request that must explicitly ask for a self-image.
+ * @returns the authorized original WebP file, or undefined when sharing does not apply.
+ */
 export async function savedPhotoForSelfImageRequest(text: string): Promise<File | undefined> {
   if (!isSelfImageRequest(text) || typeof indexedDB === 'undefined') return undefined
   return new Promise<File | undefined>((resolve, reject) => {

@@ -95,7 +95,11 @@ async function request(options: GatewayOptions, operation: 'inventory' | 'delega
   }
 }
 
-/** Read the official agent inventory; never infer agent availability from CLI installation. */
+/**
+ * Read the official agent inventory; never infer agent availability from CLI installation.
+ * @param options - owner-configured agent identity, credential, port and transport options.
+ * @returns the configured agent identity and whether it appears in Gateway inventory.
+ */
 export async function inspectOpenClawAgent(options: GatewayOptions): Promise<{ agent: string; available: boolean }> {
   const payload = record(await request(options, 'inventory'))
   if (!Array.isArray(payload.data)) throw new Error('OpenClaw returned an invalid agent inventory')
@@ -103,7 +107,12 @@ export async function inspectOpenClawAgent(options: GatewayOptions): Promise<{ a
     record(item).id === 'openclaw/' + options.agent) }
 }
 
-/** One bounded, isolated delegation, without replay or silent fallback. */
+/**
+ * One bounded, isolated delegation, without replay or silent fallback.
+ * @param task - the explicitly authorized task text, excluding credentials.
+ * @param options - owner-configured agent identity, credential, port and transport options.
+ * @returns the agent identity and its bounded, credential-redacted text reply.
+ */
 export async function delegateOpenClawAgent(task: string, options: GatewayOptions): Promise<{ agent: string; reply: string }> {
   const clean = task.trim()
   if (!clean || clean.length > 16000 || clean.includes('\u0000')) throw new Error('OpenClaw task must contain 1–16000 characters')
@@ -131,7 +140,10 @@ function gatewayPort(): number {
   return 18789
 }
 
-/** Execution is disabled by default; a Gateway credential alone never enables agent delegation. */
+/**
+ * Execution is disabled by default; a Gateway credential alone never enables agent delegation.
+ * @param ctx - the PHOENIX context providing tools and credential resolution.
+ */
 export function registerOpenClawAgentBridge(ctx: Context): void {
   // Keep schemas out of native conversations unless the owner enabled Hybrid
   // before Host startup. Recheck policy at every invocation for revocation.

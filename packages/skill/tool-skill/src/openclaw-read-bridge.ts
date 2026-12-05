@@ -7,6 +7,7 @@
 import type { Context } from '@phoenix-ai/cordis'
 import { defineTool } from '@phoenix-ai/dsh-tools'
 
+/** Allowed read-only Gateway search categories. */
 export type OpenClawReadSource = 'memory' | 'web'
 
 interface BridgeOptions {
@@ -36,7 +37,13 @@ function validPort(value: number): number {
   return value
 }
 
-/** Fixed tool and loopback address; caller cannot select another Gateway or tool. */
+/**
+ * Fixed tool and loopback address; caller cannot select another Gateway or tool.
+ * @param source - the allowlisted memory or web search category.
+ * @param query - printable search text, limited to 300 characters.
+ * @param options - owner-supplied Gateway credential and optional transport settings.
+ * @returns the selected source and a bounded JSON representation of the result.
+ */
 export async function invokeOpenClawRead(
   source: OpenClawReadSource,
   query: string,
@@ -81,6 +88,7 @@ export async function invokeOpenClawRead(
 /**
  * The owner's explicit environment configuration enables discovery by Kira.
  * No token -> no tool; no silent Gateway credentials import or plugin loading.
+ * @param ctx - the PHOENIX context owning the tool registry.
  */
 export function registerOpenClawReadBridge(ctx: Context): void {
   // Existing owner-configured Gateway credentials activate the read-only bridge on restart.
