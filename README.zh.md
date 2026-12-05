@@ -76,13 +76,15 @@ PHOENIX 正在积极开发。图示描述产品架构，并非界面截图或认
 irm https://raw.githubusercontent.com/arisnachy/phoenix-harnes/main/install-phoenix.ps1 | iex
 ```
 
-安装程序会安装缺少的 Git 和 Node.js、刷新 PATH、构建已发布的稳定版本并启动 PHOENIX。默认目录为 `%LOCALAPPDATA%\Programs\PHOENIX`，与终端当前目录无关。绝不要克隆到 `C:\Windows\System32` 或 `Program Files`。首次构建期间保持 PowerShell 打开。必要时在开始菜单搜索 **PHOENIX HARDNESS**。如果缺少 `winget`，安装或更新 [App Installer](https://apps.microsoft.com/detail/9nblggh4nns1) 并重新打开 PowerShell。如果 Node.js 版本过低，请更新 Node.js LTS 至至少 22.19。如果无法识别刚安装的命令，请关闭所有终端窗口并重新打开 PowerShell，或按下文刷新 PATH。出现错误时先解决第一个错误，不要删除已有安装或用户数据。启动后在 **Settings → Models** 选择可用模型；云端凭据及本地硬件要求因模型而异。
+安装程序会安装缺少的 Git 和 Node.js、刷新 PATH、构建已发布的稳定版本并启动 PHOENIX。默认目录为 `%LOCALAPPDATA%\Programs\PHOENIX`，与终端当前目录无关。绝不要克隆到 `C:\Windows\System32` 或 `Program Files`。首次构建期间保持 PowerShell 打开。必要时在开始菜单搜索 **Phoenix**。如果缺少 `winget`，安装或更新 [App Installer](https://apps.microsoft.com/detail/9nblggh4nns1) 并重新打开 PowerShell。如果 Node.js 版本过低，请更新 Node.js LTS 至至少 22.19。如果无法识别刚安装的命令，请关闭所有终端窗口并重新打开 PowerShell，或按下文刷新 PATH。出现错误时先解决第一个错误，不要删除已有安装或用户数据。启动后在 **Settings → Models** 选择可用模型；云端凭据及本地硬件要求因模型而异。
 
-该引导程序会通过 `winget` 安装缺失的 Node.js/Git，克隆或快进专用 PHOENIX 安装目录，执行不可变依赖安装与构建，并在开始菜单、Windows 启动文件夹和任务栏快捷方式存储位置创建 **PHOENIX HARDNESS** 快捷方式。如果 Windows 版本没有本地化的固定到任务栏操作，仍会创建可用于任务栏的快捷方式；从快捷方式上下文菜单固定一次即可。使用 `-NoStartup` 或 `-NoTaskbar` 可选择退出。受管安装会在启动时检查已晋升的 `stable` branch，并且只应用干净且通过 preflight 的更新；带有管理标记的干净发布 checkout 也可以在保留 recovery ref 的前提下安全替换不相关的旧历史；设置 `PHOENIX_AUTO_UPDATE=0` 可以禁用该检查。本地修改会被保留而不是覆盖。此脚本不是已签名的 MSIX；在配置项目证书之前，代码签名仍是发布 gate。
+该引导程序会通过 `winget` 安装缺失的 Node.js/Git，克隆或快进专用 PHOENIX 安装目录，执行不可变依赖安装与构建，并在开始菜单、Windows 启动文件夹和任务栏快捷方式存储位置创建 **Phoenix** 快捷方式。如果 Windows 版本没有本地化的固定到任务栏操作，仍会创建可用于任务栏的快捷方式；从快捷方式上下文菜单固定一次即可。使用 `-NoStartup` 或 `-NoTaskbar` 可选择退出。受管安装会在启动时检查已晋升的 `stable` branch，并且只应用干净且通过 preflight 的更新；带有管理标记的干净发布 checkout 也可以在保留 recovery ref 的前提下安全替换不相关的旧历史；设置 `PHOENIX_AUTO_UPDATE=0` 可以禁用该检查。本地修改会被保留而不是覆盖。此脚本不是已签名的 MSIX；在配置项目证书之前，代码签名仍是发布 gate。
 
 ### VS Code 与 Cursor
 
 使用 `pnpm --dir apps/vscode run package:vsix` 构建可安装扩展，然后在**扩展 → 从 VSIX 安装**中安装 `dist/phoenix-hardness-vscode.vsix`。其 Explorer 面板可以启动本地 PHOENIX 运行时并打开 Web UI，而且不会读取模型凭据。
+
+**已克隆 PHOENIX？** 在仓库目录打开 PowerShell 并运行 `.\phoenix-windows.cmd`。启动器会检查 Git、兼容的 Node.js 和 npm，刷新 PATH，通过 winget 安装缺少的依赖，并准备锁定的依赖。无需全局 pnpm。安装成功后双击桌面上的 **Phoenix** 快捷方式，即可打开可见 PowerShell 并启动应用；开始菜单也有入口。依赖安装失败时先检查第一个错误再重试，无需重新克隆。Node.js 必须符合仓库要求：22 系列至少 22.19，或 24 及以上。
 
 ### Run from source（可选，供开发者使用）
 
