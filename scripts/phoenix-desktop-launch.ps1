@@ -33,6 +33,17 @@ try {
   $env:PHOENIX_DESKTOP_CONSOLE = '0'
   $env:PHOENIX_SOURCE_ROOT = $rootPath
 
+  # Reuse the installer preflight before attempting the frontend freshness check.
+  $prerequisites = Join-Path $rootPath 'install-phoenix.ps1'
+  & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $prerequisites -PrerequisitesOnly
+  if ($LASTEXITCODE -ne 0) { throw 'No se pudieron preparar las dependencias de PHOENIX.' }
+  $refreshedPath = & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $prerequisites -PrintPrerequisitePath
+  if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace([string]$refreshedPath)) {
+    throw 'No se pudo actualizar PATH para PHOENIX.'
+  }
+  $env:Path = [string]$refreshedPath
+
+
   # A previously running Host can serve stale JS if the checkout changed.
   # Validate/rebuild the frontend BEFORE opening that existing process.
   # The guard is read-only with respect to Git and refuses a failed build;
@@ -90,9 +101,7 @@ try {
   # Prefer the exact pnpm command that starts Phoenix successfully by hand.
   # Native stderr is diagnostic output, not a PowerShell terminating exception.
   $pnpm = Get-Command 'pnpm.cmd' -ErrorAction SilentlyContinue
-  if ($null -eq $pnpm) { $pnpm = Get-Command 'pnpm' -ErrorAction SilentlyContinue }
   $corepack = Get-Command 'corepack.cmd' -ErrorAction SilentlyContinue
-  if ($null -eq $corepack) { $corepack = Get-Command 'corepack' -ErrorAction SilentlyContinue }
 
   $previousErrorAction = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
@@ -104,7 +113,7 @@ try {
       & $corepack.Source pnpm phoenix @launchArgs 2>&1 | Tee-Object -FilePath $logPath -Append
     }
     else {
-      throw 'No se encontró pnpm ni Corepack en PATH. Revisa la instalación de Node.js.'
+      & npm.cmd exec --yes --package=corepack@0.34.6 -- corepack pnpm phoenix @launchArgs 2>&1 | Tee-Object -FilePath $logPath -Append
     }
     $exitCode = $LASTEXITCODE
   }
