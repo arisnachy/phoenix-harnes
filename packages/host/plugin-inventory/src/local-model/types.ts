@@ -4,6 +4,9 @@ export type LocalModelMode = 'off' | 'on-demand' | 'always-on'
 /** Exact model-native thinking value; null delegates to the Ollama default. */
 export type LocalThinking = boolean | string | null
 
+/** A per-model request; native and hardware limits remain authoritative. */
+export type LocalContextPreference = 'auto' | 'max' | number
+
 /** Only values reported by Ollama /api/show should be offered as named levels. */
 export interface LocalThinkingCapabilities {
   values: Array<boolean | string>
@@ -28,6 +31,8 @@ interface LocalModelMetadata {
   estimatedRamBytes: number
   /** Runtime-allocated request context, not the upstream model's maximum. */
   contextWindow: number
+  /** Explicit allocation target, already bounded by the admitted context. */
+  preferredContextWindow?: number
   /** Native architecture limit, if independently known. */
   nativeContextWindow?: number
   /** Measured resident allocation, not total or free hardware capacity. */
@@ -77,6 +82,8 @@ export interface LocalModelPersistentState {
   installedModelIds: string[]
   /** User choice; existing Qwen installations keep their previous off default. */
   thinking?: LocalThinking
+  /** Persist explicit context choices by stable model id. */
+  contextPreferences?: Record<string, LocalContextPreference>
 }
 
 /** Byte-level progress for a Phoenix Local artifact download. */
