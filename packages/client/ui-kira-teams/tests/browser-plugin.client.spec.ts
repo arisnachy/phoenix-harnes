@@ -31,15 +31,23 @@ const sid = (id: string) => id as SessionId
 function sessionsWith(sessions: SessionSummary[], current?: SessionId) {
   const byId: Record<string, SessionSummary> = {}
   for (const s of sessions) byId[s.id] = s
-  const snapshot = {
+  let snapshot = {
     ids: sessions.map(s => s.id), byId, current,
     subagentsByParent: {}, jobsBySession: {}, phase: 'ready',
   } as unknown as SessionListState
   const actionCalls: { method: string; args: unknown[] }[] = []
+  const listeners = new Set<() => void>()
   return {
+    select(id: SessionId) {
+      snapshot = { ...snapshot, current: id }
+      for (const listener of listeners) listener()
+    },
     list: {
       getSnapshot: () => snapshot,
-      subscribe: () => () => {},
+      subscribe: (listener: () => void) => {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      },
     },
     actionCalls,
     openSubagent: (address: SubagentAddress) => {
@@ -82,7 +90,7 @@ async function fullBench(sessions: SessionSummary[], current?: SessionId) {
   type ReplyResult = { ok: true; value: { messageId: string; queued?: boolean } } | Failure
   type ReactionResult = { ok: true; value: undefined } | Failure
   const agentTeams = {
-    chatMessages: vi.fn(async (): Promise<ReadResult> => ({
+    chatMessages: vi.fn(async (_request: { sessionId: SessionId }): Promise<ReadResult> => ({
       ok: true,
       value: { messages: [], participants: [{ id: 'c1', name: 'Zenith' }, { id: 'c2', name: 'Argo' }] },
     })),
@@ -539,6 +547,58 @@ it('retains a queued delivery if reconnect fails, and retires it after a later a
     expect(agentTeams.chatReply.mock.calls.map(([submission]) => submission)).toEqual([original, original, original])
     ctx.emit('connection/reset')
     expect(agentTeams.chatReply).toHaveBeenCalledTimes(3)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+
+it('deduplicates in-flight chat hydration and retries an unsuccessful session read', async () => {
+  const root = sid('root')
+  const child = sid('c1')
+  const { ctx, face, agentTeams } = await fullBench(FAMILY)
+  try {
+    expect(agentTeams.chatMessages).not.toHaveBeenCalled()
+    const first = Promise.withResolvers<{ ok: false; error: { message: string } }>()
+    agentTeams.chatMessages.mockReturnValueOnce(first.promise)
+    face.select(root)
+    face.select(root)
+    expect(agentTeams.chatMessages).toHaveBeenCalledExactlyOnceWith({ sessionId: root })
+
+    first.resolve({ ok: false, error: { message: 'Temporarily unavailable' } })
+    await vi.waitFor(() => {
+      face.select(root)
+      expect(agentTeams.chatMessages).toHaveBeenCalledTimes(2)
+    })
+    face.select(child)
+    await vi.waitFor(() => { expect(agentTeams.chatMessages).toHaveBeenCalledTimes(3) })
+    expect(agentTeams.chatMessages.mock.calls.map(([request]) => request)).toEqual([
+      { sessionId: root }, { sessionId: root }, { sessionId: child },
+    ])
+    await Promise.resolve()
+    face.select(root)
+    expect(agentTeams.chatMessages).toHaveBeenCalledTimes(3)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+it('does not replay a reply on reconnect when cancelled during participant lookup', async () => {
+  const root = sid('root')
+  const { ctx, agentTeams } = await fullBench(FAMILY, root)
+  try {
+    const controller = new AbortController()
+    agentTeams.chatMessages.mockImplementationOnce(async () => {
+      controller.abort(new Error('Cancelled before sending'))
+      return { ok: true, value: { participants: [{ id: 'c1', name: 'Zenith' }], messages: [] } }
+    })
+    const request = { sessionId: root, text: '@Zenith continue', hasImages: false, signal: controller.signal }
+
+    expect(await ctx.bail('conversation/addressed-submit', request))
+      .toEqual({ kind: 'error', text: 'Cancelled before sending' })
+    expect(agentTeams.chatReply).not.toHaveBeenCalled()
+    ctx.emit('connection/reset')
+    expect(agentTeams.chatReply).not.toHaveBeenCalled()
   } finally {
     await ctx.fiber.dispose()
   }

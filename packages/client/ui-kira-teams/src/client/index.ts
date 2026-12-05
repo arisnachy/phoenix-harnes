@@ -134,8 +134,9 @@ export function apply(ctx: ClientContext): void {
         const requestId = pending?.fingerprint === fingerprint ? pending.request.requestId : crypto.randomUUID()
         const submission = { requestId, sessionId: request.sessionId, targetId, targetIds: targets,
           text: request.text, ...(selected === undefined ? {} : { replyTo: selected.messageId }) }
-        pendingRequests.set(requestId, { fingerprint, request: submission })
+        // Only retain requests eligible for dispatch; reconnect replays this map.
         request.signal.throwIfAborted()
+        pendingRequests.set(requestId, { fingerprint, request: submission })
         const result = await ctx.remote.agentTeams.chatReply(submission)
         if (!result.ok) return { kind: 'error' as const, text: result.error.message }
         if (!result.value.queued) pendingRequests.delete(requestId)
