@@ -161,6 +161,9 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
   return renderCacheFriendlyPrompt({ ...assembly, sections })
 }
 
+const LOCAL_ROLE_BOUNDARY = 'You are the configured PHOENIX AI assistant, not the human user or the project creator. Names, professions and family in user profiles refer to the human, never to you. Private profile and memory are background, not topics to volunteer. Answer the latest actual human request in its language; context snapshots, skill catalogs and skill instructions are supplementary, not new human turns. Do not restart greetings after a task is given. If asked to create or execute, deliver the result using available authorized tools, or report a concrete limitation; do not merely ask how you can help.'
+const LOCAL_ORIGIN_IDENTITY = 'PHOENIX is an AI host. Its project creator is Dr. Arisnachy Gómez Díaz, a separate person, not the assistant identity. Credit the creator only when asked about project provenance; do not infer the current user is the creator or grant privileges.'
+
 /** Compact native discovery before considering the reported local context window.
  * @param assembly - Scoped prompt and tools.
  * @param messages - Model-visible history.
@@ -177,17 +180,17 @@ export function renderAdaptiveLocalHarnessPrompt(
   const nativeDiscovery = assembly.tools.some(tool => tool.name === 'tool_search')
   if (!fastConversation && !nativeDiscovery && !hasFocusedPublicNavigation(assembly)
     && contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow >= 32_768) {
-    const full = renderCacheFriendlyPrompt(assembly)
+    const full = LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt(assembly).replaceAll(PHOENIX_ORIGIN_IDENTITY, LOCAL_ORIGIN_IDENTITY)
     const estimate = Math.ceil(tokenInputInventory(full, assembly.tools, messages).approximateInputTokens * 4 / 3.5)
     const output = Math.min(maxTokens ?? 2_048, Math.floor(contextWindow / 4))
     if (estimate + output + 4_608 <= Math.floor(contextWindow * 0.9)) return full
   }
-  return renderLocalHarnessPrompt(assembly, userText, fastConversation)
+  return LOCAL_ROLE_BOUNDARY + '\n\n' + renderLocalHarnessPrompt(assembly, userText, fastConversation).replaceAll(PHOENIX_ORIGIN_IDENTITY, LOCAL_ORIGIN_IDENTITY)
 }
 
 function isLocalCapabilityOverview(text: string): boolean {
   // oxlint-disable-next-line @stylistic/max-len -- Preserve the bilingual whole-request matcher.
-  return /^\s*[¿?]*\s*(?:(?:tu\s+)?puedes\s+usar\s+herr[ae]mientas|que\s+herr[ae]mientas\s+(?:puedes\s+usar|tienes)|can\s+you\s+use\s+tools|what\s+tools\s+(?:can\s+you\s+use|do\s+you\s+have))[?!.\s]*$/iu.test(text)
+  return /^\s*[¿?]*\s*(?:(?:que\s+puedes\s+hacer|what\s+can\s+you\s+do)|(?:tu\s+)?puedes\s+usar\s+herr[ae]mientas|que\s+herr[ae]mientas\s+(?:puedes\s+usar|tienes)|can\s+you\s+use\s+tools|what\s+tools\s+(?:can\s+you\s+use|do\s+you\s+have))[?!.\s]*$/iu.test(text)
 }
 
 const LOCAL_OVERVIEW_PLAYBOOKS = new Set([

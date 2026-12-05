@@ -84,6 +84,31 @@ function history(role: 'system' | 'assistant', content: ContentBlock[]): Message
   return createMessage({ role, content, source: { kind: 'plugin', plugin: 'test' } })
 }
 
+describe('Phoenix Local human role boundary', () => {
+  const human = createUserMessage({ content: [{ type: 'text', text: 'crea un juego sencillo' }], source: { kind: 'user' } })
+  const profile = createUserMessage({ content: [{ type: 'text', text: 'Private user profile: human name and family.' }],
+    source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt' } })
+  const skill = createUserMessage({ content: [{ type: 'text', text: 'Game skill instructions' }],
+    source: { kind: 'skill-invocation', form: 'instructions', name: 'game-development' } as never })
+  it('puts the actual human request last after profile and skill injections without changing durable history', async () => {
+    const options: GenerateOptions = { ...request([human, profile, skill]), provider: 'phoenix-local', model: 'phoenix-local' }
+    const projected = toPiContext(options)
+    expect(projected.messages.map(message => message.role === 'user' ? message.content : null))
+      .toEqual(['Private user profile: human name and family.', 'Game skill instructions', 'crea un juego sencillo'])
+    const withAttachments = await toPiContext(options, attachments)
+    expect(withAttachments.messages.map(message => message.role)).toEqual(['user', 'user', 'user'])
+    expect(withAttachments.messages.at(-1)).toMatchObject({ role: 'user', content: 'crea un juego sencillo' })
+    expect(options.messages).toEqual([human, profile, skill])
+  })
+  it('does not reorder cloud requests or cross an assistant boundary', () => {
+    const cloud = toPiContext(request([human, profile]))
+    expect(cloud.messages.at(-1)).toMatchObject({ role: 'user', content: 'Private user profile: human name and family.' })
+    const answer = history('assistant', [{ type: 'text', text: 'working' }])
+    const local = toPiContext({ ...request([human, answer, skill]), provider: 'phoenix-local' })
+    expect(local.messages.map(message => message.role)).toEqual(['user', 'assistant', 'user'])
+  })
+})
+
 describe('Phoenix Local text-only small-model fallback', () => {
   const big = 'a'.repeat(400_000)
   it('prevents the pi-ai fixed 4096-token reserve from shrinking a 768-token local reply to 1', () => {
