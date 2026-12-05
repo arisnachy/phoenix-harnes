@@ -145,23 +145,15 @@ Get-ChildItem -LiteralPath $phoenixState -Filter 'phoenix-browser-*.ico' -File -
   Where-Object { $_.FullName -ne $iconPath } |
   Remove-Item -Force -ErrorAction SilentlyContinue
 
-# Phoenix.lnk must launch the same command that works when typed by hand.
-# The previous installer silently preferred a registered Phoenix.exe or a
-# hidden PowerShell launcher, which could boot an obsolete Host or hide errors.
-# Keep cmd.exe /k visibly open so pnpm output and failures remain inspectable.
-$commandProcessor = Join-Path $env:SystemRoot 'System32\cmd.exe'
-if (-not (Test-Path -LiteralPath $commandProcessor -PathType Leaf)) {
-  throw "Windows command processor is missing: $commandProcessor"
-}
-$targetPath = $commandProcessor
-# The OneDrive checkout without spaces uses the exact requested CMD command.
-$arguments = '/k "cd /d ' + $rootPath + ' && pnpm phoenix"'
-# For other checkout paths, quote any spaces or command metacharacters.
-if ($rootPath -match '[\s&|<>^()]') {
-  $arguments = '/k "cd /d ""' + $rootPath + '"" && pnpm phoenix"'
-}
-$windowStyle = 1
+# Use the self-healing launcher, not a stale native binary or global pnpm.
+# Keep visible PowerShell open so failures and progress remain inspectable.
 $powerShellExe = Join-Path $PSHOME 'powershell.exe'
+if (-not (Test-Path -LiteralPath $powerShellExe -PathType Leaf)) {
+  throw "Windows PowerShell is missing: $powerShellExe"
+}
+$targetPath = $powerShellExe
+$arguments = '-NoLogo -NoProfile -NoExit -Command "& ''.\phoenix-windows.cmd''"'
+$windowStyle = 1
 $workingDirectory = $rootPath
 $iconLocation = "$iconPath,0"
 $shell = New-Object -ComObject WScript.Shell
@@ -186,7 +178,7 @@ function Remove-LegacyPhoenixShortcut([string]$ShortcutPath) {
 $taskbarDirectory = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
 
 # Remove only obsolete PHOENIX HARDNESS aliases. Canonical Phoenix.lnk
-# starts a visible cmd.exe window in the user's durable checkout.
+# starts a visible PowerShell window in the user's durable checkout.
 $legacyLocations = @(
   (Join-Path $desktopPath 'Phoenix.lnk'),
   (Join-Path $desktopPath 'PHOENIX HARDNESS.lnk'),
@@ -219,8 +211,8 @@ function Set-PhoenixShortcut([string]$ShortcutPath) {
   $shortcut.Save()
 }
 
-# One canonical shortcut name everywhere. Always open the visible command
-# prompt at the durable checkout; never relaunch an obsolete native binary.
+# One canonical shortcut name everywhere. Always open visible PowerShell
+# at the durable checkout; never relaunch an obsolete native binary.
 $shortcutPath = Join-Path $desktopPath 'Phoenix.lnk'
 $startMenuShortcutPath = Join-Path $programsPath 'Phoenix.lnk'
 $taskbarShortcutPath = Join-Path $taskbarDirectory 'Phoenix.lnk'
