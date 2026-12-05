@@ -90,7 +90,7 @@ export function buildPnpmInvocation(
     }
     return {
       command,
-      args: ['/d', '/s', '/c', 'npm.cmd', 'exec', '--yes', 'corepack@0.34.6', pnpmSpecifier, ...args],
+      args: ['/d', '/s', '/c', 'npm.cmd', 'exec', '--yes', '--package=corepack@0.34.6', '--', 'corepack', pnpmSpecifier, ...args],
     }
   }
   return { command: 'corepack', args: [pnpmSpecifier, ...args] }
