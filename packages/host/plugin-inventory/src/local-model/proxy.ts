@@ -359,14 +359,37 @@ async function forward(
     })
     markActivity()
     if (nativeChat !== undefined) {
-      await relayNativeOllamaChat(upstream, response, nativeChat, async payload => fetch(
+      const sendNative = (payload: Record<string, unknown>): Promise<Response> => fetch(
         new URL('/api/chat', backendBaseUrl), {
           method: 'POST',
           headers: requestHeaders(request),
           body: JSON.stringify(payload),
           signal,
         },
-      ), markActivity)
+      )
+      try {
+        await relayNativeOllamaChat(upstream, response, nativeChat, sendNative, markActivity)
+      } catch (error) {
+        // Retry only before sending any response, with the same model, reasoning
+        // mode, cancellation signal and offered tools. Never replay a dispatched call.
+        if (response.headersSent || response.destroyed || signal.aborted
+          || nativeChat.toolFallback !== undefined || nativeChat.payload['tools'] === undefined
+          || !(error instanceof NativeOllamaChatError)
+          || !['ollama_no_visible_output', 'ollama_native_tools_unsupported'].includes(error.code)) throw error
+        let recovered: ReturnType<typeof toNativeOllamaChat>
+        try {
+          recovered = toNativeOllamaChat(body, selected, false, thinking, true)
+        } catch {
+          // Preserve the original failure if the offered schemas or context cannot
+          // be represented safely by the constrained path.
+          throw error
+        }
+        if (recovered.toolFallback === undefined) throw error
+        markActivity()
+        const retry = await sendNative(recovered.payload)
+        markActivity()
+        await relayNativeOllamaChat(retry, response, recovered, sendNative, markActivity)
+      }
       return
     }
     response.statusCode = upstream.status

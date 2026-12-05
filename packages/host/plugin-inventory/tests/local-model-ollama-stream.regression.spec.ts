@@ -250,6 +250,74 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(data.error.type).toBe('ollama_no_visible_output')
   })
 
+  it.each([false, true])('recovers an empty native tool turn through constrained JSON (stream=%s)', async (stream) => {
+    const seen: Record<string, unknown>[] = []
+    const ollama = await serve(async (request, response) => {
+      const payload = await captureRequest(request)
+      seen.push(payload)
+      const content = seen.length === 1 ? '' : JSON.stringify({
+        kind: 'tools', calls: [{ name: 'sumar', arguments: { a: 17, b: 25 } }],
+      })
+      response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
+      response.end(JSON.stringify({
+        message: { role: 'assistant', content, thinking: seen.length === 1 ? 'hidden reasoning' : '' },
+        done: true, done_reason: 'stop',
+      }) + (stream ? '\n' : ''))
+    })
+    const proxy = await startProxy(ollama, 2_000, { ...explicitlyNonToolOllama(), capabilities: ['completion', 'tools'] })
+    const response = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream, max_tokens: 128,
+        messages: [{ role: 'user', content: 'Suma 17 y 25.' }],
+        tools: [{ type: 'function', function: {
+          name: 'sumar', parameters: {
+            type: 'object', properties: { a: { type: 'integer' }, b: { type: 'integer' } },
+            required: ['a', 'b'], additionalProperties: false,
+          },
+        } }],
+      }),
+    })
+    expect(response.status).toBe(200)
+    const result = await response.text()
+    expect(result).toContain('"finish_reason":"tool_calls"')
+    expect(result).toContain('"name":"sumar"')
+    expect(seen).toHaveLength(2)
+    expect(seen[0]).toHaveProperty('tools')
+    expect(seen[1]).not.toHaveProperty('tools')
+    expect(seen[1]).toHaveProperty('format')
+    expect(seen[1]?.['model']).toBe(seen[0]?.['model'])
+    expect(seen[1]?.['think']).toBe(seen[0]?.['think'])
+  })
+
+  it('recovers when Ollama explicitly rejects native tools but supports structured output', async () => {
+    let attempts = 0
+    const ollama = await serve(async (request, response) => {
+      const payload = await captureRequest(request)
+      attempts++
+      if (payload['tools'] !== undefined) {
+        response.writeHead(400, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ error: 'model does not support tools' }))
+        return
+      }
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({
+        message: { content: JSON.stringify({ kind: 'final', text: 'Hola' }) }, done: true, done_reason: 'stop',
+      }))
+    })
+    const proxy = await startProxy(ollama, 2_000, { ...explicitlyNonToolOllama(), capabilities: ['completion', 'tools'] })
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: false, messages: [{ role: 'user', content: 'Hola' }],
+        tools: [{ type: 'function', function: { name: 'buscar', parameters: { type: 'object' } } }],
+      }),
+    })
+    expect(result.status).toBe(200)
+    expect(await result.json()).toMatchObject({ choices: [{ message: { content: 'Hola' } }] })
+    expect(attempts).toBe(2)
+  })
+
   it('bridges native tool calls and maps the next OpenAI tool result back by call ID', async () => {
     const seen: Record<string, unknown>[] = []
     const ollama = await serve(async (request, response) => {

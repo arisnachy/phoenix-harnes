@@ -156,6 +156,9 @@ function toolCallsOf(value: unknown): Array<Record<string, unknown>> {
  * Convert the stable OpenAI chat envelope to the native Ollama wire.
  * @param raw - Incoming JSON bytes from pi-ai.
  * @param model - Selected locally installed Ollama catalog entry.
+ * @param allowContinuation - Whether a bounded continuation is authorized.
+ * @param thinking - Selected local reasoning mode.
+ * @param recoverNativeTools - Use the validated JSON route after a native tool incompatibility.
  * @returns Validated native Ollama chat request honoring the selected thinking mode.
  */
 export function toNativeOllamaChat(
@@ -163,6 +166,7 @@ export function toNativeOllamaChat(
   model: LocalModelCatalogEntry,
   allowContinuation = false,
   thinking: LocalThinking = false,
+  recoverNativeTools = false,
 ): NativeBridgeRequest {
   if (raw === undefined || model.backend !== 'ollama') {
     throw new NativeOllamaChatError('Modelo local incompatible.', 400, 'invalid_model')
@@ -179,8 +183,8 @@ export function toNativeOllamaChat(
   const toolChoice = request['tool_choice']
   const toolsForbidden = toolChoice === 'none'
   const automaticToolChoice = toolChoice === undefined || toolChoice === 'auto'
-  const explicitlyNonNativeTools = model.capabilities?.includes('completion') === true
-    && !model.capabilities.includes('tools')
+  const explicitlyNonNativeTools = recoverNativeTools || (model.capabilities?.includes('completion') === true
+    && !model.capabilities.includes('tools'))
   if (explicitlyNonNativeTools && Array.isArray(offeredTools) && offeredTools.length > 0
     && !toolsForbidden && !automaticToolChoice) {
     throw new NativeOllamaChatError('La ruta JSON local solo admite tool_choice auto o none.', 400, 'tool_choice_unsupported')
@@ -459,6 +463,9 @@ export async function relayNativeOllamaChat(
     throw new NativeOllamaChatError(
       `Ollama rechazó la solicitud (HTTP ${upstream.status}): ${detail}`,
       upstream.status >= 400 && upstream.status < 500 ? 400 : 502,
+      upstream.status >= 400 && upstream.status < 500 && request.payload['tools'] !== undefined
+        && /(?:does not support tools|does not support tool calling|tools are not supported|tool calling is not supported)/iu.test(detail)
+        ? 'ollama_native_tools_unsupported' : 'ollama_native_chat_error',
     )
   }
 
