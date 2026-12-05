@@ -10,13 +10,14 @@ export function isLocalContextPreference(value: unknown): value is LocalContextP
 
 /** Apply a user target to the live admitted context, never extending it.
  * @param model - Catalog entry with hardware-admitted context.
- * @param preference - Stored target for this model.
+ * @param preference - Stored target for this model; absence requests the native maximum.
  * @returns Bounded runtime metadata used by fitting and inference.
  */
 export function applyLocalContextPreference(model: LocalModelCatalogEntry, preference: LocalContextPreference | undefined): LocalModelCatalogEntry {
-  if (model.backend !== 'ollama' || preference === undefined || preference === 'auto'
-    || !isLocalContextPreference(preference) || model.nativeContextWindow === undefined) return model
-  const requested = preference === 'max' ? model.nativeContextWindow : preference
+  const target = preference ?? 'max'
+  if (model.backend !== 'ollama' || target === 'auto'
+    || !isLocalContextPreference(target) || model.nativeContextWindow === undefined) return model
+  const requested = target === 'max' ? model.nativeContextWindow : target
   const contextWindow = Math.min(model.contextWindow, model.nativeContextWindow, requested)
   return { ...model, contextWindow, preferredContextWindow: contextWindow,
     maxTokens: Math.min(model.maxTokens, Math.max(1, Math.floor(contextWindow / 4))) }

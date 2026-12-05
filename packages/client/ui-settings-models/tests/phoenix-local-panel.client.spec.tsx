@@ -167,6 +167,7 @@ describe('PhoenixLocalPanel', () => {
     local.setContextPreference = change
     render(<PhoenixLocalPanel client={local} t={t} />)
     const select = await screen.findByLabelText<HTMLSelectElement>(localEn.contextPreference)
+    expect(select.value).toBe('max')
     expect(select.querySelector('option[value="65536"]')).toBeNull()
     expect(select.querySelector('option[value="32768"]')).toBeTruthy()
     fireEvent.change(select, { target: { value: 'max' } })

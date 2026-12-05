@@ -493,7 +493,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
             <>
               <label className={styles['field']}>
                 <span className={styles['label']}>{t('contextPreference')}</span>
-                <select value={String(snapshot.contextPreferences?.[selected.id] ?? 'auto')}
+                <select value={String(snapshot.contextPreferences?.[selected.id] ?? 'max')}
                   disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
                   onChange={event => {
                     const raw = event.currentTarget.value
@@ -502,7 +502,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                     if (change !== undefined) void run(() => change(selected.id, preference))
                   }}>
                   <option value="auto">{t('contextAuto')}</option>
-                  {[4096, 8192, 16384, 32768, 65536, 131072, 262144].filter(tokens => tokens <= (selected.nativeContextWindow ?? 0)).map(tokens => (
+                  {[4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152].filter(tokens => tokens <= (selected.nativeContextWindow ?? 0)).map(tokens => (
                     <option key={tokens} value={String(tokens)}>{tokens.toLocaleString()} tokens</option>
                   ))}
                   <option value="max">{t('contextMax')} · {selected.nativeContextWindow.toLocaleString()} tokens</option>
