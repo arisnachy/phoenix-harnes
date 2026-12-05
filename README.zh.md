@@ -92,7 +92,20 @@ irm https://raw.githubusercontent.com/arisnachy/phoenix-harnes/main/install-phoe
 
 ### Run from source
 
-安装 Node.js 22.19 或更高版本，然后执行：
+全新 Windows 电脑建议使用上方的一键安装程序。若手动克隆且 `git --version` 失败，请先安装 Git：
+
+```powershell
+winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements
+```
+
+若刚安装 Git，请重新打开 PowerShell，或使用下方命令刷新当前终端的 PATH。请在用户目录中克隆，不要在 `C:\Windows\System32` 中操作。
+
+```powershell
+$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+git --version
+cd $env:USERPROFILE
+```
+
 
 ```powershell
 git clone https://github.com/arisnachy/phoenix-harnes.git
@@ -100,7 +113,7 @@ cd phoenix-harnes
 .\phoenix-windows.cmd
 ```
 
-`phoenix-windows.cmd` 会自动进入自身所在的仓库目录，使用 Node.js 内置的 Corepack 准备依赖，在需要时构建 PHOENIX，并启动本地 Web UI。不需要全局安装 `pnpm`。
+`phoenix-windows.cmd` 会自动刷新过期的 PATH，检查 Node.js 和 npm（Node.js 22.19+ 的 22.x 版本或 24+），必要时询问是否通过 Winget 安装 Node.js LTS。它使用 Corepack（或通过 npm 使用固定版本的 Corepack）安装依赖、按需构建并启动本地 Web UI，无需全局安装 `pnpm`。拒绝安装后，可手动安装 Node.js 再运行启动器。设置 `PHOENIX_INSTALL_PREREQUISITES=0` 禁用提示，或设置为 `1` 明确授权安装。
 
 ### 稳定自动更新
 
