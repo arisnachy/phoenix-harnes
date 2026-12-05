@@ -85,6 +85,19 @@ jobs:
           & npm.cmd exec --yes --package=corepack@0.34.6 -- corepack pnpm@11.7.0 --version
           if ($LASTEXITCODE -ne 0) { throw 'PHOENIX pinned Corepack fallback failed' }
 
+      - name: Verify startup prerequisites under restricted PowerShell policy
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:RUNNER_TEMP 'phoenix-policy-probe'
+          New-Item -ItemType Directory -Path $probe -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $probe 'pnpm.ps1') -Value 'throw "Unexpected PowerShell pnpm shim"'
+          Set-Content -LiteralPath (Join-Path $probe 'pnpm.cmd') -Value '@echo off'
+          $env:Path = "$probe;$env:Path"
+          $command = 'if ((Get-ExecutionPolicy) -ne "Restricted") { throw "Restricted policy was not active" }; & npm.cmd --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; & pnpm.cmd; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File install-phoenix.ps1 -PrerequisitesOnly; exit $LASTEXITCODE'
+          & powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Restricted -Command $command
+          if ($LASTEXITCODE -ne 0) { throw 'PHOENIX prerequisite launch under restrictive policy failed' }
+
+
   windows-desktop:
     runs-on: windows-latest
     timeout-minutes: 45
