@@ -603,3 +603,30 @@ it('does not replay a reply on reconnect when cancelled during participant looku
     await ctx.fiber.dispose()
   }
 })
+
+it('addresses the current participant rather than a same-named historical sender', async () => {
+  const root = sid('root')
+  const { ctx, agentTeams } = await fullBench(FAMILY, root)
+  try {
+    agentTeams.chatMessages.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        participants: [{ id: 'current-kira', name: 'la-forja' }],
+        messages: [{ senderKind: 'agent', senderId: 'past-kira', senderName: 'la-forja' }],
+      },
+    })
+    const request = {
+      sessionId: root,
+      text: '@"La Forja" continue the current task',
+      hasImages: false,
+      signal: new AbortController().signal,
+    }
+
+    expect(await ctx.bail('conversation/addressed-submit', request)).toEqual({ kind: 'success' })
+    expect(agentTeams.chatReply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      targetId: 'current-kira', targetIds: ['current-kira'],
+    }))
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})

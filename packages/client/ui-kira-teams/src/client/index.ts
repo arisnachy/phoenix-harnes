@@ -117,11 +117,15 @@ export function apply(ctx: ClientContext): void {
           const alias = customNames[canonical.kind as LivingTeamKind]
           if (alias !== undefined) participants.set(finixNameKey(alias), person.id)
         }
+        // Restored conversations can resolve an older sender but cannot shadow the live roster.
+        const historicalSenders = new Map<string, string>()
         for (const message of read.value.messages) {
-          if (message.senderKind === 'agent') participants.set(finixNameKey(teamIdentityOf(message.senderName, message.senderId).name), message.senderId)
+          if (message.senderKind !== 'agent') continue
+          const name = finixNameKey(teamIdentityOf(message.senderName, message.senderId).name)
+          historicalSenders.set(name, message.senderId)
         }
         const targets = [...new Set(names.flatMap((name) => {
-          const id = participants.get(name)
+          const id = participants.get(name) ?? historicalSenders.get(name)
           return id === undefined ? [] : [id]
         }))]
         if (selected !== undefined && !targets.includes(selected.authorId)) targets.unshift(selected.authorId)
