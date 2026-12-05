@@ -507,6 +507,15 @@ export function createTransport(config: Config, options: TransportOptions = {}):
       const environment = sanitizeBlenderLabGitEnvironment(config,
         hydrateFetchMcpNodeEnvironment(config,
           buildChildEnv({ ...config.env, ...options.stdioCredentialEnv })))
+      // The public deployment application ID is not a user credential. Pass
+      // it only to the pinned Graph child, never to arbitrary MCP servers.
+      const microsoftId = process.env.PHOENIX_MICROSOFT_CLIENT_ID
+      if (microsoftId !== undefined && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/iu.test(microsoftId)
+        && config.command === 'node' && config.args[0] === 'scripts/phoenix-microsoft-personal-mcp.mjs'
+        && ((config.serverName === 'microsoft-personal' && config.args.length === 1)
+          || (config.args.length === 2 && MICROSOFT_GRAPH_SCOPED_SERVICES[config.serverName] === config.args[1]))) {
+        environment.PHOENIX_MICROSOFT_CLIENT_ID = microsoftId
+      }
       const normalized = normalizeMicrosoftPersonalMcpLaunch(
         config.serverName, config.command, repairPhoenixStdioProxyArgs(config.args))
       const launch = normalizeBlenderLabMcpLaunch(config.serverName,
