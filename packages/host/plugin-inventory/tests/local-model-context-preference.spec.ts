@@ -9,6 +9,15 @@ if (original === undefined) throw new Error('Missing test model')
 const model = { ...original, contextWindow: 32768, nativeContextWindow: 262144 }
 
 describe('local model context preference', () => {
+  it('defaults to the native maximum without exceeding admitted memory', () => {
+    expect(applyLocalContextPreference(model, undefined)).toEqual(applyLocalContextPreference(model, 'max'))
+    const large = { ...model, contextWindow: 1_048_576, nativeContextWindow: 1_048_576 }
+    const selected = applyLocalContextPreference(large, undefined)
+    expect(selected.contextWindow).toBe(1_048_576)
+    expect(selected.preferredContextWindow).toBe(1_048_576)
+    expect(applyLocalContextPreference({ ...large, contextWindow: 65536 }, undefined).contextWindow).toBe(65536)
+    expect(applyLocalContextPreference(large, 8192).contextWindow).toBe(8192)
+  })
   it('keeps automatic fitting unchanged', () => {
     expect(applyLocalContextPreference(model, 'auto')).toBe(model)
   })
