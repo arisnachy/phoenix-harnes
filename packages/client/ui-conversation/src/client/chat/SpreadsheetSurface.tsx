@@ -42,8 +42,10 @@ export function parseSpreadsheet(value: unknown): SpreadsheetSpec | null {
 const columnLetter = (index: number): string => String.fromCharCode(65 + index)
 const reference = (token: string): [number, number] | null => {
   const match = /^([A-P])([1-9]\d*)$/i.exec(token)
-  if (!match) return null
-  return [Number(match[2]) - 2, match[1]!.toUpperCase().charCodeAt(0) - 65]
+  const letter = match?.[1]
+  const row = match?.[2]
+  if (letter === undefined || row === undefined) return null
+  return [Number(row) - 2, letter.toUpperCase().charCodeAt(0) - 65]
 }
 const numberOrZero = (raw: string): number => {
   if (raw.trim() === '') return 0
@@ -72,7 +74,9 @@ export function evaluateSheetCell(
       tokenizer.lastIndex = position
       const match = tokenizer.exec(formula)
       if (match === null || match.index !== position) return '#ERR!'
-      tokens.push(match[1]!)
+      const token = match[1]
+      if (token === undefined) return '#ERR!'
+      tokens.push(token)
       position = tokenizer.lastIndex
     }
     if (position !== formula.length || tokens.length === 0) return '#ERR!'
@@ -102,10 +106,10 @@ export function evaluateSheetCell(
       const first = peek()
       const second = tokens[i + 1]
       const third = tokens[i + 2]
-      if (first && second === ':' && third && reference(first) && reference(third)) {
+      const from = second === ':' && first ? reference(first) : null
+      const to = second === ':' && third ? reference(third) : null
+      if (from && to) {
         i += 3
-        const from = reference(first)!
-        const to = reference(third)!
         const count = (Math.abs(to[0] - from[0]) + 1) * (Math.abs(to[1] - from[1]) + 1)
         if (count > 800) throw new Error('#LIMIT!')
         const values: number[] = []
@@ -152,10 +156,12 @@ export function evaluateSheetCell(
         if (fn === 'AVERAGE') {if(!values.length)throw Error('#DIV/0!');return values.reduce((a,b)=>a+b,0)/values.length}
         if(fn==='MIN'||fn==='MAX')return !values.length?0:fn==='MIN'?Math.min(...values):Math.max(...values)
         if(values.length!==(['ROUND','POWER','MOD'].includes(fn)?2:1))throw Error('#ERR!')
-        const a=values[0]!,b=values[1]!
+        const [a, b] = values
+        if (a === undefined) throw Error('#ERR!')
         if(fn==='ABS')return Math.abs(a)
         if(fn==='INT')return Math.floor(a)
         if(fn==='SQRT'){if(a<0)throw Error('#NUM!');return Math.sqrt(a)}
+        if (b === undefined) throw Error('#ERR!')
         if(fn==='POWER')return Math.pow(a,b)
         if(fn==='MOD'){if(b===0)throw Error('#DIV/0!');return a-b*Math.floor(a/b)}
         if(fn==='ROUND'){if(!Number.isInteger(b)||Math.abs(b)>12)throw Error('#NUM!');const scale=Math.pow(10,b);return Math.sign(a)*Math.round(Math.abs(a)*scale)/scale}
@@ -164,20 +170,24 @@ export function evaluateSheetCell(
     }
     const term = (): number => {
       let n = primary()
-      while (peek() === '*' || peek() === '/') {
-        const operator = tokens[i++]!
+      let operator = peek()
+      while (operator === '*' || operator === '/') {
+        i++
         const right = primary()
         if (operator === '/' && right === 0) throw new Error('#DIV/0!')
         n = operator === '*' ? n * right : n / right
+        operator = peek()
       }
       return n
     }
     const expression = (): number => {
       let n = term()
-      while (peek() === '+' || peek() === '-') {
-        const operator = tokens[i++]!
+      let operator = peek()
+      while (operator === '+' || operator === '-') {
+        i++
         const right = term()
         n = operator === '+' ? n + right : n - right
+        operator = peek()
       }
       return n
     }
@@ -198,7 +208,7 @@ export function parseSheetCsv(csv: string, width: number): string[][] | null {
   let field = ''
   let quote = false
   for (let i = 0; i < csv.length; i++) {
-    const ch = csv[i]
+    const ch = csv.charAt(i)
     if (quote) {
       if (ch === '"' && csv[i + 1] === '"') { field += '"'; i++ }
       else if (ch === '"') quote = false
@@ -346,7 +356,7 @@ export function SpreadsheetPatch(
       try{localStorage.setItem(proofKey,'applied')}catch{/* original edit remains durable */}
       window.dispatchEvent(new CustomEvent(SHEET_EVENT,{ detail:key }))
       setDone(true)
-      setReceipt('Aplicado y verificado en la misma hoja · v'+result.draft.revision+' · '+result.draft.rows.length+' filas × '+result.draft.columns.length+' columnas. '+[...result.changed,...result.recalculated].map(c=>c.cell+' = '+c.value).join(' · '))
+      setReceipt('Aplicado y verificado en la misma hoja · v'+String(result.draft.revision)+' · '+String(result.draft.rows.length)+' filas × '+String(result.draft.columns.length)+' columnas. '+[...result.changed,...result.recalculated].map(c=>c.cell+' = '+c.value).join(' · '))
       window.dispatchEvent(new CustomEvent('phoenix:studio-verified',{ detail:key }))
     }catch{
       setReceipt('Cambio no aplicado: la hoja o el valor anterior no coincide, hay una fórmula inválida o no se pudo verificar el guardado.')
@@ -578,7 +588,7 @@ export function SpreadsheetSurface(
       }
       if(item.content!==content)throw Error('verify')
       savedRef.current={ id:item.id,revision:item.revision }
-      setLibraryStatus('Guardado y verificado en Espacio · v'+item.revision)
+      setLibraryStatus('Guardado y verificado en Espacio · v'+String(item.revision))
       if(exportXlsx){const link=document.createElement('a');link.href='/space-api/items/'+item.id+'/export?format=xlsx';link.download=spec.props.id+'.xlsx';link.click()}
     }catch{setLibraryStatus('No se pudo verificar el guardado. Si existe otra revisión, ábrela en Espacio; tu borrador local se conserva.')}
     finally{savingRef.current=false}
@@ -635,7 +645,7 @@ export function SpreadsheetSurface(
     change(sorted)
   }
   const displayValue=(cell:string,r:number,c:number):string=>{
-    if(active===r+':'+c)return cell
+    if(active===String(r) + ':' + String(c))return cell
     const evaluated=cell.startsWith('=')?computed[r]?.[c]:cell
     const fmt=latest.current?.formats?.[columnLetter(c)+String(r+2)]
     const n=typeof evaluated==='number'?evaluated:Number(evaluated)
@@ -668,11 +678,11 @@ export function SpreadsheetSurface(
     </>
     <div className={css.formulaBar}><span>{columnLetter(selected[1])+String(selected[0]+2)}</span><strong>fx</strong><input aria-label="Barra de fórmulas" disabled={!ready} value={rows[selected[0]]?.[selected[1]]??''} onChange={(e)=>{ update(selected[0],selected[1],e.currentTarget.value) }}/></div>
     <div className={css.sheetScroll} role="region" aria-label={spec.props.title} tabIndex={0} data-grid-lines={gridLines?'on':'off'}>
-      <table className={css.sheet} style={{ fontSize:zoom/100*12+'px' }}>
+      <table className={css.sheet} style={{ fontSize:String(zoom/100*12)+'px' }}>
         <thead><tr><th scope="col" className={css.excelCorner}>{''}</th>{(latest.current?.columns??spec.props.columns).map((label,c)=><th key={c} scope="col" title={label}>{columnLetter(c)}</th>)}</tr></thead>
         <tbody>{<tr className={css.excelHeaderRow}><th scope="row">1</th>{(latest.current?.columns??spec.props.columns).map((label,c)=><td key={c} title={'Encabezado '+label}>{label}</td>)}</tr>}{gridRows.map(({ row,r }) => <tr key={r}><th scope="row">{r + 2}</th>
           {row.map((cell, c) => {
-            const address = r + ':' + c
+            const address = String(r) + ':' + String(c)
             const fmt=latest.current?.formats?.[columnLetter(c)+String(r+2)]
             return <td key={c} data-selected={selected[0]===r&&selected[1]===c?'true':undefined}>
               <input disabled={!ready} aria-label={columnLetter(c) + String(r + 2)}
