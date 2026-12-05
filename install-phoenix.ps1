@@ -85,6 +85,9 @@ function Initialize-PhoenixPrerequisites {
   if ($LASTEXITCODE -ne 0) { throw 'Node.js failed its version check.' }
   & npm.cmd --version
   if ($LASTEXITCODE -ne 0) { throw 'npm failed its version check.' }
+  # Verify the pinned package manager before cloning or building anything.
+  # New Node LTS versions can omit Corepack; npm fetches only the pinned shim.
+  Invoke-PhoenixPnpm @('--version')
 }
 
 function Invoke-PhoenixPnpm([string[]]$Arguments) {
@@ -92,7 +95,7 @@ function Invoke-PhoenixPnpm([string[]]$Arguments) {
     & corepack.cmd pnpm @Arguments
   } else {
     Write-Host 'Corepack is not bundled with this Node release; using pinned Corepack 0.34.6.'
-    & npm.cmd exec --yes corepack@0.34.6 pnpm -- @Arguments
+    & npm.cmd exec --yes --package=corepack@0.34.6 -- corepack pnpm @Arguments
   }
   if ($LASTEXITCODE -ne 0) {
     throw "PHOENIX package command failed: pnpm $($Arguments -join ' ')"
