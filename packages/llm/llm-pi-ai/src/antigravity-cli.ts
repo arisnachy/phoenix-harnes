@@ -12,13 +12,16 @@ import { antigravityExecutable, antigravityInstalled, ensureAntigravityInstalled
 import { relayGoogleCliLogin } from './antigravity-login.ts'
 import { createAntigravityQuotaReader } from './antigravity-quota.ts'
 
+/** Legacy provider identifier retained for conversations saved with the account route. */
 export const GOOGLE_ACCOUNT_PROVIDER = 'google-account'
+/** Current provider identifier for Gemini models executed through the native Antigravity CLI. */
 export const ANTIGRAVITY_MODEL_PROVIDER = 'google-antigravity'
 
 /** The old and current selector IDs both execute the native CLI, never an API key. */
 export function isGoogleAccountRoute(provider: string | undefined): boolean {
   return provider === GOOGLE_ACCOUNT_PROVIDER || provider === ANTIGRAVITY_MODEL_PROVIDER
 }
+/** Credential-store key for the verified Google account session marker, not an API key. */
 export const GOOGLE_ACCOUNT_KEY = credentialKey('llm-pi-ai', GOOGLE_ACCOUNT_PROVIDER)
 
 const phoenixToolResponseSchema = JSON.stringify({
@@ -198,6 +201,7 @@ export function parseGoogleModels(value: string): string[] {
   return [...new Set((value.match(/\bgemini-[a-z0-9][a-z0-9._-]*\b/giu) ?? []).map(id => id.toLowerCase()))]
 }
 
+/** Terminal CLI result envelope containing status, optional response or error, and token accounting. */
 export interface GoogleCliResult {
   status: string
   response?: string
@@ -205,6 +209,12 @@ export interface GoogleCliResult {
   usage?: { input_tokens?: number; output_tokens?: number; thinking_tokens?: number; cache_read_tokens?: number }
 }
 
+/**
+ * Read the last terminal result event from newline-delimited CLI output, ignoring non-JSON diagnostics.
+ * @param value Raw CLI stdout containing result events.
+ * @returns The terminal result with SUCCESS status.
+ * @throws {LlmError} If authentication fails or no successful terminal result is present.
+ */
 export function parseGoogleResult(value: string): GoogleCliResult {
   let result: GoogleCliResult | undefined
   for (const line of value.split(/\r?\n/u)) {
@@ -280,6 +290,7 @@ export function buildPrompt(request: Pick<GenerateOptions, 'system' | 'messages'
 
 }
 
+/** Account-only Gemini adapter that lists native CLI models and translates validated responses into Phoenix stream chunks. */
 export class GoogleAccountCliAdapter extends LlmAdapter {
   constructor(private readonly route: string = ANTIGRAVITY_MODEL_PROVIDER, private readonly execute = runGoogleCli) { super() }
 
