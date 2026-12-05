@@ -129,6 +129,96 @@ async function probeHealth(baseUrl: string, timeoutMs: number): Promise<void> {
   })
 }
 
+// Preparation is authorized by the explicit model install action. Catalog
+// refresh remains read-only, and starting an installed model never installs software.
+let ollamaPreparation: Promise<void> | undefined
+
+async function ollamaDaemonReady(): Promise<boolean> {
+  let response: Response
+  try {
+    response = await fetch('http://127.0.0.1:11434/api/tags', { signal: AbortSignal.timeout(2_000) })
+  } catch {
+    return false
+  }
+  if (!response.ok) {
+    throw new LocalModelRuntimeFault('ollama-unavailable', 'El puerto local 11434 respondió con HTTP ' + String(response.status) + '. No se reemplazará el servicio existente.')
+  }
+  const body: unknown = await response.json().catch(() => undefined)
+  if (typeof body !== 'object' || body === null || !('models' in body) || !Array.isArray(body.models)) {
+    throw new LocalModelRuntimeFault('ollama-unavailable', 'El puerto local 11434 no respondió como Ollama. No se reemplazará el servicio existente.')
+  }
+  return true
+}
+
+async function findOllamaExecutable(): Promise<string | undefined> {
+  const name = process.platform === 'win32' ? 'ollama.exe' : 'ollama'
+  const directories = (process.env['PATH'] ?? '').split(path.delimiter)
+  if (process.platform === 'win32') {
+    for (const base of [process.env['LOCALAPPDATA'], process.env['ProgramFiles'], process.env['ProgramFiles(x86)']]) {
+      if (base !== undefined && path.isAbsolute(base)) {
+        directories.unshift(path.join(base, 'Ollama'), path.join(base, 'Programs', 'Ollama'))
+      }
+    }
+  }
+  for (const directory of directories) {
+    if (!path.isAbsolute(directory)) continue
+    const executable = path.join(directory, name)
+    if (await pathExists(executable)) return executable
+  }
+  return undefined
+}
+
+async function prepareOllamaDaemon(allowInstall: boolean): Promise<void> {
+  if (await ollamaDaemonReady()) return
+  let executable = await findOllamaExecutable()
+  if (executable === undefined && allowInstall && process.platform === 'win32') {
+    try {
+      await promisify(execFile)('winget.exe', [
+        'install', '--id', 'Ollama.Ollama', '--exact', '--source', 'winget',
+        '--accept-package-agreements', '--accept-source-agreements',
+      ], { windowsHide: true, timeout: 10 * 60_000, maxBuffer: 1024 * 1024 })
+    } catch (error) {
+      // The installer can finish concurrently with a nonzero package-manager
+      // exit. Recheck the actual daemon and executable before reporting failure.
+      if (await ollamaDaemonReady()) return
+      executable = await findOllamaExecutable()
+      if (executable === undefined) {
+        throw new LocalModelRuntimeFault('ollama-unavailable', 'No se pudo instalar Ollama mediante WinGet. Comprueba App Installer, la conexión y los permisos; después reintenta.', { cause: error })
+      }
+    }
+    executable ??= await findOllamaExecutable()
+  }
+  if (await ollamaDaemonReady()) return
+  if (executable === undefined) {
+    throw new LocalModelRuntimeFault('ollama-unavailable', 'Ollama no está instalado. Instálalo desde la opción de instalación del modelo en Windows o desde ollama.com/download en otros sistemas.')
+  }
+  // Never expose the managed server beyond the local computer or kill an
+  // unknown process occupying the port. Existing Ollama instances are reused.
+  let spawnError: Error | undefined
+  const child = spawn(executable, ['serve'], {
+    detached: true, windowsHide: true, shell: false, stdio: 'ignore',
+    env: { ...process.env, OLLAMA_HOST: '127.0.0.1:11434' },
+  })
+  child.once('error', error => { spawnError = error })
+  child.unref()
+  const deadline = Date.now() + 60_000
+  while (Date.now() < deadline) {
+    if (await ollamaDaemonReady()) return
+    if (spawnError !== undefined) break
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
+  throw new LocalModelRuntimeFault('ollama-unavailable', 'Ollama no respondió en 127.0.0.1:11434 después del arranque automático.', { cause: spawnError })
+}
+
+async function ensureOllamaDaemon(allowInstall: boolean): Promise<void> {
+  if (ollamaPreparation !== undefined) return ollamaPreparation
+  const preparation = prepareOllamaDaemon(allowInstall)
+  ollamaPreparation = preparation
+  try { await preparation } finally {
+    if (ollamaPreparation === preparation) ollamaPreparation = undefined
+  }
+}
+
 /**
  * Check only the loopback Ollama daemon and the exact local model tag.
  * No remote hosts, cloud APIs, implicit pulls, or user-owned file writes.
@@ -379,6 +469,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     rejectLearnedAdapter,
     probeHealth,
     probeOllamaModel: probeInstalledOllamaModel,
+    ensureOllama: ensureOllamaDaemon,
     listOllamaModels: listInstalledOllamaModels,
     inspectOllamaModel: inspectSelectedOllamaModel,
     enableStrata:true,
