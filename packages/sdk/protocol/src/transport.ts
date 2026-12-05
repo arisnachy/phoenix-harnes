@@ -63,6 +63,9 @@ export class JsonRpcLineTransport implements JsonRpcTransportPeer {
   private buffer = ''
   private readonly decoder = new StringDecoder('utf8')
   private started = false
+  private closed = false
+  private writesInFlight = 0
+  private outputFailure: Error | undefined
   private requestHandler: RequestHandler | undefined
   private notificationHandler: NotificationHandler | undefined
   private readonly pending = new Map<JsonRpcId, PendingRequest>()
@@ -72,23 +75,27 @@ export class JsonRpcLineTransport implements JsonRpcTransportPeer {
     private readonly output: Writable,
   ) {}
 
-  /** Attach the input listeners and begin reading frames. Idempotent. */
+  /** Attach the stream listeners and begin reading frames. Idempotent. */
   start(): void {
-    if (this.started) return
+    if (this.started || this.closed) return
     this.started = true
     this.input.on('data', this.onData)
     this.input.on('error', this.onInputError)
     this.input.on('end', this.onInputEnd)
+    this.output.on('error', this.onOutputError)
   }
 
   /**
    * Detach listeners and reject pending requests. Safe before {@link start}.
    */
   close(): void {
+    if (this.closed) return
+    this.closed = true
     this.input.off('data', this.onData)
     this.input.off('error', this.onInputError)
     this.input.off('end', this.onInputEnd)
     this.failPending(new Error('JSON-RPC transport closed'))
+    if (this.started && this.writesInFlight === 0) this.detachOutputAfterWrites()
   }
 
   /**
@@ -165,7 +172,7 @@ export class JsonRpcLineTransport implements JsonRpcTransportPeer {
    */
   flush(): Promise<void> {
     return new Promise<void>((resolve, reject) => {
-      this.output.write('', (error) => {
+      this.writeBytes('', (error) => {
         if (error) reject(error)
         else resolve()
       })
@@ -190,6 +197,11 @@ export class JsonRpcLineTransport implements JsonRpcTransportPeer {
 
   private readonly onInputError = (error: Error): void => {
     this.failPending(error)
+  }
+
+  private readonly onOutputError = (error: Error): void => {
+    this.outputFailure ??= error
+    this.failPending(this.outputFailure)
   }
 
   private readonly onInputEnd = (): void => {
@@ -224,6 +236,7 @@ export class JsonRpcLineTransport implements JsonRpcTransportPeer {
   }
 
   private async handleIncomingRequest(id: JsonRpcId, method: string, params: Record<string, unknown>): Promise<void> {
+    if (this.closed || this.outputFailure !== undefined) return
     const handler = this.requestHandler
     if (!handler) {
       this.writeError(id, -32601, `method not found: ${method}`)
@@ -231,9 +244,9 @@ export class JsonRpcLineTransport implements JsonRpcTransportPeer {
     }
     try {
       const result = await handler(method, params)
-      this.write({ jsonrpc: '2.0', id, result })
+      if (!this.closed && !this.outputFailure) this.write({ jsonrpc: '2.0', id, result })
     } catch (error) {
-      this.writeError(id, -32603, error instanceof Error ? error.message : String(error))
+      if (!this.closed && !this.outputFailure) this.writeError(id, -32603, error instanceof Error ? error.message : String(error))
     }
   }
 
@@ -258,7 +271,35 @@ export class JsonRpcLineTransport implements JsonRpcTransportPeer {
   }
 
   private write(message: Record<string, unknown>): void {
-    this.output.write(`${JSON.stringify(message)}\n`)
+    this.writeBytes(`${JSON.stringify(message)}\n`)
+  }
+
+  private writeBytes(data: string, done?: (error?: Error | null) => void): void {
+    if (this.outputFailure !== undefined) throw this.outputFailure
+    if (this.closed) throw new Error('JSON-RPC transport closed')
+    if (!this.started) {
+      this.output.write(data, done)
+      return
+    }
+    this.writesInFlight++
+    try {
+      this.output.write(data, (error) => {
+        this.writesInFlight--
+        if (error) this.onOutputError(error)
+        if (this.closed && this.writesInFlight === 0) this.detachOutputAfterWrites()
+        done?.(error)
+      })
+    } catch (error) {
+      this.writesInFlight--
+      throw error
+    }
+  }
+
+  private detachOutputAfterWrites(): void {
+    // A Writable reports write errors to the callback before emitting the
+    // corresponding 'error' event. Keep the listener through that tick even
+    // when the caller is concurrently shutting down the peer.
+    setImmediate(() => { this.output.off('error', this.onOutputError) })
   }
 
   private failPending(error: Error): void {

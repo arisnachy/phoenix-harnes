@@ -203,3 +203,41 @@ describe('universal topic integrity and ranking', () => {
     expect(report.note).toContain('Ningún resultado')
   })
 })
+
+it('does not dispatch to a search provider when the caller has already cancelled', async () => {
+  const search = vi.fn(async () => ({ sources: [], truncated: false }))
+  const ctx = { web: { search } } as unknown as Pick<Context, 'web'>
+  const reason = new Error('The user cancelled the request')
+  await expect(executeResearch(ctx, planResearch('Artemis II mission launch'), 8, AbortSignal.abort(reason))).rejects.toBe(reason)
+  expect(search).not.toHaveBeenCalled()
+})
+
+it('does not start another provider after cancellation during dispatch', async () => {
+  const controller = new AbortController()
+  const reason = new Error('The caller cancelled as search started')
+  const search = vi.fn(async () => {
+    controller.abort(reason)
+    return { sources: [], truncated: false }
+  })
+  const ctx = { web: { search } } as unknown as Pick<Context, 'web'>
+  const plan = planResearch('Artemis II mission launch')
+  expect(plan.queries.length).toBeGreaterThan(1)
+  await expect(executeResearch(ctx, plan, 8, controller.signal)).rejects.toBe(reason)
+  expect(search).toHaveBeenCalledOnce()
+})
+
+it('retains independent leads if a provider throws synchronously', async () => {
+  const plan = planResearch('Artemis II mission launch')
+  const search = vi.fn(({ query }: { query: string }) => {
+    if (query === plan.queries[0]) throw new Error('Provider failed before starting transport')
+    return Promise.resolve({
+      sources: [{ url: 'https://example.org/artemis-ii', title: 'Artemis II mission launch review' }],
+      truncated: false,
+    })
+  })
+  const ctx = { web: { search } } as unknown as Pick<Context, 'web'>
+  const result = await executeResearch(ctx, plan, 8, signal)
+  expect(result).toMatchObject({ status: 'partial', failedQueries: [plan.queries[0]], sources: [
+    { url: 'https://example.org/artemis-ii' },
+  ] })
+})

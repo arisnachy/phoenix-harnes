@@ -605,7 +605,7 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
             flow.push({ kind: 'sports', key: 'sports:' + node.key, blocks: fresh })
             fresh.forEach((card,blockIndex)=>{
               const key = sportsVisualIdentity(card)
-              if (key) sportsLocations.set(key,{flowIndex,blockIndex})
+              if (key) sportsLocations.set(key,{ flowIndex,blockIndex })
             })
           }
           sportsCards = []
@@ -624,7 +624,7 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
     // assistant response forgets to emit a visual artifact/tool call.
     if (node.kind === 'user' || node.kind === 'steering') {
       const ticket=sportsCards.findLast(card=>card.component==='sports_ticket_card')
-      if(ticket)flow.splice(flow.length-1,0,{kind:'sports',key:'sports:before:'+node.key,blocks:[ticket]})
+      if(ticket)flow.splice(flow.length-1,0,{ kind:'sports',key:'sports:before:'+node.key,blocks:[ticket] })
       sportsCards = []
       // Previous game analyses belong to their own turns. Reusing the same
       // 'analysis:active' identity across users' turns replaced a card far
@@ -642,7 +642,7 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
 
   flush()
   const lastTicket=sportsCards.findLast(card=>card.component==='sports_ticket_card')
-  if(lastTicket)flow.push({kind:'sports',key:'sports:pending-ticket',blocks:[lastTicket]})
+  if(lastTicket)flow.push({ kind:'sports',key:'sports:pending-ticket',blocks:[lastTicket] })
   return flow
 }
 
@@ -827,7 +827,7 @@ function connectorReceipt(name: string): { provider: string; action: string } | 
   const readable = (value: string) => value.replace(/[_-]+/g, ' ').trim()
   const known: Record<string,string> = { github:'GitHub', gmail:'Gmail', google_drive:'Google Drive', google_calendar:'Google Calendar', magnific:'Magnific', chrome:'Chrome', figma:'Figma', canva:'Canva' }
   const key = provider.toLowerCase()
-  return { provider: Object.prototype.hasOwnProperty.call(known,key) ? known[key]! : readable(provider), action: readable(action) }
+  return { provider: Object.hasOwn(known, key) ? known[key] ?? readable(provider) : readable(provider), action: readable(action) }
 }
 
 function ReceiptIcon({ provider }: { readonly provider?: string | undefined }) {
@@ -851,40 +851,26 @@ function ToolActivityChevron({ open }: { readonly open: boolean }) {
   )
 }
 
-/** Tool-backed visual evidence is part of the conversation, never a new menu or a tool disclosure. */
-function SportsEvidenceSurface({ blocks, inputActions }: {
-  readonly blocks: readonly GenerativeUiBlock[]
-  readonly inputActions: ChatViewSlotProps['inputActions']
-}) {
-  return <section data-chat-flow-kind="sports-evidence" aria-label="Panel deportivo de Kira">
-    {blocks.map((block,index)=><GenerativeUi key={index} block={block}
-      onAction={(prompt,mode)=>{
-        inputActions.setDraft(prompt)
-        if(mode==='submit')inputActions.submit()
-      }} />)}
-  </section>
-}
+const evidenceLabels = {
+  sports: 'Panel deportivo de Kira',
+  oracle: 'ORÁCULO · Investigación y pronóstico científico',
+  healthia: 'Tarjeta clínica de HealthIA',
+} as const
+const evidenceFlowKinds = {
+  sports: 'sports-evidence',
+  oracle: 'oracle-evidence',
+  healthia: 'healthia-evidence',
+} as const
 
-function OracleEvidenceSurface({ blocks, inputActions }: {
+/** Tool-backed evidence remains in the conversation, never a tool disclosure. */
+function EvidenceSurface({ kind, blocks, inputActions }: {
+  readonly kind: keyof typeof evidenceLabels
   readonly blocks: readonly GenerativeUiBlock[]
   readonly inputActions: ChatViewSlotProps['inputActions']
 }) {
-  return <section data-chat-flow-kind="oracle-evidence" aria-label="ORÁCULO · Investigación y pronóstico científico">
-    {blocks.map((block,index)=><GenerativeUi key={index} block={block}
-      onAction={(prompt,mode)=>{
-        inputActions.setDraft(prompt)
-        if (mode === 'submit') inputActions.submit()
-      }} />)}
-  </section>
-}
-
-function HealthiaEvidenceSurface({ blocks, inputActions }: {
-  readonly blocks: readonly GenerativeUiBlock[]
-  readonly inputActions: ChatViewSlotProps['inputActions']
-}) {
-  return <section data-chat-flow-kind="healthia-evidence" aria-label="Tarjeta clínica de HealthIA">
-    {blocks.map((block,index)=><GenerativeUi key={index} block={block}
-      onAction={(prompt,mode)=>{
+  return <section data-chat-flow-kind={evidenceFlowKinds[kind]} aria-label={evidenceLabels[kind]}>
+    {blocks.map((block, index) => <GenerativeUi key={index} block={block}
+      onAction={(prompt, mode) => {
         inputActions.setDraft(prompt)
         if (mode === 'submit') inputActions.submit()
       }} />)}
@@ -1007,22 +993,22 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
   const statusKey = progress.activity === 'generating-image'
     ? 'status.generatingImage'
     : progress.activity === 'searching'
-    ? 'status.searching'
-    : progress.activity === 'browsing'
-      ? 'status.browsing'
-      : progress.activity === 'reading'
-        ? 'status.reading'
-        : progress.activity === 'writing'
-          ? 'status.writing'
-          : progress.activity === 'executing'
-            ? 'status.executing'
-            : progress.phase === 'running-tools'
-              ? 'status.runningTools'
-              : progress.phase === 'verifying'
-                ? 'status.verifying'
-                : progress.phase === 'preparing'
-                  ? 'status.preparing'
-                  : 'status.thinking'
+      ? 'status.searching'
+      : progress.activity === 'browsing'
+        ? 'status.browsing'
+        : progress.activity === 'reading'
+          ? 'status.reading'
+          : progress.activity === 'writing'
+            ? 'status.writing'
+            : progress.activity === 'executing'
+              ? 'status.executing'
+              : progress.phase === 'running-tools'
+                ? 'status.runningTools'
+                : progress.phase === 'verifying'
+                  ? 'status.verifying'
+                  : progress.phase === 'preparing'
+                    ? 'status.preparing'
+                    : 'status.thinking'
   const label = t(statusKey)
   const showClock = elapsedMs >= 15_000
   const technicalTitle = progress.detail === undefined || progress.detail === ''
@@ -1134,7 +1120,7 @@ export async function releaseMiniBrowserSession(sessionId: string): Promise<bool
     const response = await fetch('/phoenix-mini-browser/action', {
       method: 'POST', cache: 'no-store', keepalive: true,
       headers: { 'content-type': 'application/json', 'x-phoenix-mini-browser': '1' },
-      body: JSON.stringify({type: 'release-session', sessionId}),
+      body: JSON.stringify({ type: 'release-session', sessionId }),
     })
     return response.ok
   } catch { return false }
@@ -1284,30 +1270,26 @@ function BrowserWorkspace({
               {item.kind === 'trading'
                 ? <TradingDashboard initial={item.snapshot} />
                 : item.kind === 'trading-market'
-                ? <TradingMarketChart symbols={[item.selection.symbol]} initialInterval={item.selection.interval} trades={[]} />
-                : item.kind === 'sports'
-                ? <SportsEvidenceSurface blocks={item.blocks} inputActions={inputActions} />
-                : item.kind === 'oracle'
-                ? <OracleEvidenceSurface blocks={item.blocks} inputActions={inputActions} />
-                : item.kind === 'healthia'
-                ? <HealthiaEvidenceSurface blocks={item.blocks} inputActions={inputActions} />
-                : item.kind === 'node'
-                ? <ChatNodeSeat nodeKey={item.key} {...seatProps} />
-                : item.kind === 'activity'
-                  ? <ToolActivityGroup items={item.items} anchorKey={item.anchorKey} {...seatProps} />
-                  : item.kind === 'local-image'
-                    ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
-                  : item.kind === 'images'
-                    ? <div data-chat-flow-kind="generated-image">
-                      {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
-                    </div>
-                    : item.kind === 'optimistic'
-                      ? <PendingSteeringBubble
-                        content={[{ type: 'text', text: item.text }]}
-                        renderMessageImages={seatProps.renderMessageImages}
-                        t={seatProps.t}
-                      />
-                      : null}
+                  ? <TradingMarketChart symbols={[item.selection.symbol]} initialInterval={item.selection.interval} trades={[]} />
+                  : item.kind === 'sports' || item.kind === 'oracle' || item.kind === 'healthia'
+                    ? <EvidenceSurface kind={item.kind} blocks={item.blocks} inputActions={inputActions} />
+                    : item.kind === 'node'
+                      ? <ChatNodeSeat nodeKey={item.key} {...seatProps} />
+                      : item.kind === 'activity'
+                        ? <ToolActivityGroup items={item.items} anchorKey={item.anchorKey} {...seatProps} />
+                        : item.kind === 'local-image'
+                          ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
+                          : item.kind === 'images'
+                            ? <div data-chat-flow-kind="generated-image">
+                              {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
+                            </div>
+                            : item.kind === 'optimistic'
+                              ? <PendingSteeringBubble
+                                content={[{ type: 'text', text: item.text }]}
+                                renderMessageImages={seatProps.renderMessageImages}
+                                t={seatProps.t}
+                              />
+                              : null}
             </Fragment>
           ))}
           {turnStatus?.progress != null && (
@@ -1481,75 +1463,71 @@ export function ToolActivityFlow({
           {item.kind === 'trading'
             ? <TradingDashboard initial={item.snapshot} />
             : item.kind === 'trading-market'
-            ? <TradingMarketChart symbols={[item.selection.symbol]} initialInterval={item.selection.interval} trades={[]} />
-            : item.kind === 'sports'
-            ? <SportsEvidenceSurface blocks={item.blocks} inputActions={inputActions} />
-            : item.kind === 'oracle'
-                ? <OracleEvidenceSurface blocks={item.blocks} inputActions={inputActions} />
-                : item.kind === 'healthia'
-            ? <HealthiaEvidenceSurface blocks={item.blocks} inputActions={inputActions} />
-            : item.kind === 'desktop'
-            ? <DesktopLive sessionId={sessionId} active={item.key === latestDesktopKey} />
-            : item.kind === 'browser-workspace'
-            ? item.userKey === visibleBrowserKey
-              ? <BrowserWorkspace
-                sessionId={sessionId}
-                inputActions={inputActions}
-                live={item.live}
-                            active={activeBrowserTurn || pinnedBrowserKey === item.userKey}
-                items={item.items}
-                            {...item.tabId === undefined ? {} : { tabId: item.tabId }}
-                {...item.sourceUrl === undefined ? {} : { sourceUrl: item.sourceUrl }}
-                selected={item.userKey === visibleBrowserKey || item.userKey === (pinnedBrowserKey ?? activeBrowserKey)}
-                onActivate={() => { setSelectedBrowserKey(item.userKey) }}
-                pinned={pinnedBrowserKey === item.userKey}
-                            onPinChange={(value) => {
-                  setPinnedBrowserKey(value ? item.userKey : undefined)
-                              if (!value && !activeBrowserTurn && item.userKey !== verifiedMediaBrowserKey)
-                                void releaseMiniBrowserSession(sessionId)
-                            }}
-                            onSecureLoginRequest={request => handleBrowserSecureRequest(item.userKey, request)}
-                            secureLoginRequestEpoch={secureRequestEpoch}
-                            onPageChange={(page) => {
-                              // Prompt intent is an eligibility guard; the page callback
-                              // must still verify that Chromium reached a real watch URL.
-                              if (item.retainMedia === true) handleBrowserPageChange(item.userKey, page)
-                }}
-                onClose={() => {
-                  setPinnedBrowserKey(undefined)
-                  setDismissedBrowserKey(item.userKey)
-                              setVerifiedMediaBrowserKey(current => current === item.userKey ? undefined : current)
-                  void releaseMiniBrowserSession(sessionId)
-                }}
-                seatProps={seatProps}
-                turnStatus={turnStatus}
-              />
-              : null
-            : item.kind === 'node'
-              ? <ChatNodeSeat nodeKey={item.key} {...seatProps} />
-              : item.kind === 'optimistic'
-                ? (
-                  <PendingSteeringBubble
-                    content={[{ type: 'text', text: item.text }]}
-                    renderMessageImages={seatProps.renderMessageImages}
-                    t={seatProps.t}
-                  />
-                )
-                : item.kind === 'local-image'
-                  ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
-                : item.kind === 'images'
-                  ? (
-                    <div data-chat-flow-kind="generated-image">
-                      {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
-                    </div>
-                  )
-                  : (
-                    <ToolActivityGroup
-                      items={item.items}
-                      anchorKey={item.anchorKey}
-                      {...seatProps}
-                    />
-                  )}
+              ? <TradingMarketChart symbols={[item.selection.symbol]} initialInterval={item.selection.interval} trades={[]} />
+              : item.kind === 'sports' || item.kind === 'oracle' || item.kind === 'healthia'
+                ? <EvidenceSurface kind={item.kind} blocks={item.blocks} inputActions={inputActions} />
+                : item.kind === 'desktop'
+                  ? <DesktopLive sessionId={sessionId} active={item.key === latestDesktopKey} />
+                  : item.kind === 'browser-workspace'
+                    ? item.userKey === visibleBrowserKey
+                      ? <BrowserWorkspace
+                        sessionId={sessionId}
+                        inputActions={inputActions}
+                        live={item.live}
+                        active={activeBrowserTurn || pinnedBrowserKey === item.userKey}
+                        items={item.items}
+                        {...item.tabId === undefined ? {} : { tabId: item.tabId }}
+                        {...item.sourceUrl === undefined ? {} : { sourceUrl: item.sourceUrl }}
+                        selected={item.userKey === visibleBrowserKey || item.userKey === (pinnedBrowserKey ?? activeBrowserKey)}
+                        onActivate={() => { setSelectedBrowserKey(item.userKey) }}
+                        pinned={pinnedBrowserKey === item.userKey}
+                        onPinChange={(value) => {
+                          setPinnedBrowserKey(value ? item.userKey : undefined)
+                          if (!value && !activeBrowserTurn && item.userKey !== verifiedMediaBrowserKey)
+                            void releaseMiniBrowserSession(sessionId)
+                        }}
+                        onSecureLoginRequest={request => handleBrowserSecureRequest(item.userKey, request)}
+                        secureLoginRequestEpoch={secureRequestEpoch}
+                        onPageChange={(page) => {
+                          // Prompt intent is an eligibility guard; the page callback
+                          // must still verify that Chromium reached a real watch URL.
+                          if (item.retainMedia === true) handleBrowserPageChange(item.userKey, page)
+                        }}
+                        onClose={() => {
+                          setPinnedBrowserKey(undefined)
+                          setDismissedBrowserKey(item.userKey)
+                          setVerifiedMediaBrowserKey(current => current === item.userKey ? undefined : current)
+                          void releaseMiniBrowserSession(sessionId)
+                        }}
+                        seatProps={seatProps}
+                        turnStatus={turnStatus}
+                      />
+                      : null
+                    : item.kind === 'node'
+                      ? <ChatNodeSeat nodeKey={item.key} {...seatProps} />
+                      : item.kind === 'optimistic'
+                        ? (
+                          <PendingSteeringBubble
+                            content={[{ type: 'text', text: item.text }]}
+                            renderMessageImages={seatProps.renderMessageImages}
+                            t={seatProps.t}
+                          />
+                        )
+                        : item.kind === 'local-image'
+                          ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
+                          : item.kind === 'images'
+                            ? (
+                              <div data-chat-flow-kind="generated-image">
+                                {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
+                              </div>
+                            )
+                            : (
+                              <ToolActivityGroup
+                                items={item.items}
+                                anchorKey={item.anchorKey}
+                                {...seatProps}
+                              />
+                            )}
         </Fragment>
       ))}
       {secureRequest !== null && secureRequest.browserKey === visibleBrowserKey && (

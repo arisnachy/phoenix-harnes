@@ -109,7 +109,7 @@ export function apply(ctx: ClientContext): void {
         const names = [...request.text.matchAll(/@(?:"([^"]{1,128})"|([\p{L}\p{N}_-]+))/gu)]
           .map(match => finixNameKey(match[1] ?? match[2] ?? ''))
         const participants = new Map<string, string>()
-        const customNames = await readTeamNames().catch(() => ({} as Partial<Record<LivingTeamKind, string>>))
+        const customNames = await readTeamNames().catch<Partial<Record<LivingTeamKind, string>>>(() => ({}))
         for (const person of read.value.participants) {
           participants.set(finixNameKey(person.name), person.id)
           const canonical = teamIdentityOf(person.name, person.id)
@@ -121,7 +121,7 @@ export function apply(ctx: ClientContext): void {
           if (message.senderKind === 'agent') participants.set(finixNameKey(teamIdentityOf(message.senderName, message.senderId).name), message.senderId)
         }
         const targets = [...new Set(names.flatMap((name) => {
-          const id = name === undefined ? undefined : participants.get(name)
+          const id = participants.get(name)
           return id === undefined ? [] : [id]
         }))]
         if (selected !== undefined && !targets.includes(selected.authorId)) targets.unshift(selected.authorId)

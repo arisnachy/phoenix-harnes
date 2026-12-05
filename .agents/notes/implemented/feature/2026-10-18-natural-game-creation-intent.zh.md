@@ -1,4 +1,4 @@
-# Agent Note：自然语言创建游戏时自动加载 Game Studio
+# Agent Note: 自然语言创建游戏时自动加载 Game Studio
 
 Status: implemented
 
@@ -13,6 +13,10 @@ Status: implemented
 通用技能加载器增加了一项明确的创建意图识别：当用户使用西班牙语或英语提出诸如「haz un juego de carreras」或「make a game about space」的请求时，直接加载已安装的 **game-development** 技能。用户无需指定游戏类型目录、路径、引擎、技能名称或发布工具。模糊请求仍通过模型目录判断。识别器位于独立的 `natural-intent.ts` 文件中，不改变通用技能加载器的生命周期。
 
 自动激活只考虑用户直接输入的文本，并要求技能可供模型使用、工具可见。显式 `/skill` 请求保持原有规则，避免重复加载。外部文本和工具返回信息无法触发自动激活。Game Studio 的说明要求依照用户指定的类型、玩法和交付目标创建游戏，而不是默认重复同一份清版动作模板。
+
+## Alternatives considered
+
+要求用户说出内部技能、工具、路径或引擎被拒绝，因为用户请求已经描述了目标。允许外部或引用文本触发游戏创建意图也被拒绝，因为只有用户的直接请求才能激活技能。
 
 ## Validation
 

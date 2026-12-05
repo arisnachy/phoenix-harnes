@@ -45,8 +45,7 @@ Se emite `missingResearch` con ruta recomendada por cada dimensión faltante, `c
 - NHL gamecenter: `https://api-web.nhle.com/v1/gamecenter/{id}/boxscore`
 - NHL play-by-play: `https://api-web.nhle.com/v1/gamecenter/{id}/play-by-play`
 - NHL player game log: `https://api-web.nhle.com/v1/player/{id}/game-log/{season}/2`
-- NHL team summaries PP/PK:
-  `https://api.nhle.com/stats/rest/en/team/powerplay`, `https://api.nhle.com/stats/rest/en/team/penaltykill`
+- NHL team summaries PP/PK: `https://api.nhle.com/stats/rest/en/team/powerplay`, `https://api.nhle.com/stats/rest/en/team/penaltykill`
 
 El endpoint existe en documentación comunitaria; **el presente PR no ha demostrado por sí mismo una corrida NHL en vivo**. Deben conservarse el as-of y la semántica temporal antes de usar una respuesta para predicción.
 

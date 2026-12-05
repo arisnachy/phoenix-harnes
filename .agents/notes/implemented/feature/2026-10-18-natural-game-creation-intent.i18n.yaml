@@ -1,2 +1,6 @@
-2026-10-18-natural-game-creation-intent.md: 7d7e41e296d94dc3b3d35b754782b07655f94222
-2026-10-18-natural-game-creation-intent.zh.md: 344391fe0e0af75851813b105068274e3256908d
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-10-18-natural-game-creation-intent.md
+2026-10-18-natural-game-creation-intent.md: 06c163f516d752967dc8f33dd393708180099a9b
+2026-10-18-natural-game-creation-intent.zh.md: e671ecfaf10020a6ddd0b9d7e674f9289d9baa86

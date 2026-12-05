@@ -1,3 +1,6 @@
-# Bilingual-pair consistency record; reviewed corresponding structure and semantics.
-phoenix-senses.es.md: f9865aa776b025c3d9087e3caac1421a1cc47ee1
-phoenix-senses.es.zh.md: b40a2cb03eec6eaf922a9dc3c87bad6f2407c577
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/phoenix-senses.es.md
+phoenix-senses.es.md: e2d5ee063c9755acfecd71a8310d2b6817434967
+phoenix-senses.es.zh.md: 9046c1a6eb5bd05749ab918e9a6ddc126fd77c2b

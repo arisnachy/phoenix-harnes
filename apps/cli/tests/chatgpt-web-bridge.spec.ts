@@ -1,13 +1,18 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { platform, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ChatGptWebBridge,
   discoverChatGptWebRuntime,
   parseChatGptWebCommand,
   resolveChatGptWebConfig,
 } from '../src/chatgpt-web-bridge.ts'
+
+vi.mock(import('node:os'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, platform: vi.fn(actual.platform) }
+})
 
 const tempDirectories: string[] = []
 
@@ -60,6 +65,7 @@ describe('ChatGPT Web bridge configuration', () => {
     })
 
     await writeFile(join(directory, 'config.json'), '{}')
+    vi.mocked(platform).mockReturnValueOnce('win32')
     expect(resolveChatGptWebConfig({ LOCALAPPDATA: directory, CODEX_CHATGPT_WEB_HOME: directory })).toEqual({
       baseUrl: 'http://127.0.0.1:17841/v1',
       command: [

@@ -1,3 +1,6 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): git blob hashes
-anatomy-research-engines.md: f96b993882f434a0be91dcf370a5d850c32b2dd6
-anatomy-research-engines.zh.md: 81c34de2e8ef249955fb2e61435d246aab665eda
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/anatomy-research-engines.md
+anatomy-research-engines.md: 9222e9944c10c9422a2debbb442a41f55771584d
+anatomy-research-engines.zh.md: 93db50dd3b133e8117d9564a32071e67f7963393

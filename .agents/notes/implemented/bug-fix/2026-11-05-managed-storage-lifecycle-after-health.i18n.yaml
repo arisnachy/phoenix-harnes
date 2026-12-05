@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-05-managed-storage-lifecycle-after-health.md
+2026-11-05-managed-storage-lifecycle-after-health.md: a80767006645f1136252f31185de77822f6d00a5
+2026-11-05-managed-storage-lifecycle-after-health.zh.md: d5752d0dd0893716f344eca4d13f655cd76e9ff6

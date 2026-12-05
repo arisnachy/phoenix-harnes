@@ -85,6 +85,24 @@
 
 字典形状使重复路由无法表示，发布前的数组形状（每个 profile 携带 `provider` 字段）会加载失败并给出迁移指引。`providers` 也可以为空或整体省略：适配器将以**休眠**姿态挂载——零路由、模型选择器不多一条——一旦 `llm-pi-ai:` settings 分节提供了 profile 就即时注册路由，分节清空时随之撤销。无论是否休眠，插件都会在可配置提供方目录（`ctx.llm.listConfigurableProviders()`，settings 路径 `providers.<provider>`）中声明每个已安装 catalog 提供方，并与当前 profile 声明的每条路由取并集，因此配置界面既能在任何路由存在之前就提供完整 catalog，也能寻址一条手工声明的路由。每个条目都带上 `declared`：pi-ai 在这个键下是否什么都没有。它跟随已安装 catalog 而非设置文档，因为收窄一个内置提供方的模型同样会存下 profile，而那条路由仍然是 pi-ai 认识的——只有适配器分得清两者，所以由目录直接给出答案，而不是留给界面去猜。哪些适配器存在归组合面；哪些提供方在运行可以完全交给用户的设置文档。向 `ctx.llm` 注册具有原子性：如果与另一适配器已拥有的任何提供方路由冲突，插件会加载失败，不注册剩余路由。模型 id 不是生命周期配置；路由未配置的模型会在发起任何提供方请求前以 `LlmError('UNKNOWN_MODEL')` 失败。
 
+## 自动刷新 NVIDIA Build 目录
+
+对于指向 `https://integrate.api.nvidia.com/v1` 的标准 `nvidia` 提供方，Host 运行期间，PHOENIX 每五分钟刷新公开的 `GET /v1/models` 目录，首次使用和模型选择器请求更新时也会刷新。支持聊天的新模型 ID 无需发版或手动修改设置即可使用；退出目录的 ID 不再显示在选择器中。嵌入、解析、评分和防护端点不会显示为聊天生成模型。
+
+如果目录请求失败、结果无效或为空，不会抹去上一次正常结果。为兼容历史会话，已选用退役模型的请求仍保留历史描述；同一发布方有替代模型时，适配器自动将下一轮路由到它。NVIDIA 返回 HTTP 410 时，系统隔离该模型 ID 一小时、立即刷新目录，并允许在产生输出前向另一模型进行**一次**回退。一旦已发送文本或工具调用分块，就不会重放该轮。公开目录并不证明可成功推理或该账号具有访问权限；缺少 Public API Endpoints 权限的密钥仍可能失败。
+
+自动发现不会改变自定义 `nvidia.baseURL` 的部署，包括自托管 NIM。它们在设置中显式发现模型时使用自己的 `GET /v1/models`。已保存的凭据和固定模型偏好不会被覆盖。
+
+## 非 Codex 提供方的通用错误恢复
+
+如果 pi-ai 请求返回无法进一步分类的 `PI_AI_ERROR`，非 Codex 路由会给出专用的 `PI_AI_TRANSIENT_ERROR` 重试代码。已安装的 `llm-retry` 插件以常规的有界退避执行重试，默认最多两次，保留同一已验证会话及工具错误上下文。原生 `openai`、`openai-codex` 和 `chatgpt-web` 路由以及经 OpenRouter 访问的 OpenAI/Codex 模型 ID 保持原有行为。明确的请求无效、认证或额度错误不会被归类为暂时故障。显式配置的 `retryPolicy` 可覆盖默认重试规则；设为 `maxRetries: 0` 可关闭重试。重试用尽应如实报告失败，而非将任务标为已完成。
+
+发布研究仍须提供真实的 `report.references`，其中包含 HTTPS URL 和引用键。无效的 `phoenix_research_publish` 参数属于工具验证错误，不应绕过发布检查；应先指导模型检索来源，再重试。
+
+## OpenRouter 输出上限恢复
+
+OpenRouter 的 `length` 停止原因解释为达到输出限制，不能仅因输出少于模型声明的最大 token 数就推断上下文溢出。真正超出上下文窗口仍为错误。当 Agent Loop 的 Phoenix Auto-Continue 策略选用此路由时，可保留已有文本并在调用次数有限的前提下安全续写。OpenAI Codex 的原生路由不受影响。
+
 ## Catalog 解析
 
 profile 的 `models` 列表是*替换*该路由已安装 catalog，而不是扩充它；省略它（或留空）则原样服务该 catalog。每个条目都会从同 `id` 的已安装模型继承自身未设置的字段，因此把 catalog 路由收窄到两个模型、更正某个容量，或加入一个比已安装 catalog 更新的模型，都是一行编辑——但一旦声明了 `models` 列表，该路由要继续服务的每个模型就都必须出现在其中，条目哪怕只写一个 `id` 也足够。可配置的条目字段是 `id`、`name`、`contextWindow`、`maxTokens`、`reasoningEfforts` 与 `compat`。定价与输入模态没有 harness 消费方，因此沿用已安装条目或直接缺席。

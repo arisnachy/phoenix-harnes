@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-07-sports-market-price-audit.zh.md)
+
 ## Problem
 
 A bookmaker moneyline favorite or NHL +1.5 could appear appealing because a recent form model followed the likely winner, even when its price required an implausibly high success rate. A descriptive margin does not quantify the odds of covering a specific handicap or total. Different available lines within the same market were not always retained for comparison.

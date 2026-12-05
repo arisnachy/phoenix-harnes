@@ -70,7 +70,9 @@ export function companionCognitiveContext(plan: CognitiveWorkflowPlan): string {
  */
 export function companionWantsCognitiveReceipt(instruction: string): boolean {
   const text = instruction.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-  return /\b(motor(?:es)?|engines?|cognitiv\w*|hardness|reasoningbank|reflexion|elephant.goldfish|superpowers|rlm|dspy|gepa|graphiti|como (?:piensas|funcionas|razonas)|pasos? (?:que|sigues|haces)|how (?:you|do you) (?:think|work|reason))\b/u.test(text)
+  return /\b(motor(?:es)?|engines?|cognitiv\w*|hardness|reasoningbank|reflexion|elephant.goldfish)\b/u.test(text)
+    || /\b(superpowers|rlm|dspy|gepa|graphiti)\b/u.test(text)
+    || /\b(como (?:piensas|funcionas|razonas)|pasos? (?:que|sigues|haces)|how (?:you|do you) (?:think|work|reason))\b/u.test(text)
 }
 
 /** Actual planner receipt, deliberately not a receipt for model inference or downstream flows.
@@ -127,7 +129,9 @@ export function companionEngineReceipts(events: readonly SessionEvent[]): readon
  * @param signal - Bounded cancellation signal.
  * @returns Measured compiler outcome.
  */
-export async function companionCompilePlan(plan: CognitiveWorkflowPlan, agent: Agent, signal: AbortSignal): Promise<CompanionEngineReceipt> {
+export async function companionCompilePlan(
+  plan: CognitiveWorkflowPlan, agent: Agent, signal: AbortSignal,
+): Promise<CompanionEngineReceipt> {
   const engine = 'phoenix_amplifier/compile'
   const began = performance.now()
   if (!agent.ctx.tools.schemas(agent).some(schema => schema.name === 'phoenix_amplifier')) return { engine, status: 'unavailable' }
@@ -230,7 +234,12 @@ export function companionGreeting(text: string): string | undefined {
   return undefined
 }
 
-/** Only fixed, actionable categories leave the host. Raw model errors may contain secrets. */
+/**
+ * Only fixed, actionable categories leave the host. Raw model errors may contain secrets.
+ * @param reason - Structured reason for the turn ending.
+ * @param evidence - Raw diagnostic text used only to choose a category.
+ * @returns A fixed user-facing explanation without raw diagnostic text.
+ */
 export function companionFailure(reason: string, evidence = ''): string {
   if (/local-model-disabled|phoenix local est[aá] apagado|local model (?:is )?disabled/i.test(evidence)) return 'Finix [LOCAL_DISABLED]: Phoenix Local está desactivado. Puedes habilitarlo en Configuración → Modelos; no utilizaré un proveedor externo sin autorización.'
   if (/insufficient-memory|no hay memoria libre suficiente|out of memory|not enough (?:free )?memory/i.test(evidence)) return 'Finix [LOCAL_MEMORY]: No hay suficiente memoria para iniciar el modelo local. Libera memoria o selecciona un modelo local más ligero.'

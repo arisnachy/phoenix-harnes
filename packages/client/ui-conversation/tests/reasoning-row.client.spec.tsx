@@ -5,6 +5,7 @@ import { makeTranslate } from '@phoenix-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@phoenix-ai/dsh-client-locale/src/locales/zh.ts'
 import { AssistantMarkdown, type AssistantMarkdownProps } from '../src/client/chat/AssistantMarkdown.tsx'
 import { zh } from '../src/client/locales.ts'
+import { ReasoningRow } from '../src/client/chat/ReasoningRow.tsx'
 
 let nextAnimationFrameId = 1
 let animationFrames = new Map<number, FrameRequestCallback>()
@@ -42,12 +43,7 @@ const renderMessageImages: AssistantMarkdownProps['renderMessageImages'] = () =>
 describe('ReasoningRow', () => {
   it('auto-opens while streaming, keeps a manual collapse, and auto-collapses on settle', () => {
     const view = render(
-      <AssistantMarkdown
-        t={t}
-        blocks={[{ kind: 'reasoning', text: 'Inspect the session\nNewest reasoning tokens' }]}
-        streaming
-        renderMessageImages={renderMessageImages}
-      />,
+      <ReasoningRow t={t} text={'Inspect the session\nNewest reasoning tokens'} running />,
     )
     const row = view.getByRole('button')
     // Streaming phase starts expanded but exposes only a localized status.
@@ -61,22 +57,12 @@ describe('ReasoningRow', () => {
     expect(view.getByText(zh['reasoning.running'])).toBeTruthy()
 
     view.rerender(
-      <AssistantMarkdown
-        t={t}
-        blocks={[{ kind: 'reasoning', text: 'Inspect the session\nNewest reasoning tokens keep arriving' }]}
-        streaming
-        renderMessageImages={renderMessageImages}
-      />,
+      <ReasoningRow t={t} text={'Inspect the session\nNewest reasoning tokens keep arriving'} running />,
     )
 
     // Settling auto-collapses and keeps the localized status.
     view.rerender(
-      <AssistantMarkdown
-        t={t}
-        blocks={[{ kind: 'reasoning', text: 'Inspect the session\nNewest reasoning tokens keep arriving\n' }]}
-        streaming={false}
-        renderMessageImages={renderMessageImages}
-      />,
+      <ReasoningRow t={t} text={'Inspect the session\nNewest reasoning tokens keep arriving\n'} running={false} />,
     )
     flushAnimationFrames(3)
     expect(row.getAttribute('aria-expanded')).toBe('false')
@@ -87,12 +73,7 @@ describe('ReasoningRow', () => {
 
   it('expands from either Think or the reasoning summary', () => {
     const view = render(
-      <AssistantMarkdown
-        t={t}
-        blocks={[{ kind: 'reasoning', text: 'Inspect the session\nCheck persistence' }]}
-        streaming={false}
-        renderMessageImages={renderMessageImages}
-      />,
+      <ReasoningRow t={t} text={'Inspect the session\nCheck persistence'} running={false} />,
     )
     const row = view.getByRole('button')
 
@@ -106,12 +87,7 @@ describe('ReasoningRow', () => {
 
   it('expanded Razonamiento drops the inline summary and renders localized status, no IN card', () => {
     const view = render(
-      <AssistantMarkdown
-        t={t}
-        blocks={[{ kind: 'reasoning', text: 'Inspect the session\nCheck persistence' }]}
-        streaming={false}
-        renderMessageImages={renderMessageImages}
-      />,
+      <ReasoningRow t={t} text={'Inspect the session\nCheck persistence'} running={false} />,
     )
     fireEvent.click(view.getByText(zh['reasoning.title']))
     expect(view.getAllByText(zh['reasoning.body'])).toHaveLength(1)
@@ -119,4 +95,19 @@ describe('ReasoningRow', () => {
     expect(view.container.querySelector('[class*="ioCard"]')).toBeNull()
     expect(view.container.querySelector('[class*="thinkBody"]')).not.toBeNull()
   })
+})
+
+it('does not duplicate internal reasoning in the assistant prose', () => {
+  const view = render(<AssistantMarkdown
+    t={t}
+    blocks={[
+      { kind: 'reasoning', text: 'Synthetic hidden marker' },
+      { kind: 'text', text: 'Visible answer.' },
+    ]}
+    streaming={false}
+    renderMessageImages={renderMessageImages}
+  />)
+  expect(view.getByText('Visible answer.')).toBeTruthy()
+  expect(view.queryByText('Synthetic hidden marker')).toBeNull()
+  expect(view.queryByRole('button')).toBeNull()
 })

@@ -58,6 +58,7 @@ describe('shipped game-development skill', () => {
       .split(repository).join('{{repository}}/')
     expect(transcript).not.toContain('su CLI → no disponible')
     expect(transcript).not.toContain('y CLI → no disponible')
+    expect(transcript).not.toContain('el CLI → no disponible')
     expect(transcript).toContain(scenario.route)
     expect(transcript).toContain(`GAME_SKILL_LOADED_${scenario.id.toUpperCase()}`)
     await compareOrRefreshGolden(fileURLToPath(new URL(`./snapshots/game-development/${scenario.id}.expected.json`, import.meta.url)), transcript, scaffold.mode)

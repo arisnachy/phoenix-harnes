@@ -284,6 +284,31 @@ describe('CI workflow', () => {
     expect(config.match(/pool: 'forks'/g)).toHaveLength(2)
   })
 
+  it('runs an exact-candidate native installer smoke before archiving an installer', () => {
+    const workflow = loadWorkflow('.github/workflows/phoenix-windows-desktop.yml')
+    const windows = workflowJob(workflow, 'windows-desktop')
+    if (!Array.isArray(windows.steps)) throw new TypeError('Windows desktop workflow must define steps')
+    const steps = windows.steps.filter(isRecord)
+    const checkout = steps.find(step => step.uses === 'actions/checkout@v4')
+    expect(checkout).toMatchObject({
+      with: { ref: '${{ github.event.pull_request.head.sha || github.sha }}', 'persist-credentials': false },
+    })
+    const build = steps.findIndex(step => step.name === 'Build installer')
+    const smoke = steps.findIndex(step => step.name === 'Smoke test the native installer and same-version reinstall')
+    const upload = steps.findIndex(step => step.name === 'Upload Windows installer')
+    expect(build).toBeGreaterThanOrEqual(0)
+    expect(smoke).toBeGreaterThan(build)
+    expect(upload).toBeGreaterThan(smoke)
+    expect(steps[smoke]).toMatchObject({
+      if: "github.event_name == 'pull_request'",
+      env: { PHOENIX_AUTO_UPDATE: '0' },
+    })
+    expect(steps[smoke]?.run).toContain('& ./scripts/phoenix-windows-installer-smoke.ps1')
+    expect(steps[upload]).toMatchObject({
+      with: { name: 'Phoenix-Windows-Desktop-${{ github.event.pull_request.head.sha || github.sha }}' },
+    })
+  })
+
   it('restores workspace devDependencies after the Windows production seed', () => {
     const workflow = loadWorkflow('.github/workflows/phoenix-windows-desktop.yml')
     const windows = workflowJob(workflow, 'windows-desktop')

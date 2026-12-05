@@ -23,6 +23,8 @@ function unknownArray(value: unknown): readonly unknown[] {
  * direct sports_chat_* calls, or the explicit tool_sports MCP namespace.
  * The payload is still untrusted and must pass parseGenerativeUiBlock's full
  * field, URL and component validation before any element is rendered.
+ * @param name - Untrusted tool name from the transcript.
+ * @returns Whether the name is in the first-party sports tool namespace.
  */
 export function isFirstPartySportsTool(name: unknown): boolean {
   if(typeof name!=='string')return false

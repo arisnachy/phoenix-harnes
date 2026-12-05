@@ -45,6 +45,7 @@
     "apps/web/tests/seeded-history.e2e.ts",
     "apps/web/tests/secure-login.e2e.ts",
     "apps/web/tests/cold-blank-session.e2e.ts",
+    "apps/web/tests/multiagent-chat-blank-recovery.e2e.ts",
     "apps/web/tests/stats-paged-history.e2e.ts",
     "apps/web/tests/sidebar-scrollbar.e2e.ts",
     "apps/web/tests/rail-search-expand.e2e.ts",

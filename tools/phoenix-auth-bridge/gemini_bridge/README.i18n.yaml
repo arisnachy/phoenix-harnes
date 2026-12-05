@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write tools/phoenix-auth-bridge/gemini_bridge/README.md
+README.md: 68dacc4cd1526c413e369bc70c81e6d884395cd5
+README.zh.md: 1577d02f970af0e479e11d03eb3ee54414ea5164

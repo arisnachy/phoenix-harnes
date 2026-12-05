@@ -1,6 +1,8 @@
 /**
  * Dedicated patient-facing pilot. HTML is intentionally separate from the
  * clinician console and general chat. No third-party scripts or localStorage.
+ * @param nonce - Fresh CSP nonce, validated before HTML interpolation.
+ * @returns Standalone patient portal HTML.
  */
 export function renderHealthPatientPage(nonce:string):string {
   if (!/^[A-Za-z0-9+/=]{16,64}$/u.test(nonce)) throw new Error('INVALID_CSP_NONCE')

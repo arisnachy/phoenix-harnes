@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, parse, resolve } from 'node:path'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -9,7 +9,8 @@ import sharp from 'sharp'
 import type { FileAttachmentLimits, ImageAttachmentLimits } from '@phoenix-ai/dsh-attachment'
 import type { NormalizationPolicy } from '../src/normalization.ts'
 import {
-  commitPreparedImageFile, prepareImageFile, readFileAttachment, readImageFile, saveFileAttachment, saveImageFile,
+  commitPreparedFileAttachment, commitPreparedImageFile, prepareFileAttachment, prepareImageFile,
+  readFileAttachment, readImageFile, saveFileAttachment, saveImageFile,
 } from '../src/store.ts'
 
 const fsControl = vi.hoisted(() => ({
@@ -102,6 +103,79 @@ describe('local attachment store', () => {
     })
     expect(String(ref.attachmentId)).toMatch(/^sha256:[a-f0-9]{64}$/)
     await expect(readFileAttachment(storageRoot, ref)).resolves.toEqual({ ref, data: TEXT_FILE })
+  })
+
+  it('never publishes an image whose caller-owned bytes change during asynchronous commit', async () => {
+    const storageRoot = await root()
+    const input = { data: new Uint8Array(PNG), mediaType: 'image/png' } as const
+    const prepared = await prepareImageFile(input, LIMITS, POLICY)
+    const pending = commitPreparedImageFile(storageRoot, prepared)
+    prepared.data.fill(0)
+
+    await expect(pending).rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+    await expect(readImageFile(storageRoot, prepared.ref)).rejects.toMatchObject({ code: 'ATTACHMENT_NOT_FOUND' })
+    await expect(readdir(join(storageRoot, 'tmp'))).resolves.toEqual([])
+    const recovered = await saveImageFile(storageRoot, { ...input, data: PNG }, LIMITS, POLICY)
+    await expect(readImageFile(storageRoot, recovered)).resolves.toEqual({ ref: recovered, data: PNG })
+  })
+
+  it('never publishes an arbitrary file whose caller-owned bytes change during commit', async () => {
+    const storageRoot = await root()
+    const input = { data: TEXT_FILE, mediaType: 'text/csv', name: 'report.csv' }
+    const prepared = prepareFileAttachment(input, FILE_LIMITS)
+    const pending = commitPreparedFileAttachment(storageRoot, prepared)
+    prepared.data.fill(0)
+
+    await expect(pending).rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+    await expect(readFileAttachment(storageRoot, prepared.ref)).rejects.toMatchObject({ code: 'ATTACHMENT_NOT_FOUND' })
+    await expect(readdir(join(storageRoot, 'tmp'))).resolves.toEqual([])
+    const recovered = await saveFileAttachment(storageRoot, input, FILE_LIMITS)
+    await expect(readFileAttachment(storageRoot, recovered)).resolves.toEqual({ ref: recovered, data: TEXT_FILE })
+  })
+
+  it('preserves the bytes and original reference of a file spanning multiple writes', async () => {
+    const storageRoot = await root()
+    const data = Uint8Array.from({ length: 2 * 1024 * 1024 + 101 }, (_, index) => index % 251)
+    const prepared = prepareFileAttachment({ data, mediaType: 'application/octet-stream', name: 'original.bin' }, MODEL_OWNED_FILE_LIMITS)
+    const pending = commitPreparedFileAttachment(storageRoot, prepared)
+    prepared.ref = { ...prepared.ref, name: 'renamed.bin' }
+    const ref = await pending
+    expect(ref.name).toBe('original.bin')
+    const stored = await readFileAttachment(storageRoot, ref)
+    expect(stored.ref).toEqual(ref)
+    expect(Buffer.from(stored.data).equals(data)).toBe(true)
+  })
+
+  it('rejects empty file inputs and never persists an empty display name', async () => {
+    const storageRoot = await root()
+    await expect(saveFileAttachment(storageRoot, {
+      data: new Uint8Array(), mediaType: 'text/csv',
+    }, FILE_LIMITS)).rejects.toMatchObject({ code: 'INVALID_FILE' })
+    await expect(saveFileAttachment(storageRoot, {
+      data: TEXT_FILE, mediaType: '  ',
+    }, FILE_LIMITS)).rejects.toMatchObject({ code: 'UNSUPPORTED_FILE_TYPE' })
+    const ref = await saveFileAttachment(storageRoot, {
+      data: TEXT_FILE, mediaType: ' Text/CSV ', name: 'C:\\private\\ ',
+    }, FILE_LIMITS)
+    expect(ref.mediaType).toBe('text/csv')
+    expect(ref).not.toHaveProperty('name')
+  })
+
+  it('preserves separate failures for missing, unreadable, and corrupted files', async () => {
+    const storageRoot = await root()
+    const input = { data: TEXT_FILE, mediaType: 'text/csv' }
+    const { ref } = prepareFileAttachment(input, FILE_LIMITS)
+    const sha = createHash('sha256').update(TEXT_FILE).digest('hex')
+    const target = join(storageRoot, 'objects', sha.slice(0, 2), sha)
+    await expect(readFileAttachment(storageRoot, ref)).rejects.toMatchObject({ code: 'ATTACHMENT_NOT_FOUND' })
+    await mkdir(target, { recursive: true })
+    await expect(readFileAttachment(storageRoot, ref)).rejects.toMatchObject({ code: 'ATTACHMENT_READ_FAILED' })
+    await rm(target, { recursive: true })
+    await saveFileAttachment(storageRoot, input, FILE_LIMITS)
+    await expect(readFileAttachment(storageRoot, { ...ref, bytes: ref.bytes + 1 }))
+      .rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+    await writeFile(target, new Uint8Array(TEXT_FILE.byteLength))
+    await expect(readFileAttachment(storageRoot, ref)).rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
   })
 
   it('rejects an arbitrary file that exceeds an explicitly configured byte cap', async () => {

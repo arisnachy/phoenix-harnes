@@ -83,6 +83,13 @@ import { projectDirectedTicketResearch,projectPricedTicketForModel } from './tic
 
 import { tennisSlate,investigateTennis,type TennisTour } from './tennis-evidence-research.ts'
 
+function sportsTextOutput() {
+  return {
+    schema: { type: 'string' as const },
+    render: (_args: unknown, text: string) => [{ type: 'text' as const, text }],
+  }
+}
+
 export const name = 'tool-sports'
 export const inject = ['tools','systemPrompt']
 /** Resolves credentials fresh per tool invocation and never changes process.env. */
@@ -227,7 +234,7 @@ export function apply(ctx: Context): void {
       date:{ type:'string',description:'Fecha AAAA-MM-DD local RD; defecto hoy' },
       statusOnly:{ type:'boolean',description:'true: leer estado y agenda sin gastar API; false: precargar fuentes admitidas, defecto true.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const now=Date.now(),day=args.date??santoDomingoDay(now),env=await sportsEnv(ctx)
@@ -270,7 +277,7 @@ export function apply(ctx: Context): void {
     parameters:{
       sport:{ type:'string',description:'Filtrar basketball, hockey, baseball, football, soccer o tennis; vacío para todas las disciplinas.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const requested=typeof args.sport==='string'?args.sport:undefined
@@ -316,7 +323,7 @@ export function apply(ctx: Context): void {
       action:{ type:'string',description:'status | request | mute | unmute | mute-all | unmute-all' },
       ref:{ type:'string',description:'Nombre exacto de la variable, NO la clave. Por ejemplo THE_ODDS_API_KEY.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>false,
     async execute(args,exec){
       const action=String(args.action??'status')
@@ -393,7 +400,7 @@ export function apply(ctx: Context): void {
       limit:{ type:'integer',description:'Máximo 1-128 eventos verificables; por defecto 30 en vista rápida, 120 en búsqueda integral para 5-6 patas.' },
       sports:{ type:'array',description:'Deportes solicitados; opcional. Valores como basketball, hockey, football, baseball, soccer, tennis. Evita consultar ligas de otros deportes.',items:{ type:'string' } },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const report=await scoutDailySports(args.date,args.limit??30,
@@ -412,7 +419,7 @@ export function apply(ctx: Context): void {
       winnerOnly:{ type:'boolean',description:'true para apuestas SOLO al ganador directo h2h; sin totals ni spreads.' },
       sports:{ type:'array',description:'Deportes a investigar; omitir ligas de deportes no solicitados.',items:{ type:'string' } },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const now=Date.now(),env=await sportsEnv(ctx),count=args.count??5
@@ -913,7 +920,7 @@ export function apply(ctx: Context): void {
       eventId:{ type:'string',required:true,description:'ID de evento del proveedor The Odds API v4, no el eventId ESPN.' },
       maxMarkets:{ type:'integer',description:'Máximo 1-12 mercados por exploración, por defecto ocho; las consultas consumen créditos según proveedor.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>false,
     async execute(args){
       const env=await sportsEnv(ctx)
@@ -932,7 +939,7 @@ export function apply(ctx: Context): void {
       verifyLive:{ type:'boolean',description:'true para ejecutar un sondeo REAL de cuotas; consume la cuota del proveedor. Por defecto false.' },
       sportKey:{ type:'string',description:'Liga para probar con verifyLive: basketball_nba, icehockey_nhl, americanfootball_nfl, baseball_mlb o basketball_wnba.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>false,
     async execute(args){
       // Recover missing source installs even when the prepared Windows runtime
@@ -970,7 +977,7 @@ export function apply(ctx: Context): void {
     name:'sports_chat_free_sources_probe',
     description:'Comprueba seis fuentes gratuitas y rápidas: ESPN NBA/NFL/Liga MX, MLB StatsAPI, NHL Web API y TheSportsDB. Informa accesible, vacío, bloqueado, latencia y registros sin API key; NO genera cuotas ni boletos.',
     parameters:{ date:{ type:'string',description:'Fecha local dominicana AAAA-MM-DD; defecto hoy' } },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const result=await probeFastFreeSports(args.date,fetch,Date.now(),hydrateSportsSources(process.env))
@@ -983,7 +990,7 @@ export function apply(ctx: Context): void {
     name:'sports_chat_sources_repair',
     description:'Reparar de forma autónoma y sin bloquear el chat los tres proveedores deportivos opcionales: OddsHarvester/Chromium y dos repositorios históricos. Devuelve el estado del lanzador y archivo de errores. No promete cuotas.',
     parameters:{},
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>false,
     async execute(){
       const autoRepair=await ensureSportsSourcesStarted(process.env,true)
@@ -1000,7 +1007,7 @@ export function apply(ctx: Context): void {
       query:{ type:'string',required:true,description:'Equipos o cruce real, mínimo tres caracteres.' },
       source:{ type:'string',description:'cubre covers | vegasinsider | scoresandodds | oddsportal; omitir para todos.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       if(args.source&&!Object.hasOwn(editorialDomains,args.source))
@@ -1018,7 +1025,7 @@ export function apply(ctx: Context): void {
       league:{ type:'string',required:true,description:'Liga ESPN registrada: nba, nhl, nfl, eng.1, etc.' },
       days:{ type:'integer',description:'Ventana 28..180 días, por defecto 120. Solo repetir si se amplía la ventana o cambian datos.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>false,
     async execute(args){
       if(!Object.hasOwn(sportsCatalog,args.sport)||
@@ -1038,7 +1045,7 @@ export function apply(ctx: Context): void {
     name:'sports_chat_market_source_catalog',
     description:'Catálogo SIN RED de ScoresAndOdds, Covers, VegasInsider y OddsPortal para comparar líneas, movimientos y contexto con ESPN. Retorna URL, capacidades, límites y flujo de comprobación; no asegura conexión ni permisos de extracción.',
     parameters:{},
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(){
       return JSON.stringify(secondaryMarketSourceCatalog())
@@ -1054,7 +1061,7 @@ export function apply(ctx: Context): void {
       home:{ type:'string',description:'Nombre completo del equipo local, desde el evento ESPN verificado.' },
       away:{ type:'string',description:'Nombre completo del equipo visitante, desde el evento ESPN verificado.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       return JSON.stringify(await researchPublicOddsWebsites({
@@ -1079,7 +1086,7 @@ export function apply(ctx: Context): void {
       season:{ type:'integer',description:'Año de temporada, cuando se solicita uno.' },
       query:{ type:'string',description:'Texto a buscar en ESPN, solo para view=search.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const report=await exploreEspn({
@@ -1111,7 +1118,7 @@ export function apply(ctx: Context): void {
       league:{ type:'string',required:true,description:'Liga ESPN comprobada, p. ej. nhl, nba, eng.1 o mlb.' },
       eventId:{ type:'string',required:true,description:'ID exacto del evento obtenido de la cartelera ESPN.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const result=await investigateEventDeep(args.sport,args.league,args.eventId,fetch,Date.now(),await sportsEnv(ctx))
@@ -1133,7 +1140,7 @@ export function apply(ctx: Context): void {
       league:{ type:'string',description:'Liga exacta de ESPN: nhl, nba, wnba, mlb, mens-college-basketball o liga de fútbol.' },
       date:{ type:'string',description:'Fecha del partido en Santo Domingo YYYY-MM-DD.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const result=await discoverAutonomousSportsSources({
@@ -1167,7 +1174,7 @@ export function apply(ctx: Context): void {
       fullPlayerHistory:{ type:'boolean',description:'Solo en rosters: devuelve el historial y desgloses publicados de una fila de jugadores. Usa playerOffset para analizar el jugador decisivo.' },
       question:{ type:'string',description:'Solo para news: pregunta autónoma de Kira sobre lesión, estrellas, opiniones, entrenadores, portero, estadio, etc.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args,exec){
       const env=await sportsEnv(ctx)
@@ -1210,7 +1217,7 @@ export function apply(ctx: Context): void {
       lookbackDays:{ type:'integer',description:'Ventana histórica de 3 a 28 días, por defecto 14.' },
       includeOdds:{ type:'boolean',description:'Consulta mercados actuales por proveedor si existe; por defecto true.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const result=await auditUniversalMatchup({
@@ -1231,7 +1238,7 @@ export function apply(ctx: Context): void {
       family:{ type:'string',description:'Familia de mercado opcional: totals, moneyline, run_line, player_props, etc.' },
       bookmaker:{ type:'string',description:'Casa consultada, solo para advertir que debe leerse su propio reglamento actual.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     execute:async args=>JSON.stringify({ ...describeBettingMarkets(args.sport,args.family),
       requestedBookmaker:args.bookmaker??null,
@@ -1261,7 +1268,7 @@ export function apply(ctx: Context): void {
           americanOdds:{ type:'integer',description:'Cuota americana aportada en recibo, solo cuando es legible.' },
         } } },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const env=await sportsEnv(ctx)
@@ -1304,7 +1311,7 @@ export function apply(ctx: Context): void {
             } } },
         } } },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const receipts=args.receipts as ReceiptInput[]
@@ -1345,7 +1352,7 @@ export function apply(ctx: Context): void {
           playerId:{ type:'string',description:'ID oficial de jugador para props' },
         } } },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const result=await checkSportsTicket({
@@ -1392,7 +1399,7 @@ export function apply(ctx: Context): void {
       sportKey:{ type:'string',required:true,description:'Clave de mercado: soccer_epl, icehockey_nhl, basketball_nba, baseball_mlb, etc.' },
       date:{ type:'string',description:'Fecha YYYY-MM-DD en Santo Domingo para scraping local, por defecto hoy.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const env=await sportsEnv(ctx)
@@ -1434,7 +1441,7 @@ export function apply(ctx: Context): void {
     name:'sports_chat_catalog',
     description:'Lista disciplinas y ligas documentadas. No crea menú ni abre otra pantalla.',
     parameters:{},
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     execute:()=>Promise.resolve(JSON.stringify({ sports:sportsCatalog,notice:'La disponibilidad de ligas y recursos varía por proveedor.' })),
     presentCall:()=>({ card:'generic',title:'Consultar deportes',kind:'read' as const }),
@@ -1443,7 +1450,7 @@ export function apply(ctx: Context): void {
     name:'sports_chat_discover',
     description:'Descubre competiciones adicionales directamente en el catálogo público ESPN, sin API key ni acceso a URLs arbitrarias.',
     parameters:{ sport:{ type:'string',required:true,description:'Disciplina ESPN como soccer, baseball, basketball, cricket, golf o hockey.' } },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const leagues=await discoverEspnLeagues(args.sport)
@@ -1464,7 +1471,7 @@ export function apply(ctx: Context): void {
       eventId:{ type:'string',description:'ID de evento exacto obtenido de ESPN o MLB; opcional.' },
       liveOnly:{ type:'boolean',description:'Mostrar solamente partidos en juego ahora. La tarjeta seguirá actualizándose desde ESPN.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const result=await chatGames(args.sport,args.league,args.date,process.env,fetch,args.liveOnly===true)
@@ -1504,7 +1511,7 @@ export function apply(ctx: Context): void {
       lookbackDays:{ type:'integer',description:'3..28 días de resultados previos, por defecto 28.' },
       includeExternalResearch:{ type:'boolean',description:'Descubrir titulares públicos relacionados al juego en cuatro medios indexados; activado por defecto.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const now=Date.now()
@@ -1617,7 +1624,7 @@ export function apply(ctx: Context): void {
       eventId:{ type:'string',description:'ID real ESPN NBA; si se omite investiga hasta seis encuentros futuros.' },
       lookbackDays:{ type:'integer',description:'Histórico diario, 1-21 días; por defecto 14. El dossier especializado intenta cubrir 5/10/20 sin atribuir datos ausentes.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const report=await researchNbaWithSpecialists(args.date,args.eventId,fetch,Date.now(),process.env,args.lookbackDays??14)
@@ -1639,7 +1646,7 @@ export function apply(ctx: Context): void {
       teamId:{ type:'integer',required:true,description:'ID del equipo, extraído de datos reales MLB.' },
       season:{ type:'integer',required:true,description:'Año de la temporada MLB.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const report=await getMlbPitcherReport(args.teamId,args.season)
@@ -1666,7 +1673,7 @@ export function apply(ctx: Context): void {
       date:{ type:'string',description:'Fecha YYYYMMDD para scoreboard.' },
       query:{ type:'string',description:'Búsqueda para search_entities.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>false,
     async execute(args){
       if((await sportsEnv(ctx)).PHOENIX_SPORTS_ESPN_DISABLED==='1')
@@ -1684,7 +1691,7 @@ export function apply(ctx: Context): void {
     name:'sports_chat_espn_extended_catalog',
     description:'Catálogo completo de rutas ESPN extendidas con parámetros seguros para equipos, jugadores, lesiones, juegos, stats, movimientos y noticias. El catálogo NO significa que todos los endpoints respondan.',
     parameters:{},
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     execute:()=>Promise.resolve(JSON.stringify({ routes:extendedEspnRoutes,
       warning:'Estas rutas no oficiales necesitan prueba individual por deporte y liga. Para mercados, ATS, predictors, probabilities y movement ya existe sports_chat_espn_core. No prometer cobertura uniforme.' })),
@@ -1710,7 +1717,7 @@ export function apply(ctx: Context): void {
       query:{ type:'string',description:'Término (2..80 caracteres) para search_entities.' },
       limit:{ type:'integer',description:'Límite entre 1 y 200 para rutas con paginación.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       if(!Object.hasOwn(extendedEspnRoutes,args.mode))throw Error('Modo ESPN inválido; revisar catálogo extendido')
@@ -1730,7 +1737,7 @@ export function apply(ctx: Context): void {
     name:'sports_chat_espn_core_catalog',
     description:'Lista las 11 familias de endpoints Core ESPN para cuotas, historial, ATS, futuros, movimientos de mercado, pronósticos y proveedores. No se realiza red ni se gasta cuota.',
     parameters:{},
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(){
       return JSON.stringify({ source:'ESPN Site/Core API /v2 pública (no oficial)',modes:espnCoreModes,
@@ -1757,7 +1764,7 @@ export function apply(ctx: Context): void {
       page:{ type:'integer',description:'Página ESPN 1..1000, por defecto 1' },
       resolveRefs:{ type:'boolean',description:'Resolver hasta 6 referencias Core del mismo deporte y liga, por defecto true' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       if(!Object.hasOwn(espnCoreModes,args.mode))throw Error('Modo ESPN Core no reconocido: consulta sports_chat_espn_core_catalog')
@@ -1788,7 +1795,7 @@ export function apply(ctx: Context): void {
       days:{ type:'integer',description:'Número de días consecutivos, 1..3, por defecto 1' },
       eventsPerDay:{ type:'integer',description:'Encuentros estudiados por día, 1..8 (por defecto 6)' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       if((await sportsEnv(ctx)).PHOENIX_SPORTS_ESPN_DISABLED==='1')
@@ -1814,7 +1821,7 @@ export function apply(ctx: Context): void {
       date:{ type:'string',description:'Fecha AAAA-MM-DD del partido, obtenida del scoreboard.' },
       sourcePolicy:{ type:'string',description:'espn (por defecto) o all (comparar proveedores autorizados; con eventId+date exige cotejo exacto ESPN).' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const env=await sportsEnv(ctx)
@@ -1940,7 +1947,7 @@ export function apply(ctx: Context): void {
       date:{ type:'string',description:'Fecha AAAA-MM-DD; por defecto hoy.' },
       lookbackDays:{ type:'integer',description:'Días históricos por liga, 1 a 28; por defecto 14.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const report=await researchSport(args.sport,args.league,args.date,fetch,Date.now(),process.env,args.lookbackDays??14)
@@ -1960,7 +1967,7 @@ export function apply(ctx: Context): void {
       season:{ type:'string',description:'Temporada de OddsHarvester, por ejemplo 2024-2025 o 2025.' },
       market:{ type:'string',description:'Mercado histórico, ej. 1x2, moneyline u over_under.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const env=await sportsEnv(ctx)
@@ -2000,7 +2007,7 @@ export function apply(ctx: Context): void {
     name:'sports_chat_community_opinions',
     description:'Consulta opiniones y votaciones públicas de pronosticadores desde OddsPortal mediante OddsHarvester; nunca son probabilidades calculadas ni recomendación independiente.',
     parameters:{ sport:{ type:'string',required:true,description:'Deporte OddsHarvester: football, tennis, basketball, baseball, etc.' } },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const opinions=await communityOpinions(args.sport)
@@ -2018,7 +2025,7 @@ export function apply(ctx: Context): void {
       limit:{ type:'integer',description:'Máximo cuatro deportes por ronda; por defecto 4.' },
       date:{ type:'string',description:'Fecha AAAA-MM-DD de los partidos, por defecto hoy en República Dominicana.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>false,
     async execute(args){
       const env=await sportsEnv(ctx)
@@ -2049,7 +2056,7 @@ export function apply(ctx: Context): void {
       market:{ type:'string',required:true,description:'Mercado compatible con deporte: 1x2, double_chance, btts, moneyline, home_away, match_winner, over_under, total_games_over_under, total_sets_over_under o total_points_over_under.' },
       date:{ type:'string',description:'Día AAAA-MM-DD en Santo Domingo; predeterminado hoy.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const env=await sportsEnv(ctx)
@@ -2141,7 +2148,7 @@ export function apply(ctx: Context): void {
           } },
         } } },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args,exec){
       const now=Date.now(),session=exec.agent?.session
@@ -2186,7 +2193,7 @@ export function apply(ctx: Context): void {
         },
       } },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args,exec){
       const now=Date.now(),legs=args.legs as ModelChosenLeg[]
@@ -2225,7 +2232,7 @@ export function apply(ctx: Context): void {
       stake:{ type:'number',description:'Monto de simulación; 0 por defecto. No compra apuestas.' },
       marketPreference:{ type:'string',description:'winner: ganador directo; double_chance: 1X/X2 para encuentros de fútbol con cuota verificable.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args,exec){
       const preference=args.marketPreference??'winner'
@@ -2332,7 +2339,7 @@ export function apply(ctx: Context): void {
           kickoff:{ type:'string',required:true,description:'Hora ISO exacta que devolvió ESPN.' },
         } } },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args,exec){
       if(!Array.isArray(args.fixtures)||args.fixtures.length<1||args.fixtures.length>6)
@@ -2415,7 +2422,7 @@ export function apply(ctx: Context): void {
       date:{ type:'string',description:'Fecha AAAA-MM-DD, por defecto hoy.' },
       sport:{ type:'string',description:'Limitar a soccer, basketball, baseball, football, hockey o tennis; omitir para multideporte.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const env=await sportsEnv(ctx),day=args.date??santoDomingoDay()
@@ -2447,7 +2454,7 @@ export function apply(ctx: Context): void {
       count:{ type:'integer',required:true,description:'Número de patas que pidió el usuario: de 1 a 6; por ejemplo 5 si pidió un ticket de 5 patas.' },
       date:{ type:'string',description:'Fecha de los partidos AAAA-MM-DD; por defecto hoy en Santo Domingo.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const result=await autoResearchTicket(args.count,args.date)
@@ -2474,7 +2481,7 @@ export function apply(ctx: Context): void {
         } },
       },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const env=await sportsEnv(ctx),date=args.date??santoDomingoDay()
@@ -2506,7 +2513,7 @@ export function apply(ctx: Context): void {
         } } },
       stake:{ type:'number',description:'Importe que el usuario desea consultar en RD$, solo para calcular retorno; no transfiere dinero.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const requestedKeys = args.sportKeys?.length ? args.sportKeys : args.sportKey ? [args.sportKey] : []
@@ -2547,7 +2554,7 @@ export function apply(ctx: Context): void {
       matchupOffset:{ type:'integer',description:'Página de cruces bateador×pitcher; índice 0 por defecto.' },
       matchupLimit:{ type:'integer',description:'Máximo de cruces a devolver por llamada, entre 1 y 80; defecto 40.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const now=Date.now()
@@ -2602,7 +2609,7 @@ export function apply(ctx: Context): void {
       offset:{ type:'integer',description:'Posición inicial en el catálogo, desde 0.' },
       limit:{ type:'integer',description:'Cantidad de ligas que se muestra, entre 1 y 60.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const report=await soccerLeagueCatalog(fetch,Date.now(),await sportsEnv(ctx))
@@ -2624,7 +2631,7 @@ export function apply(ctx: Context): void {
       offset:{ type:'integer',description:'Posición del catálogo desde 0; usar nextOffset de la página anterior.' },
       limit:{ type:'integer',description:'Número de ligas por página, entre 1 y 24; defecto 24.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const now=Date.now()
@@ -2647,7 +2654,7 @@ export function apply(ctx: Context): void {
       leagues:{ type:'array',required:true,description:'1-12 códigos verificados de sports_chat_soccer_leagues, como eng.1, esp.1 o usa.1.',
         items:{ type:'string' } },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const r=await soccerDailySlate(args.date,args.leagues,fetch,Date.now(),await sportsEnv(ctx))
@@ -2672,7 +2679,7 @@ export function apply(ctx: Context): void {
       eventId:{ type:'string',required:true,description:'ID ESPN real del evento investigado.' },
       maxPlayers:{ type:'integer',description:'Jugadores máximos por club para esta investigación, entre 1 y 20; por defecto 11.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const env=await sportsEnv(ctx)
@@ -2714,7 +2721,7 @@ export function apply(ctx: Context): void {
       duelOffset:{ type:'integer',description:'Índice de paginación de duelos individuales, inicial 0.' },
       duelLimit:{ type:'integer',description:'Cantidad de duelos por respuesta, de 1 a 30.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const now=Date.now(),env=await sportsEnv(ctx)
@@ -2755,7 +2762,7 @@ export function apply(ctx: Context): void {
       league:{ type:'string',required:true,description:'nba o wnba.' },
       date:{ type:'string',required:true,description:'Fecha AAAA-MM-DD del calendario.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       if(args.league!=='nba'&&args.league!=='wnba')throw Error('Liga NBA/WNBA inválida')
@@ -2784,7 +2791,7 @@ export function apply(ctx: Context): void {
         matchupOffset:{ type:'integer',description:'Página de duelos, desde índice 0.' },
         includeOdds:{ type:'boolean',description:'Consultar cuotas reales actuales de la liga, por defecto sí.' },
       },
-      output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+      output: sportsTextOutput(),
       isConcurrencySafe:()=>true,
       async execute(args){
         const now=Date.now(),env=await sportsEnv(ctx)
@@ -2821,7 +2828,7 @@ export function apply(ctx: Context): void {
     parameters:{
       date:{ type:'string',required:true,description:'Fecha AAAA-MM-DD de la cartelera NFL.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const now=Date.now()
@@ -2850,7 +2857,7 @@ export function apply(ctx: Context): void {
       matchupOffset:{ type:'integer',description:'Inicio de la página de enfrentamientos, desde cero.' },
       includeOdds:{ type:'boolean',description:'Consultar líneas reales de NFL si la casa las proporciona, defecto sí.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const now=Date.now(),env=await sportsEnv(ctx)
@@ -2885,7 +2892,7 @@ export function apply(ctx: Context): void {
       tour:{ type:'string',required:true,description:'Circuito ATP o WTA, minúsculas atp/ wta.' },
       date:{ type:'string',required:true,description:'Fecha YYYY-MM-DD de la cartelera.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       if(args.tour!=='atp'&&args.tour!=='wta')throw Error('Circuito ATP/WTA inválido')
@@ -2914,7 +2921,7 @@ export function apply(ctx: Context): void {
       matchId:{ type:'string',required:true,description:'matchId real devuelto por la cartelera del mismo tour y día.' },
       includeOdds:{ type:'boolean',description:'Consultar cuotas reales ATP/WTA, defecto sí.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       if(args.tour!=='atp'&&args.tour!=='wta')throw Error('Circuito ATP/WTA inválido')
@@ -2944,7 +2951,7 @@ export function apply(ctx: Context): void {
     parameters:{
       date:{ type:'string',required:true,description:'Fecha calendario AAAA-MM-DD de NHL.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const now=Date.now(),result=await nhlSlate(args.date,fetch,now)
@@ -2971,7 +2978,7 @@ export function apply(ctx: Context): void {
       maxSkaters:{ type:'integer',description:'Número de forwards por equipo a investigar en detalle, entre 1 y 15; defecto 8.' },
       includeOdds:{ type:'boolean',description:'Consultar cuotas NHL observadas si proveedor disponible; por defecto sí.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const started=Date.now(),now=started,env=await sportsEnv(ctx)
@@ -3054,7 +3061,7 @@ export function apply(ctx: Context): void {
       eventId:{ type:'string',description:'ID numérico ESPN del partido, opcional para comprobar los IDs de equipos.' },
       kickoff:{ type:'string',description:'Hora ISO UTC validada del partido, opcional.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const env=await sportsEnv(ctx),now=Date.now()
@@ -3086,7 +3093,7 @@ export function apply(ctx: Context): void {
       away:{ type:'string',description:'Equipo visitante observado en cartelera principal.' },
       kickoff:{ type:'string',description:'Hora UTC ISO8601 ya verificada en ESPN.' },
     },
-    output:{ schema:{ type:'string' },render:(_a,v)=>[{ type:'text' as const,text:v }] },
+    output: sportsTextOutput(),
     isConcurrencySafe:()=>true,
     async execute(args){
       const env=await sportsEnv(ctx),now=Date.now()

@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 import type { ISession, SessionId, WorkspaceId } from '@phoenix-ai/dsh-client-runtime/client'
 import type { PropsRenderSlots } from '@phoenix-ai/dsh-client-ui-slots'
+import type { ILayout, WorkspaceOccupancy } from '@phoenix-ai/dsh-client-ui-layout/client'
 import { SlotTestRuntime, usePinnedBrowserLanguages } from '@phoenix-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@phoenix-ai/dsh-client-locale/client'
 import { apply, inject } from '@phoenix-ai/dsh-client-ui-workspace/client'
@@ -34,6 +35,17 @@ async function createRuntime(): Promise<SlotTestRuntime> {
   runtime.provide('connection', {
     hostDescription: { getSnapshot: () => undefined, subscribe: () => () => {} },
   })
+  const occupancy: WorkspaceOccupancy = { subagent: false, cordis: false }
+  const layout: ILayout = {
+    toggleSidebar: vi.fn(),
+    setSidebarFocus: vi.fn(),
+    openDetails: vi.fn(),
+    closeDetails: vi.fn(),
+    setWorkspaceOccupant: vi.fn(),
+    getWorkspaceOccupancy: () => occupancy,
+    subscribeWorkspaceOccupancy: () => () => {},
+  }
+  runtime.provide('layout', layout)
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.provide('locale', locale)
   runtime.slots.installLocale(locale)

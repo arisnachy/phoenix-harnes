@@ -9,6 +9,7 @@ import { homedir } from 'node:os'
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
+/** Artifact MIME type for a verified Blender bundle receipt. */
 export const PHOENIX_STUDIO3D_MIME = 'application/vnd.phoenix.studio3d+json'
 const ROUTE = '/phoenix-studio3d/assets'
 const ROOT = join(homedir(), '.dsh', 'studio3d-assets')
@@ -21,9 +22,11 @@ const FILES = {
 } as const
 type StudioFileName = keyof typeof FILES
 type HttpHandler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+/** Host surface for registering and disposing the asset prefix handler. */
 export interface Studio3DWebHost {
   register(route: { readonly kind: 'prefix'; readonly path: string; readonly handler: HttpHandler }): () => void
 }
+/** Published read-only asset URLs and structural checks, not viewport validation. */
 export interface Studio3DBundleReceipt {
   readonly renderUrl: string
   readonly modelUrl: string
@@ -35,7 +38,13 @@ export interface Studio3DBundleReceipt {
   readonly viewportVerified: false
 }
 let mounted = false
-/** Resolve only real files beneath the agent workspace; symlinks cannot escape. */
+/**
+ * Resolve only real files beneath the agent workspace; symlinks cannot escape.
+ * @param root - Workspace root to constrain the resolved path.
+ * @param file - File path to resolve inside the workspace.
+ * @param extension - Required extension, including the leading dot.
+ * @returns Canonical path of the accepted workspace file.
+ */
 export function resolveStudio3DWorkspaceFile(root: string, file: string, extension: string): string {
   if (typeof root !== 'string' || !root.trim() || typeof file !== 'string' || !file.trim()
     || file.includes('\0')) throw new Error('Studio 3D: falta un archivo dentro del workspace.')
@@ -56,6 +65,12 @@ function magic(file: string, bytes: number): Buffer {
   } finally { closeSync(fd) }
   return data
 }
+/**
+ * Check a supported file against its length limit and identifying header.
+ * @param file - File to inspect.
+ * @param kind - Expected bundle filename and associated format.
+ * @returns Actual byte length of the validated file.
+ */
 export function inspectStudio3DAsset(file: string, kind: StudioFileName): number {
   const value = FILES[kind]
   if (!existsSync(file) || !statSync(file).isFile()) throw new Error('Studio 3D: falta ' + kind)
@@ -73,14 +88,23 @@ export function inspectStudio3DAsset(file: string, kind: StudioFileName): number
   if (!valid) throw new Error('Studio 3D: cabecera inválida para ' + kind)
   return length
 }
-/** Only the Host publishes; no agent may mount a second route. */
+/**
+ * Only the Host publishes; no agent may mount a second route.
+ * @param server - Host router that owns the asset prefix.
+ * @returns Handler cleanup, or a no-op when already mounted.
+ */
 export function mountStudio3DAssets(server: Studio3DWebHost): () => void {
   if (mounted) return () => {}
   const dispose = server.register({ kind:'prefix', path:ROUTE, handler:serveStudio3DAsset })
   mounted = true
   return () => { mounted = false; dispose() }
 }
-/** Create an immutable, unguessable read-only bundle of verified Blender outputs. */
+/**
+ * Create an immutable, unguessable read-only bundle of verified Blender outputs.
+ * @param outputPath - Directory containing the exported Blender files.
+ * @param workspace - Agent workspace that must contain the assets.
+ * @returns Read-only asset bundle receipt with byte totals and verified filenames.
+ */
 export function publishStudio3DAssets(outputPath: string, workspace: string): Studio3DBundleReceipt {
   if (!mounted) throw new Error('Studio 3D: el servidor de activos todavía no está montado.')
   const folder = resolveStudio3DWorkspaceFile(workspace, join(outputPath, 'render.png'), '.png')
@@ -108,7 +132,11 @@ export function publishStudio3DAssets(outputPath: string, workspace: string): St
     sizeBytes:bytes, engine:'blender',verifiedFiles:names,viewportVerified:false,
   }
 }
-/** Serves exclusively known raster/model/video assets from a private token folder. */
+/**
+ * Serves exclusively known raster/model/video assets from a private token folder.
+ * @param req - Incoming GET or HEAD request for a published asset.
+ * @param res - HTTP response used to stream or reject the asset request.
+ */
 export function serveStudio3DAsset(req: IncomingMessage, res: ServerResponse): void {
   let url: URL
   try { url = new URL(req.url??'/', 'http://127.0.0.1') }

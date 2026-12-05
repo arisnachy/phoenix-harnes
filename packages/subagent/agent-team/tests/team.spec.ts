@@ -104,11 +104,26 @@ function teamInternals(ctx: Context): TeamServiceInternals {
   return ctx.agentTeams as unknown as TeamServiceInternals
 }
 
+/** Read a persisted worker route from its latest selection or its creation descriptor. */
+function persistedWorkerRoute(session: Pick<Session, 'events'>): { provider: string; model: string } | undefined {
+  const selection = latestModelSelectionPreference(session)?.selection
+  if (selection !== undefined) return { provider: selection.provider, model: selection.model }
+  const descriptor = session.events.find(event => event.type === 'subagent/descriptor')
+  if (descriptor?.data.mode !== 'continuable'
+    || descriptor.data.agentProvider === undefined || descriptor.data.agentModel === undefined) return undefined
+  return { provider: descriptor.data.agentProvider, model: descriptor.data.agentModel }
+}
+
 function spawn(
   ctx: Context,
   lead: Agent,
   name: string,
-  options: { context?: 'fresh' | 'fork'; provider?: string; missionComplexity?: 'simple' | 'medium' | 'difficult' | 'exceptional' } = {},
+  options: {
+    context?: 'fresh' | 'fork'
+    provider?: string
+    missionComplexity?: 'simple' | 'medium' | 'difficult' | 'exceptional'
+    agentOptions?: { provider: string; model: string }
+  } = {},
 ) {
   const context = options.context ?? 'fresh'
   return ctx.agentTeams.spawnTeammate(lead, {
@@ -117,6 +132,7 @@ function spawn(
     prompt: content(`${name} initial`),
     context,
     provider: options.provider ?? (context === 'fork' ? 'fork' : 'spawn'),
+    ...options.agentOptions === undefined ? {} : { agentOptions: options.agentOptions },
     ...options.missionComplexity === undefined ? {} : { missionComplexity: options.missionComplexity },
     signal: SIGNAL,
   })
@@ -135,13 +151,15 @@ async function waitRunning(ctx: Context, id: SessionId): Promise<Agent> {
 }
 
 describe('Team identity and provisioning', () => {
-  it.each([false, true])('refreshes a reused Team worker route without changing an active request (live=%s)', async (live) => {
+  it.each([false, true])('preserves a reused Team worker route when the Lead route changes (live=%s)', async (live) => {
     const entered = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
     const { ctx, lead, adapter } = await setup(live
       ? [toolCallResponse('held-work', 'held_work', {}), textResponse('first finished'), textResponse('followup finished')]
       : [textResponse('first finished'), textResponse('followup finished')])
     ctx.llm.registerAdapter(['other'], adapter)
+    ctx.llm.registerAdapter(['worker'], adapter)
+    const workerRoute = { provider: 'worker', model: 'worker-model' }
     ctx.tools.register(defineTool({ name: 'held_work', description: 'Hold a real action', parameters: {},
       output: { schema: { type: 'object', additionalProperties: false, properties: {} }, render: () => [] },
       async execute(_args, execution) {
@@ -151,13 +169,20 @@ describe('Team identity and provisioning', () => {
         return {}
       },
     }))
-    const started = await spawn(ctx, lead, 'route-worker')
+    const started = await spawn(ctx, lead, 'route-worker', { agentOptions: workerRoute })
     if (live) await entered.promise
     else await waitNoAgent(ctx, started.member.id)
-    const initial = adapter.requests[0]
+    const initial = adapter.requests.find(request => request.sessionId === started.member.id)
+    expect(initial).toMatchObject(workerRoute)
+    const persistedBefore = persistedWorkerRoute(await ctx.sessionPersistence.inspect(started.member.id))
+    expect(persistedBefore).toEqual(workerRoute)
+
     lead.options.provider = 'other'
     lead.options.model = 'other-model'
     persistModelSelectionPreference(lead.session, { provider: 'other', model: 'other-model' }, 'explicit')
+    expect(latestModelSelectionPreference(lead.session)).toEqual({
+      selection: { provider: 'other', model: 'other-model' }, source: 'explicit',
+    })
     if (!live) {
       // The worker finished the previous mission. A real new human turn is
       // the supported admission boundary for a later peer assignment.
@@ -165,28 +190,33 @@ describe('Team identity and provisioning', () => {
         content: content('Kira, continúa el trabajo del Team worker.'), source: { kind: 'user' },
       }), { surfaceOp: 'append' })
     }
+    const followupText = 'continue on the selected route'
     const handoff = await ctx.agentTeams.sendMessage(lead, {
-      target: 'route-worker', content: content('continue on the selected route'), delivery: 'wakeup', signal: SIGNAL,
+      target: 'route-worker', content: content(followupText), delivery: 'wakeup', signal: SIGNAL,
     })
     // Both paths have a genuine user turn now: an inactive worker may be
-    // cold-resumed and should receive the same selected route as a live one.
+    // cold-resumed without inheriting the Lead's changed route.
     expect(handoff.status).toBe('accepted')
-    expect(initial?.provider).toBe('mock')
     if (live) {
-      expect(ctx.agents.get(started.member.id)?.options.provider).toBe('other')
+      expect(ctx.agents.get(started.member.id)?.options.provider).toBe(workerRoute.provider)
       release.resolve(undefined)
     }
     await waitNoAgent(ctx, started.member.id)
-    const requests = adapter.requests.filter(request => request.sessionId === started.member.id)
-    expect(requests.at(-1)?.provider).toBe('other')
-    expect(requests.at(-1)?.model).toBe('other-model')
-    const saved = await ctx.sessionPersistence.inspect(started.member.id)
-    expect(latestModelSelectionPreference(saved)).toEqual({
-      selection: { provider: 'other', model: 'other-model' }, source: 'default',
+    await vi.waitFor(async () => {
+      const requests = adapter.requests.filter(request => request.sessionId === started.member.id)
+      expect(requests.length).toBeGreaterThanOrEqual(2)
+      expect(requests.some(request => request.messages.some(message => message.content.some(block =>
+        block.type === 'text' && block.text.includes(followupText))))).toBe(true)
     })
+    const requests = adapter.requests.filter(request => request.sessionId === started.member.id)
+    const followupRequest = requests.find(request => request.messages.some(message => message.content.some(block =>
+      block.type === 'text' && block.text.includes(followupText))))
+    expect(followupRequest).toMatchObject(workerRoute)
+    const saved = await ctx.sessionPersistence.inspect(started.member.id)
+    expect(persistedWorkerRoute(saved)).toEqual(persistedBefore)
   })
 
-  it('cold-wakes an inactive Team worker with the Lead route selected for the new user turn', async () => {
+  it('cold-wakes an inactive Team worker with its persisted route after the Lead route changes', async () => {
     const { ctx, lead, adapter } = await setup([
       textResponse('initial worker receipt'),
       options => options.sessionId === 'lead'
@@ -200,8 +230,14 @@ describe('Team identity and provisioning', () => {
         : textResponse('cold wake worker receipt'),
     ])
     ctx.llm.registerAdapter(['other'], adapter)
-    const started = await spawn(ctx, lead, 'cold-route-worker')
+    ctx.llm.registerAdapter(['worker'], adapter)
+    const workerRoute = { provider: 'worker', model: 'worker-model' }
+    const started = await spawn(ctx, lead, 'cold-route-worker', { agentOptions: workerRoute })
     await waitNoAgent(ctx, started.member.id)
+    const workerRequestsBefore = adapter.requests.filter(request => request.sessionId === started.member.id)
+    expect(workerRequestsBefore[0]).toMatchObject(workerRoute)
+    const persistedBefore = persistedWorkerRoute(await ctx.sessionPersistence.inspect(started.member.id))
+    expect(persistedBefore).toEqual(workerRoute)
 
     lead.options.provider = 'other'
     lead.options.model = 'other-model'
@@ -213,22 +249,29 @@ describe('Team identity and provisioning', () => {
       content: content('Kira, continúa el trabajo del Team worker.'), source: { kind: 'user' },
     }), { surfaceOp: 'append' })
 
+    const followupText = 'continúa con la siguiente comprobación'
     const waking = await ctx.agentTeams.sendMessage(lead, {
-      target: 'cold-route-worker', content: content('continúa con la siguiente comprobación'),
+      target: 'cold-route-worker', content: content(followupText),
       delivery: 'wakeup', signal: SIGNAL,
     })
     expect(waking.status).toBe('accepted')
     await waitNoAgent(ctx, started.member.id)
 
-    const workerRequests = adapter.requests.filter(request => request.sessionId === started.member.id)
-    expect(workerRequests.length).toBeGreaterThanOrEqual(2)
-    expect(workerRequests.at(-1)).toMatchObject({ provider: 'other', model: 'other-model' })
     await vi.waitFor(async () => {
-      const saved = await ctx.sessionPersistence.inspect(started.member.id)
-      expect(saved.events.some(event => event.type === 'assistant/message'
-        && event.data.message.content.some(block => block.type === 'text'
-          && block.text === 'cold wake worker receipt'))).toBe(true)
+      const requests = adapter.requests.filter(request => request.sessionId === started.member.id)
+      expect(requests.length).toBeGreaterThanOrEqual(2)
+      expect(requests.some(request => request.messages.some(message => message.content.some(block =>
+        block.type === 'text' && block.text.includes(followupText))))).toBe(true)
     })
+    const workerRequests = adapter.requests.filter(request => request.sessionId === started.member.id)
+    const followupRequest = workerRequests.find(request => request.messages.some(message => message.content.some(block =>
+      block.type === 'text' && block.text.includes(followupText))))
+    expect(followupRequest).toMatchObject(workerRoute)
+    const saved = await ctx.sessionPersistence.inspect(started.member.id)
+    expect(persistedWorkerRoute(saved)).toEqual(persistedBefore)
+    expect(saved.events.some(event => event.type === 'assistant/message'
+      && event.data.message.content.some(block => block.type === 'text'
+        && block.text === 'cold wake worker receipt'))).toBe(true)
   })
 
   it('rejects deployment limits that are not positive safe integers', async () => {

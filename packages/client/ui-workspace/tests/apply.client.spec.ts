@@ -108,7 +108,11 @@ describe('ui-workspace apply', () => {
     expect(b.slots.entries('shell.overlay')).toHaveLength(0)
 
     visual.show({ kind: 'image', src: 'https://example.test/preview.png', title: 'Preview' })
-    expect(b.setWorkspaceOccupant).toHaveBeenCalledWith('cordis', true)
+    expect(b.setWorkspaceOccupant).toHaveBeenCalledExactlyOnceWith('cordis', true, 'right')
+    visual.show({ kind: 'text', text: 'Replacement' })
+    expect(b.setWorkspaceOccupant).toHaveBeenCalledTimes(1)
+    visual.show({ kind: 'text', text: 'Left rail', dock: 'left' })
+    expect(b.setWorkspaceOccupant).toHaveBeenLastCalledWith('cordis', true, 'left')
     visual.close()
     expect(b.setWorkspaceOccupant).toHaveBeenLastCalledWith('cordis', false)
 
