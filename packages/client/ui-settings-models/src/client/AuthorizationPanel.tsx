@@ -2302,7 +2302,7 @@ export function ConnectorsSettingsSection({ api,
                   ) : reconnectFailure !== undefined && row.mcpRuntime?.serverName === reconnectFailure.serverName ? (
                     <p role="alert" className={styles['error']}>{reconnectFailure.message}</p>
                   ) : undefined}
-                  pending={rowAuthorizationPending || jevBusy
+                  pending={rowAuthorizationPending || (row.definition.id === 'jev' && jevBusy)
                     || (disconnectingKey !== undefined && disconnectingKey === row.account?.key)}
                   installingCurated={installingCuratedId === row.definition.id}
                   reconnecting={row.mcpRuntime !== undefined && reconnectingServerName === row.mcpRuntime.serverName}
