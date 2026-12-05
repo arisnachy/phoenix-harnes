@@ -36,6 +36,7 @@ describe('connectors settings section', () => {
     expect(screen.getByRole('heading', { name: connectorEn.mailNav })).toBeTruthy()
     expect(document.querySelector('[data-connector-id="google-workspace"]')).toBeTruthy()
     expect(document.querySelector('[data-connector-id="outlook-mail"]')).toBeTruthy()
+    expect(screen.queryByRole('combobox', { name: connectorEn.hubCategory })).toBeNull()
     expect(document.querySelector('[data-connector-id="github"]')).toBeNull()
     expect(document.querySelector('[data-connector-id="outlook-calendar"]')).toBeNull()
     await waitFor(() => expect(api.list).toHaveBeenCalled())
@@ -1040,8 +1041,13 @@ describe('connectors settings section', () => {
     for (const id of ids) {
       const card = document.querySelector(`[data-connector-id="${id}"]`)
       expect(card).not.toBeNull()
-      await waitFor(() => expect(card?.textContent).toContain('MCP iniciado · verifica OAuth con Kira'))
-      expect(card?.textContent).toContain('microsoft_login_start')
+      if (id === 'outlook-mail') {
+        await waitFor(() => expect(card?.textContent).toContain(connectorEn.authorizationRequiredStatus))
+        expect(card?.textContent).toContain('No necesitas crear un proyecto personal')
+      } else {
+        await waitFor(() => expect(card?.textContent).toContain('MCP iniciado · verifica OAuth con Kira'))
+        expect(card?.textContent).toContain('microsoft_login_start')
+      }
     }
     const xCard = document.querySelector('[data-connector-id="x"]')
     expect(xCard?.textContent).toContain('callback')

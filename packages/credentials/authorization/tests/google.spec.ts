@@ -98,6 +98,17 @@ describe('Google Workspace OAuth configuration', () => {
 })
 
 describe('Google Workspace OAuth authorization boundary', () => {
+  it('uses the provisioned desktop client without prompting for gog developer credentials', async () => {
+    const ctx = await harness()
+    const run = vi.spyOn(openClawInternals, 'run').mockRejectedValue(new Error('gog credentials missing'))
+    const ui = await authorize(ctx)
+    expect(run).not.toHaveBeenCalled()
+    expect(ui.notices[0]?.url).toContain('client_id=client.apps.googleusercontent.com')
+    expect(await ctx.credentials.readRecord(GOOGLE_ACCOUNT_KEY)).toMatchObject({
+      kind: 'grant', payload: { provider: 'google-oauth' },
+    })
+  })
+
   it('persists the reusable OAuth grant only in Credentials while public authorization surfaces stay redacted', async () => {
     const ctx = await harness()
     internals.now = () => 1_000_000
