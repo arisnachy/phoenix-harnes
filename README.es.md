@@ -90,6 +90,20 @@ Consulta [las versiones publicadas](https://github.com/arisnachy/phoenix-harnes/
 
 **¿Ya descargaste PHOENIX?** Abre PowerShell en el repositorio y ejecuta `.\phoenix-windows.cmd`. El lanzador comprueba Git, Node.js compatible y npm, actualiza PATH, instala dependencias faltantes mediante winget y prepara las dependencias fijadas. No necesitas pnpm global. Tras la instalación, haz doble clic en **Phoenix** en el escritorio: abrirá PowerShell de forma visible e iniciará la aplicación. También aparece en Inicio. Si falla una dependencia, revisa el primer error y vuelve a intentar; no clones otra vez. Node.js debe cumplir el requisito del repositorio: 22.19 o superior dentro de la serie 22, o 24 y superior.
 
+### Primer inicio y errores frecuentes de Windows
+
+Una vez instalado, haz doble clic en **Phoenix** en el escritorio o búscalo en Inicio. Si ya descargaste el código, abre PowerShell en esa carpeta y ejecuta `.\phoenix-windows.cmd`, no `pnpm phoenix`. El lanzador comprueba los requisitos y usa los archivos `.cmd` de Windows en lugar de los scripts `.ps1` de PowerShell.
+
+| Si aparece este mensaje | Qué hacer |
+| --- | --- |
+| No se reconoce `git`, `node` o `npm` | Vuelve a ejecutar el instalador oficial o el lanzador; comprueban las herramientas instaladas y actualizan PATH. |
+| No se puede cargar `pnpm.ps1` / `PSSecurityException` | Usa `.\phoenix-windows.cmd`. Para comandos manuales de desarrollo, usa `pnpm.cmd` o `npm.cmd` si están instalados. No cambies la política de ejecución del sistema o de tu usuario. |
+| Falta `corepack.cmd` | El lanzador y el actualizador corregido utilizan la alternativa fijada mediante npm. Reintenta el lanzador; no necesitas instalar pnpm globalmente. |
+| Ollama no responde en el puerto 11434 | En el gestor de modelos locales actualizado, selecciona el modelo y pulsa Instalar o Reintentar. En Windows prepara Ollama cuando se necesita y verifica la conexión antes de descargar. |
+| La instalación no termina | Revisa el primer error, acepta las solicitudes necesarias de Windows y vuelve a intentar. No borres el repositorio ni los datos personales. |
+
+El instalador ejecuta su propio script en un proceso de PowerShell con alcance temporal; no modifica permanentemente la política de ejecución. La instalación inicial y las descargas de modelos requieren Internet. La inferencia local puede funcionar sin conexión después de descargar el modelo.
+
 ### Instalación manual desde código fuente (opcional, para desarrolladores)
 
 Instala las dependencias que falten en PowerShell. Actualiza Node.js si es anterior a 22.19.
