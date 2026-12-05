@@ -485,3 +485,61 @@ it('reports a failed reply delivery and retries with the original request ID', a
     await ctx.fiber.dispose()
   }
 })
+
+it('preserves a newer reply selection while the previous delivery is in flight', async () => {
+  const root = sid('root')
+  const { ctx, agentTeams } = await fullBench(FAMILY, root)
+  try {
+    const entry = ctx.slots.entries('conversation.chat.message-actions')
+      .find(item => item.options.id === 'team-reactions')
+    const dock = ctx.slots.entries('conversation.input.dock').find(item => item.options.id === 'team-reply')
+    const actions = (entry?.inject as unknown as (id: SessionId) => {
+      reply(messageId: string, authorId: string, authorName: string, preview: string): void
+    })(root)
+    const current = (dock?.inject as unknown as (id: SessionId) => {
+      hooks: { replyChoice: { getSnapshot(): unknown } }
+    })(root)
+    const delivery = Promise.withResolvers<{ ok: true; value: { messageId: string } }>()
+    agentTeams.chatReply.mockReturnValueOnce(delivery.promise)
+    const request = { sessionId: root, hasImages: false, signal: new AbortController().signal }
+
+    actions.reply('first', 'c1', 'Zenith', 'first result')
+    const first = ctx.bail('conversation/addressed-submit', { ...request, text: '@Zenith Thanks' })
+    await vi.waitFor(() => { expect(agentTeams.chatReply).toHaveBeenCalledOnce() })
+    actions.reply('second', 'c2', 'Argo', 'second result')
+    delivery.resolve({ ok: true, value: { messageId: 'sent-first' } })
+    expect(await first).toEqual({ kind: 'success' })
+    expect(current.hooks.replyChoice.getSnapshot()).toMatchObject({ messageId: 'second' })
+    expect(await ctx.bail('conversation/addressed-submit', { ...request, text: '@Argo Thanks' }))
+      .toEqual({ kind: 'success' })
+    expect(agentTeams.chatReply.mock.calls.map(([submission]) => submission)).toEqual([
+      expect.objectContaining({ targetId: 'c1', targetIds: ['c1'], replyTo: 'first' }),
+      expect.objectContaining({ targetId: 'c2', targetIds: ['c2'], replyTo: 'second' }),
+    ])
+    expect(current.hooks.replyChoice.getSnapshot()).toBeUndefined()
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+it('retains a queued delivery if reconnect fails, and retires it after a later acknowledgment', async () => {
+  const root = sid('root')
+  const { ctx, agentTeams } = await fullBench(FAMILY, root)
+  try {
+    agentTeams.chatReply
+      .mockResolvedValueOnce({ ok: true, value: { messageId: 'reply', queued: true } })
+      .mockRejectedValueOnce(new Error('Still disconnected'))
+    const request = { sessionId: root, text: '@Zenith continue', hasImages: false, signal: new AbortController().signal }
+    expect(await ctx.bail('conversation/addressed-submit', request)).toEqual({ kind: 'success' })
+    ctx.emit('connection/reset')
+    await vi.waitFor(() => { expect(agentTeams.chatReply).toHaveBeenCalledTimes(2) })
+    ctx.emit('connection/reset')
+    await vi.waitFor(() => { expect(agentTeams.chatReply).toHaveBeenCalledTimes(3) })
+    const original = agentTeams.chatReply.mock.calls[0]?.[0]
+    expect(agentTeams.chatReply.mock.calls.map(([submission]) => submission)).toEqual([original, original, original])
+    ctx.emit('connection/reset')
+    expect(agentTeams.chatReply).toHaveBeenCalledTimes(3)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
