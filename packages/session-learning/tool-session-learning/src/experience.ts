@@ -472,7 +472,7 @@ function isRunMetrics(value: unknown): value is ExperienceRunMetrics {
     && isCount(value.userInterventions)
     && typeof value.verified === 'boolean'
     && typeof value.qualityPassed === 'boolean'
-    && (!value.qualityPassed || value.verified)
+    && value.qualityPassed === value.verified
     && (value.failedTools === undefined || (Array.isArray(value.failedTools)
       && value.failedTools.length <= 8
       && value.failedTools.every(name => typeof name === 'string' && /^[a-zA-Z0-9_.:-]{1,96}$/u.test(name))))
