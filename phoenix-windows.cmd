@@ -1,5 +1,5 @@
 @echo off
-setlocal
+setlocal DisableDelayedExpansion
 
 cd /d "%~dp0"
 
@@ -11,16 +11,14 @@ if defined PHOENIX_RUNTIME_TMP set "TMP=%PHOENIX_RUNTIME_TMP%"
 if not defined PHOENIX_RUNTIME_TEMP set "PHOENIX_RUNTIME_TEMP=%TEMP%"
 if not defined PHOENIX_RUNTIME_TMP set "PHOENIX_RUNTIME_TMP=%TMP%"
 
-where node >nul 2>nul
-if errorlevel 1 (
-  echo PHOENIX requires Node.js 22.19 or newer. Install Node.js, then run this file again.
-  exit /b 1
-)
+rem Recover from a stale terminal PATH before asking to install anything.
+call :ensure_node
+if errorlevel 1 exit /b 1
 
 where corepack >nul 2>nul
 if errorlevel 1 (
   echo Corepack is not bundled with this Node.js release; using pinned Corepack 0.34.6.
-  set "PHOENIX_PNPM=npm exec --yes corepack@0.34.6 pnpm --"
+  set "PHOENIX_PNPM=npm.cmd exec --yes corepack@0.34.6 pnpm --"
 ) else (
   set "PHOENIX_PNPM=corepack pnpm"
 )
@@ -78,3 +76,48 @@ if exist "scripts\phoenix-windows-supervisor.mjs" (
 rem Legacy fallback for checkouts that do not yet contain the supervisor.
 call %PHOENIX_PNPM% run phoenix -- %*
 exit /b %errorlevel%
+
+:ensure_node
+call :check_node
+if not errorlevel 1 exit /b 0
+call :refresh_path
+call :check_node
+if not errorlevel 1 exit /b 0
+echo PHOENIX requires Node.js 22.19+ within 22.x, or 24+.
+echo Install a compatible Node.js LTS from https://nodejs.org/en/download/
+where winget.exe >nul 2>nul
+if errorlevel 1 exit /b 1
+if "%PHOENIX_INSTALL_PREREQUISITES%"=="0" exit /b 1
+if "%PHOENIX_INSTALL_PREREQUISITES%"=="1" goto install_node
+if defined CI exit /b 1
+choice /C YN /N /T 30 /D N /M "Install Node.js LTS with Windows Package Manager now? [Y/N]"
+if not "%errorlevel%"=="1" exit /b 1
+
+:install_node
+winget.exe install --id OpenJS.NodeJS.LTS --exact --source winget --accept-package-agreements --accept-source-agreements
+if errorlevel 1 (
+  echo Node.js installation failed. Review the winget output above.
+  exit /b 1
+)
+call :refresh_path
+call :check_node
+if not errorlevel 1 exit /b 0
+echo Node.js or npm is still missing or incompatible. Open a new terminal and retry.
+exit /b 1
+
+:check_node
+where node.exe >nul 2>nul
+if errorlevel 1 exit /b 1
+where npm.cmd >nul 2>nul
+if errorlevel 1 exit /b 1
+node -e "const v=process.versions.node.split('.').map(Number);process.exit((v[0]===22 && v[1]>=19)||v[0]>=24?0:1)"
+exit /b %errorlevel%
+
+:refresh_path
+rem Refresh this process only; never change the user's permanent environment.
+for /f "usebackq delims=" %%P in (`powershell.exe -NoProfile -NonInteractive -Command "$paths = @([Environment]::GetEnvironmentVariable('Path','Machine'),[Environment]::GetEnvironmentVariable('Path','User'),$env:Path); (($paths -join ';') -split ';' | Where-Object { $_ } | Select-Object -Unique) -join ';'"`) do set "PATH=%%P"
+call :check_node
+if not errorlevel 1 exit /b 0
+rem The MSI default directory also works when the registry PATH is incomplete.
+if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=%ProgramFiles%\nodejs;%PATH%"
+exit /b 0

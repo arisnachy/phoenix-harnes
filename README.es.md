@@ -70,13 +70,28 @@ PHOENIX está en desarrollo activo. Los diagramas representan su arquitectura de
 
 ### Windows
 
-Consulta [las versiones publicadas](https://github.com/arisnachy/phoenix-harnes/releases) y [la guía de instalación completa](README.md#run). Revisa los requisitos y la firma del instalador antes de ejecutarlo. Para instalar desde código fuente, utiliza Node.js 22.19 o superior:
+Para un equipo Windows nuevo, se recomienda el instalador de un solo paso de la [guía completa](README.md#run). Si prefieres clonar manualmente y `git --version` falla, instala Git:
+
+```powershell
+winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements
+```
+
+Si acabas de instalar Git, abre otra ventana de PowerShell o actualiza el PATH. Ejecuta la instalación desde tu carpeta de usuario, no desde System32.
+
+```powershell
+$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+git --version
+cd $env:USERPROFILE
+```
+
 
 ```powershell
 git clone https://github.com/arisnachy/phoenix-harnes.git
 cd phoenix-harnes
 .\phoenix-windows.cmd
 ```
+
+El lanzador `phoenix-windows.cmd` actualiza automáticamente un PATH desactualizado, comprueba Node.js y npm (Node.js 22.19+ dentro de 22.x, o 24+), y ofrece instalar Node.js LTS con Winget si hace falta. No necesitas instalar pnpm globalmente. Si rechazas la instalación, instala Node.js y vuelve a ejecutar el lanzador. Usa `PHOENIX_INSTALL_PREREQUISITES=0` para desactivar la pregunta o `=1` para autorizar la instalación.
 
 Configura tus modelos en Settings → Models. Las credenciales API y el acceso oficial ChatGPT/Codex son rutas distintas. Las actualizaciones siguen el canal estable y sus controles de compilación. Consulta [la guía de Windows](docs/phoenix-windows.md) y [actualización estable](docs/evolution/PHOENIX_AUTO_UPDATE.md).
 

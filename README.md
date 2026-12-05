@@ -84,7 +84,20 @@ Build the installable extension with `pnpm --dir apps/vscode run package:vsix`, 
 
 ### Run from source
 
-Install Node.js 22.19 or newer, then:
+For a fresh Windows PC, use the one-line installer above (recommended). To clone manually, install Git first if `git --version` fails:
+
+```powershell
+winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements
+```
+
+If Git was just installed, reopen PowerShell or refresh the current terminal PATH using the command below. Clone into your user directory, not `C:\Windows\System32`.
+
+```powershell
+$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+git --version
+cd $env:USERPROFILE
+```
+
 
 ```powershell
 git clone https://github.com/arisnachy/phoenix-harnes.git
@@ -92,7 +105,7 @@ cd phoenix-harnes
 .\phoenix-windows.cmd
 ```
 
-`phoenix-windows.cmd` changes to its own repository directory, uses the Corepack copy included with Node.js to prepare dependencies, builds PHOENIX when needed, and starts the local Web UI. A global `pnpm` installation is not required.
+`phoenix-windows.cmd` refreshes a stale PATH automatically, checks Node.js and npm (Node.js 22.19+ within 22.x, or 24+), and offers to install Node.js LTS with Winget if needed. It uses Corepack (or a pinned Corepack via npm), installs dependencies, builds PHOENIX when needed, and starts the local Web UI. A global `pnpm` installation is not required. If you decline the installation, rerun the launcher after installing Node.js. Set `PHOENIX_INSTALL_PREREQUISITES=0` to disable the prompt, or `=1` to explicitly authorize prerequisite installation.
 
 ### Stable automatic updates
 
