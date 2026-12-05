@@ -53,7 +53,12 @@ function command(bin, args, options = {}) {
   const env = bin === 'git'
     ? gitSafeDirectoryEnvironment(process.env, [cwd])
     : process.env
-  const result = spawnSync(bin, args, {
+  // Windows batch entry points need cmd.exe; direct spawn fails on Node
+  // when Corepack/npm are .cmd shims rather than native executables.
+  const batch = process.platform === 'win32' && /\.cmd$/iu.test(bin)
+  const executable = batch ? (process.env.ComSpec ?? 'cmd.exe') : bin
+  const commandArgs = batch ? ['/d', '/s', '/c', bin, ...args] : args
+  const result = spawnSync(executable, commandArgs, {
     cwd: options.cwd,
     encoding: 'utf8',
     stdio: options.inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'],
