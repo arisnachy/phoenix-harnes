@@ -76,15 +76,53 @@ PHOENIX está en desarrollo activo. Los diagramas representan su arquitectura de
 
 ## Run
 
-### Windows
+### Windows desde cero (recomendado)
 
-Consulta [las versiones publicadas](https://github.com/arisnachy/phoenix-harnes/releases) y [la guía de instalación completa](README.md#run). Revisa los requisitos y la firma del instalador antes de ejecutarlo. Para instalar desde código fuente, utiliza Node.js 22.19 o superior:
+**¿Computadora nueva? Comienza aquí.** No necesitas saber programar ni tener Git, Node.js, pnpm o una clave API para empezar. Abre Inicio, busca PowerShell y ábrelo normalmente. Necesitas Internet, PowerShell 5.1 o superior y el Instalador de aplicaciones de Windows (`winget`) si faltan dependencias. Revisa el [script oficial](https://github.com/arisnachy/phoenix-harnes/blob/main/install-phoenix.ps1) y ejecútalo solo si confías en su procedencia. Acepta las solicitudes de instalación.
 
 ```powershell
-git clone https://github.com/arisnachy/phoenix-harnes.git
-cd phoenix-harnes
-.\phoenix-windows.cmd
+irm https://raw.githubusercontent.com/arisnachy/phoenix-harnes/main/install-phoenix.ps1 | iex
 ```
+
+El instalador instala Git y Node.js si faltan, actualiza PATH, compila la versión estable promovida e inicia PHOENIX. La ruta predeterminada es `%LOCALAPPDATA%\Programs\PHOENIX`, independientemente del directorio actual. Nunca clones en `C:\Windows\System32` ni en `Program Files`. Mantén PowerShell abierto durante la primera compilación. Si es necesario, busca **Phoenix** en Inicio. Si falta `winget`, instala o actualiza [App Installer](https://apps.microsoft.com/detail/9nblggh4nns1) y vuelve a abrir PowerShell. Si Node.js es demasiado antiguo, actualiza Node.js LTS a 22.19 como mínimo. Si no se reconoce un comando recién instalado, cierra todas las terminales y vuelve a abrir PowerShell o actualiza PATH como se muestra abajo. Detente ante el primer error; no borres instalaciones existentes ni datos del usuario. Tras iniciar, selecciona un modelo disponible en **Settings → Models**; los requisitos de hardware y credenciales varían.
+
+Consulta [las versiones publicadas](https://github.com/arisnachy/phoenix-harnes/releases) y sus notas y estado de firma antes de instalar una descarga.
+
+**¿Ya descargaste PHOENIX?** Abre PowerShell en el repositorio y ejecuta `.\phoenix-windows.cmd`. El lanzador comprueba Git, Node.js compatible y npm, actualiza PATH, instala dependencias faltantes mediante winget y prepara las dependencias fijadas. No necesitas pnpm global. Tras la instalación, haz doble clic en **Phoenix** en el escritorio: abrirá PowerShell de forma visible e iniciará la aplicación. También aparece en Inicio. Si falla una dependencia, revisa el primer error y vuelve a intentar; no clones otra vez. Node.js debe cumplir el requisito del repositorio: 22.19 o superior dentro de la serie 22, o 24 y superior.
+
+### Instalación manual desde código fuente (opcional, para desarrolladores)
+
+Instala las dependencias que falten en PowerShell. Actualiza Node.js si es anterior a 22.19.
+
+```powershell
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    winget install --id Git.Git -e --accept-package-agreements --accept-source-agreements
+}
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    winget install --id OpenJS.NodeJS.LTS -e --accept-package-agreements --accept-source-agreements
+}
+```
+
+Actualiza PATH o vuelve a abrir PowerShell. Verifica ambas versiones antes de continuar; Node.js debe ser 22.19 o superior.
+
+```powershell
+$env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User")
+git --version
+node --version
+```
+
+Clona dentro de tu perfil de usuario. Si el destino existe, revísalo sin borrarlo. Usa stable para el código estable; los desarrolladores pueden seleccionar main explícitamente.
+
+```powershell
+Set-Location $env:USERPROFILE
+git clone --branch stable https://github.com/arisnachy/phoenix-harnes.git
+if ($LASTEXITCODE -eq 0) {
+    Set-Location phoenix-harnes
+    .\phoenix-windows.cmd
+}
+```
+
+Si falla la clonación, no ejecutes el lanzador. Si Git o Node.js siguen sin aparecer, usa los instaladores oficiales de [Git](https://git-scm.com/download/win) o [Node.js](https://nodejs.org/en/download). El lanzador usa Corepack o su alternativa fijada mediante npm; no requiere pnpm global.
 
 Configura tus modelos en Settings → Models. Las credenciales API y el acceso oficial ChatGPT/Codex son rutas distintas. Las actualizaciones siguen el canal estable y sus controles de compilación. Consulta [la guía de Windows](docs/phoenix-windows.md) y [actualización estable](docs/evolution/PHOENIX_AUTO_UPDATE.md).
 

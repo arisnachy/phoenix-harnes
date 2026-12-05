@@ -11,18 +11,27 @@ if defined PHOENIX_RUNTIME_TMP set "TMP=%PHOENIX_RUNTIME_TMP%"
 if not defined PHOENIX_RUNTIME_TEMP set "PHOENIX_RUNTIME_TEMP=%TEMP%"
 if not defined PHOENIX_RUNTIME_TMP set "PHOENIX_RUNTIME_TMP=%TMP%"
 
-where node >nul 2>nul
-if errorlevel 1 (
-  echo PHOENIX requires Node.js 22.19 or newer. Install Node.js, then run this file again.
+rem Share prerequisite checks with the installer; import refreshed PATH into CMD.
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-phoenix.ps1" -PrerequisitesOnly
+if errorlevel 1 exit /b 1
+set "PHOENIX_REFRESHED_PATH="
+for /f "usebackq delims=" %%P in (`powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-phoenix.ps1" -PrintPrerequisitePath`) do set "PHOENIX_REFRESHED_PATH=%%P"
+if not defined PHOENIX_REFRESHED_PATH (
+  echo PHOENIX could not refresh PATH. Reopen PowerShell and retry.
   exit /b 1
 )
+set "PATH=%PHOENIX_REFRESHED_PATH%"
+set "PHOENIX_REFRESHED_PATH="
+where node.exe >nul 2>nul || exit /b 1
+where git.exe >nul 2>nul || exit /b 1
+where npm.cmd >nul 2>nul || exit /b 1
 
-where corepack >nul 2>nul
+where corepack.cmd >nul 2>nul
 if errorlevel 1 (
   echo Corepack is not bundled with this Node.js release; using pinned Corepack 0.34.6.
-  set "PHOENIX_PNPM=npm exec --yes corepack@0.34.6 pnpm --"
+  set "PHOENIX_PNPM=npm.cmd exec --yes --package=corepack@0.34.6 -- corepack pnpm"
 ) else (
-  set "PHOENIX_PNPM=corepack pnpm"
+  set "PHOENIX_PNPM=corepack.cmd pnpm"
 )
 
 rem Normal stable updates are owned by the detached watcher started by the
