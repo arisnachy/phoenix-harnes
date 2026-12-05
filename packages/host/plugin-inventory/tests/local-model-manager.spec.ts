@@ -187,6 +187,38 @@ describe('LocalModelRuntimeManager', () => {
     expect(readState().installedModelIds).not.toContain(modelId)
   })
 
+  it('prepares Ollama before pulling a model on a clean Windows install', async () => {
+    const { dependencies } = harness()
+    const order: string[] = []
+    dependencies.ensureOllama = vi.fn(async allowInstall => {
+      order.push(allowInstall ? 'install-daemon' : 'start-daemon')
+    })
+    dependencies.probeOllamaModel = vi.fn(async () => {
+      order.push('probe')
+      if (!order.includes('pull')) throw new LocalModelRuntimeFault('ollama-model-missing', 'not yet installed')
+    })
+    dependencies.pullOllamaModel = vi.fn(async () => { order.push('pull') })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.install('qwen3.5-2b-ollama-q4-k-m')
+    expect(order).toEqual(['install-daemon', 'probe', 'pull', 'probe'])
+    await manager.start()
+    expect(dependencies.ensureOllama).toHaveBeenCalledWith(false)
+    expect(manager.snapshot().phase).toBe('running')
+    await manager.stop()
+  })
+
+  it('does not pull or mark a model installed when Ollama setup fails', async () => {
+    const { dependencies, readState } = harness()
+    dependencies.ensureOllama = vi.fn(async () => {
+      throw new LocalModelRuntimeFault('ollama-unavailable', 'installation failed')
+    })
+    dependencies.pullOllamaModel = vi.fn(async () => undefined)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await expect(manager.install('qwen3.5-2b-ollama-q4-k-m')).rejects.toMatchObject({ code: 'ollama-unavailable' })
+    expect(dependencies.pullOllamaModel).not.toHaveBeenCalled()
+    expect(readState().installedModelIds).toEqual([])
+  })
+
   it('fails with a clear Ollama error if the requested tag is absent', async () => {
     const { dependencies } = harness()
     dependencies.probeOllamaModel = vi.fn(async () => { throw new Error('missing Qwen') })
