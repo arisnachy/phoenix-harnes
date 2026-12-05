@@ -272,6 +272,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       throw new LocalModelRuntimeFault('invalid-context', 'Contexto no admitido para el modelo local seleccionado.')
     }
     await this.savePersistent({ ...this.persistent, contextPreferences: { ...this.persistent.contextPreferences, [modelId]: preference } })
+    await this.refreshSelectedOllamaContext()
     this.publish(this.current)
     return this.snapshot()
   }

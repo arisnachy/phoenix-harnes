@@ -226,8 +226,20 @@ export function estimateLocalKvBytesPerToken(info: Record<string, unknown>): num
     return typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : undefined
   }
   const layers = integer('block_count')
-  const heads = integer('attention.head_count')
-  const kvHeads = integer('attention.head_count_kv') ?? heads
+  // Hybrid GGUF metadata can expose per-layer counts rather than scalars.
+  // Taking the maximum positive count is conservative; never treat an empty
+  // or malformed array as evidence of a smaller cache.
+  const headCount = (key: string): number | undefined => {
+    const raw = info[arch + '.' + key]
+    if (!Array.isArray(raw)) return integer(key)
+    if (layers === undefined || raw.length !== layers || raw.length > 1024
+      || !raw.every(value => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)) return undefined
+    const count = Math.max(...raw as number[])
+    return count > 0 ? count : undefined
+  }
+  const heads = headCount('attention.head_count')
+  const rawKvHeads = info[arch + '.attention.head_count_kv']
+  const kvHeads = rawKvHeads === undefined ? heads : headCount('attention.head_count_kv')
   const embedding = integer('embedding_length')
   const inferred = embedding !== undefined && heads !== undefined && embedding % heads === 0 ? embedding / heads : undefined
   const key = integer('attention.key_length') ?? inferred

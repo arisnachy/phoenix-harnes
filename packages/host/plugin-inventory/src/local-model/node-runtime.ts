@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir, freemem, totalmem } from 'node:os'
-import { retainResidentContext } from './resource-plan.js'
+import { admitOllamaGpuContext, retainResidentContext } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalThinkingCapabilities } from './types.js'
@@ -221,6 +221,23 @@ async function inspectSelectedOllamaModel(tag: string, sizeBytes: number): Promi
   return model
 }
 
+/** Read independent dedicated NVIDIA memory measurements for Ollama admission. */
+async function ollamaDedicatedGpuFreeBytes(): Promise<number[]> {
+  if (process.platform !== 'win32' && process.platform !== 'linux') return []
+  try {
+    const executable = process.platform === 'win32' ? 'nvidia-smi.exe' : 'nvidia-smi'
+    const result = await promisify(execFile)(executable, [
+      '--query-gpu=memory.free', '--format=csv,noheader,nounits',
+    ], { windowsHide: true, timeout: 700, maxBuffer: 32768 })
+    const rows = result.stdout.trim().split(/\r?\n/u).map(row => row.trim())
+    if (rows.length > 32 || rows.some(row => !/^\d+$/u.test(row))) return []
+    const values = rows.map(row => Number(row) * 1024 ** 2)
+    return values.every(value => Number.isSafeInteger(value) && value >= 0) ? values : []
+  } catch {
+    return []
+  }
+}
+
 async function inspectOllamaModels(
   candidates: readonly { name: string; size?: number }[],
   showTimeoutMs: number,
@@ -231,6 +248,7 @@ async function inspectOllamaModels(
     .then(async response => response.ok ? parseOllamaResidency(await response.json()) : parseOllamaResidency(undefined))
     .catch(() => parseOllamaResidency(undefined))
   // Bound metadata calls so even large installations do not flood the daemon.
+  const gpuMemory = ollamaDedicatedGpuFreeBytes()
   const descriptions: OllamaDiscoveredModel[] = []
   for (let index = 0; index < candidates.length; index += 6) {
     const group = await Promise.all(candidates.slice(index, index + 6).map(async (entry) => {
@@ -273,7 +291,8 @@ async function inspectOllamaModels(
       const memory = freemem()
       const sizeBytes = typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size > 0 ? entry.size : 0
       const coldContext = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
-      const contextWindow = retainResidentContext(coldContext, nativeContextWindow, resident, memory, totalmem(), kvBytesPerToken)
+      const cpuContext = retainResidentContext(coldContext, nativeContextWindow, resident, memory, totalmem(), kvBytesPerToken)
+      const contextWindow = admitOllamaGpuContext(cpuContext, nativeContextWindow, sizeBytes, memory, await gpuMemory, resident, kvBytesPerToken)
       return {
         tag: entry.name, sizeBytes,
         ...resident,
