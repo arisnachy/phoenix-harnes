@@ -1508,6 +1508,11 @@ export function avatarPortraitPrompt(style: 'comic' | 'cinematic'): string {
   ].join(' ')
 }
 
+/**
+ * Registers avatar RPC operations for team names, team portraits and Codex photo transformations.
+ * Validates portrait style and normalized WebP input before invoking the provider.
+ * @param ctx - Host context providing RPC registration, image generation and attachment services.
+ */
 export function installCodexAvatarTransform(ctx: Context): void {
   const connection = (ctx as unknown as { connection: { rpc: AvatarHostRpc } }).connection
   connection.rpc.handle('/avatar', async (endpoint, payload, signal) => {
