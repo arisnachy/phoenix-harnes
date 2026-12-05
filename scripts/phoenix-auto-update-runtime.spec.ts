@@ -905,12 +905,64 @@ describe('PHOENIX supervised updater runtime isolation', () => {
     expect(updater).toContain('function projectPnpmSpecifier(root)')
     expect(updater).toContain('[projectPnpmSpecifier(root), ...args.slice(1)]')
     expect(managedUpdater).toContain('const pnpmSpecifier = projectPnpmSpecifier(root)')
-    expect(managedUpdater).toContain('command(corepackBin, [pnpmSpecifier, ...args]')
+    expect(managedUpdater).toContain("packageManagerCommand('corepack', [pnpmSpecifier, ...args]")
     expect(build).toContain('function projectPnpmSpecifier(root: string)')
     expect(build).toContain("'corepack.cmd', pnpmSpecifier")
     expect(build).toContain('args: [pnpmSpecifier, ...args]')
     expect(build).not.toContain('environment.npm_execpath')
     expect(build).not.toContain('pnpmInvocation(args, environment)')
+  })
+
+  const managedPackageManager = (platform: string, pin: string, corepackAvailable: boolean) => {
+    const start = managedUpdater.indexOf('function projectPnpmSpecifier(root)')
+    const end = managedUpdater.indexOf('function repositoryRoot()', start)
+    const command = vi.fn((_bin: string, args: string[]) => ({
+      ok: !args.includes('--version') || corepackAvailable,
+    }))
+    const pnpm = runInNewContext(managedUpdater.slice(start, end) + '\npnpm', {
+      process: { platform, env: { ComSpec: 'C:/Windows/System32/cmd.exe' } },
+      join,
+      readFileSync: () => JSON.stringify({ packageManager: pin }),
+      command,
+    }) as (root: string, args: string[], options?: { inherit: boolean }) => void
+    return { command, pnpm }
+  }
+
+  it('runs the locked updater build through the Windows command interpreter', () => {
+    const { command, pnpm } = managedPackageManager('win32', 'pnpm@11.7.0', true)
+    const root = 'C:/Users/Test User/PHOENIX'
+    pnpm(root, ['run', 'build'], { inherit: true })
+    expect(command.mock.calls).toEqual([
+      ['C:/Windows/System32/cmd.exe', ['/d', '/s', '/c', 'corepack.cmd', '--version'], {
+        cwd: root, allowFailure: true,
+      }],
+      ['C:/Windows/System32/cmd.exe', ['/d', '/s', '/c', 'corepack.cmd', 'pnpm@11.7.0', 'run', 'build'], {
+        cwd: root, inherit: true,
+      }],
+    ])
+  })
+
+  it('uses the pinned npm fallback on Windows if Corepack is unavailable', () => {
+    const { command, pnpm } = managedPackageManager('win32', 'pnpm@11.7.0', false)
+    const root = 'C:/Users/Test User/PHOENIX'
+    pnpm(root, ['install', '--frozen-lockfile'])
+    expect(command).toHaveBeenLastCalledWith('C:/Windows/System32/cmd.exe', [
+      '/d', '/s', '/c', 'npm.cmd', 'exec', '--yes', 'pnpm@11.7.0', '--', 'install', '--frozen-lockfile',
+    ], { cwd: root })
+  })
+
+  it('rejects a package-manager pin containing Windows command metacharacters', () => {
+    const { command, pnpm } = managedPackageManager('win32', 'pnpm@11.7.0&invalid', true)
+    expect(() => { pnpm('sandbox', ['run', 'build']) }).toThrow(/packageManager/u)
+    expect(command).not.toHaveBeenCalled()
+  })
+
+  it('continues launching Corepack directly outside Windows', () => {
+    const { command, pnpm } = managedPackageManager('linux', 'pnpm@11.7.0', true)
+    pnpm('/tmp/phoenix test', ['run', 'build'])
+    expect(command).toHaveBeenLastCalledWith('corepack', ['pnpm@11.7.0', 'run', 'build'], {
+      cwd: '/tmp/phoenix test',
+    })
   })
 
   it('fails desktop startup closed after a newer stable target is known but cannot be activated', () => {
