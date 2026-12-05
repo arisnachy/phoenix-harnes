@@ -76,13 +76,15 @@ PHOENIX 正在积极开发。图示描述产品架构，并非界面截图或认
 
 ## Run
 
-### Windows 单行安装
+### Windows 全新电脑安装（推荐）
 
-打开 PowerShell 并执行：
+**全新电脑？从这里开始。** 开始安装不需要编程经验，也无需预装 Git、Node.js、pnpm 或 API 密钥。打开开始菜单，搜索 PowerShell 并正常打开。需要网络连接、PowerShell 5.1 或更高版本；缺少依赖时还需要 Windows 应用安装程序（`winget`）。查看[官方脚本](https://github.com/arisnachy/phoenix-harnes/blob/main/install-phoenix.ps1)，仅在信任来源时执行，并同意安装提示。
 
 ```powershell
 irm https://raw.githubusercontent.com/arisnachy/phoenix-harnes/main/install-phoenix.ps1 | iex
 ```
+
+安装程序会安装缺少的 Git 和 Node.js、刷新 PATH、构建已发布的稳定版本并启动 PHOENIX。默认目录为 `%LOCALAPPDATA%\Programs\PHOENIX`，与终端当前目录无关。绝不要克隆到 `C:\Windows\System32` 或 `Program Files`。首次构建期间保持 PowerShell 打开。必要时在开始菜单搜索 **PHOENIX HARDNESS**。如果缺少 `winget`，安装或更新 [App Installer](https://apps.microsoft.com/detail/9nblggh4nns1) 并重新打开 PowerShell。如果 Node.js 版本过低，请更新 Node.js LTS 至至少 22.19。如果无法识别刚安装的命令，请关闭所有终端窗口并重新打开 PowerShell，或按下文刷新 PATH。出现错误时先解决第一个错误，不要删除已有安装或用户数据。启动后在 **Settings → Models** 选择可用模型；云端凭据及本地硬件要求因模型而异。
 
 该引导程序会通过 `winget` 安装缺失的 Node.js/Git，克隆或快进专用 PHOENIX 安装目录，执行不可变依赖安装与构建，并在开始菜单、Windows 启动文件夹和任务栏快捷方式存储位置创建 **PHOENIX HARDNESS** 快捷方式。如果 Windows 版本没有本地化的固定到任务栏操作，仍会创建可用于任务栏的快捷方式；从快捷方式上下文菜单固定一次即可。使用 `-NoStartup` 或 `-NoTaskbar` 可选择退出。受管安装会在启动时检查已晋升的 `stable` branch，并且只应用干净且通过 preflight 的更新；带有管理标记的干净发布 checkout 也可以在保留 recovery ref 的前提下安全替换不相关的旧历史；设置 `PHOENIX_AUTO_UPDATE=0` 可以禁用该检查。本地修改会被保留而不是覆盖。此脚本不是已签名的 MSIX；在配置项目证书之前，代码签名仍是发布 gate。
 
@@ -90,17 +92,39 @@ irm https://raw.githubusercontent.com/arisnachy/phoenix-harnes/main/install-phoe
 
 使用 `pnpm --dir apps/vscode run package:vsix` 构建可安装扩展，然后在**扩展 → 从 VSIX 安装**中安装 `dist/phoenix-hardness-vscode.vsix`。其 Explorer 面板可以启动本地 PHOENIX 运行时并打开 Web UI，而且不会读取模型凭据。
 
-### Run from source
+### Run from source（可选，供开发者使用）
 
-安装 Node.js 22.19 或更高版本，然后执行：
+在 PowerShell 安装缺少的依赖。如果 Node.js 低于 22.19，请先更新。
 
 ```powershell
-git clone https://github.com/arisnachy/phoenix-harnes.git
-cd phoenix-harnes
-.\phoenix-windows.cmd
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    winget install --id Git.Git -e --accept-package-agreements --accept-source-agreements
+}
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    winget install --id OpenJS.NodeJS.LTS -e --accept-package-agreements --accept-source-agreements
+}
 ```
 
-`phoenix-windows.cmd` 会自动进入自身所在的仓库目录，使用 Node.js 内置的 Corepack 准备依赖，在需要时构建 PHOENIX，并启动本地 Web UI。不需要全局安装 `pnpm`。
+刷新 PATH 或重新打开 PowerShell。确认两个版本后继续；Node.js 必须至少为 22.19。
+
+```powershell
+$env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User")
+git --version
+node --version
+```
+
+在用户目录下克隆。如果目标目录已存在，请先检查，不要删除。建议使用 stable；开发者可显式选择 main。
+
+```powershell
+Set-Location $env:USERPROFILE
+git clone --branch stable https://github.com/arisnachy/phoenix-harnes.git
+if ($LASTEXITCODE -eq 0) {
+    Set-Location phoenix-harnes
+    .\phoenix-windows.cmd
+}
+```
+
+克隆失败时不要运行启动器。如果仍缺少 Git 或 Node.js，请使用官方 [Git](https://git-scm.com/download/win) 或 [Node.js](https://nodejs.org/en/download) 安装程序。启动器使用 Corepack 或固定版本的 npm 回退方案，不需要全局安装 pnpm。
 
 ### 稳定自动更新
 
