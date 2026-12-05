@@ -607,7 +607,15 @@ export class InputMachine {
 
   private onRelease(): InputEffect[] {
     if (this.inflight !== undefined) {
-      this.inflight.controller.abort()
+      const flight = this.inflight
+      flight.controller.abort()
+      // An ordinary send cleared the draft optimistically. Restore the
+      // unconfirmed draft and its references on teardown, without submitting
+      // it again or overwriting anything the user has since entered.
+      if (this.phase === 'submitting' && this.claim === undefined && this.draft === '') {
+        this.occurrences = flight.occurrencesSnapshot
+        this.adopt(flight.attempt.draftSnapshot)
+      }
       this.inflight = undefined
     }
     this.phase = 'plain'

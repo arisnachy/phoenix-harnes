@@ -112,9 +112,11 @@ describe('reference submission', () => {
 
     shell.submit('queue')
     await vi.waitFor(() => {
+      // An empty optimistic draft is not evidence of Host acceptance.
+      expect(shell.snapshot.phase).toBe('plain')
+      expect(sink).toHaveBeenNthCalledWith(2, mention, [], 'queue', expect.any(AbortSignal))
       expect(shell.snapshot.draft).toBe('')
     })
-    expect(sink).toHaveBeenNthCalledWith(2, mention, [], 'queue', expect.any(AbortSignal))
     expect(shell.snapshot.occurrences).toEqual([])
     expect(serializeReference).toHaveBeenCalledTimes(2)
   })
@@ -162,6 +164,32 @@ describe('reference submission', () => {
     expect(signal?.aborted).toBe(true)
     expect(shell.snapshot.phase).toBe('plain')
     expect(shell.snapshot.draft).toBe('send this')
+  })
+
+  it('restores structured references on disposal before serialization completes', async () => {
+    let complete!: (value: string) => void
+    const serializeReference = vi.fn(() => new Promise<string>(resolve => { complete = resolve }))
+    const sink = vi.fn()
+    const shell = new SessionInputShell({
+      actx: {} as ClientContext,
+      inputTriggers: () => ({ serializeReference, track: vi.fn() }) as unknown as InputTriggerController,
+      defaultSink: sink,
+      commandImages,
+    })
+    chip(shell)
+    shell.submit()
+    await vi.waitFor(() => { expect(serializeReference).toHaveBeenCalledTimes(1) })
+    expect(shell.snapshot.draft).toBe('')
+    shell.dispose()
+    expect(shell.snapshot).toMatchObject({
+      phase: 'plain',
+      draft: '@Research ',
+      occurrences: [{ source: 'reference', ref: mention, label: 'Research', offset: 0, length: 9 }],
+    })
+    complete(mention)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(sink).not.toHaveBeenCalled()
   })
 
   it('retains a rejected default message without duplicating its prompt error notice', async () => {
