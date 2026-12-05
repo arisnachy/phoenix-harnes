@@ -76,13 +76,15 @@ PHOENIX is actively developed. The diagrams describe the product architecture, n
 
 ## Run
 
-### One-line Windows install
+### Windows from a clean PC (recommended)
 
-Open PowerShell and run:
+**New computer? Start here.** No programming experience, preinstalled Git, Node.js, pnpm or API key is needed to begin. Open Start, search for PowerShell and open it normally. You need Internet access, PowerShell 5.1 or newer and Windows App Installer (`winget`) when dependencies are missing. Review the [official script](https://github.com/arisnachy/phoenix-harnes/blob/main/install-phoenix.ps1) and only execute it if you trust its source. Accept installation prompts when requested.
 
 ```powershell
 irm https://raw.githubusercontent.com/arisnachy/phoenix-harnes/main/install-phoenix.ps1 | iex
 ```
+
+The installer installs missing Git and Node.js, refreshes PATH, builds the promoted stable version and launches PHOENIX. The default application directory is `%LOCALAPPDATA%\Programs\PHOENIX`, regardless of the current terminal directory. Never clone into `C:\Windows\System32` or `Program Files`. Keep PowerShell open during the first build. If necessary, search for **PHOENIX HARDNESS** in Start. If `winget` is missing, install or update [App Installer](https://apps.microsoft.com/detail/9nblggh4nns1) and reopen PowerShell. If Node.js is too old, update Node.js LTS to at least 22.19. If a newly installed command is not recognized, reopen all terminal windows or refresh PATH as shown below. Stop at the first error; do not delete existing installations or user data. After launch, choose an available model in **Settings → Models**; cloud credentials and local hardware requirements vary.
 
 The bootstrap installs missing Node.js/Git through `winget`, clones or fast-forwards the dedicated PHOENIX installation, performs an immutable dependency install and build, and creates **PHOENIX HARDNESS** shortcuts in the Start menu, Windows startup, and the taskbar shortcut store. Windows versions without a localized pin action still receive a taskbar-ready shortcut; pin it once from the shortcut context menu. Use `-NoStartup` or `-NoTaskbar` to opt out. Managed installations check the promoted `stable` branch at launch and apply only clean, preflighted updates; a clean managed release checkout may also safely replace unrelated legacy history while retaining a recovery ref. Set `PHOENIX_AUTO_UPDATE=0` to disable that check. Local changes are preserved instead of overwritten. The script is not a signed MSIX; code signing remains a release gate until a project certificate is configured.
 
@@ -90,17 +92,39 @@ The bootstrap installs missing Node.js/Git through `winget`, clones or fast-forw
 
 Build the installable extension with `pnpm --dir apps/vscode run package:vsix`, then install `dist/phoenix-hardness-vscode.vsix` from **Extensions → Install from VSIX**. Its Explorer panel starts the local PHOENIX runtime and opens the Web UI without reading model credentials.
 
-### Run from source
+### Run from source (optional, for developers)
 
-Install Node.js 22.19 or newer, then:
+Install missing prerequisites in PowerShell. Update an existing Node.js version older than 22.19 before continuing.
 
 ```powershell
-git clone https://github.com/arisnachy/phoenix-harnes.git
-cd phoenix-harnes
-.\phoenix-windows.cmd
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    winget install --id Git.Git -e --accept-package-agreements --accept-source-agreements
+}
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    winget install --id OpenJS.NodeJS.LTS -e --accept-package-agreements --accept-source-agreements
+}
 ```
 
-`phoenix-windows.cmd` changes to its own repository directory, uses the Corepack copy included with Node.js to prepare dependencies, builds PHOENIX when needed, and starts the local Web UI. A global `pnpm` installation is not required.
+Refresh PATH after installation or reopen PowerShell. Confirm both versions before continuing; Node.js must be at least 22.19.
+
+```powershell
+$env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User")
+git --version
+node --version
+```
+
+Clone in your user profile. If the destination exists, inspect it rather than deleting it. Use stable for release source; developers may explicitly select main instead.
+
+```powershell
+Set-Location $env:USERPROFILE
+git clone --branch stable https://github.com/arisnachy/phoenix-harnes.git
+if ($LASTEXITCODE -eq 0) {
+    Set-Location phoenix-harnes
+    .\phoenix-windows.cmd
+}
+```
+
+If the clone fails, do not run the launcher. If Git or Node.js is still missing, use the official [Git](https://git-scm.com/download/win) or [Node.js](https://nodejs.org/en/download) installers. The launcher uses Corepack or its pinned npm fallback; global pnpm is not required.
 
 ### Stable automatic updates
 
