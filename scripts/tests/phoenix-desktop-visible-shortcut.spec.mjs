@@ -8,11 +8,12 @@ const root = fileURLToPath(new URL('../..', import.meta.url))
 const shortcut = readFileSync(join(root, 'scripts', 'phoenix-desktop-shortcut.ps1'), 'utf8')
 const launcher = readFileSync(join(root, 'scripts', 'phoenix-desktop-launch.ps1'), 'utf8')
 
-test('Phoenix desktop icon opens visible CMD with pnpm phoenix in the checkout', () => {
-  assert.match(shortcut, /\$targetPath = \$commandProcessor/u)
+test('Phoenix desktop icon opens visible PowerShell with the self-healing launcher', () => {
   assert.match(shortcut, /Join-Path \$env:SystemRoot 'System32\\cmd\.exe'/u)
-  assert.match(shortcut, /\$arguments = '\/k "cd \/d ' \+ \$rootPath \+ ' && pnpm phoenix"'/u)
   assert.match(shortcut, /\$windowStyle = 1/u)
+  assert.match(shortcut, /\$targetPath = \$powerShellExe/u)
+  assert.match(shortcut, /-NoLogo -NoProfile -NoExit -Command/u)
+  assert.match(shortcut, /phoenix-windows\.cmd/u)
   assert.match(shortcut, /\$workingDirectory = \$rootPath/u)
   assert.doesNotMatch(shortcut, /\$targetPath = \$nativeExecutable/u)
   assert.doesNotMatch(shortcut, /-WindowStyle Hidden -ExecutionPolicy Bypass -File/u)
