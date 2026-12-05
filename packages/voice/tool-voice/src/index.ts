@@ -19,7 +19,10 @@ export function senseSessionId(value: string | undefined): string {
   return value
 }
 
-/** Only an explicit Codex engine selection may request a native voice session. */
+/** Only an explicit Codex engine selection may request a native voice session.
+ * @param engine - Requested speech engine, before validation.
+ * @returns Whether Codex was explicitly selected.
+ */
 export function agentSpeechUsesCodex(engine: unknown): boolean {
   return engine === 'codex'
 }

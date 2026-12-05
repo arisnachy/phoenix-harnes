@@ -153,7 +153,8 @@ describe('Google Workspace OAuth authorization boundary', () => {
     const seenBodies: string[] = []
     internals.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = init?.body
-      seenBodies.push(body instanceof URLSearchParams ? body.toString() : String(body ?? ''))
+      if (!(body instanceof URLSearchParams) && typeof body !== 'string') throw new Error('Expected an OAuth form body')
+      seenBodies.push(body.toString())
       if (seenBodies.length === 1) return new Response('{"error":"invalid_client"}', { status: 401 })
       return tokenResponse()
     })
@@ -267,7 +268,8 @@ describe('Google Workspace API broker', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url === 'https://oauth2.googleapis.com/token') {
         const body = init?.body
-        const bodyText = body instanceof URLSearchParams ? body.toString() : String(body ?? '')
+        if (!(body instanceof URLSearchParams) && typeof body !== 'string') throw new Error('Expected an OAuth form body')
+        const bodyText = body.toString()
         expect(bodyText).toContain('refresh_token=durable-refresh')
         return tokenResponse({
           access_token: 'restored-access',

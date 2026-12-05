@@ -2288,7 +2288,7 @@ describe('run lifecycle and quiescence', () => {
       warnings.push(String(message))
     }) as typeof ctx.logger.warn
     const home = mkdtempSync(join(tmpdir(), 'phoenix-codex-provider-'))
-    onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+    onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
     const env = { OPENAI_API_KEY: 'fake', CODEX_HOME: home, CODEX_SQLITE_HOME: join(home, 'sqlite') }
     await ctx.plugin(codex, {
       providerName: 'codex-diagnostic',

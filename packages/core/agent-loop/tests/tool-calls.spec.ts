@@ -127,7 +127,7 @@ describe('tool-call scheduler: grouping and barriers', () => {
   it('recognizes reordered JSON keys as the same failed strategy but permits changed inputs', async () => {
     const input = [{ id: 'bad', mode: 'read' }, { mode: 'read', id: 'bad' },
       { id: 'bad', mode: 'read' }, { mode: 'read', id: 'bad' }, { id: 'good', mode: 'read' }]
-    const adapter = new MockAdapter([...input.map((args, i) => toolCallResponse('c' + i, 'flaky_meta', args)), textResponse('recovered')])
+    const adapter = new MockAdapter([...input.map((args, i) => toolCallResponse(`c${i}`, 'flaky_meta', args)), textResponse('recovered')])
     const ctx = await harness(adapter)
     const attempts: string[] = []
     ctx.tools.register(defineContentToolFixture({

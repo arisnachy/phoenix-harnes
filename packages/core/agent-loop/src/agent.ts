@@ -489,7 +489,7 @@ export class ReactLoopAgent implements Agent {
     // cooperatively abort the active model/tool boundary, and latch a fresh
     // turn. The replay step receives a private resume contract so handling the
     // interruption does not silently abandon the mission that was in progress.
-    this.resumeInterruptedWorkAfterSteer = input.source.kind === 'user'
+    this.resumeInterruptedWorkAfterSteer = true
     this.phase.wakeRequested = true
     this.phase.abort.abort({ kind: 'user' })
   }

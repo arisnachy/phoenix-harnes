@@ -173,7 +173,8 @@ export function runGoogleCli(args: readonly string[], input = '', signal?: Abort
         pendingLine = lines.pop() ?? ''
         for (const line of lines) {
           try {
-            if (JSON.parse(line).event === 'result') {
+            const event: unknown = JSON.parse(line)
+            if (event !== null && typeof event === 'object' && 'event' in event && event.event === 'result') {
               terminalSeen = true
               child.stdin.end()
               break
@@ -187,10 +188,12 @@ export function runGoogleCli(args: readonly string[], input = '', signal?: Abort
       }
     })
     child.stderr.on('data', (data: string) => { errorText = (errorText + data).slice(-2000) })
-    child.on('error', () => finish(new LlmError(
-      'Instala Antigravity CLI y ejecuta agy para iniciar sesión con Google.',
-      'GOOGLE_CLI_MISSING',
-    )))
+    child.on('error', () => {
+      finish(new LlmError(
+        'Instala Antigravity CLI y ejecuta agy para iniciar sesión con Google.',
+        'GOOGLE_CLI_MISSING',
+      ))
+    })
     child.on('close', (code) => {
       if (signal?.aborted) finish(new LlmError('Google CLI cancelled', 'ABORTED'))
       else if (code !== 0) {
@@ -467,7 +470,7 @@ export function registerGoogleAccountCli(ctx: Context): void {
         })
         await relayGoogleCliLogin(login, {
           signal: session.signal,
-          notify: notice => session.notify(notice),
+          notify: (notice) => { session.notify(notice) },
           prompt: prompt => session.prompt(prompt),
         })
         session.notify({ message: 'Comprobando automáticamente los modelos y la respuesta de tu cuenta…' })
