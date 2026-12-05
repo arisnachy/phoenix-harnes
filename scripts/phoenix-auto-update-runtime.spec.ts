@@ -929,6 +929,28 @@ describe('PHOENIX supervised updater runtime isolation', () => {
     expect(build).not.toContain('pnpmInvocation(args, environment)')
   })
 
+  it('uses the pinned npm Corepack fallback only when the Windows Corepack probe fails', () => {
+    const start = updater.indexOf('function corepack(root, args, options = {})')
+    const end = updater.indexOf('\nfunction node(', start)
+    expect(start).toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    const calls: string[][] = []
+    let corepackAvailable = false
+    const corepack = runInNewContext(updater.slice(start, end) + '\ncorepack', {
+      process: { platform: 'win32', env: { ComSpec: 'cmd.exe' } },
+      projectPnpmSpecifier: () => 'pnpm@11.7.0',
+      command: (_bin: string, args: string[]) => {
+        calls.push(args)
+        return { ok: args.includes('--version') ? corepackAvailable : true }
+      },
+    }) as (root: string, args: string[]) => unknown
+    corepack('checkout', ['pnpm', 'install', '--frozen-lockfile'])
+    expect(calls[1]).toEqual(['/d', '/s', '/c', 'npm.cmd', 'exec', '--yes', '--package=corepack@0.34.6', '--', 'corepack', 'pnpm@11.7.0', 'install', '--frozen-lockfile'])
+    corepackAvailable = true
+    corepack('checkout', ['pnpm', 'run', 'build'])
+    expect(calls[3]).toEqual(['/d', '/s', '/c', 'corepack.cmd', 'pnpm@11.7.0', 'run', 'build'])
+  })
+
   it('fails desktop startup closed after a newer stable target is known but cannot be activated', () => {
     expect(managedUpdater).toContain("const STARTUP_CHECK = process.argv.includes('--startup')")
     expect(managedUpdater).toContain('let staleTargetDiscovered = false')
