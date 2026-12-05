@@ -94,6 +94,20 @@ irm https://raw.githubusercontent.com/arisnachy/phoenix-harnes/main/install-phoe
 
 **已克隆 PHOENIX？** 在仓库目录打开 PowerShell 并运行 `.\phoenix-windows.cmd`。启动器会检查 Git、兼容的 Node.js 和 npm，刷新 PATH，通过 winget 安装缺少的依赖，并准备锁定的依赖。无需全局 pnpm。安装成功后双击桌面上的 **Phoenix** 快捷方式，即可打开可见 PowerShell 并启动应用；开始菜单也有入口。依赖安装失败时先检查第一个错误再重试，无需重新克隆。Node.js 必须符合仓库要求：22 系列至少 22.19，或 24 及以上。
 
+### 首次启动与常见 Windows 错误
+
+安装完成后双击桌面的 **Phoenix**，或在开始菜单搜索。已有源码仓库时，在该目录打开 PowerShell 并运行 `.\phoenix-windows.cmd`，而不是 `pnpm phoenix`。启动器会检查依赖并使用 Windows `.cmd` 入口，而不是 PowerShell `.ps1` 脚本。
+
+| 错误 | 处理方式 |
+| --- | --- |
+| 无法识别 `git`、`node` 或 `npm` | 重新运行官方安装程序或启动器，它会检查工具并刷新 PATH。 |
+| 无法加载 `pnpm.ps1` / `PSSecurityException` | 使用 `.\phoenix-windows.cmd`。开发人员可使用已安装的 `pnpm.cmd` 或 `npm.cmd`；不要更改系统或用户执行策略。 |
+| 缺少 `corepack.cmd` | 启动器和修正后的更新程序使用固定版本的 npm 回退方案。重新运行即可，无需全局安装 pnpm。 |
+| Ollama 的 11434 端口不可用 | 在更新后的本地模型管理器选择模型并安装或重试。Windows 会按需准备 Ollama，验证本地连接后再下载。 |
+| 安装无法完成 | 检查第一个错误，同意必要的 Windows 安装提示后重试；不要删除仓库或用户数据。 |
+
+安装程序仅在自己的 PowerShell 进程中使用临时执行策略，不永久更改用户策略。首次安装和模型下载需要网络，下载完成后本地推理可离线运行。
+
 ### Run from source（可选，供开发者使用）
 
 在 PowerShell 安装缺少的依赖。如果 Node.js 低于 22.19，请先更新。
