@@ -16,7 +16,7 @@ $stableChannelBranch = 'phoenix/update-channel'
 $stableSourceBranch = 'stable'
 $stableManifestPath = '.phoenix/channel/stable.json'
 
-function Refresh-ProcessPath {
+function Refresh-ProcessPath([switch]$PreferPersisted) {
   # Read persisted PATH even when the parent terminal predates a winget install.
   # Keep custom process entries as well, and recover standard install locations
   # if the installer has not yet published them to the registry.
@@ -32,7 +32,11 @@ function Refresh-ProcessPath {
       }
     }
   }
-  $entries = @($machine -split ';') + @($user -split ';') + $locations + @($env:Path -split ';')
+  $persisted = @($machine -split ';') + @($user -split ';') + $locations
+  # Preserve deliberately selected runtimes (CI, bundled desktop, user tools).
+  # After an installation/upgrade, prefer the new registered tool locations.
+  $entries = if ($PreferPersisted) { $persisted + @($env:Path -split ';') }
+    else { @($env:Path -split ';') + $persisted }
   $env:Path = (($entries | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique) -join ';')
 }
 
@@ -45,7 +49,7 @@ function Invoke-DependencyWinget([string]$Operation, [string]$WingetId, [switch]
   Write-Host "PHOENIX: $Operation $WingetId..."
   & winget.exe @arguments
   if ($LASTEXITCODE -ne 0) { throw "winget $Operation $WingetId failed (exit $LASTEXITCODE). Review the first error and retry." }
-  Refresh-ProcessPath
+  Refresh-ProcessPath -PreferPersisted
 }
 
 function Require-Command([string]$Name, [string]$WingetId) {
@@ -87,15 +91,15 @@ function Initialize-PhoenixPrerequisites {
   if ($LASTEXITCODE -ne 0) { throw 'npm failed its version check.' }
   # Verify the pinned package manager before cloning or building anything.
   # New Node LTS versions can omit Corepack; npm fetches only the pinned shim.
-  Invoke-PhoenixPnpm @('--version')
+  Invoke-PhoenixPnpm @('--version') -PnpmSpecifier 'pnpm@11.7.0'
 }
 
-function Invoke-PhoenixPnpm([string[]]$Arguments) {
+function Invoke-PhoenixPnpm([string[]]$Arguments, [string]$PnpmSpecifier = 'pnpm') {
   if (Get-Command corepack.cmd -ErrorAction SilentlyContinue) {
-    & corepack.cmd pnpm @Arguments
+    & corepack.cmd $PnpmSpecifier @Arguments
   } else {
     Write-Host 'Corepack is not bundled with this Node release; using pinned Corepack 0.34.6.'
-    & npm.cmd exec --yes --package=corepack@0.34.6 -- corepack pnpm @Arguments
+    & npm.cmd exec --yes --package=corepack@0.34.6 -- corepack $PnpmSpecifier @Arguments
   }
   if ($LASTEXITCODE -ne 0) {
     throw "PHOENIX package command failed: pnpm $($Arguments -join ' ')"
