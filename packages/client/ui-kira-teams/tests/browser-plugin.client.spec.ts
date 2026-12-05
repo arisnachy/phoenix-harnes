@@ -77,8 +77,18 @@ async function fullBench(sessions: SessionSummary[], current?: SessionId) {
   const teamRpc = { call: vi.fn() }
   ctx.provide('connection', { api: { settings: {} }, rpc: teamRpc, isLoopback: false } as never)
   type Message = { senderKind: string; senderId: string; senderName: string }
-  type ReactionResult = { ok: true; value: undefined } | { ok: false; error: { message: string } }
-  const agentTeams = { chatMessages: vi.fn(async () => ({ ok: true, value: { messages: [] as Message[], participants: [{ id: 'c1', name: 'Zenith' }, { id: 'c2', name: 'Argo' }] } })), chatReply: vi.fn(async (_request: unknown) => ({ ok: true, value: { messageId: 'reply' } })), chatReact: vi.fn(async (): Promise<ReactionResult> => ({ ok: true, value: undefined })) }
+  type Failure = { ok: false; error: { message: string } }
+  type ReadResult = { ok: true; value: { messages: Message[]; participants: Array<{ id: string; name: string }> } } | Failure
+  type ReplyResult = { ok: true; value: { messageId: string; queued?: boolean } } | Failure
+  type ReactionResult = { ok: true; value: undefined } | Failure
+  const agentTeams = {
+    chatMessages: vi.fn(async (): Promise<ReadResult> => ({
+      ok: true,
+      value: { messages: [], participants: [{ id: 'c1', name: 'Zenith' }, { id: 'c2', name: 'Argo' }] },
+    })),
+    chatReply: vi.fn(async (_request: unknown): Promise<ReplyResult> => ({ ok: true, value: { messageId: 'reply' } })),
+    chatReact: vi.fn(async (): Promise<ReactionResult> => ({ ok: true, value: undefined })),
+  }
   ctx.provide('remote', { $on: () => () => {}, agentTeams } as never)
   ctx.provide('remote.agentTeams', agentTeams as never)
   const setDraft = vi.fn<(draft: string) => void>()
@@ -442,6 +452,36 @@ it('can address an agent found only in restored conversation messages', async ()
     expect(agentTeams.chatReply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       targetId: 'worker-7', targetIds: ['worker-7'],
     }))
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+it('reports a failed participant lookup without sending a team reply', async () => {
+  const root = sid('root')
+  const { ctx, agentTeams } = await fullBench(FAMILY, root)
+  try {
+    agentTeams.chatMessages.mockResolvedValueOnce({ ok: false, error: { message: 'Participant lookup failed' } })
+    const request = { sessionId: root, text: '@Zenith continue', hasImages: false, signal: new AbortController().signal }
+    expect(await ctx.bail('conversation/addressed-submit', request))
+      .toEqual({ kind: 'error', text: 'Participant lookup failed' })
+    expect(agentTeams.chatReply).not.toHaveBeenCalled()
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+it('reports a failed reply delivery and retries with the original request ID', async () => {
+  const root = sid('root')
+  const { ctx, agentTeams } = await fullBench(FAMILY, root)
+  try {
+    agentTeams.chatReply.mockResolvedValueOnce({ ok: false, error: { message: 'Delivery unavailable' } })
+    const request = { sessionId: root, text: '@Zenith continue', hasImages: false, signal: new AbortController().signal }
+    expect(await ctx.bail('conversation/addressed-submit', request))
+      .toEqual({ kind: 'error', text: 'Delivery unavailable' })
+    expect(await ctx.bail('conversation/addressed-submit', request)).toEqual({ kind: 'success' })
+    expect(agentTeams.chatReply).toHaveBeenCalledTimes(2)
+    expect(agentTeams.chatReply.mock.calls[1]?.[0]).toEqual(agentTeams.chatReply.mock.calls[0]?.[0])
   } finally {
     await ctx.fiber.dispose()
   }
