@@ -201,3 +201,15 @@ test('separates verified research, source conflicts and reported availability', 
   expect(stale?.explanationForChat).toContain(`Ausencia reportada (Out, ${match.kickoff})`)
   expect(stale?.externalModel).toMatchObject({ selection: null, modelProbabilityPercent: null })
 })
+
+test('can enrich a saved narrative that predates the research checklist', () => {
+  const prior = composeTicketLegNarrative(event, { rationale: 'Resumen guardado' })
+  delete prior.researchSteps
+
+  const result = enrichSpecialistNarrative(prior)
+  expect(result).toMatchObject({
+    eventId: prior.eventId, selectionWhy: 'Resumen guardado', status: 'conditional',
+    researchSteps: [], percentage: prior.percentage,
+  })
+  expect(result?.explanationForChat).toContain('sin expediente de pasos individuales todavía.')
+})
