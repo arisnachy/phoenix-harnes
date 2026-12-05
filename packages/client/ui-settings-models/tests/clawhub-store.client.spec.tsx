@@ -6,7 +6,7 @@ import type { McpRegistryClient } from '../src/client/AuthorizationPanel.tsx'
 import { ClawHubConnectorStore } from '../src/client/ClawHubConnectorStore.tsx'
 import type { ConnectorKey } from '../src/client/connectors-locales.ts'
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const t = (key: ConnectorKey): string => key
 const runtime: ClawHubState = {
@@ -189,4 +189,79 @@ it.each([false, true])('reports the simulated local CLI preparation outcome (suc
   fireEvent.click(screen.getByRole('button', { name: 'storeCliRepair' }))
   expect(await screen.findByText(success ? 'storeCliRepairSuccess' : 'storeCliRepairError')).toBeTruthy()
   expect(prepareCli).toHaveBeenCalledOnce()
+})
+
+it.each([false, true])('handles a mock bundle installation without enabling tools (success: %s)', async (success) => {
+  const fetch = vi.fn(async (): Promise<never> => { throw new Error('Unexpected network activity') })
+  vi.stubGlobal('fetch', fetch)
+  const base = result('fixture-bundle')
+  const catalog = vi.fn<NonNullable<McpRegistryClient['clawHubCatalog']>>(async ({ family }) => ({
+    ...base, family, items: family === 'bundle-plugin' ? base.items.map(item => ({ ...item, family })) : [],
+  }))
+  const client = registry(catalog)
+  const install = vi.fn<NonNullable<McpRegistryClient['clawHubInstallPackage']>>(async (request) => {
+    if (!success) throw new Error('Synthetic installation failure')
+    return { ...request, status: 'installed-in-openclaw', detail: 'Synthetic receipt' }
+  })
+  const enable = vi.fn(async (): Promise<never> => { throw new Error('Installation must not activate a bundle') })
+  async function inspect(): Promise<Awaited<ReturnType<NonNullable<McpRegistryClient['openClawPluginTools']>>>> {
+    return { inspectionAvailable: true, gatewayCredentialConfigured: false, tools: [], plugins: [] }
+  }
+  const inspectTools = vi.fn(inspect)
+  client.clawHubInstallPackage = install
+  client.setOpenClawPluginEnabled = enable
+  client.openClawPluginTools = inspectTools
+  render(<ClawHubConnectorStore registry={client} t={t} connectedIds={[]} />)
+  await screen.findByText('storeCliReady')
+  fireEvent.click(screen.getByRole('button', { name: 'storeBundles' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'storeNativeInstall' }))
+  expect(await screen.findByText(success ? 'storeNativeInstalled' : 'storeNativeInstallError')).toBeTruthy()
+  expect(install).toHaveBeenCalledExactlyOnceWith({ name: 'fixture-bundle', family: 'bundle-plugin' })
+  const action = screen.getByRole<HTMLButtonElement>('button', {
+    name: success ? 'storeNativeInstalledStatus' : 'storeNativeInstall',
+  })
+  expect(action.disabled).toBe(success)
+  expect(inspectTools.mock.calls.length).toBeGreaterThanOrEqual(success ? 2 : 1)
+  expect(enable).not.toHaveBeenCalled()
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('shows CLI version metadata and prevents skill installation while the CLI is incompatible', async () => {
+  const base = result('fixture-skill')
+  const client = registry(async ({ family }) => ({
+    ...base, family, items: family === 'skill' ? base.items.map(item => ({ ...item, family })) : [],
+  }))
+  client.clawHubState = async () => ({
+    ...runtime,
+    cliStatus: 'incompatible-node',
+    cliVersion: '1.2.3',
+    latestCliVersion: '2.0.0',
+    failureReason: 'npm-cli-not-found',
+  })
+  const install = vi.fn(async (): Promise<never> => { throw new Error('Incompatible CLI must not install') })
+  client.clawHubInstallSkill = install
+  render(<ClawHubConnectorStore registry={client} t={t} connectedIds={[]} />)
+  await screen.findByText('storeCliIncompatible')
+  expect(screen.getByText('storeCliVersion: 1.2.3')).toBeTruthy()
+  expect(screen.getByText('storeCliLatest: 2.0.0')).toBeTruthy()
+  expect(screen.getByText('storeCliReason: npm-cli-not-found')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'storeSkills' }))
+  const button = await screen.findByRole<HTMLButtonElement>('button', { name: 'storeInstall' })
+  expect(button.disabled).toBe(true)
+  fireEvent.click(button)
+  expect(install).not.toHaveBeenCalled()
+})
+
+it('reloads routing information from cached synthetic fixtures after an inspection error', async () => {
+  const client = registry(async () => result('fixture-plugin'))
+  const inspect = vi.fn<NonNullable<McpRegistryClient['openClawPluginTools']>>()
+    .mockRejectedValueOnce(new Error('Synthetic inspection outage'))
+    .mockResolvedValueOnce({ inspectionAvailable: true, gatewayCredentialConfigured: true, plugins: [], tools: [] })
+  client.openClawPluginTools = inspect
+  render(<ClawHubConnectorStore registry={client} t={t} connectedIds={[]} />)
+  expect((await screen.findByRole('alert')).textContent).toBe('storeRoutingUnavailable')
+  fireEvent.click(screen.getByRole('button', { name: 'storeRoutingRefresh' }))
+  expect(await screen.findByText('storeRoutingEmpty')).toBeTruthy()
+  expect(inspect).toHaveBeenCalledTimes(2)
+  expect(screen.queryByRole('alert')).toBeNull()
 })
