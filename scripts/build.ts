@@ -78,9 +78,19 @@ export function buildPnpmInvocation(
   const root = resolve(import.meta.dirname, '..')
   const pnpmSpecifier = projectPnpmSpecifier(root)
   if (process.platform === 'win32') {
+    const command = environment.ComSpec ?? process.env.ComSpec ?? 'cmd.exe'
+    const probe = spawnSync(command, ['/d', '/s', '/c', 'corepack.cmd', '--version'], {
+      cwd: root, env: environment, stdio: 'ignore', windowsHide: true,
+    })
+    if (probe.status === 0) {
+      return {
+        command,
+        args: ['/d', '/s', '/c', 'corepack.cmd', pnpmSpecifier, ...args],
+      }
+    }
     return {
-      command: environment.ComSpec ?? process.env.ComSpec ?? 'cmd.exe',
-      args: ['/d', '/s', '/c', 'corepack.cmd', pnpmSpecifier, ...args],
+      command,
+      args: ['/d', '/s', '/c', 'npm.cmd', 'exec', '--yes', 'corepack@0.34.6', pnpmSpecifier, ...args],
     }
   }
   return { command: 'corepack', args: [pnpmSpecifier, ...args] }
