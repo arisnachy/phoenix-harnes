@@ -121,6 +121,23 @@ describe('LocalModelRuntimeManager', () => {
     expect(localCpuThreadProfile(Number.NaN)).toEqual({ generation: 1, prefill: 1 })
   })
 
+  it('persists a bounded context choice by model identity', async () => {
+    const id = 'qwen3.5-2b-ollama-q4-k-m'
+    const { dependencies, readState } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const change = manager.setContextPreference
+    if (change === undefined) throw new Error('Context configuration unavailable')
+    await manager.setContextPreference?.(id, 4096)
+    expect(readState().contextPreferences?.[id]).toBe(4096)
+    expect(manager.selectedModelMetadata?.()?.contextWindow).toBeLessThanOrEqual(4096)
+    await expect(manager.setContextPreference?.(id, 524288)).rejects.toMatchObject({ code: 'invalid-context' })
+    await expect(manager.setContextPreference?.('wrong-model', 'max')).rejects.toMatchObject({ code: 'invalid-context' })
+    await manager.setContextPreference?.(id, 'max')
+    expect(readState().contextPreferences?.[id]).toBe('max')
+    await manager.setContextPreference?.(id, 'auto')
+    expect(readState().contextPreferences?.[id]).toBe('auto')
+  })
+
   it('accepts only thinking modes discovered in local Ollama metadata', async () => {
     const id = 'qwen3.5-2b-ollama-q4-k-m'
     const { dependencies, readState } = harness({ selectedModelId: id, thinking: false })
@@ -425,12 +442,22 @@ describe('verified local acceleration', () => {
 })
 
 describe('managed GGUF adaptive context', () => {
-  it('pins metadata before launch and does not change it while memory fluctuates', async () => {
+  it('rejects a pinned context when RAM drops below the safe requirement', async () => {
     const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
-    dependencies.resolveManagedContext = vi.fn((_model, free) => free > 10e9 ? 16384 : 4096)
+    dependencies.resolveManagedContext = vi.fn(() => 16384)
     const manager = await createLocalModelRuntimeManager(dependencies)
     expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
     dependencies.freeMemoryBytes = vi.fn(() => 9e9)
+    await expect(manager.ensureRunning()).rejects.toMatchObject({ code: 'insufficient-memory' })
+    expect(dependencies.spawnServer).not.toHaveBeenCalled()
+  })
+  it('pins metadata before launch and does not change it while memory fluctuates', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.resolveManagedContext = vi.fn((_model, free) => free > 15.5e9 ? 16384 : 4096)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
+    // Keep enough RAM for the pinned Gemma allocation (~14.3 GB).
+    dependencies.freeMemoryBytes = vi.fn(() => 15e9)
     await manager.ensureRunning()
     expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
     expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![1]).toEqual(expect.arrayContaining(['--ctx-size', '16384']))

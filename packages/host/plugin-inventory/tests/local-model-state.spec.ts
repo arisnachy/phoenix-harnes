@@ -12,6 +12,15 @@ describe('Phoenix Local paths', () => {
 })
 
 describe('Phoenix Local state', () => {
+  it('restores valid model context choices and ignores malformed values', async () => {
+    const store = createLocalModelStateStore({ statePath: '/phoenix/state.json',
+      readFile: vi.fn().mockResolvedValue(JSON.stringify({ contextPreferences: { first: 'max', second: 8192, third: 'auto', bad: -1, other: {} } })),
+      writeFile: vi.fn(), rename: vi.fn(), mkdir: vi.fn(),
+    })
+    await expect(store.load()).resolves.toMatchObject({ contextPreferences: { first: 'max', second: 8192, third: 'auto' } })
+    expect((await store.load()).contextPreferences?.['bad']).toBeUndefined()
+    expect((await store.load()).contextPreferences?.['other']).toBeUndefined()
+  })
   it('defaults to on-demand with the recommended model selected', async () => {
     const readFile = vi.fn().mockRejectedValue(Object.assign(new Error('missing'), { code: 'ENOENT' }))
     const store = createLocalModelStateStore({
