@@ -11,11 +11,20 @@ if defined PHOENIX_RUNTIME_TMP set "TMP=%PHOENIX_RUNTIME_TMP%"
 if not defined PHOENIX_RUNTIME_TEMP set "PHOENIX_RUNTIME_TEMP=%TEMP%"
 if not defined PHOENIX_RUNTIME_TMP set "PHOENIX_RUNTIME_TMP=%TMP%"
 
-where node >nul 2>nul
-if errorlevel 1 (
-  echo PHOENIX requires Node.js 22.19 or newer. Install Node.js, then run this file again.
+rem Share prerequisite checks with the installer; import refreshed PATH into CMD.
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-phoenix.ps1" -PrerequisitesOnly
+if errorlevel 1 exit /b 1
+set "PHOENIX_REFRESHED_PATH="
+for /f "usebackq delims=" %%P in (`powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0install-phoenix.ps1" -PrintPrerequisitePath`) do set "PHOENIX_REFRESHED_PATH=%%P"
+if not defined PHOENIX_REFRESHED_PATH (
+  echo PHOENIX could not refresh PATH. Reopen PowerShell and retry.
   exit /b 1
 )
+set "PATH=%PHOENIX_REFRESHED_PATH%"
+set "PHOENIX_REFRESHED_PATH="
+where node.exe >nul 2>nul || exit /b 1
+where git.exe >nul 2>nul || exit /b 1
+where npm.cmd >nul 2>nul || exit /b 1
 
 where corepack >nul 2>nul
 if errorlevel 1 (
