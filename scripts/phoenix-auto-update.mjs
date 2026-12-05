@@ -195,7 +195,13 @@ function corepack(root, args, options = {}) {
     : [...args]
   if (process.platform === 'win32') {
     const commandProcessor = process.env.ComSpec ?? 'cmd.exe'
+    const probe = command(commandProcessor, ['/d', '/s', '/c', 'corepack.cmd', '--version'], { cwd: root, allowFailure: true })
+    if (probe.ok) {
     return command(commandProcessor, ['/d', '/s', '/c', 'corepack.cmd', ...resolvedArgs], { cwd: root, ...options })
+    }
+    // Node releases may no longer ship Corepack. Use the same pinned fallback
+    // as the Windows installer; never retry a failed build as a missing tool.
+    return command(commandProcessor, ['/d', '/s', '/c', 'npm.cmd', 'exec', '--yes', 'corepack@0.34.6', ...resolvedArgs], { cwd: root, ...options })
   }
   return command('corepack', resolvedArgs, { cwd: root, ...options })
 }
