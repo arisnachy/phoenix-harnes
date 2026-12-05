@@ -41,6 +41,12 @@ test('keeps useful, sourced conditions but rejects context from a different fixt
   for (const article of verified.news.slice(1)) {
     expect(article).toMatchObject({ articleUrl: null, imageUrl: null, publishedAt: null })
   }
+  const indoor = composeTicketLegNarrative(event, {}, {
+    ...context, venue: { name: 'Estadio Norte', city: '' },
+    weather: { status: 'not-applicable', description: 'Indoor' },
+  })
+  expect(indoor.weather).toMatchObject({ status: 'not-applicable', source: null })
+  expect(indoor.explanationForChat).toContain('Sede identificada: Estadio Norte.')
   const mismatched = composeTicketLegNarrative(event, {}, { ...context, league: 'other-league' })
   expect(mismatched).toMatchObject({
     weather: { status: 'unavailable', source: null }, venue: { name: null, city: null },
@@ -138,8 +144,14 @@ test('separates verified research, source conflicts and reported availability', 
       officialFinalLineup: false, publishedAt: null,
     },
     pendingSteps: ['Confirmar planillas'],
-    sourceChecks: [{ provider: 'NHL Web API', status: 'conflict', url: 'https://api-web.nhle.com/example',
-      detail: 'No coincide el parte', checkedAt: match.kickoff }],
+    sourceChecks: [
+      { provider: 'NHL Web API', status: 'conflict', url: 'https://api-web.nhle.com/example',
+        detail: 'No coincide el parte', checkedAt: match.kickoff },
+      { provider: 'TheSportsDB', status: 'partial', url: 'https://example.com/fixture',
+        detail: 'Cobertura parcial', checkedAt: match.kickoff },
+      { provider: 'OpenLigaDB', status: 'verified', url: 'https://www.openligadb.de/fixture',
+        detail: 'Identidad cotejada', checkedAt: match.kickoff },
+    ],
     injuryAudit: {
       ...audit.injuryAudit!,
       status: 'partial', feedUpdatedAt: null,
@@ -163,4 +175,29 @@ test('separates verified research, source conflicts and reported availability', 
   const disputed = composeTicketLegNarrative(match, {}, undefined, warning)
   expect(disputed.status).toBe('conditional')
   expect(disputed.contradictions).toContain('Conflicto entre proveedores: No coincide el parte')
+  expect(disputed.sources).toEqual(expect.arrayContaining([
+    { name: 'TheSportsDB', status: 'partial', url: null },
+    { name: 'OpenLigaDB', status: 'verified', url: 'https://www.openligadb.de/fixture' },
+  ]))
+  const stale = enrichSpecialistNarrative(
+    composeTicketLegNarrative({ ...match, pick: 'home' }, {}),
+    {
+      ...warning, restHours: { home: 23, away: null },
+      injuryAudit: {
+        ...warning.injuryAudit!, status: 'stale',
+        home: {
+          ...warning.injuryAudit!.home,
+          injuries: [{ team: match.home, athlete: 'Ausencia reportada', athleteId: null,
+            status: 'Out', reportedAt: match.kickoff, returnDate: null, details: '', source: 'ESPN' }],
+        },
+      },
+    },
+    undefined,
+    { status: 'unavailable', prediction: { selection: ' ', modelProbabilityPct: -1,
+      updatedAt: '', provider: 'External' } },
+  )
+  expect(stale?.contradictions.join(' ')).toContain('Disponibilidad bilateral incompleta')
+  expect(stale?.contradictions).toContain('Horas entre inicios programados: local 23.0 h · visitante sin dato h.')
+  expect(stale?.explanationForChat).toContain(`Ausencia reportada (Out, ${match.kickoff})`)
+  expect(stale?.externalModel).toMatchObject({ selection: null, modelProbabilityPercent: null })
 })
