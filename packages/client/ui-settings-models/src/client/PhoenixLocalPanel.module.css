@@ -295,3 +295,343 @@
 .installHeading { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
 .installName { overflow-wrap: anywhere; font-size: 14px; }
 .installCard .progress { width: 100%; height: 8px; accent-color: var(--dsw-alias-brand-primary); }
+
+/* PHOENIX LOCAL CONTROL CENTER V4 START */
+:global([data-phoenix-settings-page]) .panel {
+  container-type: inline-size;
+  container-name: phoenix-local;
+  max-width: 1120px;
+  gap: 16px;
+  min-width: 0;
+}
+:global([data-phoenix-settings-page]) .header {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+:global([data-phoenix-settings-page]) .intro {
+  font-size: 13px;
+  line-height: 1.5;
+}
+:global([data-phoenix-settings-page]) .statusRow {
+  padding: 10px 14px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-base);
+}
+:global([data-phoenix-settings-page]) .status {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+:global([data-phoenix-settings-page]) .studioMetrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 10px;
+  border: 0;
+}
+:global([data-phoenix-settings-page]) .studioMetric {
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-base);
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+:global([data-phoenix-settings-page]) .studioMetric strong {
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 600;
+}
+:global([data-phoenix-settings-page]) .studioMetric span {
+  font-size: 12px;
+  line-height: 1.5;
+}
+:global([data-phoenix-settings-page]) .sectionLinks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-module-platform);
+}
+:global([data-phoenix-settings-page]) .sectionLinks button {
+  min-width: 0;
+  padding: 9px 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+:global([data-phoenix-settings-page]) .sectionLinks button[aria-pressed='true'] {
+  border-color: var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+}
+:global([data-phoenix-settings-page]) .sectionAnchor[data-studio-hidden='false'] {
+  box-sizing: border-box;
+  min-width: 0;
+  gap: 12px;
+}
+:global([data-phoenix-settings-page]) .sectionAnchor[data-studio-hidden='false']:has(> .runtimeIdentity) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 16px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-base);
+}
+:global([data-phoenix-settings-page]) .runtimeIdentity {
+  grid-column: 1 / -1;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+:global([data-phoenix-settings-page]) .runtimeIdentity strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+:global([data-phoenix-settings-page]) .runtimeIdentity span {
+  flex: none;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-brand-primary);
+}
+:global([data-phoenix-settings-page]) .field,
+:global([data-phoenix-settings-page]) .legacyPicker {
+  min-width: 0;
+}
+:global([data-phoenix-settings-page]) .field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+:global([data-phoenix-settings-page]) .label {
+  font-size: 12px;
+  font-weight: 600;
+}
+:global([data-phoenix-settings-page]) .facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 8px;
+  padding: 0;
+  border: 0;
+}
+:global([data-phoenix-settings-page]) .facts > span {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 11px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+:global([data-phoenix-settings-page]) .facts > span > b {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 500;
+}
+:global([data-phoenix-settings-page]) .sectionAnchor > .studioMetric {
+  align-content: start;
+  gap: 10px;
+}
+:global([data-phoenix-settings-page]) .sectionAnchor > .studioMetric > strong {
+  font-size: 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+:global([data-phoenix-settings-page]) .sectionAnchor > .studioMetric > button {
+  justify-self: stretch;
+  min-height: 38px;
+  margin-top: 5px;
+  border-radius: 9px;
+  white-space: normal;
+}
+:global([data-phoenix-settings-page]) .sectionAnchor > .muted {
+  margin: 0;
+  line-height: 1.5;
+}
+:global([data-phoenix-settings-page]) .managedRow {
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-base);
+}
+:global([data-phoenix-settings-page]) .managedRow[data-selected='true'] {
+  border-color: var(--dsw-alias-brand-primary);
+}
+:global([data-phoenix-settings-page]) .installedList {
+  gap: 8px;
+}
+:global([data-phoenix-settings-page]) .actions[data-runtime-actions='true'] {
+  padding-top: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+:global([data-phoenix-settings-page]) .panel button:focus-visible,
+:global([data-phoenix-settings-page]) .panel select:focus-visible,
+:global([data-phoenix-settings-page]) .panel input:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+@container phoenix-local (min-width: 680px) {
+  :global([data-phoenix-settings-page]) .sectionAnchor[data-studio-hidden='false']:has(> .runtimeIdentity) {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    align-items: end;
+  }
+  :global([data-phoenix-settings-page]) .sectionAnchor[data-studio-hidden='false']:has(> .facts):has(> .studioMetric) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+  :global([data-phoenix-settings-page]) .sectionAnchor[data-studio-hidden='false']:has(> .facts):has(> .studioMetric) > .facts {
+    grid-column: 1 / -1;
+  }
+  :global([data-phoenix-settings-page]) .sectionAnchor[data-studio-hidden='false']:has(> .facts):has(> .studioMetric) > .studioMetric {
+    grid-column: 2;
+    grid-row: 2 / span 7;
+  }
+  :global([data-phoenix-settings-page]) .sectionAnchor[data-studio-hidden='false']:has(> .facts):has(> .studioMetric) > .field,
+  :global([data-phoenix-settings-page]) .sectionAnchor[data-studio-hidden='false']:has(> .facts):has(> .studioMetric) > .muted {
+    grid-column: 1;
+  }
+}
+/* PHOENIX LOCAL CONTROL CENTER V4 END */
+
+/* PHOENIX LOCAL CONTROL CENTER V5 START */
+.panel[data-local-control-center='v5'] {
+  container: phoenix-local / inline-size;
+  --local-card-bg: var(--dsw-alias-bg-base);
+  --local-card-border: var(--dsw-alias-border-l2);
+}
+:global([data-phoenix-settings-page]) .panel[data-local-control-center='v5'] {
+  max-width: 1120px;
+  width: 100%;
+  gap: 16px;
+}
+.panel[data-local-control-center='v5'] .status[data-phase='running'] {
+  color: var(--dsw-alias-state-success-primary, #21845d);
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #21845d) 10%, transparent);
+}
+.panel[data-local-control-center='v5'] .runtimeSetup,
+.panel[data-local-control-center='v5'] .runtimeDetails {
+  min-width: 0;
+}
+.panel[data-local-control-center='v5'] .runtimeSetup[data-studio-hidden='false'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--local-card-border);
+  border-radius: 16px;
+  background: var(--local-card-bg);
+}
+.panel[data-local-control-center='v5'] .runtimeSetup .runtimeIdentity {
+  grid-column: 1 / -1;
+}
+.panel[data-local-control-center='v5'] .runtimeDetails[data-studio-hidden='false'] {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.panel[data-local-control-center='v5'] .runtimeGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+}
+.panel[data-local-control-center='v5'] .contextCard,
+.panel[data-local-control-center='v5'] .calibrationCard {
+  box-sizing: border-box;
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--local-card-border);
+  border-radius: 16px;
+  background: var(--local-card-bg);
+}
+.panel[data-local-control-center='v5'] .contextMeter {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--local-card-border);
+  overflow-wrap: anywhere;
+}
+.panel[data-local-control-center='v5'] .contextMeter strong {
+  font-size: 25px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+.panel[data-local-control-center='v5'] .contextMeter span {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.panel[data-local-control-center='v5'] .contextMeter progress {
+  width: 100%;
+  height: 9px;
+  accent-color: var(--dsw-alias-brand-primary);
+}
+.panel[data-local-control-center='v5'] .calibrationCard > strong {
+  font-size: 16px;
+  line-height: 1.4;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--local-card-border);
+}
+.panel[data-local-control-center='v5'] .calibrationCard > span {
+  line-height: 1.5;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.panel[data-local-control-center='v5'] .calibrationCard[data-calibration-state='memory'],
+.panel[data-local-control-center='v5'] .calibrationCard[data-calibration-state='unverified'],
+.panel[data-local-control-center='v5'] .calibrationCard[data-calibration-state='budget'],
+.panel[data-local-control-center='v5'] .calibrationCard[data-calibration-state='other-resident'] {
+  border-inline-start: 3px solid var(--dsw-alias-state-warning-primary, #b77923);
+}
+.panel[data-local-control-center='v5'] .calibrationCard > button {
+  justify-self: stretch;
+  min-height: 40px;
+  padding: 8px 12px;
+  margin-top: 6px;
+  border-radius: 9px;
+  white-space: normal;
+}
+.panel[data-local-control-center='v5'] .contextCard .muted {
+  margin: 0;
+  line-height: 1.5;
+}
+.panel[data-local-control-center='v5'] .facts > span {
+  min-height: 72px;
+}
+@container phoenix-local (min-width: 680px) {
+  .panel[data-local-control-center='v5'] .runtimeSetup[data-studio-hidden='false'] {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    align-items: end;
+  }
+  .panel[data-local-control-center='v5'] .runtimeGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .panel[data-local-control-center='v5'] .facts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+/* PHOENIX LOCAL CONTROL CENTER V5 END */

@@ -258,7 +258,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   }
 
   return (
-    <section className={styles['panel']} aria-label={t('title')}>
+    <section className={styles['panel']} data-local-control-center="v5" aria-label={t('title')}>
       <div className={styles['header']}>
         <div>
           <h3 className={styles['title']}>{t('title')}</h3>
@@ -269,7 +269,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
 
       <div className={styles['statusRow']}>
         <span className={styles['label']}>{t('status')}</span>
-        <strong className={styles['status']}>{statusCopy(snapshot.phase, t)}</strong>
+        <strong className={styles['status']} data-phase={snapshot.phase}>{statusCopy(snapshot.phase, t)}</strong>
       </div>
 
       {failure !== undefined || snapshot.error !== undefined ? (
@@ -372,7 +372,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
           })}
         </div>
       </div>
-      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'runtime'}>
+      <div className={`${styles['sectionAnchor']} ${styles['runtimeSetup']}`} data-studio-hidden={studioView !== 'runtime'}>
         <div className={styles['runtimeIdentity']}><strong>{selected?.displayName ?? t('studioUnknown')}</strong><span>{t('studioSelected')}</span></div>
         <div className={styles['legacyPicker']}>
       <label className={styles['field']}>
@@ -474,7 +474,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
       </section>
       </details>
       </div>
-      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'runtime'}>
+      <div className={`${styles['sectionAnchor']} ${styles['runtimeDetails']}`} data-studio-hidden={studioView !== 'runtime'}>
       {selected === undefined ? null : (
         <div className={styles['facts']}>
           {selected.quantization !== undefined && <span><b>{t('studioQuantization')}:</b> {selected.quantization}</span>}
@@ -484,7 +484,10 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
           <span><b>{t('ram')}:</b> {selected.estimatedRamBytes > 0 ? formatBytes(selected.estimatedRamBytes) : t('studioUnknown')}</span>
           <span><b>{t('context')}:</b> {selected.contextWindow.toLocaleString()} tokens</span>
           {selected.residentBytes !== undefined && selected.residentVramBytes !== undefined && (
-            <span><b>CPU / GPU (Ollama):</b> {formatBytes(selected.residentBytes - selected.residentVramBytes)} / {formatBytes(selected.residentVramBytes)}</span>
+            <>
+              <span><b>CPU (Ollama)</b> {formatBytes(Math.max(0, selected.residentBytes - selected.residentVramBytes))}</span>
+              <span><b>GPU (Ollama)</b> {formatBytes(selected.residentVramBytes)}</span>
+            </>
           )}
           {selected.residentContextWindow !== undefined && (
             <span><b>num_ctx:</b> {selected.residentContextWindow.toLocaleString()} tokens</span>
@@ -495,7 +498,15 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
       )}
 
       {selected?.backend === 'ollama' ? (
-        <>
+        <div className={styles['runtimeGrid']}>
+          <div className={styles['contextCard']}>
+            {selected.nativeContextWindow !== undefined && selected.nativeContextWindow > 0 && (
+              <div className={styles['contextMeter']}>
+                <div><strong>{selected.contextWindow.toLocaleString()}</strong><span> / {selected.nativeContextWindow.toLocaleString()} tokens</span></div>
+                <progress aria-label={t('context')} value={Math.max(0, Math.min(selected.contextWindow, selected.nativeContextWindow))} max={selected.nativeContextWindow} />
+                <span>{t('context')} · {t('nativeContext')}</span>
+              </div>
+            )}
           {client.setContextPreference !== undefined && selected.nativeContextWindow !== undefined && (
             <>
               <label className={styles['field']}>
@@ -517,28 +528,6 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
               </label>
               <p className={styles['muted']}>{t('contextSafety')}</p>
             </>
-          )}
-          {client.recalibrateContext !== undefined && (
-            <div className={styles['studioMetric']}>
-              <strong>{t('contextCalibration')}</strong>
-              {snapshot.calibratingContext ? <span>{t('contextCalibrating')}</span> : snapshot.contextCalibration === undefined ? <span>{t('contextCalibrationPending')}</span> : <>
-                <span>{t('contextMeasured')}: {snapshot.contextCalibration.maxAllocated.toLocaleString()} tokens</span>
-                <span>{t('contextSafe')}: {snapshot.contextCalibration.safeContext.toLocaleString()} tokens</span>
-                <span>{new Date(snapshot.contextCalibration.checkedAt).toLocaleString()} · {t('contextAllocationOnly')}</span>
-                <span>{t(snapshot.contextCalibration.stopReason === 'other-resident' ? 'contextOtherResident'
-                  : snapshot.contextCalibration.stopReason === 'memory' ? 'contextMemoryLimited'
-                    : snapshot.contextCalibration.stopReason === 'budget' ? 'contextBudgetLimited'
-                      : snapshot.contextCalibration.stopReason === 'native' ? 'contextNativeReached' : 'contextUnverified')}</span>
-                {snapshot.contextCalibration.tools?.status === 'attempted' && <span>{t('toolCalibrationPending')}</span>}
-                {snapshot.contextCalibration.tools !== undefined && snapshot.contextCalibration.tools.status !== 'attempted' && <>
-                  <span>{t('toolCalibrationMeasured')}: {snapshot.contextCalibration.tools.maxTools.toLocaleString()}</span>
-                  <span>{t('toolCalibrationSynthetic')}</span>
-                  {snapshot.contextCalibration.tools.levels.map(level => <span key={level.count}>{level.count}: {level.passed}/{level.total} · {level.promptTokens.toLocaleString()} tokens · {(level.elapsedMs / 1000).toFixed(1)}s</span>)}
-                </>}
-              </>}
-              <button type="button" className={styles['secondary']} disabled={busy || snapshot.calibratingContext === true || TRANSIENT_PHASES.has(snapshot.phase) || !snapshot.installedModelIds.includes(selected.id)}
-                onClick={() => { const recalibrate = client.recalibrateContext; if (recalibrate !== undefined) void run(() => recalibrate(selected.id)) }}>{t('contextRecalibrate')}</button>
-            </div>
           )}
           <label className={styles['field']}>
             <span className={styles['label']}>{t('thinking')}</span>
@@ -569,7 +558,30 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
             <p className={styles['muted']}>{t('nativeContext')}: {selected.nativeContextWindow.toLocaleString()} tokens</p>
           ) : null}
           <p className={styles['muted']}>{t('ollamaLiteMode')}</p>
-        </>
+          </div>
+          {client.recalibrateContext !== undefined && (
+            <div className={`${styles['studioMetric']} ${styles['calibrationCard']}`} data-calibration-state={snapshot.calibratingContext ? 'running' : snapshot.contextCalibration?.stopReason ?? 'pending'}>
+              <strong>{t('contextCalibration')}</strong>
+              {snapshot.calibratingContext ? <span>{t('contextCalibrating')}</span> : snapshot.contextCalibration === undefined ? <span>{t('contextCalibrationPending')}</span> : <>
+                <span>{t('contextMeasured')}: {snapshot.contextCalibration.maxAllocated.toLocaleString()} tokens</span>
+                <span>{t('contextSafe')}: {snapshot.contextCalibration.safeContext.toLocaleString()} tokens</span>
+                <span>{new Date(snapshot.contextCalibration.checkedAt).toLocaleString()} · {t('contextAllocationOnly')}</span>
+                <span>{t(snapshot.contextCalibration.stopReason === 'other-resident' ? 'contextOtherResident'
+                  : snapshot.contextCalibration.stopReason === 'memory' ? 'contextMemoryLimited'
+                    : snapshot.contextCalibration.stopReason === 'budget' ? 'contextBudgetLimited'
+                      : snapshot.contextCalibration.stopReason === 'native' ? 'contextNativeReached' : 'contextUnverified')}</span>
+                {snapshot.contextCalibration.tools?.status === 'attempted' && <span>{t('toolCalibrationPending')}</span>}
+                {snapshot.contextCalibration.tools !== undefined && snapshot.contextCalibration.tools.status !== 'attempted' && <>
+                  <span>{t('toolCalibrationMeasured')}: {snapshot.contextCalibration.tools.maxTools.toLocaleString()}</span>
+                  <span>{t('toolCalibrationSynthetic')}</span>
+                  {snapshot.contextCalibration.tools.levels.map(level => <span key={level.count}>{level.count}: {level.passed}/{level.total} · {level.promptTokens.toLocaleString()} tokens · {(level.elapsedMs / 1000).toFixed(1)}s</span>)}
+                </>}
+              </>}
+              <button type="button" className={styles['secondary']} disabled={busy || snapshot.calibratingContext === true || TRANSIENT_PHASES.has(snapshot.phase) || !snapshot.installedModelIds.includes(selected.id)}
+                onClick={() => { const recalibrate = client.recalibrateContext; if (recalibrate !== undefined) void run(() => recalibrate(selected.id)) }}>{t('contextRecalibrate')}</button>
+            </div>
+          )}
+        </div>
       ) : null}
 
       </div>
