@@ -96,6 +96,8 @@ export interface PhoenixLocalModelMetadata {
   localToolCapacity?: { maxTools: number; maxSchemaChars: number }
   /** Host-owned candidate ceiling, not a guarantee of current allocation. */
   recoveryContextWindow?: number
+  /** Smallest tested passing representative local workload, not a universal guarantee. */
+  minimumWorkingContext?: number
   /** Sanitized outcome of the Host's context allocation negotiation. */
   contextNegotiation?: { status: 'blocked' | 'confirmed'; reason: string; requested: number; freeRamBytes: number; detail?: string }
 }
