@@ -391,14 +391,19 @@ async function warmOllamaContext(model: LocalModelCatalogEntry, target: number, 
         options: { num_ctx: context }, keep_alive: '2m' }),
       redirect: 'error', signal: deadline,
     })
-    if (!load.ok) { await load.body?.cancel(); return undefined }
+    if (!load.ok) {
+      await load.body?.cancel()
+      throw new LocalModelRuntimeFault('context-recovery-ollama-http', 'Ollama HTTP ' + String(load.status))
+    }
     await load.json()
     deadline.throwIfAborted()
     const observed = await inspectSelectedOllamaModel(tag, model.sizeBytes)
     deadline.throwIfAborted()
     if (observed?.nativeContextWindow === undefined
       || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)
-      || (observed.residentContextWindow ?? 0) < context) return undefined
+      || (observed.residentContextWindow ?? 0) < context) {
+      throw new LocalModelRuntimeFault('context-recovery-residency', 'Ollama no confirmó la ventana solicitada: ' + String(context))
+    }
     return observed
   }
   let admitted = await plan(model)
@@ -409,17 +414,32 @@ async function warmOllamaContext(model: LocalModelCatalogEntry, target: number, 
     const response = await fetch('http://127.0.0.1:11434/api/ps', {
       redirect: 'error', signal: AbortSignal.any([deadline, AbortSignal.timeout(3000)]),
     })
-    if (!response.ok) { await response.body?.cancel(); return undefined }
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw new LocalModelRuntimeFault('context-recovery-residency-http', 'Ollama /api/ps HTTP ' + String(response.status))
+    }
     const payload = await response.json() as { models?: unknown[] }
     // Do not evict or resize another externally owned running model.
-    if (!Array.isArray(payload.models) || payload.models.length !== 0) return undefined
-    if (!canBootstrapOllamaContext(model, freemem(), totalmem())) return undefined
+    if (!Array.isArray(payload.models) || payload.models.length !== 0) {
+      throw new LocalModelRuntimeFault('context-recovery-other-resident', 'El inventario de residencia no está vacío o no pudo verificarse.')
+    }
+    if (!canBootstrapOllamaContext(model, freemem(), totalmem())) {
+      throw new LocalModelRuntimeFault('context-recovery-bootstrap-memory', 'La memoria disponible cambió antes de la carga inicial.')
+    }
     const base = await loadVerified(4096)
     if (base === undefined) return undefined
     const measured = { ...model, ...base }
     admitted = await plan(measured)
   }
-  if (admitted < minimum) return undefined
+  if (admitted < minimum) {
+    const free = freemem()
+    const bootstrap = canBootstrapOllamaContext(model, free, totalmem())
+    throw new LocalModelRuntimeFault('context-recovery-admission', JSON.stringify({
+      admitted, minimum, target, freeRamBytes: free, totalRamBytes: totalmem(), modelBytes: model.sizeBytes,
+      kvBytesPerToken: model.kvBytesPerToken ?? null, residentContext: model.residentContextWindow ?? 0,
+      coldBootstrapEligible: bootstrap,
+    }))
+  }
   const observed = await loadVerified(admitted)
   if (observed === undefined) return undefined
   return { ...observed, contextWindow: Math.max(admitted, observed.contextWindow),
