@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { admitCalibratedContext, highestAffordableContext, isContextCalibration, runContextCalibration } from '../src/local-model/context-calibration.js'
+import { admitCalibratedContext, highestAffordableContext, isContextCalibration,
+  needsContextCalibration, runContextCalibration } from '../src/local-model/context-calibration.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -57,6 +58,22 @@ describe('measured local context calibration', () => {
     expect(admitCalibratedContext(model, profile, 9 * GiB).contextWindow).toBe(262144)
     expect(admitCalibratedContext(model, profile, 7 * GiB).contextWindow).toBe(131072)
     expect(admitCalibratedContext(model, profile, 3 * GiB).contextWindow).toBe(model.contextWindow)
+  })
+
+  it('detects absent, stale, failed and resource-limited profiles independently', () => {
+    const now = Date.parse('2026-12-06T12:00:00Z')
+    const key = 'a'.repeat(64)
+    const profile = { key, nativeContext: 262144, maxAllocated: 32768, safeContext: 32768,
+      samples: [{ context: 32768, bytes: 6 * GiB, vramBytes: 0, freeRam: 3 * GiB }],
+      stopReason: 'memory' as const, checkedAt: new Date(now - 300_000).toISOString() }
+    expect(needsContextCalibration(undefined, key, 262144, 9 * GiB, now)).toBe(true)
+    expect(needsContextCalibration(profile, 'b'.repeat(64), 262144, 9 * GiB, now)).toBe(true)
+    expect(needsContextCalibration(profile, key, 131072, 9 * GiB, now)).toBe(true)
+    expect(needsContextCalibration(profile, key, 262144, 9 * GiB, now)).toBe(false)
+    expect(needsContextCalibration(profile, key, 262144, 10 * GiB, now)).toBe(true)
+    const failed = { ...profile, maxAllocated: 0, safeContext: 0, samples: [], stopReason: 'unverified' as const }
+    expect(needsContextCalibration(failed, key, 262144, 9 * GiB, now)).toBe(true)
+    expect(needsContextCalibration({ ...failed, checkedAt: new Date(now).toISOString() }, key, 262144, 9 * GiB, now)).toBe(false)
   })
 
   it('rejects invented persisted capacities', () => {
