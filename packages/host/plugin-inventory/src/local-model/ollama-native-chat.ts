@@ -291,13 +291,20 @@ export function toNativeOllamaChat(
   }
 }
 
+/** Normalize an unambiguous scalar search query without changing its contents. */
+export function normalizeLocalToolArguments(name: string | undefined, raw: unknown): unknown {
+  const args = record(raw)
+  if (name !== 'web_search' || args === undefined || typeof args['queries'] !== 'string' || args['queries'].trim() === '') return raw
+  return { ...args, queries: [args['queries']] }
+}
+
 function openAiTools(calls: NativeToolCall[]): Array<Record<string, unknown>> {
   return calls.map((call, index) => ({
     id: `call_${randomUUID().replace(/-/g, '').slice(0, 24)}`,
     type: 'function',
     function: {
       name: call.function?.name ?? '',
-      arguments: JSON.stringify(call.function?.arguments ?? {}),
+      arguments: JSON.stringify(normalizeLocalToolArguments(call.function?.name, call.function?.arguments ?? {})),
     },
     index,
   }))
@@ -602,7 +609,7 @@ export async function relayNativeOllamaChat(
           index,
           id: `call_${randomUUID().replace(/-/g, '').slice(0, 24)}`,
           type: 'function',
-          function: { name: call.function.name, arguments: JSON.stringify(call.function.arguments ?? {}) },
+          function: { name: call.function.name, arguments: JSON.stringify(normalizeLocalToolArguments(call.function.name, call.function.arguments ?? {})) },
         }],
       }, null))
     }

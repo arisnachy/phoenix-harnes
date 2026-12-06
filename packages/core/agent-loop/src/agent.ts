@@ -40,6 +40,7 @@ import { canonicalHeader, headerEquals } from '@phoenix-ai/dsh-session'
 import { joinContextSections, PHOENIX_ORIGIN_IDENTITY, renderCacheFriendlyPrompt, renderContextSections } from '@phoenix-ai/dsh-system-prompt'
 import type { PromptAssembly } from '@phoenix-ai/dsh-system-prompt'
 import type { Context } from '@phoenix-ai/cordis'
+import { settingsNamespace } from '@phoenix-ai/dsh-settings'
 import { projectRequestHistory } from './request-history.ts'
 import { tokenInputInventory } from './token-audit.ts'
 import { SystemPrefixObserver } from './cache-prefix.ts'
@@ -154,7 +155,7 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
     return section
   })
   if (nativeDiscovery) {
-    sections.push({ name: 'phoenix:local-capability-discovery', text: 'All currently authorized PHOENIX capabilities remain in the Host, not all schemas in this prompt. For a question about what you can use, prefer the live system_runtime_inspect tool when visible. For ordinary tasks, use the latest human request to choose tools. Progress reminders and tool results do not change that goal. Use an offered tool or call tool_search with the capability needed for that goal; matching schemas appear on the next step. Use only offered schemas, verify results, and stop when the task is done or a concrete blocker remains.', interpolateVariables: false })
+    sections.push({ name: 'phoenix:local-capability-discovery', text: 'All currently authorized PHOENIX capabilities remain in the Host, not all schemas in this prompt. For a question about what you can use, prefer the live system_runtime_inspect tool when visible. For ordinary tasks, follow the most recent HUMAN message, not earlier assistant plans, injected snapshots or progress reminders. Do not continue an old task unless the human asks. Call offered tools for real actions; do not merely narrate. For news use web_search (queries: array of strings), then web_fetch for source text; if unavailable discover exact names or authorized browser tools. Cite only returned URLs. For Excel discover spreadsheet/file tools; for interactive charts use actual structured numeric data and chart tools, never image_generation. Generate images only when explicitly requested. A registration or snapshot is not a successful call; distinguish CPU and VRAM. Report completed actions only from receipts and state exact blockers.', interpolateVariables: false })
   }
   if (capabilityOverview) sections.push({ name: 'phoenix:local-capability-overview',
     text: 'The user is asking about tool availability. Use system_runtime_inspect with limit 6, or tool_search, to verify what is registered in this scope. Give a few useful examples without executing those example tools. Registration alone does not prove account access, authorization, or successful execution.' })
@@ -1024,7 +1025,7 @@ export class ReactLoopAgent implements Agent {
       // Tool-only model steps should not cost another model turn just to narrate
       // the next call. Keep a periodic progress reminder for long silent work.
       const now = Date.now()
-      if (shouldRequestToolProgress(this.lastProgressUpdateAt, now, !concluded)) {
+      if (request.provider !== 'phoenix-local' && shouldRequestToolProgress(this.lastProgressUpdateAt, now, !concluded)) {
         this.lastProgressUpdateAt = now
         this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [createUserMessage({
           content: [{ type: 'text', text: SILENT_TOOL_PROGRESS_REMINDER }],
@@ -1120,13 +1121,41 @@ export class ReactLoopAgent implements Agent {
     if (config.provider === 'phoenix-local') {
       const latest = boundaryMessages.findLast(message => message.role === 'user' && message.source.kind === 'user')
       const incomingUserText = latest?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? ''
-      if (tools.some(tool => tool.name === 'tool_search')
-        && isLocalCapabilityOverview(incomingUserText.normalize('NFD').replace(/\p{Diacritic}/gu, ''))) {
+      const capabilityOverview = isLocalCapabilityOverview(incomingUserText.normalize('NFD').replace(/\p{Diacritic}/gu, ''))
+      const localContext = preparedCall?.context
+      const capacity = localContext?.localToolCapacity
+      // Only the freshly prepared route may authorize eager presentation. Keep
+      // the ordinary deferred assembly if no calibrated profile is available.
+      if (!capabilityOverview && capacity !== undefined && localContext !== undefined && tools.some(tool => tool.name === 'tool_search')) {
+        const inventory = tokenInputInventory(system, [], boundaryMessages)
+        const window = localContext.contextWindow
+        const output = Math.min(config.maxTokens ?? 2048, Math.max(1, Math.floor(window / 4)))
+        const reserve = Math.min(4096, Math.floor(window / 4)) + Math.min(512, Math.floor(window / 8)) + output
+        // Two chars/token is deliberately conservative; retain the adapter's
+        // independent final fit and existing discovery path.
+        const schemaBudget = Math.max(0, Math.min(capacity.maxSchemaChars,
+          Math.floor((window - reserve) * 1.6 - inventory.systemChars - inventory.historyChars - 2048)))
+        if (schemaBudget > tokenInputInventory('', tools, []).schemaChars && capacity.maxTools >= tools.length) {
+          assembly = await this.loopCtx.systemPrompt.assemble({
+            ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
+            localToolBudget: { maxTools: capacity.maxTools, maxSchemaChars: schemaBudget },
+            ...(incomingUserText === '' ? {} : { incomingUserText }),
+          })
+          signal.throwIfAborted()
+          tools = assembly.tools
+        }
+      }
+      if (tools.some(tool => tool.name === 'tool_search') && capabilityOverview) {
         tools = tools.filter(tool => tool.name === 'tool_search' || tool.name === 'system_runtime_inspect')
         assembly = { ...assembly, tools }
       }
       system = renderAdaptiveLocalHarnessPrompt(assembly, boundaryMessages, preparedCall?.context?.contextWindow,
         config.maxTokens, incomingUserText, fastConversation)
+      const locale = this.loopCtx.get('settings')?.get(settingsNamespace('locale'))
+      const preference = typeof locale === 'object' && locale !== null && 'preference' in locale ? locale.preference : undefined
+      const language = preference === 'es' ? 'Spanish (Español)' : preference === 'en' ? 'English' : preference === 'zh' ? 'Chinese (中文)' : undefined
+      if (language !== undefined) system += '\n\nUse the configured language, ' + language + ', for user-facing replies, brief progress summaries and explanations unless explicitly requested otherwise. Preserve tool identifiers, original source quotations, arguments and URLs.'
+      system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
     }
     const header = canonicalHeader({
       config,

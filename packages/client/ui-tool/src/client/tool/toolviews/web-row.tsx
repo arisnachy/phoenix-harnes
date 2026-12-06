@@ -21,12 +21,6 @@ import { CONVERSATION_NS as NS } from '../../locale.ts'
 /** Full row props: the toolview runtime share plus the standard locale seat. */
 type WebRowProps = ToolCallViewProps & PropsLocale<'conversation'>
 
-/** web_fetch reads one URL; web_search queries. Titles are figma literals. */
-const WEB_TITLES: Record<string, string> = {
-  web_search: 'Search',
-  web_fetch: 'Fetch',
-}
-
 /**
  * Web row: icon + Search/Fetch · {summary} in the shared ToolRow chrome, with
  * the completed retrieval's web card as the row's collapsed-by-default card
@@ -44,7 +38,7 @@ export function WebRow({ toolName, block, inspect, t }: WebRowProps) {
       toolName={toolName}
       sourceBlock={block}
       icon={icon}
-      title={WEB_TITLES[toolName] ?? model.title}
+      title={toolName === 'web_fetch' ? t('row.webFetch') : t('row.webSearch')}
       summary={model.summary}
       body={null}
       output={model.output}

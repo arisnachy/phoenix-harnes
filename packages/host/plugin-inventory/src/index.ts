@@ -139,13 +139,16 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
     ...(snapshot.strataActive === undefined ? {} : {strataActive:snapshot.strataActive}),
     thinking: snapshot.thinking ?? null,
     ...(snapshot.contextPreferences === undefined ? {} : { contextPreferences: snapshot.contextPreferences }),
+    ...(snapshot.contextCalibration === undefined ? {} : { contextCalibration: snapshot.contextCalibration }),
+    ...(snapshot.calibratingContext === undefined ? {} : { calibratingContext: snapshot.calibratingContext }),
     ...(snapshot.thinkingCapabilities === undefined ? {} : { thinkingCapabilities: snapshot.thinkingCapabilities }),
     phase: snapshot.phase,
     ...(snapshot.installation === undefined ? {} : { installation: { ...snapshot.installation } }),
     ...snapshot.progress === undefined ? {} : { progress: { ...snapshot.progress } },
     ...snapshot.error === undefined ? {} : { error: { ...snapshot.error } },
     catalog: getLocalModelCatalog().map(entry => {
-      const model = applyLocalContextPreference(entry, snapshot.contextPreferences?.[entry.id])
+      const model = applyLocalContextPreference(entry.id === snapshot.selectedModelId && snapshot.calibratedContextWindow !== undefined
+        ? { ...entry, contextWindow: snapshot.calibratedContextWindow } : entry, snapshot.contextPreferences?.[entry.id])
       return {
       id: model.id,
       displayName: model.displayName,
@@ -446,6 +449,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
     const current = local.snapshot()
     if (['installing', 'starting', 'stopping'].includes(current.phase)) return publicLocalSnapshot(current)
     await local.refreshCatalog()
+    await local.refreshContextCalibration?.()
     return publicLocalSnapshot(await local.refreshThinking())
   }
 
@@ -1107,6 +1111,14 @@ export class PluginInventoryGateway extends TypertRemoteService {
    * @param request - Model identity and context preference.
    * @returns Updated sanitized Phoenix Local state.
    */
+  /** Explicit settings-only recalibration of the selected local model. */
+  @Remote('recalibrateLocalModelContext')
+  async recalibrateLocalModelContext(request: { modelId: string }): Promise<PhoenixLocalModelSnapshot> {
+    const local = await this.localModel
+    if (local.refreshContextCalibration === undefined) throw new Error('Context calibration is unavailable.')
+    return publicLocalSnapshot(await local.refreshContextCalibration(true, request.modelId))
+  }
+
   @Remote('setLocalModelContext')
   async setLocalModelContext(request: { modelId: string; preference: 'auto' | 'max' | number }): Promise<PhoenixLocalModelSnapshot> {
     const local = await this.localModel

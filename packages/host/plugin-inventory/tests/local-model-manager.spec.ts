@@ -336,6 +336,87 @@ describe('LocalModelRuntimeManager', () => {
     expect(dependencies.pullOllamaModel).not.toHaveBeenCalled()
   })
 
+  it('calibrates once per artifact and hardware, persists, and allows explicit recheck', async () => {
+    const tag = 'fixture:calibration'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    let key = 'a'.repeat(64)
+    dependencies.contextCalibrationKey = async () => key
+    dependencies.inspectOllamaModel = async () => ({ tag, sizeBytes: 1_000_000_000, estimatedRamBytes: 2_000_000_000,
+      contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512 })
+    const calibrate = vi.fn(async () => ({ key, nativeContext: 262144, maxAllocated: 65536, safeContext: 65536,
+      samples: [{ context: 65536, bytes: 2_000_000_000, vramBytes: 0, freeRam: 4_000_000_000 }],
+      stopReason: 'memory' as const, checkedAt: '2026-12-05T00:00:00.000Z' }))
+    dependencies.calibrateOllamaContext = calibrate
+    let manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.refreshSelectedOllamaContext()
+    await manager.refreshContextCalibration?.()
+    await manager.refreshContextCalibration?.()
+    expect(calibrate).toHaveBeenCalledTimes(1)
+    manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.refreshContextCalibration?.()
+    expect(calibrate).toHaveBeenCalledTimes(1)
+    await manager.refreshContextCalibration?.(true, id)
+    expect(calibrate).toHaveBeenCalledTimes(2)
+    key = 'b'.repeat(64)
+    await manager.refreshContextCalibration?.()
+    expect(calibrate).toHaveBeenCalledTimes(3)
+    expect(manager.snapshot().contextCalibration?.maxAllocated).toBe(65536)
+  })
+
+  it('does not automatically retry an interrupted or unverified calibration on restart', async () => {
+    const tag = 'fixture:calibration-interrupted'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.contextCalibrationKey = async () => 'c'.repeat(64)
+    dependencies.inspectOllamaModel = async () => ({ tag, sizeBytes: 1_000_000_000, estimatedRamBytes: 2_000_000_000,
+      contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512 })
+    const calibrate = vi.fn(async () => { throw new Error('simulated interruption') })
+    dependencies.calibrateOllamaContext = calibrate
+    let manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.refreshSelectedOllamaContext()
+    await manager.refreshContextCalibration?.()
+    manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.refreshContextCalibration?.()
+    expect(calibrate).toHaveBeenCalledTimes(1)
+    expect(manager.snapshot().contextCalibration?.stopReason).toBe('unverified')
+    await expect(manager.refreshContextCalibration?.(true, id)).rejects.toThrow()
+    expect(calibrate).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports an unlinked selection without trying to allocate or download it', async () => {
+    const id = 'qwen3.5-2b-ollama-q4-k-m'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [] })
+    const warm = vi.fn(async () => undefined)
+    dependencies.warmOllamaContext = warm
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    expect(await manager.negotiateOllamaContext?.(id, 16384, new AbortController().signal)).toMatchObject({
+      status: 'blocked', reason: 'model-not-linked', linked: false, requested: 16384,
+    })
+    expect(warm).not.toHaveBeenCalled()
+  })
+
+  it('negotiates beyond 32K, verifies residency, and respects the explicit preference', async () => {
+    const tag = 'fixture:large-recovery'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const initial = { tag, sizeBytes: 2_000_000_000, estimatedRamBytes: 3_000_000_000,
+      contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512 }
+    dependencies.inspectOllamaModel = async () => initial
+    const warm = vi.fn(async () => ({ ...initial, contextWindow: 262144, residentContextWindow: 262144, residentBytes: 6_000_000_000 }))
+    dependencies.warmOllamaContext = warm
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const signal = new AbortController().signal
+    await manager.negotiateOllamaContext?.(id, 262144, signal)
+    expect(warm).toHaveBeenCalledWith(expect.objectContaining({ id, recoveryContextWindow: 262144 }), 262144, signal, 262144)
+    expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(262144)
+    await manager.setContextPreference?.(id, 65536)
+    warm.mockClear()
+    await manager.negotiateOllamaContext?.(id, 131072, signal)
+    expect(warm).not.toHaveBeenCalled()
+    expect(manager.selectedModelMetadata?.()?.recoveryContextWindow).toBe(65536)
+  })
+
   it('accepts verified intermediate context while preserving the preferred larger allocation', async () => {
     const tag = 'fixture:intermediate-context'
     const id = 'ollama:' + tag
@@ -592,4 +673,76 @@ it('publishes the exact installation target and stage, then the completed receip
   expect(manager.beginInstall!(id).installation?.modelId).toBe(id)
   await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe('complete'))
   expect(stages).toEqual(expect.arrayContaining(['runtime-download', 'runtime-extract', 'model-download', 'verifying', 'complete']))
+})
+
+
+describe('independent Ollama download lifecycle', () => {
+  it.each([false, true])('keeps the selected model usable during a second model pull (failure=%s)', async (fail) => {
+    const selected = 'qwen3.5-2b-ollama-q4-k-m'
+    const tag = 'phoenix-test-background:latest'
+    const target = 'ollama:' + tag
+    const { dependencies, readState } = harness({ selectedModelId: selected, installedModelIds: [selected] })
+    let installed = false
+    let releasePull!: () => void
+    const gate = new Promise<void>(resolve => { releasePull = resolve })
+    dependencies.probeOllamaModel = vi.fn(async name => {
+      if (name === tag && !installed) throw new LocalModelRuntimeFault('ollama-model-missing', 'fixture missing')
+    })
+    dependencies.pullOllamaModel = vi.fn(async (_name, progress) => {
+      progress({ receivedBytes: 1, totalBytes: 2 })
+      await gate
+      if (fail) throw new Error('fixture pull failed')
+      installed = true
+    })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const endpoint = await manager.ensureRunning()
+    const release = manager.acquireInference!(selected)
+    try {
+      expect(manager.beginInstall!(target).phase).toBe('running')
+      await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe('model-download'))
+      expect(await manager.ensureRunning()).toBe(endpoint)
+      const concurrent = manager.acquireInference!(selected)
+      concurrent()
+      expect(() => manager.acquireInference!(target)).toThrow()
+      await expect(manager.setDefaultModel(target)).rejects.toMatchObject({ code: 'local-model-busy' })
+    } finally {
+      release()
+      releasePull()
+    }
+    await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe(fail ? 'failed' : 'complete'))
+    expect(manager.snapshot().phase).toBe('running')
+    expect(manager.snapshot().selectedModelId).toBe(selected)
+    expect(readState().selectedModelId).toBe(selected)
+    expect(readState().installedModelIds.includes(target)).toBe(!fail)
+    expect(await manager.ensureRunning()).toBe(endpoint)
+    const again = manager.acquireInference!(selected)
+    again()
+  })
+})
+
+
+it('defers a foreign Ollama resident and retries a stale deferred profile without repeating completed probes', async () => {
+  const tag = 'fixture:deferred-calibration'
+  const id = 'ollama:' + tag
+  const key = 'd'.repeat(64)
+  const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+  dependencies.contextCalibrationKey = async () => key
+  dependencies.inspectOllamaModel = async () => ({
+    tag, sizeBytes: 1_000_000_000, estimatedRamBytes: 2_000_000_000,
+    contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512,
+  })
+  const calibrate = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['calibrateOllamaContext']>>()
+    .mockResolvedValueOnce({ key, nativeContext: 262144, maxAllocated: 0, safeContext: 0,
+      samples: [], stopReason: 'other-resident', checkedAt: new Date(Date.now() - 31_000).toISOString() })
+    .mockResolvedValueOnce({ key, nativeContext: 262144, maxAllocated: 16384, safeContext: 16384,
+      samples: [{ context: 16384, bytes: 2_000_000_000, vramBytes: 0, freeRam: 4_000_000_000 }],
+      stopReason: 'memory', checkedAt: new Date().toISOString() })
+  dependencies.calibrateOllamaContext = calibrate
+  const manager = await createLocalModelRuntimeManager(dependencies)
+  await manager.refreshContextCalibration?.(true, id)
+  expect(manager.snapshot().contextCalibration?.stopReason).toBe('other-resident')
+  await manager.refreshContextCalibration?.()
+  await manager.refreshContextCalibration?.()
+  expect(calibrate).toHaveBeenCalledTimes(2)
+  expect(manager.snapshot().contextCalibration?.safeContext).toBe(16384)
 })

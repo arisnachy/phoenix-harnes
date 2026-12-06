@@ -1,6 +1,6 @@
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { LocalModelRuntimeManager } from './manager.js'
+import type { LocalContextNegotiation, LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
 import { LocalInferenceAdmissionError, localInferenceAdmission, type InferenceAdmissionLease } from './inference-admission.js'
 import { getStrataRuntimeStatus, runStrataBenchmark } from './strata-runtime.ts'
@@ -181,6 +181,7 @@ async function forward(
         })
         return
       }
+      let contextNegotiation: LocalContextNegotiation | void = undefined
       if (request.method === 'POST') {
         const required = Number(new URL(incomingPath, 'http://127.0.0.1').searchParams.get('required_context'))
         const expected = request.headers[PHOENIX_LOCAL_MODEL_HEADER]
@@ -193,7 +194,7 @@ async function forward(
           return
         }
         admission = await localInferenceAdmission.acquire({ profile: { key: expected, reservationBytes: 0 }, signal: clientClosed.signal })
-        await manager.negotiateOllamaContext?.(expected, required, clientClosed.signal)
+        contextNegotiation = await manager.negotiateOllamaContext?.(expected, required, clientClosed.signal)
       } else {
         await manager.refreshSelectedOllamaContext()
       }
@@ -206,6 +207,7 @@ async function forward(
         selectedModelId: selected.id,
         contextWindow: selected.contextWindow,
         maxTokens: selected.maxTokens,
+        ...(selected.localToolCapacity === undefined ? {} : { localToolCapacity: selected.localToolCapacity }),
         ...(selected.backend === 'ollama' ? {
           promptTokensPerChar: nativePromptTokensPerChar(selected.ollamaModel),
           ...(selected.residentBytes === undefined ? {} : { residentBytes: selected.residentBytes }),
@@ -214,6 +216,16 @@ async function forward(
           lastNativePass: getNativeLocalMetrics(selected.ollamaModel),
         } : {}),
         nativeContextWindow: selected.nativeContextWindow,
+        ...(selected.recoveryContextWindow === undefined ? {} : { recoveryContextWindow: selected.recoveryContextWindow }),
+        ...(contextNegotiation === undefined ? {} : { contextNegotiation }),
+        ...(selected.backend !== 'ollama' ? {} : { modelBytes: selected.sizeBytes,
+          kvBytesPerToken: selected.kvBytesPerToken ?? null,
+          contextCalibration: manager.snapshot().contextCalibration === undefined ? null : {
+            maxAllocated: manager.snapshot().contextCalibration?.maxAllocated,
+            safeContext: manager.snapshot().contextCalibration?.safeContext,
+            stopReason: manager.snapshot().contextCalibration?.stopReason,
+          },
+        }),
       })
       return
     }

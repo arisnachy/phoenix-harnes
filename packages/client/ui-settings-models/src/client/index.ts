@@ -273,6 +273,7 @@ type PluginInventoryLocalRemote = {
   setLocalModelMode(request: { mode: PhoenixLocalModelMode }): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
   setDefaultLocalModel(request: { modelId: string }): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
   setLocalModelThinking(request: { thinking: boolean | string | null }): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
+  recalibrateLocalModelContext(request: { modelId: string }): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
   setLocalModelContext(request: { modelId: string; preference: 'auto' | 'max' | number }): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
 }
 
@@ -404,6 +405,7 @@ function localModelClient(ctx: ClientContext): PhoenixLocalModelClient {
     ),
     setMode: async mode => unwrapPluginInventory('setLocalModelMode', await remote().setLocalModelMode({ mode })),
     setThinking: async thinking => unwrapPluginInventory('setLocalModelThinking', await remote().setLocalModelThinking({ thinking })),
+    recalibrateContext: async modelId => unwrapPluginInventory('recalibrateLocalModelContext', await remote().recalibrateLocalModelContext({ modelId })),
     setContextPreference: async (modelId, preference) => unwrapPluginInventory('setLocalModelContext', await remote().setLocalModelContext({ modelId, preference })),
     setDefaultModel: async modelId => unwrapPluginInventory(
       'setDefaultLocalModel',

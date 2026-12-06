@@ -1,8 +1,11 @@
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir, freemem, totalmem } from 'node:os'
-import { admitOllamaGpuContext, retainResidentContext } from './resource-plan.js'
+import { homedir, freemem, totalmem, cpus } from 'node:os'
+import { createHash } from 'node:crypto'
+import { runContextCalibration } from './context-calibration.js'
+import { runToolCalibration } from './tool-calibration.js'
+import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalModelCatalogEntry, LocalThinkingCapabilities } from './types.js'
@@ -217,7 +220,18 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
 }
 
 async function inspectSelectedOllamaModel(tag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined> {
-  const [model] = await inspectOllamaModels([{ name: tag, size: sizeBytes }], 3_500)
+  // Catalog defaults are not the installed artifact size. Read the exact tag
+  // even after a restart (or a model installed outside Phoenix).
+  const installedSize = fetch('http://127.0.0.1:11434/api/tags', {
+    redirect: 'error', signal: AbortSignal.timeout(2000),
+  }).then(async response => {
+    if (!response.ok) return undefined
+    const data = await response.json() as { models?: { name?: string; size?: number }[] }
+    const exact = data.models?.find(entry => typeof entry.name === 'string'
+      && comparableOllamaTag(entry.name) === comparableOllamaTag(tag))
+    return typeof exact?.size === 'number' && Number.isSafeInteger(exact.size) && exact.size > 0 ? exact.size : undefined
+  }).catch(() => undefined)
+  const [model] = await inspectOllamaModels([{ name: tag, size: await installedSize ?? sizeBytes }], 3_500)
   return model
 }
 
@@ -311,6 +325,36 @@ async function inspectOllamaModels(
   return descriptions
 }
 
+// No free-memory value is part of the fingerprint: transient pressure cannot
+// cause another benchmark. Windows uses physical GPU inventory, including old
+// adapters not visible to CUDA. Unsupported platforms retain the previous path.
+let hardwareCalibrationCache: { at: number; value: string } | undefined
+async function ollamaCalibrationKey(tag: string): Promise<string | undefined> {
+  try {
+    if (process.platform !== 'win32') return undefined
+    const now = Date.now()
+    let hardware = hardwareCalibrationCache?.value
+    if (hardware === undefined || now - (hardwareCalibrationCache?.at ?? 0) > 30_000) {
+      const gpu = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        'Get-CimInstance Win32_VideoController | Select-Object Name,PNPDeviceID,AdapterRAM | ConvertTo-Json -Compress'],
+      { windowsHide: true, timeout: 5000, maxBuffer: 65536 })
+      if (gpu.stdout.trim() === '') return undefined
+      const parsed: unknown = JSON.parse(gpu.stdout)
+      const devices = (Array.isArray(parsed) ? parsed : [parsed]).map(item => JSON.stringify(item)).sort()
+      hardware = JSON.stringify([process.platform, process.arch, totalmem(), cpus().map(cpu => cpu.model), devices])
+      hardwareCalibrationCache = { at: now, value: hardware }
+    }
+    const tags = await fetch('http://127.0.0.1:11434/api/tags', { redirect: 'error', signal: AbortSignal.timeout(3000) })
+    if (!tags.ok) return undefined
+    const payload = await tags.json() as { models?: { name?: string; digest?: string }[] }
+    const exact = payload.models?.find(item => typeof item.name === 'string' && comparableOllamaTag(item.name) === comparableOllamaTag(tag))
+    if (typeof exact?.digest !== 'string' || !exact.digest) return undefined
+    return createHash('sha256').update(JSON.stringify([1, hardware, exact.digest])).digest('hex')
+  } catch {
+    return undefined
+  }
+}
+
 /** Verify a bounded context expansion by loading only the exact installed model.
  * No user text, tools, generated tokens or remote traffic are sent.
  * @param model - Current exact model and resource observations.
@@ -321,37 +365,83 @@ async function inspectOllamaModels(
  */
 async function warmOllamaContext(model: LocalModelCatalogEntry, target: number, signal: AbortSignal, minimum = target): Promise<OllamaDiscoveredModel | undefined> {
   if (model.backend !== 'ollama' || model.nativeContextWindow === undefined
-    || target > model.nativeContextWindow || target > 32768 || target < 4096
+    || !Number.isSafeInteger(target) || target > model.nativeContextWindow
+    || target > (model.recoveryContextWindow ?? model.nativeContextWindow) || target < 4096
     || !Number.isSafeInteger(minimum) || minimum < 4096 || minimum > target) return undefined
-  const free = freemem()
+  const tag = model.ollamaModel
   const GiB = 1024 ** 3
-  if (free < 2 * GiB || !Number.isFinite(model.sizeBytes) || model.sizeBytes <= 0) return undefined
-  // A reallocation can reclaim only the measured CPU portion of this exact
-  // resident model. Dedicated GPU memory is evaluated independently.
-  const reclaim = model.residentBytes !== undefined && model.residentVramBytes !== undefined
-    && model.residentVramBytes >= 0 && model.residentVramBytes <= model.residentBytes
-    ? Math.min(model.residentBytes - model.residentVramBytes, totalmem() - free) : 0
-  const cpuCap = resolveAdaptiveLocalContext(model.nativeContextWindow,
-    Math.min(totalmem() * 0.6, free + Math.max(0, reclaim)), model.sizeBytes, model.kvBytesPerToken)
-  const gpuCap = admitOllamaGpuContext(cpuCap, model.nativeContextWindow, model.sizeBytes,
-    free, await ollamaDedicatedGpuFreeBytes(), model, model.kvBytesPerToken)
-  // Preserve the previous preferred allocation when safe, but accept a smaller
-  // measured window if it still satisfies the actual request. No reserve is relaxed.
-  const admitted = Math.min(target, Math.max(model.contextWindow, gpuCap))
-  if (admitted < minimum) return undefined
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(35_000)])
-  const load = await fetch('http://127.0.0.1:11434/api/chat', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model: model.ollamaModel, messages: [], stream: false,
-      options: { num_ctx: admitted }, keep_alive: '2m' }),
-    redirect: 'error', signal: deadline,
-  })
-  if (!load.ok) { await load.body?.cancel(); return undefined }
-  await load.json()
-  signal.throwIfAborted()
-  const observed = await inspectSelectedOllamaModel(model.ollamaModel, model.sizeBytes)
-  if (observed === undefined || observed.nativeContextWindow === undefined
-    || (observed.residentContextWindow ?? 0) < admitted) return undefined
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(45_000)])
+  const plan = async (current: LocalModelCatalogEntry): Promise<number> => {
+    const free = freemem()
+    if (free < 2 * GiB || !Number.isFinite(current.sizeBytes) || current.sizeBytes <= 0) return 0
+    const reclaim = current.residentBytes !== undefined && current.residentVramBytes !== undefined
+      && current.residentVramBytes >= 0 && current.residentVramBytes <= current.residentBytes
+      ? Math.min(current.residentBytes - current.residentVramBytes, totalmem() - free) : 0
+    const cpuCap = resolveAdaptiveLocalContext(current.nativeContextWindow,
+      Math.min(totalmem() * 0.6, free + Math.max(0, reclaim)), current.sizeBytes, current.kvBytesPerToken)
+    const gpuCap = admitOllamaGpuContext(cpuCap, current.nativeContextWindow, current.sizeBytes,
+      free, await ollamaDedicatedGpuFreeBytes(), current, current.kvBytesPerToken)
+    return Math.min(target, Math.max(current.contextWindow, gpuCap, admitMeasuredCpuGrowth(current, free, totalmem())))
+  }
+  const loadVerified = async (context: number): Promise<OllamaDiscoveredModel | undefined> => {
+    deadline.throwIfAborted()
+    const load = await fetch('http://127.0.0.1:11434/api/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: tag, messages: [], stream: false,
+        options: { num_ctx: context }, keep_alive: '2m' }),
+      redirect: 'error', signal: deadline,
+    })
+    if (!load.ok) {
+      await load.body?.cancel()
+      throw new LocalModelRuntimeFault('context-recovery-ollama-http', 'Ollama HTTP ' + String(load.status))
+    }
+    await load.json()
+    deadline.throwIfAborted()
+    const observed = await inspectSelectedOllamaModel(tag, model.sizeBytes)
+    deadline.throwIfAborted()
+    if (observed?.nativeContextWindow === undefined
+      || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)
+      || (observed.residentContextWindow ?? 0) < context) {
+      throw new LocalModelRuntimeFault('context-recovery-residency', 'Ollama no confirmó la ventana solicitada: ' + String(context))
+    }
+    return observed
+  }
+  let admitted = await plan(model)
+  if (admitted < minimum && canBootstrapOllamaContext(model, freemem(), totalmem())) {
+    // Cold estimates may double-charge startup overhead. Verify a small
+    // allocation first, then re-plan from actual resident memory and fresh RAM.
+    // This is request recovery, not a repeated model benchmark.
+    const response = await fetch('http://127.0.0.1:11434/api/ps', {
+      redirect: 'error', signal: AbortSignal.any([deadline, AbortSignal.timeout(3000)]),
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw new LocalModelRuntimeFault('context-recovery-residency-http', 'Ollama /api/ps HTTP ' + String(response.status))
+    }
+    const payload = await response.json() as { models?: unknown[] }
+    // Do not evict or resize another externally owned running model.
+    if (!Array.isArray(payload.models) || payload.models.length !== 0) {
+      throw new LocalModelRuntimeFault('context-recovery-other-resident', 'El inventario de residencia no está vacío o no pudo verificarse.')
+    }
+    if (!canBootstrapOllamaContext(model, freemem(), totalmem())) {
+      throw new LocalModelRuntimeFault('context-recovery-bootstrap-memory', 'La memoria disponible cambió antes de la carga inicial.')
+    }
+    const base = await loadVerified(4096)
+    if (base === undefined) return undefined
+    const measured = { ...model, ...base }
+    admitted = await plan(measured)
+  }
+  if (admitted < minimum) {
+    const free = freemem()
+    const bootstrap = canBootstrapOllamaContext(model, free, totalmem())
+    throw new LocalModelRuntimeFault('context-recovery-admission', JSON.stringify({
+      admitted, minimum, target, freeRamBytes: free, totalRamBytes: totalmem(), modelBytes: model.sizeBytes,
+      kvBytesPerToken: model.kvBytesPerToken ?? null, residentContext: model.residentContextWindow ?? 0,
+      coldBootstrapEligible: bootstrap,
+    }))
+  }
+  const observed = await loadVerified(admitted)
+  if (observed === undefined) return undefined
   return { ...observed, contextWindow: Math.max(admitted, observed.contextWindow),
     maxTokens: Math.max(observed.maxTokens, Math.min(2048, Math.floor(admitted / 8))) }
 }
@@ -447,6 +537,43 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     listOllamaModels: listInstalledOllamaModels,
     inspectOllamaModel: inspectSelectedOllamaModel,
     warmOllamaContext,
+    contextCalibrationKey: ollamaCalibrationKey,
+    calibrateOllamaContext: (model, key, signal) => runContextCalibration(model, key, signal, {
+      freeMemory: freemem, totalMemory: totalmem,
+      residency: async (abort) => {
+        const response = await fetch('http://127.0.0.1:11434/api/ps', { signal: AbortSignal.any([abort, AbortSignal.timeout(3000)]) })
+        if (!response.ok) throw new Error('Ollama residency unavailable')
+        return parseOllamaResidency(await response.json())
+      },
+      load: async (tag, context, abort) => {
+        const response = await fetch('http://127.0.0.1:11434/api/chat', {
+          method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
+          body: JSON.stringify({ model: tag, messages: [], stream: false, options: { num_ctx: context }, keep_alive: '30s' }),
+          signal: AbortSignal.any([abort, AbortSignal.timeout(35_000)]),
+        })
+        if (!response.ok) { await response.body?.cancel(); return false }
+        await response.json()
+        return true
+      },
+    }),
+    calibrateOllamaTools: (model, profile, signal) => runToolCalibration(model, profile, signal, {
+      freeMemory: freemem,
+      residency: async abort => {
+        const response = await fetch('http://127.0.0.1:11434/api/ps', { redirect: 'error', signal: AbortSignal.any([abort, AbortSignal.timeout(3000)]) })
+        if (!response.ok) throw new Error('Ollama residency unavailable')
+        return parseOllamaResidency(await response.json())
+      },
+      call: async (tag, context, prompt, tools, abort) => {
+        const response = await fetch('http://127.0.0.1:11434/api/chat', {
+          method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
+          body: JSON.stringify({ model: tag, messages: [{ role: 'user', content: prompt }], tools, stream: false,
+            think: false, options: { num_ctx: context, num_predict: 256, temperature: 0 }, keep_alive: '30s' }),
+          signal: AbortSignal.any([abort, AbortSignal.timeout(35_000)]),
+        })
+        if (!response.ok) { await response.body?.cancel(); throw new Error('Ollama synthetic call failed') }
+        return response.json() as Promise<unknown>
+      },
+    }),
     enableStrata:true,
     pullOllamaModel,
     deleteOllamaModel: deleteInstalledOllamaModel,

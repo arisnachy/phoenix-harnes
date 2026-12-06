@@ -55,6 +55,10 @@ declare module '@phoenix-ai/cordis' {
 export interface AssembleContext {
   /** Provider resolved for this request after adaptive routing; presentation only, never authorization. */
   requestProvider?: string
+  /** Live, exact-route tool presentation budget; never a grant of permissions. */
+  localToolBudget?: { maxTools: number; maxSchemaChars: number }
+  /** Current human request used for scoped tool presentation, never an authority grant. */
+  incomingUserText?: string
   /**
    * Scope whose providers and waterfall listeners participate. When absent,
    * only global providers and subject-less listeners participate.
