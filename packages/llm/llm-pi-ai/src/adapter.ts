@@ -604,20 +604,19 @@ export class PiAiAdapter extends LlmAdapter {
           textOnlyFallback: fitted.options.system !== options.system,
         }))
       }
-      if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined
-        && (fitted.estimatedTokens > fitted.inputBudgetTokens || (fitted.compacted
-          && (localModel.recoveryContextWindow ?? 0) > model.contextWindow))) {
-        const recoveryOutput = Math.max(desiredMaxOutput, Math.min(options.maxTokens ?? 2048, 2048))
+      if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
+        // The current small-window output cap is not the agent's actual need.
+        // Derive the minimum from the real prompt, tools, history and reply
+        // budget before accepting a compressed or artificially short turn.
+        const agentDiscovery = options.tools?.some(tool => tool.name === 'tool_search' || tool.name === 'run_code') === true
+        const recoveryOutput = Math.max(desiredMaxOutput, Math.min(options.maxTokens ?? 2048, 2048),
+          agentDiscovery ? 2048 : 0)
         const originalEstimate = Math.ceil(estimateGenerateOptionsTokens(options) * 4 * (localModel.promptTokensPerChar ?? 1 / 3.5))
-        // Prefer the full request when a larger live allocation could preserve it.
-        // If the original cannot fit even at the ceiling, recover the fitted turn.
+        const ceiling = localModel.recoveryContextWindow
         const required = minimumPhoenixLocalRecoveryContext(originalEstimate,
-          recoveryOutput, model.contextWindow,
-          localModel.recoveryContextWindow)
-          ?? (fitted.estimatedTokens > fitted.inputBudgetTokens
-            ? minimumPhoenixLocalRecoveryContext(fitted.estimatedTokens,
-              recoveryOutput, model.contextWindow,
-              localModel.recoveryContextWindow) : undefined)
+          recoveryOutput, model.contextWindow, ceiling)
+          ?? minimumPhoenixLocalRecoveryContext(fitted.estimatedTokens,
+            recoveryOutput, model.contextWindow, ceiling)
         const negotiated = required === undefined ? undefined
           : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
         options.signal?.throwIfAborted()
