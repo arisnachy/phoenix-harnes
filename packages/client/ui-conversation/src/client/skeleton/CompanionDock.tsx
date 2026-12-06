@@ -87,8 +87,9 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   }, [open, rows])
   const [drafts, setDrafts] = useState(() => new Map<string, string>())
   const attemptIds = useRef(new Map<string, string>())
-  const [sending, setSending] = useState(false)
-  const sendingRef = useRef(false)
+  const [sendingSessions, setSendingSessions] = useState<ReadonlySet<string>>(() => new Set())
+  const sendingRef = useRef(new Set<string>())
+  const sending = composerSession !== undefined && sendingSessions.has(composerSession)
   type Receipt = { text: string; failed: boolean }
   const [receipts, setReceipts] = useState(() => new Map<string, Receipt>())
   const receipt = composerSession === undefined ? undefined : receipts.get(composerSession)
@@ -144,11 +145,11 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     setReceipt(composerSession)
   }
   const sendMessage = async (): Promise<void> => {
-    if (composerSession === undefined || submitMessage === undefined || sendingRef.current || !draft.trim()) return
+    if (composerSession === undefined || submitMessage === undefined || sendingRef.current.has(composerSession) || !draft.trim()) return
     const session = composerSession
     const instruction = draft.trim()
-    sendingRef.current = true
-    setSending(true)
+    sendingRef.current.add(session)
+    setSendingSessions(new Set(sendingRef.current))
     setReceipt(session)
     try {
       const attemptId = attemptIds.current.get(session)
@@ -167,8 +168,8 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     } catch (cause) {
       setReceipt(session, { text: cause instanceof Error ? cause.message : String(cause), failed: true })
     } finally {
-      sendingRef.current = false
-      setSending(false)
+      sendingRef.current.delete(session)
+      setSendingSessions(new Set(sendingRef.current))
     }
   }
   useEffect(() => {

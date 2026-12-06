@@ -285,6 +285,43 @@ it('retains each conversation receipt when sending from another conversation', a
   expect((view.getByRole('textbox', { name: 'Mensaje para Finix' }) as HTMLTextAreaElement).value).toBe('Primer encargo')
 })
 
+it('keeps another Finix conversation usable while one Host receipt is pending', async () => {
+  const pending = Promise.withResolvers<undefined>()
+  const submitA = vi.fn(async (_text: string, _signal: AbortSignal, _attemptId: string) => { await pending.promise })
+  const submitB = vi.fn(async (_text: string, _signal: AbortSignal, _attemptId: string) => {})
+  const toggle = vi.fn()
+  const a = <CompanionDock open onToggle={toggle} composerSession="pending-a" submitMessage={submitA} />
+  const b = <CompanionDock open onToggle={toggle} composerSession="pending-b" submitMessage={submitB} />
+  const view = render(a)
+  const input = (): HTMLTextAreaElement => {
+    const element = view.getByRole('textbox', { name: 'Mensaje para Finix' })
+    if (!(element instanceof HTMLTextAreaElement)) throw new Error('Expected a Finix textarea')
+    return element
+  }
+  const send = (value: string): void => {
+    fireEvent.change(input(), { target: { value } })
+    fireEvent.click(view.getByRole('button', { name: 'Enviar a Finix' }))
+  }
+  send('Encargo A')
+  expect(input().disabled).toBe(true)
+  view.rerender(b)
+  expect(input().disabled).toBe(false)
+  send('Encargo B')
+  await view.findByText('Solicitud aceptada por el Host.')
+  expect(submitB).toHaveBeenCalledExactlyOnceWith('Encargo B', expect.any(AbortSignal), expect.any(String))
+
+  view.rerender(a)
+  expect(input().value).toBe('Encargo A')
+  expect(input().disabled).toBe(true)
+  expect(view.queryByText('Solicitud aceptada por el Host.')).toBeNull()
+  fireEvent.submit(view.getByRole('form', { name: 'Enviar mensaje directo a Finix' }))
+  expect(submitA).toHaveBeenCalledTimes(1)
+  await act(async () => { pending.resolve(undefined) })
+  await view.findByText('Solicitud aceptada por el Host.')
+  expect(input().disabled).toBe(false)
+  expect(input().value).toBe('')
+})
+
 it('never presents another conversation’s last good Finix result during or after a failed switch', async () => {
   const toggle = vi.fn()
   const loadA = async () => [{
