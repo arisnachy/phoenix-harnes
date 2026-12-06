@@ -74,7 +74,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { CODEX_PROVIDER } from './codex-live-catalog.ts'
 import { codexPlatformFallbackModel, isChatGptAccessJwt, isChatGptAccountJwt } from './codex-platform.ts'
 import { applyMondayCodexMembrane, normalizeCodexToolSchemas, recoverRejectedCodexFunctionSchema, scopeCodexToolsForPaint, normalizeOpenAiFunctionToolPayload, surfaceRejectedCodexSchemaEvent, requiresMondayCodexMembrane, requiresObjectRootFunctionSchemas } from './codex-tool-schema.ts'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalRecoveryContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
 import { toStreamChunks } from './stream.ts'
 import { isNonCodexRecoveryModel } from './provider-recovery.ts'
 
@@ -607,19 +607,20 @@ export class PiAiAdapter extends LlmAdapter {
         }))
       }
       let localNegotiation: PhoenixLocalModelMetadata['contextNegotiation']
+      const canNegotiate = localCompletions && localModel != null && this.config.negotiateLocalContext !== undefined
+      const agentDiscovery = localCompletions && options.tools?.some(tool => tool.name === 'tool_search' || tool.name === 'run_code') === true
+      const explicitShortReply = options.maxTokens !== undefined && options.maxTokens < model.maxTokens
+      const workingOutput = canNegotiate && !explicitShortReply
+        ? Math.max(desiredMaxOutput, agentDiscovery ? 2048 : 0) : desiredMaxOutput
+      // Size the actual scoped, fitted request, not the unbounded raw catalog.
+      // The working minimum is independent of both hardware admission and
+      // the model's architectural ceiling; never pretend a smaller one fits.
+      const workingMinimum = localCompletions
+        ? minimumPhoenixLocalWorkingContext(fitted.estimatedTokens, workingOutput) : undefined
       if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
-        // The current small-window output cap is not the agent's actual need.
-        // Derive the minimum from the real prompt, tools, history and reply
-        // budget before accepting a compressed or artificially short turn.
-        const agentDiscovery = options.tools?.some(tool => tool.name === 'tool_search' || tool.name === 'run_code') === true
-        const recoveryOutput = Math.max(desiredMaxOutput, Math.min(options.maxTokens ?? 2048, 2048),
-          agentDiscovery ? 2048 : 0)
-        const originalEstimate = Math.ceil(estimateGenerateOptionsTokens(options) * 4 * (localModel.promptTokensPerChar ?? 1 / 3.5))
-        const ceiling = localModel.recoveryContextWindow
-        const required = minimumPhoenixLocalRecoveryContext(originalEstimate,
-          recoveryOutput, model.contextWindow, ceiling)
-          ?? minimumPhoenixLocalRecoveryContext(fitted.estimatedTokens,
-            recoveryOutput, model.contextWindow, ceiling)
+        const ceiling = localModel.recoveryContextWindow ?? 32768
+        const required = workingMinimum !== undefined && workingMinimum > model.contextWindow
+          && workingMinimum <= ceiling ? workingMinimum : undefined
         const negotiated = required === undefined ? undefined
           : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
         options.signal?.throwIfAborted()
@@ -629,7 +630,8 @@ export class PiAiAdapter extends LlmAdapter {
           return
         }
       }
-      if (fitted.estimatedTokens > fitted.inputBudgetTokens) {
+      if (fitted.estimatedTokens > fitted.inputBudgetTokens
+        || (canNegotiate && workingMinimum !== undefined && workingMinimum > model.contextWindow)) {
         // Report aggregate request sizes only: useful for diagnosing residual
         // harness bloat without logging private instructions or tool contents.
         const projectedTokens = (request: GenerateOptions): number =>
@@ -649,7 +651,7 @@ export class PiAiAdapter extends LlmAdapter {
           options.provider === 'phoenix-local'
             ? `Phoenix Local: la solicitud requiere aproximadamente ${fitted.estimatedTokens} tokens de entrada. `
               + `Phoenix dispone de ${fitted.inputBudgetTokens} tokens de entrada para este turno (ventana operativa de ${model.contextWindow}). `
-              + 'Revisa el desglose para ver qué ocupa el contexto.' + localDetails
+              + ` Mínimo operativo estimado para este turno: ${workingMinimum ?? 'no calculable'} tokens.` + localDetails
             : `pi-ai request for "${model.id}" still needs ~${fitted.estimatedTokens} input tokens after context fitting; `
               + `the safe input budget is ${fitted.inputBudgetTokens} tokens`,
           CONTEXT_WINDOW_EXCEEDED_CODE,
@@ -738,6 +740,8 @@ export class PiAiAdapter extends LlmAdapter {
         headers: {
           ...requestHeaders(profile.provider, profile.headers),
           ...localModel == null ? {} : { 'x-phoenix-local-model-id': localModel.selectedModelId },
+          ...(localCompletions && workingMinimum !== undefined && workingMinimum <= model.contextWindow
+            ? { 'x-phoenix-local-required-context': String(workingMinimum) } : {}),
           // Only Phoenix Local gets one native Ollama length continuation.
           // Keep explicit short caps (e.g. 64 tokens) authoritative; agent
           // defaults at model capability are eligible too.
