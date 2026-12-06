@@ -1,5 +1,5 @@
 import { Context } from '@phoenix-ai/cordis'
-import { credentialRef } from '@phoenix-ai/dsh-credentials'
+import { credentialRef, originCredentialRef } from '@phoenix-ai/dsh-credentials'
 import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
 import CommandRuntime from '@phoenix-ai/dsh-commands'
 import { describe, expect, it, vi } from 'vitest'
@@ -93,6 +93,38 @@ describe('/secret', () => {
     )
     expect(result?.result).toEqual({ kind: 'error', text: 'Login origin must be HTTPS (loopback HTTP is allowed).' })
     expect(values.size).toBe(0)
+  })
+
+  it('removes all origin-scoped login references without exposing their contents', async () => {
+    const { ctx, agent, values } = await mount()
+    const origin = 'https://example.com'
+    for (const kind of ['account', 'secret', 'autonomous'] as const) {
+      values.set(originCredentialRef(origin, kind), 'synthetic-private-value')
+    }
+    values.set(credentialRef('UNRELATED'), 'keep')
+    const status = await ctx.commands.execute(agent, `/secret login-status ${origin}`, [], new AbortController().signal)
+    expect(status?.result.kind).toBe('success')
+    const removed = await ctx.commands.execute(agent, `/secret login-delete ${origin}`, [], new AbortController().signal)
+    expect(removed?.result).toEqual({ kind: 'success', text: `Login for ${origin} removed.` })
+    expect([...values]).toEqual([[credentialRef('UNRELATED'), 'keep']])
+    expect(JSON.stringify(ctx.sessions.list().flatMap(item => item.events))).not.toContain('synthetic-private-value')
+  })
+
+  it('reports a stable error without echoing provider exceptions or secrets', async () => {
+    const { ctx, agent, values } = await mount()
+    vi.mocked(ctx.credentials.set).mockRejectedValueOnce(new Error('synthetic-provider-secret'))
+    const result = await ctx.commands.execute(agent, '/secret set DEMO_SECRET synthetic-input-secret', [], new AbortController().signal)
+    expect(result?.result).toEqual({ kind: 'error', text: 'Secret DEMO_SECRET could not be updated. Check the vault configuration.' })
+    expect(values.size).toBe(0)
+    expect(JSON.stringify(ctx.sessions.list().flatMap(item => item.events))).not.toContain('synthetic-input-secret')
+    expect(JSON.stringify(result)).not.toContain('synthetic-provider-secret')
+  })
+
+  it('rejects missing secret values without calling storage', async () => {
+    const { ctx, agent } = await mount()
+    const result = await ctx.commands.execute(agent, '/secret set DEMO_SECRET', [], new AbortController().signal)
+    expect(result?.result.kind).toBe('error')
+    expect(ctx.credentials.set).not.toHaveBeenCalled()
   })
 
   it('rejects malformed input without invoking the provider', async () => {

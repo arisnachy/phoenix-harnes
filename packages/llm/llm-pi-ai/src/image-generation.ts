@@ -1439,7 +1439,8 @@ async function proposeLivingTeamNames(ctx: Context, payload: unknown, signal: Ab
   }
   const members: { kind: string; name: string; specialty: string }[] = []
   const seen = new Set<string>()
-  for (const row of payload.members) {
+  const inputMembers: readonly unknown[] = payload.members
+  for (const row of inputMembers) {
     if (typeof row !== 'object' || row === null
       || !('kind' in row) || typeof row.kind !== 'string' || !LIVING_TEAM_IDS.has(row.kind)
       || seen.has(row.kind) || !('name' in row) || !teamText(row.name, 48)

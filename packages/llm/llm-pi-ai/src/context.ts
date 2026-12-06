@@ -141,7 +141,7 @@ function compactSchemaForPressure(value: unknown): unknown {
   const compacted = Object.fromEntries(Object.entries(value).flatMap(([key, child]) => {
     if (SCHEMA_DECORATION_KEYS.has(key)) return []
     if (maps.has(key) && typeof child === 'object' && child !== null && !Array.isArray(child)) {
-      return [[key, Object.fromEntries(Object.entries(child).map(([name, schema]) => [name, compactSchemaForPressure(schema)]))]]
+      return [[key, Object.fromEntries(Object.entries(child as Record<string, unknown>).map(([name, schema]) => [name, compactSchemaForPressure(schema)]))]]
     }
     return [[key, children.has(key) ? compactSchemaForPressure(child) : child]]
   }))
@@ -471,8 +471,12 @@ function fitPhoenixLocalHeadroom(
 function compactLocalObservation(message: Message, proactive = false): Message {
   if (message.source.kind !== 'plugin' || message.source.plugin !== '@phoenix-ai/dsh-system-prompt') return message
   const source = message.source as { form?: unknown; sections?: unknown }
-  if (source.form !== 'snapshot' || !Array.isArray(source.sections)
-    || !source.sections.every(section => section && typeof section.name === 'string' && typeof section.text === 'string')) return message
+  if (source.form !== 'snapshot' || !Array.isArray(source.sections)) return message
+  const sections: readonly unknown[] = source.sections
+  if (!sections.every((section): section is { name: string; text: string } =>
+    typeof section === 'object' && section !== null
+    && 'name' in section && typeof section.name === 'string'
+    && 'text' in section && typeof section.text === 'string')) return message
   const retrieval: Record<string, string> = {
     'hardness:humanos-self-model': 'phoenix_self_assess / system_runtime_inspect',
     'hardness:reality-context': 'phoenix_reality_now',
@@ -482,9 +486,13 @@ function compactLocalObservation(message: Message, proactive = false): Message {
   const block = message.content[0]
   if (message.content.length !== 1 || block?.type !== 'text') return message
   let projected = block.text
-  for (const section of source.sections as { name: string; text: string }[]) {
-    if (!Object.hasOwn(retrieval, section.name) || section.text.length <= (proactive ? 700 : 2400) || !projected.includes(section.text)) continue
-    const note = '[Large observation ' + section.name + ' retained in durable history. For current facts, discover the relevant authorized tool by exact name with tool_search or use it directly: ' + retrieval[section.name] + '. Read only the necessary fields when supported; do not infer omitted facts.]'
+  for (const section of sections) {
+    const tool = retrieval[section.name]
+    if (!Object.hasOwn(retrieval, section.name) || tool === undefined
+      || section.text.length <= (proactive ? 700 : 2400) || !projected.includes(section.text)) continue
+    const note = `[Large observation ${section.name} retained in durable history. `
+      + `For current facts, discover the relevant authorized tool by exact name with tool_search or use it directly: ${tool}. `
+      + 'Read only the necessary fields when supported; do not infer omitted facts.]'
     projected = projected.replace(section.text, () => note)
   }
   return projected === block.text ? message : { ...message, content: [{ type: 'text', text: projected }] }
