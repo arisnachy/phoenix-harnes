@@ -20,6 +20,7 @@ interface FakeWatchFileControl {
 }
 
 interface FakeStatGate {
+  path: string
   started: PromiseWithResolvers<undefined>
   release: PromiseWithResolvers<undefined>
 }
@@ -52,8 +53,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...actual,
     async stat(...args: Parameters<typeof actual.stat>) {
-      const gate = watcherHarness.statGates.shift()
-      if (gate !== undefined) {
+      const gate = watcherHarness.statGates[0]
+      if (gate !== undefined && args[0] === gate.path) {
+        watcherHarness.statGates.shift()
         gate.started.resolve(undefined)
         await gate.release.promise
       }
@@ -375,12 +377,13 @@ describe('skill-filesystem watcher failures', () => {
     expect(first.closeCalls).toBeGreaterThan(0)
   })
 
-  it('closes an opening watcher when disposal wins the mode probe', async () => {
+  it.each(['root', 'catalog'] as const)('rejects discovery when disposal wins the %s probe', async (probe) => {
     const home = await tempDir('skill-watch-probe-dispose')
     const root = join(home, '.dsh/skills')
     await writeSkill(root, 'racing-skill')
     watcherHarness.deferredReady = 1
     const statGate: FakeStatGate = {
+      path: probe === 'root' ? root : join(home, '.openclaw/skills'),
       started: Promise.withResolvers<undefined>(),
       release: Promise.withResolvers<undefined>(),
     }
@@ -406,8 +409,8 @@ describe('skill-filesystem watcher failures', () => {
 
     await expect(discovery).rejects.toThrow('skill-filesystem watcher disposed')
     await disposal
-    expect(watcherHarness.watchers).toHaveLength(1)
-    expect(watcherHarness.watchers[0]?.closeCalls).toBeGreaterThan(0)
+    expect(watcherHarness.watchers).toHaveLength(probe === 'root' ? 1 : 0)
+    for (const watcher of watcherHarness.watchers) expect(watcher.closeCalls).toBeGreaterThan(0)
     disposeProvider()
   })
 
