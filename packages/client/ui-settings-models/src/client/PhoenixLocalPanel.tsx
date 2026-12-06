@@ -35,7 +35,7 @@ export interface PhoenixLocalModelCatalogEntry {
 
 export interface PhoenixLocalModelSnapshot {
   readonly contextPreferences?: Readonly<Record<string, 'auto' | 'max' | number>>
-  readonly contextCalibration?: { readonly nativeContext: number; readonly maxAllocated: number; readonly safeContext: number; readonly checkedAt: string; readonly stopReason: 'native' | 'memory' | 'unverified' | 'budget'; readonly samples: readonly { context: number; bytes: number; vramBytes: number; freeRam: number }[]; readonly tools?: { readonly status: 'attempted' | 'completed' | 'unsupported'; readonly maxTools: number; readonly maxSchemaChars: number; readonly checkedAt: string; readonly levels: readonly { count: number; passed: number; total: number; promptTokens: number; schemaChars: number; elapsedMs: number }[] } }
+  readonly contextCalibration?: { readonly nativeContext: number; readonly maxAllocated: number; readonly safeContext: number; readonly checkedAt: string; readonly stopReason: 'native' | 'memory' | 'unverified' | 'budget' | 'other-resident'; readonly samples: readonly { context: number; bytes: number; vramBytes: number; freeRam: number }[]; readonly tools?: { readonly status: 'attempted' | 'completed' | 'unsupported'; readonly maxTools: number; readonly maxSchemaChars: number; readonly checkedAt: string; readonly levels: readonly { count: number; passed: number; total: number; promptTokens: number; schemaChars: number; elapsedMs: number }[] } }
   readonly calibratingContext?: boolean
   readonly thinking?: boolean | string | null
   readonly thinkingCapabilities?: { readonly values: readonly (boolean | string)[]; readonly default: boolean | string | null }
@@ -154,10 +154,14 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   useEffect(() => {
     const stage = snapshot?.installation?.stage
     const activeInstall = stage !== undefined && stage !== 'complete' && stage !== 'failed'
-    if (!busy && !activeInstall && (snapshot === undefined || !TRANSIENT_PHASES.has(snapshot.phase))) return
-    const timer = window.setInterval(() => { void refresh(false) }, 1000)
+    const deferred = snapshot?.contextCalibration?.stopReason === 'other-resident'
+    const calibrating = snapshot?.calibratingContext === true
+    if (!busy && !activeInstall && !deferred && !calibrating
+      && (snapshot === undefined || !TRANSIENT_PHASES.has(snapshot.phase))) return
+    const timer = window.setInterval(() => { void refresh(false) }, deferred && !calibrating ? 5000 : 1000)
     return () => { window.clearInterval(timer) }
-  }, [refresh, busy, snapshot?.phase, snapshot?.installation?.stage])
+  }, [refresh, busy, snapshot?.phase, snapshot?.installation?.stage,
+    snapshot?.calibratingContext, snapshot?.contextCalibration?.stopReason])
 
   const selected = useMemo(() => {
     if (snapshot === undefined) return undefined
@@ -521,7 +525,12 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                 <span>{t('contextMeasured')}: {snapshot.contextCalibration.maxAllocated.toLocaleString()} tokens</span>
                 <span>{t('contextSafe')}: {snapshot.contextCalibration.safeContext.toLocaleString()} tokens</span>
                 <span>{new Date(snapshot.contextCalibration.checkedAt).toLocaleString()} · {t('contextAllocationOnly')}</span>
-                {snapshot.contextCalibration.tools !== undefined && <>
+                <span>{t(snapshot.contextCalibration.stopReason === 'other-resident' ? 'contextOtherResident'
+                  : snapshot.contextCalibration.stopReason === 'memory' ? 'contextMemoryLimited'
+                    : snapshot.contextCalibration.stopReason === 'budget' ? 'contextBudgetLimited'
+                      : snapshot.contextCalibration.stopReason === 'native' ? 'contextNativeReached' : 'contextUnverified')}</span>
+                {snapshot.contextCalibration.tools?.status === 'attempted' && <span>{t('toolCalibrationPending')}</span>}
+                {snapshot.contextCalibration.tools !== undefined && snapshot.contextCalibration.tools.status !== 'attempted' && <>
                   <span>{t('toolCalibrationMeasured')}: {snapshot.contextCalibration.tools.maxTools.toLocaleString()}</span>
                   <span>{t('toolCalibrationSynthetic')}</span>
                   {snapshot.contextCalibration.tools.levels.map(level => <span key={level.count}>{level.count}: {level.passed}/{level.total} · {level.promptTokens.toLocaleString()} tokens · {(level.elapsedMs / 1000).toFixed(1)}s</span>)}

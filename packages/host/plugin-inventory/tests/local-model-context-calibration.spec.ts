@@ -34,7 +34,8 @@ describe('measured local context calibration', () => {
       totalMemory: () => 16 * GiB, freeMemory: () => 8 * GiB, load,
       residency: async () => new Map([['foreign:latest', { residentBytes: GiB, residentVramBytes: 0, residentContextWindow: 4096 }]]),
     })
-    expect(result).toBeUndefined()
+    expect(result).toMatchObject({ stopReason: 'other-resident', maxAllocated: 0, safeContext: 0 })
+    expect(isContextCalibration(result)).toBe(true)
     expect(load).not.toHaveBeenCalled()
   })
 

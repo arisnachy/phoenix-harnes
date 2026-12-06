@@ -27,7 +27,7 @@ export function isContextCalibration(value: unknown): value is LocalContextCalib
     && positive(p.nativeContext) && nonnegative(p.maxAllocated) && nonnegative(p.safeContext)
     && p.safeContext <= p.maxAllocated && p.maxAllocated <= p.nativeContext
     && typeof p.checkedAt === 'string' && Number.isFinite(Date.parse(p.checkedAt))
-    && ['native', 'memory', 'unverified', 'budget'].includes(p.stopReason ?? '')
+    && ['native', 'memory', 'unverified', 'budget', 'other-resident'].includes(p.stopReason ?? '')
     && Array.isArray(p.samples) && p.samples.length <= 12
     && p.samples.every(s => s !== null && typeof s === 'object' && positive(s.context) && positive(s.bytes)
       && nonnegative(s.vramBytes) && s.vramBytes <= s.bytes && nonnegative(s.freeRam)
@@ -76,7 +76,10 @@ export async function runContextCalibration(model: LocalModelCatalogEntry, key: 
   let stopReason: LocalContextCalibration['stopReason'] = 'budget'
   try {
     let residents = await io.residency(deadline)
-    if ([...residents.keys()].some(name => name !== tag)) return undefined
+    if ([...residents.keys()].some(name => name !== tag)) {
+      return { key, nativeContext: native, maxAllocated, safeContext, samples,
+        stopReason: 'other-resident', checkedAt: new Date().toISOString() }
+    }
     let resident = residents.get(tag)
     let target = Math.min(native, 4096)
     for (let step = 0; step < 11; step++) {
@@ -111,7 +114,7 @@ export async function runContextCalibration(model: LocalModelCatalogEntry, key: 
       }
       if (!await io.load(model.ollamaModel, target, deadline)) { stopReason = 'unverified'; break }
       residents = await io.residency(deadline)
-      if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'unverified'; break }
+      if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'other-resident'; break }
       resident = residents.get(tag)
       const actual = resident?.residentContextWindow
       const actualBytes = resident?.residentBytes
