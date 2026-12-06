@@ -28,7 +28,9 @@ export function planLocalOllamaResources(
     && resident >= minimum && resident <= ceiling
     && (model.residentBytes ?? 0) > 0
   return {
-    contextTokens: !moderate && model.preferredContextWindow !== undefined
+    contextTokens: !pressure && model.measuredContextWindow !== undefined
+      ? Math.max(minimum, Math.min(ceiling, model.measuredContextWindow))
+      : !moderate && model.preferredContextWindow !== undefined
       ? Math.max(minimum, Math.min(ceiling, model.preferredContextWindow))
       : reuse ? resident : minimum,
     keepAlive: pressure ? '2m' : moderate ? '10m' : '30m',
