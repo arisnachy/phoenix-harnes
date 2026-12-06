@@ -123,6 +123,7 @@ export async function runContextCalibration(
   let maxAllocated = 0
   let safeContext = 0
   let upperBound = native
+  let nextProbeCap = native
   let stopReason: LocalContextCalibration['stopReason'] = 'budget'
   try {
     let residents = await io.residency(deadline)
@@ -134,11 +135,11 @@ export async function runContextCalibration(
     let target = Math.min(native, 4096)
     for (let step = 0; step < 11; step++) {
       deadline.throwIfAborted()
-      const free = io.freeMemory()
+      let free = io.freeMemory()
       const existing = resident?.residentContextWindow ?? 0
       const bytes = resident?.residentBytes ?? 0
       const vram = resident?.residentVramBytes
-      if (existing >= target && bytes > 0 && vram !== undefined && existing <= native) {
+      if (existing >= target && bytes > 0 && vram !== undefined && existing <= upperBound) {
         if (!samples.some(s => s.context === existing)) {
           // Residency alone does not prove a usable allocation. Verify it with
           // the same short generation probe used for newly allocated contexts.
@@ -151,8 +152,9 @@ export async function runContextCalibration(
           const verifiedVram = resident?.residentVramBytes
           if (resident?.residentContextWindow !== existing || !positive(verifiedBytes)
             || !nonnegative(verifiedVram) || verifiedVram > verifiedBytes) { stopReason = 'unverified'; break }
+          free = io.freeMemory()
           samples.push({ context: existing, bytes: verifiedBytes, vramBytes: verifiedVram,
-            freeRam: Math.max(0, Math.floor(io.freeMemory())) })
+            freeRam: Math.max(0, Math.floor(free)) })
         }
         maxAllocated = Math.max(maxAllocated, existing)
         if (samples.some(s => s.context === existing && s.freeRam >= reserve)) safeContext = Math.max(safeContext, existing)
@@ -179,7 +181,7 @@ export async function runContextCalibration(
       } else if (last !== undefined && vram === 0 && positive(model.kvBytesPerToken)) {
         admitted = Math.max(0, target - existing) * model.kvBytesPerToken * 1.5 + 512 * 1024 ** 2 <= free - reserve
       }
-      target = Math.min(upperBound, target)
+      target = Math.min(upperBound, nextProbeCap, target)
       // The native limit is the search ceiling, not a license to allocate unsafe RAM.
       // For a measured CPU allocation, evaluate the largest affordable step instead
       // of stopping when the next doubling is too expensive.
@@ -192,10 +194,16 @@ export async function runContextCalibration(
           : Math.max(32_768, observed * 1.5, (metadata ?? 0) * 0.75)
         if (perToken !== undefined) {
           const candidate = highestAffordableContext(native, existing, free - reserve - 256 * 1024 ** 2, perToken)
-          target = Math.min(upperBound, candidate)
+          target = Math.min(upperBound, nextProbeCap, candidate)
           admitted = target > existing
         }
       }
+      // A rejected allocation can remain resident. Only permit an exact-model downgrade under safe RAM.
+      if (existing > upperBound && positive(bytes) && nonnegative(vram) && vram <= bytes) {
+        target = Math.min(upperBound, nextProbeCap)
+        admitted = target >= Math.min(native, 4096) && target < existing
+      }
+      target = Math.min(target, nextProbeCap)
       if (!Number.isFinite(free) || free < reserve || !admitted || target > upperBound || (bytes > 0 && vram === undefined)
         || (bytes === 0 && model.sizeBytes + GiB > free - reserve)) {
         stopReason = 'memory'; break
@@ -207,9 +215,11 @@ export async function runContextCalibration(
         residents = await io.residency(deadline)
         if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'other-resident'; break }
         resident = residents.get(tag)
-        if ((resident?.residentContextWindow ?? 0) > upperBound) { stopReason = 'unverified'; break }
         if (upperBound <= safeContext || upperBound < Math.min(native, 4096)) { stopReason = 'unverified'; break }
-        target = Math.min(upperBound, Math.max(Math.min(native, 4096), safeContext + 4096))
+        // Bisect the remaining interval instead of descending one step at a time.
+        const midpoint = Math.floor((safeContext + upperBound) / 2 / 4096) * 4096
+        nextProbeCap = Math.min(upperBound, Math.max(Math.min(native, 4096), safeContext + 4096, midpoint))
+        target = nextProbeCap
         continue
       }
       residents = await io.residency(deadline)
@@ -218,7 +228,7 @@ export async function runContextCalibration(
       const actual = resident?.residentContextWindow
       const actualBytes = resident?.residentBytes
       const actualVram = resident?.residentVramBytes
-      if (!positive(actual) || actual < target || actual > native || !positive(actualBytes)
+      if (!positive(actual) || actual < target || actual > upperBound || !positive(actualBytes)
         || !nonnegative(actualVram) || actualVram > actualBytes) {
         stopReason = 'unverified'; break
       }
@@ -230,7 +240,9 @@ export async function runContextCalibration(
       if (after >= reserve) safeContext = Math.max(safeContext, actual)
       if (after < reserve) { stopReason = 'memory'; break }
       if (actual === native) { stopReason = 'native'; break }
-      target = Math.min(native, actual * 2)
+      if (actual >= upperBound) { stopReason = 'unverified'; break }
+      nextProbeCap = upperBound
+      target = Math.min(upperBound, actual * 2)
     }
   } catch {
     if (signal.aborted) return undefined
