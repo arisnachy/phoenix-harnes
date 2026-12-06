@@ -323,6 +323,27 @@ it('keeps another Finix conversation usable while one Host receipt is pending', 
   expect(input().value).toBe('')
 })
 
+it('starts a different conversation at the latest result without moving readers during same-chat refreshes', async () => {
+  const toggle = vi.fn()
+  const loader = (title: string) => async (): Promise<readonly FinixOutput[]> => [{
+    id: title, title, status: 'completed', recentHistory: [{ status: 'completed', summary: title + ' summary' }],
+  }]
+  const view = render(<CompanionDock open onToggle={toggle} composerSession="feed-a" loadOutput={loader('First A')} />)
+  await view.findByText('First A summary')
+  const log = view.getByRole('log')
+  Object.defineProperties(log, { scrollHeight: { value: 600 }, clientHeight: { value: 120 } })
+  log.scrollTop = 30
+  fireEvent.scroll(log)
+  view.rerender(<CompanionDock open onToggle={toggle} composerSession="feed-a" loadOutput={loader('Second A')} />)
+  await view.findByText('Second A summary')
+  expect(log.scrollTop).toBe(30)
+
+  view.rerender(<CompanionDock open onToggle={toggle} composerSession="feed-b" loadOutput={loader('First B')} />)
+  await view.findByText('First B summary')
+  expect(view.queryByText('Second A summary')).toBeNull()
+  expect(log.scrollTop).toBe(600)
+})
+
 it('does not interrupt the active Finix feed when another conversation receives a receipt', async () => {
   const receiptA = Promise.withResolvers<undefined>()
   const feedB = Promise.withResolvers<readonly FinixOutput[]>()

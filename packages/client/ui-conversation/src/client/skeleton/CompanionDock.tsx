@@ -61,9 +61,10 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   }, [available, open])
   const feed = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Reading older messages affects only the currently open conversation.
     if (open) follow.current = true
-  }, [open])
+  }, [composerSession, open])
   const [name, setName] = useState(readCompanionName)
   const [editingName, setEditingName] = useState(false)
   const [draftName, setDraftName] = useState(name)
