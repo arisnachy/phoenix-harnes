@@ -103,7 +103,7 @@ export function highestAffordableContext(native: number, current: number, availa
 }
 
 /** Probe bounded local allocations once, retaining the last safe observation.
- * No user prompts, tools, model downloads, external requests, or persistent preference changes.
+ * Only synthetic local probes; no user prompts, downloads, external requests, or preference changes.
  * @param model - Exact installed model with native metadata.
  * @param key - Artifact, runtime and hardware fingerprint.
  * @param signal - Manager lifecycle cancellation.
@@ -118,7 +118,7 @@ export async function runContextCalibration(
   const native = model.nativeContextWindow
   const tag = comparableOllamaTag(model.ollamaModel)
   const reserve = Math.max(2 * GiB, io.totalMemory() * 0.1)
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(90_000)])
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(240_000)])
   const samples: Sample[] = []
   let maxAllocated = 0
   let safeContext = 0
@@ -140,16 +140,27 @@ export async function runContextCalibration(
       const vram = resident?.residentVramBytes
       if (existing >= target && bytes > 0 && vram !== undefined && existing <= native) {
         if (!samples.some(s => s.context === existing)) {
-          samples.push({ context: existing, bytes, vramBytes: vram, freeRam: Math.max(0, Math.floor(free)) })
+          // Residency alone does not prove a usable allocation. Verify it with
+          // the same short generation probe used for newly allocated contexts.
+          if (free < reserve || vram < 0 || vram > bytes) { stopReason = 'memory'; break }
+          if (!await io.load(model.ollamaModel, existing, deadline)) { stopReason = 'unverified'; break }
+          residents = await io.residency(deadline)
+          if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'other-resident'; break }
+          resident = residents.get(tag)
+          const verifiedBytes = resident?.residentBytes
+          const verifiedVram = resident?.residentVramBytes
+          if (resident?.residentContextWindow !== existing || !positive(verifiedBytes)
+            || !nonnegative(verifiedVram) || verifiedVram > verifiedBytes) { stopReason = 'unverified'; break }
+          samples.push({ context: existing, bytes: verifiedBytes, vramBytes: verifiedVram,
+            freeRam: Math.max(0, Math.floor(io.freeMemory())) })
         }
         maxAllocated = Math.max(maxAllocated, existing)
         if (samples.some(s => s.context === existing && s.freeRam >= reserve)) safeContext = Math.max(safeContext, existing)
-        if (existing === native) { stopReason = 'native'; break }
+        if (existing === native) { stopReason = safeContext === native ? 'native' : 'memory'; break }
         if (free < reserve) { stopReason = 'memory'; break }
         target = Math.min(native, existing * 2)
       }
-      // Until real CPU growth is measured, use the existing conservative planner.
-      // After two verified CPU points, use observed growth plus a 35% margin.
+      // Bootstrap with metadata; refine the CPU memory slope from verified receipts.
       const cpu = samples.filter(s => s.vramBytes === 0).sort((a, b) => a.context - b.context)
       const first = cpu[0], last = cpu.at(-1)
       let admitted = target <= model.contextWindow
