@@ -96,6 +96,8 @@ export interface PhoenixLocalModelMetadata {
   localToolCapacity?: { maxTools: number; maxSchemaChars: number }
   /** Host-owned candidate ceiling, not a guarantee of current allocation. */
   recoveryContextWindow?: number
+  /** Sanitized outcome of the Host's context allocation negotiation. */
+  contextNegotiation?: { status: 'blocked' | 'confirmed'; reason: string; requested: number; freeRamBytes: number; detail?: string }
 }
 
 /** Constructor options for {@link PiAiAdapter}: the two resolution hooks the plugin owns. */
@@ -604,6 +606,7 @@ export class PiAiAdapter extends LlmAdapter {
           textOnlyFallback: fitted.options.system !== options.system,
         }))
       }
+      let localNegotiation: PhoenixLocalModelMetadata['contextNegotiation']
       if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
         // The current small-window output cap is not the agent's actual need.
         // Derive the minimum from the real prompt, tools, history and reply
@@ -620,6 +623,7 @@ export class PiAiAdapter extends LlmAdapter {
         const negotiated = required === undefined ? undefined
           : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
         options.signal?.throwIfAborted()
+        if (negotiated?.selectedModelId === localModel.selectedModelId) localNegotiation = negotiated.contextNegotiation
         if (negotiated?.selectedModelId === localModel.selectedModelId && negotiated.contextWindow > model.contextWindow) {
           yield* this.streamWithSnapshot(options, snapshot, liveReasoning, recoveredSchema, recoveredModel, negotiated, true)
           return
@@ -630,11 +634,16 @@ export class PiAiAdapter extends LlmAdapter {
         // harness bloat without logging private instructions or tool contents.
         const projectedTokens = (request: GenerateOptions): number =>
           Math.ceil(estimateGenerateOptionsTokens(request) * 4 * (localModel?.promptTokensPerChar ?? 1 / 3.5))
+        const negotiationDetail = localNegotiation?.status === 'blocked'
+          ? ` Ampliación a ${localNegotiation.requested} rechazada por el Host: ${localNegotiation.reason}.`
+            + ` RAM libre: ${(localNegotiation.freeRamBytes / 1024 ** 3).toFixed(2)} GiB.`
+            + (localNegotiation.detail === undefined ? '' : ` ${localNegotiation.detail}`)
+          : ''
         const localDetails = options.provider === 'phoenix-local'
           ? ' Desglose estimado: instrucciones ' + projectedTokens({ ...fitted.options, messages: [], tools: [] })
             + ', mensajes/contexto ' + projectedTokens({ ...fitted.options, system: '', tools: [] })
             + ', esquemas de herramientas ' + projectedTokens({ ...fitted.options, system: '', messages: [] })
-            + ' tokens. No se ha cambiado de modelo ni eliminado el acceso autorizado a herramientas.'
+            + ' tokens. No se ha cambiado de modelo ni eliminado el acceso autorizado a herramientas.' + negotiationDetail
           : ''
         throw new LlmError(
           options.provider === 'phoenix-local'
