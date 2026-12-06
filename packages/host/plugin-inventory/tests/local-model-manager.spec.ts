@@ -384,6 +384,27 @@ describe('LocalModelRuntimeManager', () => {
     expect(calibrate).toHaveBeenCalledTimes(2)
   })
 
+  it('negotiates beyond 32K, verifies residency, and respects the explicit preference', async () => {
+    const tag = 'fixture:large-recovery'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const initial = { tag, sizeBytes: 2_000_000_000, estimatedRamBytes: 3_000_000_000,
+      contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512 }
+    dependencies.inspectOllamaModel = async () => initial
+    const warm = vi.fn(async () => ({ ...initial, contextWindow: 262144, residentContextWindow: 262144, residentBytes: 6_000_000_000 }))
+    dependencies.warmOllamaContext = warm
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const signal = new AbortController().signal
+    await manager.negotiateOllamaContext?.(id, 262144, signal)
+    expect(warm).toHaveBeenCalledWith(expect.objectContaining({ id, recoveryContextWindow: 262144 }), 262144, signal, 262144)
+    expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(262144)
+    await manager.setContextPreference?.(id, 65536)
+    warm.mockClear()
+    await manager.negotiateOllamaContext?.(id, 131072, signal)
+    expect(warm).not.toHaveBeenCalled()
+    expect(manager.selectedModelMetadata?.()?.recoveryContextWindow).toBe(65536)
+  })
+
   it('accepts verified intermediate context while preserving the preferred larger allocation', async () => {
     const tag = 'fixture:intermediate-context'
     const id = 'ollama:' + tag
