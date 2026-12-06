@@ -45,7 +45,8 @@ export function readApprovedOpenClawPluginTools(): ApprovedPluginTool[] {
     const tools: ApprovedPluginTool[] = []
     for (const entry of payload.allowed) {
       const record = obj(entry)
-      const pair = { pluginId: String(record.pluginId ?? ''), toolName: String(record.toolName ?? '') }
+      if (typeof record.pluginId !== 'string' || typeof record.toolName !== 'string') continue
+      const pair = { pluginId: record.pluginId, toolName: record.toolName }
       const key = pair.pluginId + ':' + pair.toolName
       if (valid(pair) && !unique.has(key)) { unique.add(key); tools.push(pair) }
     }
@@ -184,7 +185,7 @@ export function registerOpenClawPluginTools(ctx: Context): void {
       }, additionalProperties: false },
       render: (_args, value) => [{ type: 'text' as const, text: value.approved_tools_json }],
     },
-    async execute() { return { approved_tools_json: JSON.stringify(readApprovedOpenClawPluginTools()) } },
+    execute() { return Promise.resolve({ approved_tools_json: JSON.stringify(readApprovedOpenClawPluginTools()) }) },
     presentCall: () => ({ card: 'generic', kind: 'read', title: 'Available OpenClaw plugin tools' }),
   }))
   ctx.tools.register(defineTool({
