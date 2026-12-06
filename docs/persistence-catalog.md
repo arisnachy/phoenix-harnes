@@ -105,7 +105,7 @@ Sources: [`packages/core/session/src/types.ts:345`](../packages/core/session/src
 'agent/fenix-consult': { readonly turn: number; readonly evidenceId: string; readonly teammateName: string }
 ```
 
-Source: [`packages/subagent/tool-agent-team/src/index.ts:185`](../packages/subagent/tool-agent-team/src/index.ts)
+Source: [`packages/subagent/tool-agent-team/src/index.ts:191`](../packages/subagent/tool-agent-team/src/index.ts)
 
 <a id="agentinboxspliced--log-only"></a>
 

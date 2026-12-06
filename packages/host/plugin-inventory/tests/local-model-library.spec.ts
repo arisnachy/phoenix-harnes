@@ -31,7 +31,8 @@ describe('local model library', () => {
   it('uses a fixed origin and does not send credentials', async () => {
     const fetcher = vi.fn(async (_url: URL | RequestInfo, _init?: RequestInit) => new Response('[]'))
     await searchLocalLibrary({ source:'huggingface',query:'qwen' },fetcher as typeof fetch)
-    expect(String(fetcher.mock.calls[0]?.[0])).toContain('https://huggingface.co/api/models?')
+    const firstCallUrl = fetcher.mock.calls[0]?.[0]
+    expect(typeof firstCallUrl === 'string' ? firstCallUrl : String(firstCallUrl)).toContain('https://huggingface.co/api/models?')
     await expect(searchLocalLibrary({ source:'ollama',query:'',family:'../evil' },fetcher as typeof fetch)).rejects.toThrow()
   })
 
