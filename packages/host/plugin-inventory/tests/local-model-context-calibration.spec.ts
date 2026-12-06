@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { admitCalibratedContext, highestAffordableContext, isContextCalibration,
-  needsContextCalibration, runContextCalibration } from '../src/local-model/context-calibration.js'
+  needsContextCalibration, runContextCalibration, runFunctionalContextProbe } from '../src/local-model/context-calibration.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -9,6 +9,36 @@ const model: LocalModelCatalogEntry = { id: 'ollama:calibration:test', displayNa
   sizeBytes: GiB, estimatedRamBytes: 2 * GiB, kvBytesPerToken: 16384, recommended: false }
 
 describe('measured local context calibration', () => {
+  it('measures a working floor from actual probe receipts rather than the maximum allocation', async () => {
+    let context = 16384
+    const residentBytes = () => GiB + context * 16384
+    const probe = vi.fn(async (_tag: string, target: number) => {
+      context = target
+      return { passed: true, inputTokens: 3581, outputTokens: 20 }
+    })
+    const profile = { key: 'a'.repeat(64), nativeContext: 262144, maxAllocated: 16384, safeContext: 16384,
+      samples: [{ context: 16384, bytes: GiB + 16384 * 16384, vramBytes: 0, freeRam: 4 * GiB }],
+      stopReason: 'memory' as const, checkedAt: new Date().toISOString() }
+    const io = {
+      totalMemory: () => 16 * GiB,
+      freeMemory: () => 4 * GiB,
+      residency: async () => new Map([[model.ollamaModel, {
+        residentBytes: residentBytes(), residentVramBytes: 0, residentContextWindow: context,
+      }]]),
+      load: vi.fn(async () => true), workingProbe: probe,
+    }
+    const result = await runFunctionalContextProbe(model, profile, new AbortController().signal, io)
+    expect(result).toMatchObject({ status: 'passed', context: 8192, inputTokens: 3581, outputTokens: 20 })
+    expect(probe.mock.calls.map(call => call[1])).toEqual([4096, 8192])
+    expect(isContextCalibration({ ...profile, workingProbe: result })).toBe(true)
+    expect(isContextCalibration({ ...profile, workingProbe: { ...result, context: 4096 } })).toBe(false)
+    const blocked = await runFunctionalContextProbe(model, profile, new AbortController().signal, {
+      ...io, freeMemory: () => GiB,
+    })
+    expect(blocked.status).toBe('deferred')
+    expect(probe).toHaveBeenCalledTimes(2)
+  })
+
   it('does not stop at 32K when an intermediate step fits the observed Qwen memory slope', () => {
     const context = highestAffordableContext(262144, 32768, (2.83 - 2) * GiB - 256 * 1024 ** 2, 34816 * 1.5)
     expect(context).toBe(40960)
