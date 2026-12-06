@@ -10,8 +10,18 @@ import type {
 } from '@phoenix-ai/dsh-attachment'
 import { CallId, createMessage, createUserMessage, OFFLOADED_IMAGE_TEXT } from '@phoenix-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, Message } from '@phoenix-ai/dsh-llm'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, toPiContext } from '../src/context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalRecoveryContext, toPiContext } from '../src/context.ts'
 import { toPiAssistant } from '../src/replay.ts'
+
+describe('local recovery window sizing', () => {
+  it('admits intermediate windows for any task without weakening reserves', () => {
+    expect(minimumPhoenixLocalRecoveryContext(5918, 2048, 4096)).toBe(12288)
+    expect(minimumPhoenixLocalRecoveryContext(3000, 512, 4096)).toBe(8192)
+    expect(minimumPhoenixLocalRecoveryContext(11702, 2048, 4096)).toBe(20480)
+    expect(minimumPhoenixLocalRecoveryContext(50000, 2048, 4096)).toBeUndefined()
+    expect(minimumPhoenixLocalRecoveryContext(5918, 2048, 32768)).toBeUndefined()
+  })
+})
 
 const ref: ImageAttachmentRef = {
   attachmentId: AttachmentId(`sha256:${'a'.repeat(64)}`),

@@ -445,6 +445,29 @@ export function resolvePhoenixLocalMaxOutput(contextWindow: number, desiredMaxOu
   return Math.max(1, Math.min(Math.floor(desiredMaxOutput), Math.floor(contextWindow / 4)))
 }
 
+/** Find the smallest recovery window that fits the complete local budget.
+ * Keep the same reserves as actual admission; never round every task up to 16K.
+ * @param estimatedInput - Fitted input estimate including schemas and history.
+ * @param desiredMaxOutput - Reserved response budget for the next attempt.
+ * @param current - Current operational window.
+ * @returns Request-sized recovery target, or undefined outside the bounded recovery range.
+ */
+export function minimumPhoenixLocalRecoveryContext(estimatedInput: number, desiredMaxOutput: number, current: number): number | undefined {
+  if (!Number.isFinite(estimatedInput) || estimatedInput < 0 || !Number.isFinite(current)
+    || !Number.isFinite(desiredMaxOutput) || desiredMaxOutput < 1) return undefined
+  for (let window = Math.max(4096, (Math.floor(current / 4096) + 1) * 4096); window <= 32768; window += 4096) {
+    if (estimatedInput <= phoenixLocalInputBudget(window, desiredMaxOutput)) return window
+  }
+  return undefined
+}
+
+function phoenixLocalInputBudget(capacity: number, desiredMaxOutput: number): number {
+  const responseTokens = resolvePhoenixLocalMaxOutput(capacity, desiredMaxOutput)
+  const safetyReserve = Math.min(PI_CONTEXT_SAFETY_TOKENS, Math.floor(capacity / 4))
+  const framingReserve = Math.min(512, Math.floor(capacity / 8))
+  return Math.max(1, capacity - safetyReserve - framingReserve - responseTokens)
+}
+
 /** Fit the local request before passing it to the OpenAI-compatible transport. */
 function fitPhoenixLocalHeadroom(
   options: GenerateOptions,
@@ -454,13 +477,10 @@ function fitPhoenixLocalHeadroom(
   tokensPerChar = 1 / 3.5,
 ): ContextBudgetFit {
   const capacity = Math.max(1, Math.floor(contextWindow))
-  const responseTokens = resolvePhoenixLocalMaxOutput(capacity, desiredMaxOutput)
-  const safetyReserve = Math.min(PI_CONTEXT_SAFETY_TOKENS, Math.floor(capacity / 4))
-  const framingReserve = Math.min(512, Math.floor(capacity / 8))
   return {
     options,
     estimatedTokens: Math.ceil(estimateGenerateOptionsTokens(options) * ESTIMATED_CHARS_PER_TOKEN * tokensPerChar),
-    inputBudgetTokens: Math.max(1, capacity - safetyReserve - framingReserve - responseTokens),
+    inputBudgetTokens: phoenixLocalInputBudget(capacity, desiredMaxOutput),
     compacted,
   }
 }

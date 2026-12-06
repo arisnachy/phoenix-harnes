@@ -52,7 +52,7 @@ export interface LocalModelRuntimeManagerDependencies {
   /** Only the Host can enumerate, download or remove models at loopback Ollama. */
   listOllamaModels?(): Promise<OllamaDiscoveredModel[]>
   inspectOllamaModel?(modelTag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined>
-  warmOllamaContext?(model: LocalModelCatalogEntry, target: number, signal: AbortSignal): Promise<OllamaDiscoveredModel | undefined>
+  warmOllamaContext?(model: LocalModelCatalogEntry, target: number, signal: AbortSignal, minimum?: number): Promise<OllamaDiscoveredModel | undefined>
   enableStrata?: boolean
   pullOllamaModel?(tag: string, onProgress: (progress: { receivedBytes: number; totalBytes?: number }) => void): Promise<void>
   deleteOllamaModel?(tag: string): Promise<void>
@@ -218,11 +218,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
       const ceiling = typeof preference === 'number' ? Math.min(preference, model.nativeContextWindow) : model.nativeContextWindow
       if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling || minimum > 32768) return
       const target = Math.min(ceiling, 32768, Math.max(16384, Math.ceil(minimum / 4096) * 4096))
-      const observed = await this.dependencies.warmOllamaContext(model, target, signal)
+      const observed = await this.dependencies.warmOllamaContext(model, target, signal, minimum)
       signal.throwIfAborted()
       if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== modelId
         || comparableOllamaTag(observed.tag) !== comparableOllamaTag(model.ollamaModel)
-        || (observed.residentContextWindow ?? 0) < target) return
+        || (observed.residentContextWindow ?? 0) < minimum) return
       registerOllamaCandidate(model.ollamaModel, observed)
       this.publish(this.current)
     } finally {
