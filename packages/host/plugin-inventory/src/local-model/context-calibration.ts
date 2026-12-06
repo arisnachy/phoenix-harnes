@@ -124,6 +124,14 @@ export async function runContextCalibration(
       const cpu = samples.filter(s => s.vramBytes === 0).sort((a, b) => a.context - b.context)
       const first = cpu[0], last = cpu.at(-1)
       let admitted = target <= model.contextWindow
+      if (bytes === 0) {
+        // Start at the highest preflight-admissible cold context, not the
+        // architectural maximum if the weights and KV cache cannot fit.
+        const perToken = positive(model.kvBytesPerToken) ? model.kvBytesPerToken * 1.5 : 512 * 1024
+        const available = free - reserve - Math.ceil(model.sizeBytes * 1.15) - GiB - 256 * 1024 ** 2
+        target = Math.min(upperBound, highestAffordableContext(native, 0, available, perToken))
+        admitted = target >= Math.min(native, 4096)
+      }
       if (first !== undefined && last !== undefined && last.context > first.context && last.bytes >= first.bytes && vram === 0) {
         const observed = (last.bytes - first.bytes) / (last.context - first.context)
         const perToken = Math.max(4096, model.kvBytesPerToken ?? 0, observed * 1.35)
@@ -131,6 +139,7 @@ export async function runContextCalibration(
       } else if (last !== undefined && vram === 0 && positive(model.kvBytesPerToken)) {
         admitted = Math.max(0, target - existing) * model.kvBytesPerToken * 1.5 + 512 * 1024 ** 2 <= free - reserve
       }
+      target = Math.min(upperBound, target)
       // The native limit is the search ceiling, not a license to allocate unsafe RAM.
       // For a measured CPU allocation, evaluate the largest affordable step instead
       // of stopping when the next doubling is too expensive.
@@ -158,6 +167,7 @@ export async function runContextCalibration(
         residents = await io.residency(deadline)
         if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'other-resident'; break }
         resident = residents.get(tag)
+        if ((resident?.residentContextWindow ?? 0) > upperBound) { stopReason = 'unverified'; break }
         if (upperBound <= safeContext || upperBound < Math.min(native, 4096)) { stopReason = 'unverified'; break }
         target = Math.min(upperBound, Math.max(Math.min(native, 4096), safeContext + 4096))
         continue
