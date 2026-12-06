@@ -27,7 +27,7 @@ import type { CodeSdkLanguage } from './code-mode.ts'
 import { renderToolsSdk } from './ts-types.ts'
 import type { ToolSdkSchema } from './ts-types.ts'
 import { renderToolsSdkPy } from './py-types.ts'
-import { parsePublicNavigation, PUBLIC_BROWSER_NAVIGATE } from './public-navigation.ts'
+import { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE } from './public-navigation.ts'
 
 export { parsePublicNavigation, PUBLIC_BROWSER_NAVIGATE, type PublicNavigationRequest } from './public-navigation.ts'
 
@@ -97,6 +97,7 @@ const LOCAL_DISCOVERY_DOMAINS: readonly { words: RegExp; names: RegExp; preferre
     names: /phoenix_(?:task|watch|wake|routine)_/u, preferred: [] },
   { words: /\b(?:red local|local network|router|wifi|wi-fi|dispositivos?|devices?)\b/u, names: /network|router|device/u, preferred: [] },
   { words: /\b(?:buscar en internet|busca en internet|navegar en internet|navegar por internet|browse the internet|web search|search the web|investigar en internet)\b/u, names: /web_search|search_web/u, preferred: ['web_search'] },
+  { words: /\b(?:noticias|titulares|news|headlines|leer pagina|read page|web_fetch)\b/u, names: /web_search|search_web|web_fetch|browser.*(?:navigate|read_page)/u, preferred: ['web_search', 'web_fetch'] },
 ]
 
 /** Rank only the caller's already visible catalog. Exact matches win;
@@ -138,16 +139,24 @@ function localInitialCapability(text: string): readonly string[] {
   if (/\b(?:que|cuales|what|which)\b/u.test(query)
     && /\b(?:phoenix|herramientas?|capacidades?|tools|capabilities)\b/u.test(query)
     && /\b(?:puedes|puede|tienes|usar|can|available|have)\b/u.test(query)) return ['system_runtime_inspect']
+  // General web-reading intent, not a catalog of newspaper names. Offer only
+  // registered scoped tools; keep discovery available and execute nothing here.
+  if (/\b(?:navega(?:r)?|entra(?:r)?|abre|abrir|visita(?:r)?|consulta(?:r)?|busca(?:r)?|investiga(?:r)?|navigate|open|visit|search|research)\b/u.test(query)
+    && /\b(?:noticias|titulares|news|headlines|resumen|resume|summari[sz]e|pagina web|sitio web|website)\b/u.test(query)) {
+    return /https?:\/\//u.test(query) ? ['web_fetch', 'web_search'] : ['web_search', 'web_fetch']
+  }
   const matched = LOCAL_DISCOVERY_DOMAINS.filter(domain => domain.words.test(query) && domain.preferred.length > 0)
   const [first] = matched
   return matched.length === 1 && first !== undefined ? first.preferred.slice(0, 1) : []
 }
 
 const PUBLIC_WEB_SEARCH = 'web_search'
+const PUBLIC_WEB_FETCH = 'web_fetch'
 
 interface PublicNavigation {
   readonly url?: string
-  phase: 'start' | 'address-found' | 'settled'
+  readonly reading?: true
+  phase: 'start' | 'address-found' | 'read' | 'settled'
 }
 
 /** Local discovery changes model presentation, never execution permissions. */
@@ -1089,8 +1098,10 @@ export class ToolRuntime extends Service {
       const text = message.content.every(block => block.type === 'text')
         ? message.content.map(block => block.text).join(' ')
         : ''
+      const reading = this.nativeImageFirst.has(agent) ? undefined : parsePublicReading(text)
       const navigation = this.nativeImageFirst.has(agent) ? undefined : parsePublicNavigation(text)
-      if (navigation === undefined) this.publicNavigationByScope.delete(agent)
+      if (reading !== undefined) this.publicNavigationByScope.set(agent, { ...reading, reading: true, phase: 'start' })
+      else if (navigation === undefined) this.publicNavigationByScope.delete(agent)
       else this.publicNavigationByScope.set(agent, { ...navigation, phase: 'start' })
     })
     // image_generation owns Codex -> local -> free. Once the attempt settles,
@@ -1106,6 +1117,13 @@ export class ToolRuntime extends Service {
       if (navigation === undefined) return
       const view = this.view(exec.agent)
       if (this.publicNavigationTool(view, navigation) !== exec.name) return
+      if (navigation.reading) {
+        // A browser receipt is not article evidence. Attempt one scoped text
+        // retrieval even if opening the page failed; never loop on discovery.
+        navigation.phase = exec.name === PUBLIC_BROWSER_NAVIGATE && view.visible.has(PUBLIC_WEB_FETCH)
+          ? 'read' : 'settled'
+        return
+      }
       navigation.phase = exec.name === PUBLIC_WEB_SEARCH && !result.isError && view.visible.has(PUBLIC_BROWSER_NAVIGATE)
         ? 'address-found'
         : 'settled'
@@ -1129,6 +1147,12 @@ export class ToolRuntime extends Service {
       text: ({ scope, requestProvider }) => {
         const navigation = this.focusedPublicNavigation(scope, requestProvider)
         if (navigation === undefined) return ''
+        if (navigation.reading) {
+          const next = this.publicNavigationTool(this.view(scope, requestProvider), navigation)
+          if (next === PUBLIC_BROWSER_NAVIGATE) return `Open the exact public URL ${JSON.stringify(navigation.url)} with ${PUBLIC_BROWSER_NAVIGATE}. The human also wants a summary, not merely a navigation receipt. Continue to read the source after the browser attempt.`
+          if (next === PUBLIC_WEB_FETCH) return `Use ${PUBLIC_WEB_FETCH} once with url ${JSON.stringify(navigation.url)} to retrieve the actual page text for the original summary request. This is the scoped read-only alternative to browser navigation. Do not search for another tool or invent headlines.`
+          return 'Answer the original public-page summary request in the user’s language using only actual retrieved content. Include source links and dates when observed. A browser receipt alone is not article evidence. If the available content is insufficient, state the exact blocker and any partial findings. Do not claim success or repeat failed calls.'
+        }
         if (navigation.phase === 'settled') {
           return 'Report the verified result of the website request or explain the concrete blocker. A search result alone does not confirm that a page opened.'
         }
@@ -1608,6 +1632,10 @@ export class ToolRuntime extends Service {
   private publicNavigationTool(view: ToolView, navigation: PublicNavigation): string | undefined {
     const browser = view.visible.has(PUBLIC_BROWSER_NAVIGATE)
     if (navigation.phase === 'settled') return undefined
+    if (navigation.reading) {
+      if (navigation.phase === 'start' && browser) return PUBLIC_BROWSER_NAVIGATE
+      return view.visible.has(PUBLIC_WEB_FETCH) ? PUBLIC_WEB_FETCH : undefined
+    }
     if (navigation.phase === 'address-found') return browser ? PUBLIC_BROWSER_NAVIGATE : undefined
     if (browser && navigation.url !== undefined) return PUBLIC_BROWSER_NAVIGATE
     return view.visible.has(PUBLIC_WEB_SEARCH) ? PUBLIC_WEB_SEARCH : undefined
@@ -1634,7 +1662,7 @@ export class ToolRuntime extends Service {
       && view.visible.has(TOOL_SEARCH_NAME) && incomingUserText !== undefined) {
       const initial = localInitialCapability(incomingUserText)
         .filter(name => view.visible.has(name) && !isMcpToolName(name))
-      if (initial.length > 0) this.searchMcpTools({ names: initial, limit: 1 }, scope, requestProvider)
+      if (initial.length > 0) this.searchMcpTools({ names: initial, limit: initial.length }, scope, requestProvider)
     }
     // Defer costly native MCP schemas in native and both. Both retains its
     // complete Code Mode SDK and nested execution capabilities, so no tool

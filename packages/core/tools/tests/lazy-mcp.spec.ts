@@ -10,6 +10,7 @@ import type { CodeRunRequest, CodeRunResult } from '@phoenix-ai/dsh-code-runtime
 import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
 import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
 import ToolRuntime, { type ToolDefinition } from '@phoenix-ai/dsh-tools'
+import { parsePublicReading } from '../src/public-navigation.ts'
 
 const signal = new AbortController().signal
 
@@ -512,6 +513,23 @@ describe('PHOENIX Local capability-aware discovery', () => {
     expect(executed).toMatchObject({ isError: false, value: 'ran:spreadsheet_edit' })
   })
 
+  it.each(['navega a diariolibre y dime las noticias mas relevantes con un pqequeno resumen',
+    'visita BBC y resume las noticias', 'open https://example.com and summarize the website',
+    'consulta el periódico local y dame las noticias'])('offers general web reading tools without executing them: %s', async (request) => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    let executions = 0
+    for (const name of ['web_search', 'web_fetch']) ctx.tools.register({ ...tool(name),
+      execute: () => { executions++; return Promise.resolve('ok') } })
+    ctx.tools.register(tool('unrelated_tool'))
+    try {
+      const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: request } as Parameters<typeof ctx.systemPrompt.assemble>[0])
+      expect(assembly.tools.map(item => item.name)).toEqual(expect.arrayContaining(['web_search', 'web_fetch', 'tool_search']))
+      expect(assembly.tools.map(item => item.name)).not.toContain('unrelated_tool')
+      expect(executions).toBe(0)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('preselects a small native Windows capability without executing anything or changing cloud presentation', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })
@@ -663,6 +681,62 @@ describe('PHOENIX Local public-navigation focus', () => {
       }])
       expect(agent.session.events.filter(event => event.type === 'turn/end').at(-1)?.data.reason)
         .toEqual({ kind: 'completed' })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('recognizes a known website summary without capturing unrelated mixed actions', () => {
+    expect(parsePublicReading('entra en listin diario y dime las noticias mas relevantes con un pequeno resumen'))
+      .toEqual({ url: 'https://listindiario.com/', language: 'es' })
+    expect(parsePublicReading('entra a listin diario y dime las noticias mas relevantes con un pequeno resumen'))
+      .toEqual({ url: 'https://listindiario.com/', language: 'es' })
+    expect(parsePublicReading('Open https://example.com/ and summarize the page'))
+      .toEqual({ url: 'https://example.com/', language: 'en' })
+    expect(parsePublicReading('Abre Listín Diario y envía un correo')).toBeUndefined()
+    expect(parsePublicReading('Abre Listín Diario y resume las noticias y borra un archivo')).toBeUndefined()
+    expect(parsePublicReading('Abre Listín Diario')).toBeUndefined()
+  })
+
+  it.each([false, true])('keeps the public summary objective and retrieves source text after browser failure=%s', async (fails) => {
+    const navigateName = 'mcp__phoenix_browser__navigate'
+    const url = 'https://listindiario.com/'
+    const adapter = new NavigationAdapter([
+      { tool: { name: navigateName, arguments: { url } } },
+      { tool: { name: 'web_fetch', arguments: { url } } },
+      { text: 'Resumen de la portada: titular de prueba.' },
+    ])
+    const ctx = await mountAgentLoop(adapter)
+    const attempts: string[] = []
+    ctx.tools.register({
+      ...tool(navigateName, 'Open a public URL'),
+      parameters: { type: 'object', properties: { url: { type: 'string' } } },
+      execute: async () => {
+        attempts.push(navigateName)
+        if (fails) throw new Error('Browser unavailable')
+        return JSON.stringify({ status: 'verified', requestedUrl: url, observedUrl: url })
+      },
+    })
+    ctx.tools.register({
+      ...tool('web_fetch', 'Fetch public page text'),
+      parameters: { type: 'object', properties: { url: { type: 'string' } } },
+      execute: async () => { attempts.push('web_fetch'); return 'Titular de prueba; fuente: ' + url },
+    })
+    ctx.tools.register(tool('web_search', 'Search the web'))
+    ctx.tools.register(tool('mcp__other__unrelated', 'Unrelated tool'))
+    const agent = ctx.agentLoop.create(SessionId('public-reading-' + String(fails)), {
+      provider: 'phoenix-local', model: 'navigation-test',
+    })
+    try {
+      const idle = waitForIdle(ctx, agent)
+      agent.followup(message('entra en listin diario y dime las noticias mas relevantes con un pequeno resumen', { kind: 'user' }))
+      await idle
+      expect(adapter.requests.map(request => request.tools?.map(item => item.name) ?? []))
+        .toEqual([[navigateName], ['web_fetch'], []])
+      expect(attempts).toEqual([navigateName, 'web_fetch'])
+      expect(adapter.requests[1]?.system).toContain('original summary request')
+      expect(adapter.requests[2]?.system).toContain('only actual retrieved content')
+      expect(JSON.stringify(adapter.requests[2]?.messages)).toContain('Titular de prueba')
     } finally {
       await ctx.fiber.dispose()
     }
