@@ -490,6 +490,57 @@ it.each(['paused', 'failed'] as const)('runs a manually resumed %s direct messag
   }
 })
 
+it('wakes a persisted Finix mission when the owner selects Run now', async () => {
+  const store = new MemoryProactivityStore()
+  const execute = vi.fn(async () => ({ summary: 'Respuesta sintética' }))
+  const seed = new ProactivityEngine(store, { execute })
+  const task = await seed.create({
+    title: 'Misión sintética', instruction: 'Revisar notas sintéticas', createdBy: 'user',
+    runAt: new Date(Date.now() + 3_600_000).toISOString(), recurrence: { kind: 'interval', everyMs: 3_600_000 },
+    targetAgentId: 'kira-run-now', delivery: 'work', executionPolicy: 'companion-local',
+  })
+  const engine = new ProactivityEngine(store, { execute })
+  type Reply = { ok: true; value: { id: string; status: string; nextRunAt: string } } | { ok: false }
+  let dispatch: (endpoint: string, input: unknown) => Promise<Reply> = async () => {
+    throw new Error('Finix RPC handler not registered')
+  }
+  const ctx = {
+    get: (key: string) => key === 'connection' ? {
+      rpc: { handle: (_route: string, handler: typeof dispatch) => {
+        dispatch = handler
+        return async () => {}
+      } },
+    } : undefined,
+    on: () => () => {},
+    logger: { warn: () => {} },
+  } as never
+  const scanFinished = Promise.withResolvers<void>()
+  const originalRunDue = engine.runDue.bind(engine)
+  vi.spyOn(engine, 'runDue').mockImplementationOnce(async now => {
+    const result = await originalRunDue(now)
+    scanFinished.resolve()
+    return result
+  })
+  const dispose = installProactivityRuntime(ctx, engine, 3_600_000)
+  try {
+    await scanFinished.promise
+    expect(execute).not.toHaveBeenCalled()
+    const receipt = await dispatch('run-now', { id: task.id })
+    expect(receipt).toMatchObject({ ok: true, value: { id: task.id, status: 'scheduled' } })
+    await vi.waitFor(async () => {
+      expect((await engine.get(task.id))?.history).toHaveLength(1)
+    }, { timeout: 250, interval: 5 })
+    expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      instruction: 'Revisar notas sintéticas',
+      task: expect.objectContaining({ id: task.id, targetAgentId: 'kira-run-now' }),
+    }))
+    expect((await engine.get(task.id))?.status).toBe('scheduled')
+    expect((await engine.get(task.id))?.history[0]).toMatchObject({ status: 'completed', summary: 'Respuesta sintética' })
+  } finally {
+    dispose()
+  }
+})
+
 it('keeps the delivered Finix result visible while preparing the next occurrence', async () => {
   let failPreparation = false
   const engine = new ProactivityEngine(new MemoryProactivityStore(), {

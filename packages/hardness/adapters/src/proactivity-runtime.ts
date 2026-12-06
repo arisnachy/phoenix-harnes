@@ -706,7 +706,11 @@ function installProactivityRpc(connection: HostConnectionHandle,
       if (endpoint === 'run-now') {
         const id = parseScheduledTaskId(input)
         if (!tasks.some(task => task.id === id)) return rpcFailure('scheduled task not found')
-        return { ok: true, value: taskView(await engine.runNow(id)) }
+        const updated = await engine.runNow(id)
+        // Persist the new schedule before waking the coalescing Finix pump.
+        if (updated.executionPolicy === 'companion-local'
+          && updated.status === 'scheduled' && Date.parse(updated.nextRunAt) <= Date.now()) wakeFinix()
+        return { ok: true, value: taskView(updated) }
       }
       if (endpoint === 'pause' || endpoint === 'resume' || endpoint === 'cancel') {
         const id = parseScheduledTaskId(input)
