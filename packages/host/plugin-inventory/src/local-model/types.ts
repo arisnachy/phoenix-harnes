@@ -33,6 +33,8 @@ interface LocalModelMetadata {
   contextWindow: number
   /** Explicit allocation target, already bounded by the admitted context. */
   preferredContextWindow?: number
+  /** Context backed by measured allocation receipts and fresh memory admission. */
+  measuredContextWindow?: number
   /** Maximum candidate for request recovery, distinct from current live admission. */
   recoveryContextWindow?: number
   /** Smallest window passing the versioned local functional benchmark. */
