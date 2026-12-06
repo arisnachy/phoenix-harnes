@@ -102,3 +102,27 @@ export function retainResidentContext(
   const growth = perToken === undefined ? 0 : Math.floor(headroom / perToken / 4096) * 4096
   return Math.max(coldContext, Math.min(nativeContext, window + growth))
 }
+
+/** Extend a measured CPU-only allocation by incremental KV cost instead of
+ * charging its already resident weights a second time. Unknown geometry is
+ * never interpreted as free capacity; the same live RAM reserve still applies.
+ * @param model - Exact selected Ollama catalog and resident observation.
+ * @param free - Fresh available RAM in bytes.
+ * @param total - Total physical host RAM in bytes.
+ * @returns Additional admitted window, or zero when evidence is insufficient.
+ */
+export function admitMeasuredCpuGrowth(model: LocalModelCatalogEntry, free: number, total: number): number {
+  if (model.backend !== 'ollama' || model.residentVramBytes !== 0
+    || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0
+    || !Number.isSafeInteger(model.residentContextWindow) || !Number.isSafeInteger(model.nativeContextWindow)
+    || !Number.isFinite(model.residentBytes) || (model.residentBytes ?? 0) <= 0
+    || !Number.isFinite(model.kvBytesPerToken) || (model.kvBytesPerToken ?? 0) <= 0) return 0
+  const resident = model.residentContextWindow ?? 0
+  const native = model.nativeContextWindow ?? 0
+  if (resident < 4096 || resident > native) return 0
+  const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
+  if (free < reserve) return 0
+  const perToken = Math.max(32768, model.kvBytesPerToken ?? 0)
+  const growth = Math.floor(Math.max(0, free - reserve - 256 * 1024 ** 2) / perToken / 4096) * 4096
+  return Math.min(native, resident + growth)
+}

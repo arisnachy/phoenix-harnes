@@ -5,7 +5,7 @@ import { homedir, freemem, totalmem, cpus } from 'node:os'
 import { createHash } from 'node:crypto'
 import { runContextCalibration } from './context-calibration.js'
 import { runToolCalibration } from './tool-calibration.js'
-import { admitOllamaGpuContext, retainResidentContext } from './resource-plan.js'
+import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalModelCatalogEntry, LocalThinkingCapabilities } from './types.js'
@@ -220,7 +220,18 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
 }
 
 async function inspectSelectedOllamaModel(tag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined> {
-  const [model] = await inspectOllamaModels([{ name: tag, size: sizeBytes }], 3_500)
+  // Catalog defaults are not the installed artifact size. Read the exact tag
+  // even after a restart (or a model installed outside Phoenix).
+  const installedSize = fetch('http://127.0.0.1:11434/api/tags', {
+    redirect: 'error', signal: AbortSignal.timeout(2000),
+  }).then(async response => {
+    if (!response.ok) return undefined
+    const data = await response.json() as { models?: { name?: string; size?: number }[] }
+    const exact = data.models?.find(entry => typeof entry.name === 'string'
+      && comparableOllamaTag(entry.name) === comparableOllamaTag(tag))
+    return typeof exact?.size === 'number' && Number.isSafeInteger(exact.size) && exact.size > 0 ? exact.size : undefined
+  }).catch(() => undefined)
+  const [model] = await inspectOllamaModels([{ name: tag, size: await installedSize ?? sizeBytes }], 3_500)
   return model
 }
 
@@ -370,7 +381,8 @@ async function warmOllamaContext(model: LocalModelCatalogEntry, target: number, 
     free, await ollamaDedicatedGpuFreeBytes(), model, model.kvBytesPerToken)
   // Preserve the previous preferred allocation when safe, but accept a smaller
   // measured window if it still satisfies the actual request. No reserve is relaxed.
-  const admitted = Math.min(target, Math.max(model.contextWindow, gpuCap))
+  const residentCap = admitMeasuredCpuGrowth(model, free, totalmem())
+  const admitted = Math.min(target, Math.max(model.contextWindow, gpuCap, residentCap))
   if (admitted < minimum) return undefined
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(35_000)])
   const load = await fetch('http://127.0.0.1:11434/api/chat', {
