@@ -321,7 +321,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
             const active = selected?.id === model.id
             const canDeleteOllama = model.backend === 'ollama' && installedOllamaIds.has(model.id) && client.removeFromOllama !== undefined
             return <div key={model.id} className={styles['managedRow']} data-selected={active}>
-              <button type="button" className={styles['installedRow']} aria-pressed={active}
+              <button type="button" className={styles['installedRow']} aria-label={model.displayName} aria-pressed={active}
                 disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
                 onClick={() => {
                   setConfirmUninstall(false)
