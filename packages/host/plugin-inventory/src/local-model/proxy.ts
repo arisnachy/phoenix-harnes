@@ -412,15 +412,23 @@ async function forward(
       }
       releaseInference = manager.acquireInference?.(startedRuntime.selectedModelId)
     }
-    // A stopped GGUF worker may have been restarted with less memory while
-    // this request waited. Decline the old fit before the worker sees it.
+    // Managed backends can reopen with a smaller context while the request
+    // waits. Read their current limits before dispatching the previously fit turn.
+    const managedChat = (selected.backend === 'llama-server' || isStrata)
+      && request.method === 'POST' && route === '/chat/completions'
+    const startedModel = managedChat ? manager.selectedModelMetadata?.() ?? getLocalModel(startedRuntime.selectedModelId) : selected
+    if (managedChat && (startedModel?.id !== selected.id || startedModel.backend !== selected.backend)) {
+      jsonResponse(response, 409, { error: {
+        message: 'Phoenix Local cambió de modelo mientras se iniciaba. Reintenta la solicitud.',
+        type: 'phoenix_local_model_mismatch',
+      } })
+      return
+    }
     const fittedContextHeader = request.headers[PHOENIX_LOCAL_CONTEXT_WINDOW_HEADER]
-    if (selected.backend === 'llama-server' && request.method === 'POST' && route === '/chat/completions'
+    if (managedChat && startedModel !== undefined
       && typeof fittedContextHeader === 'string' && /^\d+$/u.test(fittedContextHeader)) {
       const fittedContextWindow = Number(fittedContextHeader)
-      const startedModel = manager.selectedModelMetadata?.() ?? getLocalModel(startedRuntime.selectedModelId)
-      if (Number.isSafeInteger(fittedContextWindow) && startedModel?.id === selected.id
-        && fittedContextWindow > startedModel.contextWindow) {
+      if (Number.isSafeInteger(fittedContextWindow) && fittedContextWindow > startedModel.contextWindow) {
         jsonResponse(response, 413, { error: {
           type: 'local_context_exceeded',
           message: 'local_context_exceeded: Phoenix Local reinició con una ventana menor. Vuelve a ajustar el turno al mismo modelo.',
@@ -438,7 +446,7 @@ async function forward(
       }
     }
     const forwardedBody = nativeChat === undefined
-      ? request.method === 'POST' ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking) : body
+      ? request.method === 'POST' ? rewriteOllamaOpenAiBody(suffix, body, startedModel, thinking) : body
       : (() => {
         const encoded = Buffer.from(JSON.stringify(nativeChat.payload), 'utf8')
         const copy = new Uint8Array(new ArrayBuffer(encoded.length))

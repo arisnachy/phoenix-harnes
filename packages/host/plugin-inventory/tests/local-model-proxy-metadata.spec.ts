@@ -105,6 +105,42 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(forwardedWindow).toBeUndefined()
   })
 
+  it('refuses a stale Strata context and applies the refreshed output cap after startup', async () => {
+    const model = strataFixture()
+    let contextWindow = model.contextWindow
+    const dispatched: unknown[] = []
+    const backend = await serve(async (request, response) => {
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(Buffer.from(chunk))
+      dispatched.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown)
+      response.end('{}')
+    })
+    const baseUrl = `http://127.0.0.1:${port(backend)}/v1`
+    const manager = runtimeManager(model.id, async () => {
+      contextWindow = 4096
+      return baseUrl
+    })
+    const snapshot = manager.snapshot
+    manager.snapshot = () => ({ ...snapshot(), baseUrl, port: port(backend) })
+    manager.selectedModelMetadata = () => ({ ...model, contextWindow, maxTokens: contextWindow / 4 })
+    const proxy = await startProxy(manager)
+    const send = (window: number) => fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { [PHOENIX_LOCAL_MODEL_HEADER]: model.id, 'x-phoenix-local-context-window': String(window) },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Prueba sintética' }], max_tokens: 2048 }),
+    })
+    const stale = await send(model.contextWindow)
+    expect(stale.status).toBe(413)
+    await expect(stale.json()).resolves.toMatchObject({ error: { type: 'local_context_exceeded' } })
+    expect(dispatched).toEqual([])
+    // The turn does fit, but it must still use the newly observed output cap.
+    contextWindow = model.contextWindow
+    const refitted = await send(4096)
+    expect(refitted.status).toBe(200)
+    await refitted.text()
+    expect(dispatched).toEqual([expect.objectContaining({ model: model.strataModelName, max_tokens: 1024 })])
+  })
+
   it('publishes the refreshed Ollama allocation before fitting the next request', async () => {
     const model = getLocalModel(QWEN_ID)!
     let contextWindow = 4096
