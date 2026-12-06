@@ -485,6 +485,9 @@ async function forward(
       if (paused) stopIdleTimer()
       else if (!signal.aborted) markActivity()
     }
+    // The daemon probe may outlive the RAM sample used to grant this slot.
+    // No Ollama inference has started yet, so reject before forwarding the turn.
+    if (isOllama) admission?.assertMemoryAvailable()
     const started = performance.now()
     const upstream = await fetchPinnedLocal(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`

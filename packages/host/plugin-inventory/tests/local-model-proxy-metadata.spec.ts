@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
 import { parseInstalledStrata } from '../src/local-model/strata-runtime.ts'
 import type { LocalModelRuntimeManager } from '../src/local-model/manager.js'
@@ -13,6 +13,17 @@ import {
   PHOENIX_LOCAL_STRATA_STATUS_PATH,
   startPhoenixLocalProxy,
 } from '../src/local-model/proxy.js'
+
+const mockedMemory = vi.hoisted(() => ({ free: undefined as number | undefined }))
+
+vi.mock('node:os', async (original) => {
+  const os = await original<typeof import('node:os')>()
+  return {
+    ...os,
+    freemem: () => mockedMemory.free ?? os.freemem(),
+    totalmem: () => mockedMemory.free === undefined ? os.totalmem() : 32 * 1024 ** 3,
+  }
+})
 
 const servers: Server[] = []
 const QWEN_ID = 'qwen3.5-2b-ollama-q4-k-m'
@@ -64,6 +75,7 @@ async function startProxy(manager: LocalModelRuntimeManager): Promise<Server> {
 }
 
 afterEach(async () => {
+  mockedMemory.free = undefined
   for (const server of servers.splice(0)) {
     server.closeAllConnections()
     await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
@@ -203,6 +215,36 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(starts).toBe(1)
     expect(dispatches).toBe(1)
     expect(outbound).toMatchObject({ think: true })
+  })
+
+  it('does not dispatch an Ollama turn if host RAM falls below the reserve during startup', async () => {
+    const ample = 8 * 1024 ** 3
+    mockedMemory.free = ample
+    let starts = 0
+    let dispatches = 0
+    const backend = await serve((_, response) => {
+      dispatches += 1
+      response.end(JSON.stringify({ message: { role: 'assistant', content: 'Respuesta local' }, done: true }))
+    })
+    const manager = runtimeManager(QWEN_ID, async () => {
+      if (++starts === 1) mockedMemory.free = 512 * 1024 ** 2
+      return `http://127.0.0.1:${port(backend)}/v1`
+    })
+    const proxy = await startProxy(manager)
+    const send = () => fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Prueba sintética' }], stream: false, max_tokens: 64 }),
+    })
+
+    const pressured = await send()
+    expect(pressured.status).toBe(429)
+    await expect(pressured.json()).resolves.toMatchObject({ error: { type: 'phoenix_local_memory_pressure' } })
+    expect(dispatches).toBe(0)
+    mockedMemory.free = ample
+    const recovered = await send()
+    expect(recovered.status).toBe(200)
+    await expect(recovered.json()).resolves.toMatchObject({ choices: [{ message: { content: 'Respuesta local' } }] })
+    expect(dispatches).toBe(1)
   })
 
   it('rechecks the same Ollama model allocation if its context shrinks during startup', async () => {

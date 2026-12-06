@@ -17,6 +17,8 @@ export interface InferenceAdmissionRequest {
 
 /** Idempotent lease returned when an inference request is admitted. */
 export interface InferenceAdmissionLease {
+  /** Recheck host memory before dispatch after an asynchronous startup. */
+  assertMemoryAvailable(): void
   /** Releases the active slot and memory reservation. Safe to call more than once. */
   release(): void
 }
@@ -266,6 +268,13 @@ export class InferenceAdmission {
       this.#reservedBytes += reservationBytes
       let released = false
       waiter.resolve({
+        assertMemoryAvailable: () => {
+          if (released) return
+          const currentMemory = this.#sampleBatchMemory()
+          if (!currentMemory.pressureSafe || this.#reservedBytes > currentMemory.capacityBytes) {
+            throw this.#pressureError(waiter, currentMemory)
+          }
+        },
         release: () => {
           if (released) return
           released = true
