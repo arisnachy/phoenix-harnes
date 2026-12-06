@@ -354,7 +354,7 @@ async function ollamaCalibrationKey(tag: string): Promise<string | undefined> {
     if (!runtime.ok) return undefined
     const version = (await runtime.json() as { version?: unknown }).version
     if (typeof version !== 'string' || version.length === 0) return undefined
-    return createHash('sha256').update(JSON.stringify([2, hardware, exact.digest, version])).digest('hex')
+    return createHash('sha256').update(JSON.stringify([3, hardware, exact.digest, version])).digest('hex')
   } catch {
     return undefined
   }
@@ -554,12 +554,13 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
       load: async (tag, context, abort) => {
         const response = await fetch('http://127.0.0.1:11434/api/chat', {
           method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
-          body: JSON.stringify({ model: tag, messages: [], stream: false, options: { num_ctx: context }, keep_alive: '30s' }),
-          signal: AbortSignal.any([abort, AbortSignal.timeout(35_000)]),
+          body: JSON.stringify({ model: tag, messages: [{ role: 'user', content: 'Reply with OK.' }],
+            stream: false, think: false, options: { num_ctx: context, num_predict: 24, temperature: 0 }, keep_alive: '30s' }),
+          signal: AbortSignal.any([abort, AbortSignal.timeout(60_000)]),
         })
         if (!response.ok) { await response.body?.cancel(); return false }
-        await response.json()
-        return true
+        const result = await response.json() as { done?: boolean; message?: { content?: unknown } }
+        return result.done === true && typeof result.message?.content === 'string' && result.message.content.trim().length > 0
       },
     }),
     calibrateOllamaTools: (model, profile, signal) => runToolCalibration(model, profile, signal, {
