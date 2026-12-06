@@ -428,7 +428,11 @@ async function forward(
       }, idleMs)
       idleTimer.unref()
     }
-    clearIdleTimer = () => { if (idleTimer !== undefined) clearTimeout(idleTimer) }
+    const stopIdleTimer = (): void => {
+      if (idleTimer !== undefined) clearTimeout(idleTimer)
+      idleTimer = undefined
+    }
+    clearIdleTimer = stopIdleTimer
     markActivity()
     const deadline = AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)
     const signal = AbortSignal.any([
@@ -454,7 +458,12 @@ async function forward(
           body: JSON.stringify(payload),
           signal,
         },
-      ), markActivity, signal)
+      ), markActivity, signal, (paused) => {
+        // Intentionally not reading is not model inactivity. The absolute
+        // deadline and client disconnect still apply during the drain wait.
+        if (paused) stopIdleTimer()
+        else markActivity()
+      })
       return
     }
     response.statusCode = upstream.status

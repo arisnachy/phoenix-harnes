@@ -530,6 +530,7 @@ function sendSse(response: ServerResponse, payload: unknown): void {
  * @param sendContinuation - Same loopback Ollama transport for one bounded extra pass.
  * @param onUpstreamActivity - Optional idle-deadline renewal for received bytes.
  * @param signal - Lifetime of the client and upstream request, including cancellation while draining.
+ * @param onDownstreamPause - Pause or resume model idle accounting while the client is backed up.
  * @returns Once the complete translated response has been sent.
  */
 export async function relayNativeOllamaChat(
@@ -539,6 +540,7 @@ export async function relayNativeOllamaChat(
   sendContinuation: (payload: Record<string, unknown>) => Promise<Response>,
   onUpstreamActivity?: () => void,
   signal?: AbortSignal,
+  onDownstreamPause?: (paused: boolean) => void,
 ): Promise<void> {
   // Diagnostic marker: distinguish a freshly updated native bridge from an
   // old Phoenix runtime still forwarding to Ollama's /v1 endpoint.
@@ -600,7 +602,14 @@ export async function relayNativeOllamaChat(
     throw new NativeOllamaChatError('Ollama devolvió una transmisión vacía.', 502, 'ollama_empty_stream')
   }
 
-  const waitForDrain = () => once(downstream, 'drain', signal === undefined ? undefined : { signal })
+  const waitForDrain = async (): Promise<void> => {
+    onDownstreamPause?.(true)
+    try {
+      await once(downstream, 'drain', signal === undefined ? undefined : { signal })
+    } finally {
+      if (signal?.aborted !== true) onDownstreamPause?.(false)
+    }
+  }
   let started = false
   let visibleText = ''
   let fallbackText = ''

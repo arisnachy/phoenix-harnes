@@ -116,6 +116,52 @@ afterEach(async () => {
 })
 
 describe('Phoenix Local Ollama native chat compatibility', () => {
+  it.each([false, true])('accounts for Ollama inactivity only after the chat reader resumes (stall: %s)', async (stallAfterResume) => {
+    const upstream = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      response.write(JSON.stringify({ message: { content: 'Primera parte.' } }) + '\n')
+      if (!stallAfterResume) {
+        response.end(JSON.stringify({
+          message: { content: ' Segunda parte.' }, done: true, done_reason: 'stop',
+        }) + '\n')
+      }
+    })
+    const deadline = 150
+    const proxy = await startProxy(upstream, deadline)
+    let resume: ReturnType<typeof setTimeout> | undefined
+    let resumed = false
+    proxy.prependOnceListener('request', (_request: IncomingMessage, response: ServerResponse) => {
+      let paused = true
+      Object.defineProperty(response, 'writableNeedDrain', { get: () => paused })
+      response.on('newListener', (event: string | symbol) => {
+        if (event !== 'drain' || resume !== undefined) return
+        resume = setTimeout(() => {
+          paused = false
+          resumed = true
+          response.emit('drain')
+        }, deadline * 2)
+      })
+    })
+    try {
+      const result = await fetch(route(proxy), {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'hola' }], stream: true }),
+        signal: AbortSignal.timeout(3_000),
+      })
+      if (stallAfterResume) {
+        await expect(result.text()).rejects.toBeInstanceOf(TypeError)
+      } else {
+        const body = await result.text()
+        expect(body).toContain('Segunda parte.')
+        expect(body).toContain('data: [DONE]')
+      }
+      expect(resumed).toBe(true)
+    } finally {
+      if (resume !== undefined) clearTimeout(resume)
+    }
+  })
+
   it('rejects malformed Ollama envelopes before memory admission but still admits valid requests', async () => {
     const cold = manager('http://127.0.0.1:1/v1')
     const start = vi.spyOn(cold, 'ensureRunning')
