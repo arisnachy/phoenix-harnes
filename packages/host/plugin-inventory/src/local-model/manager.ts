@@ -155,6 +155,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private accelerationRetryAt = 0
   private contextPlan: { modelId: string; contextWindow: number } | undefined
   private ensureRunningPromise: Promise<string> | undefined
+  private startJob: Promise<LocalModelRuntimeSnapshot> | undefined
   private inferenceCount = 0
   private contextCalibrationController: AbortController | undefined
   private activeCalibration: { modelId: string; key: string } | undefined
@@ -563,9 +564,18 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   beginInstall(modelId: string): LocalModelRuntimeSnapshot {
     this.assertNoRemoval()
-    if (this.installJob !== undefined || this.strataInstallPromise !== undefined || this.ensureRunningPromise !== undefined || this.inferenceCount > 0 || ['installing', 'starting', 'stopping'].includes(this.current.phase)) {
-      throw new LocalModelRuntimeFault('local-model-busy', 'Ya hay una instalación, cambio de motor o respuesta en curso.')
-    }
+    const reason = this.installJob !== undefined || this.strataInstallPromise !== undefined
+      ? 'Hay una instalación de modelo en curso.'
+      : this.startJob !== undefined || this.ensureRunningPromise !== undefined || this.current.phase === 'starting'
+        ? 'El motor local se está iniciando. Reintenta cuando termine.'
+        : this.inferenceCount > 0
+          ? `Hay ${String(this.inferenceCount)} solicitud(es) local(es) en curso. Espera a que finalicen o cancélalas desde el chat.`
+          : this.current.phase === 'stopping'
+            ? 'El motor local se está deteniendo. Reintenta cuando termine.'
+            : this.current.phase === 'installing'
+              ? 'El motor local está instalando un modelo.'
+              : undefined
+    if (reason !== undefined) throw new LocalModelRuntimeFault('local-model-busy', reason)
     const { error: _error, progress: _progress, ...clean } = this.current
     this.current = { ...clean, installation: { modelId, stage: 'preparing' } }
     const job = this.install(modelId).then(() => {
@@ -580,7 +590,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   async install(modelId: string): Promise<LocalModelRuntimeSnapshot> {
     this.assertNoRemoval()
-    if (this.installJob !== undefined || this.inferenceCount > 0 || ['installing', 'starting', 'stopping'].includes(this.current.phase)) throw new LocalModelRuntimeFault('local-model-busy', 'El motor local está ocupado.')
+    if (this.installJob !== undefined || this.startJob !== undefined || this.ensureRunningPromise !== undefined || this.inferenceCount > 0 || ['installing', 'starting', 'stopping'].includes(this.current.phase)) throw new LocalModelRuntimeFault('local-model-busy', 'El motor local está ocupado.')
     if (this.strataInstallPromise) throw new LocalModelRuntimeFault('local-model-busy','Strata ya está preparando un modelo.')
     if (modelId.startsWith('strata:')) return this.installStrata(modelId)
     const requested = getLocalModel(modelId)
@@ -713,7 +723,21 @@ class RuntimeManager implements LocalModelRuntimeManager {
     return this.snapshot()
   }
 
-  async start(): Promise<LocalModelRuntimeSnapshot> {
+  start(): Promise<LocalModelRuntimeSnapshot> {
+    if (this.startJob !== undefined) return this.startJob
+    const job = this.startInternal().catch((error: unknown) => {
+      if (this.current.phase === 'starting') {
+        this.publishError(fault(error, 'start-failed', 'Phoenix Local no pudo iniciar el motor.'))
+      }
+      throw error
+    }).finally(() => {
+      if (this.startJob === job) this.startJob = undefined
+    })
+    this.startJob = job
+    return job
+  }
+
+  private async startInternal(): Promise<LocalModelRuntimeSnapshot> {
     if (this.contextCalibrationController !== undefined || this.selectedRemoval) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando o calibrando el modelo local seleccionado.')
     // Refresh even the pinned Ollama model before its first request so the
     // effective runtime window reflects the installed tag and host memory.
