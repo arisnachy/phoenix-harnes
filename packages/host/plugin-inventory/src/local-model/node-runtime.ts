@@ -216,8 +216,40 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
   return inspectOllamaModels(candidates, 3_000)
 }
 
-async function inspectSelectedOllamaModel(tag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined> {
-  const [model] = await inspectOllamaModels([{ name: tag, size: sizeBytes }], 1_250)
+async function readInstalledOllamaSize(tag: string): Promise<number | undefined> {
+  try {
+    const response = await fetch('http://127.0.0.1:11434/api/tags', { signal: AbortSignal.timeout(1_250) })
+    if (!response.ok) return undefined
+    const payload: unknown = await response.json()
+    if (payload === null || typeof payload !== 'object') return undefined
+    const rows = (payload as { models?: unknown }).models
+    if (!Array.isArray(rows) || rows.length > 128) return undefined
+    const wanted = comparableOllamaTag(tag)
+    const sizes = new Set<number>()
+    for (const row of rows as unknown[]) {
+      if (row === null || typeof row !== 'object') continue
+      const { name, model, size } = row as Record<string, unknown>
+      const exact = typeof name === 'string' ? name : model
+      if (typeof exact !== 'string' || !validOllamaTag(exact) || comparableOllamaTag(exact) !== wanted) continue
+      if (typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0) return undefined
+      sizes.add(size)
+    }
+    return sizes.size === 1 ? sizes.values().next().value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Inspect the selected local Ollama model before the full catalog is loaded.
+ * @param tag - Exact local model tag.
+ * @param sizeBytes - Known installed weight bytes, or zero if not yet discovered.
+ * @returns The observed model and the admissible context budget.
+ */
+export async function inspectSelectedOllamaModel(tag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined> {
+  if (!validOllamaTag(tag)) return undefined
+  const knownSize = Number.isSafeInteger(sizeBytes) && sizeBytes > 0
+  const sizeProbe = knownSize ? undefined : readInstalledOllamaSize(tag)
+  const [model] = await inspectOllamaModels([{ name: tag, size: knownSize ? sizeBytes : 0 }], 1_250, sizeProbe)
   return model
 }
 
@@ -240,6 +272,7 @@ function completeResidentOllamaTags(payload: unknown): ReadonlySet<string> | und
 async function inspectOllamaModels(
   candidates: readonly { name: string; size?: number }[],
   showTimeoutMs: number,
+  selectedSize?: Promise<number | undefined>,
 ): Promise<OllamaDiscoveredModel[]> {
   // A bounded loopback read measures actual resident CPU/GPU distribution.
   // Missing /api/ps support must never block the model catalog.
@@ -289,13 +322,17 @@ async function inspectOllamaModels(
       } catch {
         // Context metadata is optional; never claim an unknown native maximum.
       }
-      const { models, tags } = await residency
+      const [{ models, tags }, selectedSizeBytes] = await Promise.all([residency, selectedSize])
       const tag = comparableOllamaTag(entry.name)
       const resident = models.get(tag)
       const confirmedNotResident = tags !== undefined && !tags.has(tag)
       const memory = freemem()
-      const sizeBytes = typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size > 0 ? entry.size : 0
-      const coldContext = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
+      const sizeBytes = selectedSizeBytes
+        ?? (typeof entry.size === 'number' && Number.isSafeInteger(entry.size) && entry.size > 0 ? entry.size : 0)
+      // A native context limit says nothing about the RAM left after loading
+      // unknown weights. Only measured residency can justify a larger window.
+      const coldContext = sizeBytes === 0 ? Math.min(nativeContextWindow ?? 4_096, 4_096)
+        : resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
       const contextWindow = retainResidentContext(coldContext, nativeContextWindow, resident, memory, totalmem(), kvBytesPerToken)
       return {
         tag: entry.name, sizeBytes,

@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { listInstalledOllamaModels, resolvePhoenixHome } from '../src/local-model/node-runtime.js'
+import { inspectSelectedOllamaModel, listInstalledOllamaModels, resolvePhoenixHome } from '../src/local-model/node-runtime.js'
+
+vi.mock('node:os', async importOriginal => ({
+  ...await importOriginal<typeof import('node:os')>(),
+  freemem: () => 8_000_000_000,
+  totalmem: () => 16_000_000_000,
+}))
 
 describe('resolvePhoenixHome', () => {
   it('uses PHOENIX_HOME when Phoenix storage is explicitly configured', () => {
@@ -39,6 +45,40 @@ describe('Ollama residency evidence', () => {
       expect(model?.nativeContextWindow).toBeUndefined()
       expect(model?.confirmedNotResident).toBe(absent ? true : undefined)
       expect(request).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('selected Ollama model sizing', () => {
+  it.each([
+    { tagSize: 17_000_000_000, cachedSize: 0, expectedSize: 17_000_000_000, expectedWindow: 4096, reads: 1 },
+    { tagSize: undefined, cachedSize: 0, expectedSize: 0, expectedWindow: 4096, reads: 1 },
+    { tagSize: 1_000_000_000, cachedSize: 0, expectedSize: 1_000_000_000, expectedWindow: 114_688, reads: 1 },
+    { tagSize: undefined, cachedSize: 17_000_000_000, expectedSize: 17_000_000_000, expectedWindow: 4096, reads: 0 },
+  ])('requires cold-load weights before admitting a larger window (cached: $cachedSize, reported: $tagSize)', async ({ tagSize, cachedSize, expectedSize, expectedWindow, reads }) => {
+    const request = vi.fn(async (url: string) => {
+      if (url.endsWith('/api/tags')) return Response.json({ models: [
+        { name: 'fixture:small', size: 1_000_000 },
+        { model: 'Fixture:latest', size: tagSize },
+      ] })
+      if (url.endsWith('/api/ps')) return Response.json({ models: [] })
+      if (url.endsWith('/api/show')) return Response.json({
+        model_info: { 'general.architecture': 'qwen35', 'qwen35.context_length': 262_144,
+          'qwen35.block_count': 24, 'qwen35.attention.head_count': 8, 'qwen35.attention.head_count_kv': 2,
+          'qwen35.embedding_length': 1024, 'qwen35.full_attention_interval': 4 },
+      })
+      throw new Error('Unexpected fixture URL')
+    })
+    vi.stubGlobal('fetch', request)
+    try {
+      const observed = await inspectSelectedOllamaModel('fixture', cachedSize)
+      expect(observed).toMatchObject({
+        nativeContextWindow: 262_144, confirmedNotResident: true, sizeBytes: expectedSize,
+        estimatedRamBytes: expectedSize + 1_000_000_000, contextWindow: expectedWindow,
+      })
+      expect(request.mock.calls.filter(([url]) => url.endsWith('/api/tags'))).toHaveLength(reads)
     } finally {
       vi.unstubAllGlobals()
     }
