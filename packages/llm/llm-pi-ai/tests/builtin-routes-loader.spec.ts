@@ -145,8 +145,9 @@ describe('llm-pi-ai built-in route lifecycle', () => {
   it.each([
     { selectedModelId: 'strata:Qwen_3.5-Q4_K-M', contextWindow: 81_920, maxTokens: 4096 },
     { selectedModelId: 'strata:q2_0', contextWindow: 2048, maxTokens: 512 },
-  ])('fits and pins the actual Strata variant $selectedModelId', async (selected) => {
-    const dispatched = vi.fn<(variant: string | string[] | undefined) => void>()
+    { selectedModelId: 'ollama:fixture/small:latest', contextWindow: 3072, maxTokens: 384 },
+  ])('fits and pins the actual local variant $selectedModelId', async (selected) => {
+    const dispatched = vi.fn<(variant: string | string[] | undefined, window: string | string[] | undefined) => void>()
     localServer = createServer((request, response) => {
       if (request.url === '/v1/phoenix-local/metadata') {
         response.writeHead(200, { 'content-type': 'application/json' })
@@ -157,7 +158,7 @@ describe('llm-pi-ai built-in route lifecycle', () => {
         response.writeHead(404).end()
         return
       }
-      dispatched(request.headers['x-phoenix-local-model-id'])
+      dispatched(request.headers['x-phoenix-local-model-id'], request.headers['x-phoenix-local-context-window'])
       request.resume()
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       for (const event of textEvents) response.write(`data: ${event}\n\n`)
@@ -175,7 +176,7 @@ describe('llm-pi-ai built-in route lifecycle', () => {
     })
     const result = await assemble(ctx, { provider, model, messages: [] })
     expect(result.finish).toEqual({ kind: 'stop' })
-    expect(dispatched).toHaveBeenCalledExactlyOnceWith(selected.selectedModelId)
+    expect(dispatched).toHaveBeenCalledExactlyOnceWith(selected.selectedModelId, String(selected.contextWindow))
   })
 
   it('does not accept a Strata identity outside of its artifact grammar', async () => {

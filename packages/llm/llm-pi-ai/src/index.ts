@@ -163,15 +163,15 @@ async function resolvePhoenixLocalModel(
     }
     const metadata = await response.json() as Partial<PhoenixLocalModelMetadata> | null
     if (metadata === null || typeof metadata.selectedModelId !== 'string' || metadata.selectedModelId.length > 167) return undefined
-    // Match the Host's installed Strata artifact grammar, including its
-    // smaller supported windows. Keep the legacy bounds for other backends.
+    // Match the Host's artifact grammar. Discovered runtimes can report a real
+    // window below the conservative placeholder used when metadata is absent.
     const strata = /^strata:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/u.test(metadata.selectedModelId)
     const catalog = /^[a-z0-9][a-z0-9.-]*$/u.test(metadata.selectedModelId)
     const ollama = /^ollama:[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*(?::[a-zA-Z0-9][a-zA-Z0-9._-]*)?$/u
       .test(metadata.selectedModelId)
     if ((!strata && !catalog && !ollama)
       || typeof metadata.contextWindow !== 'number' || !Number.isSafeInteger(metadata.contextWindow)
-      || metadata.contextWindow < (strata ? 1024 : 4096)
+      || metadata.contextWindow < (strata || ollama ? 1024 : 4096)
       || typeof metadata.maxTokens !== 'number' || !Number.isSafeInteger(metadata.maxTokens)
       || metadata.maxTokens < 1 || metadata.maxTokens >= metadata.contextWindow) return undefined
     return {
