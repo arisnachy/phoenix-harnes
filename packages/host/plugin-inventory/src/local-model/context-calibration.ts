@@ -11,10 +11,25 @@ interface CalibrationIo {
   totalMemory(): number
   residency(signal: AbortSignal): Promise<Map<string, Resident>>
   load(tag: string, context: number, signal: AbortSignal): Promise<boolean>
+  workingProbe?(tag: string, context: number, signal: AbortSignal): Promise<{
+    passed: boolean; inputTokens: number; outputTokens: number
+  }>
 }
 
 const positive = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 const nonnegative = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+const WORKING_REPLY_RESERVE = 2048
+
+function validWorkingProbe(value: unknown, safeContext: number): boolean {
+  if (typeof value !== 'object' || value === null) return false
+  const p = value as Partial<NonNullable<LocalContextCalibration['workingProbe']>>
+  return (p.status === 'passed' || p.status === 'failed' || p.status === 'deferred')
+    && nonnegative(p.context) && p.context <= safeContext && nonnegative(p.inputTokens)
+    && nonnegative(p.outputTokens) && nonnegative(p.freeRam)
+    && typeof p.checkedAt === 'string' && Number.isFinite(Date.parse(p.checkedAt))
+    && (p.status !== 'passed' || (p.context >= 4096 && p.inputTokens > 0 && p.outputTokens > 0
+      && p.inputTokens + WORKING_REPLY_RESERVE <= p.context && p.freeRam >= 2 * GiB))
+}
 
 /** Validate untrusted persisted measurements without admitting an invented maximum.
  * @param value - Decoded durable profile.
@@ -33,6 +48,7 @@ export function isContextCalibration(value: unknown): value is LocalContextCalib
       && nonnegative(s.vramBytes) && s.vramBytes <= s.bytes && nonnegative(s.freeRam)
       && s.context <= (p.nativeContext ?? 0))
     && (p.tools === undefined || isToolCalibration(p.tools))
+    && (p.workingProbe === undefined || validWorkingProbe(p.workingProbe, p.safeContext))
     && (p.maxAllocated === 0 || p.samples.some(s => s.context === p.maxAllocated))
     && (p.safeContext === 0 || p.samples.some(s => s.context === p.safeContext && s.freeRam >= 2 * GiB))
 }
@@ -47,6 +63,7 @@ export function isContextCalibration(value: unknown): value is LocalContextCalib
  */
 export function needsContextCalibration(
   profile: LocalContextCalibration | undefined, key: string, native: number | undefined, available: number, now: number,
+  requireWorkingProbe = false,
 ): boolean {
   if (!isContextCalibration(profile) || profile.key !== key
     || (native !== undefined && profile.nativeContext !== native)) return true
@@ -61,6 +78,10 @@ export function needsContextCalibration(
       if (available >= previous + 512 * 1024 ** 2) return true
     }
     return elapsed >= 300_000
+  }
+  if (requireWorkingProbe && profile.safeContext > 0 && profile.workingProbe?.status !== 'passed') {
+    const cooldown = profile.workingProbe?.status === 'failed' ? 1_800_000 : 300_000
+    if (elapsed >= cooldown) return true
   }
   if (profile.safeContext >= profile.nativeContext) return false
   // Memory-limited allocations are valid, but reconsider when resources improve.
@@ -94,6 +115,64 @@ export function admitCalibratedContext(
     .map(s => s.context))
   if (measured <= model.contextWindow) return model
   return { ...model, contextWindow: measured, maxTokens: Math.max(model.maxTokens, Math.min(2048, Math.floor(measured / 8))) }
+}
+
+/** Test a representative non-private retrieval workload in actual admitted windows.
+ * A pass proves this workload, not universal PHOENIX task competence.
+ * @param model - Exact local model.
+ * @param profile - Measured allocation receipts.
+ * @param signal - Manager lifecycle cancellation.
+ * @param io - Local inference and live memory checks.
+ * @returns Evidence for the smallest tested passing window.
+ */
+export async function runFunctionalContextProbe(
+  model: LocalModelCatalogEntry, profile: LocalContextCalibration, signal: AbortSignal, io: CalibrationIo,
+): Promise<NonNullable<LocalContextCalibration['workingProbe']>> {
+  const tag = model.backend === 'ollama' ? comparableOllamaTag(model.ollamaModel) : ''
+  const reserve = Math.max(2 * GiB, io.totalMemory() * 0.1)
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(180_000)])
+  const report = (status: 'passed' | 'failed' | 'deferred', context = 0, inputTokens = 0, outputTokens = 0) => ({
+    status, context, inputTokens, outputTokens, freeRam: Math.max(0, Math.floor(io.freeMemory())),
+    checkedAt: new Date().toISOString(),
+  })
+  const call = io.workingProbe
+  if (tag === '' || call === undefined || profile.safeContext < 4096) return report('deferred')
+  const candidates = [...new Set([4096, 8192, 12288, 16384, profile.safeContext])]
+    .filter(context => context <= profile.safeContext).sort((a, b) => a - b)
+  let last = report('deferred')
+  for (const context of candidates) {
+    try {
+      deadline.throwIfAborted()
+      const residents = await io.residency(deadline)
+      if ([...residents.keys()].some(name => name !== tag)) return report('deferred')
+      const resident = residents.get(tag)
+      const free = io.freeMemory()
+      if (!Number.isFinite(free) || free < reserve + 256 * 1024 ** 2) return report('deferred')
+      const alreadyAdmitted = (resident?.residentContextWindow ?? 0) >= context && (resident?.residentBytes ?? 0) > 0
+      const receipt = profile.samples.filter(sample => sample.context >= context && sample.context <= profile.safeContext
+        && sample.vramBytes === 0 && sample.freeRam >= reserve).sort((a, b) => a.bytes - b.bytes)[0]
+      const reclaim = resident?.residentVramBytes === 0 ? resident.residentBytes ?? 0 : 0
+      if (!alreadyAdmitted && (receipt === undefined || Math.max(0, receipt.bytes - reclaim) * 1.15 > free - reserve)) {
+        return report('deferred')
+      }
+      const result = await call(model.backend === 'ollama' ? model.ollamaModel : tag, context, deadline)
+      const after = await io.residency(deadline)
+      if ([...after.keys()].some(name => name !== tag)) return report('deferred')
+      const actual = after.get(tag)?.residentContextWindow
+      if (io.freeMemory() < reserve) return report('deferred')
+      if (actual !== context || !positive(result.inputTokens) || !positive(result.outputTokens)) {
+        last = report('failed', context)
+        continue
+      }
+      last = report('failed', context, result.inputTokens, result.outputTokens)
+      if (result.passed && result.inputTokens + WORKING_REPLY_RESERVE <= context) {
+        return report('passed', context, result.inputTokens, result.outputTokens)
+      }
+    } catch {
+      return report('deferred')
+    }
+  }
+  return last
 }
 
 /** Find the highest aligned context within the current allocation budget.
@@ -257,5 +336,9 @@ export async function runContextCalibration(
     stopReason = deadline.aborted ? 'budget' : 'unverified'
   }
   // Persist the result; the scheduler decides when evidence justifies another attempt.
-  return { key, nativeContext: native, maxAllocated, safeContext, samples, stopReason, checkedAt: new Date().toISOString() }
+  const profile: LocalContextCalibration = { key, nativeContext: native, maxAllocated, safeContext, samples,
+    stopReason, checkedAt: new Date().toISOString() }
+  if (io.workingProbe === undefined || signal.aborted) return profile
+  const workingProbe = await runFunctionalContextProbe(model, profile, signal, io)
+  return signal.aborted ? undefined : { ...profile, workingProbe, checkedAt: new Date().toISOString() }
 }
