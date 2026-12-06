@@ -134,4 +134,25 @@ describe('/secret', () => {
     expect(result?.result.kind).toBe('error')
     expect(values.size).toBe(0)
   })
+
+  it('reports configured credentials without inventing a source', async () => {
+    const { ctx, agent } = await mount()
+    vi.mocked(ctx.credentials.describe).mockResolvedValueOnce({ configured: true, writable: true })
+    const result = await ctx.commands.execute(agent, '/secret status DEMO_SECRET', [], new AbortController().signal)
+    expect(result?.result).toEqual({ kind: 'success', text: 'Secret DEMO_SECRET is configured.' })
+  })
+
+  it('sanitizes origin-scoped deletion failures without disclosing provider details', async () => {
+    const { ctx, agent } = await mount()
+    const origin = 'https://example.com'
+    vi.mocked(ctx.credentials.unset).mockRejectedValueOnce(new Error('synthetic-private-provider-detail'))
+    const result = await ctx.commands.execute(agent, `/secret login-delete ${origin}`, [], new AbortController().signal)
+    expect(result?.result).toEqual({
+      kind: 'error',
+      text: `Login for ${origin} could not be updated. Check the vault configuration.`,
+    })
+    expect(JSON.stringify(result)).not.toContain('synthetic-private-provider-detail')
+    expect(JSON.stringify(ctx.sessions.list().flatMap(item => item.events))).not.toContain('synthetic-private-provider-detail')
+    expect(ctx.credentials.unset).toHaveBeenCalledTimes(1)
+  })
 })
