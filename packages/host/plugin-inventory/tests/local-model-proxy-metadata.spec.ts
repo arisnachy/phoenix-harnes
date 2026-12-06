@@ -7,6 +7,7 @@ import type { LocalModelRuntimeManager } from '../src/local-model/manager.js'
 import {
   PHOENIX_LOCAL_METADATA_PATH,
   PHOENIX_LOCAL_MODEL_HEADER,
+  PHOENIX_LOCAL_RUNNING_ONLY_HEADER,
   PHOENIX_LOCAL_PROXY_AUTHORIZATION,
   PHOENIX_LOCAL_STRATA_BENCHMARK_PATH,
   PHOENIX_LOCAL_STRATA_STATUS_PATH,
@@ -148,6 +149,20 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION },
     })
     expect(response.status).toBe(409)
+  })
+
+  it('refuses a running-only diagnostic without waking an inactive backend', async () => {
+    let starts = 0
+    const manager = runtimeManager(GEMMA_ID, async () => { starts++; return 'http://127.0.0.1:9/v1' })
+    manager.snapshot = () => ({ selectedModelId: GEMMA_ID, installedModelIds: [GEMMA_ID], mode: 'on-demand', phase: 'ready' })
+    const proxy = await startProxy(manager)
+    const result = await fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST', headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION,
+        [PHOENIX_LOCAL_MODEL_HEADER]: GEMMA_ID, [PHOENIX_LOCAL_RUNNING_ONLY_HEADER]: '1' },
+      body: JSON.stringify({ messages: [], stream: false }),
+    })
+    expect(result.status).toBe(409)
+    expect(starts).toBe(0)
   })
 
   it('rejects a stale model header before starting the backend', async () => {

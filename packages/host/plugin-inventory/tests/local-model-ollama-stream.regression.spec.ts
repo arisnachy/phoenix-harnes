@@ -191,8 +191,37 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         inputTokens: 18, outputTokens: 5, cachedPromptTokens: 12,
         loadMs: 10, prefillMs: 40, decodeMs: 200, totalMs: 250,
         decodeTokensPerSecond: 25,
+        firstGeneratedMs: expect.any(Number),
+        ttftMs: expect.any(Number),
       },
     })
+  })
+
+  it('measures visible latency separately from hidden reasoning and includes upstream waiting', async () => {
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      await new Promise<void>(resolve => { setTimeout(resolve, 30) })
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      response.write(JSON.stringify({ message: { thinking: 'hidden' }, done: false }) + '\n')
+      await new Promise<void>(resolve => { setTimeout(resolve, 40) })
+      response.end(JSON.stringify({ message: { content: 'Hola' }, done: true, done_reason: 'stop' }) + '\n')
+    })
+    const proxy = await startProxy(ollama)
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', stream: true, messages: [{ role: 'user', content: 'hola' }] }),
+    })
+    expect(result.status).toBe(200)
+    const sse = await result.text()
+    expect(sse).toContain('Hola')
+    expect(sse).not.toContain('hidden')
+    const metadata = await fetch(`http://127.0.0.1:${port(proxy)}/phoenix-local/metadata`, {
+      headers: { authorization: 'Bearer phoenix-local' },
+    })
+    const data = await metadata.json() as { lastNativePass: { firstGeneratedMs: number; ttftMs: number } }
+    expect(data.lastNativePass.firstGeneratedMs).toBeGreaterThanOrEqual(20)
+    expect(data.lastNativePass.ttftMs).toBeGreaterThanOrEqual(data.lastNativePass.firstGeneratedMs)
+    expect(data.lastNativePass.ttftMs).toBeGreaterThanOrEqual(60)
   })
 
   it('translates a nonstreaming native reply into a complete OpenAI response', async () => {

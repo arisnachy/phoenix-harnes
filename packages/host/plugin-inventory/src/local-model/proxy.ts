@@ -1,4 +1,5 @@
 import { once } from 'node:events'
+import { performance } from 'node:perf_hooks'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
@@ -15,6 +16,8 @@ export const PHOENIX_LOCAL_PROXY_BASE_URL = `http://127.0.0.1:${String(PHOENIX_L
 
 /** Internal route metadata header emitted by the Phoenix Local adapter. */
 export const PHOENIX_LOCAL_MODEL_HEADER = 'x-phoenix-local-model-id'
+/** Internal marker: a diagnostic request must never wake a stopped engine. */
+export const PHOENIX_LOCAL_RUNNING_ONLY_HEADER = 'x-phoenix-local-running-only'
 /** Loopback-only endpoint that reports the selected model without starting it. */
 export const PHOENIX_LOCAL_METADATA_PATH = '/phoenix-local/metadata'
 /** Inspect the already running managed Strata process. */
@@ -58,7 +61,8 @@ function requestHeaders(request: IncomingMessage): Headers {
     if (value === undefined) continue
     if (name.toLowerCase() === 'host' || name.toLowerCase() === 'content-length'
       || name.toLowerCase() === 'x-phoenix-local-auto-continue'
-      || name.toLowerCase() === PHOENIX_LOCAL_MODEL_HEADER) continue
+      || name.toLowerCase() === PHOENIX_LOCAL_MODEL_HEADER
+      || name.toLowerCase() === PHOENIX_LOCAL_RUNNING_ONLY_HEADER) continue
     if (Array.isArray(value)) value.forEach((item) =>{  headers.append(name, item) })
     else headers.set(name, value)
   }
@@ -203,6 +207,12 @@ async function forward(
       return
     }
     const route = suffix.split('?')[0]
+    const runningOnly = request.headers[PHOENIX_LOCAL_RUNNING_ONLY_HEADER] === '1'
+    if (runningOnly && (request.headers.authorization !== PHOENIX_LOCAL_PROXY_AUTHORIZATION
+      || request.method !== 'POST' || route !== '/chat/completions' || typeof request.headers[PHOENIX_LOCAL_MODEL_HEADER] !== 'string')) {
+      jsonResponse(response, 403, { error: { type: 'phoenix_local_diagnostic_forbidden' } })
+      return
+    }
     const isStrataStatus = route === PHOENIX_LOCAL_STRATA_STATUS_PATH
     const isStrataBenchmark = route === PHOENIX_LOCAL_STRATA_BENCHMARK_PATH
     if (isStrataStatus || isStrataBenchmark) {
@@ -285,8 +295,15 @@ async function forward(
       })
       return
     }
+    const admittedRuntime = manager.snapshot()
+    const runningUrl = admittedRuntime.baseUrl
+    if (runningOnly && (admittedRuntime.phase !== 'running' || admittedRuntime.mode === 'off'
+      || runningUrl === undefined || !/^http:\/\/127\.0\.0\.1:\d+\/v1$/u.test(runningUrl))) {
+      jsonResponse(response, 409, { error: { type: 'phoenix_local_diagnostic_not_running' } })
+      return
+    }
     releaseInference = manager.acquireInference?.(runtime.selectedModelId)
-    const backendBaseUrl = await manager.ensureRunning()
+    const backendBaseUrl = runningOnly && runningUrl !== undefined ? runningUrl : await manager.ensureRunning()
     if (response.destroyed) return
     // Starting a managed backend can await a download/process health check.
     // Re-read the selection before rewriting or forwarding so a concurrent
@@ -348,12 +365,13 @@ async function forward(
       ...(idleMs === undefined ? [] : [streamIdle.signal]),
     ])
     const started = Date.now()
+    const upstreamStartedAt = performance.now()
     const upstream = await fetch(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
       : new URL('/api/chat', backendBaseUrl), {
       method: request.method ?? 'POST',
       headers: requestHeaders(request),
-      ...(selected.backend === 'strata' ? { redirect:'error' as const } : {}),
+      ...(selected.backend === 'strata' || runningOnly ? { redirect:'error' as const } : {}),
       ...(forwardedBody === undefined ? {} : { body: forwardedBody }),
       signal,
     })
@@ -366,7 +384,7 @@ async function forward(
           body: JSON.stringify(payload),
           signal,
         },
-      ), markActivity)
+      ), markActivity, upstreamStartedAt)
       return
     }
     response.statusCode = upstream.status

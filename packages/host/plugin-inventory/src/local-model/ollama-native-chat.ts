@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { freemem, totalmem } from 'node:os'
+import { performance } from 'node:perf_hooks'
 import { planLocalOllamaResources } from './resource-plan.js'
 import { createOllamaToolFallback, parseOllamaToolFallback, type OllamaToolFallback } from './ollama-tool-fallback.ts'
 import type { ServerResponse } from 'node:http'
@@ -307,8 +308,8 @@ export function getNativeLocalMetrics(model: string): Record<string, number> | u
   return metrics === undefined ? undefined : { ...metrics }
 }
 
-function observeNativeMetrics(model: string, chunk: NativeChatChunk): void {
-  const metrics: Record<string, number> = { observedAtMs: Date.now() }
+function observeNativeMetrics(model: string, chunk: NativeChatChunk, timing: Readonly<Record<string, number>> = {}): void {
+  const metrics: Record<string, number> = { observedAtMs: Date.now(), ...timing }
   const fields = [
     ['inputTokens', chunk.prompt_eval_count], ['outputTokens', chunk.eval_count],
     ['cachedPromptTokens', chunk.prompt_eval_cached_count],
@@ -438,6 +439,8 @@ function sendSse(response: ServerResponse, payload: unknown): void {
  * @param downstream - Phoenix's OpenAI-compatible loopback HTTP response.
  * @param request - Validated request metadata and streaming preference.
  * @param sendContinuation - Same loopback Ollama transport for one bounded extra pass.
+ * @param onUpstreamActivity - Optional notification for the idle deadline.
+ * @param upstreamStartedAt - Monotonic clock value immediately before the upstream fetch.
  * @returns Once the complete translated response has been sent.
  */
 export async function relayNativeOllamaChat(
@@ -446,6 +449,7 @@ export async function relayNativeOllamaChat(
   request: NativeBridgeRequest,
   sendContinuation: (payload: Record<string, unknown>) => Promise<Response>,
   onUpstreamActivity?: () => void,
+  upstreamStartedAt = performance.now(),
 ): Promise<void> {
   // Diagnostic marker: distinguish a freshly updated native bridge from an
   // old Phoenix runtime still forwarding to Ollama's /v1 endpoint.
@@ -472,7 +476,6 @@ export async function relayNativeOllamaChat(
         : { ...initial, message: { role: 'assistant', content: '', tool_calls: decoded.calls.map(call => ({ function: { name: call.name, arguments: call.arguments } })) } }
     }
     observeNativePromptTokens(request.model, request.promptChars, initial.prompt_eval_count)
-    observeNativeMetrics(request.model, initial)
     let raw = initial
     if (request.toolFallback === undefined && request.allowContinuation && initial.done_reason === 'length'
       && (initial.message?.content ?? '').trim()
@@ -498,6 +501,7 @@ export async function relayNativeOllamaChat(
       }
     }
     const result = nativeOllamaCompletion(raw, request.model)
+    observeNativeMetrics(request.model, initial)
     downstream.statusCode = 200
     downstream.setHeader('content-type', 'application/json; charset=utf-8')
     downstream.end(JSON.stringify(result))
@@ -508,6 +512,11 @@ export async function relayNativeOllamaChat(
   }
 
   let started = false
+  let firstPass: NativeChatChunk | undefined
+  let firstGeneratedMs: number | undefined
+  let firstVisibleMs: number | undefined
+  const elapsed = (): number => Math.max(0, performance.now() - upstreamStartedAt)
+  const markVisible = (): void => { firstVisibleMs ??= elapsed() }
   let visibleText = ''
   let fallbackText = ''
   let fallbackBytes = 0
@@ -530,12 +539,14 @@ export async function relayNativeOllamaChat(
   }
   const emitChunk = (chunk: NativeChatChunk): void => {
     if (typeof chunk.message?.content === 'string' && chunk.message.content.length > 0) {
+      markVisible()
       start()
       visibleText += chunk.message.content
       sendSse(downstream, frame({ content: chunk.message.content }, null))
     }
     for (const call of chunk.message?.tool_calls ?? []) {
       if (typeof call.function?.name !== 'string' || call.function.name.length === 0) continue
+      markVisible()
       start()
       const index = toolCalls.length
       toolCalls.push(call)
@@ -551,6 +562,8 @@ export async function relayNativeOllamaChat(
     if (chunk.done) terminal = chunk
   }
   const onChunk = (chunk: NativeChatChunk): void => {
+    if ((chunk.message?.thinking?.length ?? 0) > 0 || (chunk.message?.content?.length ?? 0) > 0
+      || (chunk.message?.tool_calls?.length ?? 0) > 0) firstGeneratedMs ??= elapsed()
     if (request.toolFallback === undefined) { emitChunk(chunk); return }
     if ((chunk.message?.tool_calls?.length ?? 0) > 0) {
       throw new NativeOllamaChatError('El modelo local emitió una llamada nativa en la ruta estructurada.', 502, 'invalid_tool_fallback')
@@ -603,7 +616,7 @@ export async function relayNativeOllamaChat(
     }
     if (pass === 0) {
       observeNativePromptTokens(request.model, request.promptChars, terminal.prompt_eval_count)
-      observeNativeMetrics(request.model, terminal)
+      firstPass = terminal
     }
     totalInput += terminal.prompt_eval_count ?? 0
     totalOutput += terminal.eval_count ?? 0
@@ -635,6 +648,10 @@ export async function relayNativeOllamaChat(
       : { message: { role: 'assistant', content: '', tool_calls: decoded.calls.map(call => ({ function: { name: call.name, arguments: call.arguments } })) } })
   }
   if (!visibleText.trim() && toolCalls.length === 0) emptyResult()
+  if (firstPass !== undefined) observeNativeMetrics(request.model, firstPass, {
+    ...(firstGeneratedMs === undefined ? {} : { firstGeneratedMs }),
+    ...(firstVisibleMs === undefined ? {} : { ttftMs: firstVisibleMs }),
+  })
   start()
   sendSse(downstream, frame({}, finishReason(terminal, toolCalls.length > 0)))
   sendSse(downstream, {
