@@ -802,6 +802,7 @@ export function installProactivityRuntime(ctx: Context,
     else void pump()
   }
 
+  const disposeHandoff = engine.onFinixHandoffCommitted(wakeFinix)
   syncRpc()
   const disposeService = ctx.on('internal/service', (serviceName) => {
     if (serviceName === 'connection') syncRpc()
@@ -814,6 +815,7 @@ export function installProactivityRuntime(ctx: Context,
     if (disposed) return
     disposed = true
     clearInterval(timer)
+    disposeHandoff()
     disposeCreated()
     disposeService()
     const disposeRpc = rpcDispose

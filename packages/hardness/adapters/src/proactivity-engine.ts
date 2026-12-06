@@ -568,6 +568,7 @@ export class ProactivityEngine {
   private recovered = false
   private readonly id: () => string
   private readonly maxCatchUpOccurrences: number
+  private readonly finixHandoffListeners = new Set<() => void>()
 
   constructor(
     private readonly store: ProactivityStore,
@@ -576,6 +577,16 @@ export class ProactivityEngine {
   ) {
     this.id = options.id ?? randomUUID
     this.maxCatchUpOccurrences = finitePositive(options.maxCatchUpOccurrences ?? 32, 'maxCatchUpOccurrences')
+  }
+
+  /**
+   * Observe newly committed one-time Kira handoffs, not retries.
+   * @param listener - Host scheduler wake callback.
+   * @returns Listener disposer.
+   */
+  onFinixHandoffCommitted(listener: () => void): () => void {
+    this.finixHandoffListeners.add(listener)
+    return () => { this.finixHandoffListeners.delete(listener) }
   }
 
   private exclusive<T>(operation: () => Promise<T>): Promise<T> {
@@ -703,9 +714,10 @@ export class ProactivityEngine {
         history: [],
       }
       // Handoff retries must match and persist under the same scheduler lock.
-      if (options.reuseActiveFinixHandoff === true && task.executionPolicy === 'companion-local'
+      const finixHandoff = options.reuseActiveFinixHandoff === true && task.executionPolicy === 'companion-local'
         && task.recurrence.kind === 'once' && task.createdBy === 'user'
-        && task.visibility === 'visible' && task.targetAgentId !== undefined) {
+        && task.visibility === 'visible' && task.targetAgentId !== undefined
+      if (finixHandoff) {
         const active = snapshot.tasks.find(candidate => candidate.executionPolicy === 'companion-local'
           && candidate.createdBy === 'user' && candidate.visibility === 'visible'
           && candidate.targetAgentId === task.targetAgentId
@@ -752,6 +764,13 @@ export class ProactivityEngine {
       }
       if (snapshot.tasks.some(candidate => candidate.id === task.id)) throw new Error(`duplicate proactivity task id: ${task.id}`)
       await this.commit([...snapshot.tasks, task])
+      if (finixHandoff) {
+        for (const notify of this.finixHandoffListeners) {
+          // A wake is an optimization: failure cannot invalidate admission.
+          // The periodic scheduler will still see the saved task.
+          try { notify() } catch { /* The ledger remains authoritative. */ }
+        }
+      }
       return cloneTask(task)
     })
   }

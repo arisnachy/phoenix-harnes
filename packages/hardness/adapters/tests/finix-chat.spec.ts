@@ -151,6 +151,39 @@ it('keeps the saved handoff when cancellation races with a ledger write already 
   expect((await store.load()).tasks).toEqual([expect.objectContaining({ id: 'durable-kira', status: 'scheduled' })])
 })
 
+it('wakes the scheduler promptly once a new Kira handoff commits, without running a retry twice', async () => {
+  const store = new MemoryProactivityStore()
+  const execute = vi.fn(() => Promise.resolve({ summary: 'Synthetic handoff result' }))
+  const engine = new ProactivityEngine(store, { execute }, { id: () => 'kira-immediate' })
+  const entered = Promise.withResolvers<undefined>()
+  const finishScan = Promise.withResolvers<undefined>()
+  const runDue = vi.spyOn(engine, 'runDue').mockImplementationOnce(() => {
+    entered.resolve(undefined)
+    return finishScan.promise
+  })
+  const ctx = { get: () => undefined, on: () => () => {}, logger: { warn: () => {} } } as never
+  const dispose = installProactivityRuntime(ctx, engine, 3_600_000)
+  try {
+    await entered.promise
+    const delegate = createFinixDelegateTool(engine)
+    const args = { title: 'Revisar ejemplo', instruction: 'Revisar dato sintético' }
+    const context = { agent: { id: 'kira-immediate-session' }, signal: new AbortController().signal } as never
+    const [first, retry] = await Promise.all([delegate.execute(args, context), delegate.execute(args, context)])
+    expect(first).toEqual(retry)
+    expect((await store.load()).tasks).toHaveLength(1)
+    expect(execute).not.toHaveBeenCalled()
+    finishScan.resolve(undefined)
+    await vi.waitFor(async () => {
+      expect(await engine.get('kira-immediate')).toMatchObject({ status: 'completed' })
+    }, { timeout: 250, interval: 5 })
+    expect(execute).toHaveBeenCalledOnce()
+    expect(runDue).toHaveBeenCalledTimes(2)
+  } finally {
+    finishScan.resolve(undefined)
+    dispose()
+  }
+})
+
 it('wakes the task pump for a committed Finix message even while the previous scan is busy', async () => {
   const store = new MemoryProactivityStore()
   const execute = vi.fn(() => Promise.resolve({ summary: 'Synthetic local answer' }))
