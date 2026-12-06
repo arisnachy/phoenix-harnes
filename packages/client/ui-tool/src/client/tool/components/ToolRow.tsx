@@ -264,7 +264,7 @@ export function ToolRow({
                     </>
                   )
                   : webBody !== null
-                    ? <WebBlock {...webBody} className={css.webBody} />
+                    ? <WebBlock {...webBody} labels={{ empty: t('web.empty'), sourcesTruncated: t('web.sourcesTruncated'), contentTruncated: t('web.contentTruncated') }} className={css.webBody} />
                     : (
                       <>
                         {variant === 'code' && body !== null && (
@@ -302,7 +302,7 @@ export function ToolRow({
               onClick={inspect}
             >
               <IconInspectOutline12 />
-              Inspect
+              {t('row.inspect')}
             </button>
           )}
         </div>
