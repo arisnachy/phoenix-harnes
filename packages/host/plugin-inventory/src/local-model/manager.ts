@@ -150,6 +150,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private inferenceCount = 0
   private contextCalibrationController: AbortController | undefined
   private activeCalibration: { modelId: string; key: string } | undefined
+  private lastCalibrationIdentityCheck = 0
   private strataInstallPromise: Promise<void> | undefined
   private installJob: Promise<void> | undefined
   private removalInProgress = false
@@ -223,9 +224,13 @@ class RuntimeManager implements LocalModelRuntimeManager {
       || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)) return
     registerOllamaCandidate(tag, observed)
     // Cheap fingerprint checks never execute a calibration inside a chat turn.
-    if (this.persistent.contextCalibrations?.[selectedId] !== undefined && this.dependencies.contextCalibrationKey !== undefined) {
+    if (this.persistent.contextCalibrations?.[selectedId] !== undefined && this.dependencies.contextCalibrationKey !== undefined
+      && (this.activeCalibration?.modelId !== selectedId || Date.now() - this.lastCalibrationIdentityCheck > 30_000)) {
       const key = await this.dependencies.contextCalibrationKey(tag).catch(() => undefined)
-      if (this.persistent.selectedModelId === selectedId) this.activeCalibration = key === undefined ? undefined : { modelId: selectedId, key }
+      if (this.persistent.selectedModelId === selectedId) {
+        this.activeCalibration = key === undefined ? undefined : { modelId: selectedId, key }
+        if (key !== undefined) this.lastCalibrationIdentityCheck = Date.now()
+      }
     }
   }
 
@@ -263,6 +268,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       return this.snapshot()
     }
     this.activeCalibration = { modelId, key }
+    this.lastCalibrationIdentityCheck = Date.now()
     const saved = this.persistent.contextCalibrations?.[modelId]
     const reuseContext = !force && saved?.key === key
     if (reuseContext && (saved?.tools !== undefined || this.dependencies.calibrateOllamaTools === undefined)) return this.snapshot()

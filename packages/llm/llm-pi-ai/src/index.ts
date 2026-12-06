@@ -151,7 +151,7 @@ async function resolvePhoenixLocalModel(
   negotiation?: { modelId: string; requiredContext: number },
 ): Promise<PhoenixLocalModelMetadata | undefined> {
   if (profile.baseURL !== PHOENIX_LOCAL_BASE_URL) return undefined
-  const deadline = AbortSignal.timeout(negotiation === undefined ? 6_000 : 45_000)
+  const deadline = AbortSignal.timeout(negotiation === undefined ? 15_000 : 60_000)
   try {
     const suffix = negotiation === undefined ? '' : '?required_context=' + String(negotiation.requiredContext)
     const response = await fetch(`${PHOENIX_LOCAL_BASE_URL}/phoenix-local/metadata${suffix}`, {
