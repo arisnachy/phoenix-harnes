@@ -663,9 +663,15 @@ function installProactivityRpc(connection: HostConnectionHandle,
   extraAttention?: () => Promise<readonly ProactivityAttentionItem[]>): () => Promise<void> {
   return connection.rpc.handle('/phoenix-tasks', async (endpoint, input): Promise<RpcResult<readonly ProactivityTaskView[] | readonly ProactivityAttentionItem[] | ProactivityTaskView | null>> => {
     try {
-      if (endpoint === 'finix-chat' || endpoint === 'create') {
-        const request = endpoint === 'finix-chat' ? parseFinixChat(input) : parseScheduledTaskCreation(input)
-        return { ok: true, value: taskView(await engine.create(request, { browserAdmission: endpoint })) }
+      if (endpoint === 'finix-chat') {
+        const { finixAttemptId, ...request } = parseFinixChat(input)
+        return { ok: true, value: taskView(await engine.create(request, {
+          browserAdmission: endpoint,
+          ...(finixAttemptId === undefined ? {} : { finixAttemptId }),
+        })) }
+      }
+      if (endpoint === 'create') {
+        return { ok: true, value: taskView(await engine.create(parseScheduledTaskCreation(input), { browserAdmission: endpoint })) }
       }
       // `list()` intentionally omits surprises until reveal time. Hidden task
       // content therefore never crosses the browser transport ahead of time.

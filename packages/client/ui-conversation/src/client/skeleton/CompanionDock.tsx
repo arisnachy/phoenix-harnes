@@ -13,7 +13,7 @@ interface Props {
   readonly team?: ReactNode
   readonly onToggle: () => void
   readonly composerSession?: string
-  readonly submitMessage?: (instruction: string, signal: AbortSignal) => Promise<void>
+  readonly submitMessage?: (instruction: string, signal: AbortSignal, attemptId: string) => Promise<void>
   readonly loadOutput?: (signal: AbortSignal) => Promise<readonly FinixOutput[]>
 }
 export function companionPose(items: readonly ProactivityAttentionItem[]): MascotPose {
@@ -86,6 +86,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     if (open && follow.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight
   }, [open, rows])
   const [drafts, setDrafts] = useState(() => new Map<string, string>())
+  const attemptIds = useRef(new Map<string, string>())
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
   type Receipt = { text: string; failed: boolean }
@@ -138,6 +139,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const draft = composerSession === undefined ? '' : drafts.get(composerSession) ?? ''
   const setDraft = (value: string): void => {
     if (composerSession === undefined) return
+    if (value.trim() !== draft.trim()) attemptIds.current.delete(composerSession)
     setDrafts(previous => new Map(previous).set(composerSession, value))
     setReceipt(composerSession)
   }
@@ -149,7 +151,11 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     setSending(true)
     setReceipt(session)
     try {
-      await submitMessage(instruction, new AbortController().signal)
+      const attemptId = attemptIds.current.get(session)
+        ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+      attemptIds.current.set(session, attemptId)
+      await submitMessage(instruction, new AbortController().signal, attemptId)
+      attemptIds.current.delete(session)
       setDrafts((previous) => {
         const next = new Map(previous)
         if (next.get(session)?.trim() === instruction) next.delete(session)

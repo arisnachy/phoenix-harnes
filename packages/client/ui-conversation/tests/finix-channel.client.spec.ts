@@ -48,11 +48,16 @@ it('uses the same resident RPC without switching the selected main recipient', a
   setFinixRecipient('direct-dock', false)
   await sendFinixMessage(connection, 'direct-dock', '  misión: revisar  ', signal)
   expect(call).toHaveBeenCalledWith('/phoenix-tasks', 'finix-chat', { sessionId: 'direct-dock', instruction: 'misión: revisar' }, signal)
+  const attemptId = 'c'.repeat(32)
+  await sendFinixMessage(connection, 'direct-dock', 'revisa', signal, attemptId)
+  expect(call).toHaveBeenLastCalledWith('/phoenix-tasks', 'finix-chat', {
+    sessionId: 'direct-dock', instruction: 'revisa', attemptId,
+  }, signal)
   expect(resolveFinixMessage('Hola Kira', 'direct-dock')).toBeUndefined()
   await expect(sendFinixMessage(connection, 'direct-dock', '  ', signal)).rejects.toThrow()
   await expect(sendFinixMessage(connection, 'direct-dock', 'a'.repeat(6001), signal)).rejects.toThrow()
   await expect(sendFinixMessage(undefined, 'direct-dock', 'Hola', signal)).rejects.toThrow('Host desconectado')
-  expect(call).toHaveBeenCalledTimes(1)
+  expect(call).toHaveBeenCalledTimes(2)
 })
 
 it('rejects a partial companion row rather than reporting an empty feed', () => {

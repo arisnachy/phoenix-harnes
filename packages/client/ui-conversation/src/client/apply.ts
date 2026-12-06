@@ -503,7 +503,9 @@ export function apply(ctx: Context): void {
         ctx.get('connection') as ConnectionHandle | undefined, signal, sessionId === undefined ? undefined : String(sessionId),
       ),
       ...(sessionId === undefined ? {} : {
-        submitFinixMessage: (instruction: string, signal: AbortSignal) => sendFinixMessage(ctx.get('connection') as ConnectionHandle | undefined, String(sessionId), instruction, signal),
+        submitFinixMessage: (instruction: string, signal: AbortSignal, attemptId: string) => sendFinixMessage(
+          ctx.get('connection') as ConnectionHandle | undefined, String(sessionId), instruction, signal, attemptId,
+        ),
       }),
       recordAttention: (item, state) => recordProactivityAttention(ctx.get('connection') as ConnectionHandle | undefined, proactivityAttention, item, state),
       hooks: {

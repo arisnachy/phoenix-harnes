@@ -138,7 +138,7 @@ it('sends a direct message once, then refreshes the shared output', async () => 
   fireEvent.click(view.getByRole('button', { name: 'Enviar a Finix' }))
   await waitFor(() => expect(input.value).toBe(''))
   expect(submitMessage).toHaveBeenCalledTimes(1)
-  expect(submitMessage).toHaveBeenCalledWith('misión: revisar sistema', expect.any(AbortSignal))
+  expect(submitMessage).toHaveBeenCalledWith('misión: revisar sistema', expect.any(AbortSignal), expect.any(String))
   await waitFor(() => expect(loadOutput.mock.calls.length).toBeGreaterThan(1))
 })
 
@@ -366,4 +366,24 @@ it('cancels only the exact Finix playback key when the panel closes', async () =
   } finally {
     dispose()
   }
+})
+
+it('keeps the same retry identity on an uncertain receipt and rotates it after success', async () => {
+  const submitMessage = vi.fn(async (_text: string, _signal: AbortSignal, _attemptId: string) => {})
+    .mockRejectedValueOnce(new Error('Receipt lost'))
+  const view = render(<CompanionDock open onToggle={vi.fn()} composerSession="retry-session" submitMessage={submitMessage} />)
+  const input = view.getByRole('textbox', { name: 'Mensaje para Finix' })
+  const send = view.getByRole('button', { name: 'Enviar a Finix' })
+  fireEvent.change(input, { target: { value: 'Resumir nota' } })
+  fireEvent.click(send)
+  await waitFor(() => { expect(view.getByRole('alert').textContent).toBe('Receipt lost') })
+  const first = submitMessage.mock.calls[0]?.[2]
+  expect(first).toMatch(/^[a-f0-9]{32}$/u)
+  fireEvent.click(send)
+  await waitFor(() => { expect((input as HTMLTextAreaElement).value).toBe('') })
+  expect(submitMessage.mock.calls[1]?.[2]).toBe(first)
+  fireEvent.change(input, { target: { value: 'Resumir nota' } })
+  fireEvent.click(send)
+  await waitFor(() => { expect(submitMessage).toHaveBeenCalledTimes(3) })
+  expect(submitMessage.mock.calls[2]?.[2]).not.toBe(first)
 })

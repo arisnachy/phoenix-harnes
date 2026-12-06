@@ -1,3 +1,4 @@
+import { isFinixAttemptId } from './proactivity-engine.ts'
 import type { CreateProactivityTaskInput, ProactivityRecurrence } from './proactivity-engine.ts'
 
 function record(value: unknown, context: string): Record<string, unknown> {
@@ -123,9 +124,11 @@ export function parseFinixFeedScope(input: unknown): string | undefined {
  * @param now - Host clock for immediate execution.
  * @returns A session-addressed local-only companion mission.
  */
-export function parseFinixChat(input: unknown, now = Date.now()): CreateProactivityTaskInput {
+export function parseFinixChat(input: unknown, now = Date.now()): CreateProactivityTaskInput & { readonly finixAttemptId?: string } {
   const row = record(input, 'Finix message')
-  exactKeys(row, ['sessionId', 'instruction'])
+  exactKeys(row, ['sessionId', 'instruction', 'attemptId'])
+  const attemptId = row.attemptId
+  if (attemptId !== undefined && !isFinixAttemptId(attemptId)) throw new Error('invalid Finix attempt ID')
   const sessionId = finixSessionId(row.sessionId)
   const message = boundedString(row.instruction, 'instruction', 6000)
   // Explicit syntax: no implicit scheduling from model output or ordinary chat.
@@ -136,7 +139,8 @@ export function parseFinixChat(input: unknown, now = Date.now()): CreateProactiv
   return { ...(mission ? { recurrence: { kind: 'interval' as const, everyMs: hours * 3600_000 } } : {}), title: instruction.replace(/\s+/gu, ' ').slice(0, 110), instruction,
     runAt: new Date(now).toISOString(), createdBy: 'user', targetAgentId: sessionId,
     executionPolicy: 'companion-local', delivery: 'work', attentionMode: 'result',
-    visibility: 'visible', catchUp: 'latest' }
+    visibility: 'visible', catchUp: 'latest',
+    ...(mission || attemptId === undefined ? {} : { finixAttemptId: attemptId }) }
 }
 
 /**

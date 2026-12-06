@@ -18,6 +18,9 @@ describe('Finix direct chat admission', () => {
     expect(() => parseFinixChat({ sessionId:'session-1',instruction:'Hola',delivery:'email' })).toThrow()
     expect(() => parseFinixChat({ sessionId:'../x',instruction:'Hola' })).toThrow()
     expect(() => parseFinixChat({ sessionId:'session-1',instruction:' ' })).toThrow()
+    expect(() => parseFinixChat({ sessionId: 'session-1', instruction: 'Hola', attemptId: '123' })).toThrow()
+    expect(parseFinixChat({ sessionId: 'session-1', instruction: 'misión: revisar', attemptId: 'a'.repeat(32) }))
+      .not.toHaveProperty('finixAttemptId')
   })
 })
 
@@ -170,6 +173,40 @@ it('restores original direct Finix text from disk after a scheduler restart', as
     expect(await new ProactivityEngine(new JsonProactivityStore(path), executor).get(task.id)).toMatchObject({
       finixRequestText: instruction, status: 'completed',
     })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('reuses the same direct submission after a lost receipt, completion and restart', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'finix-retry-'))
+  const file = join(root, 'tasks.json')
+  const execute = vi.fn(async () => ({ summary: 'Synthetic result' }))
+  const makeEngine = () => new ProactivityEngine(new JsonProactivityStore(file), { execute })
+  const first = makeEngine()
+  const send = (engine: ProactivityEngine, sessionId: string, instruction: string, attemptId: string) => {
+    const { finixAttemptId, ...input } = parseFinixChat({ sessionId, instruction, attemptId })
+    return engine.create(input, {
+      browserAdmission: 'finix-chat',
+      ...(finixAttemptId === undefined ? {} : { finixAttemptId }),
+    })
+  }
+  const key = 'b527ca9e0fe64b3bb8760997a43adc68'
+  const nextKey = 'a57f57e7d7e84a468adbdbf2c98237bb'
+  try {
+    const accepted = await send(first, 'retry-session', 'Prepare a local summary', key)
+    await first.runDue(new Date(Date.now() + 1000))
+    const restarted = makeEngine()
+    const retry = await send(restarted, 'retry-session', 'Prepare a local summary', key)
+    expect(retry).toMatchObject({ id: accepted.id, status: 'completed' })
+    await restarted.runDue(new Date(Date.now() + 1000))
+    expect(execute).toHaveBeenCalledTimes(1)
+    await expect(send(restarted, 'retry-session', 'Different task', key)).rejects.toThrow('different message')
+    const intentionalRepeat = await send(restarted, 'retry-session', 'Prepare a local summary', nextKey)
+    expect(intentionalRepeat.id).not.toBe(accepted.id)
+    const anotherSession = await send(restarted, 'other-session', 'Prepare a local summary', key)
+    expect(anotherSession.id).not.toBe(accepted.id)
+    expect(await restarted.list()).toHaveLength(3)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -75,6 +75,8 @@ export interface ProactivityTask {
   readonly attentionText?: string
   /** Original user text for a direct, one-time Finix chat message. */
   readonly finixRequestText?: string
+  /** Retry identity for a single direct Finix submission, scoped to its session. */
+  readonly finixAttemptId?: string
   readonly status: ProactivityTaskStatus
   readonly history: readonly ProactivityHistoryEntry[]
 }
@@ -385,6 +387,15 @@ function parseRecurrence(raw: Record<string, unknown>): ProactivityRecurrence {
   throw new Error('invalid proactivity recurrence')
 }
 
+/**
+ * Check the browser-generated identity of one Finix submission.
+ * @param value - Untrusted RPC or cached ledger value.
+ * @returns Whether the value is a canonical 128-bit hex identity.
+ */
+export function isFinixAttemptId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{32}$/u.test(value)
+}
+
 function parseTask(raw: unknown): ProactivityTask {
   if (!isRecord(raw)
     || typeof raw.id !== 'string'
@@ -408,6 +419,9 @@ function parseTask(raw: unknown): ProactivityTask {
   if (finixRequestText !== undefined && (typeof finixRequestText !== 'string'
     || raw.createdBy !== 'user' || raw.visibility !== 'visible' || typeof raw.targetAgentId !== 'string'
     || raw.executionPolicy !== 'companion-local' || recurrence.kind !== 'once')) throw new Error('invalid Finix request text')
+  const finixAttemptId = raw.finixAttemptId
+  if (finixAttemptId !== undefined && (!isFinixAttemptId(finixAttemptId)
+    || finixRequestText === undefined || raw.delivery !== 'work')) throw new Error('invalid Finix attempt ID')
   if (raw.revealAt !== undefined && typeof raw.revealAt !== 'string') throw new Error('invalid revealAt')
   if (raw.preparationInstruction !== undefined && typeof raw.preparationInstruction !== 'string') throw new Error('invalid preparationInstruction')
   if (raw.prepareLeadMs !== undefined && typeof raw.prepareLeadMs !== 'number') throw new Error('invalid prepareLeadMs')
@@ -455,6 +469,7 @@ function parseTask(raw: unknown): ProactivityTask {
     ...(raw.attentionPriority === undefined ? {} : { attentionPriority: raw.attentionPriority }),
     ...(raw.attentionText === undefined ? {} : { attentionText: boundedNonEmpty(raw.attentionText, 'attentionText', 320) }),
     ...(finixRequestText === undefined ? {} : { finixRequestText: boundedNonEmpty(finixRequestText, 'Finix request text', 6000) }),
+    ...(finixAttemptId === undefined ? {} : { finixAttemptId }),
     status: raw.status,
     history: parseHistory(raw.history),
   }
@@ -588,6 +603,7 @@ export class ProactivityEngine {
   async create(input: CreateProactivityTaskInput, options: {
     readonly reuseActiveFinixHandoff?: true
     readonly browserAdmission?: 'create' | 'finix-chat'
+    readonly finixAttemptId?: string
   } = {}): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
@@ -630,6 +646,22 @@ export class ProactivityEngine {
           : { ...recurrence }
       if (input.executionPolicy === 'companion-local' && (input.delivery !== 'work' || input.condition !== undefined)) throw new Error('companion-local requires private work without a condition watch')
       if (input.executionPolicy === 'companion-resident' && (input.createdBy !== 'system' || input.delivery !== 'work' || input.condition !== undefined || input.preparationInstruction !== undefined)) throw new Error('invalid companion-resident policy')
+      const direct = options.browserAdmission === 'finix-chat' && input.createdBy === 'user'
+        && input.executionPolicy === 'companion-local' && input.targetAgentId !== undefined
+        && (input.visibility ?? 'visible') === 'visible' && normalizedRecurrence.kind === 'once'
+      const finixAttemptId = options.finixAttemptId
+      if (finixAttemptId !== undefined && (!direct || !isFinixAttemptId(finixAttemptId))) {
+        throw new Error('invalid Finix attempt ID')
+      }
+      const finixRequestText = direct ? boundedNonEmpty(input.instruction, 'Finix request text', 6000) : undefined
+      if (finixAttemptId !== undefined) {
+        const previous = snapshot.tasks.find(candidate => candidate.targetAgentId === input.targetAgentId
+          && candidate.finixAttemptId === finixAttemptId)
+        if (previous !== undefined) {
+          if (previous.finixRequestText !== finixRequestText) throw new Error('Finix attempt ID belongs to a different message')
+          return cloneTask(previous)
+        }
+      }
       const task: ProactivityTask = {
         id: nonEmpty(this.id(), 'id'),
         title: nonEmpty(input.title, 'title'),
@@ -660,10 +692,8 @@ export class ProactivityEngine {
         ...(input.attentionMode === undefined ? {} : { attentionMode: input.attentionMode }),
         ...(input.attentionPriority === undefined ? {} : { attentionPriority: input.attentionPriority }),
         ...(input.attentionText === undefined ? {} : { attentionText: boundedNonEmpty(input.attentionText, 'attentionText', 320) }),
-        ...(options.browserAdmission === 'finix-chat' && input.createdBy === 'user'
-          && input.executionPolicy === 'companion-local' && input.targetAgentId !== undefined
-          && (input.visibility ?? 'visible') === 'visible' && normalizedRecurrence.kind === 'once'
-          ? { finixRequestText: boundedNonEmpty(input.instruction, 'Finix request text', 6000) } : {}),
+        ...(finixRequestText === undefined ? {} : { finixRequestText }),
+        ...(finixAttemptId === undefined ? {} : { finixAttemptId }),
         status: 'scheduled',
         history: [],
       }
@@ -682,7 +712,7 @@ export class ProactivityEngine {
         const nowMs = Date.parse(now)
         const visible = snapshot.tasks.filter(candidate => candidate.visibility !== 'surprise'
           || nowMs >= Date.parse(candidate.revealAt ?? candidate.nextRunAt))
-        if (options.browserAdmission === 'finix-chat') {
+        if (options.browserAdmission === 'finix-chat' && finixAttemptId === undefined) {
           const active = visible.find(candidate => candidate.executionPolicy === 'companion-local'
             && candidate.targetAgentId === task.targetAgentId && candidate.instruction === task.instruction
             && (candidate.status === 'scheduled' || candidate.status === 'running'
