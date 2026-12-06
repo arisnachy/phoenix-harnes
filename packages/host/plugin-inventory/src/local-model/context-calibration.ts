@@ -59,6 +59,7 @@ export function isContextCalibration(value: unknown): value is LocalContextCalib
  * @param native - Live native context ceiling.
  * @param available - Current available host RAM including reclaimable exact CPU residency.
  * @param now - Current clock in milliseconds.
+ * @param requireWorkingProbe - Require separate workload evidence in the live runtime.
  * @returns Whether a new calibration is due.
  */
 export function needsContextCalibration(
@@ -80,7 +81,7 @@ export function needsContextCalibration(
     return elapsed >= 300_000
   }
   if (requireWorkingProbe && profile.safeContext > 0 && profile.workingProbe?.status !== 'passed') {
-    const cooldown = profile.workingProbe?.status === 'failed' ? 1_800_000 : 300_000
+    const cooldown = profile.workingProbe === undefined ? 0 : profile.workingProbe.status === 'failed' ? 1_800_000 : 300_000
     if (elapsed >= cooldown) return true
   }
   if (profile.safeContext >= profile.nativeContext) return false
