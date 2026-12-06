@@ -180,9 +180,18 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         expect(result.status).toBe(400)
         expect(await result.json()).toMatchObject({ error: { type: 'invalid_request' } })
       }
+      const messages = [{ role: 'user', content: 'hola' }]
+      for (const [field, value] of [
+        ['max_tokens', 0.5], ['max_tokens', 0], ['max_tokens', -1],
+        ['max_completion_tokens', '64'], ['max_completion_tokens', 2 ** 53],
+      ] as const) {
+        const result = await send(JSON.stringify({ messages, [field]: value }))
+        expect(result.status).toBe(400)
+        expect(await result.json()).toMatchObject({ error: { type: 'invalid_output_budget' } })
+      }
       expect(admit).not.toHaveBeenCalled()
 
-      const valid = await send(JSON.stringify({ messages: [{ role: 'user', content: 'hola' }] }))
+      const valid = await send(JSON.stringify({ messages, max_tokens: 1 }))
       expect(valid.status).toBe(429)
       expect(await valid.json()).toMatchObject({ error: { type: 'phoenix_local_memory_pressure' } })
       expect(admit).toHaveBeenCalledTimes(1)
@@ -874,29 +883,31 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(calls).toBe(2)
   })
 
-  it('honors an explicit 64-token limit and does not auto-continue', async () => {
+  it.each([
+    ['max_tokens', 64], ['max_completion_tokens', 1],
+  ] as const)('honors %s=%i without auto-continuation', async (limit, tokens) => {
     let calls = 0
     const ollama = await serve(async (request, response) => {
-      await captureRequest(request)
+      expect(await captureRequest(request)).toMatchObject({ options: { num_predict: tokens } })
       calls++
       response.writeHead(200, { 'content-type': 'application/json' })
       response.end(JSON.stringify({
         message: { role: 'assistant', content: 'Texto parcial' },
-        done: true, done_reason: 'length', eval_count: 64,
+        done: true, done_reason: 'length', eval_count: tokens,
       }))
     })
     const proxy = await startProxy(ollama)
     const result = await fetch(route(proxy), {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        model: 'phoenix-local', stream: false, max_tokens: 64,
+        model: 'phoenix-local', stream: false, [limit]: tokens,
         messages: [{ role: 'user', content: 'Explica esto' }],
       }),
     })
     expect(result.status).toBe(200)
     expect(await result.json()).toMatchObject({
       choices: [{ message: { content: 'Texto parcial' }, finish_reason: 'length' }],
-      usage: { completion_tokens: 64 },
+      usage: { completion_tokens: tokens },
     })
     expect(calls).toBe(1)
   })

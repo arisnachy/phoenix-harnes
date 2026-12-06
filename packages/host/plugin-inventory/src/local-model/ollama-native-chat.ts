@@ -184,6 +184,12 @@ export function parseNativeOllamaEnvelope(raw: Uint8Array<ArrayBuffer> | undefin
   if (request === undefined || !Array.isArray(request['messages'])) {
     throw new NativeOllamaChatError('Se requiere una lista de mensajes.', 400, 'invalid_request')
   }
+  for (const name of ['max_tokens', 'max_completion_tokens'] as const) {
+    const limit = request[name]
+    if (limit !== undefined && limit !== null && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1)) {
+      throw new NativeOllamaChatError(`${name} debe ser un entero positivo.`, 400, 'invalid_output_budget')
+    }
+  }
   return request as NativeOllamaEnvelope
 }
 
@@ -284,8 +290,8 @@ export function toNativeOllamaChat(
     ? offeredTools
     : undefined
   const requested = request['max_tokens'] ?? request['max_completion_tokens']
-  const outputTokens = typeof requested === 'number' && Number.isFinite(requested) && requested > 0
-    ? Math.min(model.maxTokens, Math.floor(requested))
+  const outputTokens = typeof requested === 'number' && Number.isSafeInteger(requested) && requested > 0
+    ? Math.min(model.maxTokens, requested)
     : model.maxTokens
   // Allocate only the prompt size that is actually needed, rounded upward
   // to 4K blocks. The pi-ai fitter retains authority over the maximum window.
