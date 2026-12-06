@@ -155,6 +155,28 @@ describe('PhoenixLocalPanel', () => {
     expect(screen.getByText(localEn.disconnectOllamaQuestion)).toBeTruthy()
   })
 
+  it('offers native maximum and explicit context sizes for the selected Ollama model', async () => {
+    const id = 'ollama:example'
+    const initial = snapshot({ selectedModelId: id, installedModelIds: [id], phase: 'ready',
+      catalog: [{ id, backend: 'ollama', displayName: 'Example', sizeBytes: 2000, estimatedRamBytes: 5000,
+        contextWindow: 8192, nativeContextWindow: 32768, maxTokens: 1024, recommended: true }] })
+    const local = client(initial)
+    const change = vi.fn(async (modelId: string, preference: 'auto' | 'max' | number) => snapshot({
+      ...initial, contextPreferences: { [modelId]: preference },
+    }))
+    local.setContextPreference = change
+    render(<PhoenixLocalPanel client={local} t={t} />)
+    const select = await screen.findByLabelText<HTMLSelectElement>(localEn.contextPreference)
+    expect(select.value).toBe('max')
+    expect(select.querySelector('option[value="65536"]')).toBeNull()
+    expect(select.querySelector('option[value="32768"]')).toBeTruthy()
+    fireEvent.change(select, { target: { value: 'max' } })
+    await waitFor(() => { expect(change).toHaveBeenCalledWith(id, 'max') })
+    expect(screen.getByLabelText<HTMLSelectElement>(localEn.contextPreference).value).toBe('max')
+    fireEvent.change(screen.getByLabelText(localEn.contextPreference), { target: { value: '16384' } })
+    await waitFor(() => { expect(change).toHaveBeenCalledWith(id, 16384) })
+  })
+
   it('shows only Ollama-supported thinking controls and persists the selection', async () => {
     const id = 'qwen3.5-2b-ollama-q4-k-m'
     const local = client(snapshot({

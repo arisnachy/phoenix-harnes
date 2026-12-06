@@ -174,14 +174,29 @@ async function forward(
     // The adapter asks for metadata before fitting a request. Keep this path
     // independent from the backend lifecycle so a stopped model remains
     // inspectable and a context switch cannot wake the wrong process.
-    if (request.method === 'GET' && suffix.split('?')[0] === PHOENIX_LOCAL_METADATA_PATH) {
+    if ((request.method === 'GET' || request.method === 'POST') && suffix.split('?')[0] === PHOENIX_LOCAL_METADATA_PATH) {
       if (request.headers.authorization !== PHOENIX_LOCAL_PROXY_AUTHORIZATION) {
         jsonResponse(response, 401, {
           error: { message: 'Phoenix Local metadata requires the loopback provider authorization.', type: 'phoenix_local_unauthorized' },
         })
         return
       }
-      await manager.refreshSelectedOllamaContext()
+      if (request.method === 'POST') {
+        const required = Number(new URL(incomingPath, 'http://127.0.0.1').searchParams.get('required_context'))
+        const expected = request.headers[PHOENIX_LOCAL_MODEL_HEADER]
+        if (!Number.isSafeInteger(required) || required < 4096 || typeof expected !== 'string') {
+          jsonResponse(response, 400, { error: { type: 'phoenix_local_invalid_context_request' } })
+          return
+        }
+        if (expected !== manager.snapshot().selectedModelId) {
+          jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
+          return
+        }
+        admission = await localInferenceAdmission.acquire({ profile: { key: expected, reservationBytes: 0 }, signal: clientClosed.signal })
+        await manager.negotiateOllamaContext?.(expected, required, clientClosed.signal)
+      } else {
+        await manager.refreshSelectedOllamaContext()
+      }
       const selected = manager.selectedModelMetadata?.() ?? getLocalModel(manager.snapshot().selectedModelId)
       if (selected === undefined) {
         jsonResponse(response, 409, { error: { message: 'Phoenix Local no reconoce el modelo seleccionado.' } })

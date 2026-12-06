@@ -2,10 +2,10 @@ import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir, freemem, totalmem } from 'node:os'
-import { retainResidentContext } from './resource-plan.js'
+import { admitOllamaGpuContext, retainResidentContext } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
-import type { LocalThinkingCapabilities } from './types.js'
+import type { LocalModelCatalogEntry, LocalThinkingCapabilities } from './types.js'
 import { createLocalModelPaths } from './paths.js'
 import { prepareWindowsVulkan } from './accelerator.js'
 import { planManagedContext } from './context-plan.js'
@@ -217,8 +217,25 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
 }
 
 async function inspectSelectedOllamaModel(tag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined> {
-  const [model] = await inspectOllamaModels([{ name: tag, size: sizeBytes }], 1_250)
+  const [model] = await inspectOllamaModels([{ name: tag, size: sizeBytes }], 3_500)
   return model
+}
+
+/** Read independent dedicated NVIDIA memory measurements for Ollama admission. */
+async function ollamaDedicatedGpuFreeBytes(): Promise<number[]> {
+  if (process.platform !== 'win32' && process.platform !== 'linux') return []
+  try {
+    const executable = process.platform === 'win32' ? 'nvidia-smi.exe' : 'nvidia-smi'
+    const result = await promisify(execFile)(executable, [
+      '--query-gpu=memory.free', '--format=csv,noheader,nounits',
+    ], { windowsHide: true, timeout: 700, maxBuffer: 32768 })
+    const rows = result.stdout.trim().split(/\r?\n/u).map(row => row.trim())
+    if (rows.length > 32 || rows.some(row => !/^\d+$/u.test(row))) return []
+    const values = rows.map(row => Number(row) * 1024 ** 2)
+    return values.every(value => Number.isSafeInteger(value) && value >= 0) ? values : []
+  } catch {
+    return []
+  }
 }
 
 async function inspectOllamaModels(
@@ -231,6 +248,7 @@ async function inspectOllamaModels(
     .then(async response => response.ok ? parseOllamaResidency(await response.json()) : parseOllamaResidency(undefined))
     .catch(() => parseOllamaResidency(undefined))
   // Bound metadata calls so even large installations do not flood the daemon.
+  const gpuMemory = ollamaDedicatedGpuFreeBytes()
   const descriptions: OllamaDiscoveredModel[] = []
   for (let index = 0; index < candidates.length; index += 6) {
     const group = await Promise.all(candidates.slice(index, index + 6).map(async (entry) => {
@@ -273,12 +291,14 @@ async function inspectOllamaModels(
       const memory = freemem()
       const sizeBytes = typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size > 0 ? entry.size : 0
       const coldContext = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
-      const contextWindow = retainResidentContext(coldContext, nativeContextWindow, resident, memory, totalmem(), kvBytesPerToken)
+      const cpuContext = retainResidentContext(coldContext, nativeContextWindow, resident, memory, totalmem(), kvBytesPerToken)
+      const contextWindow = admitOllamaGpuContext(cpuContext, nativeContextWindow, sizeBytes, memory, await gpuMemory, resident, kvBytesPerToken)
       return {
         tag: entry.name, sizeBytes,
         ...resident,
         estimatedRamBytes: sizeBytes + 1_000_000_000,
         contextWindow,
+        ...(kvBytesPerToken === undefined ? {} : { kvBytesPerToken }),
         ...(nativeContextWindow === undefined ? {} : { nativeContextWindow }),
         ...(capabilities === undefined ? {} : { capabilities }),
         ...(quantization === undefined ? {} : { quantization }),
@@ -289,6 +309,46 @@ async function inspectOllamaModels(
     descriptions.push(...group)
   }
   return descriptions
+}
+
+/** Verify a bounded context expansion by loading only the exact installed model.
+ * No user text, tools, generated tokens or remote traffic are sent.
+ * @param model - Current exact model and resource observations.
+ * @param target - Minimum context required by the next request.
+ * @param signal - Calling request cancellation.
+ * @returns Fresh model metadata only after Ollama confirms resident context.
+ */
+async function warmOllamaContext(model: LocalModelCatalogEntry, target: number, signal: AbortSignal): Promise<OllamaDiscoveredModel | undefined> {
+  if (model.backend !== 'ollama' || model.nativeContextWindow === undefined
+    || target > model.nativeContextWindow || target > 32768 || target < 4096) return undefined
+  const free = freemem()
+  const GiB = 1024 ** 3
+  if (free < 2 * GiB || !Number.isFinite(model.sizeBytes) || model.sizeBytes <= 0) return undefined
+  // A reallocation can reclaim only the measured CPU portion of this exact
+  // resident model. Dedicated GPU memory is evaluated independently.
+  const reclaim = model.residentBytes !== undefined && model.residentVramBytes !== undefined
+    && model.residentVramBytes >= 0 && model.residentVramBytes <= model.residentBytes
+    ? Math.min(model.residentBytes - model.residentVramBytes, totalmem() - free) : 0
+  const cpuCap = resolveAdaptiveLocalContext(model.nativeContextWindow,
+    Math.min(totalmem() * 0.6, free + Math.max(0, reclaim)), model.sizeBytes, model.kvBytesPerToken)
+  const gpuCap = admitOllamaGpuContext(cpuCap, model.nativeContextWindow, model.sizeBytes,
+    free, await ollamaDedicatedGpuFreeBytes(), model, model.kvBytesPerToken)
+  if (Math.max(model.contextWindow, gpuCap) < target) return undefined
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(35_000)])
+  const load = await fetch('http://127.0.0.1:11434/api/chat', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: model.ollamaModel, messages: [], stream: false,
+      options: { num_ctx: target }, keep_alive: '2m' }),
+    redirect: 'error', signal: deadline,
+  })
+  if (!load.ok) { await load.body?.cancel(); return undefined }
+  await load.json()
+  signal.throwIfAborted()
+  const observed = await inspectSelectedOllamaModel(model.ollamaModel, model.sizeBytes)
+  if (observed === undefined || observed.nativeContextWindow === undefined
+    || (observed.residentContextWindow ?? 0) < target) return undefined
+  return { ...observed, contextWindow: Math.max(target, observed.contextWindow),
+    maxTokens: Math.max(observed.maxTokens, Math.min(2048, Math.floor(target / 8))) }
 }
 
 /** Explicit user-requested Ollama pull; surface real byte-level progress. */
@@ -381,6 +441,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     probeOllamaModel: probeInstalledOllamaModel,
     listOllamaModels: listInstalledOllamaModels,
     inspectOllamaModel: inspectSelectedOllamaModel,
+    warmOllamaContext,
     enableStrata:true,
     pullOllamaModel,
     deleteOllamaModel: deleteInstalledOllamaModel,

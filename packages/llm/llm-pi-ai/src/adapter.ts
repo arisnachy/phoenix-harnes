@@ -134,6 +134,8 @@ export interface PiAiAdapterOptions {
   reasoningForModel?: (provider: string, model: string) => LlmModelReasoningInfo | undefined
   /** Resolve the live selection for the built-in loopback route. */
   resolveLocalModel?: (profile: ResolvedPiAiProviderProfile, signal?: AbortSignal) => Promise<PhoenixLocalModelMetadata | undefined>
+  /** Negotiate one larger local context before any generation is emitted. */
+  negotiateLocalContext?: (profile: ResolvedPiAiProviderProfile, modelId: string, requiredContext: number, signal?: AbortSignal) => Promise<PhoenixLocalModelMetadata | undefined>
   /** Resolve the optional durable attachment service at request time. */
   resolveAttachments?: () => AttachmentStore | undefined
   /**
@@ -451,6 +453,7 @@ export class PiAiAdapter extends LlmAdapter {
     recoveredSchema = false,
     recoveredModel = false,
     preparedLocalModel?: PhoenixLocalModelMetadata | null,
+    recoveredLocalContext = false,
   ): AsyncIterable<StreamChunk> {
     if (options.stop !== undefined) {
       throw new LlmError('llm-pi-ai does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
@@ -481,7 +484,13 @@ export class PiAiAdapter extends LlmAdapter {
     const localModelLookup = preparedLocalModel === undefined
       ? this.localModelFor(snapshot, options.provider, options.model, options.signal)
       : undefined
-    const localModel = localModelLookup === undefined ? preparedLocalModel : await localModelLookup
+    let localModel = localModelLookup === undefined ? preparedLocalModel : await localModelLookup
+    if (localModel == null && options.provider === 'phoenix-local' && this.config.negotiateLocalContext !== undefined) {
+      localModel = await this.localModelFor(snapshot, options.provider, options.model, options.signal)
+      if (localModel == null && profile.baseURL === 'http://127.0.0.1:17842/v1') {
+        throw new LlmError('Phoenix Local: el Host no confirmó el contexto operativo del modelo; no se sustituirá por un límite ficticio de 4096.', 'SERVER')
+      }
+    }
     const model = localModel == null
       ? descriptor
       : { ...descriptor, contextWindow: localModel.contextWindow, maxTokens: localModel.maxTokens }
@@ -585,6 +594,15 @@ export class PiAiAdapter extends LlmAdapter {
         }))
       }
       if (fitted.estimatedTokens > fitted.inputBudgetTokens) {
+        if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
+          const required = Math.max(16384, Math.ceil((fitted.estimatedTokens + desiredMaxOutput + 4608) / 4096) * 4096)
+          const negotiated = await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
+          options.signal?.throwIfAborted()
+          if (negotiated?.selectedModelId === localModel.selectedModelId && negotiated.contextWindow > model.contextWindow) {
+            yield* this.streamWithSnapshot(options, snapshot, liveReasoning, recoveredSchema, recoveredModel, negotiated, true)
+            return
+          }
+        }
         // Report aggregate request sizes only: useful for diagnosing residual
         // harness bloat without logging private instructions or tool contents.
         const projectedTokens = (request: GenerateOptions): number =>
