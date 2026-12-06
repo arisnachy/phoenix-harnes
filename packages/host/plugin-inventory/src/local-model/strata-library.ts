@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { discoverStrata, controlEnv, refreshStrataFeedIfDue, ensureStrataControl } from './strata-manager.ts'
+import { discoverStrata, controlEnv } from './strata-manager.ts'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { LocalLibraryEntry, LocalLibrarySnapshot } from '../types.ts'
@@ -140,8 +140,8 @@ export function callStrataTool(tool: 'strata_models' | 'strata_status' | 'strata
 }
 
 export async function searchStrataLibrary(query: string): Promise<LocalLibrarySnapshot> {
-  await ensureStrataControl()
-  refreshStrataFeedIfDue()
+  // Catalog inspection must not bootstrap or update the terminal. Explicit
+  // maintenance and model installation own those actions.
   if (!cached || cached.stale || Date.now() - Date.parse(cached.fetchedAt) >= ttl) {
     inflight ??= (async () => {
       const entries = parseStrataLibrary(await callStrataTool('strata_models', {}))

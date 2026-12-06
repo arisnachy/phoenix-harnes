@@ -124,7 +124,7 @@ export async function waitForStrataMaintenance(timeoutMs = 20 * 60_000): Promise
     await new Promise(resolve => setTimeout(resolve, 1000))
   }
 }
-/** Opening the Strata library is an explicit request for the verified Terminal. */
+/** Ensure the verified Terminal for an explicitly requested Strata installation. */
 export async function ensureStrataControl(): Promise<StrataControl> {
   try { return discoverStrata() } catch { /* bootstrap the official Terminal */ }
   await waitForStrataMaintenance()
