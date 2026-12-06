@@ -333,6 +333,7 @@ async function forward(
       })
       return
     }
+    const liveSelected = manager.selectedModelMetadata?.() ?? selected
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
     const isOllama = selected.backend === 'ollama'
     backendName = isOllama ? 'Ollama' : selected.backend === 'strata' ? 'Strata' : 'llama-server'
@@ -341,7 +342,7 @@ async function forward(
     // reasoning tokens with an empty visible answer on some Ollama versions.
     const nativeChat = request.method === 'POST' && suffix.split('?')[0] === '/chat/completions'
       && selected.backend === 'ollama'
-      ? toNativeOllamaChat(body, selected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
+      ? toNativeOllamaChat(body, liveSelected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
         Number(request.headers['x-phoenix-local-required-context'] ?? 0))
       : undefined
     const forwardedBody = nativeChat === undefined
