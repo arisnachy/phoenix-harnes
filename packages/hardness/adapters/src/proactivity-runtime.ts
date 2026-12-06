@@ -719,10 +719,10 @@ function installProactivityRpc(connection: HostConnectionHandle,
         if (previous === undefined) return rpcFailure('scheduled task not found')
         const updated = endpoint === 'pause' ? await engine.pause(id)
           : endpoint === 'resume' ? await engine.resume(id) : await engine.cancel(id)
-        // An explicit resume of a paused or failed direct turn is durable
-        // before waking the same coalescing pump as chat.
+        // A private Finix handoff has no browser request text, but explicit
+        // resumption should wake its due work just like a direct message.
         if (endpoint === 'resume' && (previous.status === 'paused' || previous.status === 'failed')
-          && updated.finixRequestText !== undefined
+          && updated.executionPolicy === 'companion-local'
           && updated.status === 'scheduled' && Date.parse(updated.nextRunAt) <= Date.now()) wakeFinix()
         return { ok: true, value: taskView(updated) }
       }

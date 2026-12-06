@@ -435,12 +435,17 @@ it('preserves a completed direct result if a stale cancel arrives after delivery
   expect(execute).toHaveBeenCalledTimes(1)
 })
 
-it.each(['paused', 'failed'] as const)('runs a manually resumed %s direct message without waiting for the next tick', async status => {
+it.each([
+  ['paused', 'direct'], ['failed', 'direct'], ['paused', 'handoff'], ['failed', 'handoff'],
+] as const)('runs a manually resumed %s %s without waiting for the next tick', async (status, work) => {
   const execute = vi.fn(async () => ({ summary: 'Respuesta sintética' }))
   const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute })
-  const task = await engine.create(parseFinixChat({
-    sessionId: 'finix-resume-wake', instruction: 'Revisar notas sintéticas',
-  }), { browserAdmission: 'finix-chat' })
+  const sessionId = 'finix-resume-wake'
+  const instruction = 'Revisar notas sintéticas'
+  const request = parseFinixChat({ sessionId, instruction })
+  const task = work === 'direct' ? await engine.create(request, { browserAdmission: 'finix-chat' })
+    : await engine.create(request, { reuseActiveFinixHandoff: true })
+  expect(task.finixRequestText).toBe(work === 'direct' ? instruction : undefined)
   if (status === 'paused') await engine.pause(task.id)
   else {
     execute.mockRejectedValueOnce(new Error('Finix [LOCAL_DISABLED] El motor no está listo.'))
