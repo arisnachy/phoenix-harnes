@@ -37,3 +37,20 @@ export function planManagedContext(native: number, free: number, weights: number
   const tokens = Math.floor(usable / managedKvBytesPerToken(modelId) / 4096) * 4096
   return Math.min(native, Math.max(4096, tokens))
 }
+
+/** Estimate cold CPU capacity with the actual managed runtime planner.
+ * @param native - Configured context ceiling.
+ * @param free - Observed free host RAM in bytes.
+ * @param weights - Exact catalog artifact size.
+ * @param modelId - Managed catalog identity.
+ * @returns Advisory capacity, or undefined when evidence is invalid.
+ */
+export function estimateManagedCpuCapacity(native: number, free: number, weights: number, modelId: string):
+  { contextTokens: number; requiredBytes: number; fits: boolean } | undefined {
+  if (!Number.isSafeInteger(native) || native <= 0 || !Number.isSafeInteger(free) || free < 0
+    || !Number.isSafeInteger(weights) || weights <= 0) return undefined
+  const contextTokens = planManagedContext(native, free, weights, modelId)
+  const requiredBytes = managedRequiredMemory(weights, contextTokens, modelId)
+  if (!Number.isSafeInteger(requiredBytes)) return undefined
+  return { contextTokens, requiredBytes, fits: requiredBytes <= free }
+}

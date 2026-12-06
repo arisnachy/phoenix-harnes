@@ -39,6 +39,12 @@ export interface PhoenixLocalModelSnapshot {
     readonly cpuThreads: number
     readonly totalRamBytes: number
     readonly freeRamBytes: number
+    readonly managedCpuEstimates?: readonly {
+      readonly modelId: string
+      readonly contextTokens: number
+      readonly requiredBytes: number
+      readonly fits: boolean
+    }[]
     readonly lastNativePass?: {
       readonly observedAtMs: number
       readonly ttftMs?: number

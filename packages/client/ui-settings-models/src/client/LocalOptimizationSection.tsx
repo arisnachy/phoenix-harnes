@@ -91,12 +91,17 @@ export function LocalOptimizationSection({ localModel, localT }: ModelsWithLocal
     </dl> : <p>{t('optimizationMeasurementUnavailable')}</p>}
     <h3>{t('optimizationCatalog')}</h3>
     {hostFailed && <p role="status">{t('optimizationUnavailable')}</p>}
-    {snapshot?.catalog.map(model => <article key={model.id}>
+    {snapshot?.catalog.map(model => {
+      const estimate = hostFailed ? undefined : diagnostics?.managedCpuEstimates?.find(item => item.modelId === model.id)
+      return <article key={model.id}>
       <strong>{model.displayName}</strong>
       <p>{model.backend ?? '—'} · {model.parameterSize ?? '—'} · {model.quantization ?? '—'}</p>
       <p>{t('studioAllocated')}: {model.contextWindow.toLocaleString()} · {t('optimizationNoCertification')}</p>
       <p>{t('optimizationWeights')}: {gib(model.sizeBytes)}{model.residentVramBytes === undefined ? null : <> · {t('optimizationResidentVram')}: {gib(model.residentVramBytes)}</>}</p>
-    </article>)}
+      {estimate === undefined ? <p>{t('optimizationCapacityUnknown')}</p> : <p>
+        {t('optimizationCpuEstimate')}: {t(estimate.fits ? 'optimizationCpuFits' : 'optimizationCpuInsufficient')} · {estimate.contextTokens.toLocaleString()} · {gib(estimate.requiredBytes)}
+      </p>}
+    </article>})}
     <h3>{t('optimizationDiscovery')}</h3>
     {sources.map((source) => {
       const catalog = catalogs[source]

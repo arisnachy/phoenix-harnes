@@ -22,6 +22,7 @@ import {
 } from './local-model/index.ts'
 import { searchLocalLibrary } from './local-model/library.ts'
 import { getNativeLocalMetrics } from './local-model/ollama-native-chat.js'
+import { estimateManagedCpuCapacity } from './local-model/context-plan.js'
 import type { StrataOperation, StrataJob } from './types.ts'
 import { startStrataOperation, strataJobState } from './local-model/strata-manager.ts'
 import { searchOfficialMcpRegistry } from './mcp-registry.ts'
@@ -446,7 +447,14 @@ export class PluginInventoryGateway extends TypertRemoteService {
       await local.refreshCatalog()
       snapshot = await local.refreshThinking()
     }
-    const selected = getLocalModelCatalog().find(model => model.id === snapshot.selectedModelId)
+    const catalog = getLocalModelCatalog()
+    const selected = catalog.find(model => model.id === snapshot.selectedModelId)
+    const freeRamBytes = freemem()
+    const managedCpuEstimates = catalog.flatMap(model => {
+      if (model.backend !== 'llama-server') return []
+      const estimate = estimateManagedCpuCapacity(model.contextWindow, freeRamBytes, model.sizeBytes, model.id)
+      return estimate === undefined ? [] : [{ modelId: model.id, ...estimate }]
+    })
     const metrics = selected?.backend === 'ollama' ? getNativeLocalMetrics(selected.ollamaModel) : undefined
     const observed = metrics?.['observedAtMs']
     const readMetric = (key: string): number | undefined => {
@@ -461,7 +469,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
     return {
       ...publicLocalSnapshot(snapshot),
       optimizationDiagnostics: {
-        observedAtMs: Date.now(), cpuThreads: availableParallelism(), totalRamBytes: totalmem(), freeRamBytes: freemem(),
+        observedAtMs: Date.now(), cpuThreads: availableParallelism(), totalRamBytes: totalmem(), freeRamBytes,
+        managedCpuEstimates,
         ...(observed === undefined ? {} : { lastNativePass: {
           observedAtMs: observed,
           ...(ttftMs === undefined ? {} : { ttftMs }),
