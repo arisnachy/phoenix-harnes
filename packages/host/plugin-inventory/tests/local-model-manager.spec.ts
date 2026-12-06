@@ -566,3 +566,30 @@ it('publishes the exact installation target and stage, then the completed receip
   await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe('complete'))
   expect(stages).toEqual(expect.arrayContaining(['runtime-download', 'runtime-extract', 'model-download', 'verifying', 'complete']))
 })
+
+it('clears the startup phase after a port allocation failure and permits installation', async () => {
+  const id = 'gemma-4-e2b-it-q4-0'
+  const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+  vi.mocked(dependencies.allocatePort).mockRejectedValueOnce(new Error('port unavailable'))
+  const manager = await createLocalModelRuntimeManager(dependencies)
+  await expect(manager.ensureRunning()).rejects.toThrow('port unavailable')
+  expect(manager.snapshot().phase).toBe('error')
+  expect(manager.snapshot().error?.code).toBe('start-failed')
+  expect(manager.beginInstall!(id).phase).toBe('installing')
+  await vi.waitFor(() => expect(manager.snapshot().phase).toBe('ready'))
+})
+
+it('reports an active inference instead of a fictitious installation and permits retry after release', async () => {
+  const id = 'gemma-4-e2b-it-q4-0'
+  const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+  const manager = await createLocalModelRuntimeManager(dependencies)
+  const release = manager.acquireInference!(id)
+  try {
+    expect(() => manager.beginInstall!(id)).toThrow(/1 solicitud/)
+    expect(manager.snapshot().installation).toBeUndefined()
+  } finally {
+    release()
+  }
+  expect(manager.beginInstall!(id).phase).toBe('installing')
+  await vi.waitFor(() => expect(manager.snapshot().phase).toBe('ready'))
+})
