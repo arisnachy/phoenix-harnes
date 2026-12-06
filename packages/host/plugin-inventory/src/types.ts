@@ -539,6 +539,8 @@ export interface PhoenixLocalModelSnapshot {
   readonly strataInstalledModelIds?: readonly string[]
   readonly strataActive?: boolean
   readonly phase: PhoenixLocalModelPhase
+  /** Number of currently held local request leases. */
+  readonly activeRequests?: number
   readonly installation?: { readonly modelId: string; readonly stage: 'preparing' | 'runtime-download' | 'runtime-extract' | 'model-download' | 'verifying' | 'strata-setup' | 'activating' | 'complete' | 'failed' }
   readonly progress?: PhoenixLocalModelProgress
   readonly error?: PhoenixLocalModelError

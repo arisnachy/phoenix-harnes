@@ -1,6 +1,7 @@
 /** Dedicated copy for Phoenix Local inside Settings → Models. */
 export const localEn = {
   studioRefresh: "Refresh",
+  studioActiveRequests: "Active local requests",
   studioSearchInstalled: "Search installed models",
   studioAddModel: "Add model",
   studioStopBeforeRemoval: "Remove unused models without stopping the engine. The selected model can be removed when no local request is in progress.",
@@ -123,6 +124,7 @@ export type PhoenixLocalKey = keyof typeof localEn
 /** Spanish copy for Phoenix Local settings. */
 export const localEs: { [Key in PhoenixLocalKey]: string } = {
   studioRefresh: "Actualizar",
+  studioActiveRequests: "Solicitudes locales activas",
   studioSearchInstalled: "Buscar modelos instalados",
   studioAddModel: "Agregar modelo",
   studioStopBeforeRemoval: "Puedes eliminar modelos sin detener el motor. Si eliminas el seleccionado, se cambiará a otro disponible cuando no haya solicitudes locales en curso.",
@@ -242,6 +244,7 @@ export const localEs: { [Key in PhoenixLocalKey]: string } = {
 /** Simplified Chinese copy for Phoenix Local settings. */
 export const localZh: { [Key in PhoenixLocalKey]: string } = {
   studioRefresh: "刷新",
+  studioActiveRequests: "活跃本地请求",
   studioSearchInstalled: "搜索已安装模型",
   studioAddModel: "添加模型",
   studioStopBeforeRemoval: "无需停止引擎即可移除未使用的模型。当前模型须在本地请求结束后才能移除。",

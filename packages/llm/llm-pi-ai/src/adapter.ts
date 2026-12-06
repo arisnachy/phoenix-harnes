@@ -562,7 +562,7 @@ export class PiAiAdapter extends LlmAdapter {
       const fitted = localCompletions
         ? fitPhoenixLocalTextTurn(options, model.contextWindow, desiredMaxOutput, localModel?.promptTokensPerChar)
         : fitGenerateOptionsToContext(options, model.contextWindow, desiredMaxOutput)
-      if (options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT === '1') {
+      if (options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1') {
         // The agent-loop INPUT audit measures the assembled request BEFORE the
         // local context fitter. This counterpoint explains what is retained.
         // Never log actual messages, instructions, schemas or credentials.
@@ -639,7 +639,7 @@ export class PiAiAdapter extends LlmAdapter {
       if (options.provider === 'phoenix-local') {
         recordLocalOfferedTools(options, providerContext.tools?.map(tool => tool.name) ?? [])
       }
-      const auditLocalWire = options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT === '1'
+      const auditLocalWire = options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1'
       // Codex /fast selects a serving tier, not a model or reasoning level.
       const codexFast = options.provider === CODEX_PROVIDER && options.serviceTier === 'fast'
       const needsPayloadProjection = requiresFunctionSchemaProjection || codexWireReasoningEffort !== undefined
