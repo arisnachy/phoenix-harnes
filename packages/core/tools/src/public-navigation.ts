@@ -45,3 +45,25 @@ export function parsePublicNavigation(text: string): PublicNavigationRequest | u
   }
   return undefined
 }
+
+/**
+ * Recognize a narrow read-only summary of a known public website. Keep this
+ * separate from standalone navigation: a navigation receipt is not a summary.
+ * @param text - Current human message.
+ * @returns Exact known target, or undefined for ambiguous or mixed actions.
+ */
+export function parsePublicReading(text: string): (PublicNavigationRequest & { readonly url: string }) | undefined {
+  if (text.length > 500) return undefined
+  const normalized = text.trim().replace(/\s+/gu, ' ')
+  const match = /^(.*?)\s+(?:y|and)\s+(.+)$/iu.exec(normalized)
+  const opening = match?.[1]
+  const task = match?.[2]
+  if (opening === undefined || task === undefined) return undefined
+  const goal = task.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[.!?]+$/u, '').trim()
+  const spanish = /^(?:(?:dime|muestrame|dame|presentame)\s+las noticias(?: mas relevantes| principales| de hoy| actuales| recientes)?(?: con un (?:pequeno |breve )?resumen)?|(?:resume|resumeme|hazme un resumen de)\s+(?:las noticias(?: mas relevantes| principales| de hoy| actuales| recientes)?|la pagina|el contenido))$/u
+  const english = /^(?:(?:summarize|summarise)\s+(?:the (?:latest |top |main |current )?news|the page|the content)|(?:tell me|show me)\s+the (?:latest |top |main |current )?news(?: with a (?:brief |short )?summary)?)$/u
+  if (!spanish.test(goal) && !english.test(goal)) return undefined
+  const navigation = parsePublicNavigation(opening.replace(/^(entr(?:a|ar)|ingres(?:a|ar))\s+en\s+/iu, '$1 a '))
+  if (navigation?.url === undefined) return undefined
+  return { ...navigation, url: navigation.url }
+}

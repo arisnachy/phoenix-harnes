@@ -336,6 +336,22 @@ describe('LocalModelRuntimeManager', () => {
     expect(dependencies.pullOllamaModel).not.toHaveBeenCalled()
   })
 
+  it('accepts verified intermediate context while preserving the preferred larger allocation', async () => {
+    const tag = 'fixture:intermediate-context'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const initial = { tag, sizeBytes: 2_000_000_000, estimatedRamBytes: 3_000_000_000,
+      contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512 }
+    dependencies.inspectOllamaModel = async () => initial
+    const warm = vi.fn(async () => ({ ...initial, contextWindow: 12288, residentContextWindow: 12288, residentBytes: 3_000_000_000 }))
+    dependencies.warmOllamaContext = warm
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const signal = new AbortController().signal
+    await manager.negotiateOllamaContext?.(id, 12288, signal)
+    expect(warm).toHaveBeenCalledWith(expect.objectContaining({ id }), 16384, signal, 12288)
+    expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(12288)
+  })
+
   it('refreshes a saved Ollama model capacity before catalog discovery or inference', async () => {
     const tag = 'hf.co/fixture/qwen35:context'
     const id = `ollama:${tag}`
