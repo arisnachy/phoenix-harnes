@@ -50,3 +50,35 @@ export function planVerifiedDependencies(requiredIds, manifest, installed, polic
   for(const id of requiredIds){const reason=visit(id);if(reason)return {status:'blocked',reason}}
   return {status:'planned',downloadBytes:bytes,actions}
 }
+
+/** Convert isolated benchmark reports into conservative comparison evidence.
+ * The caller must supply trusted peak memory measurements and a fingerprint
+ * covering exact model, runtime, device, context and workload revisions.
+ * Never attribute a global lastNativePass counter to a particular request.
+ */
+export function collectTuningEvidence(id, fingerprint, benchmark, quality, peaks) {
+  if (typeof id !== 'string' || !id || typeof fingerprint !== 'string' || !fingerprint
+    || benchmark?.synthetic !== true || quality?.synthetic !== true || quality.fixtureVersion !== 1
+    || benchmark.model !== quality.model || benchmark.endpoint !== quality.endpoint
+    || benchmark.toolRoundTrip !== true || !Array.isArray(quality.results) || quality.results.length !== 5
+    || quality.unavailable !== 0 || !Number.isSafeInteger(quality.passed)
+    || quality.passed < 0 || quality.passed > 5 || quality.failed !== 5 - quality.passed
+    || !['peakHostBytes', 'peakGpuBytes'].every(key => Number.isSafeInteger(peaks?.[key]) && peaks[key] >= 0)) return null
+  const ids = ['arithmetic', 'structured-output', 'context-retrieval', 'code-tracing', 'uncertainty']
+  if (ids.some(key => quality.results.filter(row => row?.id === key).length !== 1)
+    || quality.results.some(row => !['pass', 'fail'].includes(row.status))
+    || quality.results.filter(row => row.status === 'pass').length !== quality.passed) return null
+  const groups = [benchmark.shortChat?.samples, benchmark.longChat?.samples]
+  if (groups.some(rows => !Array.isArray(rows) || rows.length < 3 || rows.length > 10
+    || rows.some(row => row?.visibleText !== true || !Number.isFinite(row.ttftMs) || row.ttftMs < 0
+      || !Number.isFinite(row.decodeTokensPerSecond) || row.decodeTokensPerSecond <= 0
+      || !['response-timings', 'response-header'].includes(row.decodeMetricSource)))) return null
+  // Worst observed latency and decode rate across both prompt lengths avoid
+  // rewarding a candidate that accelerates short prompts but regresses long ones.
+  const rows = groups.flat()
+  return { id, fingerprint, samples: Math.min(...groups.map(group => group.length)),
+    decodeTokensPerSecond: Math.min(...rows.map(row => row.decodeTokensPerSecond)),
+    ttftMs: Math.max(...rows.map(row => row.ttftMs)), qualityScore: quality.passed / 5,
+    peakHostBytes: peaks.peakHostBytes, peakGpuBytes: peaks.peakGpuBytes,
+    toolRoundTrip: true, stable: true }
+}

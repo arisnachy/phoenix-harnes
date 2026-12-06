@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { selectTunedProfile, planVerifiedDependencies } from './phoenix-local-autotune.mjs'
+import { selectTunedProfile, planVerifiedDependencies, collectTuningEvidence } from './phoenix-local-autotune.mjs'
 
 const baseline = {"id":"base","fingerprint":"model-revision-engine-hardware-workload","decodeTokensPerSecond":10,"ttftMs":100,"peakHostBytes":100,"peakGpuBytes":100,"qualityScore":1,"samples":3,"toolRoundTrip":true,"stable":true}
 const policy = {"maxHostBytes":200,"maxGpuBytes":200,"maxTtftRegression":0.1,"minSpeedGain":0.05,"maxQualityDrop":0}
@@ -25,3 +25,33 @@ const fixtures = [
   ["plan rejects invalid hash", ()=>planVerifiedDependencies(['runtime'],[{...lib,sha256:'bad'}],[],p).reason, "invalid-artifact"]
 ]
 for (const [name, run, expected] of fixtures) test(name, () => assert.equal(run(), expected))
+
+const sample = {visibleText:true,ttftMs:100,decodeTokensPerSecond:10,decodeMetricSource:'response-timings'}
+const report = {synthetic:true,model:'exact',endpoint:'http://127.0.0.1:8000/v1',toolRoundTrip:true,
+  shortChat:{samples:[sample,sample,sample]},longChat:{samples:[sample,sample,{...sample,ttftMs:200,decodeTokensPerSecond:8}]}}
+const quality = {synthetic:true,fixtureVersion:1,model:report.model,endpoint:report.endpoint,passed:5,failed:0,unavailable:0,
+  results:['arithmetic','structured-output','context-retrieval','code-tracing','uncertainty'].map(id=>({id,status:'pass'}))}
+const peaks = {peakHostBytes:100,peakGpuBytes:100}
+test('compares worst measured latency and speed across both workloads', () => {
+  const evidence=collectTuningEvidence('candidate','exact-fingerprint',report,quality,peaks)
+  assert.equal(evidence.ttftMs,200)
+  assert.equal(evidence.decodeTokensPerSecond,8)
+  assert.equal(evidence.samples,3)
+  assert.equal(evidence.qualityScore,1)
+})
+test('refuses unrelated native-pass telemetry as tuning evidence', () => {
+  const invalid={...sample,decodeTokensPerSecond:null,lastNativePassDecodeTokensPerSecond:50}
+  assert.equal(collectTuningEvidence('candidate','exact-fingerprint',{...report,shortChat:{samples:[invalid,sample,sample]}},quality,peaks),null)
+})
+test('refuses missing quality or peak measurements', () => {
+  assert.equal(collectTuningEvidence('candidate','exact-fingerprint',report,{...quality,unavailable:1},peaks),null)
+  assert.equal(collectTuningEvidence('candidate','exact-fingerprint',report,quality,{}),null)
+})
+test('refuses mismatched model or duplicated quality fixtures', () => {
+  assert.equal(collectTuningEvidence('candidate','exact-fingerprint',report,{...quality,model:'other'},peaks),null)
+  assert.equal(collectTuningEvidence('candidate','exact-fingerprint',report,{...quality,results:Array(5).fill(quality.results[0])},peaks),null)
+})
+test('refuses too few samples or broken tool transport', () => {
+  assert.equal(collectTuningEvidence('candidate','exact-fingerprint',{...report,shortChat:{samples:[sample]}},quality,peaks),null)
+  assert.equal(collectTuningEvidence('candidate','exact-fingerprint',{...report,toolRoundTrip:false},quality,peaks),null)
+})
