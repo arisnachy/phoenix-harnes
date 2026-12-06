@@ -316,7 +316,6 @@ type PreparedStep =
     messages: UserMessage[]
     assembly: PromptAssembly
     fastConversation: boolean
-    localGreeting?: boolean
     localNavigation?: KnownPublicNavigation
   }
 
@@ -346,13 +345,6 @@ function knownLocalNavigation(messages: readonly UserMessage[]): KnownPublicNavi
   const request = parsePublicNavigation(directUserText(human))
   if (request?.url === undefined) return undefined
   return { ...request, url: request.url }
-}
-
-const standaloneGreeting = /^(?:hola|hi|hello|hey|buenos dias|buenas (?:tardes|noches))(?:[\s,]+(?:kira|phoenix|fenix))?$/iu
-
-function isStandaloneGreeting(text: string): boolean {
-  const normalized = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/^[¡!¿?\s]+|[.!?¡¿\s]+$/gu, '')
-  return standaloneGreeting.test(normalized)
 }
 
 /** Exact small talk can ignore only explicitly attributed passive time/tmux
@@ -624,8 +616,6 @@ export class ReactLoopAgent implements Agent {
     const localNavigation = firstTurnBoundary && !resumeInterruptedWork && this.options.provider === 'phoenix-local'
       ? knownLocalNavigation(entering)
       : undefined
-    const localGreeting = fastConversation && this.options.provider === 'phoenix-local'
-      && isStandaloneGreeting(directText)
     const omitRuntimeContext = fastConversation || localNavigation !== undefined
     // Decide both low-latency paths before prompt assembly. Strict small talk
     // skips tools and runtime context; contextual openers stay tool-free while
@@ -654,7 +644,7 @@ export class ReactLoopAgent implements Agent {
         messages: entering,
         ...position,
         signal,
-        ...fastConversation ? { fastConversation: true } : {},
+        ...fastConversation && toolFreeConversation ? { fastConversation: true } : {},
         ...toolFreeConversation ? { toolFreeConversation: true } : {},
       },
       (): Promise<PreStepDecision> => Promise.resolve<PreStepDecision>({
@@ -670,8 +660,6 @@ export class ReactLoopAgent implements Agent {
       ...decision,
       assembly,
       fastConversation,
-      ...(localGreeting && isStandaloneGreeting(directUserText(decision.messages))
-        ? { localGreeting: true } : {}),
       ...(admittedNavigation !== undefined && admittedNavigation.url === localNavigation?.url
         ? { localNavigation: admittedNavigation } : {}),
     }
@@ -772,7 +760,7 @@ export class ReactLoopAgent implements Agent {
           turn, step,
           ...(decision.fastConversation ? { historyProjection: {
             kind: 'conversational-tail' as const,
-            maxMessages: decision.localGreeting === true ? 1 : FAST_CONVERSATION_HISTORY_MAX_MESSAGES,
+            maxMessages: FAST_CONVERSATION_HISTORY_MAX_MESSAGES,
             maxChars: FAST_CONVERSATION_HISTORY_MAX_CHARS,
           } } : {}),
         })
@@ -1162,6 +1150,7 @@ export class ReactLoopAgent implements Agent {
       if (tools.some(tool => tool.name === 'tool_search')) {
         system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
           + ' Discover authorized memory, skills, files and other capabilities using tool_search when needed.'
+          + ' For prior facts discover memory_search; for earlier conversations discover session_search or session_event_search.'
           + ' A compact prompt is not loss of access. Never claim an unavailable capability or bypass permissions.'
       }
     }
