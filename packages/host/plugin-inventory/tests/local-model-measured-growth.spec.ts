@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { admitMeasuredCpuGrowth } from '../src/local-model/resource-plan.js'
+import { admitMeasuredCpuGrowth, canBootstrapOllamaContext } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -15,5 +15,16 @@ describe('measured local context growth', () => {
   it('does not authorize growth during memory pressure or unknown GPU placement', () => {
     expect(admitMeasuredCpuGrowth(model, 1.48 * GiB, 16 * GiB)).toBe(0)
     expect(admitMeasuredCpuGrowth({ ...model, residentVramBytes: GiB }, 4 * GiB, 16 * GiB)).toBe(0)
+  })
+})
+
+describe('bounded cold-start negotiation', () => {
+  it('admits only a small unloaded-model probe when startup and reserve fit', () => {
+    const { residentContextWindow: _context, residentBytes: _bytes, residentVramBytes: _vram, ...cold } = model
+    const exact = { ...cold, sizeBytes: 1_600_000_000 }
+    expect(canBootstrapOllamaContext(exact, 5.1 * GiB, 16 * GiB)).toBe(true)
+    expect(canBootstrapOllamaContext(exact, 3 * GiB, 16 * GiB)).toBe(false)
+    expect(canBootstrapOllamaContext(model, 8 * GiB, 16 * GiB)).toBe(false)
+    expect(canBootstrapOllamaContext({ ...exact, sizeBytes: 6 * GiB }, 5.1 * GiB, 16 * GiB)).toBe(false)
   })
 })
