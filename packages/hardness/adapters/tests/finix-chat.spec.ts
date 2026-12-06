@@ -110,6 +110,52 @@ it('commits one durable handoff for simultaneous retries and preserves separate 
 })
 
 
+it('wakes the task pump for a committed Finix message even while the previous scan is busy', async () => {
+  const store = new MemoryProactivityStore()
+  const execute = vi.fn(() => Promise.resolve({ summary: 'Synthetic local answer' }))
+  const engine = new ProactivityEngine(store, { execute })
+  const entered = Promise.withResolvers<undefined>()
+  const finishScan = Promise.withResolvers<undefined>()
+  const runDue = vi.spyOn(engine, 'runDue').mockImplementationOnce(() => {
+    entered.resolve(undefined)
+    return finishScan.promise
+  })
+  type Reply = { ok: true; value: { id: string } } | { ok: false }
+  let dispatch: (endpoint: string, input: unknown) => Promise<Reply> = async () => {
+    throw new Error('Finix RPC handler not registered')
+  }
+  const ctx = {
+    get: (key: string) => key === 'connection' ? {
+      rpc: { handle: (_route: string, handler: typeof dispatch) => {
+        dispatch = handler
+        return async () => {}
+      } },
+    } : undefined,
+    on: () => () => {},
+    logger: { warn: () => {} },
+  } as never
+  const dispose = installProactivityRuntime(ctx, engine, 3_600_000)
+  try {
+    await entered.promise
+    const input = { sessionId: 'finix-wake-test', instruction: 'Revisar un dato sintético', attemptId: 'a'.repeat(32) }
+    const [first, retry] = await Promise.all([dispatch('finix-chat', input), dispatch('finix-chat', input)])
+    expect(first.ok).toBe(true)
+    if (!first.ok) throw new Error('Missing durable Finix acceptance')
+    expect(retry).toEqual(first)
+    expect((await store.load()).tasks).toHaveLength(1)
+    expect(execute).not.toHaveBeenCalled()
+    finishScan.resolve(undefined)
+    await vi.waitFor(async () => {
+      expect(await engine.get(first.value.id)).toMatchObject({ status: 'completed' })
+    }, { timeout: 150, interval: 5 })
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(runDue).toHaveBeenCalledTimes(2)
+  } finally {
+    finishScan.resolve(undefined)
+    dispose()
+  }
+})
+
 it('admits concurrent browser retries as one Finix message without merging sessions or schedules', async () => {
   const store = new MemoryProactivityStore()
   const engine = new ProactivityEngine(store, { execute: async () => ({}) })

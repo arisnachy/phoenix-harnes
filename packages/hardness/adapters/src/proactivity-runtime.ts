@@ -659,16 +659,19 @@ function rpcFailure(message: string): RpcResult<never> {
 /** Mount the loopback endpoints used by the browser task and attention surfaces. */
 function installProactivityRpc(connection: HostConnectionHandle,
   engine: ProactivityEngine,
+  wakeFinix: () => void,
   attention?: AttentionStore,
   extraAttention?: () => Promise<readonly ProactivityAttentionItem[]>): () => Promise<void> {
   return connection.rpc.handle('/phoenix-tasks', async (endpoint, input): Promise<RpcResult<readonly ProactivityTaskView[] | readonly ProactivityAttentionItem[] | ProactivityTaskView | null>> => {
     try {
       if (endpoint === 'finix-chat') {
         const { finixAttemptId, ...request } = parseFinixChat(input)
-        return { ok: true, value: taskView(await engine.create(request, {
+        const task = await engine.create(request, {
           browserAdmission: endpoint,
           ...(finixAttemptId === undefined ? {} : { finixAttemptId }),
-        })) }
+        })
+        if (task.status === 'scheduled' && task.recurrence.kind === 'once') wakeFinix()
+        return { ok: true, value: taskView(task) }
       }
       if (endpoint === 'create') {
         return { ok: true, value: taskView(await engine.create(parseScheduledTaskCreation(input), { browserAdmission: endpoint })) }
@@ -749,6 +752,7 @@ export function installProactivityRuntime(ctx: Context,
   requirePositive(pollMs, 'pollMs')
   let disposed = false
   let pumping = false
+  let pendingFinixWake = false
   let residentEnsured = false
   let activeConnection: HostConnectionHandle | undefined
   let rpcDispose: (() => Promise<void>) | undefined
@@ -762,7 +766,7 @@ export function installProactivityRuntime(ctx: Context,
     if (previous !== undefined) void previous()
     if (connection === undefined) return
     activeConnection = connection
-    rpcDispose = installProactivityRpc(connection, engine, attention, extraAttention)
+    rpcDispose = installProactivityRpc(connection, engine, wakeFinix, attention, extraAttention)
   }
 
   const pump = async (): Promise<void> => {
@@ -784,7 +788,18 @@ export function installProactivityRuntime(ctx: Context,
       ctx.logger.warn(`proactivity task pump failed: ${error instanceof Error ? error.message : String(error)}`)
     } finally {
       pumping = false
+      if (pendingFinixWake) {
+        pendingFinixWake = false
+        void pump()
+      }
     }
+  }
+
+  const wakeFinix = (): void => {
+    if (disposed) return
+    // At most one follow-up pass for requests accepted during this scan.
+    if (pumping) pendingFinixWake = true
+    else void pump()
   }
 
   syncRpc()
