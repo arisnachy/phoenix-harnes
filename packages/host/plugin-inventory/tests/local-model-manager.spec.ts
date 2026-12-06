@@ -346,7 +346,7 @@ describe('LocalModelRuntimeManager', () => {
       contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512 })
     const calibrate = vi.fn(async () => ({ key, nativeContext: 262144, maxAllocated: 65536, safeContext: 65536,
       samples: [{ context: 65536, bytes: 2_000_000_000, vramBytes: 0, freeRam: 4_000_000_000 }],
-      stopReason: 'memory' as const, checkedAt: '2026-12-05T00:00:00.000Z' }))
+      stopReason: 'memory' as const, checkedAt: new Date().toISOString() }))
     dependencies.calibrateOllamaContext = calibrate
     let manager = await createLocalModelRuntimeManager(dependencies)
     await manager.refreshSelectedOllamaContext()
@@ -362,6 +362,45 @@ describe('LocalModelRuntimeManager', () => {
     await manager.refreshContextCalibration?.()
     expect(calibrate).toHaveBeenCalledTimes(3)
     expect(manager.snapshot().contextCalibration?.maxAllocated).toBe(65536)
+  })
+
+  it('scans separate model profiles without changing selection or context preferences', async () => {
+    const first = 'fixture:scan-first'
+    const second = 'fixture:scan-second'
+    const id1 = 'ollama:' + first
+    const id2 = 'ollama:' + second
+    const { dependencies, readState } = harness({ selectedModelId: id1, installedModelIds: [id1, id2],
+      contextPreferences: { [id1]: 4096, [id2]: 'auto' } })
+    const description = (tag: string) => ({ tag, sizeBytes: 1_000_000_000, estimatedRamBytes: 2_000_000_000,
+      contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512 })
+    dependencies.listOllamaModels = async () => [description(first), description(second)]
+    dependencies.inspectOllamaModel = async tag => description(tag)
+    let hardware = 'a'
+    dependencies.contextCalibrationKey = async tag => (tag === first ? hardware : 'b').repeat(64)
+    const calibrate = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['calibrateOllamaContext']>>(
+      async (_model, key) => ({ key, nativeContext: 262144, maxAllocated: 8192, safeContext: 8192,
+        samples: [{ context: 8192, bytes: 2_000_000_000, vramBytes: 0, freeRam: 4_000_000_000 }],
+        stopReason: 'memory', checkedAt: new Date().toISOString() }))
+    dependencies.calibrateOllamaContext = calibrate
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.scanContextCalibrations?.()
+    await manager.scanContextCalibrations?.()
+    expect(calibrate).toHaveBeenCalledTimes(2)
+    expect(readState().contextCalibrations?.[id1]?.key).toBe('a'.repeat(64))
+    expect(readState().contextCalibrations?.[id2]?.key).toBe('b'.repeat(64))
+    expect(readState().selectedModelId).toBe(id1)
+    expect(readState().contextPreferences).toEqual({ [id1]: 4096, [id2]: 'auto' })
+    const release = manager.acquireInference?.(id1)
+    hardware = 'c'
+    await manager.scanContextCalibrations?.()
+    expect(calibrate).toHaveBeenCalledTimes(2)
+    release?.()
+    await manager.scanContextCalibrations?.()
+    expect(calibrate).toHaveBeenCalledTimes(3)
+    expect(readState().contextCalibrations?.[id1]?.key).toBe('c'.repeat(64))
+    expect(readState().contextCalibrations?.[id2]?.key).toBe('b'.repeat(64))
+    expect(readState().selectedModelId).toBe(id1)
+    await manager.dispose()
   })
 
   it('does not automatically retry an interrupted or unverified calibration on restart', async () => {
