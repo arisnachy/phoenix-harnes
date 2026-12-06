@@ -110,6 +110,20 @@ it('shows a dismissible speech bubble for a material initiative only when minimi
   expect(view.queryByText('Detecté 3 tareas fallidas.')).toBeNull()
 })
 
+it('does not present stale live status when returning from an app that suspended Finix', async () => {
+  const toggle = vi.fn()
+  const next = Promise.withResolvers<readonly FinixOutput[]>()
+  const pending: FinixOutput = { id: 'suspended', title: 'Encargo anterior', status: 'running', recentHistory: [] }
+  const view = render(<CompanionDock open onToggle={toggle} composerSession="same-chat" loadOutput={async () => [pending]} />)
+  expect(await view.findByText('Trabajando localmente')).toBeTruthy()
+  view.rerender(<CompanionDock open={false} available={false} onToggle={toggle} composerSession="same-chat" />)
+  view.rerender(<CompanionDock open onToggle={toggle} composerSession="same-chat" loadOutput={() => next.promise} />)
+  expect(view.queryByText('Trabajando localmente')).toBeNull()
+  expect(view.getByText('Consultando el Host…')).toBeTruthy()
+  await act(async () => { next.resolve([{ ...pending, status: 'completed' }]) })
+  expect(view.getByText('Completado')).toBeTruthy()
+})
+
 it('clears the conversation locally without removing the durable mission and shows a new result', async () => {
   window.localStorage.removeItem('phoenix.finix.feed-cleared.v1')
   let revision = '2026-11-29T12:00:00Z'

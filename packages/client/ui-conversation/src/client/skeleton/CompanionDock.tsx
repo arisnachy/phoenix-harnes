@@ -70,7 +70,13 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const [draftName, setDraftName] = useState(name)
   type ScopedFeed = { session: string | undefined; rows: readonly FinixOutput[]; error?: string; loaded: boolean }
   const [output, setOutput] = useState<ScopedFeed>()
-  const currentOutput = output?.session === composerSession ? output : undefined
+  const canLoad = available && loadOutput !== undefined
+  useLayoutEffect(() => {
+    // An app can suspend the feed without unmounting the dock. A later return
+    // needs a fresh Host observation; the cached live status is no longer valid.
+    if (!canLoad) setOutput(undefined)
+  }, [canLoad])
+  const currentOutput = canLoad && output?.session === composerSession ? output : undefined
   const rows = currentOutput?.rows ?? EMPTY_FINIX_OUTPUT
   const error = currentOutput?.error
   const loaded = currentOutput?.loaded === true
@@ -187,7 +193,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     }
   }
   useEffect(() => {
-    if (!loadOutput) return
+    if (!canLoad || !loadOutput) return
     const controller = new AbortController()
     let pending = false
     const refresh = async (): Promise<void> => {
@@ -214,7 +220,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [composerSession, loadOutput, open, refreshRevision])
+  }, [canLoad, composerSession, loadOutput, open, refreshRevision])
   const running = !error && rows.some(row => row.status === 'running')
   const pose: MascotPose = running ? 'plan' : !error && rows.some(row => row.status === 'failed') ? 'tools' : 'ready'
   const notice = !error ? visibleRows.find(row => row.resident && row.initiative !== undefined)?.initiative : undefined
@@ -248,7 +254,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
       }}>
         {error && <p role="status">{error}. {visibleRows.length > 0 ? 'Se muestran los últimos resultados disponibles.' : 'Todavía no hay resultados disponibles.'}</p>}
-        {!loaded && !error && <p>Consultando el Host…</p>}
+        {!loaded && !error && <p>{canLoad ? 'Consultando el Host…' : 'La salida de Finix no está disponible en esta vista.'}</p>}
         {loaded && visibleRows.length === 0 && <p>Tu conversación está limpia. Las misiones continúan activas.</p>}
         {[...visibleRows].reverse().map(row => <article className={row.resident ? css.resident : css.thread} key={row.id}>
           {!row.resident && <div className={css.request}>{row.recurring ? 'Misión · ' : ''}{row.requestText ?? row.title}</div>}
