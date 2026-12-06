@@ -429,12 +429,17 @@ export function resolvePhoenixLocalMaxOutput(contextWindow: number, desiredMaxOu
 export function minimumPhoenixLocalRecoveryContext(estimatedInput: number, desiredMaxOutput: number, current: number, ceiling = 32768): number | undefined {
   if (!Number.isFinite(estimatedInput) || estimatedInput < 0 || !Number.isFinite(current)
     || !Number.isFinite(desiredMaxOutput) || desiredMaxOutput < 1 || !Number.isSafeInteger(ceiling)
-    || ceiling <= current || ceiling < 4096 || estimatedInput > phoenixLocalInputBudget(ceiling, desiredMaxOutput)) return undefined
+    || ceiling <= current || ceiling < 4096) return undefined
+  // Reserve the requested reply whenever the architecture permits it.
+  const output = Math.min(Math.floor(desiredMaxOutput), Math.max(1, Math.floor(ceiling / 4)))
+  const fits = (window: number): boolean => resolvePhoenixLocalMaxOutput(window, output) >= output
+    && estimatedInput <= phoenixLocalInputBudget(window, output)
+  if (!fits(ceiling) || fits(current)) return undefined
   // Budget is monotonic; binary search avoids iterating millions of tokens.
   let low = Math.max(4096, Math.floor(current) + 1), high = ceiling
   while (low < high) {
     const mid = low + Math.floor((high - low) / 2)
-    if (estimatedInput <= phoenixLocalInputBudget(mid, desiredMaxOutput)) high = mid
+    if (fits(mid)) high = mid
     else low = mid + 1
   }
   return Math.min(ceiling, Math.ceil(low / 4096) * 4096)
