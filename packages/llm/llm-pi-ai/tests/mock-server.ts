@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { brotliDecompressSync, gunzipSync, inflateSync, zstdDecompressSync } from 'node:zlib'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 
 export interface MockServer {
@@ -48,18 +49,27 @@ export async function mockServer(script: {
       closedResponses += 1
       responseClosed.resolve(undefined)
     })
-    let body = ''
-    request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8') })
+    const chunks: Buffer[] = []
+    request.on('data', (chunk: Buffer) => { chunks.push(chunk) })
     request.on('end', () => {
       paths.push(request.url ?? '')
+      const body = Buffer.concat(chunks)
       let parsed: unknown
       if (body.length === 0) parsed = undefined
       else {
         try {
-          parsed = JSON.parse(body)
+          // Modern provider SDKs may compress the actual JSON request.
+          // Preserve the original bytes until the declared encoding is decoded.
+          const encoding = request.headers['content-encoding']?.toLowerCase().trim()
+          const bytes = encoding === 'gzip' ? gunzipSync(body)
+            : encoding === 'deflate' ? inflateSync(body)
+            : encoding === 'br' ? brotliDecompressSync(body)
+            : encoding === 'zstd' ? zstdDecompressSync(body)
+            : body
+          parsed = JSON.parse(bytes.toString('utf8'))
         } catch {
-          // A pre-fallback probe (masked WebSocket frames) is not worth a run.
-          parsed = { binaryProbeBytes: Buffer.byteLength(body) }
+          // An unrecognized binary payload must never masquerade as valid JSON.
+          parsed = { binaryProbeBytes: body.length, contentEncoding: request.headers['content-encoding'] }
         }
       }
       requests.push(parsed)
