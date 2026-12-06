@@ -126,3 +126,19 @@ export function admitMeasuredCpuGrowth(model: LocalModelCatalogEntry, free: numb
   const growth = Math.floor(Math.max(0, free - reserve - 256 * 1024 ** 2) / perToken / 4096) * 4096
   return Math.min(native, resident + growth)
 }
+
+/** Allow one small cold-start probe only if estimated weights, startup margin
+ * and the existing host reserve all fit. A probe is not a large-context grant.
+ * @param model - Exact installed model metadata.
+ * @param free - Available host RAM in bytes.
+ * @param total - Total physical host RAM in bytes.
+ * @returns Whether a 4096-token bootstrap may be attempted.
+ */
+export function canBootstrapOllamaContext(model: LocalModelCatalogEntry, free: number, total: number): boolean {
+  if (model.backend !== 'ollama' || (model.nativeContextWindow ?? 0) < 4096
+    || model.residentContextWindow !== undefined || model.residentBytes !== undefined
+    || !Number.isFinite(model.sizeBytes) || model.sizeBytes <= 0
+    || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0 || free > total) return false
+  const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
+  return free >= reserve + Math.ceil(model.sizeBytes * 1.15) + 1_000_000_000
+}

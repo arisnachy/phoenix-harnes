@@ -5,7 +5,7 @@ import { homedir, freemem, totalmem, cpus } from 'node:os'
 import { createHash } from 'node:crypto'
 import { runContextCalibration } from './context-calibration.js'
 import { runToolCalibration } from './tool-calibration.js'
-import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth } from './resource-plan.js'
+import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalModelCatalogEntry, LocalThinkingCapabilities } from './types.js'
@@ -367,36 +367,60 @@ async function warmOllamaContext(model: LocalModelCatalogEntry, target: number, 
   if (model.backend !== 'ollama' || model.nativeContextWindow === undefined
     || target > model.nativeContextWindow || target > 32768 || target < 4096
     || !Number.isSafeInteger(minimum) || minimum < 4096 || minimum > target) return undefined
-  const free = freemem()
+  const tag = model.ollamaModel
   const GiB = 1024 ** 3
-  if (free < 2 * GiB || !Number.isFinite(model.sizeBytes) || model.sizeBytes <= 0) return undefined
-  // A reallocation can reclaim only the measured CPU portion of this exact
-  // resident model. Dedicated GPU memory is evaluated independently.
-  const reclaim = model.residentBytes !== undefined && model.residentVramBytes !== undefined
-    && model.residentVramBytes >= 0 && model.residentVramBytes <= model.residentBytes
-    ? Math.min(model.residentBytes - model.residentVramBytes, totalmem() - free) : 0
-  const cpuCap = resolveAdaptiveLocalContext(model.nativeContextWindow,
-    Math.min(totalmem() * 0.6, free + Math.max(0, reclaim)), model.sizeBytes, model.kvBytesPerToken)
-  const gpuCap = admitOllamaGpuContext(cpuCap, model.nativeContextWindow, model.sizeBytes,
-    free, await ollamaDedicatedGpuFreeBytes(), model, model.kvBytesPerToken)
-  // Preserve the previous preferred allocation when safe, but accept a smaller
-  // measured window if it still satisfies the actual request. No reserve is relaxed.
-  const residentCap = admitMeasuredCpuGrowth(model, free, totalmem())
-  const admitted = Math.min(target, Math.max(model.contextWindow, gpuCap, residentCap))
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(45_000)])
+  const plan = async (current: LocalModelCatalogEntry): Promise<number> => {
+    const free = freemem()
+    if (free < 2 * GiB || !Number.isFinite(current.sizeBytes) || current.sizeBytes <= 0) return 0
+    const reclaim = current.residentBytes !== undefined && current.residentVramBytes !== undefined
+      && current.residentVramBytes >= 0 && current.residentVramBytes <= current.residentBytes
+      ? Math.min(current.residentBytes - current.residentVramBytes, totalmem() - free) : 0
+    const cpuCap = resolveAdaptiveLocalContext(current.nativeContextWindow,
+      Math.min(totalmem() * 0.6, free + Math.max(0, reclaim)), current.sizeBytes, current.kvBytesPerToken)
+    const gpuCap = admitOllamaGpuContext(cpuCap, current.nativeContextWindow, current.sizeBytes,
+      free, await ollamaDedicatedGpuFreeBytes(), current, current.kvBytesPerToken)
+    return Math.min(target, Math.max(current.contextWindow, gpuCap, admitMeasuredCpuGrowth(current, free, totalmem())))
+  }
+  const loadVerified = async (context: number): Promise<OllamaDiscoveredModel | undefined> => {
+    deadline.throwIfAborted()
+    const load = await fetch('http://127.0.0.1:11434/api/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: tag, messages: [], stream: false,
+        options: { num_ctx: context }, keep_alive: '2m' }),
+      redirect: 'error', signal: deadline,
+    })
+    if (!load.ok) { await load.body?.cancel(); return undefined }
+    await load.json()
+    deadline.throwIfAborted()
+    const observed = await inspectSelectedOllamaModel(tag, model.sizeBytes)
+    deadline.throwIfAborted()
+    if (observed?.nativeContextWindow === undefined
+      || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)
+      || (observed.residentContextWindow ?? 0) < context) return undefined
+    return observed
+  }
+  let admitted = await plan(model)
+  if (admitted < minimum && canBootstrapOllamaContext(model, freemem(), totalmem())) {
+    // Cold estimates may double-charge startup overhead. Verify a small
+    // allocation first, then re-plan from actual resident memory and fresh RAM.
+    // This is request recovery, not a repeated model benchmark.
+    const response = await fetch('http://127.0.0.1:11434/api/ps', {
+      redirect: 'error', signal: AbortSignal.any([deadline, AbortSignal.timeout(3000)]),
+    })
+    if (!response.ok) { await response.body?.cancel(); return undefined }
+    const payload = await response.json() as { models?: unknown[] }
+    // Do not evict or resize another externally owned running model.
+    if (!Array.isArray(payload.models) || payload.models.length !== 0) return undefined
+    if (!canBootstrapOllamaContext(model, freemem(), totalmem())) return undefined
+    const base = await loadVerified(4096)
+    if (base === undefined) return undefined
+    const measured = { ...model, ...base }
+    admitted = await plan(measured)
+  }
   if (admitted < minimum) return undefined
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(35_000)])
-  const load = await fetch('http://127.0.0.1:11434/api/chat', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model: model.ollamaModel, messages: [], stream: false,
-      options: { num_ctx: admitted }, keep_alive: '2m' }),
-    redirect: 'error', signal: deadline,
-  })
-  if (!load.ok) { await load.body?.cancel(); return undefined }
-  await load.json()
-  signal.throwIfAborted()
-  const observed = await inspectSelectedOllamaModel(model.ollamaModel, model.sizeBytes)
-  if (observed === undefined || observed.nativeContextWindow === undefined
-    || (observed.residentContextWindow ?? 0) < admitted) return undefined
+  const observed = await loadVerified(admitted)
+  if (observed === undefined) return undefined
   return { ...observed, contextWindow: Math.max(admitted, observed.contextWindow),
     maxTokens: Math.max(observed.maxTokens, Math.min(2048, Math.floor(admitted / 8))) }
 }
