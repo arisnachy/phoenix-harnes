@@ -46,6 +46,7 @@ interface NativeBridgeRequest {
   /** Only an ordinary Phoenix Local chat turn may get one extra native pass. */
   readonly allowContinuation: boolean
   readonly promptChars: number
+  readonly framingReserve?: number
   readonly toolFallback?: OllamaToolFallback
 }
 
@@ -304,6 +305,7 @@ export function toNativeOllamaChat(
     stream,
     allowContinuation,
     promptChars,
+    framingReserve,
     ...(toolFallback === undefined ? {} : { toolFallback }),
     payload: {
       model: model.ollamaModel,
@@ -460,21 +462,32 @@ async function readBoundedNativeJson(response: Response, structured = false): Pr
   }
 }
 
-function continuationPayload(request: NativeBridgeRequest, visibleText: string): Record<string, unknown> {
+function continuationPayload(
+  request: NativeBridgeRequest, visibleText: string, measuredPromptTokens: number | undefined,
+): Record<string, unknown> | undefined {
+  const options = record(request.payload['options'])
+  const window = options?.['num_ctx']
+  const output = options?.['num_predict']
+  if (typeof window !== 'number' || !Number.isSafeInteger(window) || window <= 0
+    || typeof output !== 'number' || !Number.isSafeInteger(output) || output <= 0) return undefined
   const messages = request.payload['messages'] as Array<Record<string, unknown>>
-  return {
-    ...request.payload,
-    // The ongoing answer stays visible in the same Phoenix turn. The extra
-    // native pass is local-only and never alters the persisted conversation.
-    messages: [
-      ...messages,
-      { role: 'assistant', content: visibleText },
-      {
-        role: 'user',
-        content: 'Continue exactly where you stopped, without repeating completed text. Keep the same language and formatting; do not restart the answer.',
-      },
-    ],
-  }
+  const extraMessages = [
+    { role: 'assistant', content: visibleText },
+    {
+      role: 'user',
+      content: 'Continue exactly where you stopped, without repeating completed text. Keep the same language and formatting; do not restart the answer.',
+    },
+  ]
+  const addedChars = JSON.stringify(extraMessages).length
+  const estimatedPrompt = estimateNativePromptTokens(request.model, request.promptChars)
+  const measuredPrompt = measuredPromptTokens !== undefined && Number.isSafeInteger(measuredPromptTokens)
+    && measuredPromptTokens > 0 ? measuredPromptTokens : 0
+  const required = Math.max(estimatedPrompt, measuredPrompt) + estimateNativePromptTokens(request.model, addedChars)
+    + output + (request.framingReserve ?? Math.min(4_096, Math.floor(window / 8)))
+  // Do not increase the loaded cache or let an optional pass silently clip the
+  // original request. Keep the first answer and its honest length stop instead.
+  if (required > window) return undefined
+  return { ...request.payload, messages: [...messages, ...extraMessages] }
 }
 
 function finishReason(chunk: NativeChatChunk, hasTools: boolean): string {
@@ -579,8 +592,9 @@ export async function relayNativeOllamaChat(
       && (initial.message?.content ?? '').trim()
       && (initial.message?.tool_calls?.length ?? 0) === 0) {
       try {
-        const followUp = await sendContinuation(continuationPayload(request, initial.message?.content ?? ''))
-        if (followUp.ok) {
+        const payload = continuationPayload(request, initial.message?.content ?? '', initial.prompt_eval_count)
+        const followUp = payload === undefined ? undefined : await sendContinuation(payload)
+        if (followUp?.ok) {
           const next = await readBoundedNativeJson(followUp)
           outputToolCalls(next, offered)
           if ((next.message?.content ?? '').trim() || (next.message?.tool_calls?.length ?? 0) > 0) {
@@ -773,8 +787,9 @@ export async function relayNativeOllamaChat(
     if (pass === 0 && request.toolFallback === undefined && request.allowContinuation && terminal.done_reason === 'length'
       && visibleText.trim().length > 0 && toolCalls.length === 0) {
       try {
-        const followUp = await sendContinuation(continuationPayload(request, visibleText))
-        if (followUp.ok && followUp.body !== null) {
+        const payload = continuationPayload(request, visibleText, terminal.prompt_eval_count)
+        const followUp = payload === undefined ? undefined : await sendContinuation(payload)
+        if (followUp?.ok && followUp.body !== null) {
           nativeResponse = followUp
           continue
         }

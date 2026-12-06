@@ -115,3 +115,21 @@ it.each([false, true])('stops reading Ollama while the client is backed up (canc
     await observed
   }
 })
+
+it.each([true, false])('keeps the first answer when continuation would exceed the loaded context (stream: %s)', async stream => {
+  const prefix = 'Parte comprobada. ' + 'abcd '.repeat(180)
+  const frame = { message: { content: prefix }, done: true, done_reason: 'length', prompt_eval_count: 2700, eval_count: 768 }
+  const upstream = new Response(JSON.stringify(frame) + '\n')
+  const write = vi.fn((_chunk: string) => true)
+  const end = vi.fn((_chunk: string) => {})
+  const downstream = { setHeader: vi.fn(), write, end, headersSent: false } as unknown as ServerResponse
+  const continueChat = vi.fn(async () => new Response(null, { status: 400 }))
+  await relayNativeOllamaChat(upstream, downstream, {
+    ...request, stream, allowContinuation: true, promptChars: 90,
+    payload: { messages: [{ role: 'user', content: 'Pregunta' }], options: { num_ctx: 4096, num_predict: 768 } },
+  }, continueChat)
+  const response = [...write.mock.calls, ...end.mock.calls].map(([chunk]) => chunk).join('')
+  expect(response).toContain('Parte comprobada.')
+  expect(response).toContain('"finish_reason":"length"')
+  expect(continueChat).not.toHaveBeenCalled()
+})
