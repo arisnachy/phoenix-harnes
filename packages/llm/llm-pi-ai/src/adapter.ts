@@ -467,7 +467,13 @@ export class PiAiAdapter extends LlmAdapter {
     // A live NVIDIA catalog may retire a model between two turns. Redirect
     // before any provider I/O, never after producing content or tool calls.
     if (!recoveredModel) {
-      const needsImage = options.messages.some(message => contentHasImage(message.content))
+      let needsImage: boolean
+      try {
+        needsImage = options.messages.some(message => contentHasImage(message.content))
+      } catch (error: unknown) {
+        if (options.signal?.aborted) throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
+        throw error
+      }
       const selected = this.config.preferredModel?.(options.provider, options.model, needsImage)
       if (selected !== undefined && selected !== options.model) {
         yield* this.streamWithSnapshot(
