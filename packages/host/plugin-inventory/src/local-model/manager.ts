@@ -592,14 +592,26 @@ class RuntimeManager implements LocalModelRuntimeManager {
       }
     }
     if (model.backend === 'strata') {
+      const epoch = this.runtimeStartEpoch
       this.publish({ ...this.current,phase:'starting',strataActive:false })
+      let started: Awaited<ReturnType<typeof startInstalledStrata>> | undefined
       try {
         const port = await this.dependencies.allocatePort()
-        const started = await startInstalledStrata(model,port)
+        this.assertCurrentRuntimeStart(epoch)
+        started = await startInstalledStrata(model,port)
+        this.assertCurrentRuntimeStart(epoch)
         this.server = started
         this.publish({ ...this.current,phase:'running',port,baseUrl:started.baseUrl,strataActive:true,...(started.pid === undefined ? {} : { pid:started.pid }) })
         return this.snapshot()
       } catch (error) {
+        // This handle, if returned, is the one Strata positively identified as
+        // owned by this startup. Never stop a different process or publish it.
+        if (started !== undefined && this.server !== started) {
+          try { await started.stop() } catch {
+            throw new LocalModelRuntimeFault('strata-stop-failed', 'No se pudo confirmar el apagado de Strata. Revisa el motor local.')
+          }
+        }
+        this.assertCurrentRuntimeStart(epoch)
         const e = fault(error,'strata-start-failed','Strata no pudo iniciar el modelo exacto; revisa su compatibilidad y diagnóstico.')
         this.publishError(e)
         throw e
