@@ -50,7 +50,7 @@ export interface LocalModelRuntimeManagerDependencies {
   readOllamaThinking?(modelTag: string): Promise<LocalThinkingCapabilities | undefined>
   /** Only the Host can enumerate, download or remove models at loopback Ollama. */
   listOllamaModels?(): Promise<OllamaDiscoveredModel[]>
-  inspectOllamaModel?(modelTag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined>
+  inspectOllamaModel?(modelTag: string, sizeBytes: number, installedDigest?: string): Promise<OllamaDiscoveredModel | undefined>
   enableStrata?: boolean
   pullOllamaModel?(tag: string, onProgress: (progress: { receivedBytes: number; totalBytes?: number }) => void): Promise<void>
   deleteOllamaModel?(tag: string): Promise<void>
@@ -198,7 +198,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
     // Coalesce only pending inspections. A subsequent turn must be able to
     // observe changed allocation, and an old selection must not replace it.
     const epoch = ++this.ollamaObservationEpoch
-    const observedModel = async () => inspect.call(this.dependencies, tag, selected?.sizeBytes ?? 0)
+    const installedDigest = this.ollamaInstalledDigests.get(comparableOllamaTag(tag))
+    const observedModel = async () => installedDigest === undefined
+      ? inspect.call(this.dependencies, tag, selected?.sizeBytes ?? 0)
+      : inspect.call(this.dependencies, tag, selected?.sizeBytes ?? 0, installedDigest)
     const probe: Promise<void> = observedModel().then((observed) => {
       if (this.ollamaContextProbe !== probe || epoch < this.appliedOllamaCatalogEpoch || observed === undefined
         || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)) return

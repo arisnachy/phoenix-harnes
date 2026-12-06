@@ -243,13 +243,14 @@ async function readInstalledOllamaSize(tag: string): Promise<number | undefined>
 /** Inspect the selected local Ollama model before the full catalog is loaded.
  * @param tag - Exact local model tag.
  * @param sizeBytes - Known installed weight bytes, or zero if not yet discovered.
+ * @param installedDigest - Last known installed identity, when available.
  * @returns The observed model and the admissible context budget.
  */
-export async function inspectSelectedOllamaModel(tag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined> {
+export async function inspectSelectedOllamaModel(tag: string, sizeBytes: number, installedDigest?: string): Promise<OllamaDiscoveredModel | undefined> {
   if (!validOllamaTag(tag)) return undefined
   const knownSize = Number.isSafeInteger(sizeBytes) && sizeBytes > 0
   const sizeProbe = knownSize ? undefined : readInstalledOllamaSize(tag)
-  const [model] = await inspectOllamaModels([{ name: tag, size: knownSize ? sizeBytes : 0 }], 1_250, sizeProbe)
+  const [model] = await inspectOllamaModels([{ name: tag, size: knownSize ? sizeBytes : 0, digest: installedDigest }], 1_250, sizeProbe)
   return model
 }
 
@@ -324,8 +325,13 @@ async function inspectOllamaModels(
       }
       const [{ models, tags }, selectedSizeBytes] = await Promise.all([residency, selectedSize])
       const tag = comparableOllamaTag(entry.name)
-      const resident = models.get(tag)
-      const confirmedNotResident = tags !== undefined && !tags.has(tag)
+      const installedDigest = typeof entry.digest === 'string' && /^[0-9a-f]{64}$/iu.test(entry.digest)
+        ? entry.digest.toLowerCase() : undefined
+      const { digest: residentDigest, ...allocation } = models.get(tag) ?? {}
+      // An earlier load can still appear under a tag now pointing at a new artifact.
+      const replaced = installedDigest !== undefined && residentDigest !== undefined && installedDigest !== residentDigest
+      const resident = replaced ? undefined : allocation
+      const confirmedNotResident = replaced || (tags !== undefined && !tags.has(tag))
       const memory = freemem()
       const sizeBytes = selectedSizeBytes
         ?? (typeof entry.size === 'number' && Number.isSafeInteger(entry.size) && entry.size > 0 ? entry.size : 0)
@@ -334,8 +340,6 @@ async function inspectOllamaModels(
       const coldContext = sizeBytes === 0 ? Math.min(nativeContextWindow ?? 4_096, 4_096)
         : resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
       const contextWindow = retainResidentContext(coldContext, nativeContextWindow, resident, memory, totalmem(), kvBytesPerToken)
-      const installedDigest = typeof entry.digest === 'string' && /^[0-9a-f]{64}$/iu.test(entry.digest)
-        ? entry.digest.toLowerCase() : undefined
       return {
         tag: entry.name, sizeBytes,
         ...(installedDigest === undefined ? {} : { installedDigest }),

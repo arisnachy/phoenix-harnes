@@ -282,24 +282,29 @@ export function ollamaOutputBudget(contextWindow: number): number {
   return Math.min(2_048, Math.max(256, Math.floor(contextWindow / 8)))
 }
 
+type OllamaResidency = Pick<OllamaDiscoveredModel, 'residentBytes' | 'residentVramBytes' | 'residentContextWindow'> & {
+  readonly digest?: string
+}
+
 /** Parse measured Ollama resident memory without confusing it with GPU capacity.
  * @param payload - Native /api/ps response.
  * @returns Exact model-tag observations, omitting malformed measurements.
  */
-export function parseOllamaResidency(payload: unknown): Map<string, Pick<OllamaDiscoveredModel, 'residentBytes' | 'residentVramBytes' | 'residentContextWindow'>> {
-  const result = new Map<string, Pick<OllamaDiscoveredModel, 'residentBytes' | 'residentVramBytes' | 'residentContextWindow'>>()
+export function parseOllamaResidency(payload: unknown): Map<string, OllamaResidency> {
+  const result = new Map<string, OllamaResidency>()
   if (payload === null || typeof payload !== 'object') return result
   const rows = (payload as { models?: unknown }).models
   if (!Array.isArray(rows)) return result
   for (const row of rows.slice(0, 128)) {
     if (row === null || typeof row !== 'object') continue
-    const { name, model, size, size_vram: vram, context_length: context } = row as Record<string, unknown>
+    const { name, model, size, size_vram: vram, context_length: context, digest } = row as Record<string, unknown>
     const tag = typeof name === 'string' ? name : model
     if (typeof tag !== 'string' || !validOllamaTag(tag)) continue
     if (typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0
       || typeof vram !== 'number' || !Number.isSafeInteger(vram) || vram < 0 || vram > size) continue
     result.set(comparableOllamaTag(tag), {
       residentBytes: size, residentVramBytes: vram,
+      ...(typeof digest === 'string' && /^[0-9a-f]{64}$/iu.test(digest) ? { digest: digest.toLowerCase() } : {}),
       ...(typeof context === 'number' && Number.isSafeInteger(context) && context > 0 ? { residentContextWindow: context } : {}),
     })
   }

@@ -72,6 +72,34 @@ it('collects a valid installed digest without treating the resident model as its
   }
 })
 
+it.each([true, false])('only inherits measured memory from the same installed artifact (matching: %s)', async matches => {
+  const installedDigest = 'a'.repeat(64)
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/api/tags')) return Response.json({ models: [
+      { name: 'fixture:latest', digest: installedDigest, size: 17_000_000_000 },
+    ] })
+    if (url.endsWith('/api/ps')) return Response.json({ models: [
+      { name: 'fixture:latest', digest: matches ? installedDigest.toUpperCase() : 'b'.repeat(64),
+        size: 4_000_000_000, size_vram: 0, context_length: 32_768 },
+    ] })
+    if (url.endsWith('/api/show')) return Response.json({
+      model_info: { 'general.architecture': 'qwen35', 'qwen35.context_length': 262_144 },
+    })
+    throw new Error('Unexpected fixture URL')
+  }))
+  try {
+    const [model] = await listInstalledOllamaModels()
+    expect(model?.installedDigest).toBe(installedDigest)
+    expect(model?.contextWindow).toBe(matches ? 32_768 : 4096)
+    expect(model?.residentBytes).toBe(matches ? 4_000_000_000 : undefined)
+    expect(model?.residentContextWindow).toBe(matches ? 32_768 : undefined)
+    expect(model?.confirmedNotResident).toBe(matches ? undefined : true)
+    expect(await inspectSelectedOllamaModel('fixture:latest', 17_000_000_000, installedDigest)).toEqual(model)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 describe('selected Ollama model sizing', () => {
   it.each([
     { tagSize: 17_000_000_000, cachedSize: 0, expectedSize: 17_000_000_000, expectedWindow: 4096, reads: 1 },
