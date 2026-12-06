@@ -151,7 +151,7 @@ async function resolvePhoenixLocalModel(
   negotiation?: { modelId: string; requiredContext: number },
 ): Promise<PhoenixLocalModelMetadata | undefined> {
   if (profile.baseURL !== PHOENIX_LOCAL_BASE_URL) return undefined
-  const deadline = AbortSignal.timeout(negotiation === undefined ? 6_000 : 45_000)
+  const deadline = AbortSignal.timeout(negotiation === undefined ? 15_000 : 75_000)
   try {
     const suffix = negotiation === undefined ? '' : '?required_context=' + String(negotiation.requiredContext)
     const response = await fetch(`${PHOENIX_LOCAL_BASE_URL}/phoenix-local/metadata${suffix}`, {
@@ -177,6 +177,14 @@ async function resolvePhoenixLocalModel(
       selectedModelId: metadata.selectedModelId,
       contextWindow: metadata.contextWindow,
       maxTokens: metadata.maxTokens,
+      ...(typeof metadata.recoveryContextWindow === 'number' && Number.isSafeInteger(metadata.recoveryContextWindow)
+        && metadata.recoveryContextWindow >= metadata.contextWindow
+        ? { recoveryContextWindow: metadata.recoveryContextWindow } : {}),
+      ...(metadata.localToolCapacity !== undefined && Number.isSafeInteger(metadata.localToolCapacity.maxTools)
+        && metadata.localToolCapacity.maxTools > 0 && metadata.localToolCapacity.maxTools <= 512
+        && Number.isSafeInteger(metadata.localToolCapacity.maxSchemaChars) && metadata.localToolCapacity.maxSchemaChars > 0
+        && metadata.localToolCapacity.maxSchemaChars <= 1_000_000
+        ? { localToolCapacity: metadata.localToolCapacity } : {}),
       ...(typeof metadata.promptTokensPerChar === 'number' && Number.isFinite(metadata.promptTokensPerChar)
         && metadata.promptTokensPerChar >= 1 / 3.5 && metadata.promptTokensPerChar <= 2
         ? { promptTokensPerChar: metadata.promptTokensPerChar } : {}),

@@ -1,0 +1,139 @@
+import type { LocalContextCalibration, LocalModelCatalogEntry } from './types.js'
+import { comparableOllamaTag, type OllamaDiscoveredModel } from './catalog.js'
+import { isToolCalibration } from './tool-calibration.js'
+
+const GiB = 1024 ** 3
+type Sample = LocalContextCalibration['samples'][number]
+type Resident = Pick<OllamaDiscoveredModel, 'residentBytes' | 'residentVramBytes' | 'residentContextWindow'>
+
+interface CalibrationIo {
+  freeMemory(): number
+  totalMemory(): number
+  residency(signal: AbortSignal): Promise<Map<string, Resident>>
+  load(tag: string, context: number, signal: AbortSignal): Promise<boolean>
+}
+
+const positive = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+const nonnegative = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+
+/** Validate untrusted persisted measurements without admitting an invented maximum.
+ * @param value - Decoded durable profile.
+ * @returns Whether all profile fields and measured samples are consistent.
+ */
+export function isContextCalibration(value: unknown): value is LocalContextCalibration {
+  if (typeof value !== 'object' || value === null) return false
+  const p = value as Partial<LocalContextCalibration>
+  return typeof p.key === 'string' && /^[a-f0-9]{64}$/u.test(p.key)
+    && positive(p.nativeContext) && nonnegative(p.maxAllocated) && nonnegative(p.safeContext)
+    && p.safeContext <= p.maxAllocated && p.maxAllocated <= p.nativeContext
+    && typeof p.checkedAt === 'string' && Number.isFinite(Date.parse(p.checkedAt))
+    && ['native', 'memory', 'unverified', 'budget', 'other-resident'].includes(p.stopReason ?? '')
+    && Array.isArray(p.samples) && p.samples.length <= 12
+    && p.samples.every(s => s !== null && typeof s === 'object' && positive(s.context) && positive(s.bytes)
+      && nonnegative(s.vramBytes) && s.vramBytes <= s.bytes && nonnegative(s.freeRam)
+      && s.context <= (p.nativeContext ?? 0))
+    && (p.tools === undefined || isToolCalibration(p.tools))
+    && (p.maxAllocated === 0 || p.samples.some(s => s.context === p.maxAllocated))
+    && (p.safeContext === 0 || p.samples.some(s => s.context === p.safeContext && s.freeRam >= 2 * GiB))
+}
+
+/** Reuse verified CPU-only points subject to fresh memory admission. Never sum RAM and VRAM.
+ * @param model - Fresh live catalog entry.
+ * @param profile - Previously verified profile with a matching fingerprint.
+ * @param free - Current free host bytes.
+ * @returns Model metadata with the additional measured admission, if affordable.
+ */
+export function admitCalibratedContext(model: LocalModelCatalogEntry, profile: LocalContextCalibration, free: number): LocalModelCatalogEntry {
+  if (model.backend !== 'ollama' || model.nativeContextWindow !== profile.nativeContext || !Number.isFinite(free) || free < 2 * GiB) return model
+  // Reclaim only the exact resident CPU allocation; GPU points do not justify CPU expansion.
+  const reclaim = model.residentBytes !== undefined && model.residentVramBytes === 0 ? model.residentBytes : 0
+  // A previously tight allocation can become affordable after memory is freed.
+  // Always re-admit its measured bytes against fresh RAM, not the old free-RAM snapshot.
+  const budget = free + reclaim - 2 * GiB
+  const measured = Math.max(0, ...profile.samples.filter(s => s.context <= profile.maxAllocated && s.vramBytes === 0 && s.bytes * 1.15 <= budget).map(s => s.context))
+  if (measured <= model.contextWindow) return model
+  return { ...model, contextWindow: measured, maxTokens: Math.max(model.maxTokens, Math.min(2048, Math.floor(measured / 8))) }
+}
+
+/** Probe bounded local allocations once, retaining the last safe observation.
+ * No user prompts, tools, model downloads, external requests, or persistent preference changes.
+ * @param model - Exact installed model with native metadata.
+ * @param key - Artifact, runtime and hardware fingerprint.
+ * @param signal - Manager lifecycle cancellation.
+ * @param io - Local-only memory, residency and load operations.
+ * @returns Measured allocation profile, or undefined if the engine is occupied or unsupported.
+ */
+export async function runContextCalibration(model: LocalModelCatalogEntry, key: string, signal: AbortSignal, io: CalibrationIo): Promise<LocalContextCalibration | undefined> {
+  if (model.backend !== 'ollama' || !positive(model.nativeContextWindow) || !positive(model.sizeBytes)
+    || (model.capabilities !== undefined && !model.capabilities.includes('completion'))) return undefined
+  const native = model.nativeContextWindow
+  const tag = comparableOllamaTag(model.ollamaModel)
+  const reserve = Math.max(2 * GiB, io.totalMemory() * 0.1)
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(90_000)])
+  const samples: Sample[] = []
+  let maxAllocated = 0
+  let safeContext = 0
+  let stopReason: LocalContextCalibration['stopReason'] = 'budget'
+  try {
+    let residents = await io.residency(deadline)
+    if ([...residents.keys()].some(name => name !== tag)) {
+      return { key, nativeContext: native, maxAllocated, safeContext, samples,
+        stopReason: 'other-resident', checkedAt: new Date().toISOString() }
+    }
+    let resident = residents.get(tag)
+    let target = Math.min(native, 4096)
+    for (let step = 0; step < 11; step++) {
+      deadline.throwIfAborted()
+      const free = io.freeMemory()
+      const existing = resident?.residentContextWindow ?? 0
+      const bytes = resident?.residentBytes ?? 0
+      const vram = resident?.residentVramBytes
+      if (existing >= target && bytes > 0 && vram !== undefined && existing <= native) {
+        if (!samples.some(s => s.context === existing)) samples.push({ context: existing, bytes, vramBytes: vram, freeRam: Math.max(0, Math.floor(free)) })
+        maxAllocated = Math.max(maxAllocated, existing)
+        if (samples.some(s => s.context === existing && s.freeRam >= reserve)) safeContext = Math.max(safeContext, existing)
+        if (existing === native) { stopReason = 'native'; break }
+        if (free < reserve) { stopReason = 'memory'; break }
+        target = Math.min(native, existing * 2)
+      }
+      // Until real CPU growth is measured, use the existing conservative planner.
+      // After two verified CPU points, use observed growth plus a 35% margin.
+      const cpu = samples.filter(s => s.vramBytes === 0).sort((a, b) => a.context - b.context)
+      const first = cpu[0], last = cpu.at(-1)
+      let admitted = target <= model.contextWindow
+      if (first !== undefined && last !== undefined && last.context > first.context && last.bytes >= first.bytes && vram === 0) {
+        const observed = (last.bytes - first.bytes) / (last.context - first.context)
+        const perToken = Math.max(4096, model.kvBytesPerToken ?? 0, observed * 1.35)
+        admitted = Math.max(0, target - existing) * perToken + 256 * 1024 ** 2 <= free - reserve
+      } else if (last !== undefined && vram === 0 && positive(model.kvBytesPerToken)) {
+        admitted = Math.max(0, target - existing) * model.kvBytesPerToken * 1.5 + 512 * 1024 ** 2 <= free - reserve
+      }
+      if (!Number.isFinite(free) || free < reserve || !admitted || (bytes > 0 && vram === undefined)
+        || (bytes === 0 && model.sizeBytes + GiB > free - reserve)) {
+        stopReason = 'memory'; break
+      }
+      if (!await io.load(model.ollamaModel, target, deadline)) { stopReason = 'unverified'; break }
+      residents = await io.residency(deadline)
+      if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'other-resident'; break }
+      resident = residents.get(tag)
+      const actual = resident?.residentContextWindow
+      const actualBytes = resident?.residentBytes
+      const actualVram = resident?.residentVramBytes
+      if (!positive(actual) || actual < target || actual > native || !positive(actualBytes) || !nonnegative(actualVram) || actualVram > actualBytes) {
+        stopReason = 'unverified'; break
+      }
+      const after = Math.max(0, Math.floor(io.freeMemory()))
+      if (!samples.some(s => s.context === actual)) samples.push({ context: actual, bytes: actualBytes, vramBytes: actualVram, freeRam: after })
+      maxAllocated = Math.max(maxAllocated, actual)
+      if (after >= reserve) safeContext = Math.max(safeContext, actual)
+      if (after < reserve) { stopReason = 'memory'; break }
+      if (actual === native) { stopReason = 'native'; break }
+      target = Math.min(native, actual * 2)
+    }
+  } catch {
+    if (signal.aborted) return undefined
+    stopReason = deadline.aborted ? 'budget' : 'unverified'
+  }
+  // A partial or memory-limited run is a completed profile, not an automatic retry trigger.
+  return { key, nativeContext: native, maxAllocated, safeContext, samples, stopReason, checkedAt: new Date().toISOString() }
+}

@@ -450,15 +450,21 @@ export function resolvePhoenixLocalMaxOutput(contextWindow: number, desiredMaxOu
  * @param estimatedInput - Fitted input estimate including schemas and history.
  * @param desiredMaxOutput - Reserved response budget for the next attempt.
  * @param current - Current operational window.
- * @returns Request-sized recovery target, or undefined outside the bounded recovery range.
+ * @param ceiling - Host-reported recovery ceiling; legacy Hosts keep the bounded default.
+ * @returns Smallest fitting aligned window, bounded by the exact ceiling.
  */
-export function minimumPhoenixLocalRecoveryContext(estimatedInput: number, desiredMaxOutput: number, current: number): number | undefined {
+export function minimumPhoenixLocalRecoveryContext(estimatedInput: number, desiredMaxOutput: number, current: number, ceiling = 32768): number | undefined {
   if (!Number.isFinite(estimatedInput) || estimatedInput < 0 || !Number.isFinite(current)
-    || !Number.isFinite(desiredMaxOutput) || desiredMaxOutput < 1) return undefined
-  for (let window = Math.max(4096, (Math.floor(current / 4096) + 1) * 4096); window <= 32768; window += 4096) {
-    if (estimatedInput <= phoenixLocalInputBudget(window, desiredMaxOutput)) return window
+    || !Number.isFinite(desiredMaxOutput) || desiredMaxOutput < 1 || !Number.isSafeInteger(ceiling)
+    || ceiling <= current || ceiling < 4096 || estimatedInput > phoenixLocalInputBudget(ceiling, desiredMaxOutput)) return undefined
+  // Budget is monotonic; binary search avoids iterating millions of tokens.
+  let low = Math.max(4096, Math.floor(current) + 1), high = ceiling
+  while (low < high) {
+    const mid = low + Math.floor((high - low) / 2)
+    if (estimatedInput <= phoenixLocalInputBudget(mid, desiredMaxOutput)) high = mid
+    else low = mid + 1
   }
-  return undefined
+  return Math.min(ceiling, Math.ceil(low / 4096) * 4096)
 }
 
 function phoenixLocalInputBudget(capacity: number, desiredMaxOutput: number): number {

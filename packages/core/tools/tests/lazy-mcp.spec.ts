@@ -462,6 +462,31 @@ describe('lazy MCP tool presentation', () => {
 
 
 describe('Phoenix Local universal discovery', () => {
+  it('eagerly offers only scope-admitted tools inside a measured local budget and restores deferred discovery', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    ctx.tools.register(tool('file_read', 'Read a file'))
+    ctx.tools.register(tool('mcp__server__alpha', 'Alpha records'))
+    ctx.tools.register(tool('mcp__server__beta', 'Beta records'))
+    const restricted = { id: 'measured-restricted' as SessionId, options: { provider: 'phoenix-local' } } as Agent
+    await ctx.plugin(Object.assign((inner: Context) => {
+      createScope(inner, restricted).ctx.tools.restrict({ deny: ['mcp__server__beta'] })
+    }, { inject: ['tools', 'systemPrompt'] }))
+    const budget = { maxTools: 16, maxSchemaChars: 20_000 }
+    const complete = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local', localToolBudget: budget })
+    expect(complete.tools.map(item => item.name)).toEqual(expect.arrayContaining(['file_read', 'mcp__server__alpha', 'mcp__server__beta', 'tool_search']))
+    const allowed = await ctx.tools.execute({ signal, callId: CallId('measured-alpha'), name: 'mcp__server__alpha', agent, arguments: {} })
+    expect(allowed.isError).toBe(false)
+    const restrictedAssembly = await ctx.systemPrompt.assemble({ scope: restricted, requestProvider: 'phoenix-local', localToolBudget: budget })
+    expect(restrictedAssembly.tools.map(item => item.name)).not.toContain('mcp__server__beta')
+    const denied = await ctx.tools.execute({ signal, callId: CallId('measured-denied'), name: 'mcp__server__beta', agent: restricted, arguments: {} })
+    expect(denied.isError).toBe(true)
+    const deferred = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local' })
+    expect(deferred.tools.map(item => item.name)).toEqual(['tool_search'])
+    const hidden = await ctx.tools.execute({ signal, callId: CallId('measured-hidden'), name: 'mcp__server__alpha', agent, arguments: {} })
+    expect(hidden.isError).toBe(true)
+  })
+
   it('discovers native tools and executes them without exposing the full catalog to local models', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })
@@ -528,6 +553,23 @@ describe('PHOENIX Local capability-aware discovery', () => {
       expect(assembly.tools.map(item => item.name)).not.toContain('unrelated_tool')
       expect(executions).toBe(0)
     } finally { await ctx.fiber.dispose() }
+  })
+
+  it('offers real web and hardware tools for the mixed Spanish audit, never image generation', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    for (const name of ['web_search', 'web_fetch', 'system_environment_inspect', 'system_runtime_inspect', 'image_generation', 'spreadsheet_edit']) ctx.tools.register(tool(name))
+    const audit = 'Inspecciona hardware CPU GPU RAM. Comprueba qué herramientas tienes. Navega a Diario Libre y recupera cinco noticias actuales. Crea un archivo Excel.'
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: audit })
+    const names = assembly.tools.map(item => item.name)
+    expect(names).toEqual(expect.arrayContaining(['web_search', 'web_fetch', 'system_environment_inspect', 'tool_search']))
+    expect(names).not.toContain('image_generation')
+    const eager = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: audit, localToolBudget: { maxTools: 16, maxSchemaChars: 20000 } })
+    expect(eager.tools.map(item => item.name)).not.toContain('image_generation')
+    const chart = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Inspecciona los procesos de RAM y crea un gráfico de barras interactivo.' })
+    expect(chart.tools.map(item => item.name)).not.toContain('image_generation')
+    const explicit = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Crea una imagen de un paisaje.' })
+    expect(explicit.tools.map(item => item.name)).toContain('image_generation')
   })
 
   it('preselects a small native Windows capability without executing anything or changing cloud presentation', async () => {
@@ -850,4 +892,72 @@ describe('PHOENIX Local public-navigation focus', () => {
       await ctx.fiber.dispose()
     }
   })
+})
+
+
+describe('local compound web mission recovery', () => {
+  it('moves a failed public search to an authorized source read and retains discovery for the artifact', async () => {
+    const calls: string[] = []
+    const adapter = new NavigationAdapter([
+      { tool: { name: 'web_search', arguments: { queries: ['Diario Libre noticias recientes'] } } },
+      { tool: { name: 'web_fetch', arguments: { url: 'https://www.diariolibre.com/' } } },
+      { tool: { name: 'tool_search', arguments: { names: ['spreadsheet_edit'] } } },
+      { tool: { name: 'spreadsheet_edit' } },
+      { text: 'Finished the fixture.' },
+    ])
+    const ctx = await mountAgentLoop(adapter)
+    ctx.tools.register({
+      ...tool('web_search'),
+      parameters: { type: 'object', properties: { queries: { type: 'array', items: { type: 'string' } } } },
+      execute: async () => { calls.push('search'); throw new Error('fixture search unavailable') },
+    })
+    ctx.tools.register({
+      ...tool('web_fetch'),
+      parameters: { type: 'object', properties: { url: { type: 'string' } } },
+      execute: async (args) => {
+        expect(args).toEqual({ url: 'https://www.diariolibre.com/' })
+        calls.push('fetch')
+        return 'fixture source text, not live news'
+      },
+    })
+    ctx.tools.register({ ...tool('spreadsheet_edit'), execute: async () => { calls.push('spreadsheet'); return 'fixture artifact' } })
+    const agent = ctx.agentLoop.create(SessionId('compound-web-read-recovery'), { provider: 'phoenix-local', model: 'navigation-test' })
+    try {
+      const idle = waitForIdle(ctx, agent)
+      agent.followup(message('Busca noticias actuales de Diario Libre. Abre y verifica las fuentes originales. Crea un Excel.', { kind: 'user' }))
+      await idle
+      expect(adapter.requests[0]?.tools?.map(item => item.name)).toContain('web_search')
+      expect(adapter.requests[1]?.tools?.map(item => item.name)).toContain('web_fetch')
+      expect(adapter.requests[1]?.tools?.map(item => item.name)).not.toContain('web_search')
+      expect(adapter.requests[1]?.system).toContain('https://www.diariolibre.com/')
+      expect(adapter.requests[2]?.tools?.map(item => item.name)).toContain('tool_search')
+      expect(adapter.requests[3]?.tools?.map(item => item.name)).toContain('spreadsheet_edit')
+      expect(calls).toEqual(['search', 'fetch', 'spreadsheet'])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})
+
+
+it('focuses a compound explicit URL reading request on fetch', async () => {
+  const adapter = new NavigationAdapter([
+    { tool: { name: 'web_fetch', arguments: { url: 'https://www.diariolibre.com/' } } },
+    { text: 'Fixture read complete.' },
+  ])
+  const ctx = await mountAgentLoop(adapter)
+  const calls: string[] = []
+  ctx.tools.register({ ...tool('web_fetch'), execute: async () => { calls.push('fetch'); return 'fixture source text' } })
+  ctx.tools.register({ ...tool('web_search'), execute: async () => { calls.push('search'); return 'fixture search' } })
+  const agent = ctx.agentLoop.create(SessionId('local-direct-url-reading'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Abre https://www.diariolibre.com/ utilizando una herramienta real. Lee el contenido y recupera tres titulares actuales.', { kind: 'user' }))
+    await idle
+    expect(adapter.requests[0]?.tools?.map(item => item.name)).toContain('web_fetch')
+    expect(adapter.requests[0]?.tools?.map(item => item.name)).not.toContain('web_search')
+    expect(calls).toEqual(['fetch'])
+  } finally {
+    await ctx.fiber.dispose()
+  }
 })

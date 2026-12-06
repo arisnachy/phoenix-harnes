@@ -48,7 +48,7 @@ export function ToolDetails({
     const body = 'kind' in block ? resultText(block) : ''
     return (
       <>
-        <WebBlock {...web} className={css.web} />
+        <WebBlock {...web} labels={{ empty: t('web.empty'), sourcesTruncated: t('web.sourcesTruncated'), contentTruncated: t('web.contentTruncated') }} className={css.web} />
         {body !== '' ? <pre className={css.code}>{body}</pre> : null}
       </>
     )

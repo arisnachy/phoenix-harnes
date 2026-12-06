@@ -20,6 +20,12 @@ describe('local recovery window sizing', () => {
     expect(minimumPhoenixLocalRecoveryContext(11702, 2048, 4096)).toBe(20480)
     expect(minimumPhoenixLocalRecoveryContext(50000, 2048, 4096)).toBeUndefined()
     expect(minimumPhoenixLocalRecoveryContext(5918, 2048, 32768)).toBeUndefined()
+    expect(minimumPhoenixLocalRecoveryContext(50000, 2048, 4096, 262144)).toBe(57344)
+    expect(minimumPhoenixLocalRecoveryContext(200000, 2048, 32768, 262144)).toBe(208896)
+    expect(minimumPhoenixLocalRecoveryContext(255000, 2048, 131072, 262144)).toBe(262144)
+    expect(minimumPhoenixLocalRecoveryContext(260000, 2048, 131072, 262144)).toBeUndefined()
+    expect(minimumPhoenixLocalRecoveryContext(200000, 2048, 32768, 131072)).toBeUndefined()
+    expect(minimumPhoenixLocalRecoveryContext(94000, 2048, 32768, 100700)).toBe(100700)
   })
 })
 

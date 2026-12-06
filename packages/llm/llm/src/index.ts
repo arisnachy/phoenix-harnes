@@ -712,13 +712,18 @@ export class LlmRuntime extends Service {
         'INVALID_MODEL_MAX_TOKENS',
       )
     }
+    const localToolCapacity = provider === 'phoenix-local' ? context?.localToolCapacity : undefined
+    const validToolCapacity = localToolCapacity !== undefined && Number.isSafeInteger(localToolCapacity.maxTools)
+      && localToolCapacity.maxTools > 0 && localToolCapacity.maxTools <= 512
+      && Number.isSafeInteger(localToolCapacity.maxSchemaChars) && localToolCapacity.maxSchemaChars > 0 && localToolCapacity.maxSchemaChars <= 1_000_000
     const info: LlmResolvedModelInfo = {
       provider,
       id: model,
       name: resolved.name,
       ...resolved.description === undefined ? {} : { description: resolved.description },
       ...inputModalities === undefined ? {} : { inputModalities },
-      ...context === undefined ? {} : { context: { contextWindow: context.contextWindow } },
+      ...context === undefined ? {} : { context: { contextWindow: context.contextWindow,
+        ...(validToolCapacity ? { localToolCapacity: { ...localToolCapacity } } : {}) } },
       ...defaultMaxTokens === undefined ? {} : { defaultMaxTokens },
     }
     const reasoning = resolved.reasoning

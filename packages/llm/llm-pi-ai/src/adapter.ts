@@ -93,6 +93,9 @@ export interface PhoenixLocalModelMetadata {
   maxTokens: number
   /** Measured token density from the exact selected local backend. */
   promptTokensPerChar?: number
+  localToolCapacity?: { maxTools: number; maxSchemaChars: number }
+  /** Host-owned candidate ceiling, not a guarantee of current allocation. */
+  recoveryContextWindow?: number
 }
 
 /** Constructor options for {@link PiAiAdapter}: the two resolution hooks the plugin owns. */
@@ -414,7 +417,8 @@ export class PiAiAdapter extends LlmAdapter {
       id: model,
       name: resolvedModel.name,
       inputModalities: [...resolvedModel.input],
-      context: { contextWindow: localModel?.contextWindow ?? resolvedModel.contextWindow },
+      context: { contextWindow: localModel?.contextWindow ?? resolvedModel.contextWindow,
+        ...(localModel?.localToolCapacity === undefined ? {} : { localToolCapacity: localModel.localToolCapacity }) },
       ...configuredMaxTokens === undefined ? {} : { defaultMaxTokens: configuredMaxTokens },
       ...liveReasoning === undefined
         ? reasoningInfo(resolvedModel, defaultLevel)
@@ -593,18 +597,25 @@ export class PiAiAdapter extends LlmAdapter {
           textOnlyFallback: fitted.options.system !== options.system,
         }))
       }
-      if (fitted.estimatedTokens > fitted.inputBudgetTokens) {
-        if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
-          const recoveryOutput = Math.max(desiredMaxOutput, Math.min(options.maxTokens ?? 2048, 2048))
-          const required = minimumPhoenixLocalRecoveryContext(fitted.estimatedTokens, recoveryOutput, model.contextWindow)
-          const negotiated = required === undefined ? undefined
-            : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
-          options.signal?.throwIfAborted()
-          if (negotiated?.selectedModelId === localModel.selectedModelId && negotiated.contextWindow > model.contextWindow) {
-            yield* this.streamWithSnapshot(options, snapshot, liveReasoning, recoveredSchema, recoveredModel, negotiated, true)
-            return
-          }
+      if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined
+        && (fitted.estimatedTokens > fitted.inputBudgetTokens || (fitted.compacted
+          && (localModel.recoveryContextWindow ?? 0) > model.contextWindow))) {
+        const recoveryOutput = Math.max(desiredMaxOutput, Math.min(options.maxTokens ?? 2048, 2048))
+        const originalEstimate = Math.ceil(estimateGenerateOptionsTokens(options) * 4 * (localModel.promptTokensPerChar ?? 1 / 3.5))
+        // Prefer the full request when a larger live allocation could preserve it.
+        // If the original cannot fit even at the ceiling, recover the fitted turn.
+        const required = minimumPhoenixLocalRecoveryContext(originalEstimate, recoveryOutput, model.contextWindow, localModel.recoveryContextWindow)
+          ?? (fitted.estimatedTokens > fitted.inputBudgetTokens
+            ? minimumPhoenixLocalRecoveryContext(fitted.estimatedTokens, recoveryOutput, model.contextWindow, localModel.recoveryContextWindow) : undefined)
+        const negotiated = required === undefined ? undefined
+          : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
+        options.signal?.throwIfAborted()
+        if (negotiated?.selectedModelId === localModel.selectedModelId && negotiated.contextWindow > model.contextWindow) {
+          yield* this.streamWithSnapshot(options, snapshot, liveReasoning, recoveredSchema, recoveredModel, negotiated, true)
+          return
         }
+      }
+      if (fitted.estimatedTokens > fitted.inputBudgetTokens) {
         // Report aggregate request sizes only: useful for diagnosing residual
         // harness bloat without logging private instructions or tool contents.
         const projectedTokens = (request: GenerateOptions): number =>
