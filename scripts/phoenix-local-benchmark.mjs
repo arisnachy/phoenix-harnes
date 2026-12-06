@@ -59,6 +59,7 @@ async function readCompletionStream(response, started) {
   let pendingData = []
   let ttftMs = null
   let outputTokens = null
+  let promptTokens = null
   let visibleText = ''
   let decodeTokensPerSecond = null
 
@@ -75,6 +76,7 @@ async function readCompletionStream(response, started) {
       visibleText += delta
     }
     outputTokens = finiteMetric(event?.usage?.completion_tokens) ?? outputTokens
+    promptTokens = finiteMetric(event?.usage?.prompt_tokens) ?? promptTokens
     decodeTokensPerSecond = decodeMetricFrom(event) ?? decodeTokensPerSecond
   }
 
@@ -113,7 +115,7 @@ async function readCompletionStream(response, started) {
     reader.releaseLock()
   }
 
-  return {ttftMs, outputTokens, visibleText, decodeTokensPerSecond}
+  return {ttftMs, outputTokens, promptTokens, visibleText, decodeTokensPerSecond}
 }
 
 async function backendDecodeMetric({base, response, fetcher, requestStartedAtMs}) {
@@ -148,8 +150,13 @@ function summarize(samples) {
     const values = samples.map(sample => sample[key]).filter(Number.isFinite)
     return values.length === 0 ? null : {p50: percentile(values, 0.5), p95: percentile(values, 0.95)}
   }
+  const evidence = samples.filter(sample => typeof sample.contextEvidence === 'boolean')
   return {
     sampleCount: samples.length,
+    promptTokens: measure('promptTokens'),
+    contextEvidence: evidence.length === 0 ? null : {
+      passed: evidence.filter(sample => sample.contextEvidence).length, attempted: evidence.length,
+    },
     elapsedMs: measure('elapsedMs'),
     ttftMs: measure('ttftMs'),
     outputTokens: measure('outputTokens'),
@@ -159,10 +166,23 @@ function summarize(samples) {
   }
 }
 
+const LONG_CONTEXT_MARKERS = ['PL-817', 'MD-264', 'FN-593']
+
 function longPrompt() {
-  const observations = Array.from({length: 64}, (_, index) =>
-    `Record ${String(index + 1).padStart(2, '0')}: the sensor was stable, the device stayed within its normal range, and no action was required.`)
-  return 'Read these observations and answer in one concise sentence with their common result.\n' + observations.join('\n')
+  const observations = Array.from({length: 64}, (_, index) => {
+    const number = String(index + 1).padStart(2, '0')
+    const marker = index === 0 ? LONG_CONTEXT_MARKERS[0]
+      : index === 31 ? LONG_CONTEXT_MARKERS[1] : index === 63 ? LONG_CONTEXT_MARKERS[2] : undefined
+    return `Record ${number}: the sensor was stable, the device stayed within its normal range, and no action was required.`
+      + (marker === undefined ? '' : ' Reference code: ' + marker + '.')
+  })
+  return 'Read all observations. Only return the reference codes in records 01, 32, and 64, in that order separated by vertical bars.\n'
+    + observations.join('\n')
+}
+
+function hasLongContextEvidence(text) {
+  const codes = text.match(/\b[A-Z]{2}-[0-9]{3}\b/gu) ?? []
+  return codes.length === LONG_CONTEXT_MARKERS.length && codes.every((code, index) => code === LONG_CONTEXT_MARKERS[index])
 }
 
 export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, repeats = DEFAULT_REPEATS, profile = false}) {
@@ -173,7 +193,7 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
   }
   const headers = {'content-type': 'application/json', ...(apiKey ? {authorization: 'Bearer ' + apiKey} : {})}
 
-  const request = async (messages, stream, extra = {}, includeResponse = false) => {
+  const request = async (messages, stream, extra = {}, includeResponse = false, checkContext = false) => {
     const started = performance.now()
     const requestStartedAtMs = Date.now()
     const response = await fetcher(base + '/chat/completions', {
@@ -190,6 +210,8 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
         elapsedMs: Math.round(elapsedMs),
         ttftMs: completion.ttftMs === null ? null : Math.round(completion.ttftMs * 10) / 10,
         outputTokens: count,
+        promptTokens: completion.promptTokens,
+        ...(checkContext ? {contextEvidence: hasLongContextEvidence(completion.visibleText)} : {}),
         endToEndTokensPerSecond: count !== null && elapsedMs > 0 ? Math.round(count * 10_000 / elapsedMs) / 10 : null,
         decodeTokensPerSecond: completion.decodeTokensPerSecond
           ?? (backendMetric?.source === 'response-header' ? backendMetric.value : null),
@@ -251,16 +273,16 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
     }
   }
 
-  const runProfile = async prompt => {
+  const runProfile = async (prompt, checkContext = false) => {
     const messages = [{role: 'user', content: prompt}]
     const samples = []
-    for (let index = 0; index < repeats; index++) samples.push(await request(messages, true))
+    for (let index = 0; index < repeats; index++) samples.push(await request(messages, true, {}, false, checkContext))
     return {samples, summary: summarize(samples)}
   }
 
   const shortPrompt = 'Write a concise paragraph explaining why the sky appears blue.'
   const shortChat = await runProfile(shortPrompt)
-  const longChat = await runProfile(longPrompt())
+  const longChat = await runProfile(longPrompt(), true)
 
   const tool = {type: 'function', function: {name: 'phoenix_probe', description: 'Return a synthetic test result', parameters: {type: 'object', properties: {value: {type: 'integer'}}, required: ['value'], additionalProperties: false}}}
   let toolRoundTrip = false
@@ -290,7 +312,7 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
       elapsedMs, outputTokens, endToEndTokensPerSecond, visibleText,
     })),
     toolRoundTrip,
-    metricNote: 'TTFT is the first visible SSE text delta. Per-response decode timing is separate from Phoenix’s timestamped latest native pass, which may belong to a concurrent client.',
+    metricNote: 'TTFT is the first visible SSE text delta. Per-response decode timing is separate from Phoenix’s timestamped latest native pass, which may belong to a concurrent client. Prompt tokens are reported by the engine. Long-context evidence checks synthetic references, not a certified maximum.',
     shortChat,
     longChat,
   }

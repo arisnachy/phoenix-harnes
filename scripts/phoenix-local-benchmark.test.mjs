@@ -9,13 +9,13 @@ function jsonResponse(data, {status = 200, headers = {}} = {}) {
   })
 }
 
-function streamResponse({text = 'Blue sky', tokens = 10, decodeTokensPerSecond, headers = {}} = {}) {
+function streamResponse({text = 'Blue sky', tokens = 10, promptTokens = 25, decodeTokensPerSecond, headers = {}} = {}) {
   const encoder = new TextEncoder()
   const body = encoder.encode([
     ': keepalive\r\n\r\n',
     'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}\r\n\r\n',
     `data: {"choices":[{"delta":{"content":${JSON.stringify(text)}}}]}\r\n\r\n`,
-    `data: {"choices":[],"usage":{"completion_tokens":${tokens}}${decodeTokensPerSecond === undefined ? '' : `,"timings":{"predicted_per_second":${decodeTokensPerSecond}}`}}\r\n\r\n`,
+    `data: {"choices":[],"usage":{"completion_tokens":${tokens},"prompt_tokens":${promptTokens}}${decodeTokensPerSecond === undefined ? '' : `,"timings":{"predicted_per_second":${decodeTokensPerSecond}}`}}\r\n\r\n`,
     'data: [DONE]\r\n\r\n',
   ].join(''))
   const splitA = Math.min(19, body.byteLength)
@@ -58,7 +58,12 @@ test('repeated short and long SSE chats measure TTFT and optional backend decode
           && JSON.parse(call.options.body).stream === true).length === 1
         const isSecondStream = calls.filter(call => call.options.method === 'POST' && call.options.body
           && JSON.parse(call.options.body).stream === true).length === 2
+        const long = request.messages[0].content.length > 1000
+        const missedMiddle = long && calls.filter(call => call.options.method === 'POST'
+          && JSON.parse(call.options.body).messages[0]?.content.length > 1000).length === 3
         return streamResponse({
+          text: long ? (missedMiddle ? 'PL-817 | FN-593' : 'PL-817 | MD-264 | FN-593') : 'Blue sky',
+          promptTokens: long ? 2342 : 25,
           decodeTokensPerSecond: isSecondStream ? 55.5 : undefined,
           headers: isFirstStream ? {'x-phoenix-local-backend': 'ollama-native'} : {},
         })
@@ -82,6 +87,11 @@ test('repeated short and long SSE chats measure TTFT and optional backend decode
   assert.deepEqual(Object.keys(result.samples[0]).sort(), ['elapsedMs', 'endToEndTokensPerSecond', 'outputTokens', 'visibleText'])
   assert.equal(result.shortChat.samples.length, 3)
   assert.equal(result.longChat.samples.length, 3)
+  assert.deepEqual(result.longChat.summary.promptTokens, {p50: 2342, p95: 2342})
+  assert.deepEqual(result.longChat.summary.contextEvidence, {passed: 2, attempted: 3})
+  assert.deepEqual(result.longChat.samples.map(sample => sample.contextEvidence), [true, true, false])
+  assert.equal(result.shortChat.summary.contextEvidence, null)
+  assert.ok(!JSON.stringify(result).includes('PL-817'))
   assert.ok(result.longChat.samples.every(sample => sample.visibleText))
   assert.ok(Number.isFinite(result.shortChat.samples[0].ttftMs))
   assert.equal(result.shortChat.samples[0].lastNativePassDecodeTokensPerSecond, 42.5)
@@ -95,7 +105,13 @@ test('repeated short and long SSE chats measure TTFT and optional backend decode
   assert.equal(calls.filter(call => call.options.method === 'GET').length, 1)
   const streamed = calls.filter(call => call.options.method === 'POST' && JSON.parse(call.options.body).stream === true)
   assert.equal(streamed.length, 6)
-  assert.ok(JSON.parse(streamed[3].options.body).messages[0].content.length > 1000)
+  const longText = JSON.parse(streamed[3].options.body).messages[0].content
+  assert.ok(longText.length > 1000)
+  assert.ok(longText.indexOf('PL-817') < longText.indexOf('MD-264'))
+  assert.ok(longText.indexOf('MD-264') < longText.indexOf('FN-593'))
+  assert.equal(longText.match(/PL-817/g).length, 1)
+  assert.equal(longText.match(/MD-264/g).length, 1)
+  assert.equal(longText.match(/FN-593/g).length, 1)
 })
 
 test('tool probe remains synthetic and does not execute the named tool', async () => {
