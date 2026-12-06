@@ -1686,7 +1686,7 @@ export class ToolRuntime extends Service {
     // and code-only/cloud presentation is unchanged.
     if (scope !== undefined && mode !== 'code' && localDiscovery(scope, requestProvider)
       && view.visible.has(TOOL_SEARCH_NAME) && incomingUserText !== undefined) {
-      const initial = localInitialCapability(incomingUserText)
+      const initial = localInitialCapability(this.localHumanText.get(scope) ?? incomingUserText)
         .filter(name => view.visible.has(name) && !isMcpToolName(name))
       if (initial.length > 0) this.searchMcpTools({ names: initial, limit: initial.length }, scope, requestProvider)
     }
@@ -1696,9 +1696,12 @@ export class ToolRuntime extends Service {
     let definitions = mode === 'code' ? [...view.visible.values()] : this.promptVisibleDefinitions(view, scope, requestProvider)
     if (scope !== undefined && mode !== 'code' && requestProvider === 'phoenix-local' && localToolBudget !== undefined
       && view.visible.has(TOOL_SEARCH_NAME) && (agent === undefined || !this.nativeImageFirst.has(agent))) {
-      const all = [...view.visible.values()].filter(definition => definition.name !== RUN_CODE_NAME)
+      const currentText = this.localHumanText.get(scope) ?? incomingUserText
+      const all = [...view.visible.values()].filter(definition => definition.name !== RUN_CODE_NAME
+        && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || localExplicitImageIntent(currentText)))
       const cost = (definition: ToolDefinition): number => JSON.stringify(this.schemaOf(definition, false)).length + 64
-      const base = definitions.filter(definition => definition.name !== RUN_CODE_NAME)
+      const base = definitions.filter(definition => definition.name !== RUN_CODE_NAME
+        && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || localExplicitImageIntent(currentText)))
       const maxTools = Math.min(512, localToolBudget.maxTools)
       const maxChars = localToolBudget.maxSchemaChars
       // FULL only when all scoped definitions fit BOTH measured bounds. Otherwise
@@ -1719,7 +1722,7 @@ export class ToolRuntime extends Service {
       }
       this.eagerLocalTools.set(scope, new Set(definitions.map(definition => definition.name)))
     }
-    const currentText = incomingUserText || (scope === undefined ? undefined : this.localHumanText.get(scope))
+    const currentText = (scope === undefined ? undefined : this.localHumanText.get(scope)) ?? incomingUserText
     if (localDiscovery(scope, requestProvider) && currentText !== undefined && !localExplicitImageIntent(currentText)) {
       definitions = definitions.filter(definition => definition.name !== NATIVE_IMAGE_GENERATION_TOOL)
     }
