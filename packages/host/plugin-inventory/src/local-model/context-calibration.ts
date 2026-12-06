@@ -37,6 +37,33 @@ export function isContextCalibration(value: unknown): value is LocalContextCalib
     && (p.safeContext === 0 || p.samples.some(s => s.context === p.safeContext && s.freeRam >= 2 * GiB))
 }
 
+/** Identify stale or incomplete profiles without repeatedly benchmarking healthy models.
+ * @param profile - Persisted result for this exact model, if present.
+ * @param key - Current artifact, runtime and hardware fingerprint.
+ * @param native - Live native context ceiling.
+ * @param available - Current available host RAM including reclaimable exact CPU residency.
+ * @param now - Current clock in milliseconds.
+ * @returns Whether a new calibration is due.
+ */
+export function needsContextCalibration(
+  profile: LocalContextCalibration | undefined, key: string, native: number | undefined, available: number, now: number,
+): boolean {
+  if (!isContextCalibration(profile) || profile.key !== key
+    || (native !== undefined && profile.nativeContext !== native)) return true
+  const elapsed = now - Date.parse(profile.checkedAt)
+  if (profile.stopReason === 'other-resident') return elapsed >= 30_000
+  if (profile.safeContext === 0 || profile.stopReason === 'unverified' || profile.stopReason === 'budget') {
+    return elapsed >= 300_000
+  }
+  if (profile.safeContext >= profile.nativeContext) return false
+  // Memory-limited allocations are valid, but reconsider when resources improve.
+  if (profile.stopReason === 'memory' && elapsed >= 300_000 && Number.isFinite(available)) {
+    const previous = Math.max(0, ...profile.samples.map(s => s.freeRam + s.bytes - s.vramBytes))
+    return available >= previous + 512 * 1024 ** 2
+  }
+  return false
+}
+
 /** Reuse verified CPU-only points subject to fresh memory admission. Never sum RAM and VRAM.
  * @param model - Fresh live catalog entry.
  * @param profile - Previously verified profile with a matching fingerprint.
@@ -53,7 +80,9 @@ export function admitCalibratedContext(
   // Always re-admit its measured bytes against fresh RAM, not the old free-RAM snapshot.
   const budget = free + reclaim - 2 * GiB
   const measured = Math.max(0, ...profile.samples
-    .filter(s => s.context <= profile.maxAllocated && s.vramBytes === 0 && s.bytes * 1.15 <= budget)
+    .filter(s => s.context <= profile.maxAllocated && s.vramBytes === 0
+      && (model.residentContextWindow === s.context && reclaim >= s.bytes
+        ? free >= 2 * GiB : s.bytes * 1.15 <= budget))
     .map(s => s.context))
   if (measured <= model.contextWindow) return model
   return { ...model, contextWindow: measured, maxTokens: Math.max(model.maxTokens, Math.min(2048, Math.floor(measured / 8))) }
@@ -196,6 +225,6 @@ export async function runContextCalibration(
     if (signal.aborted) return undefined
     stopReason = deadline.aborted ? 'budget' : 'unverified'
   }
-  // A partial or memory-limited run is a completed profile, not an automatic retry trigger.
+  // Persist the result; the scheduler decides when evidence justifies another attempt.
   return { key, nativeContext: native, maxAllocated, safeContext, samples, stopReason, checkedAt: new Date().toISOString() }
 }
