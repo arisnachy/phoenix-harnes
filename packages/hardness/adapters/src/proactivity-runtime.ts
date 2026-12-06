@@ -514,7 +514,7 @@ function taskView(task: ProactivityTask): ProactivityTaskView {
   return {
     id: task.id,
     title: task.title,
-    ...(task.visibility === 'visible' && task.createdBy !== 'system' && task.condition === undefined
+    ...(task.visibility === 'visible' && task.finixRequestText === undefined && task.createdBy !== 'system' && task.condition === undefined
       && task.preparationInstruction === undefined && task.missionScope === undefined && task.executionPolicy !== 'companion-resident'
       && (task.status === 'paused' || (task.status === 'scheduled' && Date.parse(task.nextRunAt) > Date.now()))
       ? { editable: true, instruction: task.instruction } : {}),

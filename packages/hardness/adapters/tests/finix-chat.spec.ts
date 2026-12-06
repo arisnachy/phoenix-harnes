@@ -294,6 +294,17 @@ it('admits concurrent browser retries as one Finix message without merging sessi
     expect(lastSlots.filter(result => result.ok)).toHaveLength(1)
     expect((await store.load()).tasks).toHaveLength(200)
     expect(await send('session-a', message)).toEqual(original)
+    if (Array.isArray(original.value)) throw new Error('Missing direct receipt')
+    const originalId = original.value.id
+    await engine.pause(originalId)
+    const feed = await dispatch('finix-output', { sessionId: 'session-a' })
+    expect(feed).toMatchObject({ ok: true, value: expect.arrayContaining([
+      expect.objectContaining({ id: original.value.id, status: 'paused', requestText: message }),
+      expect.objectContaining({ id: recurring.value.id, status: 'paused', editable: true }),
+    ]) })
+    if (!feed.ok || !Array.isArray(feed.value)) throw new Error('Missing feed')
+    expect(feed.value.find(row => row.id === originalId)).not.toHaveProperty('editable')
+    expect(await dispatch('update', { id: original.value.id, instruction: 'Otro encargo' })).toMatchObject({ ok: false })
   } finally {
     stop()
   }
@@ -384,4 +395,20 @@ it('does not recreate a cancelled recurring mission when the original receipt is
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+it('does not let a paused direct message change the instruction shown in its original receipt', async () => {
+  const store = new MemoryProactivityStore()
+  const execute = vi.fn(async () => ({ summary: 'local synthetic answer' }))
+  const engine = new ProactivityEngine(store, { execute })
+  const original = 'Contar las notas sintéticas'
+  const input = parseFinixChat({ sessionId: 'immutable-direct', instruction: original })
+  const options = { browserAdmission: 'finix-chat', finixAttemptId: 'b'.repeat(32) } as const
+  const task = await engine.create(input, options)
+  await engine.pause(task.id)
+  await expect(engine.update(task.id, { instruction: 'Ejecutar una tarea distinta' })).rejects.toThrow('ordinary')
+  expect(await engine.create(input, options)).toMatchObject({ id: task.id, status: 'paused', instruction: original })
+  await engine.resume(task.id)
+  await engine.runDue(new Date(Date.now() + 1000))
+  expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ instruction: original }))
 })

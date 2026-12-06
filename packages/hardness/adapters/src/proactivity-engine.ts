@@ -894,7 +894,8 @@ export class ProactivityEngine {
       const snapshot = await this.snapshot()
       const current = snapshot.tasks.find(task => task.id === id)
       const now = new Date()
-      if (current === undefined || current.visibility !== 'visible' || current.createdBy === 'system'
+      // A direct Finix message is a durable chat turn, not an editable task.
+      if (current === undefined || current.finixRequestText !== undefined || current.visibility !== 'visible' || current.createdBy === 'system'
         || current.condition !== undefined || current.preparationInstruction !== undefined || current.missionScope !== undefined
         || current.executionPolicy === 'companion-resident' || (current.status !== 'scheduled' && current.status !== 'paused')
         || (requireScheduled && current.status !== 'scheduled')
