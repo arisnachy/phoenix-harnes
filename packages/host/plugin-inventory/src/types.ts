@@ -690,12 +690,12 @@ export interface AnatomyConnectorEntry {
 export interface AnatomyConnectorSnapshot {
   readonly entries:readonly AnatomyConnectorEntry[]
   readonly running:boolean
-  readonly progress?:{readonly completed:number;readonly total:number;readonly current?:AnatomyConnectorId;readonly status:'running'|'finished'|'error'}
+  readonly progress?:{ readonly completed:number;readonly total:number;readonly current?:AnatomyConnectorId;readonly status:'running'|'finished'|'error' }
   readonly readyCount:number
   readonly clinicalValidation:'not-validated'
 }
 /** Explicit installation target for one allowlisted anatomy connector or the supported set. */
-export interface AnatomyConnectorInstallRequest {readonly id:AnatomyConnectorId|'all'}
+export interface AnatomyConnectorInstallRequest { readonly id:AnatomyConnectorId|'all' }
 /** Immediate installation admission outcome, not proof of successful completion. */
 export interface AnatomyConnectorInstallReceipt {
   readonly id:AnatomyConnectorId|'all'
