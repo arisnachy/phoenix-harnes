@@ -1058,7 +1058,9 @@ export class ProactivityEngine {
         task = await this.prepareIfDue(task, scheduledFor, nowMs)
         if (task.status !== 'scheduled') break
         task = await this.executePhase(id, 'deliver', scheduledFor)
-        if (task.status !== 'scheduled') break
+        // A deferred delivery remains scheduled but has no completion record.
+        // Do not let the next occurrence move its schedule past this one.
+        if (task.status !== 'scheduled' || !hasCompleted(task, 'deliver', scheduledFor)) break
         task = await this.advanceAfterDelivery(id, scheduledFor, now)
         if (task.status === 'completed') break
       }

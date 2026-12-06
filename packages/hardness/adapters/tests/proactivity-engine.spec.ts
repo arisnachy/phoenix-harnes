@@ -189,6 +189,42 @@ describe('HARDNESS ProactivityEngine', () => {
     expect(skipped?.nextRunAt).toBe('2026-09-14T12:00:00.000Z')
   })
 
+  it('retries deferred Finix catch-up in order without blocking other tasks', async () => {
+    const store = new MemoryProactivityStore()
+    const first = '2026-09-10T12:00:00.000Z'
+    const second = '2026-09-10T13:00:00.000Z'
+    const now = new Date('2026-09-10T13:30:00.000Z')
+    const seen: string[] = []
+    let temporarilyBusy = true
+    const executor = {
+      execute: async (input: ProactivityExecution) => {
+        seen.push(input.task.id + ':' + input.scheduledFor)
+        if (input.task.id === 'finix' && input.scheduledFor === first && temporarilyBusy) {
+          throw new ProactivityDeferredError('Synthetic local resource pressure')
+        }
+        return { summary: 'Verified fixture' }
+      },
+    }
+    const engine = new ProactivityEngine(store, executor, { id: fixedIds('finix', 'other') })
+    const finix = await engine.create({
+      title: 'Finix backlog', instruction: 'Review local fixture.', runAt: first, createdBy: 'user',
+      recurrence: { kind: 'interval', everyMs: 3_600_000 }, catchUp: 'all', executionPolicy: 'companion-local', delivery: 'work',
+    })
+    const other = await engine.create({ title: 'Independent work', instruction: 'Run.', runAt: second, createdBy: 'user' })
+    await engine.runDue(now)
+    expect(seen).toEqual(['finix:' + first, 'other:' + second])
+    expect(await engine.get(finix.id)).toMatchObject({ status: 'scheduled', nextRunAt: first, history: [] })
+    expect(await engine.get(other.id)).toMatchObject({ status: 'completed' })
+
+    temporarilyBusy = false
+    const restarted = new ProactivityEngine(store, executor)
+    await restarted.runDue(now)
+    expect(seen.slice(2)).toEqual(['finix:' + first, 'finix:' + second])
+    const saved = await restarted.get(finix.id)
+    expect(saved?.history.map(run => run.scheduledFor)).toEqual([first, second])
+    expect(saved?.nextRunAt).toBe('2026-09-10T14:00:00.000Z')
+  })
+
   it('keeps surprise details out of ordinary listings until reveal time', async () => {
     const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) }, { id: fixedIds('surprise') })
     await engine.create({
