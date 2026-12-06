@@ -163,6 +163,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private contextCalibrationController: AbortController | undefined
   private activeCalibration: { modelId: string; key: string } | undefined
   private lastCalibrationIdentityCheck = 0
+  private readonly pendingContextCalibrations = new Map<string, number>()
+  private contextCalibrationTimer: ReturnType<typeof setTimeout> | undefined
+  private drainingContextCalibrations = false
+  private calibrationDisposed = false
   private strataInstallPromise: Promise<void> | undefined
   private installJob: Promise<void> | undefined
   private backgroundOllamaInstall = false
@@ -256,46 +260,108 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
   }
 
+  private queueContextCalibration(modelId: string, delay = 0): void {
+    if (this.calibrationDisposed || this.dependencies.contextCalibrationKey === undefined
+      || this.dependencies.calibrateOllamaContext === undefined || !this.persistent.installedModelIds.includes(modelId)
+      || getLocalModel(modelId)?.backend !== 'ollama') return
+    this.pendingContextCalibrations.set(modelId, Date.now() + delay)
+    this.scheduleContextCalibration()
+  }
+
+  private scheduleContextCalibration(): void {
+    if (this.contextCalibrationTimer !== undefined) clearTimeout(this.contextCalibrationTimer)
+    this.contextCalibrationTimer = undefined
+    if (this.calibrationDisposed || this.drainingContextCalibrations || this.persistent.mode === 'off'
+      || this.pendingContextCalibrations.size === 0) return
+    const due = Math.min(...this.pendingContextCalibrations.values())
+    this.contextCalibrationTimer = setTimeout(() => {
+      this.contextCalibrationTimer = undefined
+      void this.drainContextCalibration()
+    }, Math.max(0, due - Date.now()))
+    this.contextCalibrationTimer.unref()
+  }
+
+  private async drainContextCalibration(): Promise<void> {
+    if (this.calibrationDisposed || this.drainingContextCalibrations || this.persistent.mode === 'off') return
+    const next = [...this.pendingContextCalibrations].find(([, due]) => due <= Date.now())
+    if (next === undefined) { this.scheduleContextCalibration(); return }
+    const [modelId] = next
+    this.pendingContextCalibrations.delete(modelId)
+    this.drainingContextCalibrations = true
+    try {
+      await this.calibrateContextForModel(false, modelId, true)
+    } catch {
+      // Background diagnostics must not turn a successful model installation into an error.
+    } finally {
+      this.drainingContextCalibrations = false
+      this.scheduleContextCalibration()
+    }
+  }
+
+  private async refreshCalibrationMetadata(modelId: string): Promise<void> {
+    if (modelId === this.persistent.selectedModelId) {
+      await this.refreshSelectedOllamaContext()
+      return
+    }
+    const model = getLocalModel(modelId)
+    if (model?.backend !== 'ollama' || this.dependencies.inspectOllamaModel === undefined) return
+    const observed = await this.dependencies.inspectOllamaModel(model.ollamaModel, model.sizeBytes)
+    if (observed?.nativeContextWindow !== undefined
+      && comparableOllamaTag(observed.tag) === comparableOllamaTag(model.ollamaModel)
+      && this.persistent.installedModelIds.includes(modelId)) registerOllamaCandidate(model.ollamaModel, observed)
+  }
+
   /** Reuse one durable profile per exact model/hardware, or explicitly recalibrate.
    * @param force - Explicit user request to rerun a completed calibration.
    * @param modelId - Expected selected model, if supplied by Settings.
    * @returns Current snapshot; busy/unsupported automatic requests do not probe.
    */
   async refreshContextCalibration(force = false, modelId = this.persistent.selectedModelId): Promise<LocalModelRuntimeSnapshot> {
+    return this.calibrateContextForModel(force, modelId, false)
+  }
+
+  private async calibrateContextForModel(force: boolean, modelId: string, queued: boolean): Promise<LocalModelRuntimeSnapshot> {
+    const eligible = (): boolean => !this.calibrationDisposed && this.persistent.mode !== 'off'
+      && this.persistent.installedModelIds.includes(modelId) && (queued || modelId === this.persistent.selectedModelId)
     const keyFor = this.dependencies.contextCalibrationKey
     const calibrate = this.dependencies.calibrateOllamaContext
-    if (keyFor === undefined || calibrate === undefined || modelId !== this.persistent.selectedModelId
-      || this.persistent.mode === 'off' || !this.persistent.installedModelIds.includes(modelId)) return this.snapshot()
+    if (keyFor === undefined || calibrate === undefined || !eligible()) return this.snapshot()
     const busy = (): boolean => this.persistent.mode === 'off' || this.contextCalibrationController !== undefined || this.inferenceCount > 0
-      || this.installJob !== undefined || this.removalInProgress || this.ensureRunningPromise !== undefined
+      || this.installJob !== undefined || this.strataInstallPromise !== undefined || this.removalInProgress || this.ensureRunningPromise !== undefined
       || ['installing', 'starting', 'stopping'].includes(this.current.phase)
     const busyResult = (): LocalModelRuntimeSnapshot => {
       if (force) throw new LocalModelRuntimeFault('local-model-busy', 'Espera a que termine la operación local.')
+      if (queued && eligible()) this.queueContextCalibration(modelId, 1000)
       return this.snapshot()
     }
     if (busy()) return busyResult()
     let model = getLocalModel(modelId)
     if (model?.backend !== 'ollama') {
-      await this.refreshSelectedOllamaContext()
+      await this.refreshCalibrationMetadata(modelId)
       model = getLocalModel(modelId)
       if (model?.backend !== 'ollama') return this.snapshot()
     }
     // Read-only fingerprint checks do not fence ordinary inference. Recheck
     // the selected model and ownership after the await before any allocation.
     const key = await keyFor(model.ollamaModel).catch(() => undefined)
-    if (modelId !== this.persistent.selectedModelId) return this.snapshot()
+    if (!eligible()) return this.snapshot()
     if (key === undefined) {
-      this.activeCalibration = undefined
+      if (modelId === this.persistent.selectedModelId) this.activeCalibration = undefined
       if (force) throw new LocalModelRuntimeFault('context-calibration-unavailable', 'No se pudo identificar el modelo y el hardware.')
       return this.snapshot()
     }
-    this.activeCalibration = { modelId, key }
-    this.lastCalibrationIdentityCheck = Date.now()
+    if (modelId === this.persistent.selectedModelId) {
+      this.activeCalibration = { modelId, key }
+      this.lastCalibrationIdentityCheck = Date.now()
+    }
     const saved = this.persistent.contextCalibrations?.[modelId]
     const deferred = saved?.key === key && saved.stopReason === 'other-resident'
     // A different resident is a temporary scheduling obstacle, not a failed
     // benchmark. Check at most once per 30 seconds and only while idle.
-    if (!force && deferred && Date.now() - Date.parse(saved.checkedAt) < 30_000) return this.snapshot()
+    if (!force && deferred && Date.now() - Date.parse(saved.checkedAt) < 30_000) {
+      if (queued) this.queueContextCalibration(modelId, 30_000)
+      return this.snapshot()
+    }
     const reuseContext = !force && saved?.key === key && !deferred
     if (reuseContext && (saved?.tools !== undefined || saved?.safeContext === 0
       || this.dependencies.calibrateOllamaTools === undefined)) return this.snapshot()
@@ -304,7 +370,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     this.contextCalibrationController = controller
     this.publish(this.current)
     try {
-      await this.refreshSelectedOllamaContext()
+      await this.refreshCalibrationMetadata(modelId)
       const actual = getLocalModel(modelId)
       if (actual?.backend === 'ollama' && actual.nativeContextWindow !== undefined && actual.nativeContextWindow > 0
         && Number.isSafeInteger(actual.nativeContextWindow) && actual.sizeBytes > 0 && !controller.signal.aborted) {
@@ -318,7 +384,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
           await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted } })
         }
         const profile = controller.signal.aborted ? undefined : reuseContext ? saved : await calibrate(actual, key, controller.signal)
-        if (isContextCalibration(profile) && !controller.signal.aborted && this.persistent.selectedModelId === modelId && profile.key === key
+        if (isContextCalibration(profile) && !controller.signal.aborted && eligible() && profile.key === key
           && await keyFor(actual.ollamaModel) === key && !controller.signal.aborted) {
           // Save context independently; older profiles migrate without re-probing allocation.
           const toolProbe = profile.safeContext > 0 && profile.stopReason !== 'other-resident'
@@ -329,14 +395,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
           await this.savePersistent({
             ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted },
           })
-          this.activeCalibration = { modelId, key }
+          if (this.persistent.selectedModelId === modelId) this.activeCalibration = { modelId, key }
+          if (queued && profile.stopReason === 'other-resident') this.queueContextCalibration(modelId, 30_000)
           if (toolProbe !== undefined && !controller.signal.aborted) {
             const tools = await toolProbe(actual, profile, controller.signal)
             if (isToolCalibration(tools) && !controller.signal.aborted && await keyFor(actual.ollamaModel) === key && !controller.signal.aborted) {
               await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: { ...profile, tools } } })
             }
           }
-          await this.refreshSelectedOllamaContext()
+          await this.refreshCalibrationMetadata(modelId)
         } else if (force && !controller.signal.aborted) {
           throw new LocalModelRuntimeFault('context-calibration-unavailable', 'El motor no pudo comprobar el contexto en este momento.')
         }
@@ -642,6 +709,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       installedModelIds: [...new Set([...this.persistent.installedModelIds, actual.id])],
     })
     this.publish(this.current)
+    this.queueContextCalibration(actual.id)
     return this.snapshot()
   }
 
@@ -684,8 +752,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
         await this.savePersistent({ ...this.persistent, selectedModelId: modelId, installedModelIds })
         this.publishPhase('ready')
         await this.refreshThinking()
-        await this.refreshContextCalibration()
+        if (this.installJob === undefined) await this.refreshContextCalibration()
         if (this.current.mode === 'always-on') { this.installStage('activating'); await this.start() }
+        if (this.installJob !== undefined) this.queueContextCalibration(modelId)
         return this.snapshot()
       } catch (error) {
         const runtimeError = fault(error, 'ollama-unavailable', 'No fue posible conectar con el Qwen instalado en Ollama.')
@@ -1146,6 +1215,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       throw new LocalModelRuntimeFault('invalid-mode', `Modo local inválido: ${String(mode)}`)
     }
     await this.savePersistent({ ...this.persistent, mode })
+    this.scheduleContextCalibration()
     if (mode === 'off') return this.stop()
     if (mode === 'always-on' && this.persistent.installedModelIds.includes(this.persistent.selectedModelId)) return this.start()
     return this.snapshot()
@@ -1195,6 +1265,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async dispose(): Promise<void> {
+    this.calibrationDisposed = true
+    this.pendingContextCalibrations.clear()
+    this.scheduleContextCalibration()
     this.contextCalibrationController?.abort()
     await this.stop()
     this.listeners.clear()

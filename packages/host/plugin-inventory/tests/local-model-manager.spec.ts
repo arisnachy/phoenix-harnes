@@ -762,3 +762,45 @@ it('defers a foreign Ollama resident and retries a stale deferred profile withou
   expect(calibrate).toHaveBeenCalledTimes(2)
   expect(manager.snapshot().contextCalibration?.safeContext).toBe(16384)
 })
+
+describe('automatic post-install context calibration', () => {
+  const tag = 'hf.co/empero-ai/Qwen3.8-9B-Distill-GGUF:latest'
+  const target = 'ollama:' + tag
+  const prior2 = 'qwen3.5-2b-ollama-q4-k-m'
+  const prior4 = 'ollama:fixture-prior-4b:latest'
+  const profile = (key: string, context: number) => ({
+    key, nativeContext: 262144, maxAllocated: context, safeContext: context,
+    samples: [{ context, bytes: 2_000_000_000, vramBytes: 0, freeRam: 4_000_000_000 }],
+    stopReason: 'memory' as const, checkedAt: '2026-12-05T00:00:00.000Z',
+  })
+  it.each([false, true])('calibrates only the newly installed 9B after the install lock clears (background=%s)', async background => {
+    const saved2 = profile('a'.repeat(64), 131072)
+    const saved4 = profile('b'.repeat(64), 65536)
+    const { dependencies, readState } = harness({
+      selectedModelId: background ? prior2 : 'gemma-4-e2b-it-q4-0',
+      installedModelIds: [prior2, prior4],
+      contextCalibrations: { [prior2]: saved2, [prior4]: saved4 },
+      contextPreferences: { [prior2]: 'max', [prior4]: 'auto' },
+    })
+    dependencies.contextCalibrationKey = vi.fn(async () => 'c'.repeat(64))
+    dependencies.inspectOllamaModel = vi.fn(async name => name === tag ? ({
+      tag, sizeBytes: 5_500_000_000, estimatedRamBytes: 7_000_000_000,
+      contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512,
+    }) : undefined)
+    const calibrate = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['calibrateOllamaContext']>>()
+      .mockResolvedValue(profile('c'.repeat(64), 32768))
+    dependencies.calibrateOllamaContext = calibrate
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    try {
+      manager.beginInstall!(target)
+      await vi.waitFor(() => expect(readState().contextCalibrations?.[target]?.safeContext).toBe(32768))
+      expect(calibrate).toHaveBeenCalledTimes(1)
+      expect(calibrate.mock.calls[0]?.[0].id).toBe(target)
+      expect(manager.snapshot().installation?.stage).toBe('complete')
+      expect(manager.snapshot().selectedModelId).toBe(background ? prior2 : target)
+      expect(readState().contextCalibrations?.[prior2]).toEqual(saved2)
+      expect(readState().contextCalibrations?.[prior4]).toEqual(saved4)
+      expect(readState().contextPreferences).toEqual({ [prior2]: 'max', [prior4]: 'auto' })
+    } finally { await manager.dispose() }
+  })
+})
