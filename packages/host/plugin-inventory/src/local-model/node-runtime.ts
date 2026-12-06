@@ -4,6 +4,7 @@ import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises
 import { homedir, freemem, totalmem, cpus } from 'node:os'
 import { createHash } from 'node:crypto'
 import { runContextCalibration } from './context-calibration.js'
+import { runToolCalibration } from './tool-calibration.js'
 import { admitOllamaGpuContext, retainResidentContext } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
@@ -496,6 +497,24 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
         if (!response.ok) { await response.body?.cancel(); return false }
         await response.json()
         return true
+      },
+    }),
+    calibrateOllamaTools: (model, profile, signal) => runToolCalibration(model, profile, signal, {
+      freeMemory: freemem,
+      residency: async abort => {
+        const response = await fetch('http://127.0.0.1:11434/api/ps', { redirect: 'error', signal: AbortSignal.any([abort, AbortSignal.timeout(3000)]) })
+        if (!response.ok) throw new Error('Ollama residency unavailable')
+        return parseOllamaResidency(await response.json())
+      },
+      call: async (tag, context, prompt, tools, abort) => {
+        const response = await fetch('http://127.0.0.1:11434/api/chat', {
+          method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
+          body: JSON.stringify({ model: tag, messages: [{ role: 'user', content: prompt }], tools, stream: false,
+            think: false, options: { num_ctx: context, num_predict: 256, temperature: 0 }, keep_alive: '30s' }),
+          signal: AbortSignal.any([abort, AbortSignal.timeout(35_000)]),
+        })
+        if (!response.ok) { await response.body?.cancel(); throw new Error('Ollama synthetic call failed') }
+        return response.json() as Promise<unknown>
       },
     }),
     enableStrata:true,

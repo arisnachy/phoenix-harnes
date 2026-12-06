@@ -33,6 +33,8 @@ interface LocalModelMetadata {
   contextWindow: number
   /** Explicit allocation target, already bounded by the admitted context. */
   preferredContextWindow?: number
+  /** Successful synthetic catalog size and measured schema size; not real-tool certification. */
+  localToolCapacity?: { maxTools: number; maxSchemaChars: number }
   /** Native architecture limit, if independently known. */
   nativeContextWindow?: number
   /** Internal conservative KV estimate from exact model geometry. */
@@ -77,6 +79,15 @@ export interface LocalRuntimeManifest {
   executableRelativePath: string
 }
 
+/** Synthetic selection/argument/abstention results; no real actions executed. */
+export interface LocalToolCalibration {
+  status: 'attempted' | 'completed' | 'unsupported'
+  maxTools: number
+  maxSchemaChars: number
+  levels: { count: number; passed: number; total: number; promptTokens: number; schemaChars: number; elapsedMs: number }[]
+  checkedAt: string
+}
+
 /** Measured allocation, not proof of full-window recall or model quality. */
 export interface LocalContextCalibration {
   key: string
@@ -86,6 +97,7 @@ export interface LocalContextCalibration {
   samples: { context: number; bytes: number; vramBytes: number; freeRam: number }[]
   stopReason: 'native' | 'memory' | 'unverified' | 'budget'
   checkedAt: string
+  tools?: LocalToolCalibration
 }
 
 /** Durable Phoenix Local preferences and installed-model inventory. */

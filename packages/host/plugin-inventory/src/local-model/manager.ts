@@ -4,6 +4,7 @@ import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, ins
 import { managedRequiredMemory } from './context-plan.js'
 import { applyLocalContextPreference, isLocalContextPreference } from './context-preference.js'
 import { admitCalibratedContext, isContextCalibration } from './context-calibration.js'
+import { attemptedToolCalibration, isToolCalibration } from './tool-calibration.js'
 import { availableParallelism } from 'node:os'
 import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, validOllamaTag, type OllamaDiscoveredModel } from './catalog.js'
 import {
@@ -22,6 +23,7 @@ import type {
   LocalThinking,
   LocalContextPreference,
   LocalContextCalibration,
+  LocalToolCalibration,
   LocalThinkingCapabilities,
 } from './types.js'
 
@@ -57,6 +59,7 @@ export interface LocalModelRuntimeManagerDependencies {
   warmOllamaContext?(model: LocalModelCatalogEntry, target: number, signal: AbortSignal, minimum?: number): Promise<OllamaDiscoveredModel | undefined>
   contextCalibrationKey?(tag: string): Promise<string | undefined>
   calibrateOllamaContext?(model: LocalModelCatalogEntry, key: string, signal: AbortSignal): Promise<LocalContextCalibration | undefined>
+  calibrateOllamaTools?(model: LocalModelCatalogEntry, profile: LocalContextCalibration, signal: AbortSignal): Promise<LocalToolCalibration>
   enableStrata?: boolean
   pullOllamaModel?(tag: string, onProgress: (progress: { receivedBytes: number; totalBytes?: number }) => void): Promise<void>
   deleteOllamaModel?(tag: string): Promise<void>
@@ -190,7 +193,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
       const profile = active?.modelId === model.id ? this.persistent.contextCalibrations?.[model.id] : undefined
       const measured = profile?.key === active?.key && profile !== undefined
         ? admitCalibratedContext(model, profile, this.dependencies.freeMemoryBytes()) : model
-      return applyLocalContextPreference(measured, this.persistent.contextPreferences?.[model.id])
+      const tools = profile?.key === active?.key ? profile?.tools : undefined
+      const calibrated = tools?.status === 'completed' && tools.maxTools > 0
+        ? { ...measured, localToolCapacity: { maxTools: tools.maxTools, maxSchemaChars: tools.maxSchemaChars } } : measured
+      return applyLocalContextPreference(calibrated, this.persistent.contextPreferences?.[model.id])
     }
     if (model?.backend !== 'llama-server' || this.dependencies.resolveManagedContext === undefined) return model
     if (this.contextPlan?.modelId !== model.id) {
@@ -257,7 +263,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
       return this.snapshot()
     }
     this.activeCalibration = { modelId, key }
-    if (!force && this.persistent.contextCalibrations?.[modelId]?.key === key) return this.snapshot()
+    const saved = this.persistent.contextCalibrations?.[modelId]
+    const reuseContext = !force && saved?.key === key
+    if (reuseContext && (saved?.tools !== undefined || this.dependencies.calibrateOllamaTools === undefined)) return this.snapshot()
     if (busy()) return busyResult()
     const controller = new AbortController()
     this.contextCalibrationController = controller
@@ -272,14 +280,24 @@ class RuntimeManager implements LocalModelRuntimeManager {
         const previous = this.persistent.contextCalibrations?.[modelId]
         if (previous?.key !== key) {
           const attempted: LocalContextCalibration = { key, nativeContext: actual.nativeContextWindow,
-            maxAllocated: 0, safeContext: 0, samples: [], stopReason: 'unverified', checkedAt: new Date().toISOString() }
+            maxAllocated: 0, safeContext: 0, samples: [], stopReason: 'unverified', checkedAt: new Date().toISOString(),
+            ...(this.dependencies.calibrateOllamaTools === undefined ? {} : { tools: attemptedToolCalibration() }) }
           await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted } })
         }
-        const profile = controller.signal.aborted ? undefined : await calibrate(actual, key, controller.signal)
+        const profile = controller.signal.aborted ? undefined : reuseContext ? saved : await calibrate(actual, key, controller.signal)
         if (isContextCalibration(profile) && !controller.signal.aborted && this.persistent.selectedModelId === modelId && profile.key === key
           && await keyFor(actual.ollamaModel) === key && !controller.signal.aborted) {
-          await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: profile } })
+          // Save context independently; older profiles migrate without re-probing allocation.
+          const toolProbe = this.dependencies.calibrateOllamaTools
+          const attempted = toolProbe === undefined ? profile : { ...profile, tools: attemptedToolCalibration() }
+          await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted } })
           this.activeCalibration = { modelId, key }
+          if (toolProbe !== undefined && !controller.signal.aborted) {
+            const tools = await toolProbe(actual, profile, controller.signal)
+            if (isToolCalibration(tools) && !controller.signal.aborted && await keyFor(actual.ollamaModel) === key && !controller.signal.aborted) {
+              await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: { ...profile, tools } } })
+            }
+          }
           await this.refreshSelectedOllamaContext()
         } else if (force && !controller.signal.aborted) {
           throw new LocalModelRuntimeFault('context-calibration-unavailable', 'El motor no pudo comprobar el contexto en este momento.')
