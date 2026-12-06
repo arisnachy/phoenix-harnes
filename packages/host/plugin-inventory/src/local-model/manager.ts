@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { synchronizeStrataCatalog } from './catalog.js'
 import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact } from './strata-runtime.ts'
+import { forgetNativePromptCalibration } from './ollama-native-chat.js'
 import { managedRequiredMemory } from './context-plan.js'
 import { availableParallelism } from 'node:os'
 import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, validOllamaTag, ollamaOutputBudget, type OllamaDiscoveredModel } from './catalog.js'
@@ -979,6 +980,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (removesSelected && (wasRunning || this.server !== undefined)) await this.stop()
       if (physicalOllama && model.backend === 'ollama' && deleteOllama !== undefined) {
         await deleteOllama(model.ollamaModel)
+        forgetNativePromptCalibration(model.ollamaModel)
       } else if (model.backend === 'llama-server') {
         await this.dependencies.remove(assertManagedLocalModelPath(this.dependencies.paths, this.modelPath(modelId)), { force: true })
       }

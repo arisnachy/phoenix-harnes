@@ -1,6 +1,7 @@
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { freemem, totalmem } from 'node:os'
+import { comparableOllamaTag } from './catalog.js'
 import { planLocalOllamaResources } from './resource-plan.js'
 import { createOllamaToolFallback, parseOllamaToolFallback, type OllamaToolFallback } from './ollama-tool-fallback.ts'
 import type { ServerResponse } from 'node:http'
@@ -65,6 +66,16 @@ export class NativeOllamaChatError extends Error {
 // Bounded per-model calibration from real first-pass prompt usage. Only numeric
 // counters are kept; no conversation content or cross-model assumptions.
 const promptRatios = new Map<string, { ratio: number; at: number }>()
+
+/** Discard learned prompt sizing after a confirmed physical model removal.
+ * @param model - Deleted Ollama tag; equivalent spelling aliases are cleared too.
+ */
+export function forgetNativePromptCalibration(model: string): void {
+  const identity = comparableOllamaTag(model)
+  for (const tag of promptRatios.keys()) {
+    if (comparableOllamaTag(tag) === identity) promptRatios.delete(tag)
+  }
+}
 
 /** Conservative token-to-character ratio adjusted by recent model-reported prompt evaluations.
  * @param model - Exact Ollama model tag.

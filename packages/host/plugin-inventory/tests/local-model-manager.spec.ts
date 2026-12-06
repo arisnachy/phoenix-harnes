@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createLocalModelPaths } from '../src/local-model/paths.js'
 import { getLocalModel } from '../src/local-model/catalog.js'
+import { estimateNativePromptTokens, observeNativePromptTokens } from '../src/local-model/ollama-native-chat.js'
 import {
   createLocalModelRuntimeManager,
   localCpuThreadProfile,
@@ -580,6 +581,35 @@ describe('LocalModelRuntimeManager', () => {
     await manager.uninstall(id)
     expect(dependencies.deleteOllamaModel).toBeUndefined()
     expect(readState().installedModelIds).not.toContain(id)
+  })
+
+  it('drops learned prompt sizing only after the Ollama model is physically deleted', async () => {
+    const tag = 'calibration-lifecycle:latest'
+    const alias = 'calibration-lifecycle'
+    const unrelated = 'calibration-untouched:latest'
+    const id = `ollama:${tag}`
+    const { dependencies } = harness()
+    let deleted = false
+    const deleteModel = vi.fn(async () => { deleted = true })
+    dependencies.deleteOllamaModel = deleteModel
+    dependencies.listOllamaModels = vi.fn(async () => deleted ? [] : [
+      { tag, sizeBytes: 1_000, estimatedRamBytes: 2_000, contextWindow: 4_096, maxTokens: 256 },
+    ])
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.refreshCatalog()
+    await manager.install(id)
+    for (const name of [tag, alias, unrelated]) observeNativePromptTokens(name, 3_500, 2_000)
+
+    await manager.uninstall(id)
+    expect(estimateNativePromptTokens(tag, 3_500)).toBeGreaterThan(1_000)
+    await manager.install(id)
+    deleteModel.mockRejectedValueOnce(new Error('synthetic deletion failure'))
+    await expect(manager.deleteOllamaModel(id)).rejects.toThrow('synthetic deletion failure')
+    expect(estimateNativePromptTokens(tag, 3_500)).toBeGreaterThan(1_000)
+    await manager.deleteOllamaModel(id)
+    expect(estimateNativePromptTokens(tag, 3_500)).toBe(1_000)
+    expect(estimateNativePromptTokens(alias, 3_500)).toBe(1_000)
+    expect(estimateNativePromptTokens(unrelated, 3_500)).toBeGreaterThan(1_000)
   })
 
   it('only permanently deletes Ollama files through the separate method', async () => {
