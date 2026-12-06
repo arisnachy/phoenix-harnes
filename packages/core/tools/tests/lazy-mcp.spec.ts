@@ -462,6 +462,31 @@ describe('lazy MCP tool presentation', () => {
 
 
 describe('Phoenix Local universal discovery', () => {
+  it('eagerly offers only scope-admitted tools inside a measured local budget and restores deferred discovery', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    ctx.tools.register(tool('file_read', 'Read a file'))
+    ctx.tools.register(tool('mcp__server__alpha', 'Alpha records'))
+    ctx.tools.register(tool('mcp__server__beta', 'Beta records'))
+    const restricted = { id: 'measured-restricted' as SessionId, options: { provider: 'phoenix-local' } } as Agent
+    await ctx.plugin(Object.assign((inner: Context) => {
+      createScope(inner, restricted).ctx.tools.restrict({ deny: ['mcp__server__beta'] })
+    }, { inject: ['tools', 'systemPrompt'] }))
+    const budget = { maxTools: 16, maxSchemaChars: 20_000 }
+    const complete = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local', localToolBudget: budget })
+    expect(complete.tools.map(item => item.name)).toEqual(expect.arrayContaining(['file_read', 'mcp__server__alpha', 'mcp__server__beta', 'tool_search']))
+    const allowed = await ctx.tools.execute({ signal, callId: CallId('measured-alpha'), name: 'mcp__server__alpha', agent, arguments: {} })
+    expect(allowed.isError).toBe(false)
+    const restrictedAssembly = await ctx.systemPrompt.assemble({ scope: restricted, requestProvider: 'phoenix-local', localToolBudget: budget })
+    expect(restrictedAssembly.tools.map(item => item.name)).not.toContain('mcp__server__beta')
+    const denied = await ctx.tools.execute({ signal, callId: CallId('measured-denied'), name: 'mcp__server__beta', agent: restricted, arguments: {} })
+    expect(denied.isError).toBe(true)
+    const deferred = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local' })
+    expect(deferred.tools.map(item => item.name)).toEqual(['tool_search'])
+    const hidden = await ctx.tools.execute({ signal, callId: CallId('measured-hidden'), name: 'mcp__server__alpha', agent, arguments: {} })
+    expect(hidden.isError).toBe(true)
+  })
+
   it('discovers native tools and executes them without exposing the full catalog to local models', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })
