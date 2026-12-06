@@ -34,9 +34,11 @@ function mutationAllowed(req:IncomingMessage):boolean {
     && req.headers['content-type']?.split(';',1)[0]?.trim()==='application/json'
 }
 async function body(req:IncomingMessage):Promise<Record<string,unknown>> {
-  let count=0;const chunks:Buffer[]=[]
-  for await(const raw of req){
-    const part=Buffer.isBuffer(raw)?raw:Buffer.from(raw)
+  let count=0;const chunks:Uint8Array[]=[]
+  for await(const chunk of req){
+    const raw:unknown=chunk
+    if(typeof raw!=='string'&&!(raw instanceof Uint8Array))throw new Error('JSON inválido')
+    const part=typeof raw==='string'?Buffer.from(raw):raw
     count+=part.length
     if(count>14_000_000)throw new Error('PAYLOAD_LIMIT')
     chunks.push(part)

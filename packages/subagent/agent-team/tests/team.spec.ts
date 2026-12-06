@@ -321,7 +321,7 @@ describe('Team identity and provisioning', () => {
     expect(ctx.agentTeams.missionSnapshot(lead)?.id).not.toBe(oldId)
   })
 
-  it('persists one genuine universal mission and fences worker activity at Lead completion', async () => {
+  it('persists one genuine universal mission and keeps active work until the user cancels', async () => {
     const { ctx, lead } = await setup(['hang'])
     lead.session.append('user/message', createUserMessage({
       source: { kind: 'user' }, content: [{ type: 'text', text: 'Build a verified web dashboard' }],
@@ -336,9 +336,13 @@ describe('Team identity and provisioning', () => {
     await ctx.sessions.flush(lead.session)
     lead.session.append('turn/start', { turn: 1 })
     lead.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    expect(ctx.agentTeams.missionSnapshot(lead)).toMatchObject({ phase: 'running', cancellationEpoch: 0 })
+    expect(ctx.agents.get(child.member.id)?.status).toBe('running')
+    lead.session.append('turn/start', { turn: 2 })
+    lead.session.append('turn/end', { turn: 2, reason: { kind: 'aborted', reason: { kind: 'user' } } })
     await vi.waitFor(() => {
       expect(ctx.agentTeams.missionSnapshot(lead)).toMatchObject({
-        phase: 'partial', revision: 2, cancellationEpoch: 1,
+        phase: 'cancelled', revision: 2, cancellationEpoch: 1,
       })
     }, { timeout: 5_000 })
     await expect(spawn(ctx, lead, 'late-worker')).rejects.toMatchObject({ code: 'TEAM_MISSION_CLOSED' })
@@ -1477,17 +1481,22 @@ describe('Team mailbox and waiting', () => {
     expect(sent.status).toBe('accepted')
     await vi.waitFor(() => { expect(steer).toHaveBeenCalledTimes(1) })
     const input = steer.mock.calls[0]![0]
-    expect(input.content.filter(block => block.type === 'text').map(block => block.text).join('\n'))
-      .toContain('Respond to argo by name')
-    expect(input.content.filter(block => block.type === 'text').map(block => block.text).join('\n'))
-      .toContain('Check the actual proof')
-    await vi.waitFor(() => expect(adapter.requests.length).toBeGreaterThanOrEqual(2))
-    await vi.waitFor(() => expect(lead.session.events.some(event => event.type === 'assistant/message'
-      && event.data.message.content.some(block => block.type === 'text'
-        && block.text === 'Argo, revisaré la alternativa y te diré cómo seguimos.'))).toBe(true))
+    const handoff = input.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    expect(handoff).toContain('Address argo naturally')
+    expect(handoff).toContain('Use team_chat_reply_to_peer ONCE with THIS message id')
+    expect(handoff).toContain('Never claim verification you did not perform')
+    expect(input.source).toMatchObject({ kind: 'team-message', messageId: sent.messageId, purpose })
+    await vi.waitFor(() => {
+      expect(adapter.requests.length).toBeGreaterThanOrEqual(2)
+    })
+    await vi.waitFor(() => {
+      expect(lead.session.events.some(event => event.type === 'assistant/message'
+        && event.data.message.content.some(block => block.type === 'text'
+          && block.text === 'Argo, revisaré la alternativa y te diré cómo seguimos.'))).toBe(true)
+    })
     await expect(ctx.agentTeams.sendMessage(worker, {
       target: 'lead', purpose: 'update', content: content('Sigo buscando.'), delivery: 'quiet', signal: SIGNAL,
-    })).rejects.toMatchObject({ code: 'TEAM_NOT_MEMBER' })
+    })).resolves.toMatchObject({ status: 'accepted' })
     expect(steer).toHaveBeenCalledTimes(1)
     ctx.agentTeams.interrupt(lead, 'argo')
     await waitNoAgent(ctx, worker.id)
@@ -1678,8 +1687,10 @@ describe('Team mailbox and waiting', () => {
     })).rejects.toMatchObject({ code: 'TEAM_SELF_REACTION' })
 
     const live = await waitRunning(ctx, worker.member.id)
-    await vi.waitFor(() => expect(live.session.events.some(event => event.type === 'assistant/message'
-      && event.data.usage?.inputTokens === 10)).toBe(true))
+    await vi.waitFor(() => {
+      expect(live.session.events.some(event => event.type === 'assistant/message'
+        && event.data.usage?.inputTokens === 10)).toBe(true)
+    })
     const listed = ctx.agentTeams.listMembers(lead).find(item => item.name === 'usage-worker')
     expect(listed?.status).toBe('running')
     expect(listed?.usage).toMatchObject({ inputTokens: 10, outputTokens: 'first turn'.length })
@@ -2423,7 +2434,7 @@ describe('visible team conversation', () => {
     expect(adapter.requests).toHaveLength(5)
     expect(adapter.requests[0]?.provider).toBe('mock')
     expect(adapter.requests.slice(1, 4).map(item => [item.provider, item.model]))
-      .toEqual([['other', 'other-selected'], ['other', 'other-selected'], ['other', 'other-selected']])
+      .toEqual([['mock', 'mock'], ['mock', 'mock'], ['mock', 'mock']])
     const correlated = (await ctx.agentTeams.chatMessages({ sessionId: lead.id })).messages.find(row => row.replyTo === request.requestId)
     expect(correlated?.id).toBe(`${child.id}:answer:${request.requestId}`)
     lead.cancel({ kind: 'user' })

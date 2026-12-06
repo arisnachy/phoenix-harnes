@@ -158,7 +158,7 @@ export function queueCodexLiveRepair(
   const path = join(folder, 'live-repair-request.json')
   try {
     if (existsSync(path)) {
-      const previous = JSON.parse(readFileSync(path, 'utf8')) as { requestedAt?: unknown }
+      const previous = JSON.parse(readFileSync(path, 'utf8')) as { requestedAt?: unknown } | null
       const last = typeof previous?.requestedAt === 'string' ? Date.parse(previous.requestedAt) : NaN
       if (Number.isFinite(last) && now - last >= 0 && now - last < LIVE_REPAIR_COOLDOWN_MS) return 'recent'
     }
@@ -967,7 +967,7 @@ export class CodexRealtimeBridge {
     const timer = setTimeout(() => {
       void this.stop(key).catch(() => undefined)
     }, MAX_REALTIME_CALL_MS)
-    timer.unref?.()
+    timer.unref()
     this.callTimers.set(key, timer)
   }
 
