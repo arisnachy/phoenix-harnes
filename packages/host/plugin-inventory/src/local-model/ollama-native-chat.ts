@@ -515,6 +515,19 @@ function continuationPayload(
   return { ...textOnly, messages: [...messages, ...extraMessages] }
 }
 
+async function openContinuation(
+  payload: Record<string, unknown> | undefined,
+  send: (payload: Record<string, unknown>) => Promise<Response>,
+): Promise<Response | undefined> {
+  if (payload === undefined) return undefined
+  const response = await send(payload)
+  if (response.ok) return response
+  // This pass is optional. Release the rejected body before finishing the
+  // first answer and returning the local inference slot to the queue.
+  await response.body?.cancel().catch(() => undefined)
+  return undefined
+}
+
 function finishReason(chunk: NativeChatChunk, hasTools: boolean): string {
   if (hasTools) return 'tool_calls'
   return chunk.done_reason === 'length' ? 'length' : 'stop'
@@ -619,8 +632,8 @@ export async function relayNativeOllamaChat(
       && (initial.message?.tool_calls?.length ?? 0) === 0) {
       try {
         const payload = continuationPayload(request, initial.message?.content ?? '', initial.prompt_eval_count)
-        const followUp = payload === undefined ? undefined : await sendContinuation(payload)
-        if (followUp?.ok) {
+        const followUp = await openContinuation(payload, sendContinuation)
+        if (followUp !== undefined) {
           const next = await readBoundedNativeJson(followUp)
           outputToolCalls(next, NO_OFFERED_TOOLS)
           if ((next.message?.content ?? '').trim()) {
@@ -815,8 +828,8 @@ export async function relayNativeOllamaChat(
       && visibleText.trim().length > 0 && toolCalls.length === 0) {
       try {
         const payload = continuationPayload(request, visibleText, terminal.prompt_eval_count)
-        const followUp = payload === undefined ? undefined : await sendContinuation(payload)
-        if (followUp?.ok && followUp.body !== null) {
+        const followUp = await openContinuation(payload, sendContinuation)
+        if (followUp !== undefined && followUp.body !== null) {
           nativeResponse = followUp
           continue
         }

@@ -888,6 +888,39 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(requests[1]).not.toHaveProperty('tools')
   })
 
+  it.each([false, true])('closes a rejected optional Ollama pass and retains the answer prefix (stream: %s)', async stream => {
+    const rejectedClosed = vi.fn()
+    let calls = 0
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      if (++calls === 2) {
+        response.once('close', rejectedClosed)
+        response.writeHead(503, { 'content-type': 'text/plain' })
+        // Keep the synthetic error stream open until the bridge releases it.
+        response.write('Fixture: temporarily unavailable')
+        return
+      }
+      response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
+      response.end(JSON.stringify({
+        message: { role: 'assistant', content: calls === 1 ? 'Primera parte.' : 'Siguiente solicitud.' },
+        done: true, done_reason: calls === 1 ? 'length' : 'stop', prompt_eval_count: 20, eval_count: 768,
+      }) + (stream ? '\n' : ''))
+    })
+    const proxy = await startProxy(ollama)
+    const ask = (resume: boolean) => fetch(route(proxy), {
+      method: 'POST', signal: AbortSignal.timeout(2_000),
+      headers: { 'content-type': 'application/json', 'x-phoenix-local-auto-continue': resume ? '1' : '0' },
+      body: JSON.stringify({ model: 'phoenix-local', stream, max_tokens: 768, messages: [{ role: 'user', content: 'Prueba' }] }),
+    })
+    const first = await ask(true)
+    expect(first.status).toBe(200)
+    expect(await first.text()).toContain('"finish_reason":"length"')
+    await vi.waitFor(() => { expect(rejectedClosed).toHaveBeenCalledOnce() }, { timeout: 350, interval: 5 })
+    const next = await ask(false)
+    expect(await next.text()).toContain('Siguiente solicitud.')
+    expect(calls).toBe(3)
+  })
+
   it.each(['empty response', 'invalid NDJSON'])('keeps the first length stop when the optional stream sends an %s', async (failure) => {
     let calls = 0
     const ollama = await serve(async (request, response) => {
