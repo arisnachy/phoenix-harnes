@@ -100,6 +100,8 @@ export interface LocalInstallReceipt {
 /** Public runtime snapshot combining persistent state with transient process state. */
 export interface LocalModelRuntimeSnapshot extends LocalModelPersistentState {
   phase: LocalModelPhase
+  /** Number of currently held local request leases. */
+  activeRequests?: number
   installation?: LocalInstallReceipt
   progress?: LocalModelProgress
   pid?: number
