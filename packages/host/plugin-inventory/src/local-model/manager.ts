@@ -235,7 +235,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
       // lower during calibration. The native/user ceiling is only a candidate;
       // the measured profile and fresh resource planner still gate allocation.
       const recoveryContextWindow = Math.min(native, typeof preference === 'number' ? preference : native)
-      return { ...effective, recoveryContextWindow }
+      const probe = profile?.key === active?.key ? profile?.workingProbe : undefined
+      return { ...effective, recoveryContextWindow,
+        ...(probe?.status === 'passed' ? { minimumWorkingContext: probe.context } : {}) }
     }
     if (model?.backend !== 'llama-server' || this.dependencies.resolveManagedContext === undefined) return model
     if (this.contextPlan?.modelId !== model.id) {
@@ -348,7 +350,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
     const saved = this.persistent.contextCalibrations?.[modelId]
     const reclaim = model.residentVramBytes === 0 ? (model.residentBytes ?? 0) : 0
     const available = this.dependencies.freeMemoryBytes() + reclaim
-    const due = needsContextCalibration(saved, key, model.nativeContextWindow, available, Date.now())
+    const due = needsContextCalibration(saved, key, model.nativeContextWindow, available, Date.now(),
+      this.dependencies.automaticContextCalibration === true)
     const reuseContext = !force && !due
     if (reuseContext && (saved?.tools !== undefined || saved?.safeContext === 0 || saved === undefined
       || saved.stopReason === 'other-resident' || saved.stopReason === 'unverified' || saved.stopReason === 'budget'
@@ -391,9 +394,14 @@ class RuntimeManager implements LocalModelRuntimeManager {
             ? this.dependencies.calibrateOllamaTools : undefined
           // Temporary RAM pressure cannot erase a stronger verified profile.
           // Live admission still checks the current free memory before reuse.
-          const retained = saved?.key === key && saved.nativeContext === profile.nativeContext
+          const stronger = saved?.key === key && saved.nativeContext === profile.nativeContext
             && saved.maxAllocated >= profile.maxAllocated && saved.safeContext > profile.safeContext
             ? { ...saved, stopReason: profile.stopReason, checkedAt: profile.checkedAt } : profile
+          // Keep the latest passing workload evidence independent of allocation.
+          const probe = profile.workingProbe?.status === 'passed' ? profile.workingProbe
+            : saved?.key === key && saved.workingProbe?.status === 'passed'
+              && saved.workingProbe.context <= stronger.safeContext ? saved.workingProbe : stronger.workingProbe
+          const retained = probe === undefined ? stronger : { ...stronger, workingProbe: probe }
           const attempted = toolProbe === undefined ? retained : { ...retained, tools: attemptedToolCalibration() }
           await this.savePersistent({
             ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted },
