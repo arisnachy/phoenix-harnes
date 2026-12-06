@@ -161,7 +161,7 @@ const pair=(label:string,home:unknown,away:unknown,verified=true):Row=>({
 })
 const missingArray=(rows:readonly string[])=>rows.filter(Boolean).slice(0,14)
 const formatGame=(g:{ opponent:string;scored:number;allowed:number;homeAway:string;date:string })=>
-  g.date.slice(0,10)+' · '+g.opponent+' '+g.scored+'-'+g.allowed+
+  g.date.slice(0,10)+' · '+g.opponent+' ' + String(g.scored) + '-' + String(g.allowed) +
   ' ('+(g.homeAway==='home'?'local':'visitante')+')'
 type StageResult={
   uiBlock:Table
@@ -293,7 +293,7 @@ export async function progressiveSportsStage(
       'Se preservan las estadísticas completas en el expediente para Kira; las '+
       'cifras visibles son un resumen, sin pesos ni puntuación sintética. '+
       (nextPlayerOffset===null?'Última página de la plantilla publicada.':
-        'Continúa con playerOffset='+nextPlayerOffset+' para comparar más jugadores.')
+        'Continúa con playerOffset=' + String(nextPlayerOffset) + ' para comparar más jugadores.')
   }else if(stage==='availability'){
     const check=await readSpecialist(fixture,fetcher,now,env)
     const injury=check?.injuryAudit
@@ -343,7 +343,7 @@ export async function progressiveSportsStage(
         .slice(0,6)??[]
       const homePitchers=pitchers('home'),awayPitchers=pitchers('away')
       rows.push(pair('MLB · lanzadores en roster (no abridores confirmados)',
-        homePitchers.length+' perfiles publicados',awayPitchers.length+' perfiles publicados',
+        String(homePitchers.length)+' perfiles publicados',String(awayPitchers.length)+' perfiles publicados',
         Boolean(homePitchers.length&&awayPitchers.length)))
       const describe=(p:typeof homePitchers[number]|undefined)=>p?
         p.name+' · '+p.role+' · '+p.stats.slice(0,3).map(s=>s.name+': '+s.value).join('; '):
@@ -368,8 +368,8 @@ export async function progressiveSportsStage(
       const h=context.home.form,a=context.away.form
       rows=[
         pair('Últimos encuentros recuperados',
-          h.games+' juegos · '+h.wins+'V '+h.losses+'D '+h.draws+'E',
-          a.games+' juegos · '+a.wins+'V '+a.losses+'D '+a.draws+'E'),
+          String(h.games)+' juegos · '+String(h.wins)+'V '+String(h.losses)+'D '+String(h.draws)+'E',
+          String(a.games)+' juegos · '+String(a.wins)+'V '+String(a.losses)+'D '+String(a.draws)+'E'),
         pair('Producción y concesión por partido',
           text(h.scoredPerGame)+' a favor; '+text(h.allowedPerGame)+' en contra',
           text(a.scoredPerGame)+' a favor; '+text(a.allowedPerGame)+' en contra',
@@ -433,8 +433,8 @@ export async function progressiveSportsStage(
           homeStarter?.name??'No publicado',awayStarter?.name??'No publicado',
           Boolean(homeStarter&&awayStarter)))
         const recent=(p:typeof homeStarter)=>p?.outings.length?
-          p.outings.slice(0,3).map(o=>o.date+' · '+o.inningsPitched+
-            ' IP · '+o.earnedRuns+' CL').join('; '):'Sin aperturas comprobadas'
+          p.outings.slice(0,3).map(o=>o.date+' · ' + String(o.inningsPitched) +
+            ' IP · ' + String(o.earnedRuns) + ' CL').join('; '):'Sin aperturas comprobadas'
         rows.push(pair('MLB · últimas aperturas del pitcher probable',
           recent(homeStarter),recent(awayStarter),
           Boolean(homeStarter?.outings.length&&awayStarter?.outings.length)))
@@ -476,7 +476,7 @@ export async function progressiveSportsStage(
     })))
     rows.push(...discovery.articles.slice(0,12).map((article,i)=>({
       label:'Fuente descubierta '+String(i+1),home:text(article.title),
-      away:text(article.publisher+' · índice '+article.indexedAt),
+      away:text(article.publisher+' · índice ' + String(article.indexedAt)),
       url:article.articleUrl,state:'indexed' as const,
     })))
     if(!rows.length){
