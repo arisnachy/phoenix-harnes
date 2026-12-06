@@ -35,6 +35,8 @@ interface LocalModelMetadata {
   preferredContextWindow?: number
   /** Native architecture limit, if independently known. */
   nativeContextWindow?: number
+  /** Internal conservative KV estimate from exact model geometry. */
+  kvBytesPerToken?: number
   /** Measured resident allocation, not total or free hardware capacity. */
   residentBytes?: number
   residentVramBytes?: number

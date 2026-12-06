@@ -128,6 +128,34 @@ describe('PiAiAdapter provider routing', () => {
     })
   }, 20_000)
 
+  it('negotiates a larger local window before emitting a context failure and retains discovery tools', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const initial = { selectedModelId: 'qwen-2b', contextWindow: 4096, maxTokens: 512 }
+    const negotiate = vi.fn(async () => ({ ...initial, contextWindow: 32768, maxTokens: 2048 }))
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ 'phoenix-local': {
+        api: 'openai-completions', baseURL: server.url,
+        headers: { Authorization: 'Bearer phoenix-local' },
+        compat: { maxTokensField: 'max_tokens', supportsStore: false },
+        models: [{ id: 'phoenix-local', contextWindow: 4096, maxTokens: 256 }],
+      } }),
+      resolveApiKey: () => Promise.resolve(undefined), resolveLocalModel: async () => initial,
+      negotiateLocalContext: negotiate, auth: memoryAuth(),
+    })
+    const current = createUserMessage({ content: [{ type: 'text', text: 'qu puedes hacer' }], source: { kind: 'user' } })
+    const request = markAgentLoopRequest({ provider: 'phoenix-local', model: 'phoenix-local',
+      system: 'Preserve the authorized agent policy. '.repeat(450),
+      messages: [current], tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } }],
+    })
+    const chunks = []
+    for await (const chunk of adapter.stream(request)) chunks.push(chunk)
+    expect(negotiate).toHaveBeenCalledTimes(1)
+    expect(server.paths).toEqual(['/chat/completions'])
+    expect(server.headers[0]?.['x-phoenix-local-model-id']).toBe('qwen-2b')
+    expect(JSON.stringify(server.requests[0])).toContain('tool_search')
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'hello' } }))
+  }, 20_000)
+
   it('refreshes and filters the advertised catalog without removing dispatchable models', async () => {
     let providers: Record<string, LlmPiAi.PiAiProviderProfile> = { deepseek: {} }
     const refreshModels = vi.fn(async (provider: string): Promise<readonly string[]> => {
