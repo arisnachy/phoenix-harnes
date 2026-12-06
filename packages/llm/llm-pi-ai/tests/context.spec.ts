@@ -14,6 +14,11 @@ import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixL
 import { toPiAssistant } from '../src/replay.ts'
 
 describe('local recovery window sizing', () => {
+  it('expands a small agent window for the full reply reserve without repeatedly growing a fitting context', () => {
+    expect(minimumPhoenixLocalRecoveryContext(1000, 2048, 4096, 262144)).toBe(8192)
+    expect(minimumPhoenixLocalRecoveryContext(1000, 2048, 8192, 262144)).toBeUndefined()
+    expect(minimumPhoenixLocalRecoveryContext(11702, 2048, 4096, 262144)).toBe(20480)
+  })
   it('admits intermediate windows for any task without weakening reserves', () => {
     expect(minimumPhoenixLocalRecoveryContext(5918, 2048, 4096)).toBe(12288)
     expect(minimumPhoenixLocalRecoveryContext(3000, 512, 4096)).toBe(8192)
