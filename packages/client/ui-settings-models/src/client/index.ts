@@ -14,6 +14,7 @@ import type {} from '@phoenix-ai/dsh-api-remotes/client'
 import type { ModelsSectionInjected } from './ModelsSection.tsx'
 import { ModelsSection } from './ModelsSection.tsx'
 import { ModelsWithLocalSection } from './ModelsWithLocalSection.tsx'
+import { LocalOptimizationSection } from './LocalOptimizationSection.tsx'
 import type { ModelsWithLocalSectionInjected } from './ModelsWithLocalSection.tsx'
 import { CliAccountsSection } from './CliAccountsSection.tsx'
 import { EclipseRoutingPanel } from './EclipseRoutingPanel.tsx'
@@ -611,6 +612,13 @@ export function apply(ctx: ClientContext): void {
     label: () => localT('nav'),
     inject: localInjected,
   }, ModelsWithLocalSection))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'models-optimization',
+    order: 10.6,
+    label: () => localT('optimizationNav'),
+    inject: localInjected,
+  }, LocalOptimizationSection))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
     id: 'agents-cli',
