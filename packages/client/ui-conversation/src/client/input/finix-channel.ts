@@ -24,6 +24,7 @@ export interface FinixOutput {
   readonly resident?: boolean
   readonly recurring?: boolean
   readonly revision?: string
+  readonly legacyRevision?: string
   readonly initiative?: string
   readonly recentHistory: readonly { status: string; summary?: string; error?: string }[]
 }
@@ -70,14 +71,23 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
     // A partial read must not replace the last known feed or promote an older run.
     const history = row.recentHistory.map((item: unknown) => {
       if (!record(item) || typeof item.status !== 'string') throw new Error('Respuesta de Finix inválida')
-      return { status: item.status, summary: item.summary, error: item.error, finishedAt: item.finishedAt }
+      return { status: item.status, summary: item.summary, error: item.error, finishedAt: item.finishedAt,
+        scheduledFor: item.scheduledFor, phase: item.phase }
     })
     const latest = history.at(-1)
     const initiative = resident && latest?.status === 'completed' && typeof latest.summary === 'string' ? residentInitiative(latest.summary) : undefined
     const recurring = !resident && record(row.recurrence) && row.recurrence.kind !== 'once'
     const requestText = !resident && !recurring && typeof row.requestText === 'string'
       && row.requestText.length <= 6000 && row.requestText.trim().length > 0 ? row.requestText : undefined
-    const revision = typeof latest?.finishedAt === 'string' ? latest.finishedAt : undefined
+    const finishedAt = typeof latest?.finishedAt === 'string' ? latest.finishedAt : undefined
+    // Recurring catch-up receipts can finish in the same clock tick.
+    const occurrence = recurring && finishedAt !== undefined && typeof latest?.scheduledFor === 'string'
+      && (latest.phase === 'deliver' || latest.phase === 'prepare')
+      ? JSON.stringify([latest.scheduledFor, latest.phase, finishedAt]) : undefined
+    // Keep old clears when the timestamp unambiguously identifies the receipt.
+    const legacyRevision = occurrence !== undefined && !history.slice(0, -1).some(item => item.finishedAt === finishedAt)
+      ? finishedAt : undefined
+    const revision = occurrence ?? finishedAt
     return {
       id: row.id,
       title: row.title,
@@ -85,6 +95,7 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
       status: row.status,
       ...(recurring ? { recurring: true } : {}),
       ...(revision === undefined ? {} : { revision }),
+      ...(legacyRevision === undefined ? {} : { legacyRevision }),
       ...(resident ? { resident: true } : {}),
       ...(initiative === undefined ? {} : { initiative }),
       recentHistory: (resident ? history.slice(-1) : history).map((item) => {

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import type { FinixOutput } from '../src/client/input/finix-channel.ts'
+import { parseFinixOutput, type FinixOutput } from '../src/client/input/finix-channel.ts'
 import { CompanionDock } from '../src/client/skeleton/CompanionDock.tsx'
 import { configureVoiceAssistantRemote } from '../src/client/voice.ts'
 afterEach(cleanup)
@@ -575,5 +575,34 @@ it('does not send a pending Kokoro preview when the Finix feed loses its Host', 
     await waitFor(() => { expect(speak).toHaveBeenCalledOnce() })
   } finally {
     dispose()
+  }
+})
+
+it('shows a distinct delivered occurrence even when both runs share a finish timestamp', async () => {
+  const key = 'phoenix.finix.feed-cleared.v1'
+  window.localStorage.removeItem(key)
+  const first = '2026-12-06T14:00:00.000Z'
+  const second = '2026-12-06T15:00:00.000Z'
+  const finishedAt = '2026-12-06T15:01:00.000Z'
+  const outcome = (scheduledFor: string, summary: string) => ({
+    scheduledFor, finishedAt, phase: 'deliver', status: 'completed', summary,
+  })
+  const load = (...recentHistory: unknown[]) => async () => parseFinixOutput([{
+    id: 'fast-catch-up', title: 'Misión recurrente', status: 'scheduled',
+    executionPolicy: 'companion-local', recurrence: { kind: 'interval', everyMs: 3_600_000 },
+    recentHistory,
+  }])
+  const previous = outcome(first, 'Resultado previo')
+  const toggle = vi.fn()
+  const view = render(<CompanionDock open onToggle={toggle} loadOutput={load(previous)} />)
+  try {
+    expect(await view.findByText('Resultado previo')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Limpiar conversación de Finix' }))
+    expect(view.queryByText('Resultado previo')).toBeNull()
+    view.rerender(<CompanionDock open onToggle={toggle} loadOutput={load(previous, outcome(second, 'Nuevo resultado'))} />)
+    expect(await view.findByText('Nuevo resultado')).toBeTruthy()
+    expect(view.queryByText('Resultado previo')).toBeNull()
+  } finally {
+    window.localStorage.removeItem(key)
   }
 })

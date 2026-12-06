@@ -92,3 +92,19 @@ it('reports a cancelled admission receipt without claiming it was accepted again
     .resolves.toBe('cancelled')
   expect(call).toHaveBeenCalledOnce()
 })
+
+it('maintains an unambiguous legacy clear receipt without sharing an occurrence identity', () => {
+  const first = '2026-12-06T14:00:00.000Z'
+  const second = '2026-12-06T15:00:00.000Z'
+  const finishedAt = '2026-12-06T15:01:00.000Z'
+  const outcome = (scheduledFor: string) => ({ scheduledFor, finishedAt, phase: 'deliver', status: 'completed' })
+  const parse = (...recentHistory: unknown[]) => parseFinixOutput([{
+    id: 'legacy', title: 'Misión de prueba', status: 'scheduled', executionPolicy: 'companion-local',
+    recurrence: { kind: 'interval' }, recentHistory,
+  }])[0]
+  const prior = parse(outcome(first))
+  const latest = parse(outcome(first), outcome(second))
+  expect(prior?.legacyRevision).toBe(finishedAt)
+  expect(latest?.legacyRevision).toBeUndefined()
+  expect(latest?.revision).not.toBe(prior?.revision)
+})

@@ -81,7 +81,10 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const error = currentOutput?.error
   const loaded = currentOutput?.loaded === true
   const [cleared, setCleared] = useState(readCleared)
-  const isCleared = (row: FinixOutput): boolean => cleared.get(row.id) === outputRevision(row)
+  const isCleared = (row: FinixOutput): boolean => {
+    const saved = cleared.get(row.id)
+    return saved === outputRevision(row) || (row.legacyRevision !== undefined && saved === row.legacyRevision)
+  }
   // Clearing past output does not hide queued work or the live run of a mission.
   const visibleRows = rows.filter(row => row.resident
     ? !isCleared(row) && row.initiative !== undefined
