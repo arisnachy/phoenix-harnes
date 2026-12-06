@@ -9,6 +9,24 @@ const model: LocalModelCatalogEntry = { id: 'ollama:calibration:test', displayNa
   sizeBytes: GiB, estimatedRamBytes: 2 * GiB, kvBytesPerToken: 16384, recommended: false }
 
 describe('measured local context calibration', () => {
+  it('reuses the measured 131K Qwen allocation rather than a theoretical 4K startup window', () => {
+    const measured = { ...model, contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512,
+      residentContextWindow: 131072, residentBytes: 3_900_000_000, residentVramBytes: 0 }
+    const profile = { key: 'a'.repeat(64), nativeContext: 262144, maxAllocated: 262144, safeContext: 131072,
+      samples: [
+        { context: 65536, bytes: 2_800_000_000, vramBytes: 0, freeRam: Math.floor(3.18 * GiB) },
+        { context: 131072, bytes: 3_900_000_000, vramBytes: 0, freeRam: Math.floor(2.16 * GiB) },
+        { context: 262144, bytes: 6_000_000_000, vramBytes: 0, freeRam: Math.floor(1.48 * GiB) },
+      ], stopReason: 'memory' as const, checkedAt: new Date().toISOString() }
+    expect(isContextCalibration(profile)).toBe(true)
+    expect(admitCalibratedContext(measured, profile, 2.16 * GiB)).toMatchObject({
+      contextWindow: 131072, measuredContextWindow: 131072,
+    })
+    expect(admitCalibratedContext(measured, profile, 5 * GiB)).toMatchObject({
+      contextWindow: 262144, measuredContextWindow: 262144,
+    })
+  })
+
   it('measures a working floor from actual probe receipts rather than the maximum allocation', async () => {
     let context = 16384
     const residentBytes = () => GiB + context * 16384
@@ -68,7 +86,7 @@ describe('measured local context calibration', () => {
     expect(admitCalibratedContext(model, profile, GiB)).toEqual(model)
   })
 
-  it('backs down from a rejected native allocation and verifies a smaller usable context', async () => {
+  it('uses progressive real allocations and backs down from a rejected native context', async () => {
     let context = 0
     const bytes = (): number => GiB + context * 16384
     const io = {
@@ -84,10 +102,11 @@ describe('measured local context calibration', () => {
       }),
     }
     const profile = await runContextCalibration(model, 'a'.repeat(64), new AbortController().signal, io)
-    expect(io.load.mock.calls[0]?.[1]).toBe(262144)
+    expect(io.load.mock.calls[0]?.[1]).toBe(4096)
+    expect(io.load.mock.calls.some(call => call[1] === 262144)).toBe(true)
     expect(profile?.safeContext).toBe(131072)
     expect(isContextCalibration(profile)).toBe(true)
-    expect(io.load.mock.calls.length).toBeLessThanOrEqual(11)
+    expect(io.load.mock.calls.length).toBeLessThanOrEqual(12)
   })
 
   it('does not certify a resident context when its generation probe fails', async () => {
