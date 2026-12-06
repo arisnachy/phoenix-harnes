@@ -145,7 +145,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private ollamaObservationEpoch = 0
   private appliedOllamaCatalogEpoch = 0
   private selectedOllamaObservation: { epoch: number; entry: LocalModelCatalogEntry } | undefined
-  private ollamaStartEpoch = 0
+  private runtimeStartEpoch = 0
 
   constructor(
     private readonly dependencies: LocalModelRuntimeManagerDependencies,
@@ -350,7 +350,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (this.persistent.selectedModelId !== next.selectedModelId) {
       this.contextPlan = undefined
       this.ollamaContextProbe = undefined
-      this.ollamaStartEpoch++
+      this.runtimeStartEpoch++
     }
     this.persistent = structuredClone(next)
     this.current = { ...this.current, ...structuredClone(next) }
@@ -539,11 +539,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
     return this.snapshot()
   }
 
-  private assertCurrentOllamaStart(epoch: number): void {
+  private assertCurrentRuntimeStart(epoch: number): void {
     if (this.persistent.mode === 'off') {
       throw new LocalModelRuntimeFault('local-model-disabled', 'Phoenix Local está apagado en Settings.')
     }
-    if (epoch !== this.ollamaStartEpoch) {
+    if (epoch !== this.runtimeStartEpoch) {
       throw new LocalModelRuntimeFault('local-model-busy', 'La conexión local cambió mientras se iniciaba.')
     }
   }
@@ -568,12 +568,12 @@ class RuntimeManager implements LocalModelRuntimeManager {
       throw new LocalModelRuntimeFault('model-not-installed', 'Phoenix Local no está instalado. Instálalo desde Settings → Models.')
     }
     if (model.backend === 'ollama') {
-      const epoch = this.ollamaStartEpoch
+      const epoch = this.runtimeStartEpoch
       this.publishPhase('starting')
       try {
         if (!model.ollamaModel) throw new LocalModelRuntimeFault('invalid-model', 'Falta el identificador de Ollama.')
         await this.dependencies.probeOllamaModel(model.ollamaModel)
-        this.assertCurrentOllamaStart(epoch)
+        this.assertCurrentRuntimeStart(epoch)
         this.publish({
           ...this.current,
           phase: 'running',
@@ -581,11 +581,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
           baseUrl: 'http://127.0.0.1:11434/v1',
         })
         await this.refreshThinking()
-        this.assertCurrentOllamaStart(epoch)
+        this.assertCurrentRuntimeStart(epoch)
         return this.snapshot()
       } catch (error) {
         // A late daemon result must not reopen or overwrite disconnected state.
-        this.assertCurrentOllamaStart(epoch)
+        this.assertCurrentRuntimeStart(epoch)
         const runtimeError = fault(error, 'ollama-unavailable', 'Ollama no está disponible en 127.0.0.1:11434.')
         this.publishError(runtimeError)
         throw runtimeError
@@ -605,9 +605,12 @@ class RuntimeManager implements LocalModelRuntimeManager {
         throw e
       }
     }
+    const epoch = this.runtimeStartEpoch
     const { executablePath } = this.runtimePaths()
     const modelPath = this.modelPath(model.id)
-    if (!await this.dependencies.pathExists(executablePath) || !await this.dependencies.pathExists(modelPath)) {
+    const installed = await this.dependencies.pathExists(executablePath) && await this.dependencies.pathExists(modelPath)
+    this.assertCurrentRuntimeStart(epoch)
+    if (!installed) {
       throw new LocalModelRuntimeFault('installation-incomplete', 'La instalación de Phoenix Local está incompleta. Vuelve a instalarla desde Settings.')
     }
     // Keep the prepared context pinned. A smaller allocated window can need less
@@ -628,10 +631,12 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
     this.publishPhase('starting')
     const port = await this.dependencies.allocatePort()
+    this.assertCurrentRuntimeStart(epoch)
     const base = `http://127.0.0.1:${String(port)}`
     const logicalCpus = this.dependencies.availableCpuThreads?.() ?? availableParallelism()
     const defaultCpu = localCpuThreadProfile(logicalCpus)
     const learnedThreads = await this.dependencies.resolveLearnedThreads?.(model.id, modelPath, logicalCpus).catch(() => undefined)
+    this.assertCurrentRuntimeStart(epoch)
     const cpu = learnedThreads !== undefined && Number.isSafeInteger(learnedThreads) && learnedThreads >= 1
       && learnedThreads <= Math.min(16, Math.max(1, logicalCpus - 1))
       ? { generation: learnedThreads, prefill: learnedThreads } : defaultCpu
@@ -658,6 +663,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     let accelerated: string | undefined
     if (Date.now() >= this.accelerationRetryAt && this.dependencies.prepareAcceleratedRuntime !== undefined) {
       try { accelerated = await this.dependencies.prepareAcceleratedRuntime() } catch { accelerated = undefined }
+      this.assertCurrentRuntimeStart(epoch)
       if (accelerated === undefined) this.accelerationRetryAt = Date.now() + 600000
     }
     const cpuCandidate = { executable: executablePath, flags: ['--n-gpu-layers', '0'], gpu: false }
@@ -684,6 +690,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     const roomForSpeculation = this.dependencies.freeMemoryBytes() >= required + MEMORY_HEADROOM_BYTES
     if (roomForSpeculation) {
       try { draft = await this.dependencies.prepareDflashDraft?.(model.id) } catch { draft = undefined }
+      this.assertCurrentRuntimeStart(epoch)
     }
     const speculativeFlags = draft !== undefined ? ['--spec-type', 'draft-dflash', '--spec-draft-model', draft]
       : roomForSpeculation && this.dependencies.speculativeNgram === true ? ['--spec-type', 'ngram-simple'] : []
@@ -701,7 +708,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
     let triedLearned = false
     let lastError: unknown
     for (const candidate of launchCandidates) {
-      if (!await admit(candidate) || (candidate.flags.includes('--spec-type') && this.dependencies.freeMemoryBytes() < required + MEMORY_HEADROOM_BYTES)) {
+      this.assertCurrentRuntimeStart(epoch)
+      const admitted = await admit(candidate)
+      this.assertCurrentRuntimeStart(epoch)
+      if (!admitted || (candidate.flags.includes('--spec-type') && this.dependencies.freeMemoryBytes() < required + MEMORY_HEADROOM_BYTES)) {
         lastError ??= memoryFault(this.dependencies.freeMemoryBytes())
         continue
       }
@@ -710,6 +720,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (usingLearned) triedLearned = true
       try {
         this.publishPhase('starting')
+        this.assertCurrentRuntimeStart(epoch)
         handle = this.dependencies.spawnServer(candidate.executable, [...args, ...candidate.flags], (processError) => {
           if (handle === undefined || this.server !== handle) return
           this.server = undefined
@@ -728,6 +739,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
         })
         this.server = handle
         await this.dependencies.probeHealth(base, HEALTH_TIMEOUT_MS)
+        this.assertCurrentRuntimeStart(epoch)
         if (this.server !== handle) throw new LocalModelRuntimeFault('runtime-exited', 'El servidor local terminó antes de estar listo.')
         const pid = handle.pid
         const { error: _error, pid: _oldPid, ...rest } = this.current
@@ -740,12 +752,18 @@ class RuntimeManager implements LocalModelRuntimeManager {
         })
         if (!usingLearned && triedLearned && learned !== undefined) {
           await this.dependencies.rejectLearnedAdapter?.(model.id, learned).catch(() => undefined)
+          this.assertCurrentRuntimeStart(epoch)
         }
         return this.snapshot()
       } catch (error) {
         lastError = error
-        if (this.server === handle) this.server = undefined
-        if (handle !== undefined) await handle.stop().catch(() => undefined)
+        // A newer stop may already own cleanup. Do not stop its handle twice
+        // or launch another candidate for an invalidated startup.
+        if (handle !== undefined && this.server === handle) {
+          this.server = undefined
+          await handle.stop().catch(() => undefined)
+        }
+        this.assertCurrentRuntimeStart(epoch)
         if (candidate.executable === accelerated && !candidate.flags.includes('--spec-type')) {
           this.accelerationRetryAt = Date.now() + 600000
         }
@@ -789,7 +807,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   async stop(): Promise<LocalModelRuntimeSnapshot> {
     if (getLocalModel(this.persistent.selectedModelId)?.backend === 'strata' && this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy','Strata está respondiendo; no se detuvo el motor.')
-    this.ollamaStartEpoch++
+    this.runtimeStartEpoch++
     const handle = this.server
     if (handle === undefined) {
       // Ollama is an external user-owned service: disconnect without killing it.

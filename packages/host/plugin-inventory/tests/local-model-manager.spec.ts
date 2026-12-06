@@ -591,6 +591,54 @@ describe('verified local acceleration', () => {
 })
 
 describe('managed GGUF adaptive context', () => {
+  it.each(['off', 'stop'])('honors %s while a managed GGUF port is still being allocated', async (action) => {
+    const id = 'gemma-4-e2b-it-q4-0'
+    const { dependencies } = harness({ installedModelIds: [id] })
+    const entered = Promise.withResolvers<undefined>()
+    const port = Promise.withResolvers<number>()
+    dependencies.allocatePort = vi.fn(() => {
+      entered.resolve(undefined)
+      return port.promise
+    })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const result = expect(manager.ensureRunning()).rejects.toMatchObject({
+      code: action === 'off' ? 'local-model-disabled' : 'local-model-busy',
+    })
+    await entered.promise
+    if (action === 'off') await manager.setMode('off')
+    else await manager.stop()
+    port.resolve(17842)
+    await result
+    expect(dependencies.spawnServer).not.toHaveBeenCalled()
+    expect(manager.snapshot()).toMatchObject({ phase: 'ready', mode: action === 'off' ? 'off' : 'on-demand' })
+    expect(manager.snapshot().baseUrl).toBeUndefined()
+  })
+
+  it('does not start a CPU fallback when a pending GPU health probe fails after switching off', async () => {
+    const id = 'gemma-4-e2b-it-q4-0'
+    const { dependencies, server } = harness({ installedModelIds: [id] })
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'gpu-server.exe')
+    const entered = Promise.withResolvers<undefined>()
+    const health = Promise.withResolvers<undefined>()
+    vi.mocked(dependencies.probeHealth).mockImplementationOnce(() => {
+      entered.resolve(undefined)
+      return health.promise
+    })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const result = expect(manager.ensureRunning()).rejects.toMatchObject({ code: 'local-model-disabled' })
+    await entered.promise
+    await manager.setMode('off')
+    health.reject(new Error('Late synthetic GPU error'))
+    await result
+    expect(server.stop).toHaveBeenCalledTimes(1)
+    expect(dependencies.spawnServer).toHaveBeenCalledTimes(1)
+    expect(manager.snapshot()).toMatchObject({ phase: 'ready', mode: 'off' })
+    expect(manager.snapshot().error).toBeUndefined()
+    await manager.setMode('on-demand')
+    await expect(manager.ensureRunning()).resolves.toBe('http://127.0.0.1:17842/v1')
+    expect(dependencies.spawnServer).toHaveBeenCalledTimes(2)
+  })
+
   it('remeasures context when a previously running backend exits', async () => {
     const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
     let free = 15e9
