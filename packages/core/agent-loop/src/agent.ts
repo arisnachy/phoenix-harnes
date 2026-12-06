@@ -1024,7 +1024,7 @@ export class ReactLoopAgent implements Agent {
       // Tool-only model steps should not cost another model turn just to narrate
       // the next call. Keep a periodic progress reminder for long silent work.
       const now = Date.now()
-      if (shouldRequestToolProgress(this.lastProgressUpdateAt, now, !concluded)) {
+      if (request.provider !== 'phoenix-local' && shouldRequestToolProgress(this.lastProgressUpdateAt, now, !concluded)) {
         this.lastProgressUpdateAt = now
         this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [createUserMessage({
           content: [{ type: 'text', text: SILENT_TOOL_PROGRESS_REMINDER }],
