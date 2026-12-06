@@ -201,12 +201,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
       const effective = applyLocalContextPreference(calibrated, preference)
       const native = model.nativeContextWindow
       if (native === undefined) return effective
-      const verified = profile?.key === active?.key && profile?.nativeContext === native ? profile.maxAllocated : 0
-      // A completed measurement is the recovery ceiling unless fresh admission
-      // already permits more. An unmeasured model uses native capacity only as
-      // a candidate: the Host still checks live resources and verifies allocation.
-      const upper = verified > 0 ? Math.max(effective.contextWindow, verified) : native
-      const recoveryContextWindow = Math.min(native, upper, typeof preference === 'number' ? preference : native)
+      // A partial benchmark is not a hard limit: available RAM may have been
+      // lower during calibration. The native/user ceiling is only a candidate;
+      // the measured profile and fresh resource planner still gate allocation.
+      const recoveryContextWindow = Math.min(native, typeof preference === 'number' ? preference : native)
       return { ...effective, recoveryContextWindow }
     }
     if (model?.backend !== 'llama-server' || this.dependencies.resolveManagedContext === undefined) return model

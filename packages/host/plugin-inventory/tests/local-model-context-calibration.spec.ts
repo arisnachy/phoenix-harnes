@@ -38,6 +38,17 @@ describe('measured local context calibration', () => {
     expect(load).not.toHaveBeenCalled()
   })
 
+  it('re-admits a previously measured large allocation only when current RAM can afford it', () => {
+    const profile = { key: 'a'.repeat(64), nativeContext: 262144, maxAllocated: 262144, safeContext: 131072,
+      samples: [{ context: 131072, bytes: 4 * GiB, vramBytes: 0, freeRam: 3 * GiB },
+        { context: 262144, bytes: 6 * GiB, vramBytes: 0, freeRam: GiB }],
+      stopReason: 'memory' as const, checkedAt: '2026-12-05T00:00:00Z' }
+    expect(isContextCalibration(profile)).toBe(true)
+    expect(admitCalibratedContext(model, profile, 9 * GiB).contextWindow).toBe(262144)
+    expect(admitCalibratedContext(model, profile, 7 * GiB).contextWindow).toBe(131072)
+    expect(admitCalibratedContext(model, profile, 3 * GiB).contextWindow).toBe(model.contextWindow)
+  })
+
   it('rejects invented persisted capacities', () => {
     expect(isContextCalibration({ key: 'a'.repeat(64), nativeContext: 262144, maxAllocated: 262144, safeContext: 262144,
       samples: [], stopReason: 'native', checkedAt: '2026-12-05T00:00:00Z' })).toBe(false)

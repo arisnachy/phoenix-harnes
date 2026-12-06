@@ -597,18 +597,25 @@ export class PiAiAdapter extends LlmAdapter {
           textOnlyFallback: fitted.options.system !== options.system,
         }))
       }
-      if (fitted.estimatedTokens > fitted.inputBudgetTokens) {
-        if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
-          const recoveryOutput = Math.max(desiredMaxOutput, Math.min(options.maxTokens ?? 2048, 2048))
-          const required = minimumPhoenixLocalRecoveryContext(fitted.estimatedTokens, recoveryOutput, model.contextWindow, localModel.recoveryContextWindow)
-          const negotiated = required === undefined ? undefined
-            : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
-          options.signal?.throwIfAborted()
-          if (negotiated?.selectedModelId === localModel.selectedModelId && negotiated.contextWindow > model.contextWindow) {
-            yield* this.streamWithSnapshot(options, snapshot, liveReasoning, recoveredSchema, recoveredModel, negotiated, true)
-            return
-          }
+      if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined
+        && (fitted.estimatedTokens > fitted.inputBudgetTokens || (fitted.compacted
+          && (localModel.recoveryContextWindow ?? 0) > model.contextWindow))) {
+        const recoveryOutput = Math.max(desiredMaxOutput, Math.min(options.maxTokens ?? 2048, 2048))
+        const originalEstimate = Math.ceil(estimateGenerateOptionsTokens(options) * 4 * (localModel.promptTokensPerChar ?? 1 / 3.5))
+        // Prefer the full request when a larger live allocation could preserve it.
+        // If the original cannot fit even at the ceiling, recover the fitted turn.
+        const required = minimumPhoenixLocalRecoveryContext(originalEstimate, recoveryOutput, model.contextWindow, localModel.recoveryContextWindow)
+          ?? (fitted.estimatedTokens > fitted.inputBudgetTokens
+            ? minimumPhoenixLocalRecoveryContext(fitted.estimatedTokens, recoveryOutput, model.contextWindow, localModel.recoveryContextWindow) : undefined)
+        const negotiated = required === undefined ? undefined
+          : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
+        options.signal?.throwIfAborted()
+        if (negotiated?.selectedModelId === localModel.selectedModelId && negotiated.contextWindow > model.contextWindow) {
+          yield* this.streamWithSnapshot(options, snapshot, liveReasoning, recoveredSchema, recoveredModel, negotiated, true)
+          return
         }
+      }
+      if (fitted.estimatedTokens > fitted.inputBudgetTokens) {
         // Report aggregate request sizes only: useful for diagnosing residual
         // harness bloat without logging private instructions or tool contents.
         const projectedTokens = (request: GenerateOptions): number =>
