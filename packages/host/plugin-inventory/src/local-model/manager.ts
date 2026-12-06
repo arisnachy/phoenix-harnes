@@ -144,6 +144,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private ollamaCatalogInflight: Promise<LocalModelRuntimeSnapshot> | undefined
   private ollamaContextProbe: Promise<void> | undefined
   private ollamaObservationEpoch = 0
+  private readonly ollamaInstalledDigests = new Map<string, string>()
   private appliedOllamaCatalogEpoch = 0
   private selectedOllamaObservation: { epoch: number; entry: LocalModelCatalogEntry } | undefined
   private runtimeStartEpoch = 0
@@ -250,6 +251,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       try {
         const models = await this.dependencies.listOllamaModels?.()
         if (models === undefined) return this.snapshot()
+        this.observeInstalledOllamaDigests(models)
         // The catalog samples residency before fetching descriptions for the
         // whole list. Its late completion is not a newer context measurement.
         const recent = this.selectedOllamaObservation
@@ -268,6 +270,31 @@ class RuntimeManager implements LocalModelRuntimeManager {
       return await this.ollamaCatalogInflight
     } finally {
       this.ollamaCatalogInflight = undefined
+    }
+  }
+
+  private observeInstalledOllamaDigests(models: readonly OllamaDiscoveredModel[]): void {
+    // Don't erase or re-learn against a running pass. A later catalog read
+    // can still see the replacement because the prior baseline stays intact.
+    if (this.inferenceCount > 0) return
+    const observed = new Map<string, string | undefined>()
+    for (const model of models.slice(0, 128)) {
+      if (!validOllamaTag(model.tag)) continue
+      const key = comparableOllamaTag(model.tag)
+      const digest = model.installedDigest
+      const current = typeof digest === 'string' && /^[0-9a-f]{64}$/iu.test(digest)
+        ? digest.toLowerCase() : undefined
+      // Duplicate aliases without one consistent digest aren't evidence.
+      observed.set(key, !observed.has(key) || observed.get(key) === current ? current : undefined)
+    }
+    for (const key of this.ollamaInstalledDigests.keys()) {
+      if (!observed.has(key)) this.ollamaInstalledDigests.delete(key)
+    }
+    for (const [key, digest] of observed) {
+      if (digest === undefined) continue
+      const previous = this.ollamaInstalledDigests.get(key)
+      if (previous !== undefined && previous !== digest) forgetNativePromptCalibration(key)
+      this.ollamaInstalledDigests.set(key, digest)
     }
   }
 
@@ -981,6 +1008,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (physicalOllama && model.backend === 'ollama' && deleteOllama !== undefined) {
         await deleteOllama(model.ollamaModel)
         forgetNativePromptCalibration(model.ollamaModel)
+        this.ollamaInstalledDigests.delete(comparableOllamaTag(model.ollamaModel))
       } else if (model.backend === 'llama-server') {
         await this.dependencies.remove(assertManagedLocalModelPath(this.dependencies.paths, this.modelPath(modelId)), { force: true })
       }

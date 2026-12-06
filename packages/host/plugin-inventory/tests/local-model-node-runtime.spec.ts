@@ -51,6 +51,27 @@ describe('Ollama residency evidence', () => {
   })
 })
 
+it('collects a valid installed digest without treating the resident model as its identity', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/api/tags')) return Response.json({ models: [
+      { name: 'digest:latest', digest: 'A'.repeat(64) },
+      { name: 'malformed:latest', digest: 'none' },
+    ] })
+    if (url.endsWith('/api/ps')) return Response.json({ models: [
+      { name: 'digest:latest', digest: 'b'.repeat(64), size: 2000, size_vram: 0, context_length: 4096 },
+    ] })
+    if (url.endsWith('/api/show')) return new Response(null, { status: 503 })
+    throw new Error('Unexpected fixture URL')
+  }))
+  try {
+    const [valid, malformed] = await listInstalledOllamaModels()
+    expect(valid?.installedDigest).toBe('a'.repeat(64))
+    expect(malformed?.installedDigest).toBeUndefined()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 describe('selected Ollama model sizing', () => {
   it.each([
     { tagSize: 17_000_000_000, cachedSize: 0, expectedSize: 17_000_000_000, expectedWindow: 4096, reads: 1 },

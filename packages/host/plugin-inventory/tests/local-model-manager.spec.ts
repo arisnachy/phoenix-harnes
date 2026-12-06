@@ -612,6 +612,55 @@ describe('LocalModelRuntimeManager', () => {
     expect(estimateNativePromptTokens(unrelated, 3_500)).toBeGreaterThan(1_000)
   })
 
+  it('drops only the replaced Ollama tag calibration when the catalog sees a new digest', async () => {
+    const tag = 'catalog-rotation:latest'
+    const other = 'catalog-stable:latest'
+    const prefix = { sizeBytes: 1_000, estimatedRamBytes: 2_000, contextWindow: 4_096, maxTokens: 256 }
+    const id = `ollama:${tag}`
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    let digest: string | undefined = 'a'.repeat(64)
+    let conflictingAlias = false
+    const list = vi.fn(async () => [
+      { ...prefix, tag, ...(digest === undefined ? {} : { installedDigest: digest }) },
+      { ...prefix, tag: other, installedDigest: 'b'.repeat(64) },
+      ...(conflictingAlias ? [{ ...prefix, tag: 'catalog-rotation', installedDigest: 'd'.repeat(64) }] : []),
+    ])
+    dependencies.listOllamaModels = list
+    let now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      const manager = await createLocalModelRuntimeManager(dependencies)
+      await manager.refreshCatalog()
+      for (const model of [tag, other]) observeNativePromptTokens(model, 3_500, 2_000)
+      for (const incomplete of [undefined, 'not a digest', 'a'.repeat(64)]) {
+        digest = incomplete
+        now += 16_000
+        await manager.refreshCatalog()
+        expect(estimateNativePromptTokens(tag, 3_500)).toBeGreaterThan(1_000)
+      }
+      digest = 'c'.repeat(64)
+      conflictingAlias = true
+      now += 16_000
+      await manager.refreshCatalog()
+      expect(estimateNativePromptTokens(tag, 3_500)).toBeGreaterThan(1_000)
+      conflictingAlias = false
+      const release = manager.acquireInference?.(id)
+      try {
+        now += 16_000
+        await manager.refreshCatalog()
+        expect(estimateNativePromptTokens(tag, 3_500)).toBeGreaterThan(1_000)
+      } finally {
+        release?.()
+      }
+      now += 16_000
+      await manager.refreshCatalog()
+      expect(estimateNativePromptTokens(tag, 3_500)).toBe(1_000)
+      expect(estimateNativePromptTokens(other, 3_500)).toBeGreaterThan(1_000)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('only permanently deletes Ollama files through the separate method', async () => {
     const tag = 'gemma4:e2b'
     const id = `ollama:${tag}`

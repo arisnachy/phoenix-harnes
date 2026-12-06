@@ -209,9 +209,9 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
     signal: AbortSignal.timeout(4_000),
   })
   if (!response.ok) throw new Error(`Ollama /api/tags: HTTP ${String(response.status)}`)
-  const result = await response.json() as { models?: Array<{ name?: string; model?: string; size?: number }> }
+  const result = await response.json() as { models?: Array<{ name?: string; model?: string; size?: number; digest?: unknown }> }
   const candidates = (result.models ?? []).slice(0, 128)
-    .filter((entry): entry is { name: string; size?: number } =>
+    .filter((entry): entry is { name: string; size?: number; digest?: unknown } =>
       typeof entry.name === 'string' && validOllamaTag(entry.name))
   return inspectOllamaModels(candidates, 3_000)
 }
@@ -270,7 +270,7 @@ function completeResidentOllamaTags(payload: unknown): ReadonlySet<string> | und
 }
 
 async function inspectOllamaModels(
-  candidates: readonly { name: string; size?: number }[],
+  candidates: readonly { name: string; size?: number; digest?: unknown }[],
   showTimeoutMs: number,
   selectedSize?: Promise<number | undefined>,
 ): Promise<OllamaDiscoveredModel[]> {
@@ -334,8 +334,11 @@ async function inspectOllamaModels(
       const coldContext = sizeBytes === 0 ? Math.min(nativeContextWindow ?? 4_096, 4_096)
         : resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
       const contextWindow = retainResidentContext(coldContext, nativeContextWindow, resident, memory, totalmem(), kvBytesPerToken)
+      const installedDigest = typeof entry.digest === 'string' && /^[0-9a-f]{64}$/iu.test(entry.digest)
+        ? entry.digest.toLowerCase() : undefined
       return {
         tag: entry.name, sizeBytes,
+        ...(installedDigest === undefined ? {} : { installedDigest }),
         ...resident,
         ...(confirmedNotResident ? { confirmedNotResident: true as const } : {}),
         estimatedRamBytes: sizeBytes + 1_000_000_000,

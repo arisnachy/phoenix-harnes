@@ -96,6 +96,8 @@ const LOCAL_MODEL_CATALOG: readonly LocalModelCatalogEntry[] = Object.freeze([
  * through a fabricated cloud list. This registry is private to the Host. */
 export interface OllamaDiscoveredModel {
   tag: string
+  /** Installed artifact digest from loopback /api/tags, not the resident process. */
+  installedDigest?: string
   sizeBytes: number
   estimatedRamBytes: number
   contextWindow: number
