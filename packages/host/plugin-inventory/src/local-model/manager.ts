@@ -197,7 +197,17 @@ class RuntimeManager implements LocalModelRuntimeManager {
       const tools = profile?.key === active?.key ? profile?.tools : undefined
       const calibrated = tools?.status === 'completed' && tools.maxTools > 0
         ? { ...measured, localToolCapacity: { maxTools: tools.maxTools, maxSchemaChars: tools.maxSchemaChars } } : measured
-      return applyLocalContextPreference(calibrated, this.persistent.contextPreferences?.[model.id])
+      const preference = this.persistent.contextPreferences?.[model.id]
+      const effective = applyLocalContextPreference(calibrated, preference)
+      const native = model.nativeContextWindow
+      if (native === undefined) return effective
+      const verified = profile?.key === active?.key && profile?.nativeContext === native ? profile.maxAllocated : 0
+      // A completed measurement is the recovery ceiling unless fresh admission
+      // already permits more. An unmeasured model uses native capacity only as
+      // a candidate: the Host still checks live resources and verifies allocation.
+      const upper = verified > 0 ? Math.max(effective.contextWindow, verified) : native
+      const recoveryContextWindow = Math.min(native, upper, typeof preference === 'number' ? preference : native)
+      return { ...effective, recoveryContextWindow }
     }
     if (model?.backend !== 'llama-server' || this.dependencies.resolveManagedContext === undefined) return model
     if (this.contextPlan?.modelId !== model.id) {
@@ -335,12 +345,12 @@ class RuntimeManager implements LocalModelRuntimeManager {
       await this.refreshSelectedOllamaContext()
       signal.throwIfAborted()
       const model = this.selectedModelMetadata()
-      if (model?.backend !== 'ollama' || model.id !== modelId || model.contextWindow >= minimum
+      if (model?.backend !== 'ollama' || model.id !== modelId
+        || (model.contextWindow >= minimum && (model.residentContextWindow ?? 0) >= minimum)
         || this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return
-      const preference = this.persistent.contextPreferences?.[modelId] ?? 'max'
-      const ceiling = typeof preference === 'number' ? Math.min(preference, model.nativeContextWindow) : model.nativeContextWindow
-      if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling || minimum > 32768) return
-      const target = Math.min(ceiling, 32768, Math.max(16384, Math.ceil(minimum / 4096) * 4096))
+      const ceiling = model.recoveryContextWindow ?? model.contextWindow
+      if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling) return
+      const target = Math.min(ceiling, Math.max(16384, Math.ceil(minimum / 4096) * 4096))
       const observed = await this.dependencies.warmOllamaContext(model, target, signal, minimum)
       signal.throwIfAborted()
       if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== modelId

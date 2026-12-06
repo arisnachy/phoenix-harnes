@@ -215,6 +215,7 @@ async function forward(
           lastNativePass: getNativeLocalMetrics(selected.ollamaModel),
         } : {}),
         nativeContextWindow: selected.nativeContextWindow,
+        ...(selected.recoveryContextWindow === undefined ? {} : { recoveryContextWindow: selected.recoveryContextWindow }),
       })
       return
     }
