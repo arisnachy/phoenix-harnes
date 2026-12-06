@@ -889,6 +889,10 @@ function ToolActivityGroup({
     item.kind === 'node' && item.liveTool)
   const history = items.filter(item => item.kind !== 'node' || !item.liveTool)
   const hasHistory = history.length > 0
+  // The collapsed group stands in for its first hidden row during scroll recovery.
+  // A mounted row owns its own anchor so geometry lookups find exactly one element.
+  const anchorIsMounted = anchorKey !== undefined && items.some(item =>
+    item.kind === 'node' && item.key === anchorKey && (item.liveTool || open))
   const receipts = history.flatMap(item =>
     item.kind === 'node' && item.receipt !== undefined ? [item.receipt] : [])
   const latest = receipts.at(-1)
@@ -906,7 +910,7 @@ function ToolActivityGroup({
     <div
       className={css.group}
       data-chat-flow-kind="tool-activity"
-      {...anchorKey === undefined ? {} : { 'data-chat-anchor-key': anchorKey }}
+      data-chat-anchor-key={anchorIsMounted ? undefined : anchorKey}
     >
       {liveTools.map(item => (
         <div key={`live:${item.key}`} className={css.liveTool} data-testid="live-tool-activity">
