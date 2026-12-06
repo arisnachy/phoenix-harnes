@@ -39,7 +39,9 @@ export const localEn = {
   studioQuantHint: 'Leave blank for the provider default, or enter an exact published quantization.',
   studioQuick: 'Quick imports and suggested models',
   studioManaged: 'Managed models',
-  studioAllocated: 'Operational context limit',
+  studioAllocated: 'Currently admitted context',
+  contextLastRequired: 'Last requested context expansion',
+  contextBelowRequired: 'Below the agent request; more memory or recalibration is needed.'
   studioUnknown: 'Not yet verified',
   studioInstalled: 'Installed in PHOENIX',
   nav: 'Local models',
@@ -180,7 +182,9 @@ export const localEs: { [Key in PhoenixLocalKey]: string } = {
   studioQuantHint: 'Deja vacío para la variante predeterminada o introduce una cuantización publicada.',
   studioQuick: 'Importación manual y sugerencias',
   studioManaged: 'Modelos gestionados',
-  studioAllocated: 'Límite operativo de contexto',
+  studioAllocated: 'Contexto disponible ahora',
+  contextLastRequired: 'Última ampliación requerida por PHOENIX',
+  contextBelowRequired: 'Insuficiente para la solicitud del agente; se necesita memoria o recalibración.'
   studioUnknown: 'Sin verificar',
   studioInstalled: 'Instalados en PHOENIX',
   nav: 'Modelos locales',
@@ -318,7 +322,9 @@ export const localZh: { [Key in PhoenixLocalKey]: string } = {
   studioQuantHint: '留空使用默认版本，或输入已发布的准确量化。',
   studioQuick: '快速导入和推荐模型',
   studioManaged: '已管理模型',
-  studioAllocated: '运行上下文上限',
+  studioAllocated: '当前可用上下文',
+  contextLastRequired: 'PHOENIX 最近请求的上下文扩展',
+  contextBelowRequired: '低于智能体需求，需要更多内存或重新校准。'
   studioUnknown: '尚未验证',
   studioInstalled: '已安装到 PHOENIX',
   nav: '本地模型',
