@@ -454,7 +454,7 @@ async function forward(
           body: JSON.stringify(payload),
           signal,
         },
-      ), markActivity)
+      ), markActivity, signal)
       return
     }
     response.statusCode = upstream.status

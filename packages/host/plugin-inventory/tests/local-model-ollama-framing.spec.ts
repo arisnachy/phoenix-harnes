@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import type { ServerResponse } from 'node:http'
 import { expect, it, vi } from 'vitest'
 import { relayNativeOllamaChat } from '../src/local-model/ollama-native-chat.ts'
@@ -66,4 +67,51 @@ it('does not append content received after the actual terminal event', async () 
   await expect(done).rejects.toMatchObject({ code: 'invalid_ollama_event' })
   expect(write.mock.calls.map(([chunk]) => chunk).join('')).not.toContain('Not part of the answer.')
   expect(end).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('stops reading Ollama while the client is backed up (cancels: %s)', async (cancelWhileWaiting) => {
+  const abort = new AbortController()
+  const cancel = vi.fn()
+  const frames = [
+    { message: { content: 'Primera parte.' } },
+    { message: { content: ' Segunda parte.' }, done: true, done_reason: 'stop' },
+  ]
+  let index = 0
+  const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => {
+    const frame = frames[index++]
+    if (frame === undefined) controller.close()
+    else controller.enqueue(encoder.encode(JSON.stringify(frame) + '\n'))
+  })
+  const upstream = new Response(new ReadableStream({ pull, cancel }, { highWaterMark: 0 }))
+  const emitter = new EventEmitter()
+  const write = vi.fn((_chunk: string) => false)
+  const end = vi.fn()
+  let blocked = true
+  const downstream = Object.assign(emitter, { setHeader: vi.fn(), write, end, headersSent: false })
+  Object.defineProperty(downstream, 'writableNeedDrain', { get: () => blocked })
+  const unexpectedContinuation = async (): Promise<never> => { throw new Error('Unexpected continuation') }
+  const done = relayNativeOllamaChat(upstream, downstream as unknown as ServerResponse,
+    request, unexpectedContinuation, undefined, abort.signal)
+  const observed = done.then(() => undefined, (error: unknown) => error)
+  try {
+    await vi.waitFor(() => { expect(write).toHaveBeenCalledTimes(2) })
+    expect(pull).toHaveBeenCalledOnce()
+    expect(end).not.toHaveBeenCalled()
+    if (cancelWhileWaiting) {
+      abort.abort()
+      expect(await observed).toMatchObject({ name: 'AbortError' })
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(end).not.toHaveBeenCalled()
+    } else {
+      blocked = false
+      downstream.emit('drain')
+      await expect(done).resolves.toBeUndefined()
+      expect(write.mock.calls.map(([chunk]) => chunk).join('')).toContain('Segunda parte.')
+      expect(end).toHaveBeenCalledWith('data: [DONE]\n\n')
+    }
+    expect(downstream.listenerCount('drain')).toBe(0)
+  } finally {
+    abort.abort()
+    await observed
+  }
 })

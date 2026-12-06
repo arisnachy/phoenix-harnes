@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { freemem, totalmem } from 'node:os'
 import { planLocalOllamaResources } from './resource-plan.js'
@@ -527,6 +528,8 @@ function sendSse(response: ServerResponse, payload: unknown): void {
  * @param downstream - Phoenix's OpenAI-compatible loopback HTTP response.
  * @param request - Validated request metadata and streaming preference.
  * @param sendContinuation - Same loopback Ollama transport for one bounded extra pass.
+ * @param onUpstreamActivity - Optional idle-deadline renewal for received bytes.
+ * @param signal - Lifetime of the client and upstream request, including cancellation while draining.
  * @returns Once the complete translated response has been sent.
  */
 export async function relayNativeOllamaChat(
@@ -535,6 +538,7 @@ export async function relayNativeOllamaChat(
   request: NativeBridgeRequest,
   sendContinuation: (payload: Record<string, unknown>) => Promise<Response>,
   onUpstreamActivity?: () => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   // Diagnostic marker: distinguish a freshly updated native bridge from an
   // old Phoenix runtime still forwarding to Ollama's /v1 endpoint.
@@ -596,6 +600,7 @@ export async function relayNativeOllamaChat(
     throw new NativeOllamaChatError('Ollama devolvió una transmisión vacía.', 502, 'ollama_empty_stream')
   }
 
+  const waitForDrain = () => once(downstream, 'drain', signal === undefined ? undefined : { signal })
   let started = false
   let visibleText = ''
   let fallbackText = ''
@@ -674,7 +679,7 @@ export async function relayNativeOllamaChat(
       }
       onChunk(parsed as NativeChatChunk)
     }
-    const acceptDecoded = (decoded: string): void => {
+    const acceptDecoded = async (decoded: string): Promise<void> => {
       // A transport read can include multiple complete events. Apply the limit
       // to each raw line and its unfinished prefix, not the transport chunk.
       for (let start = 0; start < decoded.length;) {
@@ -687,7 +692,12 @@ export async function relayNativeOllamaChat(
         if (newline < 0) break
         const line = buffer.trim()
         buffer = ''
-        if (line.length > 0) acceptEvent(line)
+        if (line.length > 0) {
+          acceptEvent(line)
+          // Do not accumulate the model's output in Node's write buffer when
+          // the chat client stops consuming it. Cancellation also ends the wait.
+          if (downstream.writableNeedDrain) await waitForDrain()
+        }
         start = newline + 1
       }
     }
@@ -700,11 +710,14 @@ export async function relayNativeOllamaChat(
         const { done, value } = await reader.read()
         if (done) break
         if (value.byteLength > 0) onUpstreamActivity?.()
-        acceptDecoded(decoder.decode(value, { stream: true }))
+        await acceptDecoded(decoder.decode(value, { stream: true }))
       }
-      acceptDecoded(decoder.decode())
+      await acceptDecoded(decoder.decode())
       const tail = buffer.trim()
-      if (tail.length > 0) acceptEvent(tail)
+      if (tail.length > 0) {
+        acceptEvent(tail)
+        if (downstream.writableNeedDrain) await waitForDrain()
+      }
       if (terminal === undefined) {
         throw new NativeOllamaChatError('La transmisión de Ollama terminó sin evento final.', 502, 'ollama_truncated_stream')
       }
@@ -742,6 +755,7 @@ export async function relayNativeOllamaChat(
     break
   }
 
+  signal?.throwIfAborted()
   if (terminal === undefined) {
     throw new NativeOllamaChatError('La transmisión de Ollama terminó sin evento final.', 502, 'ollama_truncated_stream')
   }
@@ -757,8 +771,10 @@ export async function relayNativeOllamaChat(
   if (!visibleText.trim() && toolCalls.length === 0) emptyResult()
   start()
   for (const [index, call] of toolCalls.entries()) {
+    if (downstream.writableNeedDrain) await waitForDrain()
     sendSse(downstream, frame({ tool_calls: [{ index, ...openAiTool(call) }] }, null))
   }
+  if (downstream.writableNeedDrain) await waitForDrain()
   sendSse(downstream, frame({}, finishReason(terminal, toolCalls.length > 0)))
   sendSse(downstream, {
     id: responseId,
