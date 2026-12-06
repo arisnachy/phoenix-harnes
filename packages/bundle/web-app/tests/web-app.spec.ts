@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@phoenix-ai/cordis'
 import { createLaunchEnvironmentSnapshot, DSH_LAUNCH_ENVIRONMENT_KEY } from '@phoenix-ai/dsh-launch-environment'
 import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
-import type { WebServer } from '@phoenix-ai/dsh-host-webserver'
+import type { WebRoute, WebServer } from '@phoenix-ai/dsh-host-webserver'
 import { apply, Config, internals } from '../src/index.ts'
 
 vi.mock('node:child_process', async importOriginal => ({
@@ -68,19 +68,28 @@ function stageDist(): string {
   return index
 }
 
-/** A fake webServer capturing the fallback seat and index taps. */
-function fakeHttpServer(host: '127.0.0.1' | '0.0.0.0' = '127.0.0.1'): { server: WebServer; seat: () => unknown } {
+/** A fake webServer capturing named routes, the fallback seat and index taps. */
+function fakeHttpServer(host: '127.0.0.1' | '0.0.0.0' = '127.0.0.1'): {
+  server: WebServer; seat: () => unknown; routes: Map<string, WebRoute>
+} {
   let fallback: unknown
+  const routes = new Map<string, WebRoute>()
   const server = {
     host,
     port: 4567,
+    register: (route: WebRoute) => {
+      const key = `${route.kind}:${route.path}`
+      if (routes.has(key)) throw new Error(`duplicate route ${key}`)
+      routes.set(key, route)
+      return () => { routes.delete(key) }
+    },
     registerFallback: (handler: unknown) => {
       fallback = handler
       return () => { fallback = undefined }
     },
     renderIndex: (html: string) => html,
   } as unknown as WebServer
-  return { server, seat: () => fallback }
+  return { server, seat: () => fallback, routes }
 }
 
 /** A fake Loader whose settlement the test controls (the URL line waits on it). */
@@ -103,7 +112,7 @@ describe('web-app runtime glue', () => {
       { source: 'process', values: { VSCODE_IPC_HOOK_CLI: '/tmp/local-vscode-ipc' } },
       { source: 'project-env', path: '/work/.env', values: { SSH_CONNECTION: 'stale-project-value' } },
     ]))
-    const { server, seat } = fakeHttpServer('0.0.0.0')
+    const { server, seat, routes } = fakeHttpServer('0.0.0.0')
     ctx.provide('webServer', server)
     const contributions: BashContribution[] = []
     ctx.provide('shellEnv', {
@@ -123,6 +132,14 @@ describe('web-app runtime glue', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
 
     expect(seat()).toBeDefined() // frontend-static claimed the fallback
+    expect([...routes.keys()].sort()).toEqual([
+      'exact:/phoenix-desktop-live/frame',
+      'exact:/phoenix-desktop-live/state',
+      'exact:/phoenix-mini-browser/action',
+      'exact:/phoenix-mini-browser/capture',
+      'exact:/phoenix-mini-browser/frame',
+      'exact:/phoenix-mini-browser/state',
+    ])
     expect(ctx.get('webRuntime')).toEqual({
       lanAddresses: ['192.168.1.5'],
       trustedHosts: ['192.168.1.5', 'lab.internal'],
@@ -145,6 +162,21 @@ describe('web-app runtime glue', () => {
     const webRuntime = contributions.find(contribution => contribution.name === 'web-runtime')
     expect(webRuntime?.resolve()).toEqual({ DSH_WEB_URL: 'http://127.0.0.1:4567' })
     await ctx.fiber.dispose()
+    expect(routes.size).toBe(0)
+  })
+
+  it('registers private routes only on loopback and releases them on disposal', async () => {
+    vi.stubEnv('PHOENIX_HEALTH_ENABLED', '1')
+    stageDist()
+    const ctx = new Context()
+    const { server, routes } = fakeHttpServer()
+    ctx.provide('webServer', server)
+    apply(ctx, new Config({ openBrowser: false, printUrl: false, surfaceContext: false, trustedHosts: [] }))
+    expect([...routes.keys()]).toEqual(expect.arrayContaining([
+      'prefix:/health', 'prefix:/local-images', 'prefix:/space-api',
+    ]))
+    await ctx.fiber.dispose()
+    expect(routes.size).toBe(0)
   })
 
   it('publishes no readiness side effect when printing and browser opening are disabled', async () => {

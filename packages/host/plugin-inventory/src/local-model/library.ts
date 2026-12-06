@@ -35,8 +35,11 @@ export function parseOllamaLibrary(html: string, family?: string): LocalLibraryE
 export function parseHubLibrary(value: unknown): LocalLibraryEntry[] {
   if (!Array.isArray(value)) return []
   const entries: LocalLibraryEntry[] = []
-  for (const row of value.slice(0, 40)) {
-    if (typeof row !== 'object' || row === null || row.private !== false || (row.gated !== false && row.gated !== undefined)) continue
+  const candidates: readonly unknown[] = value
+  for (const candidate of candidates.slice(0, 40)) {
+    if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) continue
+    const row = candidate as Record<string, unknown>
+    if (row.private !== false || (row.gated !== false && row.gated !== undefined)) continue
     const id: unknown = row.id ?? row.modelId
     if (typeof id !== 'string' || !repoPattern.test(id)) continue
     const tag = 'hf.co/' + id
@@ -56,20 +59,21 @@ export function parseHubLibrary(value: unknown): LocalLibraryEntry[] {
  */
 export async function searchLocalLibrary(request: LocalLibraryRequest, fetcher = fetch): Promise<LocalLibrarySnapshot> {
   if (typeof request.query !== 'string' || request.query.length > 100) throw new Error('Invalid model query')
-  if (request.source === 'strata') {
+  const source: unknown = request.source
+  if (source === 'strata') {
     if (request.family !== undefined) throw new Error('Invalid Strata family query')
     return searchStrataLibrary(request.query)
   }
-  if (request.source !== 'ollama' && request.source !== 'huggingface') throw new Error('Invalid model source')
-  if (request.family !== undefined && (request.source !== 'ollama' || !familyPattern.test(request.family))) throw new Error('Invalid Ollama family')
+  if (source !== 'ollama' && source !== 'huggingface') throw new Error('Invalid model source')
+  if (request.family !== undefined && (source !== 'ollama' || !familyPattern.test(request.family))) throw new Error('Invalid Ollama family')
   const query = request.query.trim()
-  const url = request.source === 'huggingface' ? new URL('https://huggingface.co/api/models')
+  const url = source === 'huggingface' ? new URL('https://huggingface.co/api/models')
     : new URL(request.family === undefined ? 'https://ollama.com/search' : 'https://ollama.com/library/' + request.family + '/tags')
-  if (request.source === 'huggingface') {
+  if (source === 'huggingface') {
     url.search = new URLSearchParams({ search: query, filter: 'gguf', pipeline_tag: 'text-generation', limit: '30', full: 'true', sort: request.sort === 'recent' ? 'lastModified' : 'downloads', direction: '-1' }).toString()
   } else if (request.family === undefined) url.searchParams.set('q', query)
-  const response = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(12000), headers: { accept: request.source === 'huggingface' ? 'application/json' : 'text/html' } })
-  if (!response.ok || response.body === null) throw new Error('Model directory unavailable: HTTP ' + response.status)
+  const response = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(12000), headers: { accept: source === 'huggingface' ? 'application/json' : 'text/html' } })
+  if (!response.ok || response.body === null) throw new Error(`Model directory unavailable: HTTP ${response.status}`)
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let body = ''
@@ -84,6 +88,7 @@ export async function searchLocalLibrary(request: LocalLibraryRequest, fetcher =
     }
     body += decoder.decode()
   } finally { await reader.cancel().catch(() => undefined); reader.releaseLock() }
-  const entries = request.source === 'huggingface' ? parseHubLibrary(JSON.parse(body)) : parseOllamaLibrary(body, request.family)
+  const payload: unknown = source === 'huggingface' ? JSON.parse(body) : undefined
+  const entries = source === 'huggingface' ? parseHubLibrary(payload) : parseOllamaLibrary(body, request.family)
   return { entries, fetchedAt: new Date().toISOString() }
 }

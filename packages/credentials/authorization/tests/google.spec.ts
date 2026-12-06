@@ -483,9 +483,13 @@ describe('Google Workspace API broker', () => {
     internals.now = () => 2_000_000
     const refresh = Promise.withResolvers<Response>()
     let apiCalls = 0
+    let refreshCalls = 0
     internals.fetch = (async (input: RequestInfo | URL) => {
       const inputUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (inputUrl === 'https://oauth2.googleapis.com/token') return refresh.promise
+      if (inputUrl === 'https://oauth2.googleapis.com/token') {
+        refreshCalls += 1
+        return refresh.promise
+      }
       apiCalls += 1
       return new Response('{}', { status: 200 })
     })
@@ -500,6 +504,7 @@ describe('Google Workspace API broker', () => {
 
     await expect(gmailRequest).resolves.toMatchObject({ status: 200, ok: true })
     await expect(driveRequest).rejects.toMatchObject({ code: 'GOOGLE_SCOPE_DENIED' })
+    expect(refreshCalls).toBe(1)
     expect(apiCalls).toBe(1)
     expect(await ctx.credentials.readRecord(GOOGLE_ACCOUNT_KEY)).toMatchObject({
       kind: 'grant',

@@ -127,6 +127,19 @@ describe('OAuth without a placeholder page', () => {
     expect(open).not.toHaveBeenCalled()
   })
 
+  it('distinguishes a browser network error from a provider rejection', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const api = panelApi(pendingForever)
+    api.begin = vi.fn(async () => {
+      throw new DOMException('NetworkError when attempting to fetch resource.', 'NetworkError')
+    })
+    renderPanel(api)
+    await clickAuthorize()
+    expect(await screen.findByText(/perdió la conexión con el Host/)).toBeTruthy()
+    expect(api.status).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['mcp-client/slack', 'Slack'],
     ['mcp-client/meta-devtools', 'Meta Social Technologies'],

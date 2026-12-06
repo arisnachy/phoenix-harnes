@@ -18,14 +18,22 @@ function recipientName(raw: string): string | undefined {
   return TEAM_NAMES.find(name => normalize(name) === normalize(clean))
 }
 
-/** Test if an inline token is a Kira Team teammate, rather than a file or folder. */
+/**
+ * Distinguish a teammate mention from a file or folder token.
+ * @param token - The inline token, including its opening at sign.
+ * @returns Whether it resolves to a known Kira Team teammate.
+ */
 export function isTeamMention(token: string): boolean {
   if (!token.startsWith('@')) return false
   const raw = token.slice(1).replace(/^"|"$/gu, '')
   return recipientName(raw) !== undefined
 }
 
-/** Extract an opening teammate address only for display, preserving original authored text. */
+/**
+ * Extract a leading teammate address for display without changing the submitted text.
+ * @param text - The original message as entered by its author.
+ * @returns The recognized teammate and remaining body, or undefined.
+ */
 export function parseDirectedTeamMessage(text: string): { recipient: string; body: string } | undefined {
   const match = /^\s*@(?:"([^"\n]+)"|([^\s]+))(?=\s|$)/u.exec(text)
   if (match === null) return undefined
@@ -36,9 +44,20 @@ export function parseDirectedTeamMessage(text: string): { recipient: string; bod
 
 /** Private wire prefix used by team routing, not part of visible chat text. */
 const FINIX_ROUTE_PREFIX = '[Finix Team]\n'
+/**
+ * Hide the private Finix route prefix without altering the message body.
+ * @param text - The message as stored in the transcript.
+ * @returns The text without the route prefix, or the original text if absent.
+ */
 export function stripFinixTeamRoute(text: string): string {
   return text.startsWith(FINIX_ROUTE_PREFIX) ? text.slice(FINIX_ROUTE_PREFIX.length) : text
 }
+/**
+ * Match a stored message to its optimistic chat entry.
+ * @param received - The stored text, possibly with routing or spreadsheet context.
+ * @param expected - The original text shown in the optimistic entry.
+ * @returns Whether both represent the same submitted message.
+ */
 export function matchesSubmittedUserText(received: string, expected: string): boolean {
   const matches = (actual: string, wanted: string): boolean =>
     actual === wanted || actual.startsWith(wanted + '\n\n[PHOENIX: contexto de hoja activa adjuntado.')

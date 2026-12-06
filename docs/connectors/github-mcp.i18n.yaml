@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/connectors/github-mcp.md
+github-mcp.md: c6917e90497b6b48bcbf906982478aa95f848b8d
+github-mcp.zh.md: 5f99b68e12010fff90db4bb3cec9fe0f3d6854a2

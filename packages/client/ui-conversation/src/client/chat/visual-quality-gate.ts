@@ -157,7 +157,11 @@ function validateCollection(
   if (!Array.isArray(collection) || collection.length === 0) issues.push(issue)
 }
 
-/** Resolve both common table encodings without losing object-shaped row cells. */
+/**
+ * Resolve both common table encodings without losing object-shaped row cells.
+ * @param spec - Visual table specification using rows or data.
+ * @returns Columns and aligned cells, or undefined if the table cannot supply both.
+ */
 export function projectVisualTable(spec: JsonRecord): {
   readonly columns: readonly string[]
   readonly rows: readonly (readonly unknown[])[]
@@ -195,7 +199,11 @@ export function projectVisualTable(spec: JsonRecord): {
   return { columns, rows }
 }
 
-/** Only meaningful cells count as actual table data; blank placeholders are not results. */
+/**
+ * Keep table rows containing meaningful cells rather than only blank placeholders.
+ * @param spec - Visual table specification to project.
+ * @returns Rows containing at least one nonblank cell, or an empty array.
+ */
 export function populatedVisualTableRows(spec: JsonRecord): readonly (readonly unknown[])[] {
   const table = projectVisualTable(spec)
   return table?.rows.filter(row => row.some(cell =>

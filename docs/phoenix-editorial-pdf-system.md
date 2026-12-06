@@ -1,50 +1,49 @@
-# Phoenix · Sistema editorial universal para PDFs (v1)
+# Phoenix · Universal editorial PDF system (v1)
 
-## Objetivo
+English | [中文](phoenix-editorial-pdf-system.zh.md)
 
-Un PDF no está terminado solo porque un motor consiga abrirlo: debe ser legible, fiel a sus fuentes y estar compuesto con intención editorial. Esta habilidad es **un servicio transversal** del arnés universal Phoenix, no un comportamiento exclusivo de investigaciones médicas.
+## Goal
 
-## Perfiles de presentación
+A PDF is not finished just because a rendering engine can open it. It must be readable, faithful to its sources, and deliberately laid out. This capability is **a shared service** of the Phoenix harness, not a behavior limited to medical research.
 
-**Principio de publicación:** las portadas, páginas, encabezados y pies destinados a terceros nunca llevan las etiquetas internas «Phoenix Research Studio», «Edición profesional» o afirmaciones publicitarias como «documento verificable». El autor, título, institución, revista y afiliaciones reales son la identidad visible del documento. La procedencia técnica pertenece al recibo interno de generación, no al manuscrito.
+## Presentation profiles
 
-**Modos disponibles:**
-- `academic`: documentación universitaria rigurosa, APA 7 u otras reglas institucionales, sin portada decorativa.
-- `journal`: manuscrito neutro para revisión editorial, sin diseño comercial ni índice forzado; se elige por defecto con `document_type: "journal_manuscript"` o revista objetivo identificada, salvo decisión explícita del usuario.
-- `hybrid`: informe científico de lectura, con figuras y tablas sustentadas y una portada editorial sobria.
-- `editorial`: informe, divulgación o producto para terceros con identidad visual más marcada.
+**Publication principle:** covers, pages, headers, and footers intended for external readers never display internal labels such as “Phoenix Research Studio” or “Professional Edition,” or promotional claims such as “verifiable document.” The actual author, title, institution, journal, and affiliations identify the document. Technical provenance belongs in the internal generation receipt, not in the manuscript.
 
+**Available modes:**
+- `academic`: rigorous university documentation, following APA 7 or other institutional rules, without a decorative cover.
+- `journal`: neutral manuscript for editorial review, with no commercial styling or forced table of contents. This is the default when `document_type: "journal_manuscript"` is set or a target journal is identified, unless the user chooses otherwise.
+- `hybrid`: a scientific report intended for reading, with supported figures and tables and a restrained editorial cover.
+- `editorial`: a report, popular publication, or deliverable for external readers with a more distinctive visual identity.
 
+- `academic`: prioritize binding editorial requirements from the user, university, or journal. Do not add creative covers, colors, or graphics that conflict with APA, Vancouver/ICMJE, or institutional instructions.
+- `editorial`: contemporary design, polished cover, consistent grid, clear heading hierarchy, navigation, and traceable charts and tables. Intended for reports, proposals, popular publications, assessments, commercial deliverables, and business materials.
+- `hybrid`: bibliographic rigor and scientific writing with restrained editorial styling. Prefer this mode when the user wants a professional, modern-looking scientific report and no strict institutional template applies.
 
-- `academic`: prioriza las reglas editoriales obligatorias del usuario, universidad o revista. No incorporar portada creativa, colores ni gráficos adicionales que infrinjan APA, Vancouver/ICMJE o instrucciones institucionales.
-- `editorial`: diseño contemporáneo, portada de alto nivel, retícula consistente, títulos jerarquizados, navegación, gráficos y tablas trazables. Pensado para informes, propuestas, publicaciones divulgativas, diagnósticos, productos comerciales y materiales de negocio.
-- `hybrid`: rigor bibliográfico y redacción científica con una capa editorial discreta. Es la presentación preferida cuando el usuario pide un informe científico profesional con diseño moderno y no está sometido a una plantilla institucional estricta.
+## Modern style catalog (`design_preset` selector)
 
+Two dimensions are independent: the editorial delivery mode (`presentation`) and the cover's design tokens and vector illustration (`design_preset`). A `hybrid` document can therefore use any of the eleven visual identities without changing the content or citations.
 
-## Catálogo de estilos modernos (selector `design_preset`)
-
-Se mantienen dos dimensiones independientes: el modo de entrega editorial (`presentation`) y los tokens/ilustración vectorial de la portada (`design_preset`). Así un documento `hybrid` puede usar cualquiera de las once identidades sin cambiar el contenido ni las citas.
-
-| Valor | Identidad de portada | Cuándo utilizarlo |
+| Value | Cover identity | When to use it |
 | --- | --- | --- |
-| `auto` | Selección determinista contextual | Valor recomendado: elegir por tipo de documento y tema del título |
-| `editorial_navy` | Azul tinta, órbita verde y detalle dorado | Revistas, libros, monografías y reportes generales |
-| `clinical_teal` | Fondo limpio, banda vertical, círculos de precisión | Salud, ciencias, clínica y revisiones de evidencia |
-| `executive_amber` | Encabezado oscuro, geometría angular y acento ámbar | Estrategia, políticas públicas, negocios, informes ejecutivos |
-| `minimal_graphite` | Blanco editorial, líneas finas y tipografía sobria | Tesis, análisis técnicos y lectura prolongada |
-| `creative_coral` | Contraste berenjena-coral, formas asimétricas | Cultura, diseño, divulgación y propuestas creativas |
-| `journal_ink` | Blanco y retícula fina de tinta, acento gris azulado | Informe científico de lectura editorial |
-| `research_violet` | Violeta académico y matriz de puntos | Ciencia de datos, educación, análisis cuantitativo |
-| `biotech_green` | Verde botánico y círculo vectorial | Biotecnología, ciencias naturales, salud ambiental |
-| `ocean_blue` | Azul oceánico, geometrías de ondas | Medio ambiente, ingeniería y tecnología |
-| `terracotta_report` | Tierra y bloques asimétricos | Ciencias sociales, reportes y humanidades |
-| `clinical_white` | Blanco limpio con acento turquesa discreto | Salud y reportes clínicos de lectura |
+| `auto` | Deterministic contextual selection | Recommended: choose by document type and title subject |
+| `editorial_navy` | Ink blue, green orbit, gold accent | Journals, books, monographs, and general reports |
+| `clinical_teal` | Clean background, vertical band, precision circles | Health, science, clinical work, and evidence reviews |
+| `executive_amber` | Dark header, angular geometry, amber accent | Strategy, public policy, business, and executive reports |
+| `minimal_graphite` | Editorial white, fine lines, restrained type | Theses, technical analysis, and extended reading |
+| `creative_coral` | Eggplant and coral contrast, asymmetric shapes | Culture, design, popular writing, and creative proposals |
+| `journal_ink` | White with a fine ink grid and blue-gray accent | Scientific reports with editorial styling |
+| `research_violet` | Academic violet and dot matrix | Data science, education, and quantitative analysis |
+| `biotech_green` | Botanical green and vector circle | Biotechnology, natural sciences, and environmental health |
+| `ocean_blue` | Ocean blue and wave geometry | Environment, engineering, and technology |
+| `terracotta_report` | Earth tones and asymmetric blocks | Social science, reporting, and humanities |
+| `clinical_white` | Clean white with a muted turquoise accent | Health and clinical reports intended for reading |
+| `academic_classic` | No decorative design | Only with `presentation: "academic"` |
 
-| `academic_classic` | Sin diseño decorativo | Únicamente `presentation: "academic"` |
+Automatic selection uses the **document type** first, then non-sensitive keywords from the title. It uses no randomness and does not silently change identity between retries. An explicit preset lets users keep the same identity across documents; `academic` mode overrides visual preferences.
 
-La selección automática usa el **tipo de documento** primero y luego palabras clave no sensibles del título. No usa aleatoriedad ni cambia sin aviso de identidad entre reintentos. El usuario puede fijar la misma identidad para varios documentos mediante un preset explícito; el modo `academic` prevalece sobre las preferencias visuales.
+Example report model:
 
-Ejemplo de modelo de informe:
 ```json
 {
   "title": "Informe de política sanitaria",
@@ -53,41 +52,41 @@ Ejemplo de modelo de informe:
   "document_type": "policy_report"
 }
 ```
-Este ejemplo muestra solo campos de presentación; la publicación real exige las secciones, referencias verificables y demás datos validados por `phoenix_research_publish`.
 
-## Comprobación automatizada
+This example shows presentation fields only. Publication requires sections, verifiable references, and the other data validated by `phoenix_research_publish`.
 
-La CI ejecuta el publicador en Windows y Ubuntu y comprueba cinco portadas visualmente diferentes mediante hash del raster PDF, título y metadatos visibles, páginas con contenido dentro de los límites físicos, integridad PDF/DOCX, ruta `auto` y protección del formato académico estricto. No declara `visual_page_review: passed` por el mero hecho de hacer una comparación de píxeles: la inspección visual editorial humana o de un evaluador con capacidad de ver páginas es un paso adicional.
+## Automated checks
 
-**Alcance real:** estos presets se ejecutan hoy en `phoenix_research_publish`. El contrato permite reutilizar su lenguaje visual en otros productores de Phoenix cuando adopten el servicio de composición; ello no demuestra que todos los productos existentes usen ya estas portadas.
+CI runs the publisher on Windows and Ubuntu. It checks five visually distinct covers using rasterized PDF hashes, visible titles and metadata, content within page boundaries, PDF/DOCX integrity, the `auto` path, and preservation of strict academic formatting. A pixel comparison alone does not justify `visual_page_review: passed`. A human or an evaluator that can see rendered pages must conduct the additional editorial review.
 
-## Reglas de composición
+**Current scope:** these presets run in `phoenix_research_publish`. Other Phoenix producers may adopt the composition service and reuse its visual language; this does not show that every existing producer already uses the covers.
 
-1. **Portada**: masthead vectorial, título claro, subtítulo cuando exista, metadatos únicamente suministrados, sin inventar logotipos, autores ni afiliaciones. Evitar portadas formadas por una sola línea perdida en medio de la página.
-2. **Sistema tipográfico**: jerarquía de títulos, contraste y cuerpo cómodo de 10.5–11 puntos aproximadamente en A4; interlineado proporcionado, buen soporte Unicode y fuentes locales con fallback.
-3. **Paleta coherente**: azul oscuro `#142b3a`, verde azulado `#117e84`, ámbar sobrio `#d59a54`, fondo suave `#f7faf9`. Nunca usar colores para fingir certeza estadística.
-4. **Retícula**: márgenes seguros y encabezado/pie fuera de la región de lectura. Respetar sangrías, viudas/huérfanas y evitar títulos huérfanos.
-5. **Tablas**: anchos ponderados según el contenido en vez de columnas iguales cuando las explicaciones son largas; repetir la cabecera, envolver texto y dividir solo entre filas completas. Cuando la tabla sea demasiado ancha, preferir bloques de evidencia legibles sin alterar datos.
-6. **Gráficos**: únicamente a partir de números, poblaciones, periodos y fuentes reales. Deben indicar unidades, eje, procedencia y límites de interpretación. No inventar datos ni producir gráficos ornamentales.
-7. **Índice y secciones**: marcadores enlazables, títulos consistentes, numeración de páginas y separadores discretos. DOCX, HTML y PDF deben expresar la misma información.
-8. **Referencias**: conservar DOI/URL, estilo elegido y correspondencia con citas. No generar bibliografía automática ficticia.
-9. **Identidad de Phoenix**: la marca de autoría no debe confundirse con la institución ni con la identidad de quien encargó el informe.
+## Composition rules
 
-## Contrato de verificación
+1. **Cover:** a vector masthead, clear title, subtitle when supplied, and only supplied metadata. Never invent logos, authors, or affiliations. Avoid covers consisting of a single line lost in the middle of the page.
+2. **Typography:** a clear heading hierarchy, contrast, and comfortable body text of roughly 10.5–11 points on A4. Use proportionate leading, good Unicode support, and local fonts with fallback.
+3. **Consistent palette:** dark blue `#142b3a`, teal `#117e84`, restrained amber `#d59a54`, and soft background `#f7faf9`. Never use color to imply unwarranted statistical certainty.
+4. **Grid:** safe margins, with headers and footers outside the reading area. Preserve indentation, avoid widows and orphans, and keep headings with the text that follows.
+5. **Tables:** weight column widths by content rather than using equal widths for lengthy explanations. Repeat headers, wrap text, and break only between complete rows. If a table is too wide, prefer readable evidence blocks without altering the data.
+6. **Charts:** use real numbers, populations, periods, and sources only. Show units, axes, provenance, and interpretation limits. Do not fabricate data or add ornamental charts.
+7. **Contents and sections:** use linkable bookmarks, consistent headings, page numbers, and understated separators. DOCX, HTML, and PDF must convey the same information.
+8. **References:** keep DOI/URL, citation style, and correspondence with in-text citations. Do not generate a fictional bibliography.
+9. **Phoenix identity:** do not confuse the authorship mark with a real institution or with the person who commissioned the report.
 
-Previo a `REPORT_READY` validar: cabeceras PDF y DOCX, página A4/Letter, contenido no vacío, enlaces y tablas, ausencia de recortes, desbordamientos y solapes. Diferenciar validación estructural automática de revisión visual efectiva. El campo `visual_page_review` debe permanecer en `not_performed` si no se han renderizado e inspeccionado las páginas.
+## Verification contract
 
-La verificación de fidelidad tiene prioridad sobre el diseño. Una estética moderna no convierte una revisión narrativa en revisión sistemática ni permite afirmar resultados sin soporte.
+Before `REPORT_READY`, verify PDF and DOCX headers, A4 or Letter size, nonempty content, links and tables, and the absence of clipping, overflow, and overlaps. Distinguish automated structural validation from actual visual review. Keep `visual_page_review` at `not_performed` if the pages have not been rendered and inspected.
 
-## Continuidad
+Fidelity comes before design. A modern appearance does not turn a narrative review into a systematic review or justify unsupported findings.
 
-La presentación forma parte de un esquema universal de documentos. El productor científico puede seguir usando su modelo de datos actual, pero el mismo motor de composición debe poder servir a libros, informes financieros, documentos técnicos, proyectos, planes de negocio y propuestas comerciales. La fuente de verdad es el documento estructurado; la salida PDF es un render, no la fuente primaria.
+## Continuity
 
-## Tablas, gráficos y preparación científica
+Presentation belongs to a universal document schema. The scientific producer can keep its current data model, but the same composition engine should support books, financial reports, technical documents, projects, business plans, and commercial proposals. The structured document is the source of truth; the PDF is a render, not the primary source.
 
-La presentación es independiente de la norma de citación. Cada tabla y figura registra un número y título legible, fuente bibliográfica trazable, notas y, cuando existen datos originales declarados por el autor, unidades, tamaño muestral `sample_size`, método, abreviaturas, intervalos `interval_label` y `statistical_note`. El editor **no inventa valores, porcentajes, tamaño de muestra, intervalos de confianza, significación estadística ni afiliaciones** para llenar espacios visuales.
+## Tables, charts, and scientific preparation
 
-Gráficos admitidos: `bar`, `horizontal_bar`, `line`, `scatter` (requiere `x_values` numéricos alineados con `values`) y `forest` (requiere estimaciones, extremos `ci_low`/`ci_high` y `method`). Para otras figuras, buscar un creador de artefactos gráfico especializado en lugar de falsificar datos. Los errores se dibujan únicamente si se aportan extremos reales y `interval_label`; no llamar automáticamente «IC 95 %» a un intervalo no identificado. El PDF y el HTML incluyen pies; el Word editable conserva sus datos y marca las filas de encabezado como repetibles.
+Presentation is independent of citation style. Give each table and figure a number, a readable title, a traceable bibliographic source, and notes. When the author supplies original data, record units, `sample_size`, method, abbreviations, `interval_label`, and `statistical_note`. The editor **never invents values, percentages, sample sizes, confidence intervals, statistical significance, or affiliations** to fill visual space.
 
-Este proceso deja documentos maquetados para **revisión editorial**, pero no afirma aceptación, revisión por pares, verificación independiente de datos o conformidad automática con una revista concreta. Antes del envío, comprobar la guía vigente de autores, ética, consentimiento, autoría, palabras máximas, resumen estructurado, tablas/figuras como archivos independientes y la revisión humana final.
+Supported charts are `bar`, `horizontal_bar`, `line`, `scatter` (requires numeric `x_values` aligned with `values`), and `forest` (requires estimates, `ci_low`/`ci_high` bounds, and `method`). For other figures, use a specialized graphics tool rather than fabricating data. Draw error bars only with real bounds and an `interval_label`; do not assume an unidentified interval is a “95% CI.” PDF and HTML include captions; editable Word preserves the data and marks header rows to repeat.
 
+The output is laid out for **editorial review**; it does not imply acceptance, peer review, independent data verification, or automatic compliance with a specific journal. Before submission, check the current author guidelines, ethics, consent, authorship, word limits, structured abstract, separate table and figure files, and final human review.

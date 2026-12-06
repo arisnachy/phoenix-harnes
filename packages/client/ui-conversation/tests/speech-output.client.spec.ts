@@ -58,18 +58,25 @@ describe('speech output adapter', () => {
     expect(states).toEqual(['speaking', 'idle'])
   })
 
-  it('speaks cleaned conversational text with the best matching natural voice and cadence', () => {
+  it('speaks both cleaned conversational segments with natural voice and cadence', () => {
     const { value, speak } = scope()
-    const output = createSpeechOutput(() => {}, 'es-DO', value)
+    const onState = vi.fn()
+    const output = createSpeechOutput(onState, 'es-DO', value)
 
     output.speak('# Hola **Phoenix**. [Abre el panel](https://example.com)')
 
-    const utterance = speak.mock.calls[0]?.[0]
-    expect(utterance?.text).toBe('Hola Phoenix. Abre el panel')
-    expect(utterance?.voice?.name).toBe('Natural Spanish')
-    expect(utterance?.rate).toBe(0.97)
-    expect(utterance?.pitch).toBe(1)
-    expect(utterance?.volume).toBe(0.98)
+    const utterances = speak.mock.calls.map(([utterance]) => utterance)
+    expect(utterances.map(utterance => utterance.text)).toEqual(['Hola Phoenix.', 'Abre el panel'])
+    for (const utterance of utterances) {
+      expect(utterance.voice?.name).toBe('Natural Spanish')
+      expect(utterance.rate).toBe(0.97)
+      expect(utterance.pitch).toBe(1)
+      expect(utterance.volume).toBe(0.98)
+    }
+    utterances[0]?.onend?.()
+    expect(onState.mock.calls).toEqual([['speaking']])
+    utterances[1]?.onend?.()
+    expect(onState.mock.calls).toEqual([['speaking'], ['idle']])
   })
 
   it('starts a growing response at the first stable sentence and flushes the final tail', () => {

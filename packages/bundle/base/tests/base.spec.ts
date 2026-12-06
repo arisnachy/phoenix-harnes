@@ -63,9 +63,19 @@ describe('dsh-base bundle', () => {
     expect(rows.find(row => row.id === 'session-telemetry-otel')?.config?.['mode']).toEqual({
       __jsExpr: "process.env.DSH_TELEMETRY_MODE || 'DISABLED'",
     })
-    expect(rows.filter(row => row.id === 'subagent-codex')).toHaveLength(0)
+    // Native Codex owns account authorization even before a delegation preset is selected.
+    expect(rows.filter(row => row.id === 'subagent-codex')).toEqual([
+      { id: 'subagent-codex', name: '@phoenix-ai/dsh-subagent-codex' },
+    ])
+    expect(rows.filter(row => row.id === 'subagent-codex-auto-review')).toEqual([
+      {
+        id: 'subagent-codex-auto-review',
+        name: '@phoenix-ai/dsh-subagent-codex',
+        config: { providerName: 'codex-auto-review', permissionMode: 'approve-for-me' },
+      },
+    ])
     expect(rows.filter(row => row.id === 'subagent-claude-code')).toHaveLength(0)
-    expect(manifest.dependencies).not.toHaveProperty('@phoenix-ai/dsh-subagent-codex')
+    expect(manifest.dependencies).toHaveProperty('@phoenix-ai/dsh-subagent-codex', 'workspace:^')
     expect(manifest.dependencies).not.toHaveProperty('@phoenix-ai/dsh-subagent-claude-code')
     expect(manifest.dependencies).toHaveProperty('@phoenix-ai/dsh-mcp-connector-registry', 'workspace:^')
     expect(rows.find(row => row.id === 'agent-default-model')?.config).toEqual({
@@ -74,7 +84,10 @@ describe('dsh-base bundle', () => {
     })
     expect(rows.find(row => row.id === 'llm-pi-ai')?.config).toEqual({
       providers: {
+        'openai-codex': {},
         openrouter: { apiKeyEnv: 'OPENROUTER_API_KEY' },
+        google: { apiKeyEnv: 'GEMINI_API_KEY' },
+        'google-antigravity': {},
         'chatgpt-web': {},
       },
     })

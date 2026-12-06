@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-07-visual-intelligence-json-recovery.zh.md)
+
 ## Problem
 
 A real PHOENIX response on 2026-11-07 produced a fenced `visual_intelligence` object but surfaced a raw `generative-ui` code block rather than its interactive UI. The payload used `metrics[*].status:"normal"`, while the strict visual schema expects `"neutral"`. Generic fenced parsing also excluded `visual_intelligence` from its invalid-payload notice path, bare JSON discovery, and streaming draft suppression. This combination leaked rejected UI JSON as code to the user even though a later well-formed prompt rendered properly.

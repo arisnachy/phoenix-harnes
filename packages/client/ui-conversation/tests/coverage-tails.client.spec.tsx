@@ -22,7 +22,7 @@ describe('tails', () => {
     expect(() => { nodeApply(new Context()) }).not.toThrow()
   })
 
-  it('AssistantMarkdown renders localized safe reasoning status and unknown blocks as JSON fallback', () => {
+  it('AssistantMarkdown keeps reasoning out of prose and renders unknown blocks as JSON fallback', () => {
     const view = render(
       <AssistantMarkdown
         t={t}
@@ -35,9 +35,11 @@ describe('tails', () => {
         renderMessageImages={renderMessageImages}
       />,
     )
-    expect(view.getByText(zh['reasoning.title'])).toBeTruthy()
-    expect(view.getByText(zh['reasoning.hidden'])).toBeTruthy()
-    expect(view.queryByText('thinking hard')).toBeNull()
+    // ToolActivityFlow owns the safe status. Neither status nor raw reasoning
+    // should be duplicated inside the assistant's prose.
+    expect(view.queryByText(zh['reasoning.title'])).toBeNull()
+    expect(view.queryByText(zh['reasoning.hidden'])).toBeNull()
+    expect(view.queryByText(/thinking hard|second line/)).toBeNull()
     expect(view.getByText(/未知内容块/)).toBeTruthy()
     const stopped = render(
       <AssistantMarkdown

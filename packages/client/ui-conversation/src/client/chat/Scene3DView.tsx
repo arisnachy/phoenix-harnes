@@ -40,7 +40,7 @@ export interface Scene3DAnimation {
   readonly tracks: readonly {
     readonly node: string
     readonly property: 'position' | 'rotation' | 'size'
-    readonly keys: readonly {readonly time: number; readonly value: readonly [number,number,number]}[]
+    readonly keys: readonly { readonly time: number; readonly value: readonly [number,number,number] }[]
   }[]
 }
 export interface Scene3D {
@@ -54,8 +54,20 @@ export interface Scene3D {
   readonly camera?: 'perspective' | 'isometric' | 'front' | 'top'
 }
 type Vec3 = [number,number,number]
-type Face = { readonly vertices: readonly Vec3[]; readonly color: string; readonly alpha: number; readonly material?: Scene3DMaterial; readonly smoothNormals?: readonly Vec3[] }
-type Projected = { readonly points: readonly [number, number][]; readonly depth: number; readonly color: string; readonly alpha: number; readonly light: number }
+type Face = {
+  readonly vertices: readonly Vec3[]
+  readonly color: string
+  readonly alpha: number
+  readonly material?: Scene3DMaterial
+  readonly smoothNormals?: readonly Vec3[]
+}
+type Projected = {
+  readonly points: readonly [number, number][]
+  readonly depth: number
+  readonly color: string
+  readonly alpha: number
+  readonly light: number
+}
 
 const colorPattern = /^#[0-9a-f]{6}$/iu
 function vec(value: unknown, lo: number, hi: number): value is [number, number, number] {
@@ -82,21 +94,21 @@ function parseAnimations(value: unknown, nodes: readonly Scene3DNode[]): Scene3D
         || !Array.isArray(raw.keys) || raw.keys.length < 2 || raw.keys.length > 32) return undefined
       const property=raw.property as 'position'|'rotation'|'size'
       let previous=-1
-      const keys: Array<{time:number;value:[number,number,number]}>=[]
+      const keys: Array<{ time:number;value:[number,number,number] }>=[]
       for(const key of raw.keys){
         if(!record(key)||typeof key.time!=='number'||!Number.isFinite(key.time)
           ||key.time<0||key.time>item.duration||key.time<=previous
           ||!vec(key.value,property==='size'?.001:property==='rotation'?-360:-300,
             property==='rotation'?360:300))return undefined
         previous=key.time
-        keys.push({time:key.time,value:key.value})
+        keys.push({ time:key.time,value:key.value })
         total++
         if(total>3000)return undefined
       }
-      tracks.push({node:raw.node,property,keys})
+      tracks.push({ node:raw.node,property,keys })
     }
-    clips.push({name:typeof item.name==='string'?item.name.slice(0,80):'Animación',
-      duration:item.duration,loop:item.loop!==false,tracks})
+    clips.push({ name:typeof item.name==='string'?item.name.slice(0,80):'Animación',
+      duration:item.duration,loop:item.loop!==false,tracks })
   }
   return clips
 }
@@ -133,9 +145,9 @@ export function parseScene3D(value: unknown): Scene3D | undefined {
       material={
         ...Object.fromEntries(textureProps.filter(key=>typeof sourceMaterial[key]==='string')
           .map(key=>[key,sourceMaterial[key]])),
-        ...(typeof sourceMaterial.preset==='string'?{preset:sourceMaterial.preset.slice(0,40)}:{}),
-        ...(typeof sourceMaterial.baseColor==='string'?{baseColor:sourceMaterial.baseColor}:{}),
-        ...(typeof sourceMaterial.emissive==='string'?{emissive:sourceMaterial.emissive}:{}),
+        ...(typeof sourceMaterial.preset==='string'?{ preset:sourceMaterial.preset.slice(0,40) }:{}),
+        ...(typeof sourceMaterial.baseColor==='string'?{ baseColor:sourceMaterial.baseColor }:{}),
+        ...(typeof sourceMaterial.emissive==='string'?{ emissive:sourceMaterial.emissive }:{}),
         ...Object.fromEntries(numeric.filter(key=>typeof sourceMaterial[key]==='number')
           .map(key=>[key,sourceMaterial[key]])),
       }
@@ -148,9 +160,9 @@ export function parseScene3D(value: unknown): Scene3D | undefined {
       ...(typeof item.name === 'string' ? { name: item.name.slice(0,100) } : {}),
       ...(typeof item.objectId === 'string' && /^[a-z0-9_-]{1,64}$/iu.test(item.objectId) ? { objectId: item.objectId } : {}),
       ...(item.rotation === undefined ? {} : { rotation: item.rotation as [number, number, number] }),
-      ...(item.type==='mesh'?{vertices:vertices as number[]}:{}),
-      ...(material===undefined?{}:{material}),
-      ...(item.hidden===true?{hidden:true}:{}),
+      ...(item.type==='mesh'?{ vertices:vertices as number[] }:{}),
+      ...(material===undefined?{}:{ material }),
+      ...(item.hidden===true?{ hidden:true }:{}),
     })
   }
   const animations=value.animations===undefined?undefined:parseAnimations(value.animations,nodes)
@@ -160,9 +172,9 @@ export function parseScene3D(value: unknown): Scene3D | undefined {
     name: typeof value.name === 'string' ? value.name.slice(0,140) : 'Escena 3D',
     background: typeof value.background === 'string' && colorPattern.test(value.background) ? value.background : '#f7f2eb',
     nodes,
-    ...(animations===undefined?{}:{animations}),
-    ...(value.environment==='studio'||value.environment==='sunset'||value.environment==='daylight'?{environment:value.environment}:{}),
-    ...(value.camera==='perspective'||value.camera==='isometric'||value.camera==='front'||value.camera==='top'?{camera:value.camera}:{}),
+    ...(animations===undefined?{}:{ animations }),
+    ...(value.environment==='studio'||value.environment==='sunset'||value.environment==='daylight'?{ environment:value.environment }:{}),
+    ...(value.camera==='perspective'||value.camera==='isometric'||value.camera==='front'||value.camera==='top'?{ camera:value.camera }:{}),
   }
 }
 
@@ -174,8 +186,8 @@ export function sceneCharacterFacingYaw(scene: Scene3D): number | undefined {
     name.normalize('NFKD').replace(/[\u0300-\u036f]/gu,'').toLowerCase()
   const heads=scene.nodes.filter(node =>
     /\b(?:head|cabeza|rostro|face|cara)\b/u.test(normalized(node.name??'')))
-  if(heads.length!==1)return undefined
-  const head=heads[0]!
+  const [head] = heads
+  if (head === undefined || heads.length !== 1) return undefined
   const landmarks=scene.nodes.filter(node =>
     /\b(?:ojos?|eyes?|nariz|nose|bigotes?|mustache|moustache|boca|mouth)\b/u
       .test(normalized(node.name??'')))
@@ -192,22 +204,20 @@ export function sceneCharacterFacingYaw(scene: Scene3D): number | undefined {
 }
 
 const deg = Math.PI / 180
-function transform(vertex: Vec3, node: Scene3DNode): Vec3 {
-  let [x,y,z]: Vec3 = [vertex[0]*node.size[0],vertex[1]*node.size[1],vertex[2]*node.size[2]]
-  const [rx,ry,rz] = node.rotation ?? [0,0,0] as const
+function rotate([x, y, z]: Vec3, rotation: Scene3DNode['rotation']): Vec3 {
+  const [rx, ry, rz] = rotation ?? [0, 0, 0] as const
   const ax = rx * deg, ay = ry * deg, az = rz * deg
   ;[y,z] = [y*Math.cos(ax)-z*Math.sin(ax),y*Math.sin(ax)+z*Math.cos(ax)]
   ;[x,z] = [x*Math.cos(ay)+z*Math.sin(ay),-x*Math.sin(ay)+z*Math.cos(ay)]
   ;[x,y] = [x*Math.cos(az)-y*Math.sin(az),x*Math.sin(az)+y*Math.cos(az)]
+  return [x, y, z]
+}
+function transform(vertex: Vec3, node: Scene3DNode): Vec3 {
+  const [x, y, z] = rotate([vertex[0]*node.size[0],vertex[1]*node.size[1],vertex[2]*node.size[2]], node.rotation)
   return [x+node.position[0], y+node.position[1], z+node.position[2]]
 }
 function sphereNormal(point: Vec3, node: Scene3DNode): Vec3 {
-  let [x,y,z]:Vec3 = [point[0]/node.size[0],point[1]/node.size[1],point[2]/node.size[2]]
-  const [rx,ry,rz] = node.rotation ?? [0,0,0] as const
-  const ax=rx*deg,ay=ry*deg,az=rz*deg
-  ;[y,z]=[y*Math.cos(ax)-z*Math.sin(ax),y*Math.sin(ax)+z*Math.cos(ax)]
-  ;[x,z]=[x*Math.cos(ay)+z*Math.sin(ay),-x*Math.sin(ay)+z*Math.cos(ay)]
-  ;[x,y]=[x*Math.cos(az)-y*Math.sin(az),x*Math.sin(az)+y*Math.cos(az)]
+  const [x, y, z] = rotate([point[0]/node.size[0],point[1]/node.size[1],point[2]/node.size[2]], node.rotation)
   const length=Math.hypot(x,y,z)||1
   return [x/length,y/length,z/length]
 }
@@ -217,65 +227,51 @@ function torusNormal(point: Vec3,node:Scene3DNode):Vec3 {
     point[0]-.41*point[0]/radius,point[1],point[2]-.41*point[2]/radius,
   ],node)
 }
+function meshVertex(vertices: ArrayLike<number>, i: number): Vec3 | undefined {
+  const x = vertices[i], y = vertices[i + 1], z = vertices[i + 2]
+  return x === undefined || y === undefined || z === undefined ? undefined : [x, y, z]
+}
 function mesh(node: Scene3DNode): Face[] {
   if(node.hidden===true)return []
   const faces: Vec3[][] = []
-  if(node.type==='sphere'){
-    const vertices = sphereTriangles()
-    for(let i=0;i<vertices.length;i+=9){
-      faces.push([
-        [vertices[i]!,vertices[i+1]!,vertices[i+2]!],
-        [vertices[i+3]!,vertices[i+4]!,vertices[i+5]!],
-        [vertices[i+6]!,vertices[i+7]!,vertices[i+8]!],
-      ])
-    }
-  } else if(node.type==='torus'){
-    const vertices = torusTriangles()
-    for(let i=0;i<vertices.length;i+=9){
-      faces.push([
-        [vertices[i]!,vertices[i+1]!,vertices[i+2]!],
-        [vertices[i+3]!,vertices[i+4]!,vertices[i+5]!],
-        [vertices[i+6]!,vertices[i+7]!,vertices[i+8]!],
-      ])
-    }
-  } else if(node.type==='mesh'&&node.vertices!==undefined){
-    for(let i=0;i<node.vertices.length;i+=9){
-      faces.push([
-        [node.vertices[i]!,node.vertices[i+1]!,node.vertices[i+2]!],
-        [node.vertices[i+3]!,node.vertices[i+4]!,node.vertices[i+5]!],
-        [node.vertices[i+6]!,node.vertices[i+7]!,node.vertices[i+8]!],
-      ])
+  const triangles = node.type === 'sphere' ? sphereTriangles()
+    : node.type === 'torus' ? torusTriangles()
+      : node.type === 'mesh' ? node.vertices : undefined
+  if (triangles !== undefined) {
+    for (let i = 0; i < triangles.length; i += 9) {
+      const a = meshVertex(triangles, i), b = meshVertex(triangles, i + 3), c = meshVertex(triangles, i + 6)
+      if (a !== undefined && b !== undefined && c !== undefined) faces.push([a, b, c])
     }
   } else {
-  const quad=(a: Vec3,b: Vec3,c:Vec3,d:Vec3)=>{faces.push([a,b,c,d])}
-  if (node.type === 'box') {
-    const v:Vec3[]=[[-.5,-.5,-.5],[.5,-.5,-.5],[.5,.5,-.5],[-.5,.5,-.5],
-      [-.5,-.5,.5],[.5,-.5,.5],[.5,.5,.5],[-.5,.5,.5]]
-    for (const ids of [[4,5,6,7],[1,0,3,2],[0,4,7,3],[5,1,2,6],[3,7,6,2],[0,1,5,4]]) {
-      quad(v[ids[0]!]!,v[ids[1]!]!,v[ids[2]!]!,v[ids[3]!]!)
+    const quad=(a: Vec3,b: Vec3,c:Vec3,d:Vec3)=>{faces.push([a,b,c,d])}
+    if (node.type === 'box') {
+      const v=[[-.5,-.5,-.5],[.5,-.5,-.5],[.5,.5,-.5],[-.5,.5,-.5],
+        [-.5,-.5,.5],[.5,-.5,.5],[.5,.5,.5],[-.5,.5,.5]] satisfies [Vec3, Vec3, Vec3, Vec3, Vec3, Vec3, Vec3, Vec3]
+      for (const [a, b, c, d] of [[4,5,6,7],[1,0,3,2],[0,4,7,3],[5,1,2,6],[3,7,6,2],[0,1,5,4]] as const) {
+        quad(v[a], v[b], v[c], v[d])
+      }
+    } else {
+      const slices=32
+      for(let i=0;i<slices;i++){
+        const a=2*Math.PI*i/slices,b=2*Math.PI*(i+1)/slices
+        const bottom=.5,top=node.type==='cone'?0:.5
+        const lo:Vec3=[Math.cos(a)*bottom,-.5,Math.sin(a)*bottom]
+        const lo2:Vec3=[Math.cos(b)*bottom,-.5,Math.sin(b)*bottom]
+        const hi:Vec3=[Math.cos(a)*top,.5,Math.sin(a)*top]
+        const hi2:Vec3=[Math.cos(b)*top,.5,Math.sin(b)*top]
+        if(node.type==='cone')faces.push([lo,lo2,hi])
+        else quad(lo,lo2,hi2,hi)
+        if(node.type!=='cone')faces.push([[0,.5,0],hi,hi2])
+        faces.push([[0,-.5,0],lo2,lo])
+      }
     }
-  } else {
-    const slices=32
-    for(let i=0;i<slices;i++){
-      const a=2*Math.PI*i/slices,b=2*Math.PI*(i+1)/slices
-      const bottom=.5,top=node.type==='cone'?0:.5
-      const lo:Vec3=[Math.cos(a)*bottom,-.5,Math.sin(a)*bottom]
-      const lo2:Vec3=[Math.cos(b)*bottom,-.5,Math.sin(b)*bottom]
-      const hi:Vec3=[Math.cos(a)*top,.5,Math.sin(a)*top]
-      const hi2:Vec3=[Math.cos(b)*top,.5,Math.sin(b)*top]
-      if(node.type==='cone')faces.push([lo,lo2,hi])
-      else quad(lo,lo2,hi2,hi)
-      if(node.type!=='cone')faces.push([[0,.5,0],hi,hi2])
-      faces.push([[0,-.5,0],lo2,lo])
-    }
-  }
   }
   return faces.map(vertices => ({
     vertices: vertices.map(point => transform(point,node)), color:node.material?.baseColor??node.color,
-    ...(node.type==='sphere'?{smoothNormals:vertices.map(point=>sphereNormal(point,node))}
-      :node.type==='torus'?{smoothNormals:vertices.map(point=>torusNormal(point,node))}:{}),
+    ...(node.type==='sphere'?{ smoothNormals:vertices.map(point=>sphereNormal(point,node)) }
+      :node.type==='torus'?{ smoothNormals:vertices.map(point=>torusNormal(point,node)) }:{}),
     alpha: node.material?.opacity??(/cristal|acristalad|glass|window/iu.test(node.name ?? '') ? .77 : 1),
-    ...(node.material===undefined?{}:{material:node.material}),
+    ...(node.material===undefined?{}:{ material:node.material }),
   }))
 }
 const cross=(a:Vec3,b:Vec3):Vec3=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
@@ -284,8 +280,8 @@ function lighting(vertices: readonly Vec3[],material:Scene3DMaterial|undefined,e
   if(a===undefined||b===undefined||c===undefined)return 1
   const n=cross([b[0]-a[0],b[1]-a[1],b[2]-a[2]],[c[0]-a[0],c[1]-a[1],c[2]-a[2]])
   const len=Math.hypot(...n)||1
-  const sun=environment==='sunset'?[-.72,.51,.47]:environment==='daylight'?[.15,.95,.3]:[-.35,.84,.4]
-  const d=(n[0]*sun[0]!+n[1]*sun[1]!+n[2]*sun[2]!)/len
+  const sun: Vec3=environment==='sunset'?[-.72,.51,.47]:environment==='daylight'?[.15,.95,.3]:[-.35,.84,.4]
+  const d=(n[0]*sun[0]+n[1]*sun[1]+n[2]*sun[2])/len
   const light=Math.max(0,d)
   const roughness=material?.roughness??.75
   const specular=Math.pow(light,2+18*(1-roughness))*(.12+(material?.metallic??0)*.24+(material?.clearcoat??0)*.16)
@@ -295,31 +291,36 @@ function shade(value:string, factor:number):string {
   const channels=[1,3,5].map(i=>Math.min(255,Math.max(0,Math.round(parseInt(value.slice(i,i+2),16)*factor))))
   return `rgb(${channels.join(',')})`
 }
-function sceneBounds(scene:Scene3D): {center:Vec3; radius:number} {
+function sceneBounds(scene:Scene3D): { center:Vec3; radius:number } {
   const mins:Vec3=[Infinity,Infinity,Infinity], maxs:Vec3=[-Infinity,-Infinity,-Infinity]
   for(const node of scene.nodes){
     if(node.hidden===true)continue
     if(node.type==='mesh'||node.type==='torus'){
       const vertices = node.type==='torus'?torusTriangles():node.vertices??[]
       for(let i=0;i<vertices.length;i+=3){
-        const p=transform([vertices[i]!,vertices[i+1]!,vertices[i+2]!],node)
-        for(let axis=0;axis<3;axis++){mins[axis]=Math.min(mins[axis]!,p[axis]!);maxs[axis]=Math.max(maxs[axis]!,p[axis]!)}
+        const vertex = meshVertex(vertices, i)
+        if (vertex === undefined) continue
+        const p = transform(vertex, node)
+        for (const axis of [0, 1, 2] as const) {
+          mins[axis] = Math.min(mins[axis], p[axis])
+          maxs[axis] = Math.max(maxs[axis], p[axis])
+        }
       }
     }else{
-      for(let axis=0;axis<3;axis++){
-        const pos=node.position[axis]!,size=node.size[axis]!
-        mins[axis]=Math.min(mins[axis]!,pos-size/2)
-        maxs[axis]=Math.max(maxs[axis]!,pos+size/2)
+      for (const axis of [0, 1, 2] as const){
+        const pos=node.position[axis],size=node.size[axis]
+        mins[axis]=Math.min(mins[axis],pos-size/2)
+        maxs[axis]=Math.max(maxs[axis],pos+size/2)
       }
     }
   }
-  if(!Number.isFinite(mins[0]!))return {center:[0,0,0],radius:2}
+  if(!Number.isFinite(mins[0]))return { center:[0,0,0],radius:2 }
   const center:Vec3=[(mins[0]+maxs[0])/2,(mins[1]+maxs[1])/2,(mins[2]+maxs[2])/2]
-  return {center,radius:Math.max(2,Math.hypot(maxs[0]-mins[0],maxs[1]-mins[1],maxs[2]-mins[2])*.62)}
+  return { center,radius:Math.max(2,Math.hypot(maxs[0]-mins[0],maxs[1]-mins[1],maxs[2]-mins[2])*.62) }
 }
 
 function paint(canvas:HTMLCanvasElement,scene:Scene3D,faces:readonly Face[],
-  bounds:{center:Vec3;radius:number},yaw:number,pitch:number,zoom:number,pan:[number,number]):void{
+  bounds:{ center:Vec3;radius:number },yaw:number,pitch:number,zoom:number,pan:[number,number]):void{
   if(drawWebGLScene(canvas,faces,bounds,scene.background,yaw,pitch,zoom,pan))return
   const ctx=canvas.getContext('2d')
   if(ctx===null)return
@@ -353,10 +354,10 @@ function paint(canvas:HTMLCanvasElement,scene:Scene3D,faces:readonly Face[],
     const d=project([bounds.center[0]+bounds.radius,ground,bounds.center[2]+i*bounds.radius/10])
     ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.moveTo(c[0],c[1]);ctx.lineTo(d[0],d[1]);ctx.stroke()
   }
-  const projected:Projected[]=faces.map(face=>{
+  const projected:Projected[]=faces.map((face)=>{
     const v=face.vertices.map(project)
-    return {points:v.map(p=>[p[0],p[1]]),depth:v.reduce((sum,p)=>sum+p[2],0)/v.length,
-      color:face.color,alpha:face.alpha,light:lighting(face.vertices,face.material,scene.environment)}
+    return { points:v.map(p=>[p[0],p[1]]),depth:v.reduce((sum,p)=>sum+p[2],0)/v.length,
+      color:face.color,alpha:face.alpha,light:lighting(face.vertices,face.material,scene.environment) }
   })
   projected.sort((a,b)=>a.depth-b.depth)
   for(const face of projected){
@@ -390,8 +391,8 @@ export function Scene3DView({ spec, expanded = false }: { readonly spec: unknown
     }
   },[spec])
   const canvas=useRef<HTMLCanvasElement>(null)
-  const drag=useRef<{x:number;y:number;button:number}|null>(null)
-  const angle=useRef({yaw:-.65,pitch:.38,zoom:1,pan:[0,0] as [number,number]})
+  const drag=useRef<{ x:number;y:number;button:number }|null>(null)
+  const angle=useRef({ yaw:-.65,pitch:.38,zoom:1,pan:[0,0] as [number,number] })
   const [autoRotate,setAutoRotate]=useState(false)
   const [playingAnimation,setPlayingAnimation]=useState(false)
   const [selectedAnimation,setSelectedAnimation]=useState(0)
@@ -453,7 +454,7 @@ export function Scene3DView({ spec, expanded = false }: { readonly spec: unknown
     })
   }
   const save=(extension:string,content:string|Uint8Array,type:string):void=>{
-    const blob=new Blob([content as BlobPart],{type})
+    const blob=new Blob([content as BlobPart],{ type })
     const url=URL.createObjectURL(blob)
     const anchor=document.createElement('a')
     anchor.href=url;anchor.download=(scene.name||'phoenix-3d').replace(/[^a-z0-9_-]+/giu,'-')+extension
@@ -474,15 +475,15 @@ export function Scene3DView({ spec, expanded = false }: { readonly spec: unknown
   }
   const preset=(name:'glass'|'wood'|'concrete'|'metal'|'water'|'foliage'):void=>{
     const presets:Record<typeof name,Scene3DMaterial>={
-      glass:{preset:'glass',baseColor:'#b5d8d6',roughness:.08,metallic:0,opacity:.55,transmission:.85},
-      wood:{preset:'wood',baseColor:'#a67a4b',roughness:.82,metallic:0},
-      concrete:{preset:'concrete',baseColor:'#d6d0c8',roughness:.9,metallic:0},
-      metal:{preset:'metal',baseColor:'#aeb8be',roughness:.22,metallic:.95,clearcoat:.55},
-      water:{preset:'water',baseColor:'#41b9b8',roughness:.08,metallic:0,opacity:.76,transmission:.35},
-      foliage:{preset:'foliage',baseColor:'#54875b',roughness:.96,metallic:0},
+      glass:{ preset:'glass',baseColor:'#b5d8d6',roughness:.08,metallic:0,opacity:.55,transmission:.85 },
+      wood:{ preset:'wood',baseColor:'#a67a4b',roughness:.82,metallic:0 },
+      concrete:{ preset:'concrete',baseColor:'#d6d0c8',roughness:.9,metallic:0 },
+      metal:{ preset:'metal',baseColor:'#aeb8be',roughness:.22,metallic:.95,clearcoat:.55 },
+      water:{ preset:'water',baseColor:'#41b9b8',roughness:.08,metallic:0,opacity:.76,transmission:.35 },
+      foliage:{ preset:'foliage',baseColor:'#54875b',roughness:.96,metallic:0 },
     }
     const material=presets[name]
-    edit(node=>({...node,color:material.baseColor??node.color,material}))
+    edit(node=>({ ...node,color:material.baseColor??node.color,material }))
   }
   return <section className={css.root} data-phoenix-scene3d="interactive" data-scene-node-count={scene.nodes.length}>
     <div className={css.toolbar}>
@@ -492,19 +493,19 @@ export function Scene3DView({ spec, expanded = false }: { readonly spec: unknown
           aria-label="Acercar modelo 3D">+</button>
         <button type="button" onClick={()=>update(()=>{angle.current.zoom=Math.max(.2,angle.current.zoom/1.25)})}
           aria-label="Alejar modelo 3D">−</button>
-        <button type="button" onClick={()=>update(()=>{angle.current={yaw:facingYaw===undefined?-.65:facingYaw-.24,pitch:facingYaw===undefined?.38:.2,zoom:1,pan:[0,0]}})}>Restablecer</button>
+        <button type="button" onClick={()=>update(()=>{angle.current={ yaw:facingYaw===undefined?-.65:facingYaw-.24,pitch:facingYaw===undefined?.38:.2,zoom:1,pan:[0,0] }})}>Restablecer</button>
         <button type="button" aria-pressed={autoRotate} onClick={()=>setAutoRotate(value=>!value)}>
           {autoRotate?'Pausar':'Girar'}</button>
         <button type="button" onClick={()=>update(()=>{angle.current.yaw=facingYaw??0;angle.current.pitch=0;angle.current.pan=[0,0]})}>Frente</button>
         <button type="button" onClick={()=>update(()=>{angle.current.yaw=0;angle.current.pitch=1.48;angle.current.pan=[0,0]})}>Planta</button>
         <button type="button" onClick={()=>update(()=>{angle.current.yaw=(facingYaw??-.235)-.55;angle.current.pitch=.615})}>Isométrica</button>
         <label className={css.cameraControl}>Luz <select aria-label="Iluminación del modelo 3D" value={scene.environment??'studio'}
-          onChange={event=>setScene(current=>current===undefined?current:{...current,environment:event.target.value as 'studio'|'sunset'|'daylight'})}>
+          onChange={event=>setScene(current=>current===undefined?current:{ ...current,environment:event.target.value as 'studio'|'sunset'|'daylight' })}>
           <option value="studio">Estudio</option><option value="sunset">Atardecer</option><option value="daylight">Día</option>
         </select></label>
         {scene.animations!==undefined && <label className={css.cameraControl}>Clip
           <select aria-label="Animación 3D" value={selectedAnimation}
-            onChange={event=>{setSelectedAnimation(Number(event.target.value));animationTime.current=0}}>
+            onChange={(event)=>{setSelectedAnimation(Number(event.target.value));animationTime.current=0}}>
             {scene.animations.map((animation,index)=><option key={index} value={index}>{animation.name}</option>)}
           </select></label>}
         {clip!==undefined && <button type="button" aria-pressed={playingAnimation}
@@ -513,12 +514,12 @@ export function Scene3DView({ spec, expanded = false }: { readonly spec: unknown
       </div>
     </div>
     <canvas ref={canvas} className={expanded?css.canvasLarge:css.canvas} aria-label={`Modelo tridimensional manipulable: ${scene.name}`}
-      onPointerDown={event=>{event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current={x:event.clientX,y:event.clientY,button:event.button}}}
-      onPointerMove={event=>{
+      onPointerDown={(event)=>{event.currentTarget.setPointerCapture(event.pointerId)
+        drag.current={ x:event.clientX,y:event.clientY,button:event.button }}}
+      onPointerMove={(event)=>{
         const point=drag.current;if(point===null)return
         const dx=event.clientX-point.x,dy=event.clientY-point.y
-        drag.current={...point,x:event.clientX,y:event.clientY}
+        drag.current={ ...point,x:event.clientX,y:event.clientY }
         update(()=>{
           if(point.button===2||event.shiftKey){
             angle.current.pan[0]+=dx;angle.current.pan[1]+=dy
@@ -528,19 +529,22 @@ export function Scene3DView({ spec, expanded = false }: { readonly spec: unknown
           }
         })
       }}
-      onPointerUp={event=>{drag.current=null;if(event.currentTarget.hasPointerCapture(event.pointerId))
+      onPointerUp={(event)=>{drag.current=null;if(event.currentTarget.hasPointerCapture(event.pointerId))
         event.currentTarget.releasePointerCapture(event.pointerId)}}
       onPointerCancel={()=>{drag.current=null}}
       onContextMenu={event=>event.preventDefault()}
-      onWheel={event=>{event.preventDefault();update(()=>{angle.current.zoom=Math.max(.2,Math.min(6,angle.current.zoom*(event.deltaY>0?.91:1.1)))})}}
+      onWheel={(event) => {
+        event.preventDefault()
+        update(() => { angle.current.zoom = Math.max(.2, Math.min(6, angle.current.zoom * (event.deltaY > 0 ? .91 : 1.1))) })
+      }}
     />
-    <div className={css.actions} style={{padding:'0 12px 8px',justifyContent:'flex-end'}}>
+    <div className={css.actions} style={{ padding:'0 12px 8px',justifyContent:'flex-end' }}>
       <button type="button" onClick={()=>save('.scene3d.json',JSON.stringify(scene,null,2),'application/json')}>JSON</button>
       <button type="button" onClick={()=>{try{save('.gltf',exportSceneGLTF(scene),'model/gltf+json')}catch(error){setProblem(String(error))}}}>Exportar glTF</button>
       <button type="button" onClick={()=>{try{save('.glb',exportSceneGLB(scene),'model/gltf-binary')}catch(error){setProblem(String(error))}}}>Exportar GLB</button>
       <button type="button" onClick={()=>picker.current?.click()}>Importar 3D</button>
       <input ref={picker} className={css.hiddenInput} type="file" accept=".glb,.gltf,.json,.scene3d.json"
-        aria-label="Importar modelo GLB glTF o JSON" onChange={event=>{
+        aria-label="Importar modelo GLB glTF o JSON" onChange={(event)=>{
           const file=event.currentTarget.files?.[0];event.currentTarget.value=''
           if(file!==undefined)void importFile(file).catch(error=>setProblem(error instanceof Error?error.message:'No se pudo importar el modelo.'))
         }}/>
@@ -550,29 +554,32 @@ export function Scene3DView({ spec, expanded = false }: { readonly spec: unknown
         {scene.nodes.map((node,i)=><option key={i} value={i}>{node.name??node.type} · {i+1}</option>)}
       </select></label>
       <label>Color <input aria-label="Color de pieza" type="color" value={selectedNode.color}
-        onChange={e=>edit(node=>({...node,color:e.target.value,material:{...node.material,baseColor:e.target.value}}))}/></label>
+        onChange={e=>edit(node=>({ ...node,color:e.target.value,material:{ ...node.material,baseColor:e.target.value } }))}/></label>
       <div className={css.actions}>
         {(['glass','wood','concrete','metal','water','foliage'] as const).map(name=>
           <button key={name} type="button" onClick={()=>preset(name)}>{name}</button>)}
       </div>
       <div className={css.actions}>
         {(['x','y','z'] as const).map((axis,i)=><button key={axis} type="button" onClick={()=>
-          edit(node=>({...node,position:node.position.map((v,j)=>j===i?Math.round((v+.5)*2)/2:v) as [number,number,number]}))}>
+          edit(node=>({ ...node,position:node.position.map((v,j)=>j===i?Math.round((v+.5)*2)/2:v) as [number,number,number] }))}>
           Mover {axis.toUpperCase()} +0.5</button>)}
-        <button type="button" onClick={()=>edit(node=>({...node,rotation:[
+        <button type="button" onClick={()=>edit(node=>({ ...node,rotation:[
           node.rotation?.[0]??0,((node.rotation?.[1]??0)+15)%360,node.rotation?.[2]??0,
-        ]}))}>Girar pieza 15°</button>
-        <button type="button" onClick={()=>edit(node=>({...node,hidden:node.hidden!==true}))}>
+        ] }))}>Girar pieza 15°</button>
+        <button type="button" onClick={()=>edit(node=>({ ...node,hidden:node.hidden!==true }))}>
           {selectedNode.hidden?'Mostrar':'Ocultar'}</button>
         <button type="button" disabled={scene.nodes.length>=150} onClick={()=>setScene(current=>
-          current===undefined||current.nodes.length>=150?current:{...current,nodes:[...current.nodes,{
+          current===undefined||current.nodes.length>=150?current:{ ...current,nodes:[...current.nodes,{
             ...selectedNode,name:(selectedNode.name??'Pieza')+' copia',
             position:[selectedNode.position[0]+1,selectedNode.position[1],selectedNode.position[2]],
-          }]})}>Duplicar</button>
+          }] })}>Duplicar</button>
       </div>
       <p>Edición básica · traslación con ajuste de 0,5 m · parámetros PBR exportables.</p>
     </div>}
     {problem!==''&&<p role="alert" className={css.error}>{problem}</p>}
-    <div className={css.help}>Arrastra para girar · Rueda para zoom · Mayús + arrastrar para mover · Exporta GLB/glTF/JSON e importa tus modelos para reutilizarlos en apps</div>
+    <div className={css.help}>
+      {'Arrastra para girar · Rueda para zoom · Mayús + arrastrar para mover · '
+        + 'Exporta GLB/glTF/JSON e importa tus modelos para reutilizarlos en apps'}
+    </div>
   </section>
 }

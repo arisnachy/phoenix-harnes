@@ -39,11 +39,6 @@ export async function mockServer(script: {
   let closedResponses = 0
   const responseClosed = Promise.withResolvers<undefined>()
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
-    // A provider wire that probes WebSocket streaming first (pi-ai's Codex
-    // dialect) gets its handshake destroyed, which is the same "no websocket
-    // here" signal the real internet gives and drives its documented SSE
-    // fallback instead of leaving the probe's socket open.
-    server.on('upgrade', (_upgradeRequest: IncomingMessage, socket) => { socket.destroy() })
     response.on('close', () => {
       closedResponses += 1
       responseClosed.resolve(undefined)
@@ -82,6 +77,9 @@ export async function mockServer(script: {
       writeNext()
     })
   })
+  // Reject WebSocket probes before the first request so they cannot consume
+  // an SSE fixture or be captured as a model payload. Register once per server.
+  server.on('upgrade', (_upgradeRequest: IncomingMessage, socket) => { socket.destroy() })
   servers.push(server)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()

@@ -10,12 +10,12 @@ import type { ResearchOutcome, ResearchPlan } from './research.ts'
 import { assessResearchRelevance, isBlockedResearchBody, normalizeResearchText,
   readableResearchExcerpt, researchFocus } from './research-relevance.ts'
 
-/** Preserved user objective and explicit coverage request. */
 /** Dependency-injected planner keeps execution independent from tool registration. */
 export type InvestigationPlanner = (question: string, domain?: string, batch?: number) => ResearchPlan
 /** Existing search provider and its relevance gate; no duplicate HTTP implementation. */
 export type InvestigationSearcher = (ctx: Pick<Context,'web'>, plan: ResearchPlan, max: number, signal: AbortSignal) => Promise<ResearchOutcome>
 
+/** Preserved user objective and explicit coverage request. */
 export interface InvestigationInput {
   readonly question: string
   readonly domain?: string
@@ -38,8 +38,21 @@ export interface InvestigationDocument {
   readonly quote?: string
   /** Hash of the bounded rendered text, used to detect mirrored content. */
   readonly contentSha256?: string
+  /** Publisher of the document actually read after any governed redirects. */
+  readonly evidenceOwner?: string
   readonly detail?: string
 }
+
+/** Internally, a relevant read always has both corroboration keys. */
+type InspectedDocument = (
+  InvestigationDocument & {
+    readonly status: 'read_relevant'
+    readonly evidenceOwner: string
+    readonly contentSha256: string
+  }
+) | (InvestigationDocument & {
+  readonly status: Exclude<InvestigationDocument['status'], 'read_relevant' | 'not_checked'>
+})
 
 /** Inspectable output: links, read evidence, failures and next steps never conflated. */
 export interface InvestigationReport {
@@ -69,8 +82,13 @@ export interface InvestigationReport {
 }
 
 function safeDetail(error: unknown): string {
-  const value = error instanceof Error ? error.message : String(error)
-  return value.replace(/[\r\n\t]/gu, ' ').slice(0, 180)
+  try {
+    const value = error instanceof Error ? error.message : String(error)
+    return value.replace(/[\r\n\t]/gu, ' ').slice(0, 180)
+  } catch {
+    // A provider may reject with a value that cannot be converted to text.
+    return 'Source could not be read.'
+  }
 }
 function sourceKey(url: string): string {
   try { const parsed = new URL(url); parsed.hash = ''; return parsed.toString() }
@@ -111,20 +129,42 @@ function hasReadableSubject(question: string, url: string, excerpt: string): boo
 }
 
 /**
+ * Bound the wait even when a transport ignores the signal it receives. Keep
+ * its rejection observed after abort, and remove listeners after each wait.
+ */
+async function waitForResearchWork<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted()
+  return new Promise<T>((resolve, reject) => {
+    const stopWaiting = () => { reject(signal.reason) }
+    signal.addEventListener('abort', stopWaiting, { once: true })
+    void Promise.resolve().then(() => {
+      signal.throwIfAborted()
+      return work()
+    }).then((result) => {
+      signal.removeEventListener('abort', stopWaiting)
+      resolve(result)
+    }, (error: unknown) => {
+      signal.removeEventListener('abort', stopWaiting)
+      reject(error)
+    })
+  })
+}
+
+/**
  * Read a ranked lead through the safe existing HTTP(S) fetch provider.
  * @param ctx - PHOENIX web service preserving robots, SSRF and cancellation policy.
  * @param question - Original user objective for body relevance checks.
  * @param source - Ranked search lead, not yet evidence.
  * @param signal - Cooperative cancellation.
- * @returns Evidence with an honest retrieval classification.
+ * @returns Evidence with an honest classification, or undefined if cancelled before completing the read.
  */
 async function readLead(
   ctx: Pick<Context, 'web'>, question: string,
   source: InvestigationDocument, signal: AbortSignal,
-): Promise<InvestigationDocument> {
-  if (signal.aborted) throw signal.reason ?? new Error('Research cancelled')
+): Promise<InspectedDocument | undefined> {
   try {
-    const result = await ctx.web.fetch({ url: source.url }, signal)
+    const result = await waitForResearchWork(signal, () => ctx.web.fetch({ url: source.url }, signal))
+    signal.throwIfAborted()
     const accessedAt = new Date().toISOString()
     if (result.statusCode === 403 || result.statusCode === 429 || result.statusCode === 503) {
       return { ...source, status: 'challenge', httpStatus: result.statusCode, accessedAt,
@@ -149,11 +189,11 @@ async function readLead(
         detail: 'The retrieved text does not establish topical relevance; discarded from evidence.' }
     }
     return { ...source, status: 'read_relevant', httpStatus: result.statusCode, accessedAt,
-      excerpt, quote: excerpt.slice(0, 280),
+      excerpt, quote: excerpt.slice(0, 280), evidenceOwner: sourceOwner(result.url),
       contentSha256: createHash('sha256').update(content, 'utf8').digest('hex'),
       ...(result.truncated ? { detail: 'Source was truncated: verify full text before quoting conclusions.' } : {}) }
   } catch (error) {
-    if (signal.aborted) throw signal.reason ?? error
+    if (signal.aborted) return undefined
     const detail = safeDetail(error)
     return { ...source,
       status: /(?:WEB_ROBOTS_|CAPTCHA|WEB_PROVIDER_RATE_LIMIT|challenge)/iu.test(detail)
@@ -189,15 +229,15 @@ export async function investigateResearch(
   const outcomes: ResearchOutcome[] = []
   const seen = new Set<string>()
   const leads: InvestigationDocument[] = []
-  const inspected = new Map<string, InvestigationDocument>()
+  const inspected = new Map<string, InspectedDocument>()
   const blockedHosts = new Set<string>()
   const attemptsByHost = new Map<string, number>()
 
   /** Rank an unvisited result while preferring independently owned domains. */
   const candidates = (): InvestigationDocument[] => {
     const currentlyRead = new Set([...inspected.values()]
-      .filter(doc => doc.status === 'read_relevant').map(doc => sourceOwner(doc.url)))
-    return leads.filter(lead => {
+      .flatMap(doc => doc.evidenceOwner === undefined ? [] : [doc.evidenceOwner]))
+    return leads.filter((lead) => {
       const host = sourceOwner(lead.url)
       return !inspected.has(lead.url) && !blockedHosts.has(host)
         && (attemptsByHost.get(host) ?? 0) < 2
@@ -211,39 +251,52 @@ export async function investigateResearch(
     })
   }
 
-  /** Count distinct hosts with distinct bodies; duplicated syndication is not corroboration. */
+  /** Count evidence groups linked by a publisher or shared content, regardless of read order. */
   const independent = (): { count: number; duplicates: number } => {
-    const countedOwners = new Set<string>()
-    const allReadBodies = new Set<string>()
-    let count = 0
+    const ownerRoots = new Map<string, string>()
+    const firstOwnerByBody = new Map<string, string>()
     let duplicates = 0
+
+    const root = (owner: string): string => {
+      let current = owner
+      for (;;) {
+        const parent = ownerRoots.get(current)
+        if (parent === undefined || parent === current) return current
+        current = parent
+      }
+    }
+
     for (const doc of inspected.values()) {
       if (doc.status !== 'read_relevant') continue
-      const host = sourceOwner(doc.url)
-      const duplicate = doc.contentSha256 !== undefined && allReadBodies.has(doc.contentSha256)
-      if (duplicate) duplicates++
-      // Every document fingerprint is tracked, even when its host was already
-      // counted; syndication of the second article must still be detected.
-      if (doc.contentSha256 !== undefined) allReadBodies.add(doc.contentSha256)
-      if (countedOwners.has(host) || duplicate) continue
-      countedOwners.add(host)
-      count++
+      const owner = doc.evidenceOwner
+      if (!ownerRoots.has(owner)) ownerRoots.set(owner, owner)
+      const body = doc.contentSha256
+      const firstOwner = firstOwnerByBody.get(body)
+      if (firstOwner === undefined) {
+        firstOwnerByBody.set(body, owner)
+      } else {
+        duplicates++
+        // A publisher and a mirror are one corroboration group even if another
+        // article from that publisher was seen before the shared article.
+        ownerRoots.set(root(owner), root(firstOwner))
+      }
     }
-    return { count, duplicates }
+    return { count: new Set([...ownerRoots.keys()].map(root)).size, duplicates }
   }
 
   // Search a small batch, inspect its best independent candidates, then widen
   // only if accessible evidence remains weak. This avoids spending the entire
   // budget on a blocked SERP or six pages from the same host.
   for (let batch = 0; batch < maxBatches; batch++) {
-    if (signal.aborted) throw signal.reason ?? new Error('Research cancelled')
+    signal.throwIfAborted()
     if (budgetSignal.aborted) { budgetExhausted = true; break }
     const queryPlan = batch === 0 ? initial : plan(input.question, input.domain, batch)
     let outcome: ResearchOutcome
     try {
-      outcome = await search(ctx, queryPlan, 8, budgetSignal)
+      outcome = await waitForResearchWork(budgetSignal, () => search(ctx, queryPlan, 8, budgetSignal))
+      budgetSignal.throwIfAborted()
     } catch (error) {
-      if (signal.aborted) throw signal.reason ?? error
+      signal.throwIfAborted()
       if (budgetSignal.aborted) { budgetExhausted = true; break }
       throw error
     }
@@ -264,32 +317,31 @@ export async function investigateResearch(
     let readsThisBatch = 0
     while (readsThisBatch < readsPerBatch && inspected.size < maxToRead
       && independent().count < targetIndependent) {
-      if (budgetSignal.aborted) { budgetExhausted = true; break }
-      const next = candidates()
-      if (next.length === 0) break
-      const group: InvestigationDocument[] = []
-      for (const lead of next) {
-        if (group.length >= Math.min(2, readsPerBatch - readsThisBatch, maxToRead - inspected.size)) break
-        const host = sourceOwner(lead.url)
-        if (group.some(doc => sourceOwner(doc.url) === host)) continue
-        group.push(lead)
+      const [first, ...remaining] = candidates()
+      if (first === undefined) break
+      // The loop has already established capacity for the first read. Admit a
+      // second only if both caps allow it and it has a different publisher.
+      const group = [first]
+      if (readsThisBatch + 1 < readsPerBatch && inspected.size + 1 < maxToRead) {
+        const publisher = sourceOwner(first.url)
+        const second = remaining.find(lead => sourceOwner(lead.url) !== publisher)
+        if (second !== undefined) group.push(second)
       }
-      if (!group.length) break
-      let checked: InvestigationDocument[]
-      try {
-        checked = await Promise.all(group.map(lead => readLead(ctx, input.question, lead, budgetSignal)))
-      } catch (error) {
-        if (signal.aborted) throw signal.reason ?? error
-        if (budgetSignal.aborted) { budgetExhausted = true; break }
-        throw error
-      }
-      readsThisBatch += checked.length
+      // Each read settles at the budget boundary. A timed-out peer contributes
+      // no evidence, but does not discard a completed read. A caller cancellation
+      // still aborts the report before any results are returned.
+      const checked = await Promise.all(group.map(lead => readLead(ctx, input.question, lead, budgetSignal)))
+      signal.throwIfAborted()
+      budgetExhausted = budgetSignal.aborted
       for (const doc of checked) {
+        if (doc === undefined) continue
+        readsThisBatch++
         inspected.set(doc.url, doc)
         const host = sourceOwner(doc.url)
         attemptsByHost.set(host, (attemptsByHost.get(host) ?? 0) + 1)
         if (doc.status === 'challenge') blockedHosts.add(host)
       }
+      if (budgetExhausted) break
     }
     if (budgetExhausted || independent().count >= targetIndependent || inspected.size >= maxToRead) break
   }

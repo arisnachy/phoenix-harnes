@@ -1,2 +1,6 @@
-phoenix-free-web-identity.md: e26135d74aa6f140bfed2d65fc3e117c0c521865
-phoenix-free-web-identity.zh.md: 7d7c518593a7f445f0f507813bfd20a889406c74
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/phoenix-free-web-identity.md
+phoenix-free-web-identity.md: 9da7e4f06e7a0feec7a16254343e357b3181da7d
+phoenix-free-web-identity.zh.md: 337e408ddfc8a455f9eaa16670f919cc796efd46

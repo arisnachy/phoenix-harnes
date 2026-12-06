@@ -34,12 +34,12 @@ describe('tool-living', () => {
     const id=LivingCreationId('generic-installed-app')
     await root.living.remember({
       id,title:'Inventory app',kind:'inventory',targetLevel:'controllable',
-      state:[],actions:['adjust-stock'],events:[],resources:[],actors:[],
+      state:['stock'],actions:['adjust-stock'],events:['stock-changed'],resources:[],actors:[],
     })
     let calls=0
     const release=root.living.attach(id,{
       act:()=>{calls+=1;return {ok:true}},
-      readState:()=>({}),subscribe:()=>()=>undefined,
+      readState:()=>({stock:10}),subscribe:()=>()=>undefined,
     })
     const result=await root.tools.get('living_act')!.execute({
       id:'generic-installed-app',action:'adjust-stock',input_json:'{"count":2}',

@@ -25,7 +25,7 @@ const root = resolve(import.meta.dirname, '../../..')
 const overlay = resolve(root, 'examples/mcp-blender/blender-lab.cordis.yml')
 const baseConfig = resolve(import.meta.dirname, 'fixtures/memory-mcp-base.cordis.yml')
 const fixtureServer = resolve(root, 'packages/mcp/mcp-client/tests/fixture-server.ts')
-const officialSource = 'git+https://projects.blender.org/lab/blender_mcp.git@v1.0.0#subdirectory=mcp'
+const officialSource = 'git+https://projects.blender.org/lab/blender_mcp.git@v1.0.2#subdirectory=mcp'
 
 const liveContexts = new Set<Context>()
 
@@ -53,9 +53,9 @@ describe('official Blender Lab MCP overlay', () => {
   it('ships a visible default Blender Studio skill without disabling the skill registry', () => {
     const standard = readFileSync(resolve(root, 'apps/cli/config/agent-presets/standard/agent.cordis.yml'), 'utf8')
     const skill = readFileSync(resolve(root, 'apps/cli/config/agent-presets/standard/skills/blender-studio/SKILL.md'), 'utf8')
-    expect(standard).toContain("id: skill-filesystem")
-    expect(standard).toContain("id: tool-skill")
-    expect(standard).toContain("skill `blender-studio`")
+    expect(standard).toContain('id: skill-filesystem')
+    expect(standard).toContain('id: tool-skill')
+    expect(standard).toContain('skill `blender-studio`')
     expect(skill).toContain('name: blender-studio')
     expect(skill).toContain('mcp__blender__')
     expect(skill).not.toContain('disable-model-invocation: true')
@@ -71,7 +71,7 @@ describe('official Blender Lab MCP overlay', () => {
     expect(row.config?.transport).toBe('stdio')
     expect(source).toContain(officialSource)
     expect(source).toContain("'blender-mcp'")
-    expect(source).not.toMatch(/args:\s*\[\s*['\"]blender-mcp['\"]\s*\]/u)
+    expect(source).not.toMatch(/args:\s*\[\s*['"]blender-mcp['"]\s*\]/u)
     expect(source).not.toContain('ahujasid/blender-mcp')
     expect(source).not.toMatch(/\bsk-[A-Za-z0-9_-]{8,}\b/u)
   })
@@ -84,6 +84,12 @@ describe('official Blender Lab MCP overlay', () => {
 
     expect((config.command as { __jsExpr?: string }).__jsExpr).toContain("'uvx'")
     expect((config.args as { __jsExpr?: string }).__jsExpr).toContain(officialSource)
+    const baseBundle = resolve(root, 'packages/bundle/base/cordis.patch.yml')
+    const bundledRow = loadOverlayPatches('blender-mcp-config-test', baseBundle)
+      .flatMap(patch => patch.insert ?? [])
+      .find(entry => entry.id === 'mcp-blender-game-dev') as InsertedRow | undefined
+    expect((bundledRow?.config?.args as { __jsExpr?: string } | undefined)?.__jsExpr)
+      .toContain(officialSource)
     expect(env.BLENDER_MCP_HOST?.__jsExpr).toContain("'localhost'")
     expect(env.BLENDER_MCP_PORT?.__jsExpr).toContain("'9876'")
     expect(config.toolCallTimeoutMs).toBe(120_000)

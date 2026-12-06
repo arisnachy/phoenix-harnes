@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-23-ollama-gemma-timeout-and-model-picker.md
+2026-11-23-ollama-gemma-timeout-and-model-picker.md: bea516358b74ef854f646dc3677683ff25746b2f
+2026-11-23-ollama-gemma-timeout-and-model-picker.zh.md: a87816d714406b947c6743d5f7102ed15c332893

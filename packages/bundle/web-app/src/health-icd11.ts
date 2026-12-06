@@ -2,7 +2,15 @@
 export const ICD11_RELEASE='2026-01'
 const root='https://id.who.int/icd/release/11/'+ICD11_RELEASE+'/mms'
 const tokenEndpoint='https://icdaccessmanagement.who.int/connect/token'
+/** Provenance for an exact stem code confirmed by the pinned WHO MMS release. */
 export type Icd11Verification={code:string;release:string;source:string;verifiedAt:string;entity:string}
+/**
+ * Verify an exact ICD-11 MMS stem code against WHO without accepting patient context.
+ * @param input - Untrusted code to validate before making network requests.
+ * @param credentials - WHO client credentials; both are required.
+ * @param request - Fetch implementation used for bounded token and code lookups.
+ * @returns Verified code, release, source, timestamp and entity URI; rejects unverified responses.
+ */
 export async function verifyIcd11Code(input:unknown,credentials:{clientId?:string;clientSecret?:string},request:typeof fetch=fetch):Promise<Icd11Verification>{
   if(typeof input!=='string'||!/^[0-9A-Z]{4,7}(?:\.[0-9A-Z]{1,4})?$/u.test(input))throw Error('Código simple CIE-11 inválido')
   if(!credentials.clientId||!credentials.clientSecret)throw Error('Credenciales OMS no configuradas')

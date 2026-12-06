@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@phoenix-ai/cordis'
 import { createScope } from '@phoenix-ai/dsh-scope'
 import AgentRegistry, { type Agent } from '@phoenix-ai/dsh-agent'
@@ -57,9 +57,11 @@ async function addAgent(ctx: Context, id: string): Promise<Agent> {
 async function mountCodeMode(): Promise<{ ctx: Context; agent: Agent }> {
   const ctx = new Context()
   await ctx.plugin(SystemPrompt)
+  await ctx.plugin(SessionStore)
   await ctx.plugin(ToolRuntime, { mode: 'code', mcpToolLazyThreshold: 1 })
   await ctx.plugin(TestCodeRuntime)
-  const agent = { id: 'lazy-mcp-code' as SessionId } as Agent
+  const session = ctx.sessions.create()
+  const agent = { id: session.id, session } as Agent
   await ctx.plugin(Object.assign((inner: Context) => { createScope(inner, agent) }, {
     inject: ['tools', 'systemPrompt'],
   }))
@@ -445,17 +447,45 @@ describe('lazy MCP tool presentation', () => {
     expect(result).toMatchObject({ isError: false, value: 'ran:mcp__server__alpha' })
   })
 
-  it('keeps Code Mode bindings complete when the native MCP catalog would be deferred', async () => {
+  it('defers Code Mode signatures without removing runtime bindings', async () => {
     const { ctx, agent } = await mountCodeMode()
-    ctx.tools.register(tool('mcp__server__alpha', 'alpha MCP'))
-    ctx.tools.register(tool('mcp__server__beta', 'beta MCP'))
+    const alpha = 'mcp__server__alpha'
+    const beta = 'mcp__server__beta'
+    ctx.tools.register(tool(alpha, 'alpha MCP'))
+    ctx.tools.register(tool(beta, 'beta MCP'))
 
-    const assembly = await ctx.systemPrompt.assemble({ scope: agent })
-    expect(assembly.tools.map(item => item.name)).toEqual(['run_code'])
-    const sdk = assembly.sections.find(section => section.name === 'tools:sdk')?.text
-    expect(sdk).toContain('mcp__server__alpha:')
-    expect(sdk).toContain('mcp__server__beta:')
-    expect(sdk).not.toContain('tool_search:')
+    const assemble = () => ctx.systemPrompt.assemble({ scope: agent })
+    const initial = await assemble()
+    expect(initial.tools.map(item => item.name)).toEqual(['run_code'])
+    const before = initial.sections.find(section => section.name === 'tools:sdk')?.text
+    expect(before).toContain('tool_search:')
+    expect(before).not.toContain(alpha + ':')
+    expect(before).not.toContain(beta + ':')
+
+    const run = vi.spyOn(ctx.codeRuntime, 'run').mockImplementationOnce(async ({ bindings }) => {
+      const functions = bindings.find(binding => binding.global === 'tools')?.functions
+      expect(Object.keys(functions ?? {})).toEqual(expect.arrayContaining([alpha, beta, 'tool_search']))
+      const discover = functions?.['tool_search']
+      if (discover === undefined) throw new Error('missing runtime discovery binding')
+      return { logs: [], value: await discover({ names: [alpha] }) }
+    })
+    agent.session.append('turn/start', { turn: 1 })
+    const result = await ctx.tools.execute({
+      signal, callId: CallId('code-discovery'), name: 'run_code', agent,
+      arguments: { code: 'return tools.tool_search({ names: ["mcp__server__alpha"] })', description: 'Find one tool' },
+    })
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(result).toMatchObject({ isError: false, value: { result: { selected: 1, tools: [{ name: alpha }] } } })
+    expect(agent.session.events.filter(event => event.type === 'tool/code-dispatch'))
+      .toEqual([expect.objectContaining({ data: expect.objectContaining({ name: 'tool_search', isError: false }) })])
+
+    const next = await assemble()
+    expect(next.tools.map(item => item.name)).toEqual(['run_code'])
+    const after = next.sections.find(section => section.name === 'tools:sdk')?.text
+    expect(after).toContain(alpha + ':')
+    expect(after).not.toContain(beta + ':')
+    expect(after).toContain('tool_search:')
   })
 })
 

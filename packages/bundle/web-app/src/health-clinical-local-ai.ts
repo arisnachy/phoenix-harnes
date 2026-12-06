@@ -3,7 +3,8 @@
  * A clinical request must be explicitly authorized by the operator AND clinician.
  * Never accept a user URL or model ID; never call a cloud provider from here.
  */
-import type {ClinicalNoteProposal} from './health-note-draft.ts'
+import type { ClinicalNoteProposal } from './health-note-draft.ts'
+/** An unverified loopback-generated wording proposal that cannot be signed automatically. */
 export interface ClinicalLocalAiSuggestion extends Omit<ClinicalNoteProposal,'source'> {
   readonly source:'ollama-local-unverified'
   readonly model:string
@@ -12,29 +13,40 @@ export interface ClinicalLocalAiSuggestion extends Omit<ClinicalNoteProposal,'so
 }
 type Fetcher=typeof fetch
 
-/** Verify the loopback server reports a local GGUF architecture before sending
- * protected text. A local-looking alias alone is not proof of local execution. */
+/**
+ * Reject remote routes and require a loopback Ollama report with a GGUF architecture before sending protected text.
+ * A model alias and self-reported metadata are not independent attestation.
+ * @param model - Operator-configured model identifier to inspect.
+ * @param fetcher - Optional HTTP transport for the fixed loopback metadata request.
+ */
 export async function verifyProtectedOllamaModel(model:string,fetcher:Fetcher=fetch):Promise<void>{
   if(!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/u.test(model)||/(?:^|[/:.-])cloud(?:$|[/:.-])/iu.test(model))
     throw Error('CLINICAL_LOCAL_AI_MODEL_NOT_CONFIGURED')
   const response=await fetcher('http://127.0.0.1:11434/api/show',{
-    method:'POST',headers:{'content-type':'application/json','accept':'application/json'},
-    body:JSON.stringify({model}),signal:AbortSignal.timeout(5000),redirect:'error',
+    method:'POST',headers:{ 'content-type':'application/json','accept':'application/json' },
+    body:JSON.stringify({ model }),signal:AbortSignal.timeout(5000),redirect:'error',
   })
   if(!response.ok)throw Error('CLINICAL_LOCAL_AI_MODEL_UNVERIFIED')
   const data:unknown=await response.json()
   if(!data||typeof data!=='object'||Array.isArray(data))throw Error('CLINICAL_LOCAL_AI_MODEL_UNVERIFIED')
   const x=data as Record<string,unknown>
   if(x.remote_host||x.remote_model||x.remoteHost||x.remoteModel||x.cloud===true)throw Error('CLINICAL_LOCAL_AI_REMOTE_MODEL')
-  const details=x.details as {format?:unknown}|undefined
+  const details=x.details as { format?:unknown }|undefined
   const info=x.model_info as Record<string,unknown>|undefined
   if(details?.format!=='gguf'||typeof info?.['general.architecture']!=='string'||!info['general.architecture'])
     throw Error('CLINICAL_LOCAL_AI_MODEL_UNVERIFIED')
 }
 
+/**
+ * Request a wording-only suggestion for documented facts from the configured loopback model.
+ * Callers must establish the required authorization before invoking this adapter.
+ * @param original - Draft whose source must be locally recorded facts.
+ * @param config - Operator opt-in, configured model identifier, and optional HTTP transport.
+ * @returns An unsigned proposal requiring clinician review, with warnings for new numeric tokens.
+ */
 export async function refineProtectedHistoryLocal(
   original:ClinicalNoteProposal,
-  config:{enabled:boolean;model:string|undefined;fetcher?:Fetcher},
+  config:{ enabled:boolean;model:string|undefined;fetcher?:Fetcher },
 ):Promise<ClinicalLocalAiSuggestion>{
   if(!config.enabled)throw Error('CLINICAL_LOCAL_AI_DISABLED')
   const model=config.model
@@ -58,9 +70,9 @@ export async function refineProtectedHistoryLocal(
   ].join('\n')
   const response=await fetcher('http://127.0.0.1:11434/api/generate',{
     method:'POST',
-    headers:{'content-type':'application/json','accept':'application/json'},
-    body:JSON.stringify({model,prompt,stream:false,format:'json',
-      options:{temperature:0,num_predict:1200}}),
+    headers:{ 'content-type':'application/json','accept':'application/json' },
+    body:JSON.stringify({ model,prompt,stream:false,format:'json',
+      options:{ temperature:0,num_predict:1200 } }),
     signal:AbortSignal.timeout(30000),
     redirect:'error',
   })
@@ -80,33 +92,36 @@ export async function refineProtectedHistoryLocal(
   const numbers=(s:string)=>new Set(s.match(/\b\d+(?:[.,]\d+)?\b/gu)??[])
   const prior=numbers(original.suggestedHistory),result=numbers(output.history)
   const numericWarnings=[...result].filter(x=>!prior.has(x))
-  return {...original,source:'ollama-local-unverified',model,
+  return { ...original,source:'ollama-local-unverified',model,
     suggestedHistory:output.history,numericWarnings,requiresClinicianReview:true,
-    reviewed:false,canAutoSign:false}
+    reviewed:false,canAutoSign:false }
 }
 
-/** Discover one already-installed loopback model without CLI or setup flags.
- * This is *not* permission to process an encounter; confirmation is separate.
+/**
+ * Discover one already-installed loopback model without CLI or setup flags.
+ * Discovery does not grant permission to process an encounter.
+ * @param fetcher - Optional transport for the fixed loopback catalog request.
+ * @returns The highest-ranked eligible model, or a reason why none could be selected.
  */
 export async function discoverProtectedLocalAiModel(
   fetcher:Fetcher=fetch,
-):Promise<{available:boolean;model:string|null;reason:'ready'|'no-service'|'no-local-model'}>{
+):Promise<{ available:boolean;model:string|null;reason:'ready'|'no-service'|'no-local-model' }>{
   let response:Response
   try{
     response=await fetcher('http://127.0.0.1:11434/api/tags',{
-      method:'GET',headers:{accept:'application/json'},
+      method:'GET',headers:{ accept:'application/json' },
       signal:AbortSignal.timeout(3500),redirect:'error',
     })
-  }catch{return {available:false,model:null,reason:'no-service'}}
-  if(!response.ok)return {available:false,model:null,reason:'no-service'}
+  }catch{return { available:false,model:null,reason:'no-service' }}
+  if(!response.ok)return { available:false,model:null,reason:'no-service' }
   let value:unknown
-  try{value=await response.json()}catch{return {available:false,model:null,reason:'no-service'}}
-  if(!value||typeof value!=='object'||Array.isArray(value))return {available:false,model:null,reason:'no-service'}
-  const models=(value as {models?:unknown}).models
-  if(!Array.isArray(models))return {available:false,model:null,reason:'no-local-model'}
-  const eligible=models.slice(0,80).flatMap(item=>{
+  try{value=await response.json()}catch{return { available:false,model:null,reason:'no-service' }}
+  if(!value||typeof value!=='object'||Array.isArray(value))return { available:false,model:null,reason:'no-service' }
+  const models=(value as { models?:unknown }).models
+  if(!Array.isArray(models))return { available:false,model:null,reason:'no-local-model' }
+  const eligible=models.slice(0,80).flatMap((item)=>{
     if(!item||typeof item!=='object'||Array.isArray(item))return []
-    const row=item as {name?:unknown;model?:unknown;details?:{family?:unknown}}
+    const row=item as { name?:unknown;model?:unknown;details?:{ family?:unknown } }
     const remote=item as Record<string,unknown>
     if(remote.remote_host||remote.remote_model||remote.remoteHost||remote.remoteModel||remote.cloud===true)return []
     const name=row.name??row.model
@@ -114,20 +129,24 @@ export async function discoverProtectedLocalAiModel(
       &&/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/u.test(name)
       &&!/(?:^|[/:.-])cloud(?:$|[/:.-])/iu.test(name)
       &&!/(embed|embedding|clip|whisper|tts|rerank|bert)/iu.test(name)
-      ?[{name,score:/(gemma|qwen|llama|mistral|phi)/iu.test(name)?0:1}]:[]
+      ?[{ name,score:/(gemma|qwen|llama|mistral|phi)/iu.test(name)?0:1 }]:[]
   }).sort((a,b)=>a.score-b.score||a.name.localeCompare(b.name))
-  return eligible.length?{available:true,model:eligible[0]!.name,reason:'ready'}:
-    {available:false,model:null,reason:'no-local-model'}
+  const first = eligible[0]
+  return first !== undefined ? { available:true,model:first.name,reason:'ready' } :
+    { available:false,model:null,reason:'no-local-model' }
 }
 
-/** Enumerate all actual text models currently installed on the loopback Ollama service.
- * Never regard an unverified URL, cloud model, or image/embedding model as local text.
+/**
+ * Consider up to 100 loopback catalog entries, filtering remote and known non-text models.
+ * The catalog is advisory; individual routes still require a metadata check before inference.
+ * @param fetcher - Optional transport for the fixed loopback catalog request.
+ * @returns Unique eligible model names in display order, or an empty list on failure.
  */
 export async function listProtectedLocalAiModels(fetcher:Fetcher=fetch):Promise<string[]>{
   let response:Response
   try{
     response=await fetcher('http://127.0.0.1:11434/api/tags',{
-      method:'GET',headers:{accept:'application/json'},
+      method:'GET',headers:{ accept:'application/json' },
       signal:AbortSignal.timeout(3500),redirect:'error',
     })
   }catch{return []}
@@ -135,12 +154,12 @@ export async function listProtectedLocalAiModels(fetcher:Fetcher=fetch):Promise<
   let data:unknown
   try{data=await response.json()}catch{return []}
   if(!data||typeof data!=='object'||Array.isArray(data))return []
-  const rows=(data as {models?:unknown}).models
+  const rows=(data as { models?:unknown }).models
   if(!Array.isArray(rows))return []
   const names:string[]=[]
   for(const row of rows.slice(0,100)){
     if(!row||typeof row!=='object'||Array.isArray(row))continue
-    const entry=row as {name?:unknown;model?:unknown}
+    const entry=row as { name?:unknown;model?:unknown }
     const remote=row as Record<string,unknown>
     if(remote.remote_host||remote.remote_model||remote.remoteHost||remote.remoteModel||remote.cloud===true)continue
     const name=entry.name??entry.model

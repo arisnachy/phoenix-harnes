@@ -190,6 +190,9 @@ export async function materializeGeneratedImageInWorkspace(
 /**
  * Enforce anatomical fidelity instructions on real image-generation prompts.
  * This never reconstructs an individual patient from 2D imagery or reports.
+ * @param prompt - Requested visual description.
+ * @param sourceAttached - Whether an original clinical reference is attached.
+ * @returns Original or clinically constrained raster prompt.
  */
 export function clinicalRasterPrompt(prompt: string, sourceAttached = false): string {
   const normalized = prompt.normalize('NFD').replace(/[\u0300-\u036f]/gu,'').toLowerCase()
@@ -222,6 +225,7 @@ export function clinicalRasterPrompt(prompt: string, sourceAttached = false): st
   ].join('\n')
 }
 
+/** Model-facing tool instructions for actual raster generation and source-faithful clinical imagery. */
 export const imageGenerationToolDescription =
   'Generate one actual, high-quality raster image with PHOENIX. Never satisfy an image, photo, hero, logo, banner, poster, cover, illustration, mockup, thumbnail, or visual-asset request with SVG, HTML, CSS, canvas drawing, emoji, ASCII art, a placeholder, or an anthropomorphic mascot unless the user explicitly requested that style. '
   + 'Use this whenever the user explicitly asks to create, draw, design, render, visualize, or generate an image, and when a project materially requires real imagery. '
@@ -383,7 +387,11 @@ export function profileImageBackendOrder(
   return ['codex', 'local']
 }
 
-/** A fidelity-anchored clinical source must reach a real image-to-image editor. */
+/**
+ * A fidelity-anchored clinical source must reach a real image-to-image editor.
+ * @param requested - Explicitly requested image backend, if any.
+ * @returns Eligible image-to-image backend order.
+ */
 export function clinicalSourceBackendOrder(
   requested: ImageGenerationBackend | undefined,
 ): readonly ('codex' | 'local')[] {
@@ -394,7 +402,12 @@ export function clinicalSourceBackendOrder(
   return ['codex', 'local']
 }
 
-/** Preserve the source study's aspect class; never force a square CT into a wide cinematic crop. */
+/**
+ * Preserve the source study's aspect class; never force a square CT into a wide cinematic crop.
+ * @param width - Source image width in pixels.
+ * @param height - Source image height in pixels.
+ * @returns Supported canvas size preserving the source aspect class.
+ */
 export function clinicalSourceCanvas(width: number, height: number): ImageSize {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     throw new Error('image_generation: missing image dimensions for the source study')
@@ -1084,7 +1097,11 @@ export function latestProfileReference(events: readonly { type: string; data: un
   }
   return undefined
 }
-/** Current human turn only: source study is separate from opted-in profile likeness. */
+/**
+ * Current human turn only: source study is separate from opted-in profile likeness.
+ * @param events - Ordered session events inspected within the current turn.
+ * @returns Current-turn source image reference or undefined.
+ */
 export function latestClinicalSourceReference(
   events: readonly { type: string; data: unknown }[],
 ): ImageAttachmentRef | undefined {
@@ -1101,7 +1118,12 @@ export function latestClinicalSourceReference(
   return undefined
 }
 
-/** Does the current user intend a source-faithful clinical image rather than a generic atlas? */
+/**
+ * Does the current user intend a source-faithful clinical image rather than a generic atlas?
+ * @param requestText - Current user request.
+ * @param visualPrompt - Proposed visual generation prompt.
+ * @returns Whether the request explicitly calls for a source-faithful clinical image.
+ */
 export function requestsMedicalSourceFidelity(requestText: string, visualPrompt: string): boolean {
   if (clinicalRasterPrompt(visualPrompt) === visualPrompt) return false
   const text = requestText.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()
@@ -1381,7 +1403,12 @@ function teamText(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.trim().length >= 2 && value.length <= max
     && !/[<>\u0000-\u001f]/u.test(value)
 }
-/** Reject fabricated or partial Codex results rather than applying corrupted bulk names. */
+/**
+ * Reject fabricated or partial Codex results rather than applying corrupted bulk names.
+ * @param raw - Untrusted structured Codex output.
+ * @param members - Team members whose kinds must match the returned names.
+ * @returns Validated names keyed by member kind.
+ */
 export function parseLivingTeamNameSuggestions(raw: string, members: readonly { kind: string }[]): { names: { kind: string; name: string }[] } {
   const cleaned = raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/iu, '').replace(/\s*\x60\x60\x60$/u, '')
   const parsed: unknown = JSON.parse(cleaned)
@@ -1493,7 +1520,11 @@ async function generateLivingTeamPortrait(ctx: Context, payload: unknown, signal
   } finally { if (dir !== undefined) await rm(dir,{recursive:true,force:true}) }
 }
 
-/** Two mutually exclusive art directions: never mix comic and photorealistic instructions. */
+/**
+ * Two mutually exclusive art directions: never mix comic and photorealistic instructions.
+ * @param style - Requested comic or cinematic portrait style.
+ * @returns Style-specific reference portrait prompt.
+ */
 export function avatarPortraitPrompt(style: 'comic' | 'cinematic'): string {
   const identity = 'Use the supplied original photograph as the reference for a single recognizable adult. Preserve facial geometry, age, skin tone, hairstyle, beard or glasses if present. Square composition, centered head and shoulders, face dominant, room for a circular crop. No text, logos or other people.'
   if (style === 'comic') return [
@@ -1508,6 +1539,10 @@ export function avatarPortraitPrompt(style: 'comic' | 'cinematic'): string {
   ].join(' ')
 }
 
+/**
+ * Register Host RPC handlers for explicit avatar transformation and team naming requests.
+ * @param ctx - Host context providing the trusted RPC connection.
+ */
 export function installCodexAvatarTransform(ctx: Context): void {
   const connection = (ctx as unknown as { connection: { rpc: AvatarHostRpc } }).connection
   connection.rpc.handle('/avatar', async (endpoint, payload, signal) => {

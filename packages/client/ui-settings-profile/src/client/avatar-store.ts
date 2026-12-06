@@ -1,7 +1,9 @@
 /** Private, browser-local user portrait storage. Never sent to model prompts. */
 import type { AvatarArtStyle } from './avatar-codex.ts'
 
+/** Select the original normalized portrait or its saved styled variant. */
 export type AvatarMode = 'original' | 'styled'
+/** Persisted portrait variants, active mode and private reference permission. */
 export interface AvatarSnapshot {
   original?: Blob
   styled?: Blob
@@ -43,7 +45,10 @@ function finish(tx: IDBTransaction): Promise<void> {
     tx.onabort = () => { reject(tx.error ?? new Error('Portrait update aborted')) }
   })
 }
-/** Read persisted portrait variants without retaining a database connection. */
+/**
+ * Read persisted portrait variants without retaining a database connection.
+ * @returns Saved avatar snapshot including available variants and reference permission.
+ */
 export async function readAvatar(): Promise<AvatarSnapshot> {
   const database = await db()
   try {
@@ -102,25 +107,46 @@ async function write(values: {
     announce()
   } finally { database.close() }
 }
-/** This keeps the original normalized but separate from any edited variant. */
+/**
+ * This keeps the original normalized but separate from any edited variant.
+ * @param image - Normalized original portrait blob.
+ */
 export async function storeOriginalAvatar(image: Blob): Promise<void> { await write({ original: image }) }
-/** Preserve a successful AI output as a new variant, never overwrite the source photo. */
+/**
+ * Preserve a successful AI output as a new variant, never overwrite the source photo.
+ * @param image - Styled avatar crop.
+ * @param full - Optional full composition kept separate from the avatar.
+ * @param style - Optional style used for the edited image.
+ */
 export async function storeStyledAvatar(image: Blob, full?: Blob, style?: AvatarArtStyle): Promise<void> {
   await write({ styled: image, ...(full === undefined ? {} : { styledFull: full }), ...(style === undefined ? {} : { styledStyle: style }) })
 }
+/**
+ * Select a saved portrait variant after verifying that it exists.
+ * @param mode - Requested original or styled variant.
+ */
 export async function activateAvatar(mode: AvatarMode): Promise<void> {
   const snapshot = await readAvatar()
   if (mode === 'styled' && snapshot.styled === undefined) throw new Error('No edited portrait was saved')
   if (snapshot.original === undefined) throw new Error('No portrait was saved')
   await write({ mode })
 }
-/** The permission is stored alongside the private photo and cleared with it. */
+/**
+ * The permission is stored alongside the private photo and cleared with it.
+ * @param enabled - Explicit permission to use the stored original as a reference.
+ */
 export async function setAvatarReferenceEnabled(enabled: boolean): Promise<void> {
   const snapshot = await readAvatar()
   if (enabled && snapshot.original === undefined) throw new Error('Guarda una fotografía antes de activar la referencia.')
   await write({ referenceEnabled: enabled })
 }
+/** Clear saved portrait variants and associated reference permission. */
 export async function deleteAvatar(): Promise<void> { await write({ clear: true }) }
+/**
+ * Subscribe to local portrait changes and window-focus refreshes.
+ * @param listener - Callback invoked when avatar state may have changed.
+ * @returns Cleanup function removing the subscription.
+ */
 export function subscribeAvatar(listener: () => void): () => void {
   if (typeof window === 'undefined') return () => {}
   window.addEventListener(EVENT, listener)
@@ -136,7 +162,14 @@ function hasRasterSignature(b: Uint8Array): boolean {
     || (b[0] === 82 && b[1] === 73 && b[2] === 70 && b[3] === 70
       && b[8] === 87 && b[9] === 69 && b[10] === 66 && b[11] === 80)
 }
-/** Reject non-raster uploads, then decode, strip metadata and make a square 768px portrait. */
+/**
+ * Reject non-raster uploads, then decode, strip metadata and make a square 768px portrait.
+ * @param image - Uploaded raster image within the size limit.
+ * @param zoom - Crop magnification.
+ * @param offsetX - Horizontal crop adjustment.
+ * @param offsetY - Vertical crop adjustment.
+ * @returns Normalized square portrait blob without source metadata.
+ */
 export async function normalizeAvatar(image: Blob, zoom = 1, offsetX = 0, offsetY = 0): Promise<Blob> {
   if (image.size === 0 || image.size > MAX_UPLOAD) throw new Error('Select an image under 8 MB')
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(image.type)) {
@@ -165,7 +198,14 @@ export async function normalizeAvatar(image: Blob, zoom = 1, offsetX = 0, offset
     return output
   } finally { bitmap.close() }
 }
-/** Compute a safe square crop with the eyes/face filling the small circular avatar. */
+/**
+ * Compute a safe square crop with the eyes/face filling the small circular avatar.
+ * @param width - Decoded image width.
+ * @param height - Decoded image height.
+ * @param face - Optional detected face rectangle in image coordinates.
+ * @param zoom - Requested bounded crop zoom.
+ * @returns Square crop origin and side length in image coordinates.
+ */
 export function faceAvatarCrop(
   width: number, height: number,
   face?: { x: number; y: number; width: number; height: number },
@@ -186,8 +226,12 @@ export function faceAvatarCrop(
   }
 }
 
-/** Produce the compact chat avatar from a genuine face crop, never from the full scene.
+/**
+ * Produce the compact chat avatar from a genuine face crop, never from the full scene.
  * Native face detection is optional; unsupported browsers use an upper-center portrait crop.
+ * @param image - Generated raster image to crop.
+ * @param zoom - Requested bounded crop zoom.
+ * @returns Square face-oriented portrait blob.
  */
 export async function createFaceAvatar(image: Blob, zoom = 1): Promise<Blob> {
   if (image.size === 0 || image.size > MAX_RASTER) throw new Error('La imagen supera el límite de 15 MB.')
@@ -230,6 +274,11 @@ export async function createFaceAvatar(image: Blob, zoom = 1): Promise<Blob> {
   } finally { bitmap.close() }
 }
 
+/**
+ * Validate an HTTP editor endpoint restricted to loopback without credentials or URL parameters.
+ * @param value - Configured editor URL.
+ * @returns Normalized permitted local editor base URL.
+ */
 export function validatedLocalEditor(value: string): string {
   const url = new URL(value.trim())
   if (url.username || url.password || url.search || url.hash
@@ -243,7 +292,10 @@ export function validatedLocalEditor(value: string): string {
   }
   return url.origin + '/v1'
 }
-/** Check that a configured local editor responds before sending any photo. */
+/**
+ * Check that a configured local editor responds before sending any photo.
+ * @param endpoint - Configured loopback editor endpoint.
+ */
 export async function probeLocalAvatarEditor(endpoint: string): Promise<void> {
   const base = validatedLocalEditor(endpoint)
   try {
@@ -256,8 +308,13 @@ export async function probeLocalAvatarEditor(endpoint: string): Promise<void> {
     )
   }
 }
-/** Actual image-to-image operation, never text-to-image substitution.
+/**
+ * Actual image-to-image operation, never text-to-image substitution.
  * Requires an explicitly configured local OpenAI-compatible /images/edits service.
+ * @param original - Private source portrait to submit to the authorized local editor.
+ * @param endpoint - Configured loopback image-editing service.
+ * @param model - Requested local image-editing model identifier.
+ * @returns Validated edited image blob.
  */
 export async function editAvatarLocally(original: Blob, endpoint: string, model = 'local-image-edit'): Promise<Blob> {
   if (!/^[a-zA-Z0-9._/-]{1,120}$/u.test(model)) throw new Error('Invalid local image editing model name')

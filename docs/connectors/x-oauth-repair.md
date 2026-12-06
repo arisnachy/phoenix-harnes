@@ -1,31 +1,33 @@
-# X/Twitter: reparación de OAuth en Phoenix
+# X/Twitter: repairing OAuth in Phoenix
 
-## Identidades distintas
+English | [中文](x-oauth-repair.zh.md)
 
-- `x-docs`: documentación oficial pública; **no** autoriza una cuenta.
-- `x-api`: cuenta X del usuario; necesita una aplicación de X Developers y consentimiento OAuth 2.0.
-- `x-api-phoenix`: cuenta propia de Phoenix previamente creada y verificada en X; identidad y credencial de usuario distintas. El alta oficial puede requerir intervención humana.
+## Separate identities
 
-Phoenix instala el puente oficial [xurl](https://github.com/xdevplatform/xurl) mediante el MCP local. La presencia del proceso, de la tarjeta o de un listado de herramientas **no es prueba de sesión autenticada**.
+- `x-docs`: public official documentation; it **does not** authorize an account.
+- `x-api`: the user's X account; requires an X Developers app and OAuth 2.0 consent.
+- `x-api-phoenix`: Phoenix's own previously created and verified X account, with a separate identity and user credential. Official registration may require human intervention.
 
-## Autorizar
+Phoenix installs the official [xurl](https://github.com/xdevplatform/xurl) bridge via local MCP. A running process, connector card or tool listing **does not prove an authenticated session**.
 
-1. Abre [X Developer Console](https://console.x.com/) y verifica que la aplicación está habilitada para OAuth 2.0, con permisos adecuados al caso. La URL de redirección debe coincidir **exactamente** con `http://localhost:8080/callback`, salvo que hayas configurado oficialmente otra en xurl.
-2. Introduce el Client ID y Client Secret **solo** en el formulario de Configuración → Conectores → X. Phoenix los pasa al proceso MCP por referencias protegidas del vault, no como argumentos o en el chat. Ten en cuenta que el ejecutable oficial xurl también persiste sus propias credenciales y tokens en el perfil local del usuario de Windows (`~/.xurl/auth.yml`): protege ese perfil y no leas/copias ese archivo en el chat.
-3. Instala o reconecta `x-api`. La primera autorización del puente xurl abre el navegador del usuario Windows donde se ejecuta Phoenix. Si no abre, confirma que `npx` puede ejecutarse en ese Host, que el puerto TCP 8080 no está ocupado y que la URL registrada es idéntica. El tiempo inicial para completar OAuth puede superar varios minutos.
-4. Para diagnóstico local sin exponer tokens, ejecuta `npx -y @xdevplatform/xurl auth status` en una terminal del **mismo perfil Windows**. Si xurl ya tiene la aplicación registrada localmente y no puede manejar el callback, puedes usar `npx -y @xdevplatform/xurl auth oauth2 --headless` siguiendo el flujo oficial y sin pegar códigos o URLs de retorno en el chat.
-5. Tras la autorización, comprueba una **consulta real** con `xurl whoami` o una herramienta de lectura del MCP. Un estado OAuth válido puede coexistir con `client-not-enrolled` si la aplicación no está en el entorno o plan de API requerido. El plan X puede incurrir en cargos; Phoenix no debe activarlo de forma silenciosa.
+## Authorize
 
-**No** confundir el OAuth de xurl con el OAuth genérico de los servidores HTTP MCP: este último no puede registrar por sí mismo una X Developer App. Reparar no debe borrar identidades, refrescos ni tokens válidos si no hay indicio de corrupción. La autorización de usuario X nunca se reutiliza como autorización de la cuenta Phoenix.
+1. Open the [X Developer Console](https://console.x.com/) and verify that OAuth 2.0 is enabled with permissions appropriate to the task. The redirect URL must match `http://localhost:8080/callback` **exactly**, unless a different one was configured officially in xurl.
+2. Enter the Client ID and Client Secret **only** in Settings → Connectors → X. Phoenix passes protected vault references to the MCP process, not command-line arguments or chat messages. The official xurl executable also persists its own credentials and tokens in the Windows user profile (`~/.xurl/auth.yml`). Protect that profile and do not read or copy that file into chat.
+3. Install or reconnect `x-api`. The xurl bridge's first authorization opens the browser for the Windows user running Phoenix. If it does not open, confirm that `npx` can run on that Host, TCP port 8080 is free and the registered URL matches exactly. Completing initial OAuth can take several minutes.
+4. To diagnose locally without revealing tokens, run `npx -y @xdevplatform/xurl auth status` from a terminal in the **same Windows profile**. If the application is already registered locally and xurl cannot handle the callback, use `npx -y @xdevplatform/xurl auth oauth2 --headless` following the official flow. Do not paste authorization codes or return URLs into chat.
+5. After authorization, verify with a **real read** using `xurl whoami` or an MCP read tool. Valid OAuth can coexist with `client-not-enrolled` if the application is not in the required API environment or plan. An X plan may incur charges; Phoenix must not activate it silently.
 
-## Diagnóstico rápido
+**Do not** confuse xurl OAuth with generic OAuth for HTTP MCP servers. Generic OAuth cannot register an X Developer App on its own. Repair must not delete valid identities, refresh credentials or tokens without evidence of corruption. User X authorization is never reused for the Phoenix account.
 
-| Síntoma | Comprobación |
+## Quick diagnostics
+
+| Symptom | What to check |
 | --- | --- |
-| El botón instala pero no abre autenticación | Verifica xurl, proceso Host, navegador disponible en Windows; comprueba callback/puerto 8080 |
-| Página callback rechazada | URI de X Developers coincide exactamente con la efectiva de xurl |
-| 401 / token expirado | Reautorizar en xurl para la cuenta y aplicación correctas |
-| `client-not-enrolled` | Revisar plan de API X y entorno Production; no es un problema del navegador |
-| El MCP aparece activo sin consultar datos | Solo prueba proceso y herramientas, no OAuth; hacer una lectura real |
+| Install does not open authentication | Verify xurl, the Host process, the browser on Windows and the callback URL and port 8080 |
+| Callback page is rejected | The X Developers URI exactly matches the effective xurl URI |
+| 401 or expired token | Reauthorize the correct account and app with xurl |
+| `client-not-enrolled` | Check the X API plan and Production environment; this is not a browser issue |
+| MCP looks active but cannot query data | This only proves the process and tools are present, not OAuth. Try a real read |
 
-Fuentes: [xurl oficial](https://github.com/xdevplatform/xurl), [MCP oficial X](https://github.com/xdevplatform/docs/blob/main/tools/mcp.mdx).
+Sources: [official xurl](https://github.com/xdevplatform/xurl), [official X MCP guide](https://github.com/xdevplatform/docs/blob/main/tools/mcp.mdx).

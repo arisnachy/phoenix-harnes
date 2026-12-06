@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Session, SessionId } from '@phoenix-ai/dsh-session'
 import { ReasoningEffortId } from '@phoenix-ai/dsh-llm'
+import { buildVerificationContract } from '../src/verification-contract.ts'
 import { judgeGoalCompletion, recordGoalJudge, resolveGoalJudgeAgentOptions } from '../src/judge.ts'
 
 const parent = {
@@ -19,6 +20,11 @@ const passingGateDesign = {
   cases: [{ name: 'malformed-input', purpose: 'Reject malformed input without silent success.' }],
 }
 
+const objective = 'Finish the feature'
+const lockedFixtureCriteria = buildVerificationContract(objective).criteria
+
+// Simulate one independently verified result per locked criterion. A final
+// Judge verdict alone cannot stand in for a complete structured gate result.
 const passingGateExecution = {
   checks: {
     requirements: 'pass',
@@ -28,13 +34,15 @@ const passingGateExecution = {
     artifact_integrity: 'pass',
     clean_room: 'pass',
   },
-  evidence_ledger: [{
-    criterion_id: 'REQ-001',
-    criterion: 'Ship a verified artifact.',
-    mandatory: true,
+  evidence_ledger: lockedFixtureCriteria.map(item => ({
+    criterion_id: item.id,
+    criterion: item.criterion,
+    mandatory: item.mandatory,
     status: 'verified',
-    evidence: ['clean-room verification'],
-  }],
+    evidence: ['synthetic clean-room verification for ' + item.id],
+  })),
+  builder_test_audit: [],
+  completion_report: { unverified_items: [], known_limitations: [] },
   artifact_fingerprint: 'sha256:judge-test-artifact',
   clean_room_evidence: 'verified extracted artifact in a clean temporary directory',
   findings: [],
@@ -122,7 +130,7 @@ describe('goal completion judge', () => {
         session: Session.create(SessionId('codex-parent-session')),
         options: { provider: 'openai-codex', model: 'gpt-5.6-sol' },
       } as never,
-      objective: 'Finish the feature',
+      objective,
       round: 3,
       signal: new AbortController().signal,
     })
@@ -154,7 +162,7 @@ describe('goal completion judge', () => {
       subagents: { getProvider: () => provider() as never, start: start as never },
       provider: 'spawn',
       parent,
-      objective: 'Finish the feature',
+      objective,
       round: 2,
       signal: new AbortController().signal,
     })
@@ -164,6 +172,7 @@ describe('goal completion judge', () => {
       summary: 'All acceptance evidence is present.',
       findings: [],
       requiredChanges: [],
+      completionReport: { unverifiedItems: [], knownLimitations: [] },
     })
     expect(start).toHaveBeenCalledWith('spawn', expect.objectContaining({
       label: 'goal-completion-judge',
@@ -195,7 +204,7 @@ describe('goal completion judge', () => {
       },
       provider: 'spawn',
       parent,
-      objective: 'Finish the feature',
+      objective,
       round: 1,
       signal: new AbortController().signal,
     })
@@ -230,7 +239,7 @@ describe('goal completion judge', () => {
         session: Session.create(SessionId('codex-fallback-parent-session')),
         options: { provider: 'openai-codex', model: 'gpt-5.6-sol' },
       } as never,
-      objective: 'Finish the feature',
+      objective,
       round: 2,
       signal: new AbortController().signal,
     })
@@ -273,7 +282,7 @@ describe('goal completion judge', () => {
         session: Session.create(SessionId('judge-transient-start-session')),
         options: {},
       } as never,
-      objective: 'Finish the feature',
+      objective,
       round: 1,
       signal: new AbortController().signal,
     })
@@ -304,7 +313,7 @@ describe('goal completion judge', () => {
         session: Session.create(SessionId('judge-never-started-session')),
         options: {},
       } as never,
-      objective: 'Finish the feature',
+      objective,
       round: 1,
       signal: new AbortController().signal,
     })
@@ -327,7 +336,7 @@ describe('goal completion judge', () => {
         session: Session.create(SessionId('judge-stopped-after-start-session')),
         options: {},
       } as never,
-      objective: 'Finish the feature',
+      objective,
       round: 1,
       signal: new AbortController().signal,
     })
@@ -365,7 +374,7 @@ describe('goal completion judge', () => {
         session: Session.create(SessionId('judge-cleanup-failure-session')),
         options: {},
       } as never,
-      objective: 'Finish the feature',
+      objective,
       round: 1,
       signal: new AbortController().signal,
     })
@@ -379,7 +388,7 @@ describe('goal completion judge', () => {
       subagents: undefined,
       provider: 'spawn',
       parent,
-      objective: 'Finish the feature',
+      objective,
       round: 2,
       signal: new AbortController().signal,
     })

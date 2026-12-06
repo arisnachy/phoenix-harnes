@@ -114,7 +114,8 @@ describe('MiniBrowser through the real Loader and WebServer composition', () => 
   })
 
   it('serves state and a real frame, rejects an invalid target, and removes routes on dispose', async () => {
-    root = await mkdtemp(join(process.env.TEMP ?? 'C:\\Windows\\Temp', 'phoenix-mini-browser-loader-'))
+    const { tmpdir } = await vi.importActual<typeof import('node:os')>('node:os')
+    root = await mkdtemp(join(tmpdir(), 'phoenix-mini-browser-loader-'))
     isolatedTmp.dir = root
 
     let listCalls = 0

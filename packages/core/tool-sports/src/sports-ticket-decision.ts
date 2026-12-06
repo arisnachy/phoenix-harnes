@@ -24,23 +24,36 @@ export type DecisionInput={
 }
 export type DecisionVerdict='exclude'|'hold'|'caution'|'candidate'
 export type DecisionLeg={
-  eventId:string;selection:string;sport:string
-  verdict:DecisionVerdict;reasons:string[]
+  eventId:string
+  selection:string
+  sport:string
+  verdict:DecisionVerdict
+  reasons:string[]
   bookmakerBreakEvenPct:number|null
   marketNoVigPct:number|null
-  modelProbabilityPct:null;expectedValue:null;edgePct:null
+  modelProbabilityPct:null
+  expectedValue:null
+  edgePct:null
   specialistStatus:DecisionInput['specialistStatus']
-  criticalPending:string[];modelStatus:DecisionInput['modelStatus']
+  criticalPending:string[]
+  modelStatus:DecisionInput['modelStatus']
   exploratoryProbabilityPct:number|null
   exploratoryVsBreakEvenGapPct:number|null
   alternativeReviewRequired:boolean
 }
-export type DecisionScenario={count:3|4|5;eventIds:string[];marketProductPct:number|null}
+export type DecisionScenario={ count:3|4|5;eventIds:string[];marketProductPct:number|null }
 export type TicketDecisionAudit={
-  legs:DecisionLeg[];excludedEvents:string[];heldEvents:string[]
-  alternativesNeeded:number;alternativesToReview:number;scenarios:DecisionScenario[]
-  calibrated:false;approvedForBetting:false;marketOnly:true
-  warning:string;recommendation:string
+  legs:DecisionLeg[]
+  excludedEvents:string[]
+  heldEvents:string[]
+  alternativesNeeded:number
+  alternativesToReview:number
+  scenarios:DecisionScenario[]
+  calibrated:false
+  approvedForBetting:false
+  marketOnly:true
+  warning:string
+  recommendation:string
 }
 const pct=(value:number)=>Number((value*100).toFixed(2))
 const validShare=(value:number|null):value is number=>
@@ -53,7 +66,7 @@ export function readDecisionPolicy(env:NodeJS.ProcessEnv):DecisionPolicy{
   if(!Number.isFinite(excludeBelow)||excludeBelow<0.5||excludeBelow>0.7||
     !Number.isFinite(cautionBelow)||cautionBelow<excludeBelow||cautionBelow>0.9)
     throw Error('Umbrales de auditoría deportiva inválidos: revisar SCREEN_EXCLUDE/CAUTION_BELOW')
-  return{excludeBelow,cautionBelow}
+  return{ excludeBelow,cautionBelow }
 }
 /** Pure factual screening, not a model, score or market-based winner chooser.
  * @param inputs - Actual event identity, source state, quotes and open questions.
@@ -71,7 +84,7 @@ export function auditTicketDecisions(inputs:readonly DecisionInput[],
       throw Error('Identificador de evento duplicado o ausente en la auditoría')
     seen.add(input.eventId)
   }
-  const legs:DecisionLeg[]=inputs.map(input=>{
+  const legs:DecisionLeg[]=inputs.map((input)=>{
     const share=validShare(input.noVigShare)?input.noVigShare:null
     const price=input.quotedPrice
     // Pricing arithmetic is kept only to label an observed bookmaker market.
@@ -82,7 +95,7 @@ export function auditTicketDecisions(inputs:readonly DecisionInput[],
       Number.isFinite(input.exploratoryProbabilityPercent)&&
       input.exploratoryProbabilityPercent>=0&&
       input.exploratoryProbabilityPercent<=100?
-        input.exploratoryProbabilityPercent:null
+      input.exploratoryProbabilityPercent:null
     const quarterbackUnconfirmed=input.sport==='football'&&
       input.criticalPending.some(step=>/\bqb\b|quarterback|mariscal/iu.test(step))
     const goalieUnconfirmed=input.sport==='hockey'&&
@@ -106,7 +119,7 @@ export function auditTicketDecisions(inputs:readonly DecisionInput[],
       reasons.push('Sin cuota auténtica de esta selección y mercado; no afirmar boleto cotizado.')
     }else if(dossierPending||share===null||qualitativeReview){
       verdict='caution'
-      reasons.push('BORRADOR: Kira debe estudiar los dos equipos y completar el expediente '+ 
+      reasons.push('BORRADOR: Kira debe estudiar los dos equipos y completar el expediente '+
         'antes de elegir. No se asigna ningún peso deportivo ni puntaje.')
     }else{
       verdict='candidate'
@@ -124,7 +137,7 @@ export function auditTicketDecisions(inputs:readonly DecisionInput[],
       reasons.push('Falta el lado contrario de la misma casa; precio observado sin cotejo bilateral.')
     if(input.modelStatus==='unavailable')
       reasons.push('No hay segundo modelo externo acreditado; no equivale a ausencia de riesgo.')
-    return{eventId:input.eventId,selection:input.selection,sport:input.sport,
+    return{ eventId:input.eventId,selection:input.selection,sport:input.sport,
       verdict,reasons,bookmakerBreakEvenPct:breakEven,
       marketNoVigPct:share===null?null:pct(share),
       modelProbabilityPct:null,expectedValue:null,edgePct:null,
@@ -132,22 +145,23 @@ export function auditTicketDecisions(inputs:readonly DecisionInput[],
       criticalPending:[...input.criticalPending],modelStatus:input.modelStatus,
       exploratoryProbabilityPct:exploratory,
       exploratoryVsBreakEvenGapPct:null,
-      alternativeReviewRequired}
+      alternativeReviewRequired }
   })
   // Diagnostic subsets preserve event order. Neither market share nor historical
   // win rate is allowed to select, sort or boost a particular team.
   const candidates=legs.filter(leg=>leg.verdict==='candidate'||leg.verdict==='caution')
     .filter(leg=>leg.bookmakerBreakEvenPct!==null)
-  const scenarios:DecisionScenario[]=[3,4,5].map(value=>{
+  const scenarios:DecisionScenario[]=[3,4,5].map((value)=>{
     const count=value as 3|4|5
-    return{count,eventIds:candidates.slice(0,count).map(leg=>leg.eventId),
-      marketProductPct:null}
+    return{ count,eventIds:candidates.slice(0,count).map(leg=>leg.eventId),
+      marketProductPct:null }
   })
-  const excludedEvents=legs.filter(x=>x.verdict==='exclude').map(x=>x.eventId)
+  // The factual screen can hold incomplete legs but never excludes events by itself.
+  const excludedEvents: string[] = []
   const heldEvents=legs.filter(x=>x.verdict==='hold').map(x=>x.eventId)
-  const alternativesNeeded=heldEvents.length+excludedEvents.length
+  const alternativesNeeded=heldEvents.length
   const alternativesToReview=legs.filter(x=>x.alternativeReviewRequired).length
-  return{legs,excludedEvents,heldEvents,alternativesNeeded,
+  return{ legs,excludedEvents,heldEvents,alternativesNeeded,
     alternativesToReview,scenarios,
     calibrated:false,approvedForBetting:false,marketOnly:true,
     warning:'La comparación deportiva corresponde a Kira tras leer rosters, '+
@@ -156,7 +170,7 @@ export function auditTicketDecisions(inputs:readonly DecisionInput[],
       'Los escenarios son subconjuntos del borrador, no recomendaciones puntuadas.',
     recommendation:heldEvents.length?
       'Reinvestigar las patas retenidas y comparar reemplazos por criterio del modelo.':
-      'Kira debe elegir por análisis bilateral razonado; ningún ranking aprueba apuestas.'}
+      'Kira debe elegir por análisis bilateral razonado; ningún ranking aprueba apuestas.' }
 }
 
 /** A fully quoted ticket may be reviewed only if no selection is held or excluded.

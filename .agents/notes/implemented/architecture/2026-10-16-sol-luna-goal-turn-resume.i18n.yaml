@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-10-16-sol-luna-goal-turn-resume.md
+2026-10-16-sol-luna-goal-turn-resume.md: 18ab9bca2d08008df5af45b65c8bca6382b81747
+2026-10-16-sol-luna-goal-turn-resume.zh.md: fd946ba9f1754520c400155a77894cf93010eee3

@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[English](2026-11-07-visual-intelligence-json-recovery.md) | 中文
+
 ## Problem
 
 2026-11-07 的一次 PHOENIX 实际响应把 `visual_intelligence` JSON 围栏显示成原始代码，而不是交互式界面。原因之一是模型生成 `metrics[*].status:"normal"`，严格协议只接受 `"neutral"`。通用解析器还未将 `visual_intelligence` 纳入错误提示、裸 JSON 识别及流式不完整结果隐藏流程。稍后提供正确格式的请求则能够成功渲染。

@@ -3,6 +3,7 @@
  * not a model-derived citation or a made-up API account connection.
  */
 import { defineTool, ToolArgsError, type JsonValue, type ToolDefinition } from '@phoenix-ai/dsh-tools'
+import { fetchBoundedProviderText } from './bounded-provider-text.ts'
 
 /** Original Europe PMC bibliographic record with source identity and retrieval time. */
 export interface ScholarlyRecord {
@@ -111,14 +112,9 @@ export async function searchEuropePmc(
   url.searchParams.set('cursorMark', cursorMark ?? '*')
   const retrievedAt = new Date().toISOString()
   try {
-    const response = await request(url.href, {
-      headers: { Accept: 'application/json' },
-      signal: signal === undefined ? AbortSignal.timeout(20000)
-        : AbortSignal.any([signal, AbortSignal.timeout(20000)]),
-    })
-    if (!response.ok) throw new Error('provider HTTP ' + String(response.status))
-    const body = await response.text()
-    if (body.length > 1800000) throw new Error('provider response exceeded safe length')
+    const body = await fetchBoundedProviderText(
+      request, url.href, 1_800_000, 'provider HTTP ', 'provider response exceeded safe length', signal,
+    )
     const parsed = JSON.parse(body) as {
       resultList?: { result?: unknown[] }
       nextCursorMark?: unknown

@@ -12,6 +12,7 @@ describe('first-pass quality without extra model turns', () => {
       const guidance = firstPassQualityGuidance(request)
       expect(guidance).toContain('scale_form')
       expect(guidance).toContain('administration steps')
+      expect(guidance).toContain('item options and exact points')
       expect(guidance).toContain('source, version, population')
       expect(guidance).toContain('never invent clinical validity')
     }
@@ -19,16 +20,15 @@ describe('first-pass quality without extra model turns', () => {
   })
 
 
-  it('guides generated calculators and scales toward executable native formulas', () => {
+  it('guides generated calculators toward executable native formulas', () => {
     for (const request of [
       'Crea una calculadora de IMC.',
       'Calculadora de IMC',
-      'Diseña un formulario con escala clínica y resultados.',
     ]) {
       const guidance = firstPassQualityGuidance(request)
       expect(guidance).toContain('native smart_form')
-      expect(guidance).toContain('outputs.expression')
-      expect(guidance).toContain('never ship static HTML buttons')
+      expect(guidance).toContain('input-dependent outputs.expression and live results')
+      expect(guidance).toContain('never decorative buttons')
     }
     expect(firstPassQualityGuidance('Hola')).toBe('')
   })

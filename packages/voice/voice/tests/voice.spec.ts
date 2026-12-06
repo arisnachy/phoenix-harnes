@@ -984,6 +984,7 @@ describe('Codex realtime optional session context', () => {
       model: 'gpt-6-luna',
     })).resolves.toEqual({
       accepted: true,
+      voiceGender: 'feminine',
       threadId: 'thread-native-voice',
       answerSdp: 'v=0\\r\\nanswer',
     })
@@ -1435,8 +1436,12 @@ describe('Codex Live recovery from stale updater state', () => {
       const { voice } = await mountVoice()
       const internal = voice as unknown as {
         codexRealtimeBridge(): {
-          probe(): Promise<{available:boolean;authenticated:boolean;
-            reason?:'experimental-unavailable'|'codex-login-required';detail?:string}>
+          probe(): Promise<{
+            available: boolean
+            authenticated: boolean
+            reason?: 'experimental-unavailable' | 'codex-login-required'
+            detail?: string
+          }>
         }
       }
       const probe = vi.fn(async () => ({ available: true, authenticated: true }))

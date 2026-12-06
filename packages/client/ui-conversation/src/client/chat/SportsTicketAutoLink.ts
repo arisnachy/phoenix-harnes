@@ -4,14 +4,27 @@
  */
 import type { SportsTrackedPick } from './SportsBetProgress.tsx'
 
+/** Validated pairing of a tracked receipt pick and its provider fixture. */
 export type SportsReceiptFixture={
-  sport:string;providerLeague:string;eventDate:string;eventId:string;
-  homeTeam:string;awayTeam:string;trackedBet:SportsTrackedPick
+  sport: string
+  providerLeague: string
+  eventDate: string
+  eventId: string
+  homeTeam: string
+  awayTeam: string
+  trackedBet: SportsTrackedPick
 }
+/** Fixture identity used to find matching picks in local storage. */
 export type SportsReceiptLookup={
-  sport:string;league:string;date:string;eventId?:string|undefined;home:string;away:string
+  sport: string
+  league: string
+  date: string
+  eventId?: string | undefined
+  home: string
+  away: string
 }
 const prefix='phoenix:sports:receipt:v2:'
+/** Browser event emitted after receipt or forecast storage changes. */
 export const PHOENIX_TICKET_UPDATE='phoenix:sports:ticket-updated'
 const clean=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/gu,'').replace(/[^a-z0-9]/giu,'').toLowerCase()
 const validDate=(s:string)=>/^\d{4}-\d{2}-\d{2}$/u.test(s)&&
@@ -40,7 +53,7 @@ const fixtureOK=(x:unknown):x is SportsReceiptFixture=>{
     &&typeof v.awayTeam==='string'&&v.awayTeam.length>0&&v.awayTeam.length<=120
     &&clean(v.homeTeam)!==clean(v.awayTeam)&&validPick(v.trackedBet)
 }
-const keyFor=(x:{sport:string;providerLeague:string;eventDate:string;homeTeam:string;awayTeam:string})=>
+const keyFor=(x:{ sport:string;providerLeague:string;eventDate:string;homeTeam:string;awayTeam:string })=>
   prefix+[clean(x.sport),clean(x.providerLeague),x.eventDate,clean(x.homeTeam),clean(x.awayTeam)].join(':')
 const pickKey=(p:SportsTrackedPick)=>[p.receipt,p.market,p.side,p.line??''].join('|')
 function read(key:string):SportsReceiptFixture[]{
@@ -50,7 +63,11 @@ function read(key:string):SportsReceiptFixture[]{
     return Array.isArray(raw)?raw.filter(fixtureOK).slice(0,24):[]
   }catch{return []}
 }
-/** Auto-store attributed receipt goals, never unsourced model prose. */
+/**
+ * Store attributed receipt goals, never unsourced model prose.
+ * @param legs - Untrusted receipt legs to validate against the fixture schema.
+ * @returns The number of writes that changed local storage.
+ */
 export function importSportsReceipt(legs:readonly unknown[]):number{
   if(typeof localStorage==='undefined'||!Array.isArray(legs))return 0
   let written=0
@@ -68,11 +85,15 @@ export function importSportsReceipt(legs:readonly unknown[]):number{
   if(written&&typeof window!=='undefined')window.dispatchEvent(new Event(PHOENIX_TICKET_UPDATE))
   return written
 }
-/** Exact league/date/both teams, plus ESPN event ID when both sides provide one. */
+/**
+ * Read stored receipt goals for an exact fixture.
+ * @param match - Sport, league, date, both teams and optional provider event ID.
+ * @returns Unique matching picks, or an empty array without a match.
+ */
 export function readSportsReceiptGoals(match:SportsReceiptLookup):SportsTrackedPick[]{
   if(!match.sport||!match.league||!validDate(match.date)||!match.home||!match.away)return []
-  const key=keyFor({sport:match.sport,providerLeague:match.league,eventDate:match.date,
-    homeTeam:match.home,awayTeam:match.away})
+  const key=keyFor({ sport:match.sport,providerLeague:match.league,eventDate:match.date,
+    homeTeam:match.home,awayTeam:match.away })
   const legs=read(key).filter(leg=>!match.eventId||leg.eventId===match.eventId)
   return [...new Map(legs.map(x=>[pickKey(x.trackedBet),x.trackedBet])).values()]
 }

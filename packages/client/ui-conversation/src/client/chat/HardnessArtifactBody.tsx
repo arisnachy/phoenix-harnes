@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { display, isRecord, type JsonRecord } from './visual-value.ts'
 import type { ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
 import type { HardnessArtifactValue } from '../artifact.ts'
 import type { RenderMessageImages } from '../contract/slots.ts'
@@ -27,26 +28,8 @@ interface ArtifactBodyProps {
   readonly renderMessageImages?: RenderMessageImages
 }
 
-type JsonRecord = Readonly<Record<string, unknown>>
-
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined
-}
-
-function display(value: unknown): string {
-  if (value === null) return 'null'
-  if (value === undefined) return ''
-  if (typeof value === 'string') return value
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  try {
-    return JSON.stringify(value)
-  } catch {
-    return '[unprintable value]'
-  }
 }
 
 function parseJsonArtifact(value: string): unknown {
@@ -609,7 +592,8 @@ function GodotWebGamePreview({ payload, title }: { readonly payload: HardnessArt
         />
       </div>
       <p className={styles.note}>
-        Proyecto Godot original: el paquete se ha comprobado, pero la experiencia de juego, los gráficos y el sonido requieren pruebas reales.
+        Proyecto Godot original: el paquete se ha comprobado, pero la experiencia de juego,
+        los gráficos y el sonido requieren pruebas reales.
       </p>
     </section>
   )
