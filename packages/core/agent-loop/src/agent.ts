@@ -1120,8 +1120,31 @@ export class ReactLoopAgent implements Agent {
     if (config.provider === 'phoenix-local') {
       const latest = boundaryMessages.findLast(message => message.role === 'user' && message.source.kind === 'user')
       const incomingUserText = latest?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? ''
-      if (tools.some(tool => tool.name === 'tool_search')
-        && isLocalCapabilityOverview(incomingUserText.normalize('NFD').replace(/\p{Diacritic}/gu, ''))) {
+      const capabilityOverview = isLocalCapabilityOverview(incomingUserText.normalize('NFD').replace(/\p{Diacritic}/gu, ''))
+      const localContext = preparedCall?.context
+      const capacity = localContext?.localToolCapacity
+      // Only the freshly prepared route may authorize eager presentation. Keep
+      // the ordinary deferred assembly if no calibrated profile is available.
+      if (!capabilityOverview && capacity !== undefined && localContext !== undefined && tools.some(tool => tool.name === 'tool_search')) {
+        const inventory = tokenInputInventory(system, [], boundaryMessages)
+        const window = localContext.contextWindow
+        const output = Math.min(config.maxTokens ?? 2048, Math.max(1, Math.floor(window / 4)))
+        const reserve = Math.min(4096, Math.floor(window / 4)) + Math.min(512, Math.floor(window / 8)) + output
+        // Two chars/token is deliberately conservative; retain the adapter's
+        // independent final fit and existing discovery path.
+        const schemaBudget = Math.max(0, Math.min(capacity.maxSchemaChars,
+          Math.floor((window - reserve) * 1.6 - inventory.systemChars - inventory.historyChars - 2048)))
+        if (schemaBudget > tokenInputInventory('', tools, []).schemaChars && capacity.maxTools >= tools.length) {
+          assembly = await this.loopCtx.systemPrompt.assemble({
+            ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
+            localToolBudget: { maxTools: capacity.maxTools, maxSchemaChars: schemaBudget },
+            ...(incomingUserText === '' ? {} : { incomingUserText }),
+          })
+          signal.throwIfAborted()
+          tools = assembly.tools
+        }
+      }
+      if (tools.some(tool => tool.name === 'tool_search') && capabilityOverview) {
         tools = tools.filter(tool => tool.name === 'tool_search' || tool.name === 'system_runtime_inspect')
         assembly = { ...assembly, tools }
       }

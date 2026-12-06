@@ -177,6 +177,11 @@ async function resolvePhoenixLocalModel(
       selectedModelId: metadata.selectedModelId,
       contextWindow: metadata.contextWindow,
       maxTokens: metadata.maxTokens,
+      ...(metadata.localToolCapacity !== undefined && Number.isSafeInteger(metadata.localToolCapacity.maxTools)
+        && metadata.localToolCapacity.maxTools > 0 && metadata.localToolCapacity.maxTools <= 512
+        && Number.isSafeInteger(metadata.localToolCapacity.maxSchemaChars) && metadata.localToolCapacity.maxSchemaChars > 0
+        && metadata.localToolCapacity.maxSchemaChars <= 1_000_000
+        ? { localToolCapacity: metadata.localToolCapacity } : {}),
       ...(typeof metadata.promptTokensPerChar === 'number' && Number.isFinite(metadata.promptTokensPerChar)
         && metadata.promptTokensPerChar >= 1 / 3.5 && metadata.promptTokensPerChar <= 2
         ? { promptTokensPerChar: metadata.promptTokensPerChar } : {}),

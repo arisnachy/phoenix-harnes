@@ -261,7 +261,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     this.activeCalibration = { modelId, key }
     const saved = this.persistent.contextCalibrations?.[modelId]
     const reuseContext = !force && saved?.key === key
-    if (reuseContext && (saved.tools !== undefined || this.dependencies.calibrateOllamaTools === undefined)) return this.snapshot()
+    if (reuseContext && (saved?.tools !== undefined || this.dependencies.calibrateOllamaTools === undefined)) return this.snapshot()
     if (busy()) return busyResult()
     const controller = new AbortController()
     this.contextCalibrationController = controller

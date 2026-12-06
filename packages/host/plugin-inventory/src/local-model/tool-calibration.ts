@@ -93,7 +93,9 @@ export function scoreToolCalibration(result: unknown, expectedName: string, expe
   if (expectedName === '') return { correct: calls.length === 0 && typeof r.message.content === 'string'
     && r.message.content.trim() === 'SIN_HERRAMIENTA', tokens }
   if (calls.length !== 1) return { correct: false, tokens }
-  const fn = calls[0]?.function as { name?: unknown; arguments?: unknown } | undefined
+  const entry: unknown = calls[0]
+  const fn = typeof entry === 'object' && entry !== null && 'function' in entry
+    && typeof entry.function === 'object' && entry.function !== null ? entry.function as { name?: unknown; arguments?: unknown } : undefined
   const args = fn?.arguments
   return { correct: fn?.name === expectedName && typeof args === 'object' && args !== null
     && !Array.isArray(args) && Object.keys(args).length === 1 && (args as { query?: unknown }).query === expectedQuery, tokens }

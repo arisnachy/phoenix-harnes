@@ -93,6 +93,7 @@ export interface PhoenixLocalModelMetadata {
   maxTokens: number
   /** Measured token density from the exact selected local backend. */
   promptTokensPerChar?: number
+  localToolCapacity?: { maxTools: number; maxSchemaChars: number }
 }
 
 /** Constructor options for {@link PiAiAdapter}: the two resolution hooks the plugin owns. */
@@ -414,7 +415,8 @@ export class PiAiAdapter extends LlmAdapter {
       id: model,
       name: resolvedModel.name,
       inputModalities: [...resolvedModel.input],
-      context: { contextWindow: localModel?.contextWindow ?? resolvedModel.contextWindow },
+      context: { contextWindow: localModel?.contextWindow ?? resolvedModel.contextWindow,
+        ...(localModel?.localToolCapacity === undefined ? {} : { localToolCapacity: localModel.localToolCapacity }) },
       ...configuredMaxTokens === undefined ? {} : { defaultMaxTokens: configuredMaxTokens },
       ...liveReasoning === undefined
         ? reasoningInfo(resolvedModel, defaultLevel)

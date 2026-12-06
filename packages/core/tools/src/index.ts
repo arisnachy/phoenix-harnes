@@ -1069,6 +1069,8 @@ export class ToolRuntime extends Service {
   private readonly mcpToolLazyThreshold: number
   /** MCP schemas selected by one exact agent scope; never process-global. */
   private readonly discoveredMcpTools = new WeakMap<ScopeKey, Set<string>>()
+  /** Exact-step eager schemas; never a permission grant and never global. */
+  private readonly eagerLocalTools = new WeakMap<ScopeKey, Set<string>>()
   /**
    * Reserved presentation transport, kept outside the filterable registration
    * layers. Built on first need rather than at construction: which agents run
@@ -1095,6 +1097,7 @@ export class ToolRuntime extends Service {
       if (explicitlyRequestsImageGeneration(message)) this.nativeImageFirst.add(agent)
       else if (message.source.kind === 'user') this.nativeImageFirst.delete(agent)
       if (message.source.kind !== 'user') return
+      this.eagerLocalTools.delete(agent)
       const text = message.content.every(block => block.type === 'text')
         ? message.content.map(block => block.text).join(' ')
         : ''
@@ -1134,12 +1137,13 @@ export class ToolRuntime extends Service {
       if (status === 'idle') {
         this.nativeImageFirst.delete(agent)
         this.discoveredMcpTools.delete(agent)
+        this.eagerLocalTools.delete(agent)
         this.publicNavigationByScope.delete(agent)
       }
     })
 
     ctx.systemPrompt.tools(context => this.wireSchemas(context.scope, context.agent, context.requestProvider,
-      'incomingUserText' in context && typeof context.incomingUserText === 'string' ? context.incomingUserText : undefined))
+      'incomingUserText' in context && typeof context.incomingUserText === 'string' ? context.incomingUserText : undefined, context.localToolBudget))
     ctx.systemPrompt.section({
       name: 'tools:local-public-navigation',
       order: 130,
@@ -1645,7 +1649,9 @@ export class ToolRuntime extends Service {
    * Build one scope's wire schemas and names for prompt-order validation.
    * Restrictions do not make known tools invalid, but a mode collapse does.
    */
-  private wireSchemas(scope?: ScopeKey, agent?: Agent, requestProvider?: string, incomingUserText?: string): ToolProviderResult {
+  private wireSchemas(scope?: ScopeKey, agent?: Agent, requestProvider?: string, incomingUserText?: string,
+    localToolBudget?: { maxTools: number; maxSchemaChars: number }): ToolProviderResult {
+    if (scope !== undefined) this.eagerLocalTools.delete(scope)
     const view = this.view(scope, requestProvider)
     const mode = this.modeFor(scope)
     const navigation = this.focusedPublicNavigation(scope, requestProvider)
@@ -1667,7 +1673,32 @@ export class ToolRuntime extends Service {
     // Defer costly native MCP schemas in native and both. Both retains its
     // complete Code Mode SDK and nested execution capabilities, so no tool
     // disappears from the run_code transport when its direct schema defers.
-    const definitions = mode === 'code' ? [...view.visible.values()] : this.promptVisibleDefinitions(view, scope, requestProvider)
+    let definitions = mode === 'code' ? [...view.visible.values()] : this.promptVisibleDefinitions(view, scope, requestProvider)
+    if (scope !== undefined && mode !== 'code' && requestProvider === 'phoenix-local' && localToolBudget !== undefined
+      && view.visible.has(TOOL_SEARCH_NAME) && (agent === undefined || !this.nativeImageFirst.has(agent))) {
+      const all = [...view.visible.values()].filter(definition => definition.name !== RUN_CODE_NAME)
+      const cost = (definition: ToolDefinition): number => JSON.stringify(this.schemaOf(definition, false)).length + 64
+      const base = definitions.filter(definition => definition.name !== RUN_CODE_NAME)
+      const maxTools = Math.min(512, localToolBudget.maxTools)
+      const maxChars = localToolBudget.maxSchemaChars
+      // FULL only when all scoped definitions fit BOTH measured bounds. Otherwise
+      // HYBRID adds relevant registered schemas to the existing discovery set.
+      const wholeCost = all.reduce((sum, definition) => sum + cost(definition), 0)
+      if (all.length <= maxTools && wholeCost <= maxChars) definitions = all
+      else {
+        const chosen = new Set(base.map(definition => definition.name))
+        let used = base.reduce((sum, definition) => sum + cost(definition), 0)
+        const selected = [...base]
+        for (const definition of rankLocalDiscovery(all.filter(candidate => !chosen.has(candidate.name)), incomingUserText ?? '')) {
+          if (selected.length >= maxTools) break
+          const next = cost(definition)
+          if (used + next > maxChars) continue
+          selected.push(definition); chosen.add(definition.name); used += next
+        }
+        definitions = selected
+      }
+      this.eagerLocalTools.set(scope, new Set(definitions.map(definition => definition.name)))
+    }
     const visible = this.modelVisibleDefinitions(definitions, agent)
     if (mode === 'native') {
       const schemas = visible.map(definition => this.schemaOf(definition, false))
@@ -1935,7 +1966,8 @@ export class ToolRuntime extends Service {
       && view.visible.has(TOOL_SEARCH_NAME)
       && this.deferredMcpCatalog(view.visible.values(), scope)
       && !nested
-      && !this.selectedMcpTools(scope).has(name)) {
+      && !this.selectedMcpTools(scope).has(name)
+      && !(scope !== undefined && localDiscovery(scope) && this.eagerLocalTools.get(scope)?.has(name))) {
       // Focused navigation offers this MCP schema directly for the current step.
       const navigation = this.focusedPublicNavigation(scope)
       if (navigation === undefined || this.publicNavigationTool(view, navigation) !== name) return undefined
