@@ -108,3 +108,16 @@ it('maintains an unambiguous legacy clear receipt without sharing an occurrence 
   expect(latest?.legacyRevision).toBeUndefined()
   expect(latest?.revision).not.toBe(prior?.revision)
 })
+
+it('uses a canonical scheduled time from the Host, not a stale or malformed value', () => {
+  const base = { executionPolicy: 'companion-local', title: 'Mission', recurrence: { kind: 'interval' }, recentHistory: [] }
+  const next_run_at = '2026-12-12T16:30:00.000Z'
+  const rows = parseFinixOutput([
+    { ...base, id: 'scheduled', status: 'scheduled', next_run_at },
+    { ...base, id: 'paused', status: 'paused', next_run_at },
+    { ...base, id: 'bad', status: 'scheduled', next_run_at: 'tomorrow' },
+  ])
+  expect(rows.find(row => row.id === 'scheduled')?.nextRunAt).toBe(next_run_at)
+  expect(rows.find(row => row.id === 'paused')?.nextRunAt).toBeUndefined()
+  expect(rows.find(row => row.id === 'bad')?.nextRunAt).toBeUndefined()
+})

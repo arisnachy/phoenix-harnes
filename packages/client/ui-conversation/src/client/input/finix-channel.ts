@@ -23,6 +23,7 @@ export interface FinixOutput {
   readonly status: string
   readonly resident?: boolean
   readonly recurring?: boolean
+  readonly nextRunAt?: string
   readonly revision?: string
   readonly legacyRevision?: string
   readonly initiative?: string
@@ -77,6 +78,10 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
     const latest = history.at(-1)
     const initiative = resident && latest?.status === 'completed' && typeof latest.summary === 'string' ? residentInitiative(latest.summary) : undefined
     const recurring = !resident && record(row.recurrence) && row.recurrence.kind !== 'once'
+    const scheduledAt = row.next_run_at
+    const timestamp = typeof scheduledAt === 'string' && scheduledAt.length === 24 ? Date.parse(scheduledAt) : NaN
+    const nextRunAt = recurring && row.status === 'scheduled' && Number.isFinite(timestamp)
+      && new Date(timestamp).toISOString() === scheduledAt ? scheduledAt : undefined
     const requestText = !resident && !recurring && typeof row.requestText === 'string'
       && row.requestText.length <= 6000 && row.requestText.trim().length > 0 ? row.requestText : undefined
     const finishedAt = typeof latest?.finishedAt === 'string' ? latest.finishedAt : undefined
@@ -94,6 +99,7 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
       ...(requestText === undefined ? {} : { requestText }),
       status: row.status,
       ...(recurring ? { recurring: true } : {}),
+      ...(nextRunAt === undefined ? {} : { nextRunAt }),
       ...(revision === undefined ? {} : { revision }),
       ...(legacyRevision === undefined ? {} : { legacyRevision }),
       ...(resident ? { resident: true } : {}),

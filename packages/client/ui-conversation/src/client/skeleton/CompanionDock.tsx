@@ -29,6 +29,7 @@ function liveStatus(row: FinixOutput): string {
   }
   return Object.hasOwn(statusText, row.status) ? statusText[row.status] ?? row.status : row.status
 }
+const scheduledTime = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' })
 const EMPTY_FINIX_OUTPUT: readonly FinixOutput[] = []
 const CLEAR_KEY = 'phoenix.finix.feed-cleared.v1'
 function readCleared(): Map<string, string> {
@@ -290,6 +291,8 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
           {(error || !row.resident || row.status === 'running' || row.status === 'failed' || row.status === 'paused'
             || row.status === 'cancelled') &&
             <span className={css.state}>{error ? 'Estado anterior · sin conexión actual' : liveStatus(row)}</span>}
+          {error === undefined && row.recurring && row.status === 'scheduled' && row.nextRunAt !== undefined &&
+            <span className={css.state}>Programada para <time dateTime={row.nextRunAt}>{scheduledTime.format(new Date(row.nextRunAt))}</time></span>}
         </article>)}
       </div>
       <form className={css.composer} aria-label="Enviar mensaje directo a Finix" onSubmit={(event) => { event.preventDefault(); void sendMessage() }}>

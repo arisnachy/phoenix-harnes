@@ -82,16 +82,19 @@ describe('Finix output', () => {
   it('labels the next run separately from a recurring mission’s previous result', async () => {
     const loadOutput = vi.fn(async () => [{
       id: 'weekly', title: 'Revisión semanal', status: 'scheduled', recurring: true,
+      nextRunAt: '2026-12-12T16:30:00.000Z',
       recentHistory: [{ status: 'completed', summary: 'Resultado anterior' }],
     }])
     const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
     expect(await view.findByText('Resultado anterior')).toBeTruthy()
     expect(view.getByText('Próxima ejecución pendiente')).toBeTruthy()
+    expect(view.getByText('Resultado anterior').closest('article')?.querySelector('time')?.getAttribute('datetime')).toBe('2026-12-12T16:30:00.000Z')
     const unavailable = vi.fn(async () => { throw new Error('Host desconectado') })
     view.rerender(<CompanionDock open onToggle={vi.fn()} loadOutput={unavailable} />)
     expect(await view.findByText('Estado anterior · sin conexión actual')).toBeTruthy()
     expect(view.getByText('Resultado anterior')).toBeTruthy()
     expect(view.queryByText('Próxima ejecución pendiente')).toBeNull()
+    expect(view.getByText('Resultado anterior').closest('article')?.querySelector('time')).toBeNull()
   })
   it('reads actual output and shows the shared-input instruction', async () => {
     const loadOutput = vi.fn(async () => [{ id:'1',title:'Hola',status:'completed',recentHistory:[{ status:'completed',summary:'Hola, soy Finix' }] }])
