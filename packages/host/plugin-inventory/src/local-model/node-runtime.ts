@@ -336,7 +336,8 @@ async function ollamaCalibrationKey(tag: string): Promise<string | undefined> {
     let hardware = hardwareCalibrationCache?.value
     if (hardware === undefined || now - (hardwareCalibrationCache?.at ?? 0) > 30_000) {
       const gpu = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-        'Get-CimInstance Win32_VideoController | Select-Object Name,PNPDeviceID,AdapterRAM | ConvertTo-Json -Compress'],
+        ('Get-CimInstance Win32_VideoController | Select-Object Name,PNPDeviceID,AdapterRAM,DriverVersion'
+          + ' | ConvertTo-Json -Compress')],
       { windowsHide: true, timeout: 5000, maxBuffer: 65536 })
       if (gpu.stdout.trim() === '') return undefined
       const parsed: unknown = JSON.parse(gpu.stdout)
@@ -349,7 +350,11 @@ async function ollamaCalibrationKey(tag: string): Promise<string | undefined> {
     const payload = await tags.json() as { models?: { name?: string; digest?: string }[] }
     const exact = payload.models?.find(item => typeof item.name === 'string' && comparableOllamaTag(item.name) === comparableOllamaTag(tag))
     if (typeof exact?.digest !== 'string' || !exact.digest) return undefined
-    return createHash('sha256').update(JSON.stringify([1, hardware, exact.digest])).digest('hex')
+    const runtime = await fetch('http://127.0.0.1:11434/api/version', { redirect: 'error', signal: AbortSignal.timeout(3000) })
+    if (!runtime.ok) return undefined
+    const version = (await runtime.json() as { version?: unknown }).version
+    if (typeof version !== 'string' || version.length === 0) return undefined
+    return createHash('sha256').update(JSON.stringify([2, hardware, exact.digest, version])).digest('hex')
   } catch {
     return undefined
   }
