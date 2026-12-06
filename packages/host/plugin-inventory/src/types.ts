@@ -530,6 +530,15 @@ export interface PhoenixLocalModelError {
 }
 
 /** Complete trusted-client snapshot of Phoenix Local. */
+/** Bounded synthetic completion against the already running selected model. */
+export interface PhoenixLocalBenchmark {
+  readonly modelId: string
+  readonly status: 'completed' | 'not-running' | 'failed'
+  readonly elapsedMs?: number
+  readonly outputTokens?: number
+  readonly visibleOutput?: boolean
+}
+
 export interface PhoenixLocalModelSnapshot {
   readonly optimizationDiagnostics?: {
     readonly observedAtMs: number

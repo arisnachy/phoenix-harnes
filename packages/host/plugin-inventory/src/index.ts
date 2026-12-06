@@ -24,6 +24,7 @@ import { searchLocalLibrary } from './local-model/library.ts'
 import { getNativeLocalMetrics } from './local-model/ollama-native-chat.js'
 import { estimateManagedCpuCapacity } from './local-model/context-plan.js'
 import { observeLocalGpuMemory } from './local-model/gpu-memory.js'
+import { benchmarkRunningLocal } from './local-model/benchmark-running.js'
 import type { StrataOperation, StrataJob } from './types.ts'
 import { startStrataOperation, strataJobState } from './local-model/strata-manager.ts'
 import { searchOfficialMcpRegistry } from './mcp-registry.ts'
@@ -85,6 +86,7 @@ import type {
   PhoenixLocalThinkingRequest,
   PhoenixLocalModelRequest,
   PhoenixLocalModelSnapshot,
+  PhoenixLocalBenchmark,
   LocalLibraryRequest, LocalLibrarySnapshot,
   PhoenixUpdateRestartReceipt,
   PhoenixUpdateRefreshReceipt,
@@ -438,6 +440,16 @@ export class PluginInventoryGateway extends TypertRemoteService {
   /** Explicit Settings maintenance action; no arbitrary command or path. */
   @Remote('strataMaintenance')
   strataMaintenance(request: { action: StrataOperation }): StrataJob { return startStrataOperation(request.action) }
+
+  /** Execute a fixed synthetic completion without starting or changing the engine.
+   * @param request - Exact selected model identity.
+   * @returns Bounded measurement or a typed refusal.
+   */
+  @Remote('benchmarkLocalModel')
+  async benchmarkLocalModel(request: PhoenixLocalModelRequest): Promise<PhoenixLocalBenchmark> {
+    const local = await this.localModel
+    return benchmarkRunningLocal(local.snapshot(), request.modelId)
+  }
 
   @Remote('localModelState')
   async localModelState(): Promise<PhoenixLocalModelSnapshot> {

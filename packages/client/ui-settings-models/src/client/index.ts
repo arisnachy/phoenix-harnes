@@ -22,6 +22,7 @@ import type { EclipseCatalogChoice } from './EclipseRoutingPanel.tsx'
 import type { LocalLibraryRequest, LocalLibrarySnapshot } from './LocalLibraryExplorer.tsx'
 import type {
   PhoenixLocalModelClient,
+  PhoenixLocalBenchmark,
   PhoenixLocalModelMode,
   PhoenixLocalModelSnapshot,
 } from './PhoenixLocalPanel.tsx'
@@ -266,6 +267,7 @@ type PluginInventoryLocalRemote = {
   strataMaintenanceState(): Promise<PluginInventoryRemoteResult<StrataJob>>
   searchLocalModelLibrary(request: LocalLibraryRequest): Promise<PluginInventoryRemoteResult<LocalLibrarySnapshot>>
   localModelState(): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
+  benchmarkLocalModel(request: { modelId: string }): Promise<PluginInventoryRemoteResult<PhoenixLocalBenchmark>>
   installLocalModel(request: { modelId: string }): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
   startLocalModel(): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
   stopLocalModel(): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
@@ -392,6 +394,7 @@ function localModelClient(ctx: ClientContext): PhoenixLocalModelClient {
   const remote = (): PluginInventoryLocalRemote => pluginInventoryLocalRemote(ctx)
   return {
     state: async () => unwrapPluginInventory('localModelState', await remote().localModelState()),
+    benchmark: async modelId => unwrapPluginInventory('benchmarkLocalModel', await remote().benchmarkLocalModel({ modelId })),
     searchLibrary: async request => unwrapPluginInventory('searchLocalModelLibrary', await remote().searchLocalModelLibrary(request)),
     strataMaintenance: async action => unwrapPluginInventory('strataMaintenance', await remote().strataMaintenance({ action })),
     strataMaintenanceState: async () => unwrapPluginInventory('strataMaintenanceState', await remote().strataMaintenanceState()),

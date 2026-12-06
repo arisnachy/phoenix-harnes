@@ -306,6 +306,19 @@ it('shows real installation progress for the target in all studio tabs', async (
 
 
 describe('LocalOptimizationSection', () => {
+  it('runs the manual local test only on explicit action for the selected running model', async () => {
+    const local = client(snapshot({ phase: 'running' }))
+    const benchmark = vi.fn(async (modelId: string) => ({ modelId, status: 'completed' as const, elapsedMs: 250, outputTokens: 12 }))
+    local.benchmark = benchmark
+    render(<LocalOptimizationSection localModel={local} localT={t} />)
+    await waitFor(() => { expect((screen.getByRole('button', { name: localEn.optimizationRunBenchmark }) as HTMLButtonElement).disabled).toBe(false) })
+    expect(benchmark).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: localEn.optimizationRunBenchmark }))
+    await screen.findByText(/Test completed/)
+    expect(benchmark).toHaveBeenCalledWith('gemma-4-e2b-it-q4-0')
+    expect(local.calls.start).not.toHaveBeenCalled()
+  })
+
   it('shows advisory cold CPU capacity without starting or installing models', async () => {
     const local = client(snapshot({ optimizationDiagnostics: {
       observedAtMs: 1_800_000_000_000, cpuThreads: 8, totalRamBytes: 32 * 1024 ** 3, freeRamBytes: 12 * 1024 ** 3,

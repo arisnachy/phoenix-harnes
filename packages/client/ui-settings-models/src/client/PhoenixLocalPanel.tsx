@@ -33,6 +33,15 @@ export interface PhoenixLocalModelCatalogEntry {
   readonly recommended: boolean
 }
 
+/** Bounded synthetic completion against the already running selected model. */
+export interface PhoenixLocalBenchmark {
+  readonly modelId: string
+  readonly status: 'completed' | 'not-running' | 'failed'
+  readonly elapsedMs?: number
+  readonly outputTokens?: number
+  readonly visibleOutput?: boolean
+}
+
 export interface PhoenixLocalModelSnapshot {
   readonly optimizationDiagnostics?: {
     readonly observedAtMs: number
@@ -75,6 +84,7 @@ export interface PhoenixLocalModelSnapshot {
 /** Browser-safe façade over the Host-owned Phoenix Local remote. */
 export interface PhoenixLocalModelClient {
   state(): Promise<PhoenixLocalModelSnapshot>
+  benchmark?(modelId: string): Promise<PhoenixLocalBenchmark>
   searchLibrary?(request: LocalLibraryRequest): Promise<LocalLibrarySnapshot>
   strataMaintenance?(action: 'bootstrap' | 'check' | 'update'): Promise<{ phase: 'idle' | 'running' | 'success' | 'error'; message?: string }>
   strataMaintenanceState?(): Promise<{ phase: 'idle' | 'running' | 'success' | 'error'; message?: string }>

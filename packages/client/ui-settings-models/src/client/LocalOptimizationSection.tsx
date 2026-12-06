@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ModelsWithLocalSectionProps } from './ModelsWithLocalSection.tsx'
-import type { PhoenixLocalModelSnapshot } from './PhoenixLocalPanel.tsx'
+import type { PhoenixLocalBenchmark, PhoenixLocalModelSnapshot } from './PhoenixLocalPanel.tsx'
 import type { LocalLibraryRequest, LocalLibrarySnapshot } from './LocalLibraryExplorer.tsx'
 
 type Source = LocalLibraryRequest['source']
@@ -22,6 +22,8 @@ export function LocalOptimizationSection({ localModel, localT }: ModelsWithLocal
   const [pending, setPending] = useState(false)
   const [automatic, setAutomatic] = useState(true)
   const [revision, setRevision] = useState(0)
+  const [benchmark, setBenchmark] = useState<PhoenixLocalBenchmark>()
+  const [benchmarkPending, setBenchmarkPending] = useState(false)
   const refreshRef = useRef(0)
   useEffect(() => {
     if (!localModel) return
@@ -68,6 +70,15 @@ export function LocalOptimizationSection({ localModel, localT }: ModelsWithLocal
   const t = localT
   const diagnostics = snapshot?.optimizationDiagnostics
   const pass = diagnostics?.lastNativePass
+  const runBenchmark = async (): Promise<void> => {
+    if (!snapshot || !localModel.benchmark || benchmarkPending || hostFailed || snapshot.phase !== 'running') return
+    const modelId = snapshot.selectedModelId
+    setBenchmarkPending(true)
+    setBenchmark(undefined)
+    try { setBenchmark(await localModel.benchmark(modelId)) }
+    catch { setBenchmark({ modelId, status: 'failed' }) }
+    finally { setBenchmarkPending(false) }
+  }
   return <section aria-label={t('optimizationNav')}>
     <h2>{t('optimizationNav')}</h2>
     <p>{t('optimizationIntro')}</p>
@@ -95,6 +106,15 @@ export function LocalOptimizationSection({ localModel, localT }: ModelsWithLocal
       <dt>Prefill</dt><dd>{pass.prefillMs === undefined ? '—' : pass.prefillMs.toFixed(1) + ' ms'}</dd>
       <dt>{t('optimizationDecode')}</dt><dd>{pass.decodeTokensPerSecond === undefined ? '—' : pass.decodeTokensPerSecond.toFixed(1) + ' tok/s'}</dd>
     </dl> : <p>{t('optimizationMeasurementUnavailable')}</p>}
+    <h3>{t('optimizationBenchmark')}</h3>
+    <p>{t('optimizationBenchmarkNote')}</p>
+    <button type="button" disabled={!localModel.benchmark || benchmarkPending || hostFailed || snapshot?.phase !== 'running'}
+      onClick={() => { void runBenchmark() }}>{t(benchmarkPending ? 'optimizationPending' : 'optimizationRunBenchmark')}</button>
+    {benchmark?.modelId === snapshot?.selectedModelId && benchmark !== undefined && <p role="status">
+      {t(benchmark.status === 'completed' ? 'optimizationBenchmarkDone' : benchmark.status === 'not-running' ? 'optimizationBenchmarkStopped' : 'optimizationBenchmarkFailed')}
+      {benchmark.elapsedMs === undefined ? '' : ' · ' + String(benchmark.elapsedMs) + ' ms'}
+      {benchmark.outputTokens === undefined ? '' : ' · ' + String(benchmark.outputTokens) + ' tokens'}
+    </p>}
     <h3>{t('optimizationCatalog')}</h3>
     {hostFailed && <p role="status">{t('optimizationUnavailable')}</p>}
     {snapshot?.catalog.map(model => {
