@@ -136,6 +136,8 @@ export interface LocalInstallReceipt {
 /** Public runtime snapshot combining persistent state with transient process state. */
 export interface LocalModelRuntimeSnapshot extends LocalModelPersistentState {
   activeRequests?: number
+  /** Most recent context expansion requested by the selected agent/model. */
+  lastRequiredContext?: number
   phase: LocalModelPhase
   contextCalibration?: Omit<LocalContextCalibration, 'key'>
   calibratingContext?: boolean
