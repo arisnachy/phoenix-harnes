@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { inspectSelectedOllamaModel, listInstalledOllamaModels, resolvePhoenixHome } from '../src/local-model/node-runtime.js'
+import { inspectSelectedOllamaModel, listInstalledOllamaModels, pullOllamaModel, resolvePhoenixHome } from '../src/local-model/node-runtime.js'
 
 vi.mock('node:os', async importOriginal => ({
   ...await importOriginal<typeof import('node:os')>(),
@@ -83,4 +83,47 @@ describe('selected Ollama model sizing', () => {
       vi.unstubAllGlobals()
     }
   })
+})
+
+describe('Ollama download evidence', () => {
+  it('rejects a download that closes after progress without a success event', async () => {
+    const progress = vi.fn()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      '{"status":"pulling fixture","completed":10,"total":10}\n{"status":"writing manifest"}\n',
+    )))
+    try {
+      await expect(pullOllamaModel('fixture:latest', progress)).rejects.toMatchObject({ code: 'ollama-pull-failed' })
+      expect(progress).toHaveBeenCalledExactlyOnceWith({ receivedBytes: 10, totalBytes: 10 })
+    } finally { vi.unstubAllGlobals() }
+  })
+})
+
+it('recognizes an explicit Ollama success split across reads without a final line break', async () => {
+  const progress = vi.fn()
+  const encoder = new TextEncoder()
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream<Uint8Array>({
+    start(stream) {
+      stream.enqueue(encoder.encode('{"status":"pulling fixture","completed":5,"total":10}\n{"status":"suc'))
+      stream.enqueue(encoder.encode('cess"}'))
+      stream.close()
+    },
+  }))))
+  try {
+    await expect(pullOllamaModel('fixture:latest', progress)).resolves.toBeUndefined()
+    expect(progress).toHaveBeenCalledExactlyOnceWith({ receivedBytes: 5, totalBytes: 10 })
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('stops reading on an explicit Ollama pull error instead of trusting earlier progress', async () => {
+  const cancel = vi.fn()
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream<Uint8Array>({
+    start(stream) { stream.enqueue(new TextEncoder().encode('{"error":"fixture manifest unavailable"}\n')) },
+    cancel,
+  }))))
+  try {
+    await expect(pullOllamaModel('fixture:latest', vi.fn())).rejects.toMatchObject({
+      code: 'ollama-pull-failed', message: 'fixture manifest unavailable',
+    })
+    expect(cancel).toHaveBeenCalledOnce()
+  } finally { vi.unstubAllGlobals() }
 })

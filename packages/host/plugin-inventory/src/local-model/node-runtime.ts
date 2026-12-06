@@ -370,10 +370,17 @@ export async function pullOllamaModel(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let pending = ''
+  let succeeded = false
   const checkLine = (line: string): void => {
     if (!line.trim()) return
-    const event = JSON.parse(line) as { error?: string; completed?: number; total?: number }
-    if (event.error) throw new LocalModelRuntimeFault('ollama-pull-failed', event.error.slice(0, 500))
+    if (line.length > 1_000_000) throw new LocalModelRuntimeFault('ollama-pull-failed', 'Ollama envió un evento de descarga demasiado grande.')
+    const parsed: unknown = JSON.parse(line)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new LocalModelRuntimeFault('ollama-pull-failed', 'Ollama envió un evento de descarga inválido.')
+    }
+    const event = parsed as { error?: unknown; completed?: unknown; total?: unknown; status?: unknown }
+    if (typeof event.error === 'string' && event.error) throw new LocalModelRuntimeFault('ollama-pull-failed', event.error.slice(0, 500))
+    succeeded = event.status === 'success'
     if (typeof event.completed === 'number') onProgress({
       receivedBytes: Math.max(0, event.completed),
       ...(typeof event.total === 'number' && event.total > 0 ? { totalBytes: event.total } : {}),
@@ -384,12 +391,17 @@ export async function pullOllamaModel(
       const part = await reader.read()
       if (part.done) break
       pending += decoder.decode(part.value, { stream: true })
-      if (pending.length > 1_000_000) throw new Error('Ollama pull response exceeded the line budget')
       const lines = pending.split('\n')
       pending = lines.pop() ?? ''
       for (const line of lines) checkLine(line)
+      if (pending.length > 1_000_000) throw new LocalModelRuntimeFault('ollama-pull-failed', 'Ollama envió un evento de descarga demasiado grande.')
     }
-    if (pending.trim()) checkLine(pending)
+    checkLine(pending + decoder.decode())
+    // Byte progress and a clean EOF do not prove the manifest was installed.
+    if (!succeeded) throw new LocalModelRuntimeFault('ollama-pull-failed', 'Ollama cerró la descarga sin confirmar que terminó.')
+  } catch (error) {
+    void reader.cancel().catch(() => undefined)
+    throw error
   } finally {
     reader.releaseLock()
   }
