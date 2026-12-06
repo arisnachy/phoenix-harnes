@@ -38,6 +38,40 @@ describe('measured local context calibration', () => {
     expect(admitCalibratedContext(model, profile, GiB)).toEqual(model)
   })
 
+  it('backs down from a rejected native allocation and verifies a smaller usable context', async () => {
+    let context = 0
+    const bytes = (): number => GiB + context * 16384
+    const io = {
+      totalMemory: () => 32 * GiB,
+      freeMemory: () => 25 * GiB - (context === 0 ? 0 : bytes()),
+      residency: async () => new Map(context === 0 ? [] : [[model.ollamaModel, {
+        residentContextWindow: context, residentBytes: bytes(), residentVramBytes: 0,
+      }]]),
+      load: vi.fn(async (_tag: string, target: number) => {
+        if (target > 131072) return false
+        context = target
+        return true
+      }),
+    }
+    const profile = await runContextCalibration(model, 'a'.repeat(64), new AbortController().signal, io)
+    expect(io.load.mock.calls[0]?.[1]).toBe(262144)
+    expect(profile?.safeContext).toBe(131072)
+    expect(isContextCalibration(profile)).toBe(true)
+    expect(io.load.mock.calls.length).toBeLessThanOrEqual(11)
+  })
+
+  it('does not certify a resident context when its generation probe fails', async () => {
+    const load = vi.fn(async () => false)
+    const result = await runContextCalibration(model, 'a'.repeat(64), new AbortController().signal, {
+      totalMemory: () => 16 * GiB, freeMemory: () => 8 * GiB, load,
+      residency: async () => new Map([[model.ollamaModel, {
+        residentBytes: GiB, residentVramBytes: 0, residentContextWindow: 4096,
+      }]]),
+    })
+    expect(result).toMatchObject({ stopReason: 'unverified', safeContext: 0, maxAllocated: 0 })
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
   it('does not load another model while a different model is resident', async () => {
     const load = vi.fn(async () => true)
     const result = await runContextCalibration(model, 'a'.repeat(64), new AbortController().signal, {
