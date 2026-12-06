@@ -785,7 +785,7 @@ describe('connectors settings section', () => {
 
     const githubCard = document.querySelector('[data-connector-id="github"]')
     expect(githubCard).toBeTruthy()
-    expect(githubCard?.textContent).toContain('Instalar MCP GitHub')
+    expect(githubCard?.textContent).toContain('Find official / install')
     expect(githubCard?.textContent).not.toContain('Authorize')
     expect(api.begin).not.toHaveBeenCalled()
   })
@@ -848,7 +848,7 @@ describe('connectors settings section', () => {
 
     renderHub(api, { mcpRegistry })
     expect(screen.getByRole('heading', { name: 'MCP connectors' })).toBeTruthy()
-    expect(screen.getByText('Phoenix knows which MCPs you already have')).toBeTruthy()
+    expect(screen.getAllByText('Phoenix knows which MCPs you already have').length).toBeGreaterThan(0)
     expect(screen.queryByText('Capability presets')).toBeNull()
     expect(screen.getByText('Devpost Hackathons')).toBeTruthy()
     expect(screen.getByText('Microsoft Teams · canales')).toBeTruthy()
