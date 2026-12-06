@@ -435,13 +435,19 @@ it('preserves a completed direct result if a stale cancel arrives after delivery
   expect(execute).toHaveBeenCalledTimes(1)
 })
 
-it('runs a resumed direct message without waiting for the next scheduler tick', async () => {
+it.each(['paused', 'failed'] as const)('runs a manually resumed %s direct message without waiting for the next tick', async status => {
   const execute = vi.fn(async () => ({ summary: 'Respuesta sintética' }))
   const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute })
   const task = await engine.create(parseFinixChat({
     sessionId: 'finix-resume-wake', instruction: 'Revisar notas sintéticas',
   }), { browserAdmission: 'finix-chat' })
-  await engine.pause(task.id)
+  if (status === 'paused') await engine.pause(task.id)
+  else {
+    execute.mockRejectedValueOnce(new Error('Finix [LOCAL_DISABLED] El motor no está listo.'))
+    await engine.runDue(new Date(Date.now() + 1000))
+    execute.mockClear()
+  }
+  expect((await engine.get(task.id))?.status).toBe(status)
   type Reply = { ok: true; value: { id: string; status: string } } | { ok: false }
   let dispatch: (endpoint: string, input: unknown) => Promise<Reply> = async () => {
     throw new Error('Finix RPC handler not registered')
@@ -475,7 +481,10 @@ it('runs a resumed direct message without waiting for the next scheduler tick', 
     }, { timeout: 250, interval: 5 })
     expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       instruction: 'Revisar notas sintéticas',
+      task: expect.objectContaining({ id: task.id }),
+      scheduledFor: task.nextRunAt,
     }))
+    expect((await engine.get(task.id))?.history.filter(row => row.status === 'completed')).toHaveLength(1)
   } finally {
     dispose()
   }

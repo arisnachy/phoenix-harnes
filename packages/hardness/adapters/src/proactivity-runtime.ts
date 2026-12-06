@@ -709,8 +709,10 @@ function installProactivityRpc(connection: HostConnectionHandle,
         if (previous === undefined) return rpcFailure('scheduled task not found')
         const updated = endpoint === 'pause' ? await engine.pause(id)
           : endpoint === 'resume' ? await engine.resume(id) : await engine.cancel(id)
-        // Browser resume is durable before waking the same coalescing pump as chat.
-        if (endpoint === 'resume' && previous.status === 'paused' && updated.finixRequestText !== undefined
+        // An explicit resume of a paused or failed direct turn is durable
+        // before waking the same coalescing pump as chat.
+        if (endpoint === 'resume' && (previous.status === 'paused' || previous.status === 'failed')
+          && updated.finixRequestText !== undefined
           && updated.status === 'scheduled' && Date.parse(updated.nextRunAt) <= Date.now()) wakeFinix()
         return { ok: true, value: taskView(updated) }
       }
