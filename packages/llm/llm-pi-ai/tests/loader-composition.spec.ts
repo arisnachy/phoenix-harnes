@@ -22,15 +22,9 @@ import LocalCredentialProvider from '@phoenix-ai/dsh-credentials-local'
 import FileSettingsProvider from '@phoenix-ai/dsh-settings-file'
 import * as LlmPiAi from '@phoenix-ai/dsh-llm-pi-ai'
 import { assemble } from './assemble.ts'
+import { BUILTIN_PROVIDER_IDS } from './builtin-provider-fixture.ts'
 import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
 
-const BUILTIN_PROVIDER_IDS = [
-  'google-account',
-  'google-antigravity',
-  'opencode-free',
-  'phoenix-local',
-  'phoenix-nexus',
-] as const
 const CONFIGURED_PROVIDER_IDS = ['deepseek', ...BUILTIN_PROVIDER_IDS].sort()
 
 function providerIds(ctx: Context): string[] {

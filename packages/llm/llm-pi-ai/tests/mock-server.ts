@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import { zstdDecompressSync } from 'node:zlib'
 
 export interface MockServer {
   url: string
@@ -43,20 +44,23 @@ export async function mockServer(script: {
       closedResponses += 1
       responseClosed.resolve(undefined)
     })
-    let body = ''
-    request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8') })
+    const chunks: Buffer[] = []
+    request.on('data', (chunk: Buffer) => { chunks.push(chunk) })
     request.on('end', () => {
-      paths.push(request.url ?? '')
+      const body = Buffer.concat(chunks)
       let parsed: unknown
       if (body.length === 0) parsed = undefined
       else {
         try {
-          parsed = JSON.parse(body)
+          const decoded = request.headers['content-encoding'] === 'zstd' ? zstdDecompressSync(body) : body
+          parsed = JSON.parse(decoded.toString('utf8'))
         } catch {
-          // A pre-fallback probe (masked WebSocket frames) is not worth a run.
-          parsed = { binaryProbeBytes: Buffer.byteLength(body) }
+          response.writeHead(400, { 'content-type': 'application/json' })
+          response.end(JSON.stringify({ error: { message: 'Invalid JSON request body in provider fixture' } }))
+          return
         }
       }
+      paths.push(request.url ?? '')
       requests.push(parsed)
       headers.push(request.headers)
       const behavior = script.shift() ?? { status: 500, body: 'script exhausted' }
