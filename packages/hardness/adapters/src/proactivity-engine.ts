@@ -120,6 +120,8 @@ export interface ProactivityExecution {
   readonly idempotencyKey: string
   readonly instruction: string
   readonly preparationResult?: string
+  /** Cancellation of an already admitted local Finix run. */
+  readonly signal?: AbortSignal
 }
 
 /** Safe execution result retained as history and optionally passed from preparation to delivery. */
@@ -585,6 +587,7 @@ export class ProactivityEngine {
   private readonly id: () => string
   private readonly maxCatchUpOccurrences: number
   private readonly finixHandoffListeners = new Set<() => void>()
+  private readonly activeFinixRuns = new Map<string, AbortController>()
 
   constructor(
     private readonly store: ProactivityStore,
@@ -860,6 +863,7 @@ export class ProactivityEngine {
       const tasks = [...snapshot.tasks]
       tasks[index] = next
       await this.commit(tasks)
+      if (status === 'cancelled') this.activeFinixRuns.get(id)?.abort()
       return cloneTask(next)
     })
   }
@@ -1007,13 +1011,17 @@ export class ProactivityEngine {
         || hasCompleted(current, phase, scheduledFor)) return { task: cloneTask(current), acquired: false }
       const running: ProactivityTask = { ...current, status: 'running', updatedAt: startedAt }
       await this.commit(state.tasks.map(item => item.id === taskId ? running : item))
-      return { task: cloneTask(running), acquired: true }
+      const controller = current.executionPolicy === 'companion-local' ? new AbortController() : undefined
+      if (controller !== undefined) this.activeFinixRuns.set(taskId, controller)
+      return { task: cloneTask(running), acquired: true, controller }
     })
 
     if (!leased.acquired) return leased.task
     const preparationResult = phase === 'deliver' ? completedSummary(leased.task, 'prepare', scheduledFor) : undefined
 
+    const signal = leased.controller?.signal
     try {
+      signal?.throwIfAborted()
       const instruction = phase === 'prepare' ? leased.task.preparationInstruction : leased.task.instruction
       if (instruction === undefined) throw new Error(`missing preparation instruction for proactivity task: ${taskId}`)
       const result = await this.executor.execute({
@@ -1022,6 +1030,7 @@ export class ProactivityEngine {
         scheduledFor,
         idempotencyKey,
         instruction,
+        ...(signal === undefined ? {} : { signal }),
         ...(preparationResult === undefined ? {} : { preparationResult }),
       })
       const finishedAt = new Date().toISOString()
@@ -1029,6 +1038,8 @@ export class ProactivityEngine {
         const state = await this.snapshot()
         const current = state.tasks.find(task => task.id === taskId)
         if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+        // A cancelled local run may finish during child disposal; it is not a delivery.
+        if (signal !== undefined && current.status === 'cancelled') return cloneTask(current)
         const scheduleReplaced = current.nextRunAt !== expectedNextRunAt
         const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
         const next: ProactivityTask = {
@@ -1061,6 +1072,8 @@ export class ProactivityEngine {
         const state = await this.snapshot()
         const current = state.tasks.find(task => task.id === taskId)
         if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+        // A cancelled local run may finish during child disposal; it is not a delivery.
+        if (signal !== undefined && current.status === 'cancelled') return cloneTask(current)
         const scheduleReplaced = current.nextRunAt !== expectedNextRunAt
         const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
         const next: ProactivityTask = {
@@ -1074,6 +1087,8 @@ export class ProactivityEngine {
         await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
         return cloneTask(next)
       })
+    } finally {
+      if (this.activeFinixRuns.get(taskId) === leased.controller) this.activeFinixRuns.delete(taskId)
     }
   }
 

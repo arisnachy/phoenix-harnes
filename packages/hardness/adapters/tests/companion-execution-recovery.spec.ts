@@ -14,6 +14,36 @@ describe('Finix execution recovery', () => {
     expect(result?.history.at(-1)?.summary).toContain('¡Hola!')
     expect(get).not.toHaveBeenCalled()
   })
+  it('propagates a durable cancellation to the actual local spawn seam and disposes it', async () => {
+    const parent = { session: { events: [] }, ctx: { tools: { schemas: () => [] } } }
+    const started = Promise.withResolvers<AbortSignal>()
+    const dispose = vi.fn(async () => undefined)
+    const start = vi.fn(async (_provider: string, request: { signal: AbortSignal }) => {
+      const result = new Promise(resolve => {
+        request.signal.addEventListener('abort', () => resolve({ stopReason: 'aborted', output: [] }), { once: true })
+      })
+      started.resolve(request.signal)
+      return { result, dispose }
+    })
+    const executor = createProactivityExecutor(
+      { get: () => parent, roots: () => [], list: () => [] } as never,
+      { getProvider: () => ({ capabilities: { toolFilter: true, persona: true } }), start } as never,
+      { pollMs: 15_000, privateWorkProvider: 'spawn', privateWorkResultChars: 2000 },
+    )
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), executor)
+    const task = await engine.create({
+      title: 'Prueba Finix', targetAgentId: 'session-fixture', instruction: 'Resume estas notas sintéticas.',
+      runAt: '2026-09-13T15:00:00.000Z', createdBy: 'user', delivery: 'work', executionPolicy: 'companion-local',
+    })
+    const running = engine.runDue(new Date('2026-09-13T16:00:00.000Z'))
+    const signal = await started.promise
+    expect(signal.aborted).toBe(false)
+    await engine.cancel(task.id)
+    expect(signal.aborted).toBe(true)
+    await running
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(await engine.get(task.id)).toMatchObject({ status: 'cancelled', history: [] })
+  })
   it('does not treat requests or questions as greetings', () => {
     expect(companionGreeting('¡Hola, Finix!')).toContain('¡Hola!')
     expect(companionGreeting('hola, revisa mis archivos')).toBeUndefined()

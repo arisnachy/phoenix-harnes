@@ -12,6 +12,37 @@ function fixedIds(...ids: string[]) {
 }
 
 describe('HARDNESS ProactivityEngine', () => {
+  it.each([false, true])('cancels active Finix work and ignores its late outcome (rejected: %s)', async rejected => {
+    const store = new MemoryProactivityStore()
+    const started = Promise.withResolvers<ProactivityExecution>()
+    const stopped = Promise.withResolvers<void>()
+    const execute = vi.fn(async (input: ProactivityExecution) => {
+      started.resolve(input)
+      await stopped.promise
+      if (rejected) throw new Error('Synthetic cancelled provider')
+      return { summary: 'Late synthetic result' }
+    })
+    const engine = new ProactivityEngine(store, { execute }, { id: fixedIds('cancel-active') })
+    const task = await engine.create({
+      title: 'Finix local', instruction: 'Revisar datos sintéticos', runAt: '2026-09-13T15:00:00.000Z',
+      createdBy: 'user', executionPolicy: 'companion-local', delivery: 'work',
+    })
+    const now = new Date('2026-09-13T16:00:00.000Z')
+    const pending = engine.runDue(now)
+    try {
+      const execution = await started.promise
+      expect(await engine.cancel(task.id)).toMatchObject({ status: 'cancelled' })
+      expect(execution.signal?.aborted).toBe(true)
+    } finally {
+      stopped.resolve()
+      await pending
+    }
+    expect(await engine.get(task.id)).toMatchObject({ status: 'cancelled', history: [] })
+    const restored = new ProactivityEngine(store, { execute })
+    await restored.runDue(now)
+    expect(execute).toHaveBeenCalledOnce()
+  })
+
   it('edits a durable ordinary task and queues its next occurrence without duplicating its identity', async () => {
     const store = new MemoryProactivityStore()
     const execute = vi.fn(async () => ({ summary: 'done' }))
