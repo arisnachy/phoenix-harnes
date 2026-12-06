@@ -759,6 +759,45 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(calls).toBe(1)
   })
 
+  it.each([false, true])('keeps Ollama on the pinned endpoint if it redirects (continuation: %s)', async (continuation) => {
+    let firstPartyCalls = 0
+    let otherPathCalls = 0
+    const ollama = await serve(async (request, response) => {
+      if (request.url !== '/api/chat') {
+        otherPathCalls++
+        response.end(JSON.stringify({ message: { content: 'Wrong path' }, done: true, done_reason: 'stop' }))
+        return
+      }
+      firstPartyCalls++
+      await captureRequest(request)
+      if (!continuation || firstPartyCalls > 1) {
+        response.writeHead(307, { location: '/unexpected-local-path' }).end()
+        return
+      }
+      response.end(JSON.stringify({
+        message: { content: 'Texto parcial.' }, done: true, done_reason: 'length',
+        prompt_eval_count: 10, eval_count: 768,
+      }))
+    })
+    const proxy = await startProxy(ollama)
+    const result = await fetch(route(proxy), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-phoenix-local-auto-continue': '1' },
+      body: JSON.stringify({ stream: false, max_tokens: 768, messages: [{ role: 'user', content: 'Dato sintético' }] }),
+      signal: AbortSignal.timeout(2_000),
+    })
+    if (continuation) {
+      expect(result.status).toBe(200)
+      expect(await result.json()).toMatchObject({ choices: [{ message: { content: 'Texto parcial.' }, finish_reason: 'length' }] })
+    } else {
+      expect(result.status).toBe(502)
+      expect(result.headers.has('location')).toBe(false)
+      expect(await result.json()).toMatchObject({ error: { type: 'phoenix_local_redirect_blocked' } })
+    }
+    expect(firstPartyCalls).toBe(continuation ? 2 : 1)
+    expect(otherPathCalls).toBe(0)
+  })
+
   it('continues a normal local streaming answer once without changing the other providers', async () => {
     const requests: Record<string, unknown>[] = []
     const ollama = await serve(async (request, response) => {

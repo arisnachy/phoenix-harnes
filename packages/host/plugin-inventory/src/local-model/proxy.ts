@@ -189,6 +189,20 @@ async function waitForRuntimeStartup(manager: LocalModelRuntimeManager, signal: 
   }
 }
 
+/** Keep model requests on the endpoint selected by the Host, including follow-ups. */
+async function fetchPinnedLocal(endpoint: string | URL, options: RequestInit): Promise<Response> {
+  const response = await fetch(endpoint, { ...options, redirect: 'manual' })
+  if (response.status >= 300 && response.status < 400) {
+    void response.body?.cancel().catch(() => undefined)
+    throw new NativeOllamaChatError(
+      'Phoenix Local rechazó una redirección del motor. No se reenvió la solicitud.',
+      502,
+      'phoenix_local_redirect_blocked',
+    )
+  }
+  return response
+}
+
 async function forward(
   manager: LocalModelRuntimeManager,
   request: IncomingMessage,
@@ -464,18 +478,17 @@ async function forward(
       else if (!signal.aborted) markActivity()
     }
     const started = performance.now()
-    const upstream = await fetch(nativeChat === undefined
+    const upstream = await fetchPinnedLocal(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
       : new URL('/api/chat', backendBaseUrl), {
       method: request.method ?? 'POST',
       headers: requestHeaders(request),
-      ...(isStrata ? { redirect: 'error' as const } : {}),
       ...(forwardedBody === undefined ? {} : { body: forwardedBody }),
       signal,
     })
     markActivity()
     if (nativeChat !== undefined) {
-      await relayNativeOllamaChat(upstream, response, nativeChat, async payload => fetch(
+      await relayNativeOllamaChat(upstream, response, nativeChat, async payload => fetchPinnedLocal(
         new URL('/api/chat', backendBaseUrl), {
           method: 'POST',
           headers: requestHeaders(request),
