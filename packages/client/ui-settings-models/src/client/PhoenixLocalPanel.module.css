@@ -511,3 +511,127 @@
   }
 }
 /* PHOENIX LOCAL CONTROL CENTER V4 END */
+
+/* PHOENIX LOCAL CONTROL CENTER V5 START */
+.panel[data-local-control-center='v5'] {
+  container: phoenix-local / inline-size;
+  --local-card-bg: var(--dsw-alias-bg-base);
+  --local-card-border: var(--dsw-alias-border-l2);
+}
+:global([data-phoenix-settings-page]) .panel[data-local-control-center='v5'] {
+  max-width: 1120px;
+  width: 100%;
+  gap: 16px;
+}
+.panel[data-local-control-center='v5'] .status[data-phase='running'] {
+  color: var(--dsw-alias-state-success-primary, #21845d);
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #21845d) 10%, transparent);
+}
+.panel[data-local-control-center='v5'] .runtimeSetup,
+.panel[data-local-control-center='v5'] .runtimeDetails {
+  min-width: 0;
+}
+.panel[data-local-control-center='v5'] .runtimeSetup[data-studio-hidden='false'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--local-card-border);
+  border-radius: 16px;
+  background: var(--local-card-bg);
+}
+.panel[data-local-control-center='v5'] .runtimeSetup .runtimeIdentity {
+  grid-column: 1 / -1;
+}
+.panel[data-local-control-center='v5'] .runtimeDetails[data-studio-hidden='false'] {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.panel[data-local-control-center='v5'] .runtimeGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+}
+.panel[data-local-control-center='v5'] .contextCard,
+.panel[data-local-control-center='v5'] .calibrationCard {
+  box-sizing: border-box;
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--local-card-border);
+  border-radius: 16px;
+  background: var(--local-card-bg);
+}
+.panel[data-local-control-center='v5'] .contextMeter {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--local-card-border);
+  overflow-wrap: anywhere;
+}
+.panel[data-local-control-center='v5'] .contextMeter strong {
+  font-size: 25px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+.panel[data-local-control-center='v5'] .contextMeter span {
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.panel[data-local-control-center='v5'] .contextMeter progress {
+  width: 100%;
+  height: 9px;
+  accent-color: var(--dsw-alias-brand-primary);
+}
+.panel[data-local-control-center='v5'] .calibrationCard > strong {
+  font-size: 16px;
+  line-height: 1.4;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--local-card-border);
+}
+.panel[data-local-control-center='v5'] .calibrationCard > span {
+  line-height: 1.5;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.panel[data-local-control-center='v5'] .calibrationCard[data-calibration-state='memory'],
+.panel[data-local-control-center='v5'] .calibrationCard[data-calibration-state='unverified'],
+.panel[data-local-control-center='v5'] .calibrationCard[data-calibration-state='budget'],
+.panel[data-local-control-center='v5'] .calibrationCard[data-calibration-state='other-resident'] {
+  border-inline-start: 3px solid var(--dsw-alias-state-warning-primary, #b77923);
+}
+.panel[data-local-control-center='v5'] .calibrationCard > button {
+  justify-self: stretch;
+  min-height: 40px;
+  padding: 8px 12px;
+  margin-top: 6px;
+  border-radius: 9px;
+  white-space: normal;
+}
+.panel[data-local-control-center='v5'] .contextCard .muted {
+  margin: 0;
+  line-height: 1.5;
+}
+.panel[data-local-control-center='v5'] .facts > span {
+  min-height: 72px;
+}
+@container phoenix-local (min-width: 680px) {
+  .panel[data-local-control-center='v5'] .runtimeSetup[data-studio-hidden='false'] {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    align-items: end;
+  }
+  .panel[data-local-control-center='v5'] .runtimeGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .panel[data-local-control-center='v5'] .facts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+/* PHOENIX LOCAL CONTROL CENTER V5 END */
