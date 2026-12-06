@@ -159,12 +159,14 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
     const activeInstall = stage !== undefined && stage !== 'complete' && stage !== 'failed'
     const deferred = snapshot?.contextCalibration?.stopReason === 'other-resident'
     const calibrating = snapshot?.calibratingContext === true
-    if (!busy && !activeInstall && !deferred && !calibrating
+    const linkedOllama = snapshot?.mode !== 'off' && snapshot?.catalog.some(model =>
+      model.id === snapshot.selectedModelId && model.backend === 'ollama' && snapshot.installedModelIds.includes(model.id))
+    if (!busy && !activeInstall && !deferred && !calibrating && !linkedOllama
       && (snapshot === undefined || !TRANSIENT_PHASES.has(snapshot.phase))) return
-    const timer = window.setInterval(() => { void refresh(false) }, deferred && !calibrating ? 5000 : 1000)
+    const timer = window.setInterval(() => { void refresh(false) }, busy || activeInstall || calibrating ? 1000 : 5000)
     return () => { window.clearInterval(timer) }
-  }, [refresh, busy, snapshot?.phase, snapshot?.installation?.stage,
-    snapshot?.calibratingContext, snapshot?.contextCalibration?.stopReason])
+  }, [refresh, busy, snapshot?.phase, snapshot?.installation?.stage, snapshot?.mode, snapshot?.selectedModelId,
+    snapshot?.installedModelIds, snapshot?.catalog, snapshot?.calibratingContext, snapshot?.contextCalibration?.stopReason])
 
   const selected = useMemo(() => {
     if (snapshot === undefined) return undefined
@@ -284,7 +286,18 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
 
       <div className={styles['studioMetrics']}>
         <div className={styles['studioMetric']}><span>{t('studioInstalled')}</span><strong>{snapshot.installedModelIds.length}</strong></div>
-        <div className={styles['studioMetric']}><span>{t('studioAllocated')}</span><strong>{selected?.contextWindow.toLocaleString() ?? '—'}</strong></div>
+        <div className={styles['studioMetric']}>
+          <span>{t('studioAllocated')}</span><strong>{selected?.contextWindow.toLocaleString() ?? '—'}</strong>
+          {selected?.backend === 'ollama' && (snapshot.contextCalibration?.safeContext ?? 0) === 0 && (
+            <span>{t('contextCalibrationPending')}</span>
+          )}
+        </div>
+        {selected?.backend === 'ollama' && snapshot.lastRequiredContext !== undefined && (
+          <div className={styles['studioMetric']}>
+            <span>{t('contextLastRequired')}</span><strong>{snapshot.lastRequiredContext.toLocaleString()}</strong>
+            {selected.contextWindow < snapshot.lastRequiredContext && <span>{t('contextBelowRequired')}</span>}
+          </div>
+        )}
         <div className={styles['studioMetric']}><span>{t('nativeContext')}</span><strong>{selected?.nativeContextWindow?.toLocaleString() ?? '—'}</strong></div>
       </div>
       {(snapshot.phase === 'installing' || (receipt !== undefined && receiptKey !== dismissedInstall)) && (
