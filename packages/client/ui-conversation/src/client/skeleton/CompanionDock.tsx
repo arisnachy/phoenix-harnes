@@ -75,7 +75,11 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const error = currentOutput?.error
   const loaded = currentOutput?.loaded === true
   const [cleared, setCleared] = useState(readCleared)
-  const visibleRows = rows.filter(row => cleared.get(row.id) !== outputRevision(row) && (!row.resident || row.initiative !== undefined))
+  const isCleared = (row: FinixOutput): boolean => cleared.get(row.id) === outputRevision(row)
+  // Clearing past output does not hide a live run of the same mission.
+  const visibleRows = rows.filter(row => row.resident
+    ? !isCleared(row) && row.initiative !== undefined
+    : !isCleared(row) || (!error && row.status === 'running'))
   const clearConversation = (): void => {
     const next = new Map(cleared)
     for (const row of rows) { next.delete(row.id); next.set(row.id, outputRevision(row)) }
@@ -250,7 +254,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
           {!row.resident && <div className={css.request}>{row.recurring ? 'Misión · ' : ''}{row.requestText ?? row.title}</div>}
           <div className={css.byline}><span className={css.miniAvatar}><LivingMascot pose={row.status === 'running' && !error ? 'plan' : row.status === 'failed' ? 'tools' : 'ready'} /></span><strong>{name}</strong><span>· {row.resident ? 'Iniciativa propia' : 'Respuesta'}</span></div>
           {row.resident && row.initiative && <div className={css.result}>{row.initiative}</div>}
-          {!row.resident && row.recentHistory.slice(-1)
+          {!row.resident && !isCleared(row) && row.recentHistory.slice(-1)
             .filter(item => item.summary !== undefined || item.error !== undefined)
             .map((item, i) =>
               <div className={css.result} key={i}>

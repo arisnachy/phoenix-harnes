@@ -127,6 +127,30 @@ it('clears the conversation locally without removing the durable mission and sho
   window.localStorage.removeItem('phoenix.finix.feed-cleared.v1')
 })
 
+it('shows a new run without bringing back a cleared result', async () => {
+  const key = 'phoenix.finix.feed-cleared.v1'
+  window.localStorage.removeItem(key)
+  const prior: FinixOutput = {
+    id: 'clear-recurring', title: 'Revisión diaria', status: 'scheduled', recurring: true,
+    revision: '2026-11-29T12:00:00Z', recentHistory: [{ status: 'completed', summary: 'Resultado ya leído' }],
+  }
+  const toggle = vi.fn()
+  const view = render(<CompanionDock open onToggle={toggle} loadOutput={async () => [prior]} />)
+  expect(await view.findByText('Resultado ya leído')).toBeTruthy()
+  fireEvent.click(view.getByRole('button', { name: 'Limpiar conversación de Finix' }))
+  expect(view.queryByText('Resultado ya leído')).toBeNull()
+  view.rerender(<CompanionDock open onToggle={toggle} loadOutput={async () => [{ ...prior, status: 'running' }]} />)
+  expect(await view.findByText('Trabajando')).toBeTruthy()
+  expect(view.queryByText('Resultado ya leído')).toBeNull()
+  view.rerender(<CompanionDock open onToggle={toggle} loadOutput={async () => [{
+    ...prior, revision: '2026-11-30T12:00:00Z',
+    recentHistory: [{ status: 'completed', summary: 'Resultado nuevo' }],
+  }]} />)
+  expect(await view.findByText('Resultado nuevo')).toBeTruthy()
+  expect(view.queryByText('Resultado ya leído')).toBeNull()
+  window.localStorage.removeItem(key)
+})
+
 it('sends a direct message once, then refreshes the shared output', async () => {
   const submitMessage = vi.fn(async (_text: string, _signal: AbortSignal) => {})
   const loadOutput = vi.fn(async () => [])
