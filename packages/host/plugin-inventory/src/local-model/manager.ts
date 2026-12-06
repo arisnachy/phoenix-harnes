@@ -392,8 +392,17 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   beginInstall(modelId: string): LocalModelRuntimeSnapshot {
     this.assertNoRemoval()
-    if (this.installJob !== undefined || this.strataInstallPromise !== undefined || this.ensureRunningPromise !== undefined || this.inferenceCount > 0 || ['installing', 'starting', 'stopping'].includes(this.current.phase)) {
-      throw new LocalModelRuntimeFault('local-model-busy', 'Ya hay una instalación, cambio de motor o respuesta en curso.')
+    if (this.installJob !== undefined || this.strataInstallPromise !== undefined || this.current.phase === 'installing') {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Ya hay una instalación de modelo en curso.')
+    }
+    if (this.current.phase === 'stopping') {
+      throw new LocalModelRuntimeFault('local-model-busy', 'El motor local se está deteniendo. Reintenta cuando se detenga.')
+    }
+    if (this.inferenceCount > 0) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está respondiendo. Reintenta cuando termine la respuesta.')
+    }
+    if (this.ensureRunningPromise !== undefined || this.current.phase === 'starting') {
+      throw new LocalModelRuntimeFault('local-model-busy', 'El motor local se está preparando. Reintenta cuando esté listo.')
     }
     const { error: _error, progress: _progress, ...clean } = this.current
     this.current = { ...clean, installation: { modelId, stage: 'preparing' } }

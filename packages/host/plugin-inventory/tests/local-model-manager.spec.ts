@@ -824,3 +824,38 @@ it('publishes the exact installation target and stage, then the completed receip
   await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe('complete'))
   expect(stages).toEqual(expect.arrayContaining(['runtime-download', 'runtime-extract', 'model-download', 'verifying', 'complete']))
 })
+
+it('reports an active response separately from installation and accepts the retry after release', async () => {
+  const { dependencies } = harness()
+  const manager = await createLocalModelRuntimeManager(dependencies)
+  const id = 'gemma-4-e2b-it-q4-0'
+  const release = manager.acquireInference!(id)
+  try {
+    expect(manager.snapshot().installation).toBeUndefined()
+    expect(() => manager.beginInstall!(id)).toThrow('El modelo local está respondiendo.')
+    expect(dependencies.downloadArtifact).not.toHaveBeenCalled()
+  } finally {
+    release()
+  }
+  expect(manager.beginInstall!(id).phase).toBe('installing')
+  await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe('complete'))
+})
+
+it('reports an outstanding engine start, even before the visible phase becomes starting', async () => {
+  const id = 'gemma-4-e2b-it-q4-0'
+  const { dependencies } = harness({ installedModelIds: [id] })
+  const pathCheck = Promise.withResolvers<boolean>()
+  vi.mocked(dependencies.pathExists).mockReturnValueOnce(pathCheck.promise)
+  const manager = await createLocalModelRuntimeManager(dependencies)
+  const running = manager.ensureRunning()
+  try {
+    expect(manager.snapshot()).toMatchObject({ phase: 'ready' })
+    expect(manager.snapshot().installation).toBeUndefined()
+    expect(() => manager.beginInstall!(id)).toThrow('El motor local se está preparando.')
+    expect(dependencies.downloadArtifact).not.toHaveBeenCalled()
+  } finally {
+    pathCheck.resolve(true)
+    await running
+    await manager.dispose()
+  }
+})
