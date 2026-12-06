@@ -34,6 +34,20 @@ export interface PhoenixLocalModelCatalogEntry {
 }
 
 export interface PhoenixLocalModelSnapshot {
+  readonly optimizationDiagnostics?: {
+    readonly observedAtMs: number
+    readonly cpuThreads: number
+    readonly totalRamBytes: number
+    readonly freeRamBytes: number
+    readonly lastNativePass?: {
+      readonly observedAtMs: number
+      readonly ttftMs?: number
+      readonly firstGeneratedMs?: number
+      readonly loadMs?: number
+      readonly prefillMs?: number
+      readonly decodeTokensPerSecond?: number
+    }
+  }
   readonly thinking?: boolean | string | null
   readonly thinkingCapabilities?: { readonly values: readonly (boolean | string)[]; readonly default: boolean | string | null }
   readonly mode: PhoenixLocalModelMode

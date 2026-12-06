@@ -306,6 +306,20 @@ it('shows real installation progress for the target in all studio tabs', async (
 
 
 describe('LocalOptimizationSection', () => {
+  it('shows observed host resources and native latency without launching a benchmark', async () => {
+    const local = client(snapshot({ optimizationDiagnostics: {
+      observedAtMs: 1_800_000_000_000, cpuThreads: 8, totalRamBytes: 32 * 1024 ** 3, freeRamBytes: 12 * 1024 ** 3,
+      lastNativePass: { observedAtMs: 1_800_000_000_000, ttftMs: 1250, firstGeneratedMs: 800, decodeTokensPerSecond: 45 },
+    } }))
+    render(<LocalOptimizationSection localModel={local} localT={t} />)
+    await screen.findByText('12.0 GiB / 32.0 GiB')
+    expect(screen.getByText('1250.0 ms')).toBeTruthy()
+    expect(screen.getByText('800.0 ms')).toBeTruthy()
+    expect(screen.getByText('45.0 tok/s')).toBeTruthy()
+    expect(local.calls.start).not.toHaveBeenCalled()
+    expect(local.calls.install).not.toHaveBeenCalled()
+  })
+
   it('discovers the three catalogs without installing or starting models', async () => {
     const local = client(snapshot({ catalog: snapshot().catalog.map(model => ({ ...model, backend: 'ollama', parameterSize: '4B', quantization: 'Q4' })) }))
     const search = vi.fn(async (request: { source: string }) => ({

@@ -8,6 +8,8 @@ type Source = LocalLibraryRequest['source']
 const sources: readonly Source[] = ['ollama', 'huggingface', 'strata']
 type Catalogs = Partial<Record<Source, LocalLibrarySnapshot>>
 
+function gib(bytes: number): string { return (bytes / 1024 ** 3).toFixed(1) + ' GiB' }
+
 /** Read-only optimization workspace. Never starts an engine or installs weights.
  * @param props - Existing Host-owned local model façade and localized copy.
  * @returns Independent model discovery settings section.
@@ -64,18 +66,36 @@ export function LocalOptimizationSection({ localModel, localT }: ModelsWithLocal
 
   if (!localModel || !localT) return null
   const t = localT
+  const diagnostics = snapshot?.optimizationDiagnostics
+  const pass = diagnostics?.lastNativePass
   return <section aria-label={t('optimizationNav')}>
     <h2>{t('optimizationNav')}</h2>
     <p>{t('optimizationIntro')}</p>
     <button type="button" disabled={pending} onClick={() => { setRevision(value => value + 1) }}>{t('studioRefresh')}</button>
     <label><input type="checkbox" checked={automatic} onChange={(event) => { setAutomatic(event.target.checked) }} /> {t('optimizationAuto')}</label>
     {pending && <p role="status">{t('optimizationPending')}</p>}
+    <h3>{t('optimizationHardware')}</h3>
+    {diagnostics !== undefined && !hostFailed ? <dl>
+      <dt>{t('optimizationCpuThreads')}</dt><dd>{diagnostics.cpuThreads.toLocaleString()}</dd>
+      <dt>{t('optimizationRam')}</dt><dd>{gib(diagnostics.freeRamBytes)} / {gib(diagnostics.totalRamBytes)}</dd>
+      <dt>{t('optimizationObserved')}</dt><dd>{new Date(diagnostics.observedAtMs).toLocaleString()}</dd>
+    </dl> : <p>{t('optimizationMeasurementUnavailable')}</p>}
+    <h3>{t('optimizationLastPass')}</h3>
+    {pass !== undefined && !hostFailed ? <dl>
+      <dt>{t('optimizationObserved')}</dt><dd>{new Date(pass.observedAtMs).toLocaleString()}</dd>
+      <dt>TTFT</dt><dd>{pass.ttftMs === undefined ? '—' : pass.ttftMs.toFixed(1) + ' ms'}</dd>
+      <dt>{t('optimizationFirstGenerated')}</dt><dd>{pass.firstGeneratedMs === undefined ? '—' : pass.firstGeneratedMs.toFixed(1) + ' ms'}</dd>
+      <dt>{t('optimizationLoad')}</dt><dd>{pass.loadMs === undefined ? '—' : pass.loadMs.toFixed(1) + ' ms'}</dd>
+      <dt>Prefill</dt><dd>{pass.prefillMs === undefined ? '—' : pass.prefillMs.toFixed(1) + ' ms'}</dd>
+      <dt>{t('optimizationDecode')}</dt><dd>{pass.decodeTokensPerSecond === undefined ? '—' : pass.decodeTokensPerSecond.toFixed(1) + ' tok/s'}</dd>
+    </dl> : <p>{t('optimizationMeasurementUnavailable')}</p>}
     <h3>{t('optimizationCatalog')}</h3>
     {hostFailed && <p role="status">{t('optimizationUnavailable')}</p>}
     {snapshot?.catalog.map(model => <article key={model.id}>
       <strong>{model.displayName}</strong>
       <p>{model.backend ?? '—'} · {model.parameterSize ?? '—'} · {model.quantization ?? '—'}</p>
       <p>{t('studioAllocated')}: {model.contextWindow.toLocaleString()} · {t('optimizationNoCertification')}</p>
+      <p>{t('optimizationWeights')}: {gib(model.sizeBytes)}{model.residentVramBytes === undefined ? null : <> · {t('optimizationResidentVram')}: {gib(model.residentVramBytes)}</>}</p>
     </article>)}
     <h3>{t('optimizationDiscovery')}</h3>
     {sources.map((source) => {
