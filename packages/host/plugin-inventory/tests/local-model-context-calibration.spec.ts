@@ -14,7 +14,9 @@ describe('measured local context calibration', () => {
     const io = {
       totalMemory: () => 16 * GiB,
       freeMemory: () => 6 * GiB - (context === 0 ? 0 : bytes()),
-      residency: async () => new Map(context === 0 ? [] : [[model.ollamaModel, { residentContextWindow: context, residentBytes: bytes(), residentVramBytes: 0 }]]),
+      residency: async () => new Map(context === 0 ? [] : [[model.ollamaModel, {
+        residentContextWindow: context, residentBytes: bytes(), residentVramBytes: 0,
+      }]]),
       load: vi.fn(async (_tag: string, target: number) => { context = target; return true }),
     }
     const profile = await runContextCalibration(model, 'a'.repeat(64), new AbortController().signal, io)
@@ -34,7 +36,8 @@ describe('measured local context calibration', () => {
       totalMemory: () => 16 * GiB, freeMemory: () => 8 * GiB, load,
       residency: async () => new Map([['foreign:latest', { residentBytes: GiB, residentVramBytes: 0, residentContextWindow: 4096 }]]),
     })
-    expect(result).toBeUndefined()
+    expect(result).toMatchObject({ stopReason: 'other-resident', maxAllocated: 0, safeContext: 0 })
+    expect(isContextCalibration(result)).toBe(true)
     expect(load).not.toHaveBeenCalled()
   })
 

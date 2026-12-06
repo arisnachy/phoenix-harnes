@@ -27,7 +27,7 @@ export function isContextCalibration(value: unknown): value is LocalContextCalib
     && positive(p.nativeContext) && nonnegative(p.maxAllocated) && nonnegative(p.safeContext)
     && p.safeContext <= p.maxAllocated && p.maxAllocated <= p.nativeContext
     && typeof p.checkedAt === 'string' && Number.isFinite(Date.parse(p.checkedAt))
-    && ['native', 'memory', 'unverified', 'budget'].includes(p.stopReason ?? '')
+    && ['native', 'memory', 'unverified', 'budget', 'other-resident'].includes(p.stopReason ?? '')
     && Array.isArray(p.samples) && p.samples.length <= 12
     && p.samples.every(s => s !== null && typeof s === 'object' && positive(s.context) && positive(s.bytes)
       && nonnegative(s.vramBytes) && s.vramBytes <= s.bytes && nonnegative(s.freeRam)
@@ -43,14 +43,18 @@ export function isContextCalibration(value: unknown): value is LocalContextCalib
  * @param free - Current free host bytes.
  * @returns Model metadata with the additional measured admission, if affordable.
  */
-export function admitCalibratedContext(model: LocalModelCatalogEntry, profile: LocalContextCalibration, free: number): LocalModelCatalogEntry {
+export function admitCalibratedContext(
+  model: LocalModelCatalogEntry, profile: LocalContextCalibration, free: number,
+): LocalModelCatalogEntry {
   if (model.backend !== 'ollama' || model.nativeContextWindow !== profile.nativeContext || !Number.isFinite(free) || free < 2 * GiB) return model
   // Reclaim only the exact resident CPU allocation; GPU points do not justify CPU expansion.
   const reclaim = model.residentBytes !== undefined && model.residentVramBytes === 0 ? model.residentBytes : 0
   // A previously tight allocation can become affordable after memory is freed.
   // Always re-admit its measured bytes against fresh RAM, not the old free-RAM snapshot.
   const budget = free + reclaim - 2 * GiB
-  const measured = Math.max(0, ...profile.samples.filter(s => s.context <= profile.maxAllocated && s.vramBytes === 0 && s.bytes * 1.15 <= budget).map(s => s.context))
+  const measured = Math.max(0, ...profile.samples
+    .filter(s => s.context <= profile.maxAllocated && s.vramBytes === 0 && s.bytes * 1.15 <= budget)
+    .map(s => s.context))
   if (measured <= model.contextWindow) return model
   return { ...model, contextWindow: measured, maxTokens: Math.max(model.maxTokens, Math.min(2048, Math.floor(measured / 8))) }
 }
@@ -63,7 +67,9 @@ export function admitCalibratedContext(model: LocalModelCatalogEntry, profile: L
  * @param io - Local-only memory, residency and load operations.
  * @returns Measured allocation profile, or undefined if the engine is occupied or unsupported.
  */
-export async function runContextCalibration(model: LocalModelCatalogEntry, key: string, signal: AbortSignal, io: CalibrationIo): Promise<LocalContextCalibration | undefined> {
+export async function runContextCalibration(
+  model: LocalModelCatalogEntry, key: string, signal: AbortSignal, io: CalibrationIo,
+): Promise<LocalContextCalibration | undefined> {
   if (model.backend !== 'ollama' || !positive(model.nativeContextWindow) || !positive(model.sizeBytes)
     || (model.capabilities !== undefined && !model.capabilities.includes('completion'))) return undefined
   const native = model.nativeContextWindow
@@ -76,7 +82,10 @@ export async function runContextCalibration(model: LocalModelCatalogEntry, key: 
   let stopReason: LocalContextCalibration['stopReason'] = 'budget'
   try {
     let residents = await io.residency(deadline)
-    if ([...residents.keys()].some(name => name !== tag)) return undefined
+    if ([...residents.keys()].some(name => name !== tag)) {
+      return { key, nativeContext: native, maxAllocated, safeContext, samples,
+        stopReason: 'other-resident', checkedAt: new Date().toISOString() }
+    }
     let resident = residents.get(tag)
     let target = Math.min(native, 4096)
     for (let step = 0; step < 11; step++) {
@@ -86,7 +95,9 @@ export async function runContextCalibration(model: LocalModelCatalogEntry, key: 
       const bytes = resident?.residentBytes ?? 0
       const vram = resident?.residentVramBytes
       if (existing >= target && bytes > 0 && vram !== undefined && existing <= native) {
-        if (!samples.some(s => s.context === existing)) samples.push({ context: existing, bytes, vramBytes: vram, freeRam: Math.max(0, Math.floor(free)) })
+        if (!samples.some(s => s.context === existing)) {
+          samples.push({ context: existing, bytes, vramBytes: vram, freeRam: Math.max(0, Math.floor(free)) })
+        }
         maxAllocated = Math.max(maxAllocated, existing)
         if (samples.some(s => s.context === existing && s.freeRam >= reserve)) safeContext = Math.max(safeContext, existing)
         if (existing === native) { stopReason = 'native'; break }
@@ -111,16 +122,19 @@ export async function runContextCalibration(model: LocalModelCatalogEntry, key: 
       }
       if (!await io.load(model.ollamaModel, target, deadline)) { stopReason = 'unverified'; break }
       residents = await io.residency(deadline)
-      if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'unverified'; break }
+      if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'other-resident'; break }
       resident = residents.get(tag)
       const actual = resident?.residentContextWindow
       const actualBytes = resident?.residentBytes
       const actualVram = resident?.residentVramBytes
-      if (!positive(actual) || actual < target || actual > native || !positive(actualBytes) || !nonnegative(actualVram) || actualVram > actualBytes) {
+      if (!positive(actual) || actual < target || actual > native || !positive(actualBytes)
+        || !nonnegative(actualVram) || actualVram > actualBytes) {
         stopReason = 'unverified'; break
       }
       const after = Math.max(0, Math.floor(io.freeMemory()))
-      if (!samples.some(s => s.context === actual)) samples.push({ context: actual, bytes: actualBytes, vramBytes: actualVram, freeRam: after })
+      if (!samples.some(s => s.context === actual)) {
+        samples.push({ context: actual, bytes: actualBytes, vramBytes: actualVram, freeRam: after })
+      }
       maxAllocated = Math.max(maxAllocated, actual)
       if (after >= reserve) safeContext = Math.max(safeContext, actual)
       if (after < reserve) { stopReason = 'memory'; break }
