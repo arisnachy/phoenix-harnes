@@ -3,7 +3,7 @@ import { synchronizeStrataCatalog } from './catalog.js'
 import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact } from './strata-runtime.ts'
 import { managedRequiredMemory } from './context-plan.js'
 import { availableParallelism } from 'node:os'
-import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, validOllamaTag, type OllamaDiscoveredModel } from './catalog.js'
+import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, validOllamaTag, ollamaOutputBudget, type OllamaDiscoveredModel } from './catalog.js'
 import {
   LocalModelRuntimeFault,
   type ArtifactDownloadRequest,
@@ -205,13 +205,22 @@ class RuntimeManager implements LocalModelRuntimeManager {
         return
       }
       const previous = getLocalModel(selectedId)
-      if (observed.confirmedNotResident !== true || previous?.backend !== 'ollama'
-        || previous.residentContextWindow === undefined) return
-      // The model's capacity is still useful as a limit, but its old allocation is not.
+      if (previous?.backend !== 'ollama') return
+      const native = previous.nativeContextWindow
+      const resident = observed.residentContextWindow
+      const residentBytes = observed.residentBytes
+      const measured = observed.confirmedNotResident !== true && native !== undefined && Number.isSafeInteger(native) && native > 0
+        && resident !== undefined && Number.isSafeInteger(resident) && resident > 0
+        && residentBytes !== undefined && Number.isSafeInteger(residentBytes) && residentBytes > 0
+        ? Math.min(resident, native) : undefined
+      const unloaded = observed.confirmedNotResident === true && previous.residentContextWindow !== undefined
+      if (measured === undefined && !unloaded) return
+      // If only /api/show failed, the exact tag's measured allocation is still
+      // useful. Use no speculative growth, and never treat cached residency as live.
       const entry = registerOllamaCandidate(tag, {
         ...observed,
-        contextWindow: Math.min(previous.contextWindow, observed.contextWindow),
-        maxTokens: Math.min(previous.maxTokens, observed.maxTokens),
+        contextWindow: measured ?? Math.min(previous.contextWindow, observed.contextWindow),
+        maxTokens: measured === undefined ? Math.min(previous.maxTokens, observed.maxTokens) : ollamaOutputBudget(measured),
         ...(previous.capabilities === undefined ? {} : { capabilities: [...previous.capabilities] }),
         ...(previous.quantization === undefined ? {} : { quantization: previous.quantization }),
         ...(previous.parameterSize === undefined ? {} : { parameterSize: previous.parameterSize }),

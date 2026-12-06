@@ -11,7 +11,7 @@ import { prepareWindowsVulkan } from './accelerator.js'
 import { planManagedContext } from './context-plan.js'
 import { prepareDflashDraft } from './dflash-draft.js'
 import { resolveLearnedAdapter, rejectLearnedAdapter, resolveLearnedThreads } from './learned-adapter.js'
-import { comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext, parseOllamaResidency, type OllamaDiscoveredModel } from './catalog.js'
+import { comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext, parseOllamaResidency, ollamaOutputBudget, type OllamaDiscoveredModel } from './catalog.js'
 import { createLocalModelStateStore } from './state.js'
 import { downloadVerifiedArtifact } from './download.js'
 import { extractArchiveWithTar } from './extract.js'
@@ -344,7 +344,7 @@ async function inspectOllamaModels(
         ...(capabilities === undefined ? {} : { capabilities }),
         ...(quantization === undefined ? {} : { quantization }),
         ...(parameterSize === undefined ? {} : { parameterSize }),
-        maxTokens: Math.min(2_048, Math.max(256, Math.floor(contextWindow / 8))),
+        maxTokens: ollamaOutputBudget(contextWindow),
       }
     }))
     descriptions.push(...group)

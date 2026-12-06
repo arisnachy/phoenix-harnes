@@ -272,6 +272,14 @@ export function resolveAdaptiveLocalContext(native: number | undefined, free: nu
   return Math.min(limit, Math.max(4_096, tokens))
 }
 
+/** Set the default Ollama response ceiling relative to the effective window.
+ * @param contextWindow - Validated operational context length.
+ * @returns The default per-turn generation budget before further request fitting.
+ */
+export function ollamaOutputBudget(contextWindow: number): number {
+  return Math.min(2_048, Math.max(256, Math.floor(contextWindow / 8)))
+}
+
 /** Parse measured Ollama resident memory without confusing it with GPU capacity.
  * @param payload - Native /api/ps response.
  * @returns Exact model-tag observations, omitting malformed measurements.

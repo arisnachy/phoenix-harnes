@@ -418,6 +418,43 @@ describe('LocalModelRuntimeManager', () => {
     expect(dependencies.probeOllamaModel).not.toHaveBeenCalled()
   })
 
+  it('uses only the measured resident window when an established model loses description metadata', async () => {
+    const tag = 'hf.co/fixture/qwen35:partial-metadata'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const cold = { tag, sizeBytes: 3_000_000_000, estimatedRamBytes: 4_000_000_000,
+      contextWindow: 4096, maxTokens: 512, residentBytes: 4_000_000_000 }
+    dependencies.inspectOllamaModel = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['inspectOllamaModel']>>()
+      .mockResolvedValueOnce({ ...cold, nativeContextWindow: 65_536, contextWindow: 32_768,
+        residentContextWindow: 16_384, maxTokens: 2048, capabilities: ['completion', 'tools'] })
+      .mockResolvedValueOnce({ ...cold, residentContextWindow: 8192 })
+      .mockResolvedValueOnce({ ...cold, residentContextWindow: 16_384 })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.refreshSelectedOllamaContext()
+    expect(manager.selectedModelMetadata()).toMatchObject({ contextWindow: 32_768 })
+    await manager.refreshSelectedOllamaContext()
+    expect(manager.selectedModelMetadata()).toMatchObject({
+      contextWindow: 8192, nativeContextWindow: 65_536, residentContextWindow: 8192,
+      maxTokens: 1024, capabilities: ['completion', 'tools'],
+    })
+    await manager.refreshSelectedOllamaContext()
+    expect(manager.selectedModelMetadata()).toMatchObject({ contextWindow: 16_384, maxTokens: 2048 })
+    expect(dependencies.probeOllamaModel).not.toHaveBeenCalled()
+  })
+
+  it('does not infer a native ceiling from a resident-only report for an unknown model', async () => {
+    const tag = 'hf.co/fixture/qwen35:unverified-ceiling'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.inspectOllamaModel = vi.fn(async () => ({
+      tag, sizeBytes: 3_000_000_000, estimatedRamBytes: 4_000_000_000,
+      contextWindow: 4096, maxTokens: 512, residentBytes: 4_000_000_000, residentContextWindow: 16_384,
+    }))
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.refreshSelectedOllamaContext()
+    expect(manager.selectedModelMetadata()).toBeUndefined()
+  })
+
   it('withdraws an old resident context after Ollama confirms the model is no longer loaded', async () => {
     const tag = 'hf.co/fixture/qwen35:unloaded-context'
     const id = `ollama:${tag}`
