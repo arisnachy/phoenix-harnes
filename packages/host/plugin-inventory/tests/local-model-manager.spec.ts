@@ -587,9 +587,11 @@ it('reports an active inference instead of a fictitious installation and permits
   try {
     expect(() => manager.beginInstall!(id)).toThrow(/1 solicitud/)
     expect(manager.snapshot().installation).toBeUndefined()
+    expect(manager.snapshot().activeRequests).toBe(1)
   } finally {
     release()
   }
+  expect(manager.snapshot().activeRequests).toBeUndefined()
   expect(manager.beginInstall!(id).phase).toBe('installing')
   await vi.waitFor(() => expect(manager.snapshot().phase).toBe('ready'))
 })
