@@ -1,7 +1,9 @@
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir, freemem, totalmem } from 'node:os'
+import { homedir, freemem, totalmem, cpus } from 'node:os'
+import { createHash } from 'node:crypto'
+import { runContextCalibration } from './context-calibration.js'
 import { admitOllamaGpuContext, retainResidentContext } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
@@ -311,6 +313,38 @@ async function inspectOllamaModels(
   return descriptions
 }
 
+// No free-memory value is part of the fingerprint: transient pressure cannot
+// cause another benchmark. Windows uses physical GPU inventory, including old
+// adapters not visible to CUDA. Unsupported platforms retain the previous path.
+let hardwareCalibrationCache: { at: number; value: string } | undefined
+async function ollamaCalibrationKey(tag: string): Promise<string | undefined> {
+  try {
+    if (process.platform !== 'win32') return undefined
+    const now = Date.now()
+    let hardware = hardwareCalibrationCache?.value
+    if (hardware === undefined || now - (hardwareCalibrationCache?.at ?? 0) > 30_000) {
+      const gpu = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        'Get-CimInstance Win32_VideoController | Select-Object Name,PNPDeviceID,AdapterRAM,DriverVersion | ConvertTo-Json -Compress'],
+      { windowsHide: true, timeout: 5000, maxBuffer: 65536 })
+      if (gpu.stdout.trim() === '') return undefined
+      const parsed: unknown = JSON.parse(gpu.stdout)
+      const devices = (Array.isArray(parsed) ? parsed : [parsed]).map(item => JSON.stringify(item)).sort()
+      hardware = JSON.stringify([process.platform, process.arch, totalmem(), cpus().map(cpu => cpu.model), devices])
+      hardwareCalibrationCache = { at: now, value: hardware }
+    }
+    const [tags, version] = await Promise.all(['tags', 'version'].map(name =>
+      fetch('http://127.0.0.1:11434/api/' + name, { redirect: 'error', signal: AbortSignal.timeout(3000) })))
+    if (!tags?.ok || !version?.ok) return undefined
+    const payload = await tags.json() as { models?: { name?: string; digest?: string }[] }
+    const runtime = await version.json() as { version?: string }
+    const exact = payload.models?.find(item => typeof item.name === 'string' && comparableOllamaTag(item.name) === comparableOllamaTag(tag))
+    if (typeof exact?.digest !== 'string' || !exact.digest || typeof runtime.version !== 'string') return undefined
+    return createHash('sha256').update(JSON.stringify([1, hardware, exact.digest, runtime.version])).digest('hex')
+  } catch {
+    return undefined
+  }
+}
+
 /** Verify a bounded context expansion by loading only the exact installed model.
  * No user text, tools, generated tokens or remote traffic are sent.
  * @param model - Current exact model and resource observations.
@@ -447,6 +481,25 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     listOllamaModels: listInstalledOllamaModels,
     inspectOllamaModel: inspectSelectedOllamaModel,
     warmOllamaContext,
+    contextCalibrationKey: ollamaCalibrationKey,
+    calibrateOllamaContext: (model, key, signal) => runContextCalibration(model, key, signal, {
+      freeMemory: freemem, totalMemory: totalmem,
+      residency: async (abort) => {
+        const response = await fetch('http://127.0.0.1:11434/api/ps', { signal: AbortSignal.any([abort, AbortSignal.timeout(3000)]) })
+        if (!response.ok) throw new Error('Ollama residency unavailable')
+        return parseOllamaResidency(await response.json())
+      },
+      load: async (tag, context, abort) => {
+        const response = await fetch('http://127.0.0.1:11434/api/chat', {
+          method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
+          body: JSON.stringify({ model: tag, messages: [], stream: false, options: { num_ctx: context }, keep_alive: '30s' }),
+          signal: AbortSignal.any([abort, AbortSignal.timeout(35_000)]),
+        })
+        if (!response.ok) { await response.body?.cancel(); return false }
+        await response.json()
+        return true
+      },
+    }),
     enableStrata:true,
     pullOllamaModel,
     deleteOllamaModel: deleteInstalledOllamaModel,

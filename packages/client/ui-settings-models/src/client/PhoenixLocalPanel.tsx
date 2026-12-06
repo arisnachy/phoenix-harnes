@@ -35,6 +35,8 @@ export interface PhoenixLocalModelCatalogEntry {
 
 export interface PhoenixLocalModelSnapshot {
   readonly contextPreferences?: Readonly<Record<string, 'auto' | 'max' | number>>
+  readonly contextCalibration?: { readonly nativeContext: number; readonly maxAllocated: number; readonly safeContext: number; readonly checkedAt: string; readonly stopReason: 'native' | 'memory' | 'unverified' | 'budget'; readonly samples: readonly { context: number; bytes: number; vramBytes: number; freeRam: number }[] }
+  readonly calibratingContext?: boolean
   readonly thinking?: boolean | string | null
   readonly thinkingCapabilities?: { readonly values: readonly (boolean | string)[]; readonly default: boolean | string | null }
   readonly mode: PhoenixLocalModelMode
@@ -64,6 +66,7 @@ export interface PhoenixLocalModelClient {
   setDefaultModel(modelId: string): Promise<PhoenixLocalModelSnapshot>
   setThinking(value: boolean | string | null): Promise<PhoenixLocalModelSnapshot>
   setContextPreference?(modelId: string, preference: 'auto' | 'max' | number): Promise<PhoenixLocalModelSnapshot>
+  recalibrateContext?(modelId: string): Promise<PhoenixLocalModelSnapshot>
 }
 
 export interface PhoenixLocalPanelProps {
@@ -510,6 +513,18 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
               </label>
               <p className={styles['muted']}>{t('contextSafety')}</p>
             </>
+          )}
+          {client.recalibrateContext !== undefined && (
+            <div className={styles['studioMetric']}>
+              <strong>{t('contextCalibration')}</strong>
+              {snapshot.calibratingContext ? <span>{t('contextCalibrating')}</span> : snapshot.contextCalibration === undefined ? <span>{t('contextCalibrationPending')}</span> : <>
+                <span>{t('contextMeasured')}: {snapshot.contextCalibration.maxAllocated.toLocaleString()} tokens</span>
+                <span>{t('contextSafe')}: {snapshot.contextCalibration.safeContext.toLocaleString()} tokens</span>
+                <span>{new Date(snapshot.contextCalibration.checkedAt).toLocaleString()} · {t('contextAllocationOnly')}</span>
+              </>}
+              <button type="button" className={styles['secondary']} disabled={busy || snapshot.calibratingContext === true || TRANSIENT_PHASES.has(snapshot.phase) || !snapshot.installedModelIds.includes(selected.id)}
+                onClick={() => { const recalibrate = client.recalibrateContext; if (recalibrate !== undefined) void run(() => recalibrate(selected.id)) }}>{t('contextRecalibrate')}</button>
+            </div>
           )}
           <label className={styles['field']}>
             <span className={styles['label']}>{t('thinking')}</span>

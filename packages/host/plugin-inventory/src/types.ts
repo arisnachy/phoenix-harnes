@@ -532,6 +532,8 @@ export interface PhoenixLocalModelError {
 /** Complete trusted-client snapshot of Phoenix Local. */
 export interface PhoenixLocalModelSnapshot {
   readonly contextPreferences?: Readonly<Record<string, 'auto' | 'max' | number>>
+  readonly contextCalibration?: { readonly nativeContext: number; readonly maxAllocated: number; readonly safeContext: number; readonly checkedAt: string; readonly stopReason: 'native' | 'memory' | 'unverified' | 'budget'; readonly samples: readonly { context: number; bytes: number; vramBytes: number; freeRam: number }[] }
+  readonly calibratingContext?: boolean
   readonly thinking?: boolean | string | null
   readonly thinkingCapabilities?: { readonly values: readonly (boolean | string)[]; readonly default: boolean | string | null }
   readonly mode: PhoenixLocalModelMode
