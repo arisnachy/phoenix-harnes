@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
 import { LocalInferenceAdmissionError, localInferenceAdmission } from '../src/local-model/inference-admission.js'
+import { getNativeLocalMetrics } from '../src/local-model/ollama-native-chat.ts'
 import { createOllamaToolFallback } from '../src/local-model/ollama-tool-fallback.ts'
 import { startPhoenixLocalProxy } from '../src/local-model/proxy.js'
 import type { LocalModelRuntimeManager } from '../src/local-model/manager.js'
@@ -331,6 +332,8 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         inputTokens: 18, outputTokens: 5, cachedPromptTokens: 12,
         loadMs: 10, prefillMs: 40, decodeMs: 200, totalMs: 250,
         decodeTokensPerSecond: 25,
+        firstGeneratedMs: expect.any(Number),
+        firstDeliveredMs: expect.any(Number),
       },
     })
   })
@@ -637,6 +640,11 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     const forwardedMessages = forwarded?.['messages'] as Array<{ role?: string; content?: string }> | undefined
     expect(forwardedMessages?.[0]).toMatchObject({ role: 'system' })
     expect(forwardedMessages?.[0]?.content).toContain('sumar')
+    // A constrained partial envelope is not exposed as answer text or tools.
+    const timing = getNativeLocalMetrics('qwen3.5:2b-q4_K_M')
+    expect(timing?.['firstGeneratedMs']).toBeGreaterThanOrEqual(0)
+    expect(timing?.['firstDeliveredMs']).toBeGreaterThan(timing?.['firstGeneratedMs'] ?? Infinity)
+
   })
 
   it('rejects fallback calls whose arguments do not satisfy the offered schema', async () => {

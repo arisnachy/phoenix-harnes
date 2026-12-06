@@ -463,7 +463,7 @@ async function forward(
       if (paused) stopIdleTimer()
       else if (!signal.aborted) markActivity()
     }
-    const started = Date.now()
+    const started = performance.now()
     const upstream = await fetch(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
       : new URL('/api/chat', backendBaseUrl), {
@@ -482,7 +482,7 @@ async function forward(
           body: JSON.stringify(payload),
           signal,
         },
-      ), markActivity, signal, setDownstreamPaused)
+      ), markActivity, signal, setDownstreamPaused, started)
       return
     }
     response.statusCode = upstream.status
@@ -501,7 +501,7 @@ async function forward(
         if (firstByte) {
           firstByte = false
           // The request text, tool schemas, and model context are never logged.
-          if (isOllama) response.setHeader('x-phoenix-local-first-byte-ms', String(Date.now() - started))
+          if (isOllama) response.setHeader('x-phoenix-local-first-byte-ms', String(Math.round(performance.now() - started)))
         }
         if (!response.write(Buffer.from(value))) {
           setDownstreamPaused(true)
