@@ -560,16 +560,28 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
         return parseOllamaResidency(await response.json())
       },
       load: async (tag, context, abort) => {
-        const response = await fetch('http://127.0.0.1:11434/api/chat', {
-          method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
-          body: JSON.stringify({ model: tag, messages: [{ role: 'user', content: 'Reply with OK.' }],
-            stream: false, ...(model.capabilities?.includes('thinking') === true ? { think: false } : {}),
-            options: { num_ctx: context, num_predict: 24, temperature: 0 }, keep_alive: '30s' }),
-          signal: AbortSignal.any([abort, AbortSignal.timeout(60_000)]),
-        })
-        if (!response.ok) { await response.body?.cancel(); return false }
-        const result = await response.json() as { done?: boolean; message?: { content?: unknown } }
-        return result.done === true && typeof result.message?.content === 'string' && result.message.content.trim().length > 0
+        // Same native generate-and-inspect method used in the manual lab.
+        const reserve = Math.max(2 * 1024 ** 3, totalmem() * 0.1)
+        const pressure = new AbortController()
+        const watch = setInterval(() => {
+          if (freemem() < reserve) pressure.abort()
+        }, 250)
+        watch.unref()
+        try {
+          const response = await fetch('http://127.0.0.1:11434/api/generate', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
+            body: JSON.stringify({ model: tag, prompt: 'Explain briefly what RAM does. Answer in one sentence.',
+              stream: false, ...(model.capabilities?.includes('thinking') === true ? { think: false } : {}),
+              options: { num_ctx: context, num_predict: 64, temperature: 0 }, keep_alive: '2m' }),
+            signal: AbortSignal.any([abort, pressure.signal, AbortSignal.timeout(100_000)]),
+          })
+          if (!response.ok) { await response.body?.cancel(); return false }
+          const result = await response.json() as { done?: boolean; response?: unknown; eval_count?: number }
+          return result.done === true && typeof result.response === 'string' && result.response.trim().length > 0
+            && Number.isFinite(result.eval_count) && (result.eval_count ?? 0) > 0
+        } finally {
+          clearInterval(watch)
+        }
       },
       workingProbe: async (tag, context, abort) => {
         // The workload uses synthetic records only. It exercises actual prompt
