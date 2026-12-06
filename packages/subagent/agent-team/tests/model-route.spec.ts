@@ -14,12 +14,12 @@ describe('Team lead worker route', () => {
     expect(teamWorkerSelection({ session, options: { provider: 'mock', model: 'mock' } } as Agent)).toEqual({ provider: 'mock', model: 'mock' })
   })
 
-  it('routes Codex coordinators to the Luna worker without forcing Max', () => {
+  it('routes Codex coordinators to the Luna Max worker', () => {
     const session = Session.create(SessionId('sol-planner'))
     const lead = { session, options: { provider: 'openai-codex', model: 'gpt-6.1-sol',
       reasoningEffort: ReasoningEffortId('low') } } as Agent
     expect(teamWorkerSelection(lead)).toEqual({
-      provider: 'openai-codex', model: 'gpt-6-luna', reasoningEffort: ReasoningEffortId('high'),
+      provider: 'openai-codex', model: 'gpt-6-luna', reasoningEffort: ReasoningEffortId('max'),
     })
     persistModelSelectionPreference(session, {
       provider: 'openai-codex', model: 'gpt-6.1-sol', reasoningEffort: ReasoningEffortId('high'),
@@ -29,7 +29,7 @@ describe('Team lead worker route', () => {
       provider: 'openai-codex', model: 'gpt-6-astra',
     }, 'explicit')
     expect(teamWorkerSelection(lead)).toEqual({
-      provider: 'openai-codex', model: 'gpt-6-luna', reasoningEffort: ReasoningEffortId('high'),
+      provider: 'openai-codex', model: 'gpt-6-luna', reasoningEffort: ReasoningEffortId('max'),
     })
   })
 

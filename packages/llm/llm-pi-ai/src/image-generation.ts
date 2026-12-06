@@ -51,10 +51,14 @@ interface ImageSubprocessHandle {
   readonly done: Promise<{ exitCode: number | null }>
 }
 
+interface ImageInvocation {
+  argv: readonly string[]
+  windowsVerbatimArguments?: boolean
+}
+
 interface ImageSubprocessService {
   resolveExecutable(command: string, env?: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<string>
-  spawn(spec: {
-    argv: readonly string[]
+  spawn(spec: ImageInvocation & {
     cwd: string
     stdio: {
       stdin: 'ignore' | { readonly data: string }
@@ -190,9 +194,13 @@ export async function materializeGeneratedImageInWorkspace(
 /**
  * Enforce anatomical fidelity instructions on real image-generation prompts.
  * This never reconstructs an individual patient from 2D imagery or reports.
+ * @param prompt - Requested visual description.
+ * @param sourceAttached - Whether an original clinical reference is attached.
+ * @returns Original or clinically constrained raster prompt.
  */
 export function clinicalRasterPrompt(prompt: string, sourceAttached = false): string {
   const normalized = prompt.normalize('NFD').replace(/[\u0300-\u036f]/gu,'').toLowerCase()
+  // oxlint-disable-next-line @stylistic/max-len -- Keep the clinical matcher in one auditable expression.
   const clinical = /\b(?:anatom\w*|pleur\w*|pulmon\w*|pulmonary|lung\w*|neumotorax|pneumothorax|torax|thorax|thoracic|vascular\w*|irrigac\w*|arteri\w*|venos\w*|vasos?|nervi\w*|bronqui\w*|cardiac\w*|corazon|coronar\w*|ecg|ekg|histolog\w*|citolog\w*|medical|medic\w*|clinic\w*|hepatic\w*|higad\w*|esplen\w*|splen\w*|celiac\w*|aort\w*|angiograf\w*|angio.?tc|tomograf\w*|resonancia|radiograf\w*|ecograf\w*|dicom|corte\s+axial|ct\s+scan)\b/u.test(normalized)
   if (!clinical) return prompt
   const pleuralAir = /neumotorax|pneumothorax|aire\s+pleural|pleural\s+air/u.test(normalized)
@@ -222,6 +230,7 @@ export function clinicalRasterPrompt(prompt: string, sourceAttached = false): st
   ].join('\n')
 }
 
+/** Model-facing tool instructions for actual raster generation and source-faithful clinical imagery. */
 export const imageGenerationToolDescription =
   'Generate one actual, high-quality raster image with PHOENIX. Never satisfy an image, photo, hero, logo, banner, poster, cover, illustration, mockup, thumbnail, or visual-asset request with SVG, HTML, CSS, canvas drawing, emoji, ASCII art, a placeholder, or an anthropomorphic mascot unless the user explicitly requested that style. '
   + 'Use this whenever the user explicitly asks to create, draw, design, render, visualize, or generate an image, and when a project materially requires real imagery. '
@@ -383,7 +392,11 @@ export function profileImageBackendOrder(
   return ['codex', 'local']
 }
 
-/** A fidelity-anchored clinical source must reach a real image-to-image editor. */
+/**
+ * A fidelity-anchored clinical source must reach a real image-to-image editor.
+ * @param requested - Explicitly requested image backend, if any.
+ * @returns Eligible image-to-image backend order.
+ */
 export function clinicalSourceBackendOrder(
   requested: ImageGenerationBackend | undefined,
 ): readonly ('codex' | 'local')[] {
@@ -394,7 +407,12 @@ export function clinicalSourceBackendOrder(
   return ['codex', 'local']
 }
 
-/** Preserve the source study's aspect class; never force a square CT into a wide cinematic crop. */
+/**
+ * Preserve the source study's aspect class; never force a square CT into a wide cinematic crop.
+ * @param width - Source image width in pixels.
+ * @param height - Source image height in pixels.
+ * @returns Supported canvas size preserving the source aspect class.
+ */
 export function clinicalSourceCanvas(width: number, height: number): ImageSize {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     throw new Error('image_generation: missing image dimensions for the source study')
@@ -954,14 +972,14 @@ function servicesOf(ctx: Context): ImageRuntimeContext {
  * @param executable - Resolved Codex launcher path.
  * @param argvTail - Static Codex arguments; visual request is sent through stdin.
  * @param platform - OS platform, injectable for Windows-specific tests.
- * @returns Safe executable-and-arguments array for subprocess.spawn.
+ * @returns Executable, arguments, and the verbatim mode required by a prequoted cmd invocation.
  */
 export function codexImageInvocation(
   executable: string,
   argvTail: readonly string[],
   platform: NodeJS.Platform = process.platform,
-): readonly string[] {
-  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(executable)) return [executable, ...argvTail]
+): ImageInvocation {
+  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(executable)) return { argv: [executable, ...argvTail] }
   // cmd expands %, ! and ^ even in quoted paths. Do not interpret these.
   if (/[\r\n"%!^]/.test(executable) || argvTail.some(arg => !/^[a-z0-9._/:=-]+$/i.test(arg))) {
     throw new Error(
@@ -970,7 +988,10 @@ export function codexImageInvocation(
   }
   // /s strips the outer quotes and keeps the quoted launcher path intact.
   const commandLine = '"' + executable + '" ' + argvTail.join(' ')
-  return [process.env.ComSpec?.trim() || 'cmd.exe', '/d', '/s', '/c', '"' + commandLine + '"']
+  return {
+    argv: [process.env.ComSpec?.trim() || 'cmd.exe', '/d', '/s', '/c', '"' + commandLine + '"'],
+    windowsVerbatimArguments: true,
+  }
 }
 /**
  * Prefer the native executable shipped by the official @openai/codex
@@ -1030,7 +1051,7 @@ async function runCodex(
   }, signal)
   const nativeOrShim = await resolveNativeCodexImageLauncher(executable)
   const handle = subprocess.spawn({
-    argv: codexImageInvocation(nativeOrShim, argvTail),
+    ...codexImageInvocation(nativeOrShim, argvTail),
     cwd,
     stdio: {
       stdin: stdin === undefined ? 'ignore' : { data: stdin },
@@ -1084,7 +1105,11 @@ export function latestProfileReference(events: readonly { type: string; data: un
   }
   return undefined
 }
-/** Current human turn only: source study is separate from opted-in profile likeness. */
+/**
+ * Current human turn only: source study is separate from opted-in profile likeness.
+ * @param events - Ordered session events inspected within the current turn.
+ * @returns Current-turn source image reference or undefined.
+ */
 export function latestClinicalSourceReference(
   events: readonly { type: string; data: unknown }[],
 ): ImageAttachmentRef | undefined {
@@ -1094,17 +1119,24 @@ export function latestClinicalSourceReference(
     if (event?.type !== 'user/message' || typeof event.data !== 'object' || event.data === null) continue
     const msg = event.data as { source?: { kind?: string }; content?: readonly ContentBlock[] }
     if (msg.source?.kind !== 'user' || !Array.isArray(msg.content)) continue
-    const picture = msg.content.find(item =>
+    const blocks: readonly ContentBlock[] = msg.content
+    const picture = blocks.find(item =>
       item.type === 'image' && item.attachment.name !== 'referencia-original-del-usuario.webp')
     return picture?.type === 'image' ? picture.attachment : undefined
   }
   return undefined
 }
 
-/** Does the current user intend a source-faithful clinical image rather than a generic atlas? */
+/**
+ * Does the current user intend a source-faithful clinical image rather than a generic atlas?
+ * @param requestText - Current user request.
+ * @param visualPrompt - Proposed visual generation prompt.
+ * @returns Whether the request explicitly calls for a source-faithful clinical image.
+ */
 export function requestsMedicalSourceFidelity(requestText: string, visualPrompt: string): boolean {
   if (clinicalRasterPrompt(visualPrompt) === visualPrompt) return false
   const text = requestText.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()
+  // oxlint-disable-next-line @stylistic/max-len -- Keep the source-reference matcher in one expression.
   return /\b(?:adjunt\w*|estudio|tomografia|radiografia|resonancia|captura|referencia|original|esta\s+imagen|este\s+corte|igual\s+a|igual\s+que|fiel\s+a|basad[ao]\s+en|a\s+partir\s+de|segun\s+(?:la|el)|source|reference|attached|scan|study|provided\s+image)\b/u.test(text)
 }
 
@@ -1130,6 +1162,7 @@ function latestUserText(events: readonly { type: string; data: unknown }[]): str
  */
 export function requestsProfileLikeness(text: string): boolean {
   const normalized = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/gu, '')
+  // oxlint-disable-next-line @stylistic/max-len -- Keep the first-person matcher in one expression.
   const firstPerson = /\b(?:mia|mio|mi (?:foto|imagen|retrato|selfie)|conmigo|de mi (?:cara|rostro|persona|en|como)|yo en|salga yo|aparezca yo|mi cara|mi rostro)\b/u
   const englishFirstPerson = /\b(?:of me|myself|my face)\b/u
   return /\b(?:foto|imagen|iagen|imgen|retrato|selfie|photograph|image|portrait)\b/u.test(normalized)
@@ -1381,8 +1414,16 @@ function teamText(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.trim().length >= 2 && value.length <= max
     && !/[<>\u0000-\u001f]/u.test(value)
 }
-/** Reject fabricated or partial Codex results rather than applying corrupted bulk names. */
-export function parseLivingTeamNameSuggestions(raw: string, members: readonly { kind: string }[]): { names: { kind: string; name: string }[] } {
+/**
+ * Reject fabricated or partial Codex results rather than applying corrupted bulk names.
+ * @param raw - Untrusted structured Codex output.
+ * @param members - Team members whose kinds must match the returned names.
+ * @returns Validated names keyed by member kind.
+ */
+export function parseLivingTeamNameSuggestions(
+  raw: string,
+  members: readonly { kind: string }[],
+): { names: { kind: string; name: string }[] } {
   const cleaned = raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/iu, '').replace(/\s*\x60\x60\x60$/u, '')
   const parsed: unknown = JSON.parse(cleaned)
   if (typeof parsed !== 'object' || parsed === null || !('names' in parsed) || !Array.isArray(parsed.names)) {
@@ -1405,14 +1446,17 @@ export function parseLivingTeamNameSuggestions(raw: string, members: readonly { 
   return { names }
 }
 /** Calls Codex only after an explicit user action; never changes runtime slots. */
-async function proposeLivingTeamNames(ctx: Context, payload: unknown, signal: AbortSignal): Promise<{ names: { kind: string; name: string }[] }> {
+async function proposeLivingTeamNames(
+  ctx: Context, payload: unknown, signal: AbortSignal,
+): Promise<{ names: { kind: string; name: string }[] }> {
   if (typeof payload !== 'object' || payload === null || !('members' in payload)
     || !Array.isArray(payload.members) || ![1,21].includes(payload.members.length)) {
     throw new Error('Se requiere un agente o los 21 miembros del equipo.')
   }
   const members: { kind: string; name: string; specialty: string }[] = []
   const seen = new Set<string>()
-  for (const row of payload.members) {
+  const candidates: readonly unknown[] = payload.members
+  for (const row of candidates) {
     if (typeof row !== 'object' || row === null
       || !('kind' in row) || typeof row.kind !== 'string' || !LIVING_TEAM_IDS.has(row.kind)
       || seen.has(row.kind) || !('name' in row) || !teamText(row.name, 48)
@@ -1448,7 +1492,9 @@ async function proposeLivingTeamNames(ctx: Context, payload: unknown, signal: Ab
 }
 /** One generated team portrait, with optional explicit source image for improvement. */
 async function generateLivingTeamPortrait(ctx: Context, payload: unknown, signal: AbortSignal): Promise<{
-  provider:'codex'; image:string; mediaType:string
+  provider: 'codex'
+  image: string
+  mediaType: string
 }> {
   if (typeof payload !== 'object' || payload === null
     || !('kind' in payload) || typeof payload.kind !== 'string' || !LIVING_TEAM_IDS.has(payload.kind)
@@ -1468,7 +1514,7 @@ async function generateLivingTeamPortrait(ctx: Context, payload: unknown, signal
   const dir = reference === undefined ? undefined : await mkdtemp(join(tmpdir(), 'phoenix-team-avatar-'))
   try {
     const originalPath = dir === undefined ? undefined : join(dir,'original.webp')
-    if (originalPath !== undefined && reference !== undefined) await writeFile(originalPath,reference,{flag:'wx'})
+    if (originalPath !== undefined && reference !== undefined) await writeFile(originalPath,reference,{ flag:'wx' })
     const prompt = [
       'Create ONE premium original square 1024x1024 fictional science-fiction team member portrait for the PHOENIX Living Team.',
       'The individual is an AI persona, NOT the end user. Show a centered memorable face and shoulders, sophisticated futuristic clothing,',
@@ -1482,7 +1528,7 @@ async function generateLivingTeamPortrait(ctx: Context, payload: unknown, signal
       'Only one person, no text, watermark, logos, letters or interface mockups.',
     ].join(' ')
     const image = await generateWithCodexProvider(
-      ctx,{prompt,size:'1024x1024',quality:'high'},prompt,signal,originalPath,
+      ctx,{ prompt,size:'1024x1024',quality:'high' },prompt,signal,originalPath,
     )
     const stored = await servicesOf(ctx).attachments.readImage(image.attachment,signal)
     if (stored.data.length === 0 || stored.data.length > 15*1024*1024) {
@@ -1490,10 +1536,14 @@ async function generateLivingTeamPortrait(ctx: Context, payload: unknown, signal
     }
     return { provider:'codex', image:Buffer.from(stored.data).toString('base64'),
       mediaType:stored.ref.mediaType }
-  } finally { if (dir !== undefined) await rm(dir,{recursive:true,force:true}) }
+  } finally { if (dir !== undefined) await rm(dir,{ recursive:true,force:true }) }
 }
 
-/** Two mutually exclusive art directions: never mix comic and photorealistic instructions. */
+/**
+ * Two mutually exclusive art directions: never mix comic and photorealistic instructions.
+ * @param style - Requested comic or cinematic portrait style.
+ * @returns Style-specific reference portrait prompt.
+ */
 export function avatarPortraitPrompt(style: 'comic' | 'cinematic'): string {
   const identity = 'Use the supplied original photograph as the reference for a single recognizable adult. Preserve facial geometry, age, skin tone, hairstyle, beard or glasses if present. Square composition, centered head and shoulders, face dominant, room for a circular crop. No text, logos or other people.'
   if (style === 'comic') return [
@@ -1508,6 +1558,10 @@ export function avatarPortraitPrompt(style: 'comic' | 'cinematic'): string {
   ].join(' ')
 }
 
+/**
+ * Register Host RPC handlers for explicit avatar transformation and team naming requests.
+ * @param ctx - Host context providing the trusted RPC connection.
+ */
 export function installCodexAvatarTransform(ctx: Context): void {
   const connection = (ctx as unknown as { connection: { rpc: AvatarHostRpc } }).connection
   connection.rpc.handle('/avatar', async (endpoint, payload, signal) => {

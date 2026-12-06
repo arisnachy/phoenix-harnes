@@ -7,34 +7,21 @@ import { existsSync, readFileSync, mkdirSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 
-export interface OpenClawRoutedTool {
-  readonly pluginId: string
-  readonly name: string
-  readonly enabled: boolean
-  readonly imported: boolean
-  readonly approved: boolean
-}
-export interface OpenClawInstalledPlugin {
-  readonly id: string
-  readonly enabled: boolean
-  readonly loaded: boolean
-  readonly status: 'loaded' | 'enabled' | 'disabled' | 'error' | 'unknown'
-}
-export interface OpenClawRoutingSnapshot {
-  readonly gatewayCredentialConfigured: boolean
-  readonly tools: readonly OpenClawRoutedTool[]
-  readonly plugins: readonly OpenClawInstalledPlugin[]
-  readonly inspectionAvailable: boolean
-}
-export interface OpenClawPluginActivationRequest {
-  readonly pluginId: string
-  readonly enabled: boolean
-}
-export interface OpenClawRoutingRequest {
-  readonly pluginId: string
-  readonly toolName: string
-  readonly approved: boolean
-}
+import type {
+  OpenClawInstalledPlugin,
+  OpenClawPluginActivationRequest,
+  OpenClawRoutingRequest,
+  OpenClawRoutingSnapshot,
+  OpenClawRoutedTool,
+} from './types.ts'
+
+export type {
+  OpenClawInstalledPlugin,
+  OpenClawPluginActivationRequest,
+  OpenClawRoutingRequest,
+  OpenClawRoutingSnapshot,
+  OpenClawRoutedTool,
+} from './types.ts'
 
 const ID = /^[a-zA-Z0-9@][a-zA-Z0-9._@/:-]{0,100}$/
 const FORBIDDEN = new Set([
@@ -123,7 +110,7 @@ function run(args: readonly string[], timeout = 9000, json = true): Promise<unkn
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => { output = (output + chunk).slice(-300_000) })
     child.on('error', () => { done(undefined, true) })
-    child.on('close', code => {
+    child.on('close', (code) => {
       if (code !== 0) { done(undefined, true); return }
       if (!json) { done(output, false); return }
       try { done(JSON.parse(output) as unknown, false) }
@@ -135,7 +122,7 @@ function approvedTools(): Set<string> {
   try {
     const raw = obj(JSON.parse(readFileSync(policyFile, 'utf8')) as unknown)
     if (raw.version !== 1 || !Array.isArray(raw.allowed)) return new Set()
-    return new Set(raw.allowed.flatMap(item => {
+    return new Set(raw.allowed.flatMap((item) => {
       const v = obj(item)
       const pluginId = str(v.pluginId)
       const name = str(v.toolName)
@@ -154,7 +141,7 @@ export async function readOpenClawRouting(): Promise<OpenClawRoutingSnapshot> {
   try { list = await run(['plugins', 'list', '--json']) }
   catch { return { gatewayCredentialConfigured, tools: [], plugins: [], inspectionAvailable: false } }
   const inventory = externalOpenClawPluginInventory(list)
-  const installed: OpenClawInstalledPlugin[] = inventory.map(plugin => {
+  const installed: OpenClawInstalledPlugin[] = inventory.map((plugin) => {
     const status = str(plugin.status)
     const state: OpenClawInstalledPlugin['status'] =
       status === 'loaded' || status === 'enabled' || status === 'disabled' || status === 'error'
@@ -173,7 +160,7 @@ export async function readOpenClawRouting(): Promise<OpenClawRoutingSnapshot> {
   const tools: OpenClawRoutedTool[] = []
   // Bound simultaneous CLI inspection, avoiding a long sequential Settings stall.
   for (let index = 0; index < plugins.length; index += 5) {
-    const group = await Promise.all(plugins.slice(index, index + 5).map(async plugin => {
+    const group = await Promise.all(plugins.slice(index, index + 5).map(async (plugin) => {
       const pluginId = str(plugin.id)
       let report: unknown
       try { report = await run(['plugins', 'inspect', pluginId, '--runtime', '--json']) }
@@ -203,7 +190,7 @@ export async function setOpenClawRoutingPermission(
   const key = request.pluginId + ':' + request.toolName
   if (request.approved) allowed.add(key)
   else allowed.delete(key)
-  const ordered = [...allowed].sort().map(k => {
+  const ordered = [...allowed].sort().map((k) => {
     const index = k.indexOf(':')
     return { pluginId: k.slice(0, index), toolName: k.slice(index + 1) }
   })

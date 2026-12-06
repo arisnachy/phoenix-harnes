@@ -8,7 +8,8 @@
  */
 
 import type { Context } from '@phoenix-ai/cordis'
-import type { CognitiveMemoryHit, CognitiveMemoryRecord } from '@phoenix-ai/dsh-session-learning'
+import { cognitiveRow, createLessonMemoryStore } from './lesson-memory-store.ts'
+import type { CognitiveMemoryHit } from '@phoenix-ai/dsh-session-learning'
 import { isHumanTaskMessage } from './team-learning-context.ts'
 
 const ADAPTIVE_SUBJECT_PREFIX = 'phoenix.learning.strategy.'
@@ -289,7 +290,9 @@ function applyOutcome(previous: AdaptiveLearningState | undefined, input: Outcom
     lastObservedAt: input.occurredAt,
     lastOutcome: input.outcome,
     lastEvidence: input.evidence,
-    ...input.projectId === undefined ? previous?.projectId === undefined ? {} : { projectId: previous.projectId } : { projectId: input.projectId },
+    ...(input.projectId !== undefined
+      ? { projectId: input.projectId }
+      : previous?.projectId === undefined ? {} : { projectId: previous.projectId }),
     ...expiresAt === undefined ? {} : { expiresAt },
   }
 }
@@ -365,7 +368,9 @@ export function filterAdaptiveSearchHits(hits: readonly CognitiveMemoryHit[], no
  * @returns Adaptive learning engine attached to the current runtime context.
  */
 export function installAdaptiveLearning(ctx: Context): AdaptiveLearningEngine {
-  const engine = new AdaptiveLearningEngine(cognitiveStore(ctx))
+  const engine = new AdaptiveLearningEngine(createLessonMemoryStore(ctx.learningMemory, [
+    'autobiographical', 'semantic', 'procedural', 'temporal',
+  ]))
   const pendingTools = new Map<string, string>()
   const lastStrategies = new Map<string, string>()
 
@@ -474,48 +479,6 @@ export function installAdaptiveLearning(ctx: Context): AdaptiveLearningEngine {
   return engine
 }
 
-function cognitiveStore(ctx: Context): AdaptiveMemoryStore {
-  return {
-    timeline(query = {}) {
-      return ctx.learningMemory.timeline({
-        ...query.projectId === undefined ? {} : { projectId: query.projectId },
-        ...query.sessionId === undefined ? {} : { sessionId: query.sessionId },
-        ...query.includeHistory === undefined ? {} : { includeHistory: query.includeHistory },
-      }).map(cognitiveRow)
-    },
-    async remember(input) {
-      await ctx.learningMemory.rememberCognitive({
-        sessionId: input.sessionId,
-        eventSeq: input.eventSeq,
-        kind: 'lesson',
-        layers: ['autobiographical', 'semantic', 'procedural', 'temporal'],
-        content: input.summary,
-        summary: input.summary,
-        sourceEventType: input.sourceEventType,
-        occurredAt: input.occurredAt,
-        subject: input.subject,
-        value: input.value,
-        confidence: input.confidence,
-        importance: input.importance,
-        ...input.projectId === undefined ? {} : { projectId: input.projectId },
-      })
-    },
-  }
-}
-
-function cognitiveRow(record: CognitiveMemoryRecord): AdaptiveStoredMemory {
-  return {
-    summary: record.summary,
-    sessionId: record.sessionId,
-    status: record.status,
-    occurredAt: record.provenance.occurredAt,
-    sourceEventType: record.provenance.sourceEventType,
-    ...record.subject === undefined ? {} : { subject: record.subject },
-    ...record.value === undefined ? {} : { value: record.value },
-    ...record.projectId === undefined ? {} : { projectId: record.projectId },
-  }
-}
-
 function validateOutcomeInput(input: AdaptiveOutcomeInput): void {
   if (normalizeText(input.strategy) === '') throw new TypeError('adaptive learning strategy must be non-empty')
   if (normalizeText(input.evidence) === '') throw new TypeError('adaptive learning evidence must be non-empty')
@@ -562,7 +525,8 @@ function sanitizeEventType(value: string): string {
 }
 
 function isExplicitCorrection(text: string): boolean {
-  return /\b(?:that(?:'s| is) wrong|incorrect|wrong approach|you got (?:it|that) wrong|eso est[aá] mal|incorrect[oa]|te dije que no|esa estrategia est[aá] mal|corrige (?:eso|esto))\b/iu.test(text)
+  return /\b(?:that(?:'s| is) wrong|incorrect|wrong approach|you got (?:it|that) wrong)\b/iu.test(text)
+    || /\b(?:eso est[aá] mal|incorrect[oa]|te dije que no|esa estrategia est[aá] mal|corrige (?:eso|esto))\b/iu.test(text)
 }
 
 function toolResultFailed(data: unknown): boolean {

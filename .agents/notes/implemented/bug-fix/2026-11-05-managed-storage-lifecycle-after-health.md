@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-05-managed-storage-lifecycle-after-health.zh.md)
+
 ## Problem
 
 Windows PHOENIX isolated runtimes are full worktrees with build outputs and dependencies. At short update intervals, the active runtime, candidate, rollback copy and persistent staging tree can consume multiple GiB in `~/p`. The updater applied a per-checkout quota while the supervisor additionally enforced a global quota, allowing the watcher to start expensive preparation near the cross-checkout limit. The current checkout's staging tree was never reclaimed, even after normal shutdown and an explicit offline repair. The supervisor kept a rollback cushion after the new Host passed its health checkpoint, despite the user's default preference for freeing obsolete copies.

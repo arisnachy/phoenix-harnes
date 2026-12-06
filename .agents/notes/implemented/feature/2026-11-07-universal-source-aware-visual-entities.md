@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-07-universal-source-aware-visual-entities.zh.md)
+
 ## Problem
 
 PHOENIX could render metrics, charts and tables in `ui_canvas`, but the generic renderer lacked image-backed entities, results with contextual symbols, and a sufficiently broad icon vocabulary. Sports could use specialized logo cards, while clinical, scientific and business answers still fell back to anonymous tables or repeated text. There was no generic schema for sourced imagery in a conversational canvas.

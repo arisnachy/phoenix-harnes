@@ -105,7 +105,7 @@ Sources: [`packages/core/session/src/types.ts:345`](../packages/core/session/src
 'agent/fenix-consult': { readonly turn: number; readonly evidenceId: string; readonly teammateName: string }
 ```
 
-Source: [`packages/subagent/tool-agent-team/src/index.ts:185`](../packages/subagent/tool-agent-team/src/index.ts)
+Source: [`packages/subagent/tool-agent-team/src/index.ts:191`](../packages/subagent/tool-agent-team/src/index.ts)
 
 <a id="agentinboxspliced--log-only"></a>
 
@@ -140,7 +140,7 @@ Source: [`packages/core/agent/src/types.ts:19`](../packages/core/agent/src/types
 'agent/model-selection': ModelSelectionPreference
 ```
 
-Source: [`packages/core/agent/src/model-selection.ts:95`](../packages/core/agent/src/model-selection.ts)
+Source: [`packages/core/agent/src/model-selection.ts:99`](../packages/core/agent/src/model-selection.ts)
 
 ### `agent-preset/*`
 
@@ -536,7 +536,7 @@ Source: [`packages/hardness/adapters/src/artifact-runtime.ts:19`](../packages/ha
 'hardness/kernel': MissionKernelEvent
 ```
 
-Source: [`packages/hardness/adapters/src/mission-kernel.ts:239`](../packages/hardness/adapters/src/mission-kernel.ts)
+Source: [`packages/hardness/adapters/src/mission-kernel.ts:240`](../packages/hardness/adapters/src/mission-kernel.ts)
 
 <a id="hardnessmission--log-only"></a>
 
@@ -669,7 +669,7 @@ Source: [`packages/interaction/permission-presets/src/index.ts:50`](../packages/
 'plan/mode': { active: boolean }
 ```
 
-Source: [`packages/plan/plan-mode/src/index.ts:53`](../packages/plan/plan-mode/src/index.ts)
+Source: [`packages/plan/plan-mode/src/index.ts:54`](../packages/plan/plan-mode/src/index.ts)
 
 ### `request/*`
 

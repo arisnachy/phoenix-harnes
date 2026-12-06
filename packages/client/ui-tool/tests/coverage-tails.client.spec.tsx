@@ -67,7 +67,7 @@ describe('Tool presentation tails', () => {
     expect(view.container.querySelector('[data-state="ok"]')).not.toBeNull()
   })
 
-  it('BashRow summarizes the description without a row click target', () => {
+  it('BashRow shows the completed action and description without a toggle for empty output', () => {
     const settled: ToolResultNode = {
       kind: 'tool-result', seq: 3, time: 3_000, callId: 'c1',
       call: { name: 'bash', argsRaw: '{"command":"make build","description":"Build"}' },
@@ -76,9 +76,11 @@ describe('Tool presentation tails', () => {
     }
     const view = render(<BashRow {...bashProps(settled)} />)
     const row = view.container.querySelector('[data-sample="bash"]')!
-    expect(row.textContent).toContain('Bash')
-    expect(row.textContent).toContain('Build')
-    expect(row.getAttribute('data-clickable')).toBeNull()
+    expect(view.getByText('Ran')).toBeTruthy()
+    expect(view.getByText('Build')).toBeTruthy()
+    expect(row.getAttribute('data-state')).toBe('ok')
+    expect(row.getAttribute('aria-expanded')).toBeNull()
+    expect(view.queryByRole('button')).toBeNull()
   })
 
   it('BashRow carries data-state for running and StateDots for error/stopped', () => {
@@ -99,7 +101,8 @@ describe('Tool presentation tails', () => {
 
     const runningView = render(<BashRow {...bashProps(running)} />)
     expect(runningView.container.querySelector('[data-state="running"]')).not.toBeNull()
-    expect(runningView.getByText('Bash')).toBeTruthy()
+    expect(runningView.getByText('Running')).toBeTruthy()
+    expect(runningView.getByText('运行中')).toBeTruthy()
     expect(runningView.getByText('List')).toBeTruthy()
     runningView.unmount()
 

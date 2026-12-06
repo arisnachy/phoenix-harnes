@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { spawnSync } from 'node:child_process'
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Context } from '@phoenix-ai/cordis'
 import type { StoredImageAttachment, ImageMediaType } from '@phoenix-ai/dsh-attachment'
 import { describe, expect, it, vi } from 'vitest'
+import { spawnSubprocess } from '../../../subprocess/subprocess-local/src/spawn.ts'
 import {
   classifyCodexImageFailure,
   codexImageInvocation,
@@ -184,14 +184,14 @@ describe('source-fidelity clinical image bridge', () => {
       { type:'turn/start', data:{} }, userMessage, { type:'tool/call', data:{} },
     ])).toEqual(study)
     expect(latestClinicalSourceReference([
-      userMessage, { type:'turn/start', data:{} }, { type:'user/message', data:{ source:{kind:'user'}, content:[] } },
+      userMessage, { type:'turn/start', data:{} }, { type:'user/message', data:{ source:{ kind:'user' }, content:[] } },
     ])).toBeUndefined()
     expect(latestClinicalSourceReference([{ type:'turn/start', data:{} }, { type:'user/message', data:{
-      source:{kind:'user'},content:[{type:'image',attachment:{...study,name:'referencia-original-del-usuario.webp'}}],
+      source:{ kind:'user' },content:[{ type:'image',attachment:{ ...study,name:'referencia-original-del-usuario.webp' } }],
     } }])).toBeUndefined()
-    expect(latestClinicalSourceReference([{type:'turn/start',data:{}},{type:'user/message',data:{
-      source:{kind:'tool'},content:[{type:'image',attachment:study}],
-    }}])).toBeUndefined()
+    expect(latestClinicalSourceReference([{ type:'turn/start',data:{} },{ type:'user/message',data:{
+      source:{ kind:'tool' },content:[{ type:'image',attachment:study }],
+    } }])).toBeUndefined()
   })
   it('recognizes abdominal CT vessel briefs and preserves image plane, labels and scale limits',()=>{
     const prompt = clinicalRasterPrompt('TC axial del abdomen: arterias hepáticas AHD, AHI, TC, AGI y AE',true)
@@ -220,60 +220,60 @@ describe('source-fidelity clinical image bridge', () => {
     process.env.PHOENIX_IMAGE_LOCAL_BASE_URL='http://127.0.0.1:9898/v1'
     process.env.PHOENIX_IMAGE_LOCAL_MODEL='clinical-edit-fixture'
     const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l0cAAAAASUVORK5CYII=','base64')
-    const ref={...study,bytes:png.length}
-    const events=[{type:'turn/start',data:{}},{type:'user/message',data:{
-      source:{kind:'user'},content:[
-        {type:'image',attachment:ref},
-        {type:'text',text:'Genera imagen fiel al estudio adjunto de TC axial con vasos hepáticos y etiquetas AHD AHI TC AGI AE'},
+    const ref={ ...study,bytes:png.length }
+    const events=[{ type:'turn/start',data:{} },{ type:'user/message',data:{
+      source:{ kind:'user' },content:[
+        { type:'image',attachment:ref },
+        { type:'text',text:'Genera imagen fiel al estudio adjunto de TC axial con vasos hepáticos y etiquetas AHD AHI TC AGI AE' },
       ],
-    }}]
+    } }]
     let tool:CapturedImageTool | undefined
-    const calls:Array<{url:string,body:FormData,redirect?:RequestRedirect}>=[]
+    const calls:Array<{ url:string;body:FormData;redirect?:RequestRedirect }>=[]
     vi.stubGlobal('fetch',vi.fn(async(url:RequestInfo|URL,init?:RequestInit)=>{
       const address=typeof url==='string'?url:url instanceof URL?url.href:url.url
       if(!(init?.body instanceof FormData))throw Error('Must forward study pixels as multipart')
-      calls.push({url:address,body:init.body,redirect:init.redirect ?? 'follow'})
-      return new Response(JSON.stringify({data:[{b64_json:png.toString('base64')}]}),{
-        status:200,headers:{'content-type':'application/json'},
+      calls.push({ url:address,body:init.body,redirect:init.redirect ?? 'follow' })
+      return new Response(JSON.stringify({ data:[{ b64_json:png.toString('base64') }] }),{
+        status:200,headers:{ 'content-type':'application/json' },
       })
     }))
     try{
       const context={
-        tools:{register(d:CapturedImageTool){tool=d;return()=>{}}},
-        subprocess:{async resolveExecutable(){throw Error('Codex must not be launched for local-only reference test')}},
+        tools:{ register(d:CapturedImageTool){tool=d;return()=>{}} },
+        subprocess:{ async resolveExecutable(){throw Error('Codex must not be launched for local-only reference test')} },
         attachments:{
-          async readImage(attachment:{attachmentId:string}){
-            return {ref:attachment.attachmentId===ref.attachmentId?ref:{...ref,attachmentId:'sha256:generated'},data:png}
+          async readImage(attachment:{ attachmentId:string }){
+            return { ref:attachment.attachmentId===ref.attachmentId?ref:{ ...ref,attachmentId:'sha256:generated' },data:png }
           },
-          async saveImage(){return {...ref,attachmentId:'sha256:generated',name:'clinical-result.png'}}
-        }
+          async saveImage(){return { ...ref,attachmentId:'sha256:generated',name:'clinical-result.png' }},
+        },
       } as unknown as Context
       installCodexImageGeneration(context)
       if(tool===undefined)throw Error('Image tool not registered')
       const execution={
         signal:new AbortController().signal,
-        agent:{options:{provider:'phoenix-local'},session:{header:{cwd:folder},events}},
+        agent:{ options:{ provider:'phoenix-local' },session:{ header:{ cwd:folder },events } },
       }
-      const generated=await tool.execute({prompt:'Ilustración fiel de TC axial abdominal con arterias hepáticas',backend:'local'},execution)
-      expect(generated).toMatchObject({provider:'local'})
+      const generated=await tool.execute({ prompt:'Ilustración fiel de TC axial abdominal con arterias hepáticas',backend:'local' },execution)
+      expect(generated).toMatchObject({ provider:'local' })
       expect(calls).toHaveLength(1)
       expect(calls[0]?.url).toBe('http://127.0.0.1:9898/v1/images/edits')
       expect(calls[0]?.redirect).toBe('error')
       expect(calls[0]?.body.get('size')).toBe('1024x1024')
-      expect(String(calls[0]?.body.get('prompt'))).toContain('FUENTE VISUAL OBLIGATORIA')
+      expect(calls[0]?.body.get('prompt')).toContain('FUENTE VISUAL OBLIGATORIA')
       const forwarded=calls[0]?.body.get('image')
       expect(forwarded).toBeInstanceOf(Blob)
       expect(Buffer.from(await (forwarded as Blob).arrayBuffer())).toEqual(png)
       expect((forwarded as File).name).toBe('clinical-study.png')
-      await expect(tool.execute({prompt:'TC axial, arterias hepáticas',backend:'free'},execution))
+      await expect(tool.execute({ prompt:'TC axial, arterias hepáticas',backend:'free' },execution))
         .rejects.toThrow(/solo texto/)
       expect(calls).toHaveLength(1)
-      await expect(tool.execute({prompt:'TC axial, arterias hepáticas',backend:'local'},{
-        ...execution,agent:{...execution.agent,session:{...execution.agent.session,events:[
-          {type:'turn/start',data:{}},{type:'user/message',data:{
-            source:{kind:'user'},content:[{type:'text',text:'Hazlo fiel al estudio adjunto de TC axial'}],
-          }},
-        ]}},
+      await expect(tool.execute({ prompt:'TC axial, arterias hepáticas',backend:'local' },{
+        ...execution,agent:{ ...execution.agent,session:{ ...execution.agent.session,events:[
+          { type:'turn/start',data:{} },{ type:'user/message',data:{
+            source:{ kind:'user' },content:[{ type:'text',text:'Hazlo fiel al estudio adjunto de TC axial' }],
+          } },
+        ] } },
       })).rejects.toThrow(/adjunta el estudio medico original/)
       expect(calls).toHaveLength(1)
     }finally{
@@ -282,7 +282,7 @@ describe('source-fidelity clinical image bridge', () => {
       else process.env.PHOENIX_IMAGE_LOCAL_BASE_URL=urlWas
       if(modelWas===undefined)delete process.env.PHOENIX_IMAGE_LOCAL_MODEL
       else process.env.PHOENIX_IMAGE_LOCAL_MODEL=modelWas
-      await rm(folder,{recursive:true,force:true})
+      await rm(folder,{ recursive:true,force:true })
     }
   })
 })
@@ -292,16 +292,17 @@ describe('Codex image generation bridge', () => {
     const tail = ['exec','--ignore-user-config','--ephemeral','--skip-git-repo-check',
       '--enable','image_generation','-s','workspace-write','-']
     const cmd = codexImageInvocation('C:\\Program Files\\nodejs\\codex.cmd', tail, 'win32')
-    expect(cmd.slice(1, 4)).toEqual(['/d', '/s', '/c'])
-    expect(cmd[4]).toBe('""C:\\Program Files\\nodejs\\codex.cmd" ' + tail.join(' ') + '"')
-    expect(cmd[4]).not.toContain('test image')
-    expect(codexImageInvocation('C:\\codex\\codex.exe', tail, 'win32')).toEqual([
-      'C:\\codex\\codex.exe', ...tail,
-    ])
-    expect(codexImageInvocation('/usr/local/bin/codex', tail, 'linux')).toEqual([
-      '/usr/local/bin/codex', ...tail,
-    ])
-    expect(codexImageInvocation('C:\\codex\\codex.BAT', tail, 'win32').slice(1, 4))
+    expect(cmd.windowsVerbatimArguments).toBe(true)
+    expect(cmd.argv.slice(1, 4)).toEqual(['/d', '/s', '/c'])
+    expect(cmd.argv[4]).toBe('""C:\\Program Files\\nodejs\\codex.cmd" ' + tail.join(' ') + '"')
+    expect(cmd.argv[4]).not.toContain('test image')
+    expect(codexImageInvocation('C:\\codex\\codex.exe', tail, 'win32')).toEqual({
+      argv: ['C:\\codex\\codex.exe', ...tail],
+    })
+    expect(codexImageInvocation('/usr/local/bin/codex', tail, 'linux')).toEqual({
+      argv: ['/usr/local/bin/codex', ...tail],
+    })
+    expect(codexImageInvocation('C:\\codex\\codex.BAT', tail, 'win32').argv.slice(1, 4))
       .toEqual(['/d', '/s', '/c'])
     expect(() => codexImageInvocation('C:\\bad%NAME%\\codex.cmd', tail, 'win32'))
       .toThrow(/unsafe Windows Codex launcher/)
@@ -314,13 +315,16 @@ describe('Codex image generation bridge', () => {
     try {
       const shim = join(root, 'codex image.cmd')
       await writeFile(shim, '@echo off\r\nset /p INPUT=\r\necho result:%INPUT%\r\n')
-      const argv = codexImageInvocation(shim, ['exec', '-'], 'win32')
-      const processResult = spawnSync(argv[0]!, [...argv.slice(1)], {
-        input: 'raster-test\n', encoding: 'utf8', timeout: 10_000,
+      const process = spawnSubprocess({
+        ...codexImageInvocation(shim, ['exec', '-'], 'win32'),
+        cwd: root,
+        signal: AbortSignal.timeout(8_000),
+        graceMs: 1_000,
+        stdio: { stdin: { data: 'raster-test\r\n' }, stdout: { maxBytes: 4_096 }, stderr: { maxBytes: 4_096 } },
       })
-      expect(processResult.error).toBeUndefined()
-      expect(processResult.status).toBe(0)
-      expect(processResult.stdout).toContain('result:raster-test')
+      const outcome = await process.done
+      expect(outcome.exitCode, process.collected.stderr?.readFrom(0).text).toBe(0)
+      expect(process.collected.stdout?.readFrom(0).text).toContain('result:raster-test')
     } finally {
       await rm(root, { force: true, recursive: true })
     }
@@ -333,10 +337,23 @@ describe('Codex image generation bridge', () => {
         'node_modules', '@openai', 'codex-win32-x64', 'vendor',
         'x86_64-pc-windows-msvc', 'bin', 'codex.exe')
       await mkdir(dirname(native), { recursive: true })
-      await writeFile(native, 'mock executable')
-      expect(await resolveNativeCodexImageLauncher(shim, 'win32', 'x64')).toBe(native)
-      const command = codexImageInvocation(native, ['exec', '-'], 'win32')
-      expect(command).toEqual([native, 'exec', '-'])
+      if (process.platform === 'win32') await copyFile(process.execPath, native)
+      else await writeFile(native, 'mock executable')
+      const resolved = await resolveNativeCodexImageLauncher(shim, 'win32', 'x64')
+      expect(resolved).toBe(native)
+      const command = codexImageInvocation(resolved, ['exec', '-'], 'win32')
+      expect(command).toEqual({ argv: [native, 'exec', '-'] })
+      if (process.platform === 'win32') {
+        const worker = spawnSubprocess({
+          ...codexImageInvocation(resolved, ['--version'], 'win32'),
+          cwd: root,
+          signal: AbortSignal.timeout(8_000),
+          graceMs: 1_000,
+          stdio: { stdin: 'ignore', stdout: { maxBytes: 4_096 }, stderr: { maxBytes: 4_096 } },
+        })
+        expect((await worker.done).exitCode, worker.collected.stderr?.readFrom(0).text).toBe(0)
+        expect(worker.collected.stdout?.readFrom(0).text.trim()).toBe(process.version)
+      }
       expect(await resolveNativeCodexImageLauncher(shim, 'linux', 'x64')).toBe(shim)
       const pnpmShim = join(root, 'pnpm', 'codex.cmd')
       const pnpmNative = join(root, 'pnpm', 'global', '5', 'node_modules',
@@ -516,7 +533,7 @@ describe('Codex image generation bridge', () => {
       expect(calls).toEqual(['codex', 'fastsd', 'fastsd', 'codex'])
     } finally {
       for (const [name, value] of Object.entries(previous)) {
-        if (value === undefined) delete process.env[name]
+        if (value === undefined) Reflect.deleteProperty(process.env, name)
         else process.env[name] = value
       }
       await rm(root, { recursive: true, force: true })

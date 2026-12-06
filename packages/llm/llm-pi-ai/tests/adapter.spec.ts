@@ -23,6 +23,7 @@ import {
 import { CodexLiveCatalog } from '../src/codex-live-catalog.ts'
 import { memoryAuth } from './auth-double.ts'
 import { assemble } from './assemble.ts'
+import { BUILTIN_PROVIDER_IDS } from './builtin-provider-fixture.ts'
 import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
 
 afterEach(async () => {
@@ -952,10 +953,11 @@ describe('provider profile lifecycle', () => {
         anthropic: {},
       },
     })
-    expect(ctx.llm.listProviders()).toEqual([
-      { id: 'openai', name: 'openai' },
-      { id: 'anthropic', name: 'anthropic' },
-    ])
+    const providers = ctx.llm.listProviders()
+    expect(providers.map(provider => provider.id).sort())
+      .toEqual([...BUILTIN_PROVIDER_IDS, 'anthropic', 'openai'].sort())
+    expect(providers).toContainEqual({ id: 'openai', name: 'openai' })
+    expect(providers).toContainEqual({ id: 'anthropic', name: 'anthropic' })
     expect(ctx.llm.providerRetryPolicy('openai')).toEqual({
       mode: 'always',
       initialDelayMs: 25,
@@ -1397,8 +1399,13 @@ describe('provider profile lifecycle', () => {
       id: 'deepseek-v4-flash',
       inputModalities: ['text', 'image'],
     })
-    await expect(adapter.resolveModel('deepseek', 'deepseek-v4-flash-vision-exp')).resolves.toMatchObject({
-      id: 'deepseek-v4-flash-vision-exp',
+  })
+
+  it('preserves image capability for the explicitly configured DeepSeek experimental Flash route', async () => {
+    const model = 'deepseek-v4-flash-vision-exp'
+    const adapter = adapterOf({ deepseek: { models: [{ id: model }] } })
+    await expect(adapter.resolveModel('deepseek', model)).resolves.toMatchObject({
+      id: model,
       inputModalities: ['text', 'image'],
     })
   })

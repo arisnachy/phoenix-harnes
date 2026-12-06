@@ -135,12 +135,15 @@ describe('the preset list', () => {
     const actions = renderSection()
 
     const inUse = within(rowFor('standard')).getByRole('button', { name: `${en.inUse}: ${en.presetStandardName}` })
-    expect(inUse).toHaveProperty('disabled', true)
+    expect(inUse.getAttribute('aria-disabled')).toBe('true')
+    expect(inUse.getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(inUse)
 
     // Clicking the card IS the choice; the preset already in use cannot be
     // re-picked, so the click reaches nothing.
     expect(actions.makeDefault).not.toHaveBeenCalled()
+    fireEvent.click(within(rowFor('mine')).getByRole('button', { name: `${en.setDefault}: mine` }))
+    expect(actions.makeDefault).toHaveBeenCalledExactlyOnceWith('mine')
   })
 
   it('offers View on a shipped row and the location on a custom one', () => {
@@ -393,11 +396,11 @@ describe('the read-only viewer', () => {
     expect(within(dialog).getByText(en.composition)).toBeTruthy()
     expect(within(dialog).getByText(en.viewerShell)).toBeTruthy()
     expect(within(dialog).getByText('tool-bash')).toBeTruthy()
-    expect(within(dialog).queryByText(content)).toBeNull()
+    expect(dialog.querySelector('pre')).toBeNull()
     fireEvent.click(within(dialog).getByRole('tab', { name: en.viewerSource }))
-    expect(within(dialog).getByText(content).textContent).toBe(content)
+    expect(within(dialog).getByRole('tabpanel').querySelector('pre')?.textContent).toBe(content)
     fireEvent.click(within(dialog).getByRole('tab', { name: en.viewerOverview }))
-    expect(within(dialog).queryByText(content)).toBeNull()
+    expect(dialog.querySelector('pre')).toBeNull()
   })
 
   it('uses the active Spanish UI language inside a preset detail dialog', () => {

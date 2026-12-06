@@ -1,8 +1,6 @@
 # PHOENIX Basketball Intelligence — plan maestro NBA + WNBA (research-first)
 
-**Fecha:** 2026-11-02. **Estado:** especificación técnica para desarrollo; NO implica que el motor esté implementado, calibrado o fusionado.  
-**Arquitectura:** NBA Specialist + WNBA Specialist independientes, ambos consumidos por Basketball Coordinator y después por el coordinador multideporte de 5–6 patas.  
-**Premisa:** Kira investiga como analista experta y confronta hechos del partido, quintetos y jugadores, no predice automáticamente basándose solo en historial de ganados/perdidos o un Poisson/logístico genérico.
+**Fecha:** 2026-11-02. **Estado:** especificación técnica para desarrollo; NO implica que el motor esté implementado, calibrado o fusionado.<br />**Arquitectura:** NBA Specialist + WNBA Specialist independientes, ambos consumidos por Basketball Coordinator y después por el coordinador multideporte de 5–6 patas.<br />**Premisa:** Kira investiga como analista experta y confronta hechos del partido, quintetos y jugadores, no predice automáticamente basándose solo en historial de ganados/perdidos o un Poisson/logístico genérico.
 
 ## A. Situación real de PHOENIX y objetivo
 

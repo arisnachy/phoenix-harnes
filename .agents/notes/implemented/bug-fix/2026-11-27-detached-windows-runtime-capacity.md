@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-27-detached-windows-runtime-capacity.zh.md)
+
 ## Problem
 
 Windows can retain an obsolete runtime directory after Git removes its worktree registration. With the default two-directory capacity, a healthy Host and one locked directory can prevent every isolated update.

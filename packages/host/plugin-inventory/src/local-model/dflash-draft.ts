@@ -23,7 +23,11 @@ async function verifyDraft(file: string, digest: string, freeBytes: number): Pro
   const info = await lstat(file)
   if (info.size <= 0 || freeBytes < info.size * 2 + 4_000_000_000) return false
   const hash = createHash('sha256')
-  for await (const chunk of createReadStream(file)) hash.update(chunk)
+  for await (const chunk of createReadStream(file)) {
+    const bytes: unknown = chunk
+    if (!Buffer.isBuffer(bytes)) return false
+    hash.update(bytes)
+  }
   return hash.digest('hex') === digest
 }
 

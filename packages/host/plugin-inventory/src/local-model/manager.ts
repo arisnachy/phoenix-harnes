@@ -353,7 +353,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     this.current = { ...clean, installation: { modelId, stage: 'preparing' } }
     const job = this.install(modelId).then(() => {
       if (!modelId.startsWith('strata:')) this.installStage(this.current.phase === 'error' ? 'failed' : 'complete')
-    }, (error) => {
+    }, (error: unknown) => {
       this.publishError(fault(error, 'install-failed', 'No se pudo instalar el modelo local.'))
       this.installStage('failed')
     }).finally(() => { if (this.installJob === job) { this.installJob = undefined; this.publish(this.current) } })

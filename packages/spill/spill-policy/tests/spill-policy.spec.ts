@@ -604,11 +604,11 @@ describe('disposal (HMR safety)', () => {
 })
 
 it('uses the actual local context window for spill while retaining full results and cloud behavior', async () => {
-  const {ctx, spill} = await setup({maxInlineBytes:50000})
+  const { ctx, spill } = await setup({ maxInlineBytes:50000 })
   const body = 'complete evidence '.repeat(1000)
   ctx.tools.register(textTool('big', body))
   const local = exec('big','local')
-  Object.assign(local.agent!.session, { requestContext: () => ({provider:'phoenix-local', contextWindow:8192}) })
+  Object.assign(local.agent!.session, { requestContext: () => ({ provider:'phoenix-local', contextWindow:8192 }) })
   const result = await ctx.tools.execute(local)
   expect(result.isError).toBe(false)
   expect(Buffer.byteLength(textOf(result.content),'utf8')).toBeLessThanOrEqual(2048)
@@ -661,5 +661,68 @@ describe('Phoenix Local mixed tool result retention', () => {
     const result = await ctx.tools.execute(local)
     expect(result.isError).toBe(false)
     expect(result.content).toEqual(blocks)
+  })
+})
+
+describe('bounded local spill projection', () => {
+  function localCall(name: string, contextWindow?: number): ToolExecution {
+    const call = exec(name, 'local-spill-boundary')
+    if (call.agent === undefined) throw new Error('Missing fixture agent')
+    Object.assign(call.agent.session, { requestContext: () => ({
+      provider: 'phoenix-local',
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+    }) })
+    return call
+  }
+
+  it.each([undefined, Number.NaN, 0])('applies a safe bounded cap with reported local window %s', async (window) => {
+    const { ctx, spill } = await setup({ maxInlineBytes: 50_000 })
+    const body = 'evidencia íntegra '.repeat(300)
+    ctx.tools.register(textTool('read_fixture', body))
+    const result = await ctx.tools.execute(localCall('read_fixture', window))
+    expect(result.isError).toBe(false)
+    expect(Buffer.byteLength(textOf(result.content), 'utf8')).toBeLessThanOrEqual(2048)
+    expect(textOf(result.content)).toContain('/spill/read_fixture.txt')
+    expect(spill?.saves[0]?.content).toBe(body)
+  })
+
+  it.each([
+    [2048, [{ type: 'reasoning', text: 'metadata only' }]],
+    [2048, [{ type: 'text', text: 'small' }, { type: 'reasoning', text: 'retained' }]],
+    [128, [{ type: 'text', text: 'evidence '.repeat(100) }, { type: 'reasoning', text: 'retained' }]],
+  ] satisfies [number, ContentBlock[]][])('leaves mixed evidence intact when no whole preview can help (cap %i)', async (cap, blocks) => {
+    const { ctx, spill } = await setup({ maxInlineBytes: cap })
+    ctx.tools.register(defineContentToolFixture({
+      name: 'mixed_fixture',
+      description: 'Emit synthetic data',
+      parameters: {},
+      async execute() { return blocks },
+    }))
+    const result = await ctx.tools.execute(localCall('mixed_fixture', 8192))
+    expect(result.content).toEqual(blocks)
+    expect(result.isError).toBe(false)
+    expect(spill?.saves).toHaveLength(0)
+  })
+
+  it('preserves additional contexts after replacing only oversized mixed text', async () => {
+    const extra = createUserMessage({ content: [{ type: 'text', text: 'Verified fixture context.' }],
+      source: { kind: 'plugin', plugin: 'spill-test' } })
+    const { ctx, spill } = await setup({ maxInlineBytes: 4096 }, true, (target) => {
+      target.on('tools/post-execute', async () => ({ kind: 'accept', additionalContexts: [extra] }))
+    })
+    const text = 'evidence '.repeat(400)
+    const metadata = { type: 'reasoning', text: 'metadata' } as const
+    ctx.tools.register(defineContentToolFixture({
+      name: 'mixed_context',
+      description: 'Emit test evidence and metadata',
+      parameters: {},
+      async execute(): Promise<ContentBlock[]> { return [{ type: 'text', text }, metadata] },
+    }))
+    const result = await ctx.tools.execute(localCall('mixed_context', 4096))
+    expect(result.isError).toBe(false)
+    expect(result.additionalContexts).toEqual([extra])
+    expect(result.content[1]).toEqual(metadata)
+    expect(spill?.saves[0]?.content).toBe(text)
+    expect(textOf(result.content)).toContain('/spill/mixed_context-part-0.txt')
   })
 })

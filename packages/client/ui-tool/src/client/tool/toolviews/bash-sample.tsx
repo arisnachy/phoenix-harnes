@@ -72,7 +72,9 @@ export function BashRow({ toolName, block, sessionId, useSessions, inspect, t }:
   const genericError = terminal === null
     && model.state === 'error'
     && (model.body !== null || model.output !== null)
-  const expandable = terminal !== null || genericError
+  // Older foreground results can carry stdout as text without a terminal view.
+  const savedOutput = model.state === 'ok' && model.output !== null && block.callView?.card !== 'generic'
+  const expandable = terminal !== null || genericError || savedOutput
   const open = expanded && expandable
   const failureLine = model.state === 'error' ? model.errorSummary : null
   const toggleExpand = () => {
@@ -144,7 +146,7 @@ export function BashRow({ toolName, block, sessionId, useSessions, inspect, t }:
                 {model.output !== null && (
                   <div className={css.ioSection}>
                     <span className={css.ioLabel}>OUT</span>
-                    <span className={css.ioText} data-error>
+                    <span className={css.ioText} data-error={state === 'error' || undefined}>
                       {model.output}
                     </span>
                   </div>

@@ -1,3 +1,4 @@
+import { clearTimeout, setTimeout } from 'node:timers'
 import { describe, expect, it, vi } from 'vitest'
 import { projectEuropePmcRecords, searchEuropePmc, createScholarlySearchTool } from '../src/scholarly.ts'
 
@@ -36,6 +37,41 @@ describe('Europe PMC official scholarly metadata', () => {
     expect(response.state).toBe('ok')
     expect(response.records[0]?.key).toBe('pmid12345678')
     expect(fetcher).toHaveBeenCalledOnce()
+  })
+  it('rejects an oversized metadata stream without waiting for the provider to finish', async () => {
+    let handle: ReadableStreamDefaultController<Uint8Array> | undefined
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        handle = controller
+        controller.enqueue(new Uint8Array(1_800_001).fill(0x78))
+      },
+      cancel() { cancelled = true },
+    })
+    const fetcher = vi.fn(async () => new Response(stream))
+    let cancelDeadline: (() => void) | undefined
+    try {
+      const result = await Promise.race([
+        searchEuropePmc('Artemis publications', 3, undefined, fetcher),
+        new Promise<undefined>((resolve) => {
+          const timer = setTimeout(() => { resolve(undefined) }, 75)
+          cancelDeadline = () => { clearTimeout(timer) }
+        }),
+      ])
+      expect(result).toMatchObject({ state: 'unavailable', records: [], error: 'provider response exceeded safe length' })
+      expect(cancelled).toBe(true)
+    } finally {
+      cancelDeadline?.()
+      if (!cancelled) handle?.close()
+    }
+  })
+  it('preserves the HTTP diagnostic when discarding an error body fails', async () => {
+    const cancel = vi.fn(() => Promise.reject(new Error('test transport already closed')))
+    const stream = new ReadableStream<Uint8Array>({ cancel })
+    const fetcher = vi.fn(async () => new Response(stream, { status: 503 }))
+    const result = await searchEuropePmc('Artemis publications', 3, undefined, fetcher)
+    expect(result).toMatchObject({ state: 'unavailable', records: [], error: 'provider HTTP 503' })
+    expect(cancel).toHaveBeenCalledOnce()
   })
   it('reports genuine provider unavailability instead of fabricated articles', async () => {
     const fail = vi.fn(async () => { throw new Error('connection unavailable') }) as unknown as typeof fetch

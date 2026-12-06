@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-11-25-nexus-model-economics.md
+2026-11-25-nexus-model-economics.md: b159465f58c811cac116b5c0561a1d3dbb38f0fa
+2026-11-25-nexus-model-economics.zh.md: e0b8a041e6e4d401eac912107f60d975469fde2c

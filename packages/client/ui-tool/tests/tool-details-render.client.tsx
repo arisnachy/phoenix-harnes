@@ -1,4 +1,5 @@
 /** Test adapter for the production conversation.details.tool registration. */
+import { fireEvent } from '@testing-library/react'
 import type { HostDescription } from '@phoenix-ai/dsh-client-connection/client'
 import type {
   ChatConversationViewNode, ChatSnapshot, ConversationNode, RunningToolCall, SessionId,
@@ -69,5 +70,15 @@ export function renderToolDetails(
       useHostDescription={selector => selector(description)}
       t={t}
     />
+  }
+}
+
+/**
+ * Open settled activity through its real toggle; running calls remain visible.
+ * @param container - Mounted conversation DOM.
+ */
+export function openToolHistory(container: HTMLElement): void {
+  for (const toggle of container.querySelectorAll('[data-chat-flow-kind="tool-activity"] > button[aria-expanded="false"]')) {
+    fireEvent.click(toggle)
   }
 }

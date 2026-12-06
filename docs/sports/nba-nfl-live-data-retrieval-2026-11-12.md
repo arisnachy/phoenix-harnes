@@ -1,7 +1,6 @@
 # PHOENIX · Procedimiento verificable de datos NBA + NFL
 
-**Corte:** 12/11/2026. **No confundir HTTP 200 con extracción exitosa.**
-Fuentes de ESPN Site/Common/Core son interfaces públicas no documentadas oficialmente: comprobar respuesta real, contrato y procedencia en cada ejecución.
+**Corte:** 12/11/2026. **No confundir HTTP 200 con extracción exitosa.** Fuentes de ESPN Site/Common/Core son interfaces públicas no documentadas oficialmente: comprobar respuesta real, contrato y procedencia en cada ejecución.
 
 ## 1. Ejecución reproducible
 
@@ -22,9 +21,7 @@ La salida contiene por liga: `schedule`, `weeklySchedule` (NFL si procede), `inj
 
 ## 2. Fuente → endpoint → validación
 
-`S = https://site.api.espn.com/apis/site/v2/sports`
-`W = https://site.web.api.espn.com/apis/common/v3/sports`
-`V = https://site.api.espn.com/apis/v2/sports`
+`S = https://site.api.espn.com/apis/site/v2/sports` `W = https://site.web.api.espn.com/apis/common/v3/sports` `V = https://site.api.espn.com/apis/v2/sports`
 
 | Paso | NBA (basketball/nba) | NFL (football/nfl) | Evidencia mínima |
 |---|---|---|---|
