@@ -412,3 +412,25 @@ it('does not let a paused direct message change the instruction shown in its ori
   await engine.runDue(new Date(Date.now() + 1000))
   expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ instruction: original }))
 })
+
+it('preserves a completed direct result if a stale cancel arrives after delivery', async () => {
+  const store = new MemoryProactivityStore()
+  const execute = vi.fn(async () => ({ summary: 'Resultado sintético verificado' }))
+  const engine = new ProactivityEngine(store, { execute })
+  const input = parseFinixChat({ sessionId: 'completed-direct', instruction: 'Revisar notas sintéticas' })
+  const options = { browserAdmission: 'finix-chat', finixAttemptId: 'c'.repeat(32) } as const
+  const task = await engine.create(input, options)
+  await engine.runDue(new Date(Date.now() + 1000))
+  const completed = await engine.get(task.id)
+  expect(completed?.status).toBe('completed')
+  expect(await engine.cancel(task.id)).toEqual(completed)
+
+  const restarted = new ProactivityEngine(store, { execute })
+  expect(await restarted.create(input, options)).toEqual(completed)
+  expect(completed?.history).toEqual([expect.objectContaining({
+    status: 'completed',
+    summary: 'Resultado sintético verificado',
+  })])
+  await restarted.runDue(new Date(Date.now() + 2000))
+  expect(execute).toHaveBeenCalledTimes(1)
+})

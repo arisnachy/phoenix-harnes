@@ -851,7 +851,9 @@ export class ProactivityEngine {
       const index = snapshot.tasks.findIndex(task => task.id === id)
       const current = snapshot.tasks[index]
       if (current === undefined) throw new Error(`unknown proactivity task: ${id}`)
-      if ((current.status === 'completed' || current.status === 'cancelled') && status !== 'cancelled') {
+      if (current.status === 'completed' || current.status === 'cancelled') {
+        // A late or repeated cancel cannot rewrite an already settled receipt.
+        if (status === 'cancelled') return cloneTask(current)
         throw new Error(`task ${id} is terminal: ${current.status}`)
       }
       const next: ProactivityTask = { ...current, status, updatedAt: new Date().toISOString() }
