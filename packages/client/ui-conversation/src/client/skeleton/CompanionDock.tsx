@@ -128,7 +128,8 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const [playingPreview, setPlayingPreview] = useState<string>()
   const [previewFailed, setPreviewFailed] = useState<string>()
   const previewController = useRef<AbortController>()
-  useEffect(() => {
+  const previewAvailable = available && canLoad && error === undefined
+  useLayoutEffect(() => {
     setPlayingPreview(undefined)
     setPreviewFailed(undefined)
     return () => {
@@ -136,9 +137,9 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
       previewController.current = undefined
       controller?.abort()
     }
-  }, [available, composerSession, open])
+  }, [previewAvailable, composerSession, open])
   const playPreview = async (rowId: string, text: string): Promise<void> => {
-    if (!open || !available || previewController.current !== undefined || error !== undefined) return
+    if (!open || !previewAvailable || previewController.current !== undefined) return
     const controller = new AbortController()
     previewController.current = controller
     setPlayingPreview(rowId)

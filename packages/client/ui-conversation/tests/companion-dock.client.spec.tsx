@@ -549,3 +549,31 @@ it('keeps queued work and future runs visible after clearing old Finix output', 
     window.localStorage.removeItem(key)
   }
 })
+
+it('does not send a pending Kokoro preview when the Finix feed loses its Host', async () => {
+  type Status = { ok: true; value: { enabled: true; natural: true; finixKokoro: true } }
+  const checked = Promise.withResolvers<Status>()
+  const speak = vi.fn(async () => ({ ok: true as const, value: { accepted: true, provider: 'kokoro' } }))
+  const dispose = configureVoiceAssistantRemote({
+    conversationStatus: vi.fn(() => checked.promise), conversationSpeak: speak,
+    conversationCancel: vi.fn(async () => ({ ok: true as const, value: { cancelled: 0 } })),
+  })
+  const loaded = async () => [{ id: 'voice-loss', title: 'Nota', status: 'completed',
+    recentHistory: [{ status: 'completed', summary: 'Resultado sintético para voz.' }] }]
+  const offline = async (): Promise<never> => { throw new Error('Host no disponible') }
+  const toggle = vi.fn()
+  try {
+    const view = render(<CompanionDock open composerSession="same-host-loss" onToggle={toggle} loadOutput={loaded} />)
+    fireEvent.click(await view.findByRole('button', { name: 'Escuchar extracto con Kokoro' }))
+    expect(view.getByRole('button', { name: 'Reproduciendo…' })).toBeTruthy()
+    view.rerender(<CompanionDock open composerSession="same-host-loss" onToggle={toggle} loadOutput={offline} />)
+    expect(await view.findByText('Estado anterior · sin conexión actual')).toBeTruthy()
+    await act(async () => { checked.resolve({ ok: true, value: { enabled: true, natural: true, finixKokoro: true } }) })
+    expect(speak).not.toHaveBeenCalled()
+    view.rerender(<CompanionDock open composerSession="same-host-loss" onToggle={toggle} loadOutput={loaded} />)
+    fireEvent.click(await view.findByRole('button', { name: 'Escuchar extracto con Kokoro' }))
+    await waitFor(() => { expect(speak).toHaveBeenCalledOnce() })
+  } finally {
+    dispose()
+  }
+})
