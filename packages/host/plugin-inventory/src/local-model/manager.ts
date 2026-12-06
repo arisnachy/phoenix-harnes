@@ -3,7 +3,7 @@ import { synchronizeStrataCatalog } from './catalog.js'
 import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact } from './strata-runtime.ts'
 import { managedRequiredMemory } from './context-plan.js'
 import { applyLocalContextPreference, isLocalContextPreference } from './context-preference.js'
-import { admitCalibratedContext } from './context-calibration.js'
+import { admitCalibratedContext, isContextCalibration } from './context-calibration.js'
 import { availableParallelism } from 'node:os'
 import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, validOllamaTag, type OllamaDiscoveredModel } from './catalog.js'
 import {
@@ -168,6 +168,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (profile !== undefined && profile.key === active?.key) {
       const { key: _key, ...publicProfile } = profile
       snapshot.contextCalibration = publicProfile
+      const selected = this.selectedModelMetadata()
+      if (selected?.backend === 'ollama') snapshot.calibratedContextWindow = selected.contextWindow
     }
     snapshot.calibratingContext = this.contextCalibrationController !== undefined
     return this.installJob !== undefined && snapshot.phase !== 'installing' && snapshot.phase !== 'starting' && snapshot.phase !== 'stopping'
@@ -227,7 +229,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     const calibrate = this.dependencies.calibrateOllamaContext
     if (keyFor === undefined || calibrate === undefined || modelId !== this.persistent.selectedModelId
       || this.persistent.mode === 'off' || !this.persistent.installedModelIds.includes(modelId)) return this.snapshot()
-    const busy = (): boolean => this.contextCalibrationController !== undefined || this.inferenceCount > 0
+    const busy = (): boolean => this.persistent.mode === 'off' || this.contextCalibrationController !== undefined || this.inferenceCount > 0
       || this.installJob !== undefined || this.removalInProgress || this.ensureRunningPromise !== undefined
       || ['installing', 'starting', 'stopping'].includes(this.current.phase)
     const busyResult = (): LocalModelRuntimeSnapshot => {
@@ -252,16 +254,25 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
     this.activeCalibration = { modelId, key }
     if (!force && this.persistent.contextCalibrations?.[modelId]?.key === key) return this.snapshot()
-    if (busy() || this.persistent.mode === 'off') return busyResult()
+    if (busy()) return busyResult()
     const controller = new AbortController()
     this.contextCalibrationController = controller
     this.publish(this.current)
     try {
       await this.refreshSelectedOllamaContext()
       const actual = getLocalModel(modelId)
-      if (actual?.backend === 'ollama' && !controller.signal.aborted) {
-        const profile = await calibrate(actual, key, controller.signal)
-        if (profile !== undefined && !controller.signal.aborted && this.persistent.selectedModelId === modelId && profile.key === key
+      if (actual?.backend === 'ollama' && actual.nativeContextWindow !== undefined && actual.nativeContextWindow > 0
+        && Number.isSafeInteger(actual.nativeContextWindow) && actual.sizeBytes > 0 && !controller.signal.aborted) {
+        // Persist an attempted profile before reserving memory. A Host crash or
+        // explicit stop must not schedule the same automatic experiment again.
+        const previous = this.persistent.contextCalibrations?.[modelId]
+        if (previous?.key !== key) {
+          const attempted: LocalContextCalibration = { key, nativeContext: actual.nativeContextWindow,
+            maxAllocated: 0, safeContext: 0, samples: [], stopReason: 'unverified', checkedAt: new Date().toISOString() }
+          await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted } })
+        }
+        const profile = controller.signal.aborted ? undefined : await calibrate(actual, key, controller.signal)
+        if (isContextCalibration(profile) && !controller.signal.aborted && this.persistent.selectedModelId === modelId && profile.key === key
           && await keyFor(actual.ollamaModel) === key && !controller.signal.aborted) {
           await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: profile } })
           this.activeCalibration = { modelId, key }
@@ -648,6 +659,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
     // effective runtime window reflects the installed tag and host memory.
     const selected = getLocalModel(this.persistent.selectedModelId)
     if (selected === undefined || selected.backend === 'ollama' || selected.backend === 'strata') await this.refreshCatalog()
+    // Explicit startup can detect new hardware; an on-demand chat startup is
+    // already owned by ensureRunning and never performs a full calibration.
+    if (this.ensureRunningPromise === undefined) await this.refreshContextCalibration()
     if (this.current.phase === 'running' && (this.server !== undefined || getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama')) {
       if (selected?.backend !== 'strata') return this.snapshot()
       if (this.current.baseUrl && await checkStrataHealth(this.current.baseUrl, selected)) return this.snapshot()

@@ -60,7 +60,8 @@ export function admitCalibratedContext(model: LocalModelCatalogEntry, profile: L
  * @returns Measured allocation profile, or undefined if the engine is occupied or unsupported.
  */
 export async function runContextCalibration(model: LocalModelCatalogEntry, key: string, signal: AbortSignal, io: CalibrationIo): Promise<LocalContextCalibration | undefined> {
-  if (model.backend !== 'ollama' || !positive(model.nativeContextWindow) || !positive(model.sizeBytes)) return undefined
+  if (model.backend !== 'ollama' || !positive(model.nativeContextWindow) || !positive(model.sizeBytes)
+    || (model.capabilities !== undefined && !model.capabilities.includes('completion'))) return undefined
   const native = model.nativeContextWindow
   const tag = comparableOllamaTag(model.ollamaModel)
   const reserve = Math.max(2 * GiB, io.totalMemory() * 0.1)
@@ -100,7 +101,8 @@ export async function runContextCalibration(model: LocalModelCatalogEntry, key: 
       } else if (last !== undefined && vram === 0 && positive(model.kvBytesPerToken)) {
         admitted = Math.max(0, target - existing) * model.kvBytesPerToken * 1.5 + 512 * 1024 ** 2 <= free - reserve
       }
-      if (free < reserve || !admitted || (bytes === 0 && model.sizeBytes + GiB > free - reserve)) {
+      if (!Number.isFinite(free) || free < reserve || !admitted || (bytes > 0 && vram === undefined)
+        || (bytes === 0 && model.sizeBytes + GiB > free - reserve)) {
         stopReason = 'memory'; break
       }
       if (!await io.load(model.ollamaModel, target, deadline)) { stopReason = 'unverified'; break }

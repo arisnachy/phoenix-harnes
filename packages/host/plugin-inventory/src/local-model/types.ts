@@ -124,6 +124,8 @@ export interface LocalModelRuntimeSnapshot extends LocalModelPersistentState {
   phase: LocalModelPhase
   contextCalibration?: Omit<LocalContextCalibration, 'key'>
   calibratingContext?: boolean
+  /** Internal selected-model live admission after applying a matching profile. */
+  calibratedContextWindow?: number
   installation?: LocalInstallReceipt
   progress?: LocalModelProgress
   pid?: number

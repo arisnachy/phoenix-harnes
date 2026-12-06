@@ -147,7 +147,8 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
     ...snapshot.progress === undefined ? {} : { progress: { ...snapshot.progress } },
     ...snapshot.error === undefined ? {} : { error: { ...snapshot.error } },
     catalog: getLocalModelCatalog().map(entry => {
-      const model = applyLocalContextPreference(entry, snapshot.contextPreferences?.[entry.id])
+      const model = applyLocalContextPreference(entry.id === snapshot.selectedModelId && snapshot.calibratedContextWindow !== undefined
+        ? { ...entry, contextWindow: snapshot.calibratedContextWindow } : entry, snapshot.contextPreferences?.[entry.id])
       return {
       id: model.id,
       displayName: model.displayName,
