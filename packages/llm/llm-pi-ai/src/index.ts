@@ -186,6 +186,8 @@ async function resolvePhoenixLocalModel(
       contextWindow: metadata.contextWindow,
       maxTokens: metadata.maxTokens,
       ...(contextNegotiation === undefined ? {} : { contextNegotiation }),
+      ...(typeof metadata.minimumWorkingContext === 'number' && Number.isSafeInteger(metadata.minimumWorkingContext)
+        && metadata.minimumWorkingContext >= 4096 ? { minimumWorkingContext: metadata.minimumWorkingContext } : {}),
       ...(typeof metadata.recoveryContextWindow === 'number' && Number.isSafeInteger(metadata.recoveryContextWindow)
         && metadata.recoveryContextWindow >= metadata.contextWindow
         ? { recoveryContextWindow: metadata.recoveryContextWindow } : {}),
