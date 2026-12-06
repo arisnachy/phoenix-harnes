@@ -685,7 +685,9 @@ function installProactivityRpc(connection: HostConnectionHandle,
         const scoped = tasks.filter(task => task.executionPolicy === 'companion-resident'
           || (task.executionPolicy === 'companion-local' && task.targetAgentId === sessionId))
         return { ok: true, value: scoped.map(task => ({
-          ...taskView(task),
+          // A prepared draft is input for delivery, not a chat reply. Keep
+          // real failures visible without replacing a result with a draft.
+          ...taskView({ ...task, history: task.history.filter(row => row.phase === 'deliver' || row.status === 'failed') }),
           ...(sessionId === undefined || task.targetAgentId !== sessionId || task.finixRequestText === undefined
             ? {} : { requestText: task.finixRequestText }),
         })) }

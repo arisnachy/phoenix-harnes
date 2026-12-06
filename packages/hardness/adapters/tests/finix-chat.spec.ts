@@ -480,3 +480,68 @@ it('runs a resumed direct message without waiting for the next scheduler tick', 
     dispose()
   }
 })
+
+it('keeps the delivered Finix result visible while preparing the next occurrence', async () => {
+  let failPreparation = false
+  const engine = new ProactivityEngine(new MemoryProactivityStore(), {
+    execute: async ({ phase, scheduledFor }) => {
+      if (phase === 'prepare' && failPreparation) throw new Error('No se pudo preparar la prueba')
+      return { summary: (phase === 'prepare' ? 'Borrador sintético ' : 'Entrega sintética ') + scheduledFor }
+    },
+  })
+  const first = Date.now() + 120_000
+  const next = first + 120_000
+  const firstAt = new Date(first).toISOString()
+  const nextAt = new Date(next).toISOString()
+  const task = await engine.create({
+    title: 'Misión sintética programada', instruction: 'Entregar resumen de prueba',
+    targetAgentId: 'finix-recurring-evidence', executionPolicy: 'companion-local', delivery: 'work',
+    createdBy: 'user', runAt: firstAt, recurrence: { kind: 'interval', everyMs: 120_000 },
+    preparationInstruction: 'Preparar un borrador sintético', prepareLeadMs: 30_000,
+  })
+  await engine.runDue(new Date(first))
+  await engine.runDue(new Date(next - 15_000))
+  expect((await engine.get(task.id))?.history.at(-1)).toMatchObject({
+    phase: 'prepare', summary: 'Borrador sintético ' + nextAt,
+  })
+  type Reply = { ok: boolean; value?: unknown }
+  let dispatch: (endpoint: string, input: unknown) => Promise<Reply> = async () => {
+    throw new Error('Finix RPC handler not registered')
+  }
+  const ctx = {
+    get: (key: string) => key === 'connection' ? {
+      rpc: { handle: (_route: string, handler: typeof dispatch) => {
+        dispatch = handler
+        return async () => {}
+      } },
+    } : undefined,
+    on: () => () => {},
+    logger: { warn: () => {} },
+  } as never
+  const stop = installProactivityRuntime(ctx, engine, 3_600_000)
+  const read = () => dispatch('finix-output', { sessionId: 'finix-recurring-evidence' })
+  try {
+    expect(await read()).toMatchObject({
+      ok: true, value: [{ id: task.id, status: 'scheduled', nextRunAt: nextAt,
+        recentHistory: [{ phase: 'deliver', summary: 'Entrega sintética ' + firstAt }] }],
+    })
+    await engine.runDue(new Date(next))
+    expect(await read()).toMatchObject({
+      ok: true, value: [{ id: task.id, recentHistory: [
+        { phase: 'deliver', summary: 'Entrega sintética ' + firstAt },
+        { phase: 'deliver', summary: 'Entrega sintética ' + nextAt },
+      ] }],
+    })
+    failPreparation = true
+    await engine.runDue(new Date(next + 120_000 - 15_000))
+    expect(await read()).toMatchObject({
+      ok: true, value: [{ id: task.id, status: 'failed', recentHistory: [
+        { phase: 'deliver', summary: 'Entrega sintética ' + firstAt },
+        { phase: 'deliver', summary: 'Entrega sintética ' + nextAt },
+        { phase: 'prepare', status: 'failed', error: 'No se pudo preparar la prueba' },
+      ] }],
+    })
+  } finally {
+    stop()
+  }
+})
