@@ -35,6 +35,7 @@ export interface PhoenixLocalModelCatalogEntry {
 
 export interface PhoenixLocalModelSnapshot {
   readonly activeRequests?: number
+  readonly lastRequiredContext?: number
   readonly contextPreferences?: Readonly<Record<string, 'auto' | 'max' | number>>
   readonly contextCalibration?: { readonly nativeContext: number; readonly maxAllocated: number; readonly safeContext: number; readonly checkedAt: string; readonly stopReason: 'native' | 'memory' | 'unverified' | 'budget' | 'other-resident'; readonly samples: readonly { context: number; bytes: number; vramBytes: number; freeRam: number }[]; readonly tools?: { readonly status: 'attempted' | 'completed' | 'unsupported'; readonly maxTools: number; readonly maxSchemaChars: number; readonly checkedAt: string; readonly levels: readonly { count: number; passed: number; total: number; promptTokens: number; schemaChars: number; elapsedMs: number }[] } }
   readonly calibratingContext?: boolean
