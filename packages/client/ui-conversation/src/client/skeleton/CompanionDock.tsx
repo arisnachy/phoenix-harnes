@@ -82,10 +82,10 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const loaded = currentOutput?.loaded === true
   const [cleared, setCleared] = useState(readCleared)
   const isCleared = (row: FinixOutput): boolean => cleared.get(row.id) === outputRevision(row)
-  // Clearing past output does not hide a live run of the same mission.
+  // Clearing past output does not hide queued work or the live run of a mission.
   const visibleRows = rows.filter(row => row.resident
     ? !isCleared(row) && row.initiative !== undefined
-    : !isCleared(row) || (!error && row.status === 'running'))
+    : !isCleared(row) || (error === undefined && (row.status === 'running' || row.status === 'scheduled')))
   const clearConversation = (): void => {
     const next = new Map(cleared)
     for (const row of rows) { next.delete(row.id); next.set(row.id, outputRevision(row)) }

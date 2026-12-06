@@ -530,3 +530,22 @@ it('keeps the draft when an old attempt is cancelled and waits for an explicit n
   await waitFor(() => { expect(input.value).toBe('') })
   expect(submitMessage.mock.calls[1]?.[2]).not.toBe(submitMessage.mock.calls[0]?.[2])
 })
+
+it('keeps queued work and future runs visible after clearing old Finix output', async () => {
+  const key = 'phoenix.finix.feed-cleared.v1'
+  window.localStorage.removeItem(key)
+  const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={async () => [
+    { id: 'queued-during-clear', title: 'Solicitud nueva', status: 'scheduled', recentHistory: [] },
+    { id: 'recurrence-during-clear', title: 'Revisión semanal', status: 'scheduled', recurring: true,
+      revision: '2026-11-29T12:00:00Z', recentHistory: [{ status: 'completed', summary: 'Resultado ya leído' }] },
+  ]} />)
+  try {
+    expect(await view.findByText('Resultado ya leído')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Limpiar conversación de Finix' }))
+    expect(view.queryByText('Resultado ya leído')).toBeNull()
+    expect(view.getByText('En espera de ejecución')).toBeTruthy()
+    expect(view.getByText('Próxima ejecución pendiente')).toBeTruthy()
+  } finally {
+    window.localStorage.removeItem(key)
+  }
+})
