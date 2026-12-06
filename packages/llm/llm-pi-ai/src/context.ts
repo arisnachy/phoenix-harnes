@@ -763,7 +763,11 @@ function fitPhoenixLocalTextTurnAtBudget(
   const currentExchange = current < 0 ? [] : runtimeProjected.messages.slice(current + 1)
   const hasActiveToolEvidence = currentExchange.some(message => message.source.kind === 'tool'
     || message.content.some(block => block.type === 'tool-call' || block.type === 'tool-result'))
-  if (scheduled || hasActiveToolEvidence || gateway !== undefined || (options.tools?.length ?? 0) > 0) {
+  const objective = current < 0 ? undefined : runtimeProjected.messages[current]
+  // Tool-free chat can also keep its real policy and relevant prior evidence.
+  // Try the same history projection before using the text-only lite fallback.
+  const canProjectTextChat = objective !== undefined && isPlainLocalTextMessage(objective)
+  if (scheduled || hasActiveToolEvidence || gateway !== undefined || (options.tools?.length ?? 0) > 0 || canProjectTextChat) {
     if (current < 0 && gateway !== undefined) return runtimeFit
     const retained = current < 0 ? runtimeProjected.messages : runtimeProjected.messages.slice(current)
     const prior = current < 0 ? [] : runtimeProjected.messages.slice(0, current)

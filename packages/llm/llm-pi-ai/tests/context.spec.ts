@@ -1198,6 +1198,24 @@ it('recovers relevant decisions from the beginning and middle of long trimmed hi
   expect(options.messages).toHaveLength(625)
 })
 
+it('recovers relevant long-history facts and keeps policy in a local text turn without tools', () => {
+  const ask = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+  const old = ask('Proyecto inventario: presupuesto aprobado.')
+  const answer = createMessage({ role: 'assistant', content: [{ type: 'text', text: 'El presupuesto aprobado es 5000.' }],
+    source: { kind: 'model', provider: 'phoenix-local', model: 'phoenix-local' } })
+  const filler = Array.from({ length: 80 }, (_, index) => ask('anotación secundaria ' + index + ' ' + 'z'.repeat(400)))
+  const current = ask('Para el proyecto inventario, recupera el presupuesto aprobado.')
+  const policy = 'Answer only from verified project records.'
+  const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local',
+    system: policy, tools: [], messages: [old, answer, ...filler, current] }
+  const fit = fitPhoenixLocalTextTurn(options, 4096, 512)
+  expect(fit.options.system).toBe(policy)
+  expect(fit.options.messages).toEqual([old, answer, current])
+  expect(fit.options.tools).toEqual([])
+  expect(fit.estimatedTokens).toBeLessThanOrEqual(fit.inputBudgetTokens)
+  expect(options.messages).toHaveLength(83)
+})
+
 describe('Phoenix Local calibrated admission regression', () => {
   it('uses observed token density before admitting active browser tool results', () => {
     const task = createUserMessage({ content: [{ type: 'text', text: 'Compare browser evidence' }], source: { kind: 'user' } })
