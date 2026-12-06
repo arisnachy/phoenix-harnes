@@ -180,6 +180,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   snapshot(): LocalModelRuntimeSnapshot {
     const snapshot = cloneSnapshot(this.current)
+    if (this.inferenceCount > 0) snapshot.activeRequests = this.inferenceCount
     const active = this.activeCalibration
     const profile = active?.modelId === snapshot.selectedModelId ? this.persistent.contextCalibrations?.[snapshot.selectedModelId] : undefined
     if (profile !== undefined && profile.key === active?.key) {
