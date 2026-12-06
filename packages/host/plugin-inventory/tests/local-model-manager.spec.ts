@@ -384,6 +384,18 @@ describe('LocalModelRuntimeManager', () => {
     expect(calibrate).toHaveBeenCalledTimes(2)
   })
 
+  it('reports an unlinked selection without trying to allocate or download it', async () => {
+    const id = 'qwen3.5-2b-ollama-q4-k-m'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [] })
+    const warm = vi.fn(async () => undefined)
+    dependencies.warmOllamaContext = warm
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    expect(await manager.negotiateOllamaContext?.(id, 16384, new AbortController().signal)).toMatchObject({
+      status: 'blocked', reason: 'model-not-linked', linked: false, requested: 16384,
+    })
+    expect(warm).not.toHaveBeenCalled()
+  })
+
   it('negotiates beyond 32K, verifies residency, and respects the explicit preference', async () => {
     const tag = 'fixture:large-recovery'
     const id = 'ollama:' + tag

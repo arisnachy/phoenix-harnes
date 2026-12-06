@@ -80,6 +80,18 @@ export interface LocalModelRuntimeManagerDependencies {
   prepareAcceleratedRuntime?(): Promise<string | undefined>
 }
 
+/** Sanitized outcome of a request-sized context negotiation, not a benchmark. */
+export interface LocalContextNegotiation {
+  status: 'confirmed' | 'blocked'
+  reason: string
+  requested: number
+  freeRamBytes: number
+  phase: LocalModelRuntimeSnapshot['phase']
+  mode: LocalModelMode
+  linked: boolean
+  detail?: string
+}
+
 /** Lifecycle API for installing, starting, stopping, and configuring Phoenix Local. */
 export interface LocalModelRuntimeManager {
   snapshot(): LocalModelRuntimeSnapshot
@@ -101,7 +113,7 @@ export interface LocalModelRuntimeManager {
   refreshCatalog(): Promise<LocalModelRuntimeSnapshot>
   /** Refresh capacity for the selected Ollama model without starting it. */
   refreshSelectedOllamaContext(): Promise<void>
-  negotiateOllamaContext?(modelId: string, minimum: number, signal: AbortSignal): Promise<void>
+  negotiateOllamaContext?(modelId: string, minimum: number, signal: AbortSignal): Promise<LocalContextNegotiation | void>
   deleteOllamaModel(modelId: string): Promise<LocalModelRuntimeSnapshot>
   setThinking(thinking: LocalThinking): Promise<LocalModelRuntimeSnapshot>
   setContextPreference?(modelId: string, preference: LocalContextPreference): Promise<LocalModelRuntimeSnapshot>
@@ -328,30 +340,46 @@ class RuntimeManager implements LocalModelRuntimeManager {
    * @param minimum - Required full context including output and framing.
    * @param signal - Caller cancellation.
    */
-  async negotiateOllamaContext(modelId: string, minimum: number, signal: AbortSignal): Promise<void> {
+  async negotiateOllamaContext(modelId: string, minimum: number, signal: AbortSignal): Promise<LocalContextNegotiation> {
     signal.throwIfAborted()
-    if (this.contextCalibrationController !== undefined || this.persistent.selectedModelId !== modelId || this.persistent.mode === 'off'
-      || !this.persistent.installedModelIds.includes(modelId) || this.inferenceCount > 0
-      || this.installJob !== undefined || this.selectedRemoval
-      || ['installing', 'starting', 'stopping'].includes(this.current.phase)) return
+    const outcome = (reason: string, status: LocalContextNegotiation['status'] = 'blocked', detail?: string): LocalContextNegotiation => ({
+      status, reason, requested: minimum, freeRamBytes: this.dependencies.freeMemoryBytes(),
+      phase: this.current.phase, mode: this.persistent.mode,
+      linked: this.persistent.installedModelIds.includes(modelId),
+      ...(detail === undefined ? {} : { detail }),
+    })
+    if (this.persistent.selectedModelId !== modelId) return outcome('model-mismatch')
+    if (this.persistent.mode === 'off') return outcome('local-disabled')
+    if (!this.persistent.installedModelIds.includes(modelId)) return outcome('model-not-linked')
+    if (this.contextCalibrationController !== undefined) return outcome('calibration-running')
+    if (this.inferenceCount > 0) return outcome('inference-running')
+    if (this.installJob !== undefined || this.selectedRemoval
+      || ['installing', 'starting', 'stopping'].includes(this.current.phase)) return outcome('lifecycle-busy')
     const release = this.acquireInference(modelId)
     try {
       await this.refreshSelectedOllamaContext()
       signal.throwIfAborted()
       const model = this.selectedModelMetadata()
-      if (model?.backend !== 'ollama' || model.id !== modelId
-        || (model.contextWindow >= minimum && (model.residentContextWindow ?? 0) >= minimum)
-        || this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return
+      if (model?.backend !== 'ollama' || model.id !== modelId) return outcome('not-ollama')
+      if (model.contextWindow >= minimum && (model.residentContextWindow ?? 0) >= minimum) return outcome('already-resident', 'confirmed')
+      if (this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return outcome('metadata-unavailable')
       const ceiling = model.recoveryContextWindow ?? model.contextWindow
-      if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling) return
+      if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling) return outcome('outside-context-ceiling')
       const target = Math.min(ceiling, Math.max(16384, Math.ceil(minimum / 4096) * 4096))
       const observed = await this.dependencies.warmOllamaContext(model, target, signal, minimum)
       signal.throwIfAborted()
       if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== modelId
         || comparableOllamaTag(observed.tag) !== comparableOllamaTag(model.ollamaModel)
-        || (observed.residentContextWindow ?? 0) < minimum) return
+        || (observed.residentContextWindow ?? 0) < minimum) return outcome('allocation-unverified')
       registerOllamaCandidate(model.ollamaModel, observed)
       this.publish(this.current)
+      return outcome('resident-verified', 'confirmed')
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof LocalModelRuntimeFault && error.code.startsWith('context-recovery-')) {
+        return outcome(error.code, 'blocked', error.message)
+      }
+      return outcome('negotiation-failed')
     } finally {
       release()
     }

@@ -86,6 +86,8 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       expect(minimum).toBe(16384)
       calls++
       contextWindow = minimum
+      return { status: 'confirmed', reason: 'resident-verified', requested: minimum,
+        freeRamBytes: 5_000_000_000, phase: 'ready', mode: 'on-demand', linked: true }
     }
     const proxy = await startProxy(manager)
     const url = `http://127.0.0.1:${port(proxy)}/v1${PHOENIX_LOCAL_METADATA_PATH}?required_context=16384`
@@ -94,7 +96,8 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect((await fetch(url, { method: 'POST', headers: { ...headers, [PHOENIX_LOCAL_MODEL_HEADER]: GEMMA_ID } })).status).toBe(409)
     const response = await fetch(url, { method: 'POST', headers })
     expect(response.status).toBe(200)
-    await expect(response.json()).resolves.toMatchObject({ selectedModelId: QWEN_ID, contextWindow: 16384 })
+    await expect(response.json()).resolves.toMatchObject({ selectedModelId: QWEN_ID, contextWindow: 16384,
+      contextNegotiation: { status: 'confirmed', reason: 'resident-verified' } })
     expect(calls).toBe(1)
   })
 
