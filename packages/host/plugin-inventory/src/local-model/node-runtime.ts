@@ -441,11 +441,16 @@ async function warmOllamaContext(model: LocalModelCatalogEntry, target: number, 
   }
   if (admitted < minimum) {
     const free = freemem()
-    const bootstrap = canBootstrapOllamaContext(model, free, totalmem())
+    const total = totalmem()
+    const bootstrap = canBootstrapOllamaContext(model, free, total)
+    const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
+    const cold = model.residentContextWindow === undefined && model.residentBytes === undefined
+    const bootstrapRequiredBytes = Math.ceil(reserve + model.sizeBytes * 1.15 + 1_000_000_000)
     throw new LocalModelRuntimeFault('context-recovery-admission', JSON.stringify({
-      admitted, minimum, target, freeRamBytes: free, totalRamBytes: totalmem(), modelBytes: model.sizeBytes,
+      admitted, minimum, target, freeRamBytes: free, totalRamBytes: total, modelBytes: model.sizeBytes,
       kvBytesPerToken: model.kvBytesPerToken ?? null, residentContext: model.residentContextWindow ?? 0,
-      coldBootstrapEligible: bootstrap,
+      coldBootstrapEligible: bootstrap, reserveBytes: Math.ceil(reserve),
+      ...(cold ? { bootstrapRequiredBytes, bootstrapShortfallBytes: Math.max(0, bootstrapRequiredBytes - free) } : {}),
     }))
   }
   const observed = await loadVerified(admitted)
