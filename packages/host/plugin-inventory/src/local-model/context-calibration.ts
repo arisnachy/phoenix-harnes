@@ -37,6 +37,33 @@ export function isContextCalibration(value: unknown): value is LocalContextCalib
     && (p.safeContext === 0 || p.samples.some(s => s.context === p.safeContext && s.freeRam >= 2 * GiB))
 }
 
+/** Identify stale or incomplete profiles without repeatedly benchmarking healthy models.
+ * @param profile - Persisted result for this exact model, if present.
+ * @param key - Current artifact, runtime and hardware fingerprint.
+ * @param native - Live native context ceiling.
+ * @param available - Current available host RAM including reclaimable exact CPU residency.
+ * @param now - Current clock in milliseconds.
+ * @returns Whether a new calibration is due.
+ */
+export function needsContextCalibration(
+  profile: LocalContextCalibration | undefined, key: string, native: number | undefined, available: number, now: number,
+): boolean {
+  if (!isContextCalibration(profile) || profile.key !== key
+    || (native !== undefined && profile.nativeContext !== native)) return true
+  const elapsed = now - Date.parse(profile.checkedAt)
+  if (profile.stopReason === 'other-resident') return elapsed >= 30_000
+  if (profile.safeContext === 0 || profile.stopReason === 'unverified' || profile.stopReason === 'budget') {
+    return elapsed >= 300_000
+  }
+  if (profile.safeContext >= profile.nativeContext) return false
+  // Memory-limited allocations are valid, but reconsider when resources improve.
+  if (profile.stopReason === 'memory' && elapsed >= 300_000 && Number.isFinite(available)) {
+    const previous = Math.max(0, ...profile.samples.map(s => s.freeRam + s.bytes - s.vramBytes))
+    return available >= previous + 512 * 1024 ** 2
+  }
+  return false
+}
+
 /** Reuse verified CPU-only points subject to fresh memory admission. Never sum RAM and VRAM.
  * @param model - Fresh live catalog entry.
  * @param profile - Previously verified profile with a matching fingerprint.
@@ -53,14 +80,30 @@ export function admitCalibratedContext(
   // Always re-admit its measured bytes against fresh RAM, not the old free-RAM snapshot.
   const budget = free + reclaim - 2 * GiB
   const measured = Math.max(0, ...profile.samples
-    .filter(s => s.context <= profile.maxAllocated && s.vramBytes === 0 && s.bytes * 1.15 <= budget)
+    .filter(s => s.context <= profile.maxAllocated && s.vramBytes === 0
+      && (model.residentContextWindow === s.context && reclaim >= s.bytes
+        ? free >= 2 * GiB : s.bytes * 1.15 <= budget))
     .map(s => s.context))
   if (measured <= model.contextWindow) return model
   return { ...model, contextWindow: measured, maxTokens: Math.max(model.maxTokens, Math.min(2048, Math.floor(measured / 8))) }
 }
 
+/** Find the highest aligned context within the current allocation budget.
+ * @param native - Native context ceiling.
+ * @param current - Verified resident context, or zero before a cold allocation.
+ * @param available - Bytes available for incremental context after reserves.
+ * @param perToken - Conservative bytes per token for the current placement.
+ * @returns Highest affordable 4096-token step, or the exact native ceiling.
+ */
+export function highestAffordableContext(native: number, current: number, available: number, perToken: number): number {
+  if (!positive(native) || !nonnegative(current) || current > native
+    || !Number.isFinite(available) || available < 0 || !Number.isFinite(perToken) || perToken <= 0) return current
+  const upper = Math.min(native, current + Math.floor(available / perToken))
+  return upper === native ? native : Math.max(current, Math.floor(upper / 4096) * 4096)
+}
+
 /** Probe bounded local allocations once, retaining the last safe observation.
- * No user prompts, tools, model downloads, external requests, or persistent preference changes.
+ * Only synthetic local probes; no user prompts, downloads, external requests, or preference changes.
  * @param model - Exact installed model with native metadata.
  * @param key - Artifact, runtime and hardware fingerprint.
  * @param signal - Manager lifecycle cancellation.
@@ -75,10 +118,12 @@ export async function runContextCalibration(
   const native = model.nativeContextWindow
   const tag = comparableOllamaTag(model.ollamaModel)
   const reserve = Math.max(2 * GiB, io.totalMemory() * 0.1)
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(90_000)])
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(240_000)])
   const samples: Sample[] = []
   let maxAllocated = 0
   let safeContext = 0
+  let upperBound = native
+  let nextProbeCap = native
   let stopReason: LocalContextCalibration['stopReason'] = 'budget'
   try {
     let residents = await io.residency(deadline)
@@ -90,25 +135,45 @@ export async function runContextCalibration(
     let target = Math.min(native, 4096)
     for (let step = 0; step < 11; step++) {
       deadline.throwIfAborted()
-      const free = io.freeMemory()
+      let free = io.freeMemory()
       const existing = resident?.residentContextWindow ?? 0
       const bytes = resident?.residentBytes ?? 0
       const vram = resident?.residentVramBytes
-      if (existing >= target && bytes > 0 && vram !== undefined && existing <= native) {
+      if (existing >= target && bytes > 0 && vram !== undefined && existing <= upperBound) {
         if (!samples.some(s => s.context === existing)) {
-          samples.push({ context: existing, bytes, vramBytes: vram, freeRam: Math.max(0, Math.floor(free)) })
+          // Residency alone does not prove a usable allocation. Verify it with
+          // the same short generation probe used for newly allocated contexts.
+          if (free < reserve || vram < 0 || vram > bytes) { stopReason = 'memory'; break }
+          if (!await io.load(model.ollamaModel, existing, deadline)) { stopReason = 'unverified'; break }
+          residents = await io.residency(deadline)
+          if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'other-resident'; break }
+          resident = residents.get(tag)
+          const verifiedBytes = resident?.residentBytes
+          const verifiedVram = resident?.residentVramBytes
+          if (resident?.residentContextWindow !== existing || !positive(verifiedBytes)
+            || !nonnegative(verifiedVram) || verifiedVram > verifiedBytes) { stopReason = 'unverified'; break }
+          free = io.freeMemory()
+          samples.push({ context: existing, bytes: verifiedBytes, vramBytes: verifiedVram,
+            freeRam: Math.max(0, Math.floor(free)) })
         }
         maxAllocated = Math.max(maxAllocated, existing)
         if (samples.some(s => s.context === existing && s.freeRam >= reserve)) safeContext = Math.max(safeContext, existing)
-        if (existing === native) { stopReason = 'native'; break }
+        if (existing === native) { stopReason = safeContext === native ? 'native' : 'memory'; break }
         if (free < reserve) { stopReason = 'memory'; break }
         target = Math.min(native, existing * 2)
       }
-      // Until real CPU growth is measured, use the existing conservative planner.
-      // After two verified CPU points, use observed growth plus a 35% margin.
+      // Bootstrap with metadata; refine the CPU memory slope from verified receipts.
       const cpu = samples.filter(s => s.vramBytes === 0).sort((a, b) => a.context - b.context)
       const first = cpu[0], last = cpu.at(-1)
       let admitted = target <= model.contextWindow
+      if (bytes === 0) {
+        // Start at the highest preflight-admissible cold context, not the
+        // architectural maximum if the weights and KV cache cannot fit.
+        const perToken = positive(model.kvBytesPerToken) ? model.kvBytesPerToken * 1.5 : 512 * 1024
+        const available = free - reserve - Math.ceil(model.sizeBytes * 1.15) - GiB - 256 * 1024 ** 2
+        target = Math.min(upperBound, highestAffordableContext(native, 0, available, perToken))
+        admitted = target >= Math.min(native, 4096)
+      }
       if (first !== undefined && last !== undefined && last.context > first.context && last.bytes >= first.bytes && vram === 0) {
         const observed = (last.bytes - first.bytes) / (last.context - first.context)
         const perToken = Math.max(4096, model.kvBytesPerToken ?? 0, observed * 1.35)
@@ -116,18 +181,54 @@ export async function runContextCalibration(
       } else if (last !== undefined && vram === 0 && positive(model.kvBytesPerToken)) {
         admitted = Math.max(0, target - existing) * model.kvBytesPerToken * 1.5 + 512 * 1024 ** 2 <= free - reserve
       }
-      if (!Number.isFinite(free) || free < reserve || !admitted || (bytes > 0 && vram === undefined)
+      target = Math.min(upperBound, nextProbeCap, target)
+      // The native limit is the search ceiling, not a license to allocate unsafe RAM.
+      // For a measured CPU allocation, evaluate the largest affordable step instead
+      // of stopping when the next doubling is too expensive.
+      if (bytes > 0 && vram === 0 && positive(existing)) {
+        const metadata = positive(model.kvBytesPerToken) ? model.kvBytesPerToken : undefined
+        const observed = first !== undefined && last !== undefined && last.context > first.context && last.bytes > first.bytes
+          ? (last.bytes - first.bytes) / (last.context - first.context) : undefined
+        const perToken = observed === undefined
+          ? (metadata === undefined ? undefined : metadata * 1.5)
+          : Math.max(32_768, observed * 1.5, (metadata ?? 0) * 0.75)
+        if (perToken !== undefined) {
+          const candidate = highestAffordableContext(native, existing, free - reserve - 256 * 1024 ** 2, perToken)
+          target = Math.min(upperBound, nextProbeCap, candidate)
+          admitted = target > existing
+        }
+      }
+      // A rejected allocation can remain resident. Only permit an exact-model downgrade under safe RAM.
+      if (existing > upperBound && positive(bytes) && nonnegative(vram) && vram <= bytes) {
+        target = Math.min(upperBound, nextProbeCap)
+        admitted = target >= Math.min(native, 4096) && target < existing
+      }
+      target = Math.min(target, nextProbeCap)
+      if (!Number.isFinite(free) || free < reserve || !admitted || target > upperBound || (bytes > 0 && vram === undefined)
         || (bytes === 0 && model.sizeBytes + GiB > free - reserve)) {
         stopReason = 'memory'; break
       }
-      if (!await io.load(model.ollamaModel, target, deadline)) { stopReason = 'unverified'; break }
+      if (!await io.load(model.ollamaModel, target, deadline)) {
+        // Do not retry an unsafe allocation. A failed engine request can leave a
+        // different resident context, so refresh evidence before a smaller probe.
+        upperBound = Math.floor((target - 1) / 4096) * 4096
+        residents = await io.residency(deadline)
+        if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'other-resident'; break }
+        resident = residents.get(tag)
+        if (upperBound <= safeContext || upperBound < Math.min(native, 4096)) { stopReason = 'unverified'; break }
+        // Bisect the remaining interval instead of descending one step at a time.
+        const midpoint = Math.floor((safeContext + upperBound) / 2 / 4096) * 4096
+        nextProbeCap = Math.min(upperBound, Math.max(Math.min(native, 4096), safeContext + 4096, midpoint))
+        target = nextProbeCap
+        continue
+      }
       residents = await io.residency(deadline)
       if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'other-resident'; break }
       resident = residents.get(tag)
       const actual = resident?.residentContextWindow
       const actualBytes = resident?.residentBytes
       const actualVram = resident?.residentVramBytes
-      if (!positive(actual) || actual < target || actual > native || !positive(actualBytes)
+      if (!positive(actual) || actual < target || actual > upperBound || !positive(actualBytes)
         || !nonnegative(actualVram) || actualVram > actualBytes) {
         stopReason = 'unverified'; break
       }
@@ -139,12 +240,14 @@ export async function runContextCalibration(
       if (after >= reserve) safeContext = Math.max(safeContext, actual)
       if (after < reserve) { stopReason = 'memory'; break }
       if (actual === native) { stopReason = 'native'; break }
-      target = Math.min(native, actual * 2)
+      if (actual >= upperBound) { stopReason = 'unverified'; break }
+      nextProbeCap = upperBound
+      target = Math.min(upperBound, actual * 2)
     }
   } catch {
     if (signal.aborted) return undefined
     stopReason = deadline.aborted ? 'budget' : 'unverified'
   }
-  // A partial or memory-limited run is a completed profile, not an automatic retry trigger.
+  // Persist the result; the scheduler decides when evidence justifies another attempt.
   return { key, nativeContext: native, maxAllocated, safeContext, samples, stopReason, checkedAt: new Date().toISOString() }
 }

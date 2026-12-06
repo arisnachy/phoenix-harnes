@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { admitCalibratedContext, isContextCalibration, runContextCalibration } from '../src/local-model/context-calibration.js'
+import { admitCalibratedContext, highestAffordableContext, isContextCalibration,
+  needsContextCalibration, runContextCalibration } from '../src/local-model/context-calibration.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -8,6 +9,13 @@ const model: LocalModelCatalogEntry = { id: 'ollama:calibration:test', displayNa
   sizeBytes: GiB, estimatedRamBytes: 2 * GiB, kvBytesPerToken: 16384, recommended: false }
 
 describe('measured local context calibration', () => {
+  it('does not stop at 32K when an intermediate step fits the observed Qwen memory slope', () => {
+    const context = highestAffordableContext(262144, 32768, (2.83 - 2) * GiB - 256 * 1024 ** 2, 34816 * 1.5)
+    expect(context).toBe(40960)
+    expect(highestAffordableContext(262144, 32768, 0, 55296)).toBe(32768)
+    expect(highestAffordableContext(262144, 32768, 16 * GiB, 55296)).toBe(262144)
+  })
+
   it('advances through actual receipts and stops with a durable safe prefix under memory pressure', async () => {
     let context = 0
     const bytes = (): number => GiB + context * 16384
@@ -30,6 +38,40 @@ describe('measured local context calibration', () => {
     expect(admitCalibratedContext(model, profile, GiB)).toEqual(model)
   })
 
+  it('backs down from a rejected native allocation and verifies a smaller usable context', async () => {
+    let context = 0
+    const bytes = (): number => GiB + context * 16384
+    const io = {
+      totalMemory: () => 32 * GiB,
+      freeMemory: () => 25 * GiB - (context === 0 ? 0 : bytes()),
+      residency: async () => new Map(context === 0 ? [] : [[model.ollamaModel, {
+        residentContextWindow: context, residentBytes: bytes(), residentVramBytes: 0,
+      }]]),
+      load: vi.fn(async (_tag: string, target: number) => {
+        if (target > 131072) return false
+        context = target
+        return true
+      }),
+    }
+    const profile = await runContextCalibration(model, 'a'.repeat(64), new AbortController().signal, io)
+    expect(io.load.mock.calls[0]?.[1]).toBe(262144)
+    expect(profile?.safeContext).toBe(131072)
+    expect(isContextCalibration(profile)).toBe(true)
+    expect(io.load.mock.calls.length).toBeLessThanOrEqual(11)
+  })
+
+  it('does not certify a resident context when its generation probe fails', async () => {
+    const load = vi.fn(async () => false)
+    const result = await runContextCalibration(model, 'a'.repeat(64), new AbortController().signal, {
+      totalMemory: () => 16 * GiB, freeMemory: () => 8 * GiB, load,
+      residency: async () => new Map([[model.ollamaModel, {
+        residentBytes: GiB, residentVramBytes: 0, residentContextWindow: 4096,
+      }]]),
+    })
+    expect(result).toMatchObject({ stopReason: 'unverified', safeContext: 0, maxAllocated: 0 })
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
   it('does not load another model while a different model is resident', async () => {
     const load = vi.fn(async () => true)
     const result = await runContextCalibration(model, 'a'.repeat(64), new AbortController().signal, {
@@ -50,6 +92,22 @@ describe('measured local context calibration', () => {
     expect(admitCalibratedContext(model, profile, 9 * GiB).contextWindow).toBe(262144)
     expect(admitCalibratedContext(model, profile, 7 * GiB).contextWindow).toBe(131072)
     expect(admitCalibratedContext(model, profile, 3 * GiB).contextWindow).toBe(model.contextWindow)
+  })
+
+  it('detects absent, stale, failed and resource-limited profiles independently', () => {
+    const now = Date.parse('2026-12-06T12:00:00Z')
+    const key = 'a'.repeat(64)
+    const profile = { key, nativeContext: 262144, maxAllocated: 32768, safeContext: 32768,
+      samples: [{ context: 32768, bytes: 6 * GiB, vramBytes: 0, freeRam: 3 * GiB }],
+      stopReason: 'memory' as const, checkedAt: new Date(now - 300_000).toISOString() }
+    expect(needsContextCalibration(undefined, key, 262144, 9 * GiB, now)).toBe(true)
+    expect(needsContextCalibration(profile, 'b'.repeat(64), 262144, 9 * GiB, now)).toBe(true)
+    expect(needsContextCalibration(profile, key, 131072, 9 * GiB, now)).toBe(true)
+    expect(needsContextCalibration(profile, key, 262144, 9 * GiB, now)).toBe(false)
+    expect(needsContextCalibration(profile, key, 262144, 10 * GiB, now)).toBe(true)
+    const failed = { ...profile, maxAllocated: 0, safeContext: 0, samples: [], stopReason: 'unverified' as const }
+    expect(needsContextCalibration(failed, key, 262144, 9 * GiB, now)).toBe(true)
+    expect(needsContextCalibration({ ...failed, checkedAt: new Date(now).toISOString() }, key, 262144, 9 * GiB, now)).toBe(false)
   })
 
   it('rejects invented persisted capacities', () => {
