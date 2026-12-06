@@ -10,10 +10,17 @@ import type {
 } from '@phoenix-ai/dsh-attachment'
 import { CallId, createMessage, createUserMessage, OFFLOADED_IMAGE_TEXT } from '@phoenix-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, Message } from '@phoenix-ai/dsh-llm'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalRecoveryContext, toPiContext } from '../src/context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalRecoveryContext, minimumPhoenixLocalWorkingContext, toPiContext } from '../src/context.ts'
 import { toPiAssistant } from '../src/replay.ts'
 
 describe('local recovery window sizing', () => {
+  it('computes the real Phoenix greeting floor independently of cold model admission', () => {
+    expect(minimumPhoenixLocalWorkingContext(3581, 2048)).toBe(8192)
+    expect(minimumPhoenixLocalWorkingContext(3581, 2048, 4096)).toBeUndefined()
+    expect(minimumPhoenixLocalWorkingContext(11702, 2048)).toBe(20480)
+    expect(minimumPhoenixLocalWorkingContext(1000, 512)).toBe(4096)
+  })
+
   it('expands a small agent window for the full reply reserve without repeatedly growing a fitting context', () => {
     expect(minimumPhoenixLocalRecoveryContext(1000, 2048, 4096, 262144)).toBe(8192)
     expect(minimumPhoenixLocalRecoveryContext(1000, 2048, 8192, 262144)).toBeUndefined()
