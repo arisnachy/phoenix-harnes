@@ -1127,6 +1127,15 @@ export class ToolRuntime extends Service {
       if (reading !== undefined) this.publicNavigationByScope.set(agent, { ...reading, reading: true, phase: 'start' })
       else if (navigation === undefined) this.publicNavigationByScope.delete(agent)
       else this.publicNavigationByScope.set(agent, { ...navigation, phase: 'start' })
+      if (reading === undefined && navigation === undefined && !this.nativeImageFirst.has(agent)) {
+        const requested = /^(?:abre|abrir|lee|leer|visita|open|read|visit|fetch)\s+(https?:\/\/[^\s<>"']+)/iu.exec(text.trim())?.[1]
+        if (requested !== undefined && /\b(?:lee|leer|contenido|recupera|titulares|noticias|verifica|read|content|retrieve|headlines|news|verify)\b/u.test(localDiscoveryText(text))) {
+          try {
+            const url = new URL(requested.replace(/[.,;!?]+$/u, ''))
+            if (!url.username && !url.password) this.localWebReadPending.set(agent, { fallbackUrl: url.href, failed: false })
+          } catch { /* Invalid address: retain ordinary discovery. */ }
+        }
+      }
     })
     // image_generation owns Codex -> local -> free. Once the attempt settles,
     // restore the tools needed to inspect, integrate and publish its result.
@@ -1227,7 +1236,7 @@ export class ToolRuntime extends Service {
         const pending = this.localWebReadPending.get(scope)
         if (pending === undefined || !this.view(scope, requestProvider).visible.has(PUBLIC_WEB_FETCH)) return ''
         const fallback = pending.fallbackUrl === undefined ? '' : ' If no suitable article URL was returned, read the known official homepage ' + JSON.stringify(pending.fallbackUrl) + '.'
-        return 'The latest human requested source verification. Next call web_fetch with one actual source URL from the search result.' + fallback
+        return 'The latest human requested source reading or verification. Next call web_fetch with an actual URL explicitly supplied by the human or returned by search.' + fallback
           + (pending.failed ? ' Search returned no verified sources; do not invent article links.' : '')
           + ' Do not issue another search before attempting the source read. Do not repeat your plan. Continue the other requested deliverables after reading.'
       },

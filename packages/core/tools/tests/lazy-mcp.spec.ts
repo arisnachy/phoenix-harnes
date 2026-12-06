@@ -938,3 +938,26 @@ describe('local compound web mission recovery', () => {
     }
   })
 })
+
+
+it('focuses a compound explicit URL reading request on fetch', async () => {
+  const adapter = new NavigationAdapter([
+    { tool: { name: 'web_fetch', arguments: { url: 'https://www.diariolibre.com/' } } },
+    { text: 'Fixture read complete.' },
+  ])
+  const ctx = await mountAgentLoop(adapter)
+  const calls: string[] = []
+  ctx.tools.register({ ...tool('web_fetch'), execute: async () => { calls.push('fetch'); return 'fixture source text' } })
+  ctx.tools.register({ ...tool('web_search'), execute: async () => { calls.push('search'); return 'fixture search' } })
+  const agent = ctx.agentLoop.create(SessionId('local-direct-url-reading'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Abre https://www.diariolibre.com/ utilizando una herramienta real. Lee el contenido y recupera tres titulares actuales.', { kind: 'user' }))
+    await idle
+    expect(adapter.requests[0]?.tools?.map(item => item.name)).toContain('web_fetch')
+    expect(adapter.requests[0]?.tools?.map(item => item.name)).not.toContain('web_search')
+    expect(calls).toEqual(['fetch'])
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
