@@ -365,7 +365,8 @@ async function ollamaCalibrationKey(tag: string): Promise<string | undefined> {
  */
 async function warmOllamaContext(model: LocalModelCatalogEntry, target: number, signal: AbortSignal, minimum = target): Promise<OllamaDiscoveredModel | undefined> {
   if (model.backend !== 'ollama' || model.nativeContextWindow === undefined
-    || target > model.nativeContextWindow || target > 32768 || target < 4096
+    || !Number.isSafeInteger(target) || target > model.nativeContextWindow
+    || target > (model.recoveryContextWindow ?? model.nativeContextWindow) || target < 4096
     || !Number.isSafeInteger(minimum) || minimum < 4096 || minimum > target) return undefined
   const tag = model.ollamaModel
   const GiB = 1024 ** 3

@@ -47,8 +47,10 @@ export function admitCalibratedContext(model: LocalModelCatalogEntry, profile: L
   if (model.backend !== 'ollama' || model.nativeContextWindow !== profile.nativeContext || !Number.isFinite(free) || free < 2 * GiB) return model
   // Reclaim only the exact resident CPU allocation; GPU points do not justify CPU expansion.
   const reclaim = model.residentBytes !== undefined && model.residentVramBytes === 0 ? model.residentBytes : 0
+  // A previously tight allocation can become affordable after memory is freed.
+  // Always re-admit its measured bytes against fresh RAM, not the old free-RAM snapshot.
   const budget = free + reclaim - 2 * GiB
-  const measured = Math.max(0, ...profile.samples.filter(s => s.context <= profile.safeContext && s.vramBytes === 0 && s.bytes * 1.15 <= budget).map(s => s.context))
+  const measured = Math.max(0, ...profile.samples.filter(s => s.context <= profile.maxAllocated && s.vramBytes === 0 && s.bytes * 1.15 <= budget).map(s => s.context))
   if (measured <= model.contextWindow) return model
   return { ...model, contextWindow: measured, maxTokens: Math.max(model.maxTokens, Math.min(2048, Math.floor(measured / 8))) }
 }

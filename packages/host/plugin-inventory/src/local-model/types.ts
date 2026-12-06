@@ -33,6 +33,8 @@ interface LocalModelMetadata {
   contextWindow: number
   /** Explicit allocation target, already bounded by the admitted context. */
   preferredContextWindow?: number
+  /** Maximum candidate for request recovery, distinct from current live admission. */
+  recoveryContextWindow?: number
   /** Successful synthetic catalog size and measured schema size; not real-tool certification. */
   localToolCapacity?: { maxTools: number; maxSchemaChars: number }
   /** Native architecture limit, if independently known. */

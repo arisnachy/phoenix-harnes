@@ -94,6 +94,8 @@ export interface PhoenixLocalModelMetadata {
   /** Measured token density from the exact selected local backend. */
   promptTokensPerChar?: number
   localToolCapacity?: { maxTools: number; maxSchemaChars: number }
+  /** Host-owned candidate ceiling, not a guarantee of current allocation. */
+  recoveryContextWindow?: number
 }
 
 /** Constructor options for {@link PiAiAdapter}: the two resolution hooks the plugin owns. */
@@ -597,7 +599,7 @@ export class PiAiAdapter extends LlmAdapter {
       if (fitted.estimatedTokens > fitted.inputBudgetTokens) {
         if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
           const recoveryOutput = Math.max(desiredMaxOutput, Math.min(options.maxTokens ?? 2048, 2048))
-          const required = minimumPhoenixLocalRecoveryContext(fitted.estimatedTokens, recoveryOutput, model.contextWindow)
+          const required = minimumPhoenixLocalRecoveryContext(fitted.estimatedTokens, recoveryOutput, model.contextWindow, localModel.recoveryContextWindow)
           const negotiated = required === undefined ? undefined
             : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
           options.signal?.throwIfAborted()
