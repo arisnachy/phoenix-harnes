@@ -410,6 +410,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
         }
       }
     } catch (error) {
+      // A failed retry must not cause a new benchmark every inventory tick.
+      // Keep prior verified measurements and record the failure for backoff.
+      const last = this.persistent.contextCalibrations?.[modelId]
+      if (!controller.signal.aborted && last?.key === key && this.persistent.installedModelIds.includes(modelId)) {
+        await this.savePersistent({ ...this.persistent, contextCalibrations: {
+          ...this.persistent.contextCalibrations,
+          [modelId]: { ...last, stopReason: 'unverified', checkedAt: new Date().toISOString() },
+        } }).catch(() => undefined)
+      }
       // Calibration is additive; never turn an otherwise usable installation into an error.
       if (force && !controller.signal.aborted) throw fault(error, 'context-calibration-failed', 'No se pudo verificar el contexto. Se conserva el perfil anterior.')
     } finally {
