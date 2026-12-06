@@ -264,9 +264,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
     const selectedModelId = this.persistent.selectedModelId
     const model = getLocalModel(selectedModelId)
     if (model?.backend === 'strata') {
+      const epoch = this.runtimeStartEpoch
       const base = this.current.baseUrl
-      const active = this.current.phase === 'running' && base !== undefined && await checkStrataHealth(base,model)
-      if (this.persistent.selectedModelId === selectedModelId) this.publish({ ...this.current,strataActive:active })
+      const active = this.current.phase === 'running' && base !== undefined && await checkStrataHealth(base, model)
+      if (epoch === this.runtimeStartEpoch && this.persistent.selectedModelId === selectedModelId
+        && this.current.baseUrl === base) this.publish({ ...this.current, strataActive: active })
       return this.snapshot()
     }
     if (model?.backend === 'llama-server') {
@@ -552,12 +554,23 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (this.selectedRemoval) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
     // Refresh even the pinned Ollama model before its first request so the
     // effective runtime window reflects the installed tag and host memory.
-    const selected = getLocalModel(this.persistent.selectedModelId)
+    const initialEpoch = this.runtimeStartEpoch
+    const selectedModelId = this.persistent.selectedModelId
+    const selected = getLocalModel(selectedModelId)
     if (selected === undefined || selected.backend === 'ollama' || selected.backend === 'strata') await this.refreshCatalog()
+    this.assertCurrentRuntimeStart(initialEpoch)
+    if (selectedModelId !== this.persistent.selectedModelId) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Cambió el modelo local seleccionado.')
+    }
     if (this.current.phase === 'running' && (this.server !== undefined || getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama')) {
       if (selected?.backend !== 'strata') return this.snapshot()
-      if (this.current.baseUrl && await checkStrataHealth(this.current.baseUrl, selected)) return this.snapshot()
+      const baseUrl = this.current.baseUrl
+      const healthy = baseUrl !== undefined && await checkStrataHealth(baseUrl, selected)
+      this.assertCurrentRuntimeStart(initialEpoch)
+      if (healthy) return this.snapshot()
       await this.stop()
+      // A second Stop (or Off) during our cleanup wins over automatic recovery.
+      this.assertCurrentRuntimeStart(initialEpoch + 1)
     }
     if (this.persistent.mode === 'off') {
       throw new LocalModelRuntimeFault('local-model-disabled', 'Phoenix Local está apagado en Settings.')
@@ -794,8 +807,13 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (this.current.phase === 'running' && this.current.baseUrl !== undefined
       && (this.server !== undefined || getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama')) {
       const selected = getLocalModel(this.persistent.selectedModelId)
-      if (selected?.backend !== 'strata' || await checkStrataHealth(this.current.baseUrl, selected)) return this.current.baseUrl
-      this.publish({ ...this.current,strataActive:false })
+      const baseUrl = this.current.baseUrl
+      if (selected?.backend !== 'strata') return baseUrl
+      const epoch = this.runtimeStartEpoch
+      const healthy = await checkStrataHealth(baseUrl, selected)
+      this.assertCurrentRuntimeStart(epoch)
+      if (healthy) return baseUrl
+      this.publish({ ...this.current, strataActive: false })
     }
     if (this.ensureRunningPromise !== undefined) return this.ensureRunningPromise
 

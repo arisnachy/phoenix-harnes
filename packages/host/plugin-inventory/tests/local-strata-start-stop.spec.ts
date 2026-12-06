@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLocalModelPaths } from '../src/local-model/paths.js'
 import { createLocalModelRuntimeManager, type LocalModelRuntimeManagerDependencies } from '../src/local-model/manager.js'
-import { listInstalledStrataModels, startInstalledStrata } from '../src/local-model/strata-runtime.ts'
+import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata } from '../src/local-model/strata-runtime.ts'
 import type { LocalModelCatalogEntry, LocalModelPersistentState } from '../src/local-model/types.js'
 
 vi.mock('../src/local-model/strata-runtime.ts', () => ({
@@ -17,6 +17,7 @@ const model = {
   contextWindow: 4096, maxTokens: 1024, recommended: false,
 } satisfies LocalModelCatalogEntry
 const mockStart = vi.mocked(startInstalledStrata)
+const mockHealth = vi.mocked(checkStrataHealth)
 const mockCatalog = vi.mocked(listInstalledStrataModels)
 
 function fixture() {
@@ -44,6 +45,7 @@ function fixture() {
 
 beforeEach(() => {
   mockStart.mockReset()
+  mockHealth.mockReset()
   mockCatalog.mockReset()
   mockCatalog.mockResolvedValue([model])
 })
@@ -85,5 +87,40 @@ describe('managed Strata startup cancellation', () => {
     } finally {
       await manager.dispose()
     }
+  })
+})
+
+describe('resident Strata health checks after Stop', () => {
+  it.each(['ensureRunning', 'start'] as const)('does not return or reopen a stopped endpoint from %s', async (method) => {
+    const { deps } = fixture()
+    const stop = vi.fn(() => Promise.resolve())
+    mockStart.mockResolvedValue({ stop, pid: 4242, baseUrl: 'http://127.0.0.1:17842/v1' })
+    const manager = await createLocalModelRuntimeManager(deps)
+    await manager.start()
+    const entered = Promise.withResolvers<undefined>()
+    const health = Promise.withResolvers<boolean>()
+    mockHealth.mockImplementationOnce(() => { entered.resolve(undefined); return health.promise })
+    const result = expect(manager[method]()).rejects.toMatchObject({ code: 'local-model-busy' })
+    await entered.promise
+    await manager.stop()
+    health.resolve(method === 'ensureRunning')
+    await result
+    expect(mockStart).toHaveBeenCalledOnce()
+    expect(stop).toHaveBeenCalledOnce()
+    expect(manager.snapshot().baseUrl).toBeUndefined()
+  })
+
+  it('does not re-advertise a healthy Strata process after Off', async () => {
+    const { deps } = fixture()
+    mockStart.mockResolvedValue({ stop: () => Promise.resolve(), pid: 4242, baseUrl: 'http://127.0.0.1:17842/v1' })
+    const manager = await createLocalModelRuntimeManager(deps)
+    await manager.start()
+    const health = Promise.withResolvers<boolean>()
+    mockHealth.mockReturnValueOnce(health.promise)
+    const inspection = manager.refreshThinking()
+    await manager.setMode('off')
+    health.resolve(true)
+    expect((await inspection).strataActive).not.toBe(true)
+    expect(manager.snapshot()).toMatchObject({ phase: 'ready', mode: 'off' })
   })
 })
