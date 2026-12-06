@@ -146,6 +146,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private appliedOllamaCatalogEpoch = 0
   private selectedOllamaObservation: { epoch: number; entry: LocalModelCatalogEntry } | undefined
   private runtimeStartEpoch = 0
+  private backgroundOllamaInstall = false
+  private pendingPersistence: Promise<void> | undefined
 
   constructor(
     private readonly dependencies: LocalModelRuntimeManagerDependencies,
@@ -160,7 +162,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   snapshot(): LocalModelRuntimeSnapshot {
     const snapshot = cloneSnapshot(this.current)
-    return this.installJob !== undefined && snapshot.phase !== 'installing' && snapshot.phase !== 'starting' && snapshot.phase !== 'stopping'
+    return this.installJob !== undefined && !this.backgroundOllamaInstall && snapshot.phase !== 'installing' && snapshot.phase !== 'starting' && snapshot.phase !== 'stopping'
       ? { ...snapshot, phase: 'installing' } : snapshot
   }
 
@@ -315,7 +317,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     const restart = model.backend === 'llama-server' && this.current.phase === 'running'
       && (this.persistent.thinking === true) !== (thinking === true)
     if (restart) await this.stop()
-    await this.savePersistent({ ...this.persistent, thinking })
+    await this.savePersistent(state => ({ ...state, thinking }))
     this.publish({ ...this.current, thinking })
     if (restart && this.persistent.mode === 'always-on') return this.start()
     return this.snapshot()
@@ -347,15 +349,26 @@ class RuntimeManager implements LocalModelRuntimeManager {
     this.publish({ ...this.current, phase: 'error', error: publicError })
   }
 
-  private async savePersistent(next: LocalModelPersistentState): Promise<void> {
-    await this.dependencies.stateStore.save(next)
-    if (this.persistent.selectedModelId !== next.selectedModelId) {
-      this.contextPlan = undefined
-      this.ollamaContextProbe = undefined
-      this.runtimeStartEpoch++
+  private async savePersistent(
+    update: LocalModelPersistentState | ((state: LocalModelPersistentState) => LocalModelPersistentState),
+  ): Promise<void> {
+    const write = async (): Promise<void> => {
+      const next = typeof update === 'function' ? update(this.persistent) : update
+      await this.dependencies.stateStore.save(next)
+      if (this.persistent.selectedModelId !== next.selectedModelId) {
+        this.contextPlan = undefined
+        this.ollamaContextProbe = undefined
+        this.runtimeStartEpoch++
+      }
+      this.persistent = structuredClone(next)
+      this.current = { ...this.current, ...structuredClone(next) }
     }
-    this.persistent = structuredClone(next)
-    this.current = { ...this.current, ...structuredClone(next) }
+    const previous = this.pendingPersistence
+    const pending = previous === undefined ? write() : previous.catch(() => undefined).then(write)
+    this.pendingPersistence = pending
+    try { await pending } finally {
+      if (this.pendingPersistence === pending) this.pendingPersistence = undefined
+    }
   }
 
   private modelPath(modelId: string): string {
@@ -390,6 +403,37 @@ class RuntimeManager implements LocalModelRuntimeManager {
     return { archivePath, runtimeDir, executablePath }
   }
 
+  private async stageOllamaModel(modelId: string, tag: string): Promise<string> {
+    try {
+      await this.dependencies.probeOllamaModel(tag)
+    } catch (error) {
+      if (!(error instanceof LocalModelRuntimeFault) || error.code !== 'ollama-model-missing'
+        || this.dependencies.pullOllamaModel === undefined) throw error
+      this.installStage('model-download')
+      await this.dependencies.pullOllamaModel(tag, (progress) => {
+        if (this.current.phase === 'installing' || this.backgroundOllamaInstall) this.publish({ ...this.current, progress })
+      })
+      this.installStage('verifying')
+      await this.dependencies.probeOllamaModel(tag)
+    }
+    this.installStage('verifying')
+    this.lastOllamaCatalogRead = 0
+    await this.refreshCatalog()
+    return getLocalModelCatalog().find(entry => entry.backend === 'ollama'
+      && comparableOllamaTag(entry.ollamaModel) === comparableOllamaTag(tag))?.id ?? modelId
+  }
+
+  private backgroundOllamaTarget(modelId: string): string | undefined {
+    if (this.current.phase !== 'running' || this.current.baseUrl === undefined || this.persistent.mode === 'off') return
+    const selected = getLocalModel(this.persistent.selectedModelId)
+    if (selected?.backend !== 'ollama') return
+    const candidate = getLocalModel(modelId)
+    const tag = candidate?.backend === 'ollama' ? candidate.ollamaModel
+      : candidate === undefined && modelId.startsWith('ollama:') ? modelId.slice('ollama:'.length) : undefined
+    return tag !== undefined && validOllamaTag(tag)
+      && comparableOllamaTag(tag) !== comparableOllamaTag(selected.ollamaModel) ? tag : undefined
+  }
+
   beginInstall(modelId: string): LocalModelRuntimeSnapshot {
     this.assertNoRemoval()
     if (this.installJob !== undefined || this.strataInstallPromise !== undefined || this.current.phase === 'installing') {
@@ -398,7 +442,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (this.current.phase === 'stopping') {
       throw new LocalModelRuntimeFault('local-model-busy', 'El motor local se está deteniendo. Reintenta cuando se detenga.')
     }
-    if (this.inferenceCount > 0) {
+    const backgroundTag = this.backgroundOllamaTarget(modelId)
+    if (this.inferenceCount > 0 && backgroundTag === undefined) {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está respondiendo. Reintenta cuando termine la respuesta.')
     }
     if (this.ensureRunningPromise !== undefined || this.current.phase === 'starting') {
@@ -406,12 +451,28 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
     const { error: _error, progress: _progress, ...clean } = this.current
     this.current = { ...clean, installation: { modelId, stage: 'preparing' } }
-    const job = this.install(modelId).then(() => {
+    this.backgroundOllamaInstall = backgroundTag !== undefined
+    const operation = backgroundTag === undefined ? this.install(modelId) : Promise.resolve().then(async () => {
+      const candidate = getLocalModel(modelId) ?? registerOllamaCandidate(backgroundTag)
+      if (candidate.backend !== 'ollama') throw new LocalModelRuntimeFault('unknown-model', 'Modelo Ollama no reconocido.')
+      const installed = await this.stageOllamaModel(candidate.id, backgroundTag)
+      // Adding a downloaded tag must not change the selected model or turn an
+      // explicit concurrent Off back on. Merge into the newest saved state.
+      await this.savePersistent(state => ({ ...state, installedModelIds: [...new Set([...state.installedModelIds, installed])] }))
+    })
+    const job = operation.then(() => {
       if (!modelId.startsWith('strata:')) this.installStage(this.current.phase === 'error' ? 'failed' : 'complete')
-    }, (error) => {
-      this.publishError(fault(error, 'install-failed', 'No se pudo instalar el modelo local.'))
+    }, (error: unknown) => {
+      const issue = fault(error, 'install-failed', 'No se pudo instalar el modelo local.')
+      if (backgroundTag === undefined) this.publishError(issue)
+      else this.publish({ ...this.current, error: { code: issue.code, message: issue.message } })
       this.installStage('failed')
-    }).finally(() => { if (this.installJob === job) { this.installJob = undefined; this.publish(this.current) } })
+    }).finally(() => {
+      if (this.installJob !== job) return
+      this.installJob = undefined
+      this.backgroundOllamaInstall = false
+      this.publish(this.current)
+    })
     this.installJob = job
     return this.snapshot()
   }
@@ -432,25 +493,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       this.publishPhase('installing')
       try {
         if (!model.ollamaModel) throw new LocalModelRuntimeFault('invalid-model', 'Falta el identificador de Ollama.')
-        try {
-          await this.dependencies.probeOllamaModel(model.ollamaModel)
-        } catch (error) {
-          if (!(error instanceof LocalModelRuntimeFault)
-            || error.code !== 'ollama-model-missing'
-            || this.dependencies.pullOllamaModel === undefined) throw error
-          this.installStage('model-download')
-          await this.dependencies.pullOllamaModel(model.ollamaModel, (progress) => {
-            if (this.current.phase === 'installing') this.publish({ ...this.current, progress })
-          })
-          this.installStage('verifying')
-          await this.dependencies.probeOllamaModel(model.ollamaModel)
-        }
-        this.installStage('verifying')
-        this.lastOllamaCatalogRead = 0
-        await this.refreshCatalog()
-        const actual = getLocalModelCatalog().find(entry => entry.backend === 'ollama'
-          && comparableOllamaTag(entry.ollamaModel) === comparableOllamaTag(model.ollamaModel))
-        if (actual !== undefined) modelId = actual.id
+        modelId = await this.stageOllamaModel(modelId, model.ollamaModel)
         const installedModelIds = [...new Set([...this.persistent.installedModelIds, modelId])]
         await this.savePersistent({ ...this.persistent, selectedModelId: modelId, installedModelIds })
         this.publishPhase('ready')
@@ -879,7 +922,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   acquireInference(modelId: string): () => void {
-    if (this.installJob !== undefined || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
+    const switching = this.installJob !== undefined && !this.backgroundOllamaInstall
+    if (switching || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está cambiando. Reintenta la solicitud.')
     }
     this.inferenceCount++
@@ -969,15 +1013,21 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (mode !== 'off' && mode !== 'on-demand' && mode !== 'always-on') {
       throw new LocalModelRuntimeFault('invalid-mode', `Modo local inválido: ${String(mode)}`)
     }
-    await this.savePersistent({ ...this.persistent, mode })
+    await this.savePersistent(state => ({ ...state, mode }))
     if (mode === 'off') return this.stop()
     if (mode === 'always-on' && this.persistent.installedModelIds.includes(this.persistent.selectedModelId)) return this.start()
     return this.snapshot()
   }
 
+  private assertNoModelInstall(): void {
+    if (this.installJob !== undefined || this.strataInstallPromise !== undefined) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Hay una instalación de modelo en curso.')
+    }
+  }
+
   async setDefaultModel(modelId: string, installedOnly = false): Promise<LocalModelRuntimeSnapshot> {
     this.assertNoRemoval()
-    if (this.strataInstallPromise || this.installJob) throw new LocalModelRuntimeFault('local-model-busy','Hay una instalación de modelo en curso.')
+    this.assertNoModelInstall()
     if (getLocalModel(modelId) === undefined) await this.refreshCatalog()
     const model = getLocalModel(modelId)
     if (model === undefined) throw new LocalModelRuntimeFault('unknown-model', `Modelo local desconocido: ${modelId}`)
@@ -1003,6 +1053,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
         return this.refreshThinking()
       }
     }
+    this.assertNoModelInstall()
     if (this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy','El modelo local está respondiendo.')
     if (this.current.phase === 'running' || this.server !== undefined) await this.stop()
     await this.savePersistent({ ...this.persistent, selectedModelId: modelId, installedModelIds, thinking: null })

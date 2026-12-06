@@ -859,3 +859,83 @@ it('reports an outstanding engine start, even before the visible phase becomes s
     await manager.dispose()
   }
 })
+
+it.each(['complete', 'failed'] as const)('keeps the live Ollama model selected during a separate download: %s', async (stage) => {
+  const active = 'qwen3.5-2b-ollama-q4-k-m'
+  const tag = 'finix-install-fixture:latest'
+  const incoming = 'ollama:' + tag
+  const { dependencies, readState } = harness({ selectedModelId: active, installedModelIds: [active] })
+  const pull = Promise.withResolvers<void>()
+  let downloaded = false
+  dependencies.probeOllamaModel = vi.fn(async (requested) => {
+    if (requested === tag && !downloaded) throw new LocalModelRuntimeFault('ollama-model-missing', 'Fixture missing')
+  })
+  dependencies.pullOllamaModel = vi.fn(async () => { await pull.promise; downloaded = true })
+  const manager = await createLocalModelRuntimeManager(dependencies)
+  const endpoint = await manager.ensureRunning()
+  const alreadyResponding = manager.acquireInference!(active)
+  try {
+    expect(manager.beginInstall!(incoming)).toMatchObject({ phase: 'running', selectedModelId: active })
+    await vi.waitFor(() => expect(dependencies.pullOllamaModel).toHaveBeenCalledOnce())
+    const release = manager.acquireInference!(active)
+    try {
+      expect(await manager.ensureRunning()).toBe(endpoint)
+      expect(() => manager.acquireInference!(incoming)).toThrow()
+      if (stage === 'complete') pull.resolve()
+      else pull.reject(new Error('Fixture download failed'))
+      await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe(stage))
+      expect(readState().installedModelIds.includes(incoming)).toBe(stage === 'complete')
+      expect(manager.snapshot()).toMatchObject({ phase: 'running', selectedModelId: active, baseUrl: endpoint })
+    } finally {
+      release()
+    }
+  } finally {
+    alreadyResponding()
+    pull.resolve()
+    await manager.dispose()
+  }
+})
+
+
+it('preserves an explicit Off racing with an Ollama download receipt save', async () => {
+  const active = 'qwen3.5-2b-ollama-q4-k-m'
+  const incoming = 'ollama:finix-install-off-fixture:latest'
+  const { dependencies, readState } = harness({ selectedModelId: active, installedModelIds: [active] })
+  const turnOffMaySave = Promise.withResolvers<void>()
+  const enteredSave = Promise.withResolvers<void>()
+  const originalSave = vi.mocked(dependencies.stateStore.save).getMockImplementation()!
+  vi.mocked(dependencies.stateStore.save).mockImplementation(async (state) => {
+    if (state.mode === 'off' && !state.installedModelIds.includes(incoming)) {
+      enteredSave.resolve()
+      await turnOffMaySave.promise
+    }
+    await originalSave(state)
+  })
+  const pulled = Promise.withResolvers<void>()
+  dependencies.probeOllamaModel = vi.fn(async (requested) => {
+    if (requested === 'finix-install-off-fixture:latest' && !downloaded) {
+      throw new LocalModelRuntimeFault('ollama-model-missing', 'Fixture missing')
+    }
+  })
+  let downloaded = false
+  dependencies.pullOllamaModel = vi.fn(async () => { await pulled.promise; downloaded = true })
+  const manager = await createLocalModelRuntimeManager(dependencies)
+  await manager.ensureRunning()
+  try {
+    manager.beginInstall!(incoming)
+    await vi.waitFor(() => expect(dependencies.pullOllamaModel).toHaveBeenCalledOnce())
+    const off = manager.setMode('off')
+    await enteredSave.promise
+    pulled.resolve()
+    turnOffMaySave.resolve()
+    await off
+    await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe('complete'))
+    expect(readState()).toMatchObject({ mode: 'off', selectedModelId: active, installedModelIds: [active, incoming] })
+    expect(manager.snapshot().baseUrl).toBeUndefined()
+    await expect(manager.ensureRunning()).rejects.toMatchObject({ code: 'local-model-disabled' })
+  } finally {
+    pulled.resolve()
+    turnOffMaySave.resolve()
+    await manager.dispose()
+  }
+})
