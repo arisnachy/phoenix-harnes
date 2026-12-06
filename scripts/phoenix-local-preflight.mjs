@@ -13,25 +13,26 @@ export function evaluateLocalCatalog(variants, hardware, policy) {
     if (!variant || typeof variant.id !== 'string' || !variant.id || seen.has(variant.id)) throw new Error('Invalid or duplicate variant identity')
     seen.add(variant.id)
     const parameters = Number.isSafeInteger(variant.parameters) && variant.parameters > 0 ? variant.parameters : null
+    // Variant metadata may narrow support, never grant capabilities or reduce resource budgets.
+    const variantPolicy = { ...policy }
+    for (const key of ['cpuSupported', 'gpuSupported', 'hybridSupported']) {
+      if (variant.policy?.[key] === false) variantPolicy[key] = false
+    }
     const devices = Array.isArray(hardware.gpus) && hardware.gpuStatus === 'observed' ? hardware.gpus : []
     const results = devices.map(device => ({
       deviceId: device.id,
       ...estimateLocalModelFit(variant, { ...hardware, freeVramBytes: device.freeVramBytes }, {
-        ...policy, ...variant.policy,
-        // A catalog may not override the user's context or safety reserves.
-        contextTokens: policy.contextTokens, hostReserveBytes: policy.hostReserveBytes,
-        gpuReserveBytes: policy.gpuReserveBytes,
+        ...variantPolicy,
       }),
     }))
     const cpu = estimateLocalModelFit(variant, { ...hardware, freeVramBytes: 0 }, {
-      ...policy, ...variant.policy, contextTokens: policy.contextTokens,
-      hostReserveBytes: policy.hostReserveBytes, gpuReserveBytes: policy.gpuReserveBytes,
+      ...variantPolicy,
       gpuSupported: false, hybridSupported: false,
     })
     const gpuFit = results.find(result => result.status === 'estimated' && result.placement === 'gpu')
     const hybridFit = results.find(result => result.status === 'experimental')
     const fit = gpuFit ?? (cpu.status === 'estimated' ? cpu : hybridFit)
-      ?? (hardware.gpuStatus !== 'observed' && variant.policy?.gpuSupported !== false
+      ?? (hardware.gpuStatus !== 'observed' && variantPolicy.gpuSupported !== false
         ? { status: 'unknown', reason: 'gpu-capacity-unobserved' } : cpu)
     entries.push({ id: variant.id, parameters, fit, deviceResults: results })
   }
