@@ -115,7 +115,8 @@ export function admitCalibratedContext(
         : s.bytes * 1.15 <= budget))
     .map(s => s.context))
   if (measured === 0) return model
-  return { ...model, contextWindow: measured, maxTokens: Math.min(2048, Math.max(256, Math.floor(measured / 8))) }
+  return { ...model, contextWindow: measured, preferredContextWindow: measured,
+    measuredContextWindow: measured, maxTokens: Math.min(2048, Math.max(256, Math.floor(measured / 8))) }
 }
 
 /** Test a representative non-private retrieval workload in actual admitted windows.
@@ -242,7 +243,13 @@ export async function runContextCalibration(
       // Allow one small step to establish a slope. Once measured, metadata
       // must not override that empirical slope indefinitely.
       const perToken = observed === undefined ? metadata * 1.5 : Math.max(4096, observed * 1.5)
-      if (existing > 0 && target > existing) {
+      if (existing > 0 && target > existing && vram !== 0) {
+        // Mixed/GPU residency must stay inside the independently admitted
+        // device-aware window. Host free RAM is not free VRAM.
+        target = Math.min(target, model.contextWindow)
+        if (target <= existing) { stopReason = 'memory'; break }
+      }
+      if (existing > 0 && target > existing && vram === 0) {
         const headroom = Math.max(0, free - reserve - 256 * 1024 ** 2)
         const affordable = highestAffordableContext(native, existing, headroom, perToken)
         target = Math.min(target, affordable)
