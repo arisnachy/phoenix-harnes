@@ -221,6 +221,22 @@ async function inspectSelectedOllamaModel(tag: string, sizeBytes: number): Promi
   return model
 }
 
+// A failed/malformed response or truncated list is not proof of absence.
+function completeResidentOllamaTags(payload: unknown): ReadonlySet<string> | undefined {
+  if (payload === null || typeof payload !== 'object') return undefined
+  const rows = (payload as { models?: unknown }).models
+  if (!Array.isArray(rows) || rows.length > 128) return undefined
+  const tags = new Set<string>()
+  for (const row of rows as unknown[]) {
+    if (row === null || typeof row !== 'object') return undefined
+    const { name, model } = row as Record<string, unknown>
+    const tag = typeof name === 'string' ? name : model
+    if (typeof tag !== 'string' || !validOllamaTag(tag)) return undefined
+    tags.add(comparableOllamaTag(tag))
+  }
+  return tags
+}
+
 async function inspectOllamaModels(
   candidates: readonly { name: string; size?: number }[],
   showTimeoutMs: number,
@@ -228,8 +244,12 @@ async function inspectOllamaModels(
   // A bounded loopback read measures actual resident CPU/GPU distribution.
   // Missing /api/ps support must never block the model catalog.
   const residency = fetch('http://127.0.0.1:11434/api/ps', { signal: AbortSignal.timeout(1_500) })
-    .then(async response => response.ok ? parseOllamaResidency(await response.json()) : parseOllamaResidency(undefined))
-    .catch(() => parseOllamaResidency(undefined))
+    .then(async (response): Promise<unknown> => response.ok ? await response.json() : undefined)
+    .catch(() => undefined)
+    .then(payload => ({
+      models: parseOllamaResidency(payload),
+      tags: completeResidentOllamaTags(payload),
+    }))
   // Bound metadata calls so even large installations do not flood the daemon.
   const descriptions: OllamaDiscoveredModel[] = []
   for (let index = 0; index < candidates.length; index += 6) {
@@ -269,7 +289,10 @@ async function inspectOllamaModels(
       } catch {
         // Context metadata is optional; never claim an unknown native maximum.
       }
-      const resident = (await residency).get(comparableOllamaTag(entry.name))
+      const { models, tags } = await residency
+      const tag = comparableOllamaTag(entry.name)
+      const resident = models.get(tag)
+      const confirmedNotResident = tags !== undefined && !tags.has(tag)
       const memory = freemem()
       const sizeBytes = typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size > 0 ? entry.size : 0
       const coldContext = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
@@ -277,6 +300,7 @@ async function inspectOllamaModels(
       return {
         tag: entry.name, sizeBytes,
         ...resident,
+        ...(confirmedNotResident ? { confirmedNotResident: true as const } : {}),
         estimatedRamBytes: sizeBytes + 1_000_000_000,
         contextWindow,
         ...(nativeContextWindow === undefined ? {} : { nativeContextWindow }),

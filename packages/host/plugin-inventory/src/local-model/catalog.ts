@@ -103,6 +103,8 @@ export interface OllamaDiscoveredModel {
   residentBytes?: number
   residentVramBytes?: number
   residentContextWindow?: number
+  /** A complete /api/ps list confirmed this exact model is not loaded. */
+  confirmedNotResident?: true
   capabilities?: string[]
   quantization?: string
   parameterSize?: string

@@ -418,6 +418,32 @@ describe('LocalModelRuntimeManager', () => {
     expect(dependencies.probeOllamaModel).not.toHaveBeenCalled()
   })
 
+  it('withdraws an old resident context after Ollama confirms the model is no longer loaded', async () => {
+    const tag = 'hf.co/fixture/qwen35:unloaded-context'
+    const id = `ollama:${tag}`
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const cold = { tag, sizeBytes: 3_000_000_000, estimatedRamBytes: 4_000_000_000,
+      contextWindow: 4096, maxTokens: 512 }
+    dependencies.inspectOllamaModel = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['inspectOllamaModel']>>()
+      .mockResolvedValue({ ...cold, confirmedNotResident: true })
+      .mockResolvedValueOnce({
+        ...cold, contextWindow: 20_480, maxTokens: 2048, nativeContextWindow: 262_144,
+        residentBytes: 4_000_000_000, residentContextWindow: 16_384,
+      })
+      .mockResolvedValueOnce(cold)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+
+    await manager.refreshSelectedOllamaContext()
+    expect(manager.selectedModelMetadata()).toMatchObject({ contextWindow: 20_480, residentContextWindow: 16_384 })
+    await manager.refreshSelectedOllamaContext()
+    // An unavailable inspection is not evidence of an unload.
+    expect(manager.selectedModelMetadata()).toMatchObject({ contextWindow: 20_480, residentContextWindow: 16_384 })
+    await manager.refreshSelectedOllamaContext()
+    expect(manager.selectedModelMetadata()).toMatchObject({ id, contextWindow: 4096, maxTokens: 512, nativeContextWindow: 262_144 })
+    expect(manager.selectedModelMetadata()?.residentContextWindow).toBeUndefined()
+    expect(dependencies.probeOllamaModel).not.toHaveBeenCalled()
+  })
+
   it('ignores a stale context probe when a selected Ollama model is switched away and back', async () => {
     const tag = 'hf.co/fixture/qwen35:context-selection'
     const id = `ollama:${tag}`

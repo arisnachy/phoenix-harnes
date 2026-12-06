@@ -192,9 +192,24 @@ class RuntimeManager implements LocalModelRuntimeManager {
     // observe changed allocation, and an old selection must not replace it.
     const observedModel = async () => inspect.call(this.dependencies, tag, selected?.sizeBytes ?? 0)
     const probe: Promise<void> = observedModel().then((observed) => {
-      if (this.ollamaContextProbe !== probe || observed?.nativeContextWindow === undefined
+      if (this.ollamaContextProbe !== probe || observed === undefined
         || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)) return
-      registerOllamaCandidate(tag, observed)
+      if (observed.nativeContextWindow !== undefined) {
+        registerOllamaCandidate(tag, observed)
+        return
+      }
+      const previous = getLocalModel(selectedId)
+      if (observed.confirmedNotResident !== true || previous?.backend !== 'ollama'
+        || previous.residentContextWindow === undefined) return
+      // The model's capacity is still useful as a limit, but its old allocation is not.
+      registerOllamaCandidate(tag, {
+        ...observed,
+        contextWindow: Math.min(previous.contextWindow, observed.contextWindow),
+        maxTokens: Math.min(previous.maxTokens, observed.maxTokens),
+        ...(previous.capabilities === undefined ? {} : { capabilities: [...previous.capabilities] }),
+        ...(previous.quantization === undefined ? {} : { quantization: previous.quantization }),
+        ...(previous.parameterSize === undefined ? {} : { parameterSize: previous.parameterSize }),
+      })
     })
     this.ollamaContextProbe = probe
     try {
