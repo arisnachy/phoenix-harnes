@@ -31,25 +31,23 @@ export function LocalOptimizationSection({ localModel, localT }: ModelsWithLocal
       const generation = ++refreshRef.current
       setPending(true)
       try {
-        const state = localModel.state()
-        const search = localModel.searchLibrary
-        const results = await Promise.allSettled([
-          state,
-          ...sources.map(source => search
-            ? search({ source, query: '', sort: 'recent' })
-            : Promise.reject(new Error('Discovery unavailable'))),
-        ])
+        const [host, ...results] = await Promise.allSettled([
+          Promise.resolve().then(() => localModel.state()),
+          ...sources.map(source => Promise.resolve().then(() => {
+            if (!localModel.searchLibrary) throw new Error('Discovery unavailable')
+            return localModel.searchLibrary({ source, query: '', sort: 'recent' })
+          })),
+        ] as const)
         if (!active || refreshRef.current !== generation) return
-        const host = results[0]
-        if (host?.status === 'fulfilled') {
-          setSnapshot(host.value as PhoenixLocalModelSnapshot)
+        if (host.status === 'fulfilled') {
+          setSnapshot(host.value)
           setHostFailed(false)
         } else setHostFailed(true)
         const next: Catalogs = {}
         const errors: Source[] = []
         sources.forEach((source, index) => {
-          const entry = results[index + 1]
-          if (entry?.status === 'fulfilled') next[source] = entry.value as LocalLibrarySnapshot
+          const entry = results[index]
+          if (entry?.status === 'fulfilled') next[source] = entry.value
           else errors.push(source)
         })
         setCatalogs(previous => ({ ...previous, ...next }))
@@ -69,8 +67,8 @@ export function LocalOptimizationSection({ localModel, localT }: ModelsWithLocal
   return <section aria-label={t('optimizationNav')}>
     <h2>{t('optimizationNav')}</h2>
     <p>{t('optimizationIntro')}</p>
-    <button type="button" disabled={pending} onClick={() => setRevision(value => value + 1)}>{t('studioRefresh')}</button>
-    <label><input type="checkbox" checked={automatic} onChange={event => setAutomatic(event.target.checked)} /> {t('optimizationAuto')}</label>
+    <button type="button" disabled={pending} onClick={() => { setRevision(value => value + 1) }}>{t('studioRefresh')}</button>
+    <label><input type="checkbox" checked={automatic} onChange={(event) => { setAutomatic(event.target.checked) }} /> {t('optimizationAuto')}</label>
     {pending && <p role="status">{t('optimizationPending')}</p>}
     <h3>{t('optimizationCatalog')}</h3>
     {hostFailed && <p role="status">{t('optimizationUnavailable')}</p>}
@@ -80,7 +78,7 @@ export function LocalOptimizationSection({ localModel, localT }: ModelsWithLocal
       <p>{t('studioAllocated')}: {model.contextWindow.toLocaleString()} · {t('optimizationNoCertification')}</p>
     </article>)}
     <h3>{t('optimizationDiscovery')}</h3>
-    {sources.map(source => {
+    {sources.map((source) => {
       const catalog = catalogs[source]
       return <section key={source} aria-label={source}>
         <h4>{source}</h4>
