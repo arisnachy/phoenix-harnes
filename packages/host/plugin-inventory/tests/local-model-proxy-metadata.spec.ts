@@ -71,6 +71,40 @@ afterEach(async () => {
 })
 
 describe('Phoenix Local proxy metadata and model fencing', () => {
+  it('rejects a managed GGUF prompt fitted for a larger window before dispatch after startup', async () => {
+    const model = getLocalModel(GEMMA_ID)!
+    expect(model.backend).toBe('llama-server')
+    let window = 16_384
+    let dispatched = 0
+    let forwardedWindow: string | string[] | undefined
+    const backend = await serve((request, response) => {
+      dispatched += 1
+      forwardedWindow = request.headers['x-phoenix-local-context-window']
+      response.end('{}')
+    })
+    const manager = runtimeManager(model.id, async () => {
+      window = 4_096
+      return `http://127.0.0.1:${port(backend)}/v1`
+    })
+    manager.selectedModelMetadata = () => ({ ...model, contextWindow: window })
+    const proxy = await startProxy(manager)
+    const send = (contextWindow: string) => fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST', headers: {
+        [PHOENIX_LOCAL_MODEL_HEADER]: model.id, 'x-phoenix-local-context-window': contextWindow,
+      },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Fixture' }], stream: false }),
+    })
+    const stale = await send('16384')
+    expect(stale.status).toBe(413)
+    await expect(stale.json()).resolves.toMatchObject({ error: { type: 'local_context_exceeded' } })
+    expect(dispatched).toBe(0)
+    const refitted = await send('4096')
+    expect(refitted.status).toBe(200)
+    await refitted.text()
+    expect(dispatched).toBe(1)
+    expect(forwardedWindow).toBeUndefined()
+  })
+
   it('publishes the refreshed Ollama allocation before fitting the next request', async () => {
     const model = getLocalModel(QWEN_ID)!
     let contextWindow = 4096

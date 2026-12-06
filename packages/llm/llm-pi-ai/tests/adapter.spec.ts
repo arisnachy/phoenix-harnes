@@ -137,7 +137,9 @@ describe('PiAiAdapter provider routing', () => {
     const overflow = {
       status: 413,
       body: JSON.stringify({ error: {
-        message: 'El turno necesita aproximadamente 9000 tokens pero qwen tiene 4096 asignados.',
+        message: repeatError
+          ? 'El turno necesita aproximadamente 9000 tokens pero qwen tiene 4096 asignados.'
+          : 'local_context_exceeded: Phoenix Local reinició con una ventana menor. Vuelve a ajustar el turno al mismo modelo.',
         type: 'local_context_exceeded',
       } }),
     }
@@ -168,6 +170,9 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.paths).toEqual(Array.from({ length: attempts }, () => '/chat/completions'))
     expect(resolveLocalModel).toHaveBeenCalledTimes(2)
     expect(server.headers.every(header => header['x-phoenix-local-model-id'] === 'qwen-2b')).toBe(true)
+    expect(server.headers.map(header => header['x-phoenix-local-context-window'])).toEqual(
+      attempts === 2 ? ['32768', String(nextWindow)] : ['32768'],
+    )
     const finishes = chunks.filter(chunk => chunk.type === 'finish')
     expect(finishes).toHaveLength(1)
     if (attempts === 2 && !repeatError) {

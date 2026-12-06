@@ -689,7 +689,10 @@ export class PiAiAdapter extends LlmAdapter {
         // Harness-owned and therefore win collisions.
         headers: {
           ...requestHeaders(profile.provider, profile.headers),
-          ...localModel == null ? {} : { 'x-phoenix-local-model-id': localModel.selectedModelId },
+          ...localModel == null ? {} : {
+            'x-phoenix-local-model-id': localModel.selectedModelId,
+            'x-phoenix-local-context-window': String(localModel.contextWindow),
+          },
           // Only Phoenix Local gets one native Ollama length continuation.
           // Keep explicit short caps (e.g. 64 tokens) authoritative; agent
           // defaults at model capability are eligible too.
@@ -741,7 +744,7 @@ export class PiAiAdapter extends LlmAdapter {
               || /\bEl turno necesita aproximadamente \d+ tokens pero [^\r\n]+ tiene \d+ asignados\./u.test(
                 result.value.reason.failure.message,
               ))) {
-            // Ollama can report a smaller allocation after this turn was fitted.
+            // A local worker can report a smaller allocation after this turn was fitted.
             // Refit only on the same model and immutable route, before any text
             // or tool event escaped. A failed refresh leaves the original error.
             const fresh = await this.localModelFor(snapshot, options.provider, options.model, watchdog.signal)

@@ -15,6 +15,7 @@ export const PHOENIX_LOCAL_PROXY_BASE_URL = `http://127.0.0.1:${String(PHOENIX_L
 
 /** Internal route metadata header emitted by the Phoenix Local adapter. */
 export const PHOENIX_LOCAL_MODEL_HEADER = 'x-phoenix-local-model-id'
+const PHOENIX_LOCAL_CONTEXT_WINDOW_HEADER = 'x-phoenix-local-context-window'
 /** Loopback-only endpoint that reports the selected model without starting it. */
 export const PHOENIX_LOCAL_METADATA_PATH = '/phoenix-local/metadata'
 /** Inspect the already running managed Strata process. */
@@ -58,6 +59,7 @@ function requestHeaders(request: IncomingMessage): Headers {
     if (value === undefined) continue
     if (name.toLowerCase() === 'host' || name.toLowerCase() === 'content-length'
       || name.toLowerCase() === 'x-phoenix-local-auto-continue'
+      || name.toLowerCase() === PHOENIX_LOCAL_CONTEXT_WINDOW_HEADER
       || name.toLowerCase() === PHOENIX_LOCAL_MODEL_HEADER) continue
     if (Array.isArray(value)) value.forEach((item) =>{  headers.append(name, item) })
     else headers.set(name, value)
@@ -395,6 +397,22 @@ async function forward(
         return
       }
       releaseInference = manager.acquireInference?.(startedRuntime.selectedModelId)
+    }
+    // A stopped GGUF worker may have been restarted with less memory while
+    // this request waited. Decline the old fit before the worker sees it.
+    const fittedContextHeader = request.headers[PHOENIX_LOCAL_CONTEXT_WINDOW_HEADER]
+    if (selected.backend === 'llama-server' && request.method === 'POST' && route === '/chat/completions'
+      && typeof fittedContextHeader === 'string' && /^\d+$/u.test(fittedContextHeader)) {
+      const fittedContextWindow = Number(fittedContextHeader)
+      const startedModel = manager.selectedModelMetadata?.() ?? getLocalModel(startedRuntime.selectedModelId)
+      if (Number.isSafeInteger(fittedContextWindow) && startedModel?.id === selected.id
+        && fittedContextWindow > startedModel.contextWindow) {
+        jsonResponse(response, 413, { error: {
+          type: 'local_context_exceeded',
+          message: 'local_context_exceeded: Phoenix Local reinició con una ventana menor. Vuelve a ajustar el turno al mismo modelo.',
+        } })
+        return
+      }
     }
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
     // Inventory can update the allocation or capabilities without changing the
