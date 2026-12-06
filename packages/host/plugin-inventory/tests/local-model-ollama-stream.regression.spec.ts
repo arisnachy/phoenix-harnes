@@ -851,6 +851,43 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     })
   })
 
+  it.each([false, true])('keeps an optional text continuation out of the tool channel (stream: %s)', async (stream) => {
+    const requests: Record<string, unknown>[] = []
+    const ollama = await serve(async (request, response) => {
+      requests.push(await captureRequest(request))
+      const first = requests.length === 1
+      response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
+      response.end(JSON.stringify(first ? {
+        message: { role: 'assistant', content: 'Primera parte.' },
+        done: true, done_reason: 'length', prompt_eval_count: 20, eval_count: 768,
+      } : {
+        message: { role: 'assistant', content: 'Segunda parte mixta.', tool_calls: [
+          { function: { name: 'fixture_clock', arguments: {} } },
+        ] },
+        done: true, done_reason: 'stop', prompt_eval_count: 25, eval_count: 10,
+      }) + (stream ? '\n' : ''))
+    })
+    const proxy = await startProxy(ollama)
+    const result = await fetch(route(proxy), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-phoenix-local-auto-continue': '1' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream, max_tokens: 768,
+        messages: [{ role: 'user', content: 'Explica esto' }],
+        tools: [{ type: 'function', function: { name: 'fixture_clock', parameters: { type: 'object' } } }],
+      }),
+    })
+    expect(result.status).toBe(200)
+    const body = await result.text()
+    expect(body).toContain('Primera parte.')
+    expect(body).toContain('"finish_reason":"length"')
+    expect(body).not.toContain('Segunda parte mixta.')
+    expect(body).not.toContain('"tool_calls"')
+    expect(requests).toHaveLength(2)
+    expect(requests[0]).toHaveProperty('tools')
+    expect(requests[1]).not.toHaveProperty('tools')
+  })
+
   it.each(['empty response', 'invalid NDJSON'])('keeps the first length stop when the optional stream sends an %s', async (failure) => {
     let calls = 0
     const ollama = await serve(async (request, response) => {

@@ -337,6 +337,8 @@ export function toNativeOllamaChat(
   }
 }
 
+const NO_OFFERED_TOOLS: ReadonlySet<string> = new Set<string>()
+
 interface OutputToolCall {
   readonly name: string
   readonly arguments: string
@@ -508,7 +510,9 @@ function continuationPayload(
   // Do not increase the loaded cache or let an optional pass silently clip the
   // original request. Keep the first answer and its honest length stop instead.
   if (required > window) return undefined
-  return { ...request.payload, messages: [...messages, ...extraMessages] }
+  // A bridge-generated continuation asks only to finish the already visible text.
+  const { tools: _tools, ...textOnly } = request.payload
+  return { ...textOnly, messages: [...messages, ...extraMessages] }
 }
 
 function finishReason(chunk: NativeChatChunk, hasTools: boolean): string {
@@ -618,8 +622,8 @@ export async function relayNativeOllamaChat(
         const followUp = payload === undefined ? undefined : await sendContinuation(payload)
         if (followUp?.ok) {
           const next = await readBoundedNativeJson(followUp)
-          outputToolCalls(next, offered)
-          if ((next.message?.content ?? '').trim() || (next.message?.tool_calls?.length ?? 0) > 0) {
+          outputToolCalls(next, NO_OFFERED_TOOLS)
+          if ((next.message?.content ?? '').trim()) {
             raw = {
               ...next,
               message: {
@@ -737,6 +741,7 @@ export async function relayNativeOllamaChat(
         throw new NativeOllamaChatError('Ollama devolvió un evento inválido.', 502, 'invalid_ollama_event')
       }
       const chunk = parsed as NativeChatChunk
+      if (pass > 0) outputToolCalls(chunk, NO_OFFERED_TOOLS)
       const message = chunk.message
       if ((typeof message?.thinking === 'string' && message.thinking.length > 0)
         || (typeof message?.content === 'string' && message.content.length > 0)
