@@ -389,9 +389,12 @@ class RuntimeManager implements LocalModelRuntimeManager {
           // Save context independently; older profiles migrate without re-probing allocation.
           const toolProbe = selected && profile.safeContext > 0 && profile.stopReason !== 'other-resident'
             ? this.dependencies.calibrateOllamaTools : undefined
-          const retained = profile.maxAllocated === 0 && saved?.key === key && saved.maxAllocated > 0
+          // Temporary RAM pressure cannot erase a stronger verified profile.
+          // Live admission still checks the current free memory before reuse.
+          const retained = saved?.key === key && saved.nativeContext === profile.nativeContext
+            && saved.maxAllocated >= profile.maxAllocated && saved.safeContext > profile.safeContext
             ? { ...saved, stopReason: profile.stopReason, checkedAt: profile.checkedAt } : profile
-          const attempted = toolProbe === undefined ? retained : { ...profile, tools: attemptedToolCalibration() }
+          const attempted = toolProbe === undefined ? retained : { ...retained, tools: attemptedToolCalibration() }
           await this.savePersistent({
             ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted },
           })
@@ -404,7 +407,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
               && !controller.signal.aborted) {
               await this.savePersistent({
                 ...this.persistent,
-                contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: { ...profile, tools } } })
+                contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: { ...retained, tools } } })
             }
           }
           if (selected) await this.refreshSelectedOllamaContext()
