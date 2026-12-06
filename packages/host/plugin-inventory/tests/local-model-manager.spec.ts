@@ -591,6 +591,42 @@ describe('verified local acceleration', () => {
 })
 
 describe('managed GGUF adaptive context', () => {
+  it('remeasures context when a previously running backend exits', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    let free = 15e9
+    dependencies.freeMemoryBytes = vi.fn(() => free)
+    const plan = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['resolveManagedContext']>>(
+      (_model, measured) => measured > 15.5e9 ? 16384 : 4096,
+    )
+    dependencies.resolveManagedContext = plan
+    const exits: Array<(error?: Error) => void> = []
+    const spawn = vi.fn<LocalModelRuntimeManagerDependencies['spawnServer']>((_executable, _args, onExit) => {
+      if (onExit !== undefined) exits.push(onExit)
+      return { pid: 4200 + exits.length, stop: async () => {} }
+    })
+    dependencies.spawnServer = spawn
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    expect(manager.selectedModelMetadata()?.contextWindow).toBe(4096)
+    await manager.ensureRunning()
+    expect(spawn.mock.calls[0]?.[1]).toEqual(expect.arrayContaining(['--ctx-size', '4096']))
+
+    free = 16e9
+    expect(manager.selectedModelMetadata()?.contextWindow).toBe(4096)
+    expect(plan).toHaveBeenCalledOnce()
+    exits[0]?.(new Error('Synthetic runtime exit'))
+    expect(manager.snapshot().phase).toBe('error')
+
+    expect(manager.selectedModelMetadata()).toMatchObject({ id: 'gemma-4-e2b-it-q4-0', contextWindow: 16384 })
+    await manager.ensureRunning()
+    expect(spawn.mock.calls[1]?.[1]).toEqual(expect.arrayContaining(['--ctx-size', '16384']))
+    expect(plan).toHaveBeenCalledTimes(2)
+    free = 15e9
+    exits[0]?.(new Error('Late event from previous process'))
+    expect(manager.snapshot().phase).toBe('running')
+    expect(manager.selectedModelMetadata()?.contextWindow).toBe(16384)
+    expect(plan).toHaveBeenCalledTimes(2)
+  })
+
   it('pins metadata before launch and does not change it while memory fluctuates', async () => {
     const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
     dependencies.resolveManagedContext = vi.fn((_model, free) => free > 15.5e9 ? 16384 : 4096)

@@ -714,6 +714,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
           if (handle === undefined || this.server !== handle) return
           this.server = undefined
           if (this.current.phase === 'stopping') return
+          // A lost live allocation is a cold start. Keep the plan during
+          // startup attempts so fallback candidates honor the prepared turn.
+          if (this.current.phase === 'running') this.contextPlan = undefined
           const exitFault = new LocalModelRuntimeFault(
             'runtime-exited',
             processError?.message ?? 'El proceso de Phoenix Local terminó inesperadamente.',
