@@ -100,6 +100,7 @@ export interface OllamaDiscoveredModel {
   estimatedRamBytes: number
   contextWindow: number
   nativeContextWindow?: number
+  kvBytesPerToken?: number
   residentBytes?: number
   residentVramBytes?: number
   residentContextWindow?: number
@@ -143,6 +144,7 @@ export function registerOllamaCandidate(tag: string, metadata?: OllamaDiscovered
     sizeBytes: metadata?.sizeBytes ?? previous?.sizeBytes ?? existing?.sizeBytes ?? 0,
     estimatedRamBytes: metadata?.estimatedRamBytes ?? previous?.estimatedRamBytes ?? existing?.estimatedRamBytes ?? 0,
     contextWindow: capacity,
+    ...(metadata?.kvBytesPerToken === undefined ? {} : { kvBytesPerToken: metadata.kvBytesPerToken }),
     ...(metadata?.residentBytes === undefined ? {} : { residentBytes: metadata.residentBytes }),
     ...(metadata?.residentVramBytes === undefined ? {} : { residentVramBytes: metadata.residentVramBytes }),
     ...(metadata?.residentContextWindow === undefined ? {} : { residentContextWindow: metadata.residentContextWindow }),

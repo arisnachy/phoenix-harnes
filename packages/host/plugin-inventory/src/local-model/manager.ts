@@ -52,6 +52,7 @@ export interface LocalModelRuntimeManagerDependencies {
   /** Only the Host can enumerate, download or remove models at loopback Ollama. */
   listOllamaModels?(): Promise<OllamaDiscoveredModel[]>
   inspectOllamaModel?(modelTag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined>
+  warmOllamaContext?(model: LocalModelCatalogEntry, target: number, signal: AbortSignal): Promise<OllamaDiscoveredModel | undefined>
   enableStrata?: boolean
   pullOllamaModel?(tag: string, onProgress: (progress: { receivedBytes: number; totalBytes?: number }) => void): Promise<void>
   deleteOllamaModel?(tag: string): Promise<void>
@@ -94,6 +95,7 @@ export interface LocalModelRuntimeManager {
   refreshCatalog(): Promise<LocalModelRuntimeSnapshot>
   /** Refresh capacity for the selected Ollama model without starting it. */
   refreshSelectedOllamaContext(): Promise<void>
+  negotiateOllamaContext?(modelId: string, minimum: number, signal: AbortSignal): Promise<void>
   deleteOllamaModel(modelId: string): Promise<LocalModelRuntimeSnapshot>
   setThinking(thinking: LocalThinking): Promise<LocalModelRuntimeSnapshot>
   setContextPreference?(modelId: string, preference: LocalContextPreference): Promise<LocalModelRuntimeSnapshot>
@@ -192,6 +194,40 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== selectedId
       || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)) return
     registerOllamaCandidate(tag, observed)
+  }
+
+  /** Negotiate a request-sized context without changing model or user preference.
+   * @param modelId - Expected selected model identity.
+   * @param minimum - Required full context including output and framing.
+   * @param signal - Caller cancellation.
+   */
+  async negotiateOllamaContext(modelId: string, minimum: number, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
+    if (this.persistent.selectedModelId !== modelId || this.persistent.mode === 'off'
+      || !this.persistent.installedModelIds.includes(modelId) || this.inferenceCount > 0
+      || this.installJob !== undefined || this.selectedRemoval
+      || ['installing', 'starting', 'stopping'].includes(this.current.phase)) return
+    const release = this.acquireInference(modelId)
+    try {
+      await this.refreshSelectedOllamaContext()
+      signal.throwIfAborted()
+      const model = this.selectedModelMetadata()
+      if (model?.backend !== 'ollama' || model.id !== modelId || model.contextWindow >= minimum
+        || this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return
+      const preference = this.persistent.contextPreferences?.[modelId] ?? 'max'
+      const ceiling = typeof preference === 'number' ? Math.min(preference, model.nativeContextWindow) : model.nativeContextWindow
+      if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling || minimum > 32768) return
+      const target = Math.min(ceiling, 32768, Math.max(16384, Math.ceil(minimum / 4096) * 4096))
+      const observed = await this.dependencies.warmOllamaContext(model, target, signal)
+      signal.throwIfAborted()
+      if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== modelId
+        || comparableOllamaTag(observed.tag) !== comparableOllamaTag(model.ollamaModel)
+        || (observed.residentContextWindow ?? 0) < target) return
+      registerOllamaCandidate(model.ollamaModel, observed)
+      this.publish(this.current)
+    } finally {
+      release()
+    }
   }
 
   /** Rate-limited live inventory: avoid flooding the daemon during a model pull. */
