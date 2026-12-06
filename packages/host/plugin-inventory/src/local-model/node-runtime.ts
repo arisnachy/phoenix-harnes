@@ -324,7 +324,7 @@ async function ollamaCalibrationKey(tag: string): Promise<string | undefined> {
     let hardware = hardwareCalibrationCache?.value
     if (hardware === undefined || now - (hardwareCalibrationCache?.at ?? 0) > 30_000) {
       const gpu = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-        'Get-CimInstance Win32_VideoController | Select-Object Name,PNPDeviceID,AdapterRAM,DriverVersion | ConvertTo-Json -Compress'],
+        'Get-CimInstance Win32_VideoController | Select-Object Name,PNPDeviceID,AdapterRAM | ConvertTo-Json -Compress'],
       { windowsHide: true, timeout: 5000, maxBuffer: 65536 })
       if (gpu.stdout.trim() === '') return undefined
       const parsed: unknown = JSON.parse(gpu.stdout)
@@ -332,14 +332,12 @@ async function ollamaCalibrationKey(tag: string): Promise<string | undefined> {
       hardware = JSON.stringify([process.platform, process.arch, totalmem(), cpus().map(cpu => cpu.model), devices])
       hardwareCalibrationCache = { at: now, value: hardware }
     }
-    const [tags, version] = await Promise.all(['tags', 'version'].map(name =>
-      fetch('http://127.0.0.1:11434/api/' + name, { redirect: 'error', signal: AbortSignal.timeout(3000) })))
-    if (!tags?.ok || !version?.ok) return undefined
+    const tags = await fetch('http://127.0.0.1:11434/api/tags', { redirect: 'error', signal: AbortSignal.timeout(3000) })
+    if (!tags.ok) return undefined
     const payload = await tags.json() as { models?: { name?: string; digest?: string }[] }
-    const runtime = await version.json() as { version?: string }
     const exact = payload.models?.find(item => typeof item.name === 'string' && comparableOllamaTag(item.name) === comparableOllamaTag(tag))
-    if (typeof exact?.digest !== 'string' || !exact.digest || typeof runtime.version !== 'string') return undefined
-    return createHash('sha256').update(JSON.stringify([1, hardware, exact.digest, runtime.version])).digest('hex')
+    if (typeof exact?.digest !== 'string' || !exact.digest) return undefined
+    return createHash('sha256').update(JSON.stringify([1, hardware, exact.digest])).digest('hex')
   } catch {
     return undefined
   }

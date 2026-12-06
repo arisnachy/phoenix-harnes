@@ -83,7 +83,7 @@ export async function runContextCalibration(model: LocalModelCatalogEntry, key: 
       if (existing >= target && bytes > 0 && vram !== undefined && existing <= native) {
         if (!samples.some(s => s.context === existing)) samples.push({ context: existing, bytes, vramBytes: vram, freeRam: Math.max(0, Math.floor(free)) })
         maxAllocated = Math.max(maxAllocated, existing)
-        if (free >= reserve) safeContext = Math.max(safeContext, existing)
+        if (samples.some(s => s.context === existing && s.freeRam >= reserve)) safeContext = Math.max(safeContext, existing)
         if (existing === native) { stopReason = 'native'; break }
         if (free < reserve) { stopReason = 'memory'; break }
         target = Math.min(native, existing * 2)
@@ -96,9 +96,9 @@ export async function runContextCalibration(model: LocalModelCatalogEntry, key: 
       if (first !== undefined && last !== undefined && last.context > first.context && last.bytes >= first.bytes && vram === 0) {
         const observed = (last.bytes - first.bytes) / (last.context - first.context)
         const perToken = Math.max(4096, model.kvBytesPerToken ?? 0, observed * 1.35)
-        admitted ||= Math.max(0, target - existing) * perToken + 256 * 1024 ** 2 <= free - reserve
+        admitted = Math.max(0, target - existing) * perToken + 256 * 1024 ** 2 <= free - reserve
       } else if (last !== undefined && vram === 0 && positive(model.kvBytesPerToken)) {
-        admitted ||= Math.max(0, target - existing) * model.kvBytesPerToken * 1.5 + 512 * 1024 ** 2 <= free - reserve
+        admitted = Math.max(0, target - existing) * model.kvBytesPerToken * 1.5 + 512 * 1024 ** 2 <= free - reserve
       }
       if (free < reserve || !admitted || (bytes === 0 && model.sizeBytes + GiB > free - reserve)) {
         stopReason = 'memory'; break

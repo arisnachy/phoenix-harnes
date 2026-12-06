@@ -227,35 +227,52 @@ class RuntimeManager implements LocalModelRuntimeManager {
     const calibrate = this.dependencies.calibrateOllamaContext
     if (keyFor === undefined || calibrate === undefined || modelId !== this.persistent.selectedModelId
       || this.persistent.mode === 'off' || !this.persistent.installedModelIds.includes(modelId)) return this.snapshot()
-    if (this.contextCalibrationController !== undefined || this.inferenceCount > 0 || this.installJob !== undefined
-      || this.removalInProgress || this.ensureRunningPromise !== undefined || ['installing', 'starting', 'stopping'].includes(this.current.phase)) {
+    const busy = (): boolean => this.contextCalibrationController !== undefined || this.inferenceCount > 0
+      || this.installJob !== undefined || this.removalInProgress || this.ensureRunningPromise !== undefined
+      || ['installing', 'starting', 'stopping'].includes(this.current.phase)
+    const busyResult = (): LocalModelRuntimeSnapshot => {
       if (force) throw new LocalModelRuntimeFault('local-model-busy', 'Espera a que termine la operación local.')
       return this.snapshot()
     }
-    const model = getLocalModel(modelId)
-    if (model?.backend !== 'ollama') return this.snapshot()
-    // Install the exclusive fence before the first await; chat never calibrates implicitly.
+    if (busy()) return busyResult()
+    let model = getLocalModel(modelId)
+    if (model?.backend !== 'ollama') {
+      await this.refreshSelectedOllamaContext()
+      model = getLocalModel(modelId)
+      if (model?.backend !== 'ollama') return this.snapshot()
+    }
+    // Read-only fingerprint checks do not fence ordinary inference. Recheck
+    // the selected model and ownership after the await before any allocation.
+    const key = await keyFor(model.ollamaModel).catch(() => undefined)
+    if (modelId !== this.persistent.selectedModelId) return this.snapshot()
+    if (key === undefined) {
+      this.activeCalibration = undefined
+      if (force) throw new LocalModelRuntimeFault('context-calibration-unavailable', 'No se pudo identificar el modelo y el hardware.')
+      return this.snapshot()
+    }
+    this.activeCalibration = { modelId, key }
+    if (!force && this.persistent.contextCalibrations?.[modelId]?.key === key) return this.snapshot()
+    if (busy() || this.persistent.mode === 'off') return busyResult()
     const controller = new AbortController()
     this.contextCalibrationController = controller
+    this.publish(this.current)
     try {
-      const key = await keyFor(model.ollamaModel)
-      if (key === undefined || controller.signal.aborted) return this.snapshot()
-      this.activeCalibration = { modelId, key }
-      const saved = this.persistent.contextCalibrations?.[modelId]
-      if (!force && saved?.key === key) { this.contextCalibrationController = undefined; return this.snapshot() }
-      this.publish(this.current)
       await this.refreshSelectedOllamaContext()
       const actual = getLocalModel(modelId)
-      if (actual?.backend !== 'ollama' || controller.signal.aborted) return this.snapshot()
-      const profile = await calibrate(actual, key, controller.signal)
-      if (profile === undefined || controller.signal.aborted || this.persistent.selectedModelId !== modelId || profile.key !== key) return this.snapshot()
-      if (await keyFor(actual.ollamaModel) !== key || controller.signal.aborted) return this.snapshot()
-      await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: profile } })
-      this.activeCalibration = { modelId, key }
-      await this.refreshSelectedOllamaContext()
-    } catch {
+      if (actual?.backend === 'ollama' && !controller.signal.aborted) {
+        const profile = await calibrate(actual, key, controller.signal)
+        if (profile !== undefined && !controller.signal.aborted && this.persistent.selectedModelId === modelId && profile.key === key
+          && await keyFor(actual.ollamaModel) === key && !controller.signal.aborted) {
+          await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: profile } })
+          this.activeCalibration = { modelId, key }
+          await this.refreshSelectedOllamaContext()
+        } else if (force && !controller.signal.aborted) {
+          throw new LocalModelRuntimeFault('context-calibration-unavailable', 'El motor no pudo comprobar el contexto en este momento.')
+        }
+      }
+    } catch (error) {
       // Calibration is additive; never turn an otherwise usable installation into an error.
-      if (force && !controller.signal.aborted) throw new LocalModelRuntimeFault('context-calibration-failed', 'No se pudo verificar el contexto. Se conserva el perfil anterior.')
+      if (force && !controller.signal.aborted) throw fault(error, 'context-calibration-failed', 'No se pudo verificar el contexto. Se conserva el perfil anterior.')
     } finally {
       this.contextCalibrationController = undefined
       this.publish(this.current)
@@ -852,6 +869,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async stop(): Promise<LocalModelRuntimeSnapshot> {
+    this.contextCalibrationController?.abort()
     if (getLocalModel(this.persistent.selectedModelId)?.backend === 'strata' && this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy','Strata está respondiendo; no se detuvo el motor.')
     const handle = this.server
     if (handle === undefined) {
