@@ -1,21 +1,29 @@
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
-import { parseStrataLibrary, searchStrataLibrary } from '../src/local-model/strata-library.ts'
+import { invalidateStrataLibrary, parseStrataLibrary, searchStrataLibrary } from '../src/local-model/strata-library.ts'
 
-const { discoverStrata, ensureStrataControl, refreshStrataFeedIfDue, cacheStat, cacheRead } = vi.hoisted(() => ({
-  discoverStrata: vi.fn(() => { throw new Error('Strata is not installed') }),
+const { discoverStrata, ensureStrataControl, refreshStrataFeedIfDue, cacheStat, cacheRead, spawnStrata } = vi.hoisted(() => ({
+  discoverStrata: vi.fn<() => { root: string; python: string; installRoot: string }>(() => { throw new Error('Strata is not installed') }),
   ensureStrataControl: vi.fn(() => Promise.resolve()),
   refreshStrataFeedIfDue: vi.fn(),
   cacheStat: vi.fn<() => Promise<{ size: number }>>(() => Promise.reject(new Error('No cached catalog in the test'))),
   cacheRead: vi.fn<() => Promise<string>>(),
+  spawnStrata: vi.fn(),
 }))
 
 vi.mock('../src/local-model/strata-manager.ts', () => ({
   discoverStrata, ensureStrataControl, refreshStrataFeedIfDue, controlEnv: vi.fn(),
 }))
+vi.mock('node:child_process', () => ({ spawn: spawnStrata }))
 vi.mock('node:fs/promises', async (load) => ({
   ...await load<typeof import('node:fs/promises')>(),
   stat: cacheStat,
   readFile: cacheRead,
+  mkdir: vi.fn(async () => {}),
+  rename: vi.fn(async () => {}),
+  rm: vi.fn(async () => {}),
+  writeFile: vi.fn(async () => {}),
 }))
 
 it('does not install or update a terminal just to inspect the Strata catalog', async () => {
@@ -56,4 +64,33 @@ it('can show stale size estimates without a terminal, but exposes no install act
   expect(result.entries[0]).not.toHaveProperty('installId')
   expect(ensureStrataControl).not.toHaveBeenCalled()
   expect(refreshStrataFeedIfDue).not.toHaveBeenCalled()
+})
+
+it('drops live compatibility and install claims when a warm catalog can no longer be verified', async () => {
+  invalidateStrataLibrary()
+  discoverStrata.mockReturnValueOnce({ root: '/mock-strata', python: '/mock-python', installRoot: '/mock-install' })
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(),
+  })
+  spawnStrata.mockReturnValueOnce(child)
+  const freshPromise = searchStrataLibrary('fixture')
+  child.stdout.write(JSON.stringify({ id: 1, result: { serverInfo: { name: 'strata' } } }) + '\n')
+  child.stdout.write(JSON.stringify({ id: 2, result: { structuredContent: { families: [{
+    title: 'Fixture', sizes: [{ id: 'warm-q4', model: 'Q4', download_gb: 6, memory_gb: 7,
+      on_this_pc: 'fits', installed: true, update_available: true }],
+  }] } } }) + '\n')
+  const fresh = await freshPromise
+  expect(fresh.entries[0]).toMatchObject({ fit: 'fits', installId: 'strata:warm-q4', strataInstalled: true, strataUpdate: true })
+  const time = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(fresh.fetchedAt) + 300_001)
+  try {
+    const stale = await searchStrataLibrary('fixture')
+    expect(stale).toMatchObject({ stale: true, entries: [{ downloadGb: 6, memoryGb: 7 }] })
+    for (const field of ['fit', 'installId', 'strataInstalled', 'strataUpdate']) {
+      expect(stale.entries[0]).not.toHaveProperty(field)
+    }
+    expect(fresh.entries[0]?.fit).toBe('fits')
+  } finally {
+    time.mockRestore()
+    invalidateStrataLibrary()
+  }
 })

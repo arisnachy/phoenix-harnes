@@ -156,5 +156,11 @@ export async function searchStrataLibrary(query: string): Promise<LocalLibrarySn
     }
   }
   const q = query.trim().toLowerCase()
-  return { ...cached, entries: cached.entries.filter(entry => !q || (entry.name + ' ' + (entry.strataId ?? '')).toLowerCase().includes(q)).slice(0, 100) }
+  const matches = cached.entries.filter(entry => !q || (entry.name + ' ' + (entry.strataId ?? '')).toLowerCase().includes(q)).slice(0, 100)
+  // Cached package sizes are still useful for browsing. Hardware fit, local
+  // install status and actions require a fresh result from this machine.
+  const entries = cached.stale ? matches.map(({
+    fit: _fit, installId: _installId, strataInstalled: _installed, strataUpdate: _update, ...metadata
+  }) => metadata) : matches
+  return { ...cached, entries }
 }
