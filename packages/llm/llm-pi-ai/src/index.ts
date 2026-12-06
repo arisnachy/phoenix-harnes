@@ -173,10 +173,19 @@ async function resolvePhoenixLocalModel(
       || metadata.contextWindow < 4_096
       || typeof metadata.maxTokens !== 'number' || !Number.isSafeInteger(metadata.maxTokens)
       || metadata.maxTokens < 1 || metadata.maxTokens >= metadata.contextWindow) return undefined
+    const outcome = metadata.contextNegotiation
+    const contextNegotiation = outcome !== undefined && outcome !== null
+      && (outcome.status === 'blocked' || outcome.status === 'confirmed')
+      && typeof outcome.reason === 'string' && /^[a-z0-9-]{1,100}$/u.test(outcome.reason)
+      && Number.isSafeInteger(outcome.requested) && outcome.requested > 0
+      && Number.isFinite(outcome.freeRamBytes) && outcome.freeRamBytes >= 0
+      ? { status: outcome.status, reason: outcome.reason, requested: outcome.requested, freeRamBytes: outcome.freeRamBytes,
+        ...(typeof outcome.detail === 'string' ? { detail: outcome.detail.slice(0, 1600) } : {}) } : undefined
     return {
       selectedModelId: metadata.selectedModelId,
       contextWindow: metadata.contextWindow,
       maxTokens: metadata.maxTokens,
+      ...(contextNegotiation === undefined ? {} : { contextNegotiation }),
       ...(typeof metadata.recoveryContextWindow === 'number' && Number.isSafeInteger(metadata.recoveryContextWindow)
         && metadata.recoveryContextWindow >= metadata.contextWindow
         ? { recoveryContextWindow: metadata.recoveryContextWindow } : {}),
