@@ -33,8 +33,12 @@ interface LocalModelMetadata {
   contextWindow: number
   /** Explicit allocation target, already bounded by the admitted context. */
   preferredContextWindow?: number
+  /** Context backed by measured allocation receipts and fresh memory admission. */
+  measuredContextWindow?: number
   /** Maximum candidate for request recovery, distinct from current live admission. */
   recoveryContextWindow?: number
+  /** Smallest window passing the versioned local functional benchmark. */
+  minimumWorkingContext?: number
   /** Successful synthetic catalog size and measured schema size; not real-tool certification. */
   localToolCapacity?: { maxTools: number; maxSchemaChars: number }
   /** Native architecture limit, if independently known. */
@@ -92,6 +96,8 @@ export interface LocalToolCalibration {
 
 /** Measured allocation, not proof of full-window recall or model quality. */
 export interface LocalContextCalibration {
+  /** Distinguishes the native progressive benchmark from older allocation-only profiles. */
+  allocationMethod?: 'native-progressive-v1'
   key: string
   nativeContext: number
   maxAllocated: number
@@ -100,6 +106,15 @@ export interface LocalContextCalibration {
   stopReason: 'native' | 'memory' | 'unverified' | 'budget' | 'other-resident'
   checkedAt: string
   tools?: LocalToolCalibration
+  /** Independent functional evidence, not a guarantee for every possible agent task. */
+  workingProbe?: {
+    status: 'passed' | 'failed' | 'deferred'
+    context: number
+    inputTokens: number
+    outputTokens: number
+    freeRam: number
+    checkedAt: string
+  }
 }
 
 /** Durable Phoenix Local preferences and installed-model inventory. */
@@ -136,6 +151,8 @@ export interface LocalInstallReceipt {
 /** Public runtime snapshot combining persistent state with transient process state. */
 export interface LocalModelRuntimeSnapshot extends LocalModelPersistentState {
   activeRequests?: number
+  /** Most recent context expansion requested by the selected agent/model. */
+  lastRequiredContext?: number
   phase: LocalModelPhase
   contextCalibration?: Omit<LocalContextCalibration, 'key'>
   calibratingContext?: boolean

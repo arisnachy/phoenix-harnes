@@ -144,6 +144,7 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
     ...(snapshot.thinkingCapabilities === undefined ? {} : { thinkingCapabilities: snapshot.thinkingCapabilities }),
     phase: snapshot.phase,
     ...(snapshot.activeRequests === undefined ? {} : { activeRequests: snapshot.activeRequests }),
+    ...(snapshot.lastRequiredContext === undefined ? {} : { lastRequiredContext: snapshot.lastRequiredContext }),
     ...(snapshot.installation === undefined ? {} : { installation: { ...snapshot.installation } }),
     ...snapshot.progress === undefined ? {} : { progress: { ...snapshot.progress } },
     ...snapshot.error === undefined ? {} : { error: { ...snapshot.error } },

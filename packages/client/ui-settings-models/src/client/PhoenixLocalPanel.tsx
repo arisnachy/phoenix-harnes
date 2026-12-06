@@ -35,8 +35,12 @@ export interface PhoenixLocalModelCatalogEntry {
 
 export interface PhoenixLocalModelSnapshot {
   readonly activeRequests?: number
+  readonly lastRequiredContext?: number
   readonly contextPreferences?: Readonly<Record<string, 'auto' | 'max' | number>>
-  readonly contextCalibration?: { readonly nativeContext: number; readonly maxAllocated: number; readonly safeContext: number; readonly checkedAt: string; readonly stopReason: 'native' | 'memory' | 'unverified' | 'budget' | 'other-resident'; readonly samples: readonly { context: number; bytes: number; vramBytes: number; freeRam: number }[]; readonly tools?: { readonly status: 'attempted' | 'completed' | 'unsupported'; readonly maxTools: number; readonly maxSchemaChars: number; readonly checkedAt: string; readonly levels: readonly { count: number; passed: number; total: number; promptTokens: number; schemaChars: number; elapsedMs: number }[] } }
+  readonly contextCalibration?: {
+    readonly workingProbe?: { readonly status: 'passed' | 'failed' | 'deferred'; readonly context: number;
+      readonly inputTokens: number; readonly outputTokens: number; readonly freeRam: number; readonly checkedAt: string }
+    readonly nativeContext: number; readonly maxAllocated: number; readonly safeContext: number; readonly checkedAt: string; readonly stopReason: 'native' | 'memory' | 'unverified' | 'budget' | 'other-resident'; readonly samples: readonly { context: number; bytes: number; vramBytes: number; freeRam: number }[]; readonly tools?: { readonly status: 'attempted' | 'completed' | 'unsupported'; readonly maxTools: number; readonly maxSchemaChars: number; readonly checkedAt: string; readonly levels: readonly { count: number; passed: number; total: number; promptTokens: number; schemaChars: number; elapsedMs: number }[] } }
   readonly calibratingContext?: boolean
   readonly thinking?: boolean | string | null
   readonly thinkingCapabilities?: { readonly values: readonly (boolean | string)[]; readonly default: boolean | string | null }
@@ -158,12 +162,14 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
     const activeInstall = stage !== undefined && stage !== 'complete' && stage !== 'failed'
     const deferred = snapshot?.contextCalibration?.stopReason === 'other-resident'
     const calibrating = snapshot?.calibratingContext === true
-    if (!busy && !activeInstall && !deferred && !calibrating
+    const linkedOllama = snapshot?.mode !== 'off' && snapshot?.catalog.some(model =>
+      model.id === snapshot.selectedModelId && model.backend === 'ollama' && snapshot.installedModelIds.includes(model.id))
+    if (!busy && !activeInstall && !deferred && !calibrating && !linkedOllama
       && (snapshot === undefined || !TRANSIENT_PHASES.has(snapshot.phase))) return
-    const timer = window.setInterval(() => { void refresh(false) }, deferred && !calibrating ? 5000 : 1000)
+    const timer = window.setInterval(() => { void refresh(false) }, busy || activeInstall || calibrating ? 1000 : 5000)
     return () => { window.clearInterval(timer) }
-  }, [refresh, busy, snapshot?.phase, snapshot?.installation?.stage,
-    snapshot?.calibratingContext, snapshot?.contextCalibration?.stopReason])
+  }, [refresh, busy, snapshot?.phase, snapshot?.installation?.stage, snapshot?.mode, snapshot?.selectedModelId,
+    snapshot?.installedModelIds, snapshot?.catalog, snapshot?.calibratingContext, snapshot?.contextCalibration?.stopReason])
 
   const selected = useMemo(() => {
     if (snapshot === undefined) return undefined
@@ -283,7 +289,18 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
 
       <div className={styles['studioMetrics']}>
         <div className={styles['studioMetric']}><span>{t('studioInstalled')}</span><strong>{snapshot.installedModelIds.length}</strong></div>
-        <div className={styles['studioMetric']}><span>{t('studioAllocated')}</span><strong>{selected?.contextWindow.toLocaleString() ?? '—'}</strong></div>
+        <div className={styles['studioMetric']}>
+          <span>{t('studioAllocated')}</span><strong>{selected?.contextWindow.toLocaleString() ?? '—'}</strong>
+          {selected?.backend === 'ollama' && (snapshot.contextCalibration?.safeContext ?? 0) === 0 && (
+            <span>{t('contextCalibrationPending')}</span>
+          )}
+        </div>
+        {selected?.backend === 'ollama' && snapshot.lastRequiredContext !== undefined && (
+          <div className={styles['studioMetric']}>
+            <span>{t('contextLastRequired')}</span><strong>{snapshot.lastRequiredContext.toLocaleString()}</strong>
+            {selected.contextWindow < snapshot.lastRequiredContext && <span>{t('contextBelowRequired')}</span>}
+          </div>
+        )}
         <div className={styles['studioMetric']}><span>{t('nativeContext')}</span><strong>{selected?.nativeContextWindow?.toLocaleString() ?? '—'}</strong></div>
       </div>
       {(snapshot.phase === 'installing' || (receipt !== undefined && receiptKey !== dismissedInstall)) && (
@@ -530,7 +547,11 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                 {snapshot.calibratingContext ? <span>{t('contextCalibrating')}</span> : snapshot.contextCalibration === undefined ? <span>{t('contextCalibrationPending')}</span> : <>
                   <span>{t('contextMeasured')}: {snapshot.contextCalibration.maxAllocated.toLocaleString()} tokens</span>
                   <span>{t('contextSafe')}: {snapshot.contextCalibration.safeContext.toLocaleString()} tokens</span>
-                  <span>{new Date(snapshot.contextCalibration.checkedAt).toLocaleString()} · {t('contextAllocationOnly')}</span>
+                  <span>{new Date(snapshot.contextCalibration.checkedAt).toLocaleString()}</span>
+                  {snapshot.contextCalibration.workingProbe?.status === 'passed' ? <>
+                    <span>{t('contextFunctionalMinimum')}: {snapshot.contextCalibration.workingProbe.context.toLocaleString()} tokens</span>
+                    <span>{t('contextFunctionalInput')}: {snapshot.contextCalibration.workingProbe.inputTokens.toLocaleString()} tokens</span>
+                  </> : <span>{t('contextAllocationOnly')}</span>}
                   <span>{t(snapshot.contextCalibration.stopReason === 'other-resident' ? 'contextOtherResident'
                     : snapshot.contextCalibration.stopReason === 'memory' ? 'contextMemoryLimited'
                       : snapshot.contextCalibration.stopReason === 'budget' ? 'contextBudgetLimited'

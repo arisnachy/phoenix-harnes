@@ -7,6 +7,14 @@ const model = getLocalModel('qwen3.5-2b-ollama-q4-k-m')!
 const resident = { ...model, contextWindow: 16_384, residentContextWindow: 16_384, residentBytes: 4 * GiB, residentVramBytes: 2 * GiB }
 
 describe('local resource plan', () => {
+  it('uses the empirically admitted 131K window even for a short turn', () => {
+    const measured = { ...model, contextWindow: 131072, measuredContextWindow: 131072 }
+    expect(planLocalOllamaResources(measured, 4096, 4 * GiB, 16 * GiB).contextTokens).toBe(131072)
+    expect(planLocalOllamaResources(measured, 4096, 3 * GiB, 16 * GiB).contextTokens).toBe(131072)
+    expect(planLocalOllamaResources(measured, 4096, GiB, 16 * GiB).contextTokens).toBe(4096)
+    expect(planLocalOllamaResources({ ...measured, contextWindow: 32768 }, 4096, 4 * GiB, 16 * GiB).contextTokens).toBe(32768)
+  })
+
   it('admits independently measured dedicated GPU capacity without summing devices or bypassing host reserve', () => {
     expect(admitOllamaGpuContext(4096, 262144, 1.6 * GiB, 4 * GiB, [10 * GiB], undefined, 32768)).toBeGreaterThan(131072)
     expect(admitOllamaGpuContext(4096, 262144, 1.6 * GiB, GiB, [10 * GiB], undefined, 32768)).toBe(4096)

@@ -155,7 +155,7 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
     return section
   })
   if (nativeDiscovery) {
-    sections.push({ name: 'phoenix:local-capability-discovery', text: 'All currently authorized PHOENIX capabilities remain in the Host, not all schemas in this prompt. For a question about what you can use, prefer the live system_runtime_inspect tool when visible. For ordinary tasks, follow the most recent HUMAN message, not earlier assistant plans, injected snapshots or progress reminders. Do not continue an old task unless the human asks. Call offered tools for real actions; do not merely narrate. For news use web_search (queries: array of strings), then web_fetch for source text; if unavailable discover exact names or authorized browser tools. Cite only returned URLs. For Excel discover spreadsheet/file tools; for interactive charts use actual structured numeric data and chart tools, never image_generation. Generate images only when explicitly requested. A registration or snapshot is not a successful call; distinguish CPU and VRAM. Report completed actions only from receipts and state exact blockers.', interpolateVariables: false })
+    sections.push({ name: 'phoenix:local-capability-discovery', text: 'All currently authorized PHOENIX capabilities remain in the Host, not all schemas in this prompt. Use tool_search to discover them. For a question about what you can use, prefer the live system_runtime_inspect tool when visible. For ordinary tasks, follow the most recent HUMAN message, not earlier assistant plans, injected snapshots or progress reminders. Do not continue an old task unless the human asks. Call offered tools for real actions; do not merely narrate. For news use web_search (queries: array of strings), then web_fetch for source text; if unavailable discover exact names or authorized browser tools. Cite only returned URLs. For Excel discover spreadsheet/file tools; for interactive charts use actual structured numeric data and chart tools, never image_generation. Generate images only when explicitly requested. A registration or snapshot is not a successful call; distinguish CPU and VRAM. Report completed actions only from receipts and state exact blockers.', interpolateVariables: false })
   }
   if (capabilityOverview) sections.push({ name: 'phoenix:local-capability-overview',
     text: 'The user is asking about tool availability. Use system_runtime_inspect with limit 6, or tool_search, to verify what is registered in this scope. Give a few useful examples without executing those example tools. Registration alone does not prove account access, authorization, or successful execution.' })
@@ -316,7 +316,6 @@ type PreparedStep =
     messages: UserMessage[]
     assembly: PromptAssembly
     fastConversation: boolean
-    localGreeting?: boolean
     localNavigation?: KnownPublicNavigation
   }
 
@@ -346,13 +345,6 @@ function knownLocalNavigation(messages: readonly UserMessage[]): KnownPublicNavi
   const request = parsePublicNavigation(directUserText(human))
   if (request?.url === undefined) return undefined
   return { ...request, url: request.url }
-}
-
-const standaloneGreeting = /^(?:hola|hi|hello|hey|buenos dias|buenas (?:tardes|noches))(?:[\s,]+(?:kira|phoenix|fenix))?$/iu
-
-function isStandaloneGreeting(text: string): boolean {
-  const normalized = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/^[¡!¿?\s]+|[.!?¡¿\s]+$/gu, '')
-  return standaloneGreeting.test(normalized)
 }
 
 /** Exact small talk can ignore only explicitly attributed passive time/tmux
@@ -617,14 +609,14 @@ export class ReactLoopAgent implements Agent {
       && isTextOnlyHumanBatch(entering)
       && !fastConversation
       && isContextualConversationFastPathText(directText)
-    const toolFreeConversation = fastConversation || contextualConversation
+    const requestProvider = this.session.requestContext()?.provider ?? this.options.provider
+    // Keep local discovery available even on conversational turns. A greeting
+    // is not a permission change or a reason to disable durable memory tools.
+    const toolFreeConversation = requestProvider !== 'phoenix-local' && (fastConversation || contextualConversation)
     const localNavigation = firstTurnBoundary && !resumeInterruptedWork && this.options.provider === 'phoenix-local'
       ? knownLocalNavigation(entering)
       : undefined
-    const localGreeting = fastConversation && this.options.provider === 'phoenix-local'
-      && isStandaloneGreeting(directText)
     const omitRuntimeContext = fastConversation || localNavigation !== undefined
-    const requestProvider = this.session.requestContext()?.provider ?? this.options.provider
     // Decide both low-latency paths before prompt assembly. Strict small talk
     // skips tools and runtime context; contextual openers stay tool-free while
     // retaining memory/initiative context and full conversational continuity.
@@ -652,7 +644,7 @@ export class ReactLoopAgent implements Agent {
         messages: entering,
         ...position,
         signal,
-        ...fastConversation ? { fastConversation: true } : {},
+        ...fastConversation && toolFreeConversation ? { fastConversation: true } : {},
         ...toolFreeConversation ? { toolFreeConversation: true } : {},
       },
       (): Promise<PreStepDecision> => Promise.resolve<PreStepDecision>({
@@ -668,8 +660,6 @@ export class ReactLoopAgent implements Agent {
       ...decision,
       assembly,
       fastConversation,
-      ...(localGreeting && isStandaloneGreeting(directUserText(decision.messages))
-        ? { localGreeting: true } : {}),
       ...(admittedNavigation !== undefined && admittedNavigation.url === localNavigation?.url
         ? { localNavigation: admittedNavigation } : {}),
     }
@@ -770,7 +760,7 @@ export class ReactLoopAgent implements Agent {
           turn, step,
           ...(decision.fastConversation ? { historyProjection: {
             kind: 'conversational-tail' as const,
-            maxMessages: decision.localGreeting === true ? 1 : FAST_CONVERSATION_HISTORY_MAX_MESSAGES,
+            maxMessages: FAST_CONVERSATION_HISTORY_MAX_MESSAGES,
             maxChars: FAST_CONVERSATION_HISTORY_MAX_CHARS,
           } } : {}),
         })
@@ -1107,7 +1097,7 @@ export class ReactLoopAgent implements Agent {
     // the already-committed runtime context and original permissions stay intact.
     const previousPresentation = session.requestContext()?.provider ?? this.options.provider
     if ((previousPresentation === 'phoenix-local') !== (config.provider === 'phoenix-local')) {
-      const omitTools = tools.length === 0
+      const omitTools = config.provider !== 'phoenix-local' && tools.length === 0
       const latest = boundaryMessages.findLast(message => message.role === 'user' && message.source.kind === 'user')
       const incomingUserText = latest?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? ''
       assembly = await this.loopCtx.systemPrompt.assemble({
@@ -1157,6 +1147,12 @@ export class ReactLoopAgent implements Agent {
       const language = preference === 'es' ? 'Spanish (Español)' : preference === 'en' ? 'English' : preference === 'zh' ? 'Chinese (中文)' : undefined
       if (language !== undefined) system += '\n\nUse the configured language, ' + language + ', for user-facing replies, brief progress summaries and explanations unless explicitly requested otherwise. Preserve tool identifiers, original source quotations, arguments and URLs.'
       system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
+      if (tools.some(tool => tool.name === 'tool_search')) {
+        system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
+          + ' Discover authorized memory, skills, files and other capabilities using tool_search when needed.'
+          + ' For prior facts discover memory_search; for earlier conversations discover session_search or session_event_search.'
+          + ' A compact prompt is not loss of access. Never claim an unavailable capability or bypass permissions.'
+      }
     }
     const header = canonicalHeader({
       config,
