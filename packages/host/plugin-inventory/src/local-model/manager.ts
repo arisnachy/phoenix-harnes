@@ -400,7 +400,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
           // Keep the latest passing workload evidence independent of allocation.
           const probe = profile.workingProbe?.status === 'passed' ? profile.workingProbe
             : saved?.key === key && saved.workingProbe?.status === 'passed'
-              && saved.workingProbe.context <= stronger.safeContext ? saved.workingProbe : stronger.workingProbe
+              && saved.workingProbe.context <= stronger.safeContext ? saved.workingProbe : profile.workingProbe ?? stronger.workingProbe
           const retained = probe === undefined ? stronger : { ...stronger, workingProbe: probe }
           const attempted = toolProbe === undefined ? retained : { ...retained, tools: attemptedToolCalibration() }
           await this.savePersistent({
