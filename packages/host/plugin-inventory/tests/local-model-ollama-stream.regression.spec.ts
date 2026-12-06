@@ -208,6 +208,53 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(await result.json()).toMatchObject({ error: { type: 'phoenix_local_invalid_request' } })
   })
 
+  it.each([false, true])('keeps a GGUF stream alive during downstream pause (stall: %s)', async (stallAfterResume) => {
+    let backendResponse: ServerResponse | undefined
+    const llama = await serve(async (request, response) => {
+      await captureRequest(request)
+      backendResponse = response
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.write('data: {"content":"Primera parte."}\n\n')
+    })
+    const deadline = 150
+    const proxy = await startPhoenixLocalProxy(Promise.resolve(manager(
+      `http://127.0.0.1:${port(llama)}/v1`, 'gemma-4-e2b-it-q4-0',
+    )), { port: 0, ggufDeadlineMs: deadline })
+    servers.push(proxy)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let resumed = false
+    proxy.prependOnceListener('request', (_request: IncomingMessage, response: ServerResponse) => {
+      const write = response.write.bind(response)
+      response.write = ((chunk: Uint8Array) => {
+        const ready = write(chunk)
+        if (timer !== undefined) return ready
+        timer = setTimeout(() => {
+          resumed = true
+          response.emit('drain')
+          if (!stallAfterResume) backendResponse?.end('data: {"content":"Segunda parte."}\n\ndata: [DONE]\n\n')
+        }, deadline * 2)
+        return false
+      }) as ServerResponse['write']
+    })
+    try {
+      const result = await fetch(route(proxy), {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'hola' }], stream: true }),
+        signal: AbortSignal.timeout(3_000),
+      })
+      if (stallAfterResume) {
+        await expect(result.text()).rejects.toBeInstanceOf(TypeError)
+      } else {
+        const body = await result.text()
+        expect(body).toContain('Segunda parte.')
+        expect(body).toContain('data: [DONE]')
+      }
+      expect(resumed).toBe(true)
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  })
+
   it('returns a backend-specific timeout for a silent GGUF stream', async () => {
     const llama = await serve((_request, _response) => undefined)
     const proxy = await startPhoenixLocalProxy(Promise.resolve(manager(

@@ -439,6 +439,12 @@ async function forward(
       clientClosed.signal, deadline,
       ...(idleMs === undefined ? [] : [streamIdle.signal]),
     ])
+    const setDownstreamPaused = (paused: boolean): void => {
+      // A backpressured reader is not evidence that the model has stalled.
+      // Client disconnect and the absolute lifetime are still enforced.
+      if (paused) stopIdleTimer()
+      else if (!signal.aborted) markActivity()
+    }
     const started = Date.now()
     const upstream = await fetch(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
@@ -458,12 +464,7 @@ async function forward(
           body: JSON.stringify(payload),
           signal,
         },
-      ), markActivity, signal, (paused) => {
-        // Intentionally not reading is not model inactivity. The absolute
-        // deadline and client disconnect still apply during the drain wait.
-        if (paused) stopIdleTimer()
-        else markActivity()
-      })
+      ), markActivity, signal, setDownstreamPaused)
       return
     }
     response.statusCode = upstream.status
@@ -485,9 +486,14 @@ async function forward(
           if (isOllama) response.setHeader('x-phoenix-local-first-byte-ms', String(Date.now() - started))
         }
         if (!response.write(Buffer.from(value))) {
-          await once(response, 'drain', { signal: clientClosed.signal })
+          setDownstreamPaused(true)
+          await once(response, 'drain', { signal })
+          setDownstreamPaused(false)
         }
       }
+    } catch (error) {
+      await reader.cancel().catch(() => undefined)
+      throw error
     } finally {
       reader.releaseLock()
     }
