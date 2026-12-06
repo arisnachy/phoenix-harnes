@@ -1057,6 +1057,9 @@ export class ProactivityEngine {
         if (task === undefined || task.status !== 'scheduled') break
         task = await this.prepareIfDue(task, scheduledFor, nowMs)
         if (task.status !== 'scheduled') break
+        // A temporarily deferred preparation is still scheduled, but it
+        // must not deliver without its completed preparation record.
+        if (task.preparationInstruction !== undefined && !hasCompleted(task, 'prepare', scheduledFor)) break
         task = await this.executePhase(id, 'deliver', scheduledFor)
         // A deferred delivery remains scheduled but has no completion record.
         // Do not let the next occurrence move its schedule past this one.

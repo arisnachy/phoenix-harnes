@@ -225,6 +225,42 @@ describe('HARDNESS ProactivityEngine', () => {
     expect(saved?.nextRunAt).toBe('2026-09-10T14:00:00.000Z')
   })
 
+  it('waits for deferred Finix preparation and reuses its saved result across restart', async () => {
+    const store = new MemoryProactivityStore()
+    const now = new Date('2026-09-10T12:00:00.000Z')
+    let blocked: ProactivityExecution['phase'] | undefined = 'prepare'
+    const execute = vi.fn(async (input: ProactivityExecution) => {
+      if (input.phase === blocked) throw new ProactivityDeferredError('Synthetic local resource pressure')
+      return { summary: input.phase === 'prepare' ? 'Prepared fixture' : 'Delivered fixture' }
+    })
+    const engine = new ProactivityEngine(store, { execute }, { id: fixedIds('finix') })
+    const task = await engine.create({
+      title: 'Finix prepared report', instruction: 'Deliver prepared fixture.', runAt: now.toISOString(),
+      createdBy: 'user', executionPolicy: 'companion-local', delivery: 'work',
+      preparationInstruction: 'Prepare local fixture.', prepareLeadMs: 60_000,
+    })
+    await engine.runDue(now)
+    expect(execute.mock.calls.map(([input]) => input.phase)).toEqual(['prepare'])
+    expect(await engine.get(task.id)).toMatchObject({ status: 'scheduled', history: [] })
+
+    blocked = 'deliver'
+    const restarted = new ProactivityEngine(store, { execute })
+    await restarted.runDue(now)
+    expect(execute.mock.calls.map(([input]) => input.phase)).toEqual(['prepare', 'prepare', 'deliver'])
+    expect(await restarted.get(task.id)).toMatchObject({
+      status: 'scheduled', history: [{ phase: 'prepare', status: 'completed', summary: 'Prepared fixture' }],
+    })
+
+    blocked = undefined
+    const recovered = new ProactivityEngine(store, { execute })
+    await recovered.runDue(now)
+    expect(execute.mock.calls.map(([input]) => input.phase)).toEqual(['prepare', 'prepare', 'deliver', 'deliver'])
+    expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({ preparationResult: 'Prepared fixture' }))
+    expect(await recovered.get(task.id)).toMatchObject({
+      status: 'completed', history: [{ phase: 'prepare', status: 'completed' }, { phase: 'deliver', status: 'completed' }],
+    })
+  })
+
   it('keeps surprise details out of ordinary listings until reveal time', async () => {
     const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) }, { id: fixedIds('surprise') })
     await engine.create({
