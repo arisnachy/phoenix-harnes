@@ -56,7 +56,8 @@ export interface LocalModelRuntimeManagerDependencies {
   /** Only the Host can enumerate, download or remove models at loopback Ollama. */
   listOllamaModels?(): Promise<OllamaDiscoveredModel[]>
   inspectOllamaModel?(modelTag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined>
-  warmOllamaContext?(model: LocalModelCatalogEntry, target: number, signal: AbortSignal, minimum?: number): Promise<OllamaDiscoveredModel | undefined>
+  warmOllamaContext?(model: LocalModelCatalogEntry, target: number, signal: AbortSignal,
+    minimum?: number): Promise<OllamaDiscoveredModel | undefined>
   contextCalibrationKey?(tag: string): Promise<string | undefined>
   calibrateOllamaContext?(model: LocalModelCatalogEntry, key: string, signal: AbortSignal): Promise<LocalContextCalibration | undefined>
   calibrateOllamaTools?(model: LocalModelCatalogEntry, profile: LocalContextCalibration, signal: AbortSignal): Promise<LocalToolCalibration>
@@ -155,6 +156,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private accelerationRetryAt = 0
   private contextPlan: { modelId: string; contextWindow: number } | undefined
   private ensureRunningPromise: Promise<string> | undefined
+  private startJob: Promise<LocalModelRuntimeSnapshot> | undefined
   private inferenceCount = 0
   private contextCalibrationController: AbortController | undefined
   private activeCalibration: { modelId: string; key: string } | undefined
@@ -179,8 +181,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   snapshot(): LocalModelRuntimeSnapshot {
     const snapshot = cloneSnapshot(this.current)
+    if (this.inferenceCount > 0) snapshot.activeRequests = this.inferenceCount
     const active = this.activeCalibration
-    const profile = active?.modelId === snapshot.selectedModelId ? this.persistent.contextCalibrations?.[snapshot.selectedModelId] : undefined
+    const profile = active?.modelId === snapshot.selectedModelId
+      ? this.persistent.contextCalibrations?.[snapshot.selectedModelId]
+      : undefined
     if (profile !== undefined && profile.key === active?.key) {
       const { key: _key, ...publicProfile } = profile
       snapshot.contextCalibration = publicProfile
@@ -304,20 +309,32 @@ class RuntimeManager implements LocalModelRuntimeManager {
           const attempted: LocalContextCalibration = { key, nativeContext: actual.nativeContextWindow,
             maxAllocated: 0, safeContext: 0, samples: [], stopReason: 'unverified', checkedAt: new Date().toISOString(),
             ...(this.dependencies.calibrateOllamaTools === undefined ? {} : { tools: attemptedToolCalibration() }) }
-          await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted } })
+          await this.savePersistent({
+            ...this.persistent,
+            contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted } })
         }
         const profile = controller.signal.aborted ? undefined : reuseContext ? saved : await calibrate(actual, key, controller.signal)
-        if (isContextCalibration(profile) && !controller.signal.aborted && this.persistent.selectedModelId === modelId && profile.key === key
+        if (isContextCalibration(profile)
+          && !controller.signal.aborted
+          && this.persistent.selectedModelId === modelId
+          && profile.key === key
           && await keyFor(actual.ollamaModel) === key && !controller.signal.aborted) {
           // Save context independently; older profiles migrate without re-probing allocation.
           const toolProbe = this.dependencies.calibrateOllamaTools
           const attempted = toolProbe === undefined ? profile : { ...profile, tools: attemptedToolCalibration() }
-          await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted } })
+          await this.savePersistent({
+            ...this.persistent,
+            contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted } })
           this.activeCalibration = { modelId, key }
           if (toolProbe !== undefined && !controller.signal.aborted) {
             const tools = await toolProbe(actual, profile, controller.signal)
-            if (isToolCalibration(tools) && !controller.signal.aborted && await keyFor(actual.ollamaModel) === key && !controller.signal.aborted) {
-              await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: { ...profile, tools } } })
+            if (isToolCalibration(tools)
+              && !controller.signal.aborted
+              && await keyFor(actual.ollamaModel) === key
+              && !controller.signal.aborted) {
+              await this.savePersistent({
+                ...this.persistent,
+                contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: { ...profile, tools } } })
             }
           }
           await this.refreshSelectedOllamaContext()
@@ -563,9 +580,18 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   beginInstall(modelId: string): LocalModelRuntimeSnapshot {
     this.assertNoRemoval()
-    if (this.installJob !== undefined || this.strataInstallPromise !== undefined || this.ensureRunningPromise !== undefined || this.inferenceCount > 0 || ['installing', 'starting', 'stopping'].includes(this.current.phase)) {
-      throw new LocalModelRuntimeFault('local-model-busy', 'Ya hay una instalación, cambio de motor o respuesta en curso.')
-    }
+    const reason = this.installJob !== undefined || this.strataInstallPromise !== undefined
+      ? 'Hay una instalación de modelo en curso.'
+      : this.startJob !== undefined || this.ensureRunningPromise !== undefined || this.current.phase === 'starting'
+        ? 'El motor local se está iniciando. Reintenta cuando termine.'
+        : this.inferenceCount > 0
+          ? `Hay ${String(this.inferenceCount)} solicitud(es) local(es) en curso. Espera a que finalicen o cancélalas desde el chat.`
+          : this.current.phase === 'stopping'
+            ? 'El motor local se está deteniendo. Reintenta cuando termine.'
+            : this.current.phase === 'installing'
+              ? 'El motor local está instalando un modelo.'
+              : undefined
+    if (reason !== undefined) throw new LocalModelRuntimeFault('local-model-busy', reason)
     const { error: _error, progress: _progress, ...clean } = this.current
     this.current = { ...clean, installation: { modelId, stage: 'preparing' } }
     const job = this.install(modelId).then(() => {
@@ -580,7 +606,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   async install(modelId: string): Promise<LocalModelRuntimeSnapshot> {
     this.assertNoRemoval()
-    if (this.installJob !== undefined || this.inferenceCount > 0 || ['installing', 'starting', 'stopping'].includes(this.current.phase)) throw new LocalModelRuntimeFault('local-model-busy', 'El motor local está ocupado.')
+    if (this.installJob !== undefined || this.startJob !== undefined || this.ensureRunningPromise !== undefined || this.inferenceCount > 0 || ['installing', 'starting', 'stopping'].includes(this.current.phase)) throw new LocalModelRuntimeFault('local-model-busy', 'El motor local está ocupado.')
     if (this.strataInstallPromise) throw new LocalModelRuntimeFault('local-model-busy','Strata ya está preparando un modelo.')
     if (modelId.startsWith('strata:')) return this.installStrata(modelId)
     const requested = getLocalModel(modelId)
@@ -713,7 +739,21 @@ class RuntimeManager implements LocalModelRuntimeManager {
     return this.snapshot()
   }
 
-  async start(): Promise<LocalModelRuntimeSnapshot> {
+  start(): Promise<LocalModelRuntimeSnapshot> {
+    if (this.startJob !== undefined) return this.startJob
+    const job = this.startInternal().catch((error: unknown) => {
+      if (this.current.phase === 'starting') {
+        this.publishError(fault(error, 'start-failed', 'Phoenix Local no pudo iniciar el motor.'))
+      }
+      throw error
+    }).finally(() => {
+      if (this.startJob === job) this.startJob = undefined
+    })
+    this.startJob = job
+    return job
+  }
+
+  private async startInternal(): Promise<LocalModelRuntimeSnapshot> {
     if (this.contextCalibrationController !== undefined || this.selectedRemoval) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando o calibrando el modelo local seleccionado.')
     // Refresh even the pinned Ollama model before its first request so the
     // effective runtime window reflects the installed tag and host memory.
@@ -977,7 +1017,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   acquireInference(modelId: string): () => void {
-    if (this.contextCalibrationController !== undefined || this.installJob !== undefined || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
+    if (this.contextCalibrationController !== undefined
+      || this.installJob !== undefined
+      || this.selectedRemoval
+      || modelId !== this.persistent.selectedModelId) {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está cambiando. Reintenta la solicitud.')
     }
     this.inferenceCount++
