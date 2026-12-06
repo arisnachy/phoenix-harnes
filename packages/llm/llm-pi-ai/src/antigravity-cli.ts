@@ -173,7 +173,8 @@ export function runGoogleCli(args: readonly string[], input = '', signal?: Abort
         pendingLine = lines.pop() ?? ''
         for (const line of lines) {
           try {
-            if (JSON.parse(line).event === 'result') {
+            const event: unknown = JSON.parse(line)
+            if (typeof event === 'object' && event !== null && 'event' in event && event.event === 'result') {
               terminalSeen = true
               child.stdin.end()
               break
@@ -187,10 +188,12 @@ export function runGoogleCli(args: readonly string[], input = '', signal?: Abort
       }
     })
     child.stderr.on('data', (data: string) => { errorText = (errorText + data).slice(-2000) })
-    child.on('error', () => finish(new LlmError(
-      'Instala Antigravity CLI y ejecuta agy para iniciar sesión con Google.',
-      'GOOGLE_CLI_MISSING',
-    )))
+    child.on('error', () => {
+      finish(new LlmError(
+        'Instala Antigravity CLI y ejecuta agy para iniciar sesión con Google.',
+        'GOOGLE_CLI_MISSING',
+      ))
+    })
     child.on('close', (code) => {
       if (signal?.aborted) finish(new LlmError('Google CLI cancelled', 'ABORTED'))
       else if (code !== 0) {
@@ -269,10 +272,10 @@ export function encodeGoogleUserEvent(text: string): string {
   return JSON.stringify({ event: 'user', message: { content: [{ type: 'text', text }] } }) + '\n'
 }
 
-function isInternalContext(message: GenerateOptions['messages'][number]): boolean {
-  const sourceKind: string | undefined = message.source?.kind
-  return sourceKind === 'skill-catalog'
-    || (message.source?.kind === 'plugin' && message.source.plugin === '@phoenix-ai/dsh-system-prompt')
+function isInternalContext(source: unknown): boolean {
+  if (typeof source !== 'object' || source === null || !('kind' in source)) return false
+  return source.kind === 'skill-catalog'
+    || (source.kind === 'plugin' && 'plugin' in source && source.plugin === '@phoenix-ai/dsh-system-prompt')
 }
 
 /**
@@ -282,7 +285,7 @@ function isInternalContext(message: GenerateOptions['messages'][number]): boolea
  */
 export function buildPrompt(request: Pick<GenerateOptions, 'system' | 'messages' | 'tools' | 'model'>): string {
   const turns: string[] = []
-  const latest = request.messages.findLast(message => !isInternalContext(message))
+  const latest = request.messages.findLast(message => !isInternalContext(message.source))
   if (latest === undefined || latest.role !== 'user' || !latest.content.some(block => block.type === 'tool-result' || (block.type === 'text' && block.text.trim()))) {
     throw new LlmError('Antigravity no recibió un turno actual de usuario o herramienta.', 'GOOGLE_CLI_EMPTY_INPUT')
   }
@@ -312,7 +315,7 @@ export function buildPrompt(request: Pick<GenerateOptions, 'system' | 'messages'
     }
     const text = message.content.map(block => block.type === 'text' ? block.text : JSON.stringify(block)).join('\n')
     if (!text.trim()) continue
-    if (isInternalContext(message)) internalContext.push(text)
+    if (isInternalContext(message.source)) internalContext.push(text)
     else conversation.push(message.role.toUpperCase() + ':\n' + text)
   }
   if (conversation.length === 0) throw new LlmError('Antigravity no recibió mensajes de conversación.', 'GOOGLE_CLI_EMPTY_INPUT')
@@ -467,7 +470,7 @@ export function registerGoogleAccountCli(ctx: Context): void {
         })
         await relayGoogleCliLogin(login, {
           signal: session.signal,
-          notify: notice => session.notify(notice),
+          notify: (notice) => { session.notify(notice) },
           prompt: prompt => session.prompt(prompt),
         })
         session.notify({ message: 'Comprobando automáticamente los modelos y la respuesta de tu cuenta…' })
@@ -479,7 +482,7 @@ export function registerGoogleAccountCli(ctx: Context): void {
           '--input-format', 'stream-json', '--output-format', 'stream-json', '--model', first, '--sandbox', '--mode', 'default', '--disable-slash-commands',
         ], test, session.signal))
         if (verified.response?.trim() !== challenge) throw new LlmError('Antigravity respondió, pero no confirmó la recepción exacta del mensaje de prueba.', 'AUTH_UNVERIFIED')
-        await authorized.credentials.modifyRecord(GOOGLE_ACCOUNT_KEY, async () => ({
+        await authorized.credentials.modifyRecord(GOOGLE_ACCOUNT_KEY, () => Promise.resolve({
           kind: 'grant', payload: { kind: 'native-cli-session-marker', verifiedAt: new Date().toISOString() },
         }))
         session.notify({ message: 'Cuenta verificada con una llamada real. OAuth sigue en el almacén seguro del sistema.' })

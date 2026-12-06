@@ -197,13 +197,22 @@ describe.skipIf(MODE === 'record')('web e2e: durable workflow run in Chat', () =
 
   it('rebuilds the terminal record from history after reload', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-workflow-run-history'))
+    const handoff = page.locator('[data-team-sender-kind="agent"]').filter({ hasText: 'WF_CHILD_OK' })
+    const senderId = await handoff.getAttribute('data-team-sender-id')
+    const senderName = (await handoff.locator('strong').textContent())?.trim()
+    expect(senderId).toBeTruthy()
+    if (!senderName) throw new Error('The workflow handoff has no visible sender')
     await page.reload({ waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
     const workflow = page.getByRole('button', { name: /^snapshot-flow/ })
     await workflow.waitFor({ timeout: 15_000 })
     expect(await workflow.getAttribute('aria-expanded')).toBe('false')
+    expect(await handoff.getAttribute('data-team-sender-id')).toBe(senderId)
+    expect((await handoff.locator('strong').textContent())?.trim()).toBe(senderName)
     const snapshot = await captureStableAria(page, '[data-chat-flow]', scaffold.workspaceCwd)
-    await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
+    const senderLine = `- strong: ${senderName}\n`
+    expect(snapshot).toContain(senderLine)
+    await compareOrRefreshGolden(UI_EXPECTED, snapshot.replace(senderLine, '- strong: {{workflowSender}}\n'), MODE)
     await workflow.click()
     const phase = page.getByRole('button', { name: /^Run/ })
     await phase.waitFor()

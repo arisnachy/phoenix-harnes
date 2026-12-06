@@ -7,12 +7,14 @@ import type { EnsembleForecast } from './forecast-ensemble.ts'
 import type { OraclePlan, OracleFusion, OracleCalibration } from './scientific-intelligence.ts'
 import type { OracleHistoryRow } from './ledger.ts'
 type Node=Record<string,unknown>
-function clean(x:unknown,max=160):string { return String(x??'').replace(/[\x00-\x1f\x7f]/gu,' ').slice(0,max).trim()||'Sin especificar' }
+function clean(value:string|undefined,max=160):string {
+  return (value??'').replace(/[\x00-\x1f\x7f]/gu,' ').slice(0,max).trim()||'Sin especificar'
+}
 function metric(label:string,value:string,detail?:string):Node{
   return { type:'metric',label,value,...detail?{ detail }:{} }
 }
 function isOracleResearch(r:OracleResult|OracleResearch):r is OracleResearch {
-  return 'kind' in r && r.kind==='oracle_research'
+  return 'kind' in r
 }
 /**
  * Present Oracle research or a forecast as a structured result card.
@@ -51,11 +53,11 @@ export function oracleVisual(
     if(result.sources.length){
       children.push({ type:'table',columns:['Fuente','Referencia'],rows:result.sources.slice(0,8).map(s=>[clean(s.title,140),clean(s.url,300)]) })
     }
-    if((result.offTopicDropped ?? 0) > 0 || (result.failedQueries?.length ?? 0) > 0)children.push({
+    if(result.offTopicDropped > 0 || result.failedQueries.length > 0)children.push({
       type:'alert',status:'warning',
-      message:clean(`Descartadas por irrelevancia o bloqueo: ${result.offTopicDropped ?? 0}. Consultas fallidas: ${result.failedQueries?.length ?? 0}.`,300),
+      message:clean(`Descartadas por irrelevancia o bloqueo: ${result.offTopicDropped}. Consultas fallidas: ${result.failedQueries.length}.`,300),
     })
-    if(result.sourceDirectories?.length)children.push({
+    if(result.sourceDirectories.length > 0)children.push({
       type:'table',columns:['Directorio oficial o académico (sin verificar)', 'URL'],
       rows:result.sourceDirectories.map(s=>[clean(s.name,150),clean(s.url,330)]),
     })
@@ -248,7 +250,7 @@ export function oracleCalibrationVisual(result:OracleCalibration):Record<string,
       metric('Error de calibración',result.expectedCalibrationError===null?'Sin evaluar':(100*result.expectedCalibrationError).toFixed(1)+' %'),
     ] },
     ...(result.bins.length>1?[{ type:'forecast_chart',title:'Curva de fiabilidad · 45° ideal',unit:'%',axis:'category',
-      points:result.bins.map(b=>({ label:Math.round(b.forecastPercent)+' %',observed:b.observedPercent,forecast:b.forecastPercent })) }]:[]),
+      points:result.bins.map(b=>({ label:`${Math.round(b.forecastPercent)} %`,observed:b.observedPercent,forecast:b.forecastPercent })) }]:[]),
     ...(result.bins.length?[{ type:'table',columns:['Pronosticado','Observado','Casos'],
       rows:result.bins.map(b=>[b.forecastPercent.toFixed(1)+' %',b.observedPercent.toFixed(1)+' %',String(b.count)]) }]:[
       { type:'alert',status:'warning',message:'Todavía no existen resultados evaluados que permitan medir calibración.' }]),

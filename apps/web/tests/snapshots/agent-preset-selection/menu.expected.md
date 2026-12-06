@@ -1,7 +1,17 @@
 - menu:
+  - menuitem "Kira Max Kira leads focused specialists, retrieves relevant HARDNESS knowledge and integrates verified results using available Phoenix capabilities; your model selection and permissions stay in force."
   - menuitem "Standard mode Full coding agent with file editing, shell, file and web search, skills, planning, goals, subagents, and workflows.":
     - text: Standard mode Full coding agent with file editing, shell, file and web search, skills, planning, goals, subagents, and workflows.
     - img
   - menuitem "PTC mode All Standard mode capabilities, with tools exposed through the Code Mode SDK so the model can combine multi-step operations in one TypeScript program."
-  - menuitem "Minimal mode Two-tool coding agent with persistent bash and str_replace_editor."
+  - menuitem "Minimal mode Lean coding agent with persistent shell and str_replace_editor; Phoenix Living connector tools remain available so created artifacts stay connected."
   - menuitem "Creator mode Built for creating custom agent presets, with all Standard mode capabilities plus runtime inspection, plugin experiments, and preset-authoring guidance."
+  - menuitem "Kira Instant Fast replies and lightweight tools."
+  - menuitem "Kira Deep Research Deep research, sources and review."
+  - menuitem "Software engineering Programming, GitHub, architecture and tests."
+  - menuitem "Local intelligence CPU, GPU, RAM, context and accelerators."
+  - menuitem "Server and infrastructure SSH, networks, IP, services and deployments."
+  - menuitem "Healthia clinical Clinical workflows, documentation and evidence."
+  - menuitem "Data science Python, statistics and visualization."
+  - menuitem "Creativity and design Interfaces, images, applications and multimedia."
+  - menuitem "Persistent autonomy Missions and monitoring with Finix."

@@ -7,7 +7,7 @@
 - button "snapshot-flow 1 member Completed":
   - img
   - text: snapshot-flow 1 member Completed
-- strong: Solaria
+- strong: {{workflowSender}}
 - text: ϟ deepseek-v4-flash ·Internal team ·To Kira
 - paragraph: WF_CHILD_OK
 - button "Add reaction"

@@ -51,10 +51,14 @@ interface ImageSubprocessHandle {
   readonly done: Promise<{ exitCode: number | null }>
 }
 
+interface ImageInvocation {
+  argv: readonly string[]
+  windowsVerbatimArguments?: boolean
+}
+
 interface ImageSubprocessService {
   resolveExecutable(command: string, env?: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<string>
-  spawn(spec: {
-    argv: readonly string[]
+  spawn(spec: ImageInvocation & {
     cwd: string
     stdio: {
       stdin: 'ignore' | { readonly data: string }
@@ -196,6 +200,7 @@ export async function materializeGeneratedImageInWorkspace(
  */
 export function clinicalRasterPrompt(prompt: string, sourceAttached = false): string {
   const normalized = prompt.normalize('NFD').replace(/[\u0300-\u036f]/gu,'').toLowerCase()
+  // oxlint-disable-next-line @stylistic/max-len -- Keep the clinical matcher in one auditable expression.
   const clinical = /\b(?:anatom\w*|pleur\w*|pulmon\w*|pulmonary|lung\w*|neumotorax|pneumothorax|torax|thorax|thoracic|vascular\w*|irrigac\w*|arteri\w*|venos\w*|vasos?|nervi\w*|bronqui\w*|cardiac\w*|corazon|coronar\w*|ecg|ekg|histolog\w*|citolog\w*|medical|medic\w*|clinic\w*|hepatic\w*|higad\w*|esplen\w*|splen\w*|celiac\w*|aort\w*|angiograf\w*|angio.?tc|tomograf\w*|resonancia|radiograf\w*|ecograf\w*|dicom|corte\s+axial|ct\s+scan)\b/u.test(normalized)
   if (!clinical) return prompt
   const pleuralAir = /neumotorax|pneumothorax|aire\s+pleural|pleural\s+air/u.test(normalized)
@@ -967,14 +972,14 @@ function servicesOf(ctx: Context): ImageRuntimeContext {
  * @param executable - Resolved Codex launcher path.
  * @param argvTail - Static Codex arguments; visual request is sent through stdin.
  * @param platform - OS platform, injectable for Windows-specific tests.
- * @returns Safe executable-and-arguments array for subprocess.spawn.
+ * @returns Executable, arguments, and the verbatim mode required by a prequoted cmd invocation.
  */
 export function codexImageInvocation(
   executable: string,
   argvTail: readonly string[],
   platform: NodeJS.Platform = process.platform,
-): readonly string[] {
-  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(executable)) return [executable, ...argvTail]
+): ImageInvocation {
+  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(executable)) return { argv: [executable, ...argvTail] }
   // cmd expands %, ! and ^ even in quoted paths. Do not interpret these.
   if (/[\r\n"%!^]/.test(executable) || argvTail.some(arg => !/^[a-z0-9._/:=-]+$/i.test(arg))) {
     throw new Error(
@@ -983,7 +988,10 @@ export function codexImageInvocation(
   }
   // /s strips the outer quotes and keeps the quoted launcher path intact.
   const commandLine = '"' + executable + '" ' + argvTail.join(' ')
-  return [process.env.ComSpec?.trim() || 'cmd.exe', '/d', '/s', '/c', '"' + commandLine + '"']
+  return {
+    argv: [process.env.ComSpec?.trim() || 'cmd.exe', '/d', '/s', '/c', '"' + commandLine + '"'],
+    windowsVerbatimArguments: true,
+  }
 }
 /**
  * Prefer the native executable shipped by the official @openai/codex
@@ -1043,7 +1051,7 @@ async function runCodex(
   }, signal)
   const nativeOrShim = await resolveNativeCodexImageLauncher(executable)
   const handle = subprocess.spawn({
-    argv: codexImageInvocation(nativeOrShim, argvTail),
+    ...codexImageInvocation(nativeOrShim, argvTail),
     cwd,
     stdio: {
       stdin: stdin === undefined ? 'ignore' : { data: stdin },
@@ -1111,7 +1119,8 @@ export function latestClinicalSourceReference(
     if (event?.type !== 'user/message' || typeof event.data !== 'object' || event.data === null) continue
     const msg = event.data as { source?: { kind?: string }; content?: readonly ContentBlock[] }
     if (msg.source?.kind !== 'user' || !Array.isArray(msg.content)) continue
-    const picture = msg.content.find(item =>
+    const blocks: readonly ContentBlock[] = msg.content
+    const picture = blocks.find(item =>
       item.type === 'image' && item.attachment.name !== 'referencia-original-del-usuario.webp')
     return picture?.type === 'image' ? picture.attachment : undefined
   }
@@ -1127,6 +1136,7 @@ export function latestClinicalSourceReference(
 export function requestsMedicalSourceFidelity(requestText: string, visualPrompt: string): boolean {
   if (clinicalRasterPrompt(visualPrompt) === visualPrompt) return false
   const text = requestText.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()
+  // oxlint-disable-next-line @stylistic/max-len -- Keep the source-reference matcher in one expression.
   return /\b(?:adjunt\w*|estudio|tomografia|radiografia|resonancia|captura|referencia|original|esta\s+imagen|este\s+corte|igual\s+a|igual\s+que|fiel\s+a|basad[ao]\s+en|a\s+partir\s+de|segun\s+(?:la|el)|source|reference|attached|scan|study|provided\s+image)\b/u.test(text)
 }
 
@@ -1152,6 +1162,7 @@ function latestUserText(events: readonly { type: string; data: unknown }[]): str
  */
 export function requestsProfileLikeness(text: string): boolean {
   const normalized = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/gu, '')
+  // oxlint-disable-next-line @stylistic/max-len -- Keep the first-person matcher in one expression.
   const firstPerson = /\b(?:mia|mio|mi (?:foto|imagen|retrato|selfie)|conmigo|de mi (?:cara|rostro|persona|en|como)|yo en|salga yo|aparezca yo|mi cara|mi rostro)\b/u
   const englishFirstPerson = /\b(?:of me|myself|my face)\b/u
   return /\b(?:foto|imagen|iagen|imgen|retrato|selfie|photograph|image|portrait)\b/u.test(normalized)
@@ -1409,7 +1420,10 @@ function teamText(value: unknown, max: number): value is string {
  * @param members - Team members whose kinds must match the returned names.
  * @returns Validated names keyed by member kind.
  */
-export function parseLivingTeamNameSuggestions(raw: string, members: readonly { kind: string }[]): { names: { kind: string; name: string }[] } {
+export function parseLivingTeamNameSuggestions(
+  raw: string,
+  members: readonly { kind: string }[],
+): { names: { kind: string; name: string }[] } {
   const cleaned = raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/iu, '').replace(/\s*\x60\x60\x60$/u, '')
   const parsed: unknown = JSON.parse(cleaned)
   if (typeof parsed !== 'object' || parsed === null || !('names' in parsed) || !Array.isArray(parsed.names)) {
@@ -1432,14 +1446,17 @@ export function parseLivingTeamNameSuggestions(raw: string, members: readonly { 
   return { names }
 }
 /** Calls Codex only after an explicit user action; never changes runtime slots. */
-async function proposeLivingTeamNames(ctx: Context, payload: unknown, signal: AbortSignal): Promise<{ names: { kind: string; name: string }[] }> {
+async function proposeLivingTeamNames(
+  ctx: Context, payload: unknown, signal: AbortSignal,
+): Promise<{ names: { kind: string; name: string }[] }> {
   if (typeof payload !== 'object' || payload === null || !('members' in payload)
     || !Array.isArray(payload.members) || ![1,21].includes(payload.members.length)) {
     throw new Error('Se requiere un agente o los 21 miembros del equipo.')
   }
   const members: { kind: string; name: string; specialty: string }[] = []
   const seen = new Set<string>()
-  for (const row of payload.members) {
+  const candidates: readonly unknown[] = payload.members
+  for (const row of candidates) {
     if (typeof row !== 'object' || row === null
       || !('kind' in row) || typeof row.kind !== 'string' || !LIVING_TEAM_IDS.has(row.kind)
       || seen.has(row.kind) || !('name' in row) || !teamText(row.name, 48)
@@ -1475,7 +1492,9 @@ async function proposeLivingTeamNames(ctx: Context, payload: unknown, signal: Ab
 }
 /** One generated team portrait, with optional explicit source image for improvement. */
 async function generateLivingTeamPortrait(ctx: Context, payload: unknown, signal: AbortSignal): Promise<{
-  provider:'codex'; image:string; mediaType:string
+  provider: 'codex'
+  image: string
+  mediaType: string
 }> {
   if (typeof payload !== 'object' || payload === null
     || !('kind' in payload) || typeof payload.kind !== 'string' || !LIVING_TEAM_IDS.has(payload.kind)
@@ -1495,7 +1514,7 @@ async function generateLivingTeamPortrait(ctx: Context, payload: unknown, signal
   const dir = reference === undefined ? undefined : await mkdtemp(join(tmpdir(), 'phoenix-team-avatar-'))
   try {
     const originalPath = dir === undefined ? undefined : join(dir,'original.webp')
-    if (originalPath !== undefined && reference !== undefined) await writeFile(originalPath,reference,{flag:'wx'})
+    if (originalPath !== undefined && reference !== undefined) await writeFile(originalPath,reference,{ flag:'wx' })
     const prompt = [
       'Create ONE premium original square 1024x1024 fictional science-fiction team member portrait for the PHOENIX Living Team.',
       'The individual is an AI persona, NOT the end user. Show a centered memorable face and shoulders, sophisticated futuristic clothing,',
@@ -1509,7 +1528,7 @@ async function generateLivingTeamPortrait(ctx: Context, payload: unknown, signal
       'Only one person, no text, watermark, logos, letters or interface mockups.',
     ].join(' ')
     const image = await generateWithCodexProvider(
-      ctx,{prompt,size:'1024x1024',quality:'high'},prompt,signal,originalPath,
+      ctx,{ prompt,size:'1024x1024',quality:'high' },prompt,signal,originalPath,
     )
     const stored = await servicesOf(ctx).attachments.readImage(image.attachment,signal)
     if (stored.data.length === 0 || stored.data.length > 15*1024*1024) {
@@ -1517,7 +1536,7 @@ async function generateLivingTeamPortrait(ctx: Context, payload: unknown, signal
     }
     return { provider:'codex', image:Buffer.from(stored.data).toString('base64'),
       mediaType:stored.ref.mediaType }
-  } finally { if (dir !== undefined) await rm(dir,{recursive:true,force:true}) }
+  } finally { if (dir !== undefined) await rm(dir,{ recursive:true,force:true }) }
 }
 
 /**

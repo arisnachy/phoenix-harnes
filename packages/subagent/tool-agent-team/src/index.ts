@@ -20,6 +20,8 @@ import {
   teamLanguageInstruction,
 } from '@phoenix-ai/dsh-agent-team'
 import type { TeamMemberView } from '@phoenix-ai/dsh-agent-team'
+import type {} from '@phoenix-ai/dsh-agent-presets/types'
+import { scopeChainOf, scopeOf } from '@phoenix-ai/dsh-scope'
 import { foldRequestHeader } from '@phoenix-ai/dsh-session'
 import { defineTool } from '@phoenix-ai/dsh-tools'
 import type { InferValue, ValueSchemaSpec } from '@phoenix-ai/dsh-tools'
@@ -90,7 +92,7 @@ export function fenixConsultableEvidence(
   const turnStart = events.findLastIndex(event => event.type === 'turn/start')
   if (turnStart < 0) return undefined
   const relevant = events.slice(turnStart + 1)
-  const peer = relevant.findLast(event => {
+  const peer = relevant.findLast((event) => {
     if (event.type !== 'user/message') return false
     const source = (event.data as { source?: { kind?: string; messageId?: string } }).source
     return source?.kind === 'team-message' && source.messageId === evidenceId
@@ -106,7 +108,9 @@ export function fenixConsultableEvidence(
   if (evidence.length < 20) return undefined
   // Explicitly successful outcomes are not negative evidence. Require an
   // auditable risk signal; never call a model just to classify a message.
+  // oxlint-disable-next-line @stylistic/max-len -- Keep the bilingual resolved-evidence matcher together.
   if (/(?:sin\s+(?:errores|fallos|problemas)|no\s+(?:hay|hubo|existen?)\s+(?:errores|fallos|problemas)|ning[uú]n\s+(?:error|fallo|problema)|no\s+(?:errors|issues)|all\s+tests?\s+pass|(?:issue|bug)\s+(?:is\s+)?resolved|(?:error|fallo)\s+(?:ya\s+)?(?:corregido|resuelto))/iu.test(evidence)) return undefined
+  // oxlint-disable-next-line @stylistic/max-len -- Keep the bilingual blocker-evidence matcher together.
   if (!/(?:contradic|incompatib|discrepan|conflict|inconsisten|mismatch|fall[aoó]|failed|failure|error|bug|blocked|bloquead|incomplet|missing|faltan?|omisi[oó]n|riesgo|risk|regresi[oó]n|regression|no\s+cumple|does\s+not\s+meet)/iu.test(evidence)) return undefined
   return evidence.slice(0, 900)
 }
@@ -138,44 +142,46 @@ export function eclipseTeamAssignmentPrompt(planBrief:string|undefined,assignmen
  * on the Lead vision route until secure attachment transfer is implemented.
  */
 export function eclipseDelegationNeedsSourceImage(
-  events:readonly {readonly type:string;readonly data:unknown}[],
+  events:readonly { readonly type:string;readonly data:unknown }[],
   assignment:string,
 ):boolean {
   const start=events.findLastIndex(event=>event.type==='turn/start')
   if(start<0)return false
-  const human=events.slice(start+1).filter(event=>{
+  const human=events.slice(start+1).filter((event)=>{
     if(event.type!=='user/message')return false
-    const data=event.data as {readonly source?:{readonly kind?:string}}
+    const data=event.data as { readonly source?:{ readonly kind?:string } }
     return data.source?.kind==='user'
   })
   const blocks=human.flatMap(event=>(event.data as {
-    readonly content?:readonly {readonly type?:string;readonly text?:string}[]
+    readonly content?:readonly { readonly type?:string;readonly text?:string }[]
   }).content??[])
   const currentImage=blocks.some(b=>b.type==='image')
   const request=blocks.filter(b=>b.type==='text').map(b=>b.text??'').join(' ')
   // Current-turn specialists do not receive pixels; neither do fresh children
   // get earlier uploaded images just because the user says "la misma TC".
-  const prior=events.slice(0,start).findLast(event=>{
+  const prior=events.slice(0,start).findLast((event)=>{
     if(event.type!=='user/message')return false
     const data=event.data as {
-      readonly source?:{readonly kind?:string}
-      readonly content?:readonly {readonly type?:string}[]
+      readonly source?:{ readonly kind?:string }
+      readonly content?:readonly { readonly type?:string }[]
     }
     return data.source?.kind==='user'
       && data.content?.some(block=>block.type==='image')===true
   })
   const previousImageReferenced=prior!==undefined
+    // oxlint-disable-next-line @stylistic/max-len -- Keep the attachment-reference matcher together.
     && /(?:imagen|captura|foto|placa|tomograf|\btac\b|\bct\b|estudio|lesi[oó]n|apendic|mism[ao]|anterio|adjunt|subid|gemelo|hiperrealista)/iu.test(
       request+' '+assignment)
   if(!currentImage&&!previousImageReferenced)return false
   const priorText=prior===undefined?'':((prior.data as {
-    readonly content?:readonly {readonly type?:string;readonly text?:string}[]
+    readonly content?:readonly { readonly type?:string;readonly text?:string }[]
   }).content??[]).filter(x=>x.type==='text').map(x=>x.text??'').join(' ')
   const medical=isClinicalVisualTurn(request)||isClinicalVisualTurn(assignment)
     || (previousImageReferenced&&isClinicalVisualTurn(priorText))
   if(!medical)return false
   // Distinguish reading/rendering the CURRENT patient image from independent
   // tasks like looking up public documentation or testing a pure function.
+  // oxlint-disable-next-line @stylistic/max-len -- Keep the source-image action matcher together.
   return /(?:analiz|interpret|diagnostica(?:r|ndo|da|do)?|identific|detect|localiz|segment|reconstru|lectura|leer|read|inspect|classif|extraer|transcrib|describ|visualiz|dibuj|gener|crea|render|modelo|model|gemelo|ilustr|imagen|image|tomograf|radiograf|ecg|ekg|citolog|histolog|lesi[oó]n|anatom[ií])/iu.test(assignment)
 }
 
@@ -231,9 +237,9 @@ function chooseFinixWorker(description: string, occupied: readonly string[], req
   const normalized = requested?.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
   const preferred = normalized !== undefined && Object.hasOwn(FINIX_VOICES, normalized) ? normalized
     : /verif|test|audit|seguridad|prueba|quality|risk/u.test(text) ? 'pipa'
-    : /program|código|code|implement|bug|engineer|repar/u.test(text) ? 'timo'
-    : /diseñ|design|creativ|visual|ux/u.test(text) ? 'milo'
-    : /investig|research|source|fuente|science|ciencia|buscar/u.test(text) ? 'lulu' : 'nubi'
+      : /program|código|code|implement|bug|engineer|repar/u.test(text) ? 'timo'
+        : /diseñ|design|creativ|visual|ux/u.test(text) ? 'milo'
+          : /investig|research|source|fuente|science|ciencia|buscar/u.test(text) ? 'lulu' : 'nubi'
   return [preferred, ...Object.keys(FINIX_VOICES)].find(name => !occupied.includes(name))
 }
 const FINIX_COLLABORATION = 'The user selected Finix Team. When the human explicitly addresses @lulu/@Lulú, @timo, @nubi, @milo or @pipa, reuse that actual specialist through followup_task, or spawn the named specialist if no durable member exists. Never impersonate that specialist in the Lead response. Use the real peer result and stop when the assignment is complete. The lead presents as Finix (masculine), with actual specialists Lulú, Timo, Nubi, Milo and Pipa. Use the existing real Agent Teams tools and authority, not role-play. Assign only necessary independent scopes, exchange useful peer messages by name, challenge evidence respectfully, ask specific questions, coordinate dependencies, and close the loop on verified handoffs. Friendly humor, witty teasing and light sarcasm are welcome when grounded in actual work; never create extra turns for banter, fake a peer message, invent emotions or mock the user. Be sober for clinical, sensitive and safety-critical work. Stop all unnecessary work and chatter when the mission is complete. Kira remains the underlying coordinator authority; do not change permissions or model budgets.'
@@ -670,7 +676,9 @@ function install(agent: Agent, ctx: Context, config: Required<Config>): () => vo
           .filter(member => member.role === 'teammate')
           .map(member => member.name)
         const finix = finixSelected(agent.session.events)
-        const memberName = finix ? chooseFinixWorker(args.description, occupiedNames, args.name) : args.name ?? selectTeamPersonaName(args.description, occupiedNames)
+        const memberName = finix
+          ? chooseFinixWorker(args.description, occupiedNames, args.name)
+          : args.name ?? selectTeamPersonaName(args.description, occupiedNames)
         if (memberName === undefined) throw new TeamError('All Finix specialists are assigned; reuse an existing teammate.', 'TEAM_MEMBER_LIMIT')
         if (eclipse?.maxTeammates !== undefined && occupiedNames.length >= eclipse.maxTeammates) {
           throw new TeamError(
@@ -1028,7 +1036,15 @@ function install(agent: Agent, ctx: Context, config: Required<Config>): () => vo
   }
 }
 
-/** Install Team tools in every live or subsequently published Team member scope. */
+// Registrations live in the exact agent scope. A preset switch can run either
+// listener first, so make the previous disposer available to the new owner.
+const teamToolOwners = new WeakMap<Agent, () => void>()
+
+/**
+ * Install Team tools for agents that belong to this composition.
+ * @param ctx - The standing preset or global plugin context.
+ * @param config - The model and delegation profiles for this composition.
+ */
 export function apply(ctx: Context, config: Config = {}): void {
   const resolved: Required<Config> = {
     freshProvider: config.freshProvider ?? 'spawn',
@@ -1040,22 +1056,38 @@ export function apply(ctx: Context, config: Config = {}): void {
     throw new Error(`defaultModelProfile "${resolved.defaultModelProfile}" is not declared in modelProfiles`)
   }
   const installed = new Map<Agent, () => void>()
+  const ownerScope = scopeOf(ctx)
   const maybeInstall = (agent: Agent): void => {
+    if (ownerScope !== undefined && !scopeChainOf(scopeOf(agent.ctx)).includes(ownerScope)) {
+      installed.get(agent)?.()
+      return
+    }
     if (installed.has(agent)) return
     const membership = ctx.agentTeams.tryMembership(agent)
     const parentId = agent.session.header.parentSession
     if (membership === undefined && (agent.session.header.origin !== 'subagent' || parentId === undefined || ctx.agents.get(parentId) === undefined)) return
+    teamToolOwners.get(agent)?.()
     const chat = installChatTools(agent, ctx)
     try {
       const team = membership === undefined ? undefined : install(agent, ctx, resolved)
-      installed.set(agent, () => { team?.(); chat() })
+      const dispose = (): void => {
+        team?.()
+        chat()
+        installed.delete(agent)
+        teamToolOwners.delete(agent)
+      }
+      installed.set(agent, dispose)
+      teamToolOwners.set(agent, dispose)
     } catch (error) { chat(); throw error }
   }
   for (const agent of ctx.agents.list()) maybeInstall(agent)
   ctx.on('agent/created', ({ agent }) => { maybeInstall(agent) })
+  ctx.on('agent-preset/selected', (sessionId) => {
+    const agent = ctx.agents.get(sessionId)
+    if (agent !== undefined) maybeInstall(agent)
+  })
   ctx.on('agent/disposed', ({ agent }) => {
     installed.get(agent)?.()
-    installed.delete(agent)
   })
   ctx.effect(() => () => {
     for (const dispose of installed.values()) dispose()

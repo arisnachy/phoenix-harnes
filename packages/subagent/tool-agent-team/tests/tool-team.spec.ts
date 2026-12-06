@@ -13,7 +13,7 @@ import {
   createUserMessage,
   type LlmModelReasoningInfo,
 } from '@phoenix-ai/dsh-llm'
-import { scopeOf } from '@phoenix-ai/dsh-scope'
+import { bindScopeParent, createScope, scopeOf } from '@phoenix-ai/dsh-scope'
 import { SessionId } from '@phoenix-ai/dsh-session'
 import SessionProjections from '@phoenix-ai/dsh-session-projection'
 import JsonlSessionPersistence from '@phoenix-ai/dsh-session-persistence-jsonl'
@@ -125,6 +125,38 @@ async function waitNoAgent(ctx: Context, id: SessionId): Promise<void> {
 }
 
 describe('dsh-tool-team', () => {
+  it('follows a blank agent across standing presets with and without Team tools', async () => {
+    const { ctx, lead, fiber } = await setup([])
+    await fiber.dispose()
+    const agentScope = scopeOf(lead.ctx)
+    if (agentScope === undefined) throw new Error('expected a scoped agent')
+    const standard = {}
+    const kiraMax = {}
+    const minimal = {}
+    const binding = bindScopeParent(agentScope, standard)
+    const standardScope = createScope(ctx, standard)
+    const kiraMaxScope = createScope(ctx, kiraMax)
+    try {
+      await standardScope.ctx.plugin(toolTeam)
+      await kiraMaxScope.ctx.plugin(toolTeam)
+      for (const [key, preset, count] of [
+        [kiraMax, 'kira-max', 1],
+        [standard, 'standard', 1],
+        [minimal, 'minimal', 0],
+        [kiraMax, 'kira-max', 1],
+      ] as const) {
+        binding.rebind(key)
+        ctx.emit('agent-preset/selected', lead.id, preset)
+        const prompt = await assembly(ctx, lead)
+        expect(prompt.sections.filter(section => section.name === 'team:language-lock')).toHaveLength(count)
+        expect(prompt.tools.filter(tool => tool.name === 'spawn_teammate')).toHaveLength(count)
+      }
+    } finally {
+      await kiraMaxScope.dispose()
+      await standardScope.dispose()
+    }
+  })
+
   it('installs the complete scoped schema and shared-checkout policy for roots and teammates', async () => {
     const { ctx, lead } = await setup(['hang'])
     const leadAssembly = await assembly(ctx, lead)

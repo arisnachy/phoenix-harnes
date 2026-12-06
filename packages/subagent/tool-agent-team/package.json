@@ -34,8 +34,10 @@
   "peerDependencies": {
     "@phoenix-ai/cordis": "workspace:^",
     "@phoenix-ai/dsh-agent": "workspace:^",
+    "@phoenix-ai/dsh-agent-presets": "workspace:^",
     "@phoenix-ai/dsh-agent-team": "workspace:^",
     "@phoenix-ai/dsh-invariants": "workspace:^",
+    "@phoenix-ai/dsh-scope": "workspace:^",
     "@phoenix-ai/dsh-session": "workspace:^",
     "@phoenix-ai/dsh-system-prompt": "workspace:^",
     "@phoenix-ai/dsh-tools": "workspace:^"
@@ -45,6 +47,7 @@
     "@phoenix-ai/dsh-agent": "workspace:^",
     "@phoenix-ai/dsh-agent-loop": "workspace:^",
     "@phoenix-ai/dsh-agent-loop-testkit": "workspace:^",
+    "@phoenix-ai/dsh-agent-presets": "workspace:^",
     "@phoenix-ai/dsh-agent-team": "workspace:^",
     "@phoenix-ai/dsh-invariants": "workspace:^",
     "@phoenix-ai/dsh-scope": "workspace:^",
