@@ -1,5 +1,6 @@
 import type { LocalContextCalibration, LocalModelCatalogEntry } from './types.js'
 import { comparableOllamaTag, type OllamaDiscoveredModel } from './catalog.js'
+import { isToolCalibration } from './tool-calibration.js'
 
 const GiB = 1024 ** 3
 type Sample = LocalContextCalibration['samples'][number]
@@ -31,6 +32,7 @@ export function isContextCalibration(value: unknown): value is LocalContextCalib
     && p.samples.every(s => s !== null && typeof s === 'object' && positive(s.context) && positive(s.bytes)
       && nonnegative(s.vramBytes) && s.vramBytes <= s.bytes && nonnegative(s.freeRam)
       && s.context <= (p.nativeContext ?? 0))
+    && (p.tools === undefined || isToolCalibration(p.tools))
     && (p.maxAllocated === 0 || p.samples.some(s => s.context === p.maxAllocated))
     && (p.safeContext === 0 || p.samples.some(s => s.context === p.safeContext && s.freeRam >= 2 * GiB))
 }
