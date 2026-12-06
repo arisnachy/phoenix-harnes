@@ -96,6 +96,21 @@ describe('Finix output', () => {
     expect(view.queryByText('Próxima ejecución pendiente')).toBeNull()
     expect(view.getByText('Resultado anterior').closest('article')?.querySelector('time')).toBeNull()
   })
+  it('opens Finix missions without sending a chat message', () => {
+    const listener = vi.fn<(event: Event) => void>()
+    const submitMessage = vi.fn(async () => {})
+    window.addEventListener('phoenix:open-task-center', listener)
+    try {
+      const view = render(<CompanionDock open onToggle={vi.fn()} composerSession="finix-missions" submitMessage={submitMessage} />)
+      fireEvent.click(view.getByRole('button', { name: 'Misiones de Finix' }))
+      expect(listener).toHaveBeenCalledOnce()
+      expect(listener.mock.calls[0]?.[0]).toMatchObject({ detail: 'companion' })
+      expect(submitMessage).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('phoenix:open-task-center', listener)
+    }
+  })
+
   it('reads actual output and shows the shared-input instruction', async () => {
     const loadOutput = vi.fn(async () => [{ id:'1',title:'Hola',status:'completed',recentHistory:[{ status:'completed',summary:'Hola, soy Finix' }] }])
     const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)

@@ -43,6 +43,7 @@
 .composerRow textarea:focus-visible, .composerRow button:focus-visible { outline: 2px solid var(--dsw-specific-phoenix-accent, #ef5c20); outline-offset: 1px; }
 .composerReceipt { margin: 0; font-size: 11px; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .composerReceipt[role='alert'] { color: var(--dsw-alias-label-primary); }
+.missions { justify-self: start; font-size: 11px; }
 .hint { margin: 0; font-size: 10px; line-height: 1.4; color: var(--dsw-alias-label-secondary); }
 .nameForm { display: flex; align-items: end; gap: 6px; padding: 8px 11px; font-size: 11px; }
 .nameForm label { display: grid; gap: 3px; flex: 1; min-width: 0; }

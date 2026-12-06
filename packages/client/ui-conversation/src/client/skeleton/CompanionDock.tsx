@@ -310,6 +310,10 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
             {sending ? '…' : '↑'}
           </button>
         </div>
+        <button type="button" className={`${css.rename} ${css.missions}`}
+          onClick={() => { window.dispatchEvent(new CustomEvent('phoenix:open-task-center', { detail: 'companion' })) }}>
+          Misiones de Finix
+        </button>
         <p className={css.hint}>{composerSession === undefined ? 'Selecciona un espacio y una conversación.' : 'También desde el input principal con @finix-local · misión: objetivo'}</p>
       </form>
     </section>}

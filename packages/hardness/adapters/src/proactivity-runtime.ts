@@ -686,6 +686,10 @@ function installProactivityRpc(connection: HostConnectionHandle,
       // content therefore never crosses the browser transport ahead of time.
       const tasks = await engine.list()
       if (endpoint === 'list') return { ok: true, value: tasks.map(taskView) }
+      if (endpoint === 'finix-missions') {
+        return { ok: true, value: tasks.filter(task => task.executionPolicy === 'companion-local'
+          && task.finixRequestText === undefined).map(taskView) }
+      }
       if (endpoint === 'finix-output') {
         const sessionId = parseFinixFeedScope(input)
         const scoped = tasks.filter(task => task.executionPolicy === 'companion-resident'

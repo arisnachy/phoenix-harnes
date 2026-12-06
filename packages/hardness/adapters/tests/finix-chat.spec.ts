@@ -283,6 +283,9 @@ it('admits concurrent browser retries as one Finix message without merging sessi
     }))
     expect(await dispatch('finix-output', { sessionId: 'session-b' })).toMatchObject({ ok: true, value: [other.value] })
     expect(await dispatch('finix-output', {})).toEqual({ ok: true, value: [] })
+    expect(await dispatch('finix-missions', {})).toMatchObject({
+      ok: true, value: [expect.objectContaining({ id: recurring.value.id, status: 'paused', executionPolicy: 'companion-local' })],
+    })
     for (let i = 0; i < 196; i++) {
       await engine.create(parseFinixChat({ sessionId: 'session-a', instruction: 'Tarea de prueba ' + i }))
     }
