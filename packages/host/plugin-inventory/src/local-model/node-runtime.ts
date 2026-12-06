@@ -542,6 +542,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     listOllamaModels: listInstalledOllamaModels,
     inspectOllamaModel: inspectSelectedOllamaModel,
     warmOllamaContext,
+    automaticContextCalibration: true,
     contextCalibrationKey: ollamaCalibrationKey,
     calibrateOllamaContext: (model, key, signal) => runContextCalibration(model, key, signal, {
       freeMemory: freemem, totalMemory: totalmem,
