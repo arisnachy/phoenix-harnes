@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { ScheduledMissionScope } from './mission-scope.ts'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -77,6 +77,8 @@ export interface ProactivityTask {
   readonly finixRequestText?: string
   /** Retry identity for a single direct Finix submission, scoped to its session. */
   readonly finixAttemptId?: string
+  /** Original interval submission receipt, independent from later mission edits. */
+  readonly finixMissionAttempt?: { readonly id: string; readonly fingerprint: string }
   readonly status: ProactivityTaskStatus
   readonly history: readonly ProactivityHistoryEntry[]
 }
@@ -324,6 +326,7 @@ function addCalendar(
 function cloneTask(task: ProactivityTask): ProactivityTask {
   return { ...task, recurrence: { ...task.recurrence },
     ...(task.missionScope === undefined ? {} : { missionScope: { ...task.missionScope } }),
+    ...(task.finixMissionAttempt === undefined ? {} : { finixMissionAttempt: { ...task.finixMissionAttempt } }),
     history: task.history.map(entry => ({ ...entry })) }
 }
 
@@ -422,6 +425,18 @@ function parseTask(raw: unknown): ProactivityTask {
   const finixAttemptId = raw.finixAttemptId
   if (finixAttemptId !== undefined && (!isFinixAttemptId(finixAttemptId)
     || finixRequestText === undefined || raw.delivery !== 'work')) throw new Error('invalid Finix attempt ID')
+  let finixMissionAttempt: ProactivityTask['finixMissionAttempt']
+  const missionReceipt = raw.finixMissionAttempt
+  if (missionReceipt !== undefined) {
+    if (!isRecord(missionReceipt) || !isFinixAttemptId(missionReceipt.id)
+      || typeof missionReceipt.fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(missionReceipt.fingerprint)
+      || finixAttemptId !== undefined || finixRequestText !== undefined || raw.createdBy !== 'user'
+      || raw.visibility !== 'visible' || typeof raw.targetAgentId !== 'string'
+      || raw.executionPolicy !== 'companion-local' || raw.delivery !== 'work') {
+      throw new Error('invalid recurring Finix attempt')
+    }
+    finixMissionAttempt = { id: missionReceipt.id, fingerprint: missionReceipt.fingerprint }
+  }
   if (raw.revealAt !== undefined && typeof raw.revealAt !== 'string') throw new Error('invalid revealAt')
   if (raw.preparationInstruction !== undefined && typeof raw.preparationInstruction !== 'string') throw new Error('invalid preparationInstruction')
   if (raw.prepareLeadMs !== undefined && typeof raw.prepareLeadMs !== 'number') throw new Error('invalid prepareLeadMs')
@@ -470,6 +485,7 @@ function parseTask(raw: unknown): ProactivityTask {
     ...(raw.attentionText === undefined ? {} : { attentionText: boundedNonEmpty(raw.attentionText, 'attentionText', 320) }),
     ...(finixRequestText === undefined ? {} : { finixRequestText: boundedNonEmpty(finixRequestText, 'Finix request text', 6000) }),
     ...(finixAttemptId === undefined ? {} : { finixAttemptId }),
+    ...(finixMissionAttempt === undefined ? {} : { finixMissionAttempt }),
     status: raw.status,
     history: parseHistory(raw.history),
   }
@@ -662,19 +678,30 @@ export class ProactivityEngine {
           : { ...recurrence }
       if (input.executionPolicy === 'companion-local' && (input.delivery !== 'work' || input.condition !== undefined)) throw new Error('companion-local requires private work without a condition watch')
       if (input.executionPolicy === 'companion-resident' && (input.createdBy !== 'system' || input.delivery !== 'work' || input.condition !== undefined || input.preparationInstruction !== undefined)) throw new Error('invalid companion-resident policy')
-      const direct = options.browserAdmission === 'finix-chat' && input.createdBy === 'user'
-        && input.executionPolicy === 'companion-local' && input.targetAgentId !== undefined
-        && (input.visibility ?? 'visible') === 'visible' && normalizedRecurrence.kind === 'once'
+      const finixBrowser = options.browserAdmission === 'finix-chat' && input.createdBy === 'user'
+        && input.executionPolicy === 'companion-local' && input.delivery === 'work'
+        && input.targetAgentId !== undefined && (input.visibility ?? 'visible') === 'visible'
+      const direct = finixBrowser && normalizedRecurrence.kind === 'once'
+      const recurring = finixBrowser && normalizedRecurrence.kind === 'interval' ? normalizedRecurrence : undefined
       const finixAttemptId = options.finixAttemptId
-      if (finixAttemptId !== undefined && (!direct || !isFinixAttemptId(finixAttemptId))) {
+      if (finixAttemptId !== undefined && ((!direct && recurring === undefined) || !isFinixAttemptId(finixAttemptId))) {
         throw new Error('invalid Finix attempt ID')
       }
       const finixRequestText = direct ? boundedNonEmpty(input.instruction, 'Finix request text', 6000) : undefined
+      const finixMissionAttempt = finixAttemptId === undefined || recurring === undefined ? undefined : {
+        id: finixAttemptId,
+        fingerprint: createHash('sha256')
+          .update(JSON.stringify([recurring.everyMs, boundedNonEmpty(input.instruction, 'Finix mission text', 6000)]))
+          .digest('hex'),
+      }
       if (finixAttemptId !== undefined) {
         const previous = snapshot.tasks.find(candidate => candidate.targetAgentId === input.targetAgentId
-          && candidate.finixAttemptId === finixAttemptId)
+          && (candidate.finixAttemptId === finixAttemptId || candidate.finixMissionAttempt?.id === finixAttemptId))
         if (previous !== undefined) {
-          if (previous.finixRequestText !== finixRequestText) throw new Error('Finix attempt ID belongs to a different message')
+          const matches = finixMissionAttempt === undefined
+            ? previous.finixAttemptId === finixAttemptId && previous.finixRequestText === finixRequestText
+            : previous.finixMissionAttempt?.fingerprint === finixMissionAttempt.fingerprint
+          if (!matches) throw new Error('Finix attempt ID belongs to a different message')
           return cloneTask(previous)
         }
       }
@@ -709,7 +736,8 @@ export class ProactivityEngine {
         ...(input.attentionPriority === undefined ? {} : { attentionPriority: input.attentionPriority }),
         ...(input.attentionText === undefined ? {} : { attentionText: boundedNonEmpty(input.attentionText, 'attentionText', 320) }),
         ...(finixRequestText === undefined ? {} : { finixRequestText }),
-        ...(finixAttemptId === undefined ? {} : { finixAttemptId }),
+        ...(!direct || finixAttemptId === undefined ? {} : { finixAttemptId }),
+        ...(finixMissionAttempt === undefined ? {} : { finixMissionAttempt }),
         status: 'scheduled',
         history: [],
       }

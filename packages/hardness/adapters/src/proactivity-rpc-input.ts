@@ -140,7 +140,7 @@ export function parseFinixChat(input: unknown, now = Date.now()): CreateProactiv
     runAt: new Date(now).toISOString(), createdBy: 'user', targetAgentId: sessionId,
     executionPolicy: 'companion-local', delivery: 'work', attentionMode: 'result',
     visibility: 'visible', catchUp: 'latest',
-    ...(mission || attemptId === undefined ? {} : { finixAttemptId: attemptId }) }
+    ...(attemptId === undefined ? {} : { finixAttemptId: attemptId }) }
 }
 
 /**

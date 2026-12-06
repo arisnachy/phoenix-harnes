@@ -20,7 +20,7 @@ describe('Finix direct chat admission', () => {
     expect(() => parseFinixChat({ sessionId:'session-1',instruction:' ' })).toThrow()
     expect(() => parseFinixChat({ sessionId: 'session-1', instruction: 'Hola', attemptId: '123' })).toThrow()
     expect(parseFinixChat({ sessionId: 'session-1', instruction: 'misión: revisar', attemptId: 'a'.repeat(32) }))
-      .not.toHaveProperty('finixAttemptId')
+      .toHaveProperty('finixAttemptId', 'a'.repeat(32))
   })
 })
 
@@ -350,6 +350,37 @@ it('reuses the same direct submission after a lost receipt, completion and resta
     const anotherSession = await send(restarted, 'other-session', 'Prepare a local summary', key)
     expect(anotherSession.id).not.toBe(accepted.id)
     expect(await restarted.list()).toHaveLength(3)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('does not recreate a cancelled recurring mission when the original receipt is retried after restart', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'finix-recurring-retry-'))
+  const file = join(root, 'tasks.json')
+  const execute = vi.fn(async () => ({ summary: 'Synthetic local result' }))
+  const openEngine = () => new ProactivityEngine(new JsonProactivityStore(file), { execute })
+  const send = (engine: ProactivityEngine, instruction: string, attemptId: string) => {
+    const { finixAttemptId, ...input } = parseFinixChat({ sessionId: 'recurring-retry', instruction, attemptId })
+    return engine.create(input, {
+      browserAdmission: 'finix-chat',
+      ...(finixAttemptId === undefined ? {} : { finixAttemptId }),
+    })
+  }
+  const original = 'misión cada 6 horas: revisar un informe'
+  const retryId = '4'.repeat(32)
+  try {
+    const initial = openEngine()
+    const first = await send(initial, original, retryId)
+    await initial.cancel(first.id)
+    const restarted = openEngine()
+    expect(await send(restarted, original, retryId)).toMatchObject({ id: first.id, status: 'cancelled' })
+    await expect(send(restarted, 'misión cada 8 horas: revisar un informe', retryId)).rejects.toThrow('different message')
+    await expect(send(restarted, 'revisar un informe', retryId)).rejects.toThrow('different message')
+    await restarted.runDue(new Date(Date.now() + 1000))
+    expect(execute).not.toHaveBeenCalled()
+    const deliberate = await send(restarted, original, '5'.repeat(32))
+    expect(deliberate.id).not.toBe(first.id)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
