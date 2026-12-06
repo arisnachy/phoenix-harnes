@@ -444,6 +444,54 @@ describe('LocalModelRuntimeManager', () => {
     expect(dependencies.probeOllamaModel).not.toHaveBeenCalled()
   })
 
+  it('retains a newer selected context observation when an older catalog scan completes', async () => {
+    const tag = 'hf.co/fixture/qwen35:catalog-race'
+    const id = `ollama:${tag}`
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const cold = { tag, sizeBytes: 3_000_000_000, estimatedRamBytes: 4_000_000_000,
+      contextWindow: 4096, maxTokens: 512, nativeContextWindow: 262_144 }
+    const cached = { ...cold, contextWindow: 20_480, maxTokens: 2048,
+      residentBytes: 4_000_000_000, residentContextWindow: 16_384 }
+    const scan = Promise.withResolvers<(typeof cached | typeof cold)[]>()
+    dependencies.listOllamaModels = vi.fn(async () => scan.promise)
+    dependencies.inspectOllamaModel = vi.fn(async () => cold)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const refresh = manager.refreshCatalog()
+    try {
+      expect(dependencies.listOllamaModels).toHaveBeenCalledOnce()
+      await manager.refreshSelectedOllamaContext()
+      expect(manager.selectedModelMetadata()).toMatchObject({ id, contextWindow: 4096 })
+    } finally {
+      scan.resolve([cached, { ...cold, tag: 'fixture:other' }])
+      await refresh
+    }
+    expect(manager.selectedModelMetadata()).toMatchObject({ id, contextWindow: 4096 })
+    expect(manager.selectedModelMetadata()?.residentContextWindow).toBeUndefined()
+    expect(manager.snapshot().ollamaInstalledModelIds).toContain('ollama:fixture:other')
+  })
+
+  it('does not replace a newer successful catalog observation with an older selected probe', async () => {
+    const tag = 'hf.co/fixture/qwen35:context-race'
+    const id = `ollama:${tag}`
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const cold = { tag, sizeBytes: 3_000_000_000, estimatedRamBytes: 4_000_000_000,
+      contextWindow: 4096, maxTokens: 512, nativeContextWindow: 262_144 }
+    const earlier = Promise.withResolvers<typeof cold>()
+    dependencies.inspectOllamaModel = vi.fn(async () => earlier.promise)
+    dependencies.listOllamaModels = vi.fn(async () => [cold])
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const probe = manager.refreshSelectedOllamaContext()
+    try {
+      expect(dependencies.inspectOllamaModel).toHaveBeenCalledOnce()
+      await manager.refreshCatalog()
+      expect(manager.selectedModelMetadata()).toMatchObject({ id, contextWindow: 4096 })
+    } finally {
+      earlier.resolve({ ...cold, contextWindow: 20_480 })
+      await probe
+    }
+    expect(manager.selectedModelMetadata()).toMatchObject({ id, contextWindow: 4096 })
+  })
+
   it('ignores a stale context probe when a selected Ollama model is switched away and back', async () => {
     const tag = 'hf.co/fixture/qwen35:context-selection'
     const id = `ollama:${tag}`

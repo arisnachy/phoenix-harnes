@@ -163,13 +163,20 @@ export function registerOllamaCandidate(tag: string, metadata?: OllamaDiscovered
   return entry
 }
 
-/** A refresh also evicts models physically removed outside PHOENIX. */
-export function synchronizeOllamaCatalog(models: readonly OllamaDiscoveredModel[]): string[] {
+/** A refresh also evicts models physically removed outside PHOENIX.
+ * @param models - Installed rows reported by the daemon.
+ * @param newerContext - Newer targeted observation to preserve for a row still present.
+ * @returns Ids in the installed inventory.
+ */
+export function synchronizeOllamaCatalog(models: readonly OllamaDiscoveredModel[], newerContext?: LocalModelCatalogEntry): string[] {
   const active = new Set<string>()
   const installed: string[] = []
   for (const metadata of models.slice(0, 128)) {
     if (!validOllamaTag(metadata.tag)) continue
-    const entry = registerOllamaCandidate(metadata.tag, metadata)
+    const entry = newerContext?.backend === 'ollama'
+      && comparableOllamaTag(newerContext.ollamaModel) === comparableOllamaTag(metadata.tag)
+      && ollamaDiscovered.get(newerContext.id) === newerContext
+      ? newerContext : registerOllamaCandidate(metadata.tag, metadata)
     active.add(entry.id)
     installed.push(entry.id)
   }

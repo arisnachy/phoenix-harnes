@@ -142,6 +142,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private lastOllamaCatalogRead = 0
   private ollamaCatalogInflight: Promise<LocalModelRuntimeSnapshot> | undefined
   private ollamaContextProbe: Promise<void> | undefined
+  private ollamaObservationEpoch = 0
+  private appliedOllamaCatalogEpoch = 0
+  private selectedOllamaObservation: { epoch: number; entry: LocalModelCatalogEntry } | undefined
   private ollamaStartEpoch = 0
 
   constructor(
@@ -190,19 +193,20 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (tag === undefined || !validOllamaTag(tag)) return
     // Coalesce only pending inspections. A subsequent turn must be able to
     // observe changed allocation, and an old selection must not replace it.
+    const epoch = ++this.ollamaObservationEpoch
     const observedModel = async () => inspect.call(this.dependencies, tag, selected?.sizeBytes ?? 0)
     const probe: Promise<void> = observedModel().then((observed) => {
-      if (this.ollamaContextProbe !== probe || observed === undefined
+      if (this.ollamaContextProbe !== probe || epoch < this.appliedOllamaCatalogEpoch || observed === undefined
         || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)) return
       if (observed.nativeContextWindow !== undefined) {
-        registerOllamaCandidate(tag, observed)
+        this.selectedOllamaObservation = { epoch, entry: registerOllamaCandidate(tag, observed) }
         return
       }
       const previous = getLocalModel(selectedId)
       if (observed.confirmedNotResident !== true || previous?.backend !== 'ollama'
         || previous.residentContextWindow === undefined) return
       // The model's capacity is still useful as a limit, but its old allocation is not.
-      registerOllamaCandidate(tag, {
+      const entry = registerOllamaCandidate(tag, {
         ...observed,
         contextWindow: Math.min(previous.contextWindow, observed.contextWindow),
         maxTokens: Math.min(previous.maxTokens, observed.maxTokens),
@@ -210,6 +214,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
         ...(previous.quantization === undefined ? {} : { quantization: previous.quantization }),
         ...(previous.parameterSize === undefined ? {} : { parameterSize: previous.parameterSize }),
       })
+      this.selectedOllamaObservation = { epoch, entry }
     })
     this.ollamaContextProbe = probe
     try {
@@ -228,11 +233,17 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (this.dependencies.listOllamaModels === undefined) return this.snapshot()
     if (this.ollamaCatalogInflight !== undefined) return this.ollamaCatalogInflight
     if (Date.now() - this.lastOllamaCatalogRead < 15_000) return this.snapshot()
+    const epoch = ++this.ollamaObservationEpoch
     this.ollamaCatalogInflight = (async () => {
       try {
         const models = await this.dependencies.listOllamaModels?.()
         if (models === undefined) return this.snapshot()
-        const ollamaInstalledModelIds = synchronizeOllamaCatalog(models)
+        // The catalog samples residency before fetching descriptions for the
+        // whole list. Its late completion is not a newer context measurement.
+        const recent = this.selectedOllamaObservation
+        const newerContext = recent !== undefined && recent.epoch > epoch ? recent.entry : undefined
+        const ollamaInstalledModelIds = synchronizeOllamaCatalog(models, newerContext)
+        this.appliedOllamaCatalogEpoch = epoch
         this.publish({ ...this.current, ollamaInstalledModelIds })
       } catch {
         // Ollama may be stopped; preserve last known model configuration.
