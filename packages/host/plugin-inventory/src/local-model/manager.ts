@@ -396,7 +396,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
           // Live admission still checks the current free memory before reuse.
           const stronger = saved?.key === key && saved.nativeContext === profile.nativeContext
             && saved.maxAllocated >= profile.maxAllocated && saved.safeContext > profile.safeContext
-            ? { ...saved, stopReason: profile.stopReason, checkedAt: profile.checkedAt } : profile
+            ? { ...saved, ...(profile.allocationMethod === undefined ? {} : { allocationMethod: profile.allocationMethod }),
+              stopReason: profile.stopReason, checkedAt: profile.checkedAt } : profile
           // Keep the latest passing workload evidence independent of allocation.
           const probe = profile.workingProbe?.status === 'passed' ? profile.workingProbe
             : saved?.key === key && saved.workingProbe?.status === 'passed'
