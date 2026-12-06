@@ -536,6 +536,11 @@ export interface PhoenixLocalModelSnapshot {
     readonly cpuThreads: number
     readonly totalRamBytes: number
     readonly freeRamBytes: number
+    readonly gpuDevices?: readonly {
+      readonly index: number
+      readonly totalVramBytes: number
+      readonly freeVramBytes: number
+    }[]
     readonly managedCpuEstimates?: readonly {
       readonly modelId: string
       readonly contextTokens: number

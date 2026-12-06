@@ -309,6 +309,7 @@ describe('LocalOptimizationSection', () => {
   it('shows advisory cold CPU capacity without starting or installing models', async () => {
     const local = client(snapshot({ optimizationDiagnostics: {
       observedAtMs: 1_800_000_000_000, cpuThreads: 8, totalRamBytes: 32 * 1024 ** 3, freeRamBytes: 12 * 1024 ** 3,
+      gpuDevices: [{ index: 0, totalVramBytes: 12 * 1024 ** 3, freeVramBytes: 8 * 1024 ** 3 }],
       managedCpuEstimates: [
         { modelId: 'gemma-4-e2b-it-q4-0', contextTokens: 4096, requiredBytes: 14 * 1024 ** 3, fits: false },
         { modelId: 'qwen3.5-4b-q4-k-m', contextTokens: 8192, requiredBytes: 8 * 1024 ** 3, fits: true },
@@ -316,6 +317,7 @@ describe('LocalOptimizationSection', () => {
     } }))
     render(<LocalOptimizationSection localModel={local} localT={t} />)
     await screen.findByText(/Insufficient estimated free RAM/)
+    expect(screen.getByText('GPU 0: 8.0 GiB / 12.0 GiB')).toBeTruthy()
     expect(screen.getByText(/Fits estimated RAM budget/)).toBeTruthy()
     expect(local.calls.start).not.toHaveBeenCalled()
     expect(local.calls.install).not.toHaveBeenCalled()

@@ -23,6 +23,7 @@ import {
 import { searchLocalLibrary } from './local-model/library.ts'
 import { getNativeLocalMetrics } from './local-model/ollama-native-chat.js'
 import { estimateManagedCpuCapacity } from './local-model/context-plan.js'
+import { observeLocalGpuMemory } from './local-model/gpu-memory.js'
 import type { StrataOperation, StrataJob } from './types.ts'
 import { startStrataOperation, strataJobState } from './local-model/strata-manager.ts'
 import { searchOfficialMcpRegistry } from './mcp-registry.ts'
@@ -449,6 +450,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
     }
     const catalog = getLocalModelCatalog()
     const selected = catalog.find(model => model.id === snapshot.selectedModelId)
+    const gpuDevices = await observeLocalGpuMemory()
     const freeRamBytes = freemem()
     const managedCpuEstimates = catalog.flatMap(model => {
       if (model.backend !== 'llama-server') return []
@@ -470,7 +472,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
       ...publicLocalSnapshot(snapshot),
       optimizationDiagnostics: {
         observedAtMs: Date.now(), cpuThreads: availableParallelism(), totalRamBytes: totalmem(), freeRamBytes,
-        managedCpuEstimates,
+        managedCpuEstimates, gpuDevices,
         ...(observed === undefined ? {} : { lastNativePass: {
           observedAtMs: observed,
           ...(ttftMs === undefined ? {} : { ttftMs }),

@@ -80,6 +80,12 @@ export function LocalOptimizationSection({ localModel, localT }: ModelsWithLocal
       <dt>{t('optimizationRam')}</dt><dd>{gib(diagnostics.freeRamBytes)} / {gib(diagnostics.totalRamBytes)}</dd>
       <dt>{t('optimizationObserved')}</dt><dd>{new Date(diagnostics.observedAtMs).toLocaleString()}</dd>
     </dl> : <p>{t('optimizationMeasurementUnavailable')}</p>}
+    {diagnostics !== undefined && !hostFailed && <section aria-label={t('optimizationGpuMemory')}>
+      <h4>{t('optimizationGpuMemory')}</h4>
+      {diagnostics.gpuDevices === undefined || diagnostics.gpuDevices.length === 0
+        ? <p>{t('optimizationMeasurementUnavailable')}</p>
+        : diagnostics.gpuDevices.map(device => <p key={device.index}>GPU {device.index}: {gib(device.freeVramBytes)} / {gib(device.totalVramBytes)}</p>)}
+    </section>}
     <h3>{t('optimizationLastPass')}</h3>
     {pass !== undefined && !hostFailed ? <dl>
       <dt>{t('optimizationObserved')}</dt><dd>{new Date(pass.observedAtMs).toLocaleString()}</dd>
