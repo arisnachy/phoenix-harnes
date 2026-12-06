@@ -160,7 +160,6 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const draft = composerSession === undefined ? '' : drafts.get(composerSession) ?? ''
   const setDraft = (value: string): void => {
     if (composerSession === undefined) return
-    if (value.trim() !== draft.trim()) attemptIds.current.delete(composerSession)
     setDrafts(previous => new Map(previous).set(composerSession, value))
     setReceipt(composerSession)
   }
@@ -168,15 +167,23 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     if (composerSession === undefined || submitMessage === undefined || sendingRef.current.has(composerSession) || !draft.trim()) return
     const session = composerSession
     const instruction = draft.trim()
+    // Editing a draft does not prove the Host failed to accept an earlier send.
+    // Retain uncertain IDs by conversation and exact normalized instruction.
+    const attemptKey = JSON.stringify([session, instruction])
     sendingRef.current.add(session)
     setSendingSessions(new Set(sendingRef.current))
     setReceipt(session)
     try {
-      const attemptId = attemptIds.current.get(session)
+      const attemptId = attemptIds.current.get(attemptKey)
         ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
-      attemptIds.current.set(session, attemptId)
+      attemptIds.current.delete(attemptKey)
+      attemptIds.current.set(attemptKey, attemptId)
+      if (attemptIds.current.size > 100) {
+        const oldest = attemptIds.current.keys().next().value
+        if (oldest !== undefined) attemptIds.current.delete(oldest)
+      }
       const result = await submitMessage(instruction, new AbortController().signal, attemptId)
-      attemptIds.current.delete(session)
+      attemptIds.current.delete(attemptKey)
       if (result === 'cancelled') {
         setReceipt(session, { text: 'Esa solicitud ya estaba cancelada. No se creó otra. Puedes volver a enviar el borrador si quieres iniciar una nueva.', failed: true })
         return

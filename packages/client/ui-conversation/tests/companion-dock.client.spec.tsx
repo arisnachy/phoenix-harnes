@@ -514,6 +514,26 @@ it('keeps the same retry identity on an uncertain receipt and rotates it after s
   expect(submitMessage.mock.calls[2]?.[2]).not.toBe(first)
 })
 
+it('reuses an uncertain receipt identity after editing and restoring the instruction', async () => {
+  const submitMessage = vi.fn(async (_text: string, _signal: AbortSignal, _id: string) => {})
+    .mockRejectedValueOnce(new Error('Receipt lost'))
+    .mockRejectedValueOnce(new Error('Second receipt lost'))
+  const view = render(<CompanionDock open onToggle={vi.fn()} composerSession="uncertain-edits" submitMessage={submitMessage} />)
+  const input = view.getByRole('textbox', { name: 'Mensaje para Finix' }) as HTMLTextAreaElement
+  const send = view.getByRole('button', { name: 'Enviar a Finix' })
+  fireEvent.change(input, { target: { value: 'Revisar nota A' } })
+  fireEvent.click(send)
+  await view.findByText('Receipt lost')
+  fireEvent.change(input, { target: { value: 'Revisar nota B' } })
+  fireEvent.click(send)
+  await view.findByText('Second receipt lost')
+  fireEvent.change(input, { target: { value: '  Revisar nota A  ' } })
+  fireEvent.click(send)
+  await waitFor(() => { expect(input.value).toBe('') })
+  expect(submitMessage.mock.calls[1]?.[2]).not.toBe(submitMessage.mock.calls[0]?.[2])
+  expect(submitMessage.mock.calls[2]?.[2]).toBe(submitMessage.mock.calls[0]?.[2])
+})
+
 it('keeps the draft when an old attempt is cancelled and waits for an explicit new send', async () => {
   const submitMessage = vi.fn(async (_text: string, _signal: AbortSignal, _id: string): Promise<void | 'cancelled'> => {})
     .mockResolvedValueOnce('cancelled')
