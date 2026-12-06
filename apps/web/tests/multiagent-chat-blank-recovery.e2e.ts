@@ -38,6 +38,11 @@ describe('web e2e: multi-agent chat history recovery', () => {
     let markRequested = (): void => {}
     const requested = new Promise<void>((resolve) => { markRequested = resolve })
     let intercepted = false
+    const searchButton = page.getByRole('button', { name: 'Search sessions' })
+    if (await searchButton.getAttribute('aria-expanded') !== 'true') await searchButton.click()
+    await page.getByRole('textbox', { name: 'Search sessions...', exact: true }).fill('Use the read tool twice')
+    const session = page.getByRole('tree', { name: 'Search results' }).getByRole('treeitem')
+    await expect.poll(() => session.count(), { timeout: 15_000 }).toBe(1)
     await page.route('**/api/session.history', async (route) => {
       if (intercepted) { await route.continue(); return }
       intercepted = true
@@ -46,9 +51,7 @@ describe('web e2e: multi-agent chat history recovery', () => {
       await route.continue()
     })
     try {
-      const sidebar = page.getByRole('tree', { name: 'Sessions' })
-      await sidebar.getByRole('treeitem', { name: /Use the read tool twice/ }).click()
-      await requested
+      await Promise.all([session.click(), requested])
       const root = page.locator('div[data-phase="active"]')
       await root.waitFor({ timeout: 15_000 })
       expect(await root.locator('[data-composer-seat]').isVisible()).toBe(true)
