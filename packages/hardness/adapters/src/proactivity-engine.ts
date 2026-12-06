@@ -1022,11 +1022,15 @@ export class ProactivityEngine {
     })
   }
 
-  private async skipMissed(taskId: string, nextRunAt: string, now: Date): Promise<void> {
+  private async skipMissed(taskId: string, now: Date): Promise<void> {
     await this.exclusive(async () => {
       const state = await this.snapshot()
       const current = state.tasks.find(task => task.id === taskId)
       if (current === undefined || current.status !== 'scheduled') return
+      // Re-evaluate the policy and current cursor under the same ledger lock
+      // as the write. A user edit may have landed after the first due check.
+      const nextRunAt = this.skippedNextRun(current, now.getTime())
+      if (nextRunAt === undefined) return
       const next: ProactivityTask = { ...current, nextRunAt, updatedAt: now.toISOString() }
       await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
     })
@@ -1048,9 +1052,8 @@ export class ProactivityEngine {
       let task = await this.get(id)
       if (task === undefined || task.status !== 'scheduled') continue
 
-      const skipped = this.skippedNextRun(task, nowMs)
-      if (skipped !== undefined) {
-        await this.skipMissed(id, skipped, now)
+      if (this.skippedNextRun(task, nowMs) !== undefined) {
+        await this.skipMissed(id, now)
         continue
       }
 

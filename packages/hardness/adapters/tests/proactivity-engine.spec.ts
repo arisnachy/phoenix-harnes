@@ -189,6 +189,35 @@ describe('HARDNESS ProactivityEngine', () => {
     expect(skipped?.nextRunAt).toBe('2026-09-14T12:00:00.000Z')
   })
 
+  it.each(['time', 'policy'])('does not overwrite a Finix %s edit with an older skip decision', async (edit) => {
+    const store = new MemoryProactivityStore()
+    const first = '2026-09-10T12:00:00.000Z'
+    const replacement = '2030-01-15T17:00:00.000Z'
+    const now = new Date('2026-09-10T13:30:00.000Z')
+    const execute = vi.fn(() => Promise.resolve({ summary: 'Synthetic result' }))
+    const engine = new ProactivityEngine(store, { execute }, { id: fixedIds('skip-edit-finix') })
+    const task = await engine.create({
+      title: 'Finix scheduled review', instruction: 'Review a fixture.', runAt: first, createdBy: 'user',
+      recurrence: { kind: 'interval', everyMs: 3_600_000 }, catchUp: 'skip', executionPolicy: 'companion-local', delivery: 'work',
+    })
+    const read = engine.get.bind(engine)
+    vi.spyOn(engine, 'get').mockImplementationOnce(async (id) => {
+      const stale = await read(id)
+      await engine.pause(id)
+      await engine.update(id, edit === 'time' ? { runAt: replacement } : { catchUp: 'all' })
+      await engine.resume(id)
+      return stale
+    })
+    await engine.runDue(now)
+    expect(execute).not.toHaveBeenCalled()
+    expect(await engine.get(task.id)).toMatchObject({
+      nextRunAt: edit === 'time' ? replacement : first, catchUp: edit === 'time' ? 'skip' : 'all', history: [],
+    })
+    const restarted = new ProactivityEngine(store, { execute })
+    await restarted.runDue(edit === 'time' ? new Date(replacement) : now)
+    expect(execute).toHaveBeenCalledTimes(edit === 'time' ? 1 : 2)
+  })
+
   it('retries deferred Finix catch-up in order without blocking other tasks', async () => {
     const store = new MemoryProactivityStore()
     const first = '2026-09-10T12:00:00.000Z'
