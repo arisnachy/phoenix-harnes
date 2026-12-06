@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import type { FinixOutput } from '../src/client/input/finix-channel.ts'
 import { CompanionDock } from '../src/client/skeleton/CompanionDock.tsx'
 import { configureVoiceAssistantRemote } from '../src/client/voice.ts'
 afterEach(cleanup)
@@ -320,6 +321,35 @@ it('keeps another Finix conversation usable while one Host receipt is pending', 
   await view.findByText('Solicitud aceptada por el Host.')
   expect(input().disabled).toBe(false)
   expect(input().value).toBe('')
+})
+
+it('does not interrupt the active Finix feed when another conversation receives a receipt', async () => {
+  const receiptA = Promise.withResolvers<undefined>()
+  const feedB = Promise.withResolvers<readonly FinixOutput[]>()
+  const submitA = vi.fn(async () => { await receiptA.promise })
+  const loadB = vi.fn((_signal: AbortSignal) => feedB.promise)
+  const toggle = vi.fn()
+  const a = <CompanionDock open onToggle={toggle} composerSession="receipt-a" submitMessage={submitA} />
+  const b = <CompanionDock open onToggle={toggle} composerSession="receipt-b" loadOutput={loadB} />
+  const view = render(a)
+  fireEvent.change(view.getByRole('textbox', { name: 'Mensaje para Finix' }), { target: { value: 'Encargo A' } })
+  fireEvent.click(view.getByRole('button', { name: 'Enviar a Finix' }))
+  expect(submitA).toHaveBeenCalledOnce()
+  view.rerender(b)
+  const signal = loadB.mock.calls[0]?.[0]
+  expect(signal?.aborted).toBe(false)
+
+  await act(async () => { receiptA.resolve(undefined) })
+  expect(signal?.aborted).toBe(false)
+  expect(loadB).toHaveBeenCalledOnce()
+  expect(view.queryByText('Solicitud aceptada por el Host.')).toBeNull()
+  await act(async () => {
+    feedB.resolve([{ id: 'retained-b', title: 'Vista B', status: 'completed',
+      recentHistory: [{ status: 'completed', summary: 'Resultado independiente de B' }] }])
+  })
+  expect(await view.findByText('Resultado independiente de B')).toBeTruthy()
+  view.rerender(a)
+  expect(await view.findByText('Solicitud aceptada por el Host.')).toBeTruthy()
 })
 
 it('never presents another conversation’s last good Finix result during or after a failed switch', async () => {

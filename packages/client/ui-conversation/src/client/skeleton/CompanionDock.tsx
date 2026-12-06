@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { speakFinixPreview } from '../voice.ts'
 import { readCompanionName, saveCompanionName } from './companion-name.ts'
 import type { FinixOutput } from '../input/finix-channel.ts'
@@ -109,6 +109,11 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     })
   }
   const [refreshRevision, setRefreshRevision] = useState(0)
+  const activeFeedSession = useRef<string>()
+  useLayoutEffect(() => {
+    activeFeedSession.current = composerSession
+    return () => { activeFeedSession.current = undefined }
+  }, [composerSession])
   const [playingPreview, setPlayingPreview] = useState<string>()
   const [previewFailed, setPreviewFailed] = useState<string>()
   const previewController = useRef<AbortController>()
@@ -163,8 +168,12 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         return next
       })
       setReceipt(session, { text: 'Solicitud aceptada por el Host.', failed: false })
-      follow.current = true
-      setRefreshRevision(value => value + 1)
+      // Recording a receipt for another conversation must not interrupt the
+      // active feed's request or force its scroll position to the bottom.
+      if (activeFeedSession.current === session) {
+        follow.current = true
+        setRefreshRevision(value => value + 1)
+      }
     } catch (cause) {
       setReceipt(session, { text: cause instanceof Error ? cause.message : String(cause), failed: true })
     } finally {
