@@ -165,6 +165,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private lastCalibrationIdentityCheck = 0
   private strataInstallPromise: Promise<void> | undefined
   private installJob: Promise<void> | undefined
+  private backgroundOllamaInstall = false
   private removalInProgress = false
   private selectedRemoval = false
   private lastOllamaCatalogRead = 0
@@ -192,7 +193,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (selected?.backend === 'ollama') snapshot.calibratedContextWindow = selected.contextWindow
     }
     snapshot.calibratingContext = this.contextCalibrationController !== undefined
-    return this.installJob !== undefined && snapshot.phase !== 'installing' && snapshot.phase !== 'starting' && snapshot.phase !== 'stopping'
+    return this.installJob !== undefined && !this.backgroundOllamaInstall
+      && snapshot.phase !== 'installing' && snapshot.phase !== 'starting' && snapshot.phase !== 'stopping'
       ? { ...snapshot, phase: 'installing' } : snapshot
   }
 
@@ -357,7 +359,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (!this.persistent.installedModelIds.includes(modelId)) return outcome('model-not-linked')
     if (this.contextCalibrationController !== undefined) return outcome('calibration-running')
     if (this.inferenceCount > 0) return outcome('inference-running')
-    if (this.installJob !== undefined || this.selectedRemoval
+    if ((this.installJob !== undefined && !this.backgroundOllamaInstall) || this.selectedRemoval
       || ['installing', 'starting', 'stopping'].includes(this.current.phase)) return outcome('lifecycle-busy')
     const release = this.acquireInference(modelId)
     try {
@@ -567,18 +569,69 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   beginInstall(modelId: string): LocalModelRuntimeSnapshot {
     this.assertNoRemoval()
-    if (this.installJob !== undefined || this.strataInstallPromise !== undefined || this.ensureRunningPromise !== undefined || this.inferenceCount > 0 || ['installing', 'starting', 'stopping'].includes(this.current.phase)) {
+    const selected = getLocalModel(this.persistent.selectedModelId)
+    const requested = getLocalModel(modelId)
+    const targetTag = requested?.backend === 'ollama' ? requested.ollamaModel
+      : modelId.startsWith('ollama:') ? modelId.slice('ollama:'.length) : undefined
+    // A pull of a different Ollama artifact is a disk/network operation, not
+    // permission to replace the selected model or its resident context.
+    const background = selected?.backend === 'ollama' && targetTag !== undefined && validOllamaTag(targetTag)
+      && comparableOllamaTag(targetTag) !== comparableOllamaTag(selected.ollamaModel)
+      && this.persistent.installedModelIds.includes(selected.id)
+      && (this.current.phase === 'running' || this.current.phase === 'ready')
+    if (this.installJob !== undefined || this.strataInstallPromise !== undefined || this.ensureRunningPromise !== undefined
+      || (!background && this.inferenceCount > 0) || ['installing', 'starting', 'stopping'].includes(this.current.phase)) {
       throw new LocalModelRuntimeFault('local-model-busy', 'Ya hay una instalación, cambio de motor o respuesta en curso.')
     }
     const { error: _error, progress: _progress, ...clean } = this.current
     this.current = { ...clean, installation: { modelId, stage: 'preparing' } }
-    const job = this.install(modelId).then(() => {
+    this.backgroundOllamaInstall = background
+    const operation = background && targetTag !== undefined
+      ? this.installBackgroundOllama(targetTag) : this.install(modelId)
+    const job = operation.then(() => {
       if (!modelId.startsWith('strata:')) this.installStage(this.current.phase === 'error' ? 'failed' : 'complete')
     }, (error) => {
-      this.publishError(fault(error, 'install-failed', 'No se pudo instalar el modelo local.'))
+      const failure = fault(error, 'install-failed', 'No se pudo instalar el modelo local.')
+      if (background) this.publish({ ...this.current, error: { code: failure.code, message: failure.message } })
+      else this.publishError(failure)
       this.installStage('failed')
-    }).finally(() => { if (this.installJob === job) { this.installJob = undefined; this.publish(this.current) } })
+    }).finally(() => {
+      if (this.installJob === job) {
+        this.installJob = undefined
+        this.backgroundOllamaInstall = false
+        this.publish(this.current)
+      }
+    })
     this.installJob = job
+    this.publish(this.current)
+    return this.snapshot()
+  }
+
+  private async installBackgroundOllama(tag: string): Promise<LocalModelRuntimeSnapshot> {
+    try {
+      await this.dependencies.probeOllamaModel(tag)
+    } catch (error) {
+      if (!(error instanceof LocalModelRuntimeFault) || error.code !== 'ollama-model-missing'
+        || this.dependencies.pullOllamaModel === undefined) throw error
+      this.installStage('model-download')
+      await this.dependencies.pullOllamaModel(tag, progress => {
+        this.publish({ ...this.current, progress })
+      })
+      this.installStage('verifying')
+      await this.dependencies.probeOllamaModel(tag)
+    }
+    this.installStage('verifying')
+    this.lastOllamaCatalogRead = 0
+    await this.refreshCatalog()
+    const actual = getLocalModelCatalog().find(entry => entry.backend === 'ollama'
+      && comparableOllamaTag(entry.ollamaModel) === comparableOllamaTag(tag))
+      ?? registerOllamaCandidate(tag)
+    if (actual === undefined) throw new LocalModelRuntimeFault('unknown-model', 'No se pudo registrar el modelo descargado.')
+    await this.savePersistent({
+      ...this.persistent,
+      installedModelIds: [...new Set([...this.persistent.installedModelIds, actual.id])],
+    })
+    this.publish(this.current)
     return this.snapshot()
   }
 
@@ -921,7 +974,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async ensureRunning(): Promise<string> {
-    if (this.selectedRemoval || (this.installJob !== undefined && this.current.phase !== 'ready' && this.current.phase !== 'running')) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
+    if (this.selectedRemoval || (this.installJob !== undefined && !this.backgroundOllamaInstall
+      && this.current.phase !== 'ready' && this.current.phase !== 'running')) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
+    }
     if (this.persistent.mode === 'off') {
       throw new LocalModelRuntimeFault('local-model-disabled', 'Phoenix Local está apagado en Settings.')
     }
@@ -986,7 +1042,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   acquireInference(modelId: string): () => void {
-    if (this.contextCalibrationController !== undefined || this.installJob !== undefined || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
+    if (this.contextCalibrationController !== undefined || (this.installJob !== undefined && !this.backgroundOllamaInstall)
+      || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está cambiando. Reintenta la solicitud.')
     }
     this.inferenceCount++
@@ -995,7 +1052,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   private assertNoRemoval(): void {
-    if (this.contextCalibrationController !== undefined || this.removalInProgress) throw new LocalModelRuntimeFault('local-model-busy', 'Hay una calibración o eliminación de modelo en curso.')
+    if (this.contextCalibrationController !== undefined || this.removalInProgress || this.backgroundOllamaInstall) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Hay una calibración, instalación o eliminación de modelo en curso.')
+    }
   }
 
   /** Physical removal remains separate from a non-destructive unlink. */

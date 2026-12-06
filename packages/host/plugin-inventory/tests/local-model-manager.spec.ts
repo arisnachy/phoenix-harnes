@@ -690,3 +690,48 @@ it('publishes the exact installation target and stage, then the completed receip
   await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe('complete'))
   expect(stages).toEqual(expect.arrayContaining(['runtime-download', 'runtime-extract', 'model-download', 'verifying', 'complete']))
 })
+
+
+describe('independent Ollama download lifecycle', () => {
+  it.each([false, true])('keeps the selected model usable during a second model pull (failure=%s)', async (fail) => {
+    const selected = 'qwen3.5-2b-ollama-q4-k-m'
+    const tag = 'phoenix-test-background:latest'
+    const target = 'ollama:' + tag
+    const { dependencies, readState } = harness({ selectedModelId: selected, installedModelIds: [selected] })
+    let installed = false
+    let releasePull!: () => void
+    const gate = new Promise<void>(resolve => { releasePull = resolve })
+    dependencies.probeOllamaModel = vi.fn(async name => {
+      if (name === tag && !installed) throw new LocalModelRuntimeFault('ollama-model-missing', 'fixture missing')
+    })
+    dependencies.pullOllamaModel = vi.fn(async (_name, progress) => {
+      progress({ receivedBytes: 1, totalBytes: 2 })
+      await gate
+      if (fail) throw new Error('fixture pull failed')
+      installed = true
+    })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const endpoint = await manager.ensureRunning()
+    const release = manager.acquireInference!(selected)
+    try {
+      expect(manager.beginInstall!(target).phase).toBe('running')
+      await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe('model-download'))
+      expect(await manager.ensureRunning()).toBe(endpoint)
+      const concurrent = manager.acquireInference!(selected)
+      concurrent()
+      expect(() => manager.acquireInference!(target)).toThrow()
+      await expect(manager.setDefaultModel(target)).rejects.toMatchObject({ code: 'local-model-busy' })
+    } finally {
+      release()
+      releasePull()
+    }
+    await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe(fail ? 'failed' : 'complete'))
+    expect(manager.snapshot().phase).toBe('running')
+    expect(manager.snapshot().selectedModelId).toBe(selected)
+    expect(readState().selectedModelId).toBe(selected)
+    expect(readState().installedModelIds.includes(target)).toBe(!fail)
+    expect(await manager.ensureRunning()).toBe(endpoint)
+    const again = manager.acquireInference!(selected)
+    again()
+  })
+})
