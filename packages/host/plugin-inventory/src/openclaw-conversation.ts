@@ -13,9 +13,11 @@ const AGENT = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/u
 const THREAD = /^[a-f0-9-]{36}$/u
 const MAX_BYTES = 1024 * 1024
 
-export function validOpenClawEngine(value: OpenClawEngineConfig): boolean {
-  return ['native', 'direct', 'hybrid'].includes(value.mode) && AGENT.test(value.agent)
-    && value.agent !== 'default' && Number.isInteger(value.port) && value.port >= 1024 && value.port <= 65535
+export function validOpenClawEngine(value: unknown): value is OpenClawEngineConfig {
+  const config = object(value)
+  return (config.mode === 'native' || config.mode === 'direct' || config.mode === 'hybrid')
+    && typeof config.agent === 'string' && AGENT.test(config.agent) && config.agent !== 'default'
+    && typeof config.port === 'number' && Number.isInteger(config.port) && config.port >= 1024 && config.port <= 65535
 }
 
 function atomic(path: string, value: unknown): void {
@@ -25,8 +27,8 @@ function atomic(path: string, value: unknown): void {
   finally { try { unlinkSync(tmp) } catch { /* already replaced */ } }
 }
 
-function read<T>(path: string): T | undefined {
-  try { return JSON.parse(readFileSync(path, 'utf8')) as T } catch { return undefined }
+function read(path: string): unknown {
+  try { return JSON.parse(readFileSync(path, 'utf8')) as unknown } catch { return undefined }
 }
 function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -99,13 +101,16 @@ export class OpenClawConversation {
     root = dshHomePath('toolchains')) {
     this.configPath = join(root, 'openclaw-engine.json')
     this.conversationPath = join(root, 'openclaw-conversation.json')
-    const config = read<OpenClawEngineConfig>(this.configPath)
-    this.config = config && validOpenClawEngine(config) ? config : DEFAULT
-    const state = read<OpenClawConversationSnapshot>(this.conversationPath)
-    this.thread = state && THREAD.test(state.thread) ? state.thread : randomUUID()
-    this.messages = state && Array.isArray(state.messages) ? state.messages.filter(item =>
-      (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string').slice(-100) : []
-    this.phase = state?.phase === 'running' || state?.phase === 'unconfirmed' ? 'unconfirmed' : state?.phase === 'failed' ? 'failed' : 'idle'
+    const config = read(this.configPath)
+    this.config = validOpenClawEngine(config) ? config : DEFAULT
+    const state = object(read(this.conversationPath))
+    this.thread = typeof state.thread === 'string' && THREAD.test(state.thread) ? state.thread : randomUUID()
+    const entries: readonly unknown[] = Array.isArray(state.messages) ? state.messages : []
+    this.messages = entries.filter((entry): entry is OpenClawConversationMessage => {
+      const item = object(entry)
+      return (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string'
+    }).slice(-100)
+    this.phase = state.phase === 'running' || state.phase === 'unconfirmed' ? 'unconfirmed' : state.phase === 'failed' ? 'failed' : 'idle'
   }
 
   snapshot(): OpenClawConversationSnapshot {

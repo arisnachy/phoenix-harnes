@@ -6,6 +6,8 @@ describe('native Antigravity quota',()=>{
     expect(supportsNativeQuota('agy 1.1.10')).toBe(false)
     expect(supportsNativeQuota('agy 1.1.11')).toBe(true)
     expect(supportsNativeQuota('agy 1.5.15')).toBe(true)
+    expect(supportsNativeQuota('agy 999999999999999999999999999.0.0')).toBe(false)
+    expect(supportsNativeQuota('agy unknown')).toBe(false)
   })
   it('preserves separate buckets and never invents missing reset times',()=>{
     const result=parseAntigravityQuota(report,1234)
