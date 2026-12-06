@@ -574,9 +574,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
     const logicalCpus = this.dependencies.availableCpuThreads?.() ?? availableParallelism()
     const defaultCpu = localCpuThreadProfile(logicalCpus)
     const learnedThreads = await this.dependencies.resolveLearnedThreads?.(model.id, modelPath, logicalCpus).catch(() => undefined)
-    const cpu = learnedThreads !== undefined && Number.isSafeInteger(learnedThreads) && learnedThreads >= 1
+    const tunedCpu = learnedThreads !== undefined && Number.isSafeInteger(learnedThreads) && learnedThreads >= 1
       && learnedThreads <= Math.min(16, Math.max(1, logicalCpus - 1))
-      ? { generation: learnedThreads, prefill: learnedThreads } : defaultCpu
+      && (learnedThreads !== defaultCpu.generation || learnedThreads !== defaultCpu.prefill)
+      ? { generation: learnedThreads, prefill: learnedThreads } : undefined
     const args = [
       '--model', modelPath,
       '--host', '127.0.0.1',
@@ -586,8 +587,6 @@ class RuntimeManager implements LocalModelRuntimeManager {
       // automatic slot partitioning reducing the advertised per-turn context.
       // Concurrent local requests queue at the server instead of sharing slots.
       '--parallel', '1',
-      '--threads', String(cpu.generation),
-      '--threads-batch', String(cpu.prefill),
       // Keep hybrid local models in fast mode unless the user opts in.
       ...(model.id === 'qwen3.5-4b-q4-k-m' || model.id === 'gemma-4-e2b-it-q4-0'
         ? ['--reasoning', this.persistent.thinking === true ? 'on' : 'off'] : []),
@@ -640,9 +639,18 @@ class RuntimeManager implements LocalModelRuntimeManager {
       ...candidates.map(candidate => ({ ...candidate, flags: [...candidate.flags, '--lora', learned] })),
       ...ordinaryCandidates,
     ]
+    // The existing tuning receipt measures plain CPU inference only. Do not
+    // extrapolate it to GPU, LoRA or speculative decoding, and always retain
+    // the ordinary CPU profile as a fresh fallback for an unhealthy tuned launch.
+    const attempts = launchCandidates.flatMap(candidate => {
+      const ordinary = { ...candidate, cpu: defaultCpu }
+      return tunedCpu !== undefined && !candidate.gpu && !candidate.flags.includes('--lora')
+        && !candidate.flags.includes('--spec-type')
+        ? [{ ...candidate, cpu: tunedCpu }, ordinary] : [ordinary]
+    })
     let triedLearned = false
     let lastError: unknown
-    for (const candidate of launchCandidates) {
+    for (const candidate of attempts) {
       if (!await admit(candidate) || (candidate.flags.includes('--spec-type') && this.dependencies.freeMemoryBytes() < required + MEMORY_HEADROOM_BYTES)) {
         lastError ??= memoryFault(this.dependencies.freeMemoryBytes())
         continue
@@ -652,7 +660,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (usingLearned) triedLearned = true
       try {
         this.publishPhase('starting')
-        handle = this.dependencies.spawnServer(candidate.executable, [...args, ...candidate.flags], (processError) => {
+        const threadFlags = ['--threads', String(candidate.cpu.generation), '--threads-batch', String(candidate.cpu.prefill)]
+        handle = this.dependencies.spawnServer(candidate.executable, [...args, ...threadFlags, ...candidate.flags], (processError) => {
           if (handle === undefined || this.server !== handle) return
           this.server = undefined
           if (this.current.phase === 'stopping') return

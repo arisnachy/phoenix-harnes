@@ -113,6 +113,44 @@ describe('LocalModelRuntimeManager', () => {
     expect(vi.mocked(dependencies.spawnServer).mock.calls[2]?.[0]).toBe('gpu-server.exe')
   })
 
+  it('uses a measured CPU profile for an ordinary CPU launch', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.resolveLearnedThreads = vi.fn(async () => 6)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    const calls = vi.mocked(dependencies.spawnServer).mock.calls
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.[1]).toEqual(expect.arrayContaining(['--threads', '6', '--threads-batch', '6']))
+    await manager.stop()
+  })
+
+  it('restores default CPU threads when a measured profile cannot start', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.resolveLearnedThreads = vi.fn(async () => 6)
+    vi.mocked(dependencies.probeHealth).mockRejectedValueOnce(new Error('tuned launch failed'))
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    const calls = vi.mocked(dependencies.spawnServer).mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.[1]).toEqual(expect.arrayContaining(['--threads', '6', '--threads-batch', '6']))
+    expect(calls[1]?.[1]).toEqual(expect.arrayContaining(['--threads', '4', '--threads-batch', '7']))
+    expect(manager.snapshot().phase).toBe('running')
+    await manager.stop()
+  })
+
+  it('does not extrapolate CPU tuning to a GPU launch', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.resolveLearnedThreads = vi.fn(async () => 6)
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'gpu-server.exe')
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    const calls = vi.mocked(dependencies.spawnServer).mock.calls
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.[0]).toBe('gpu-server.exe')
+    expect(calls[0]?.[1]).toEqual(expect.arrayContaining(['--threads', '4', '--threads-batch', '7']))
+    await manager.stop()
+  })
+
   it('bounds generation and prefill threads while preserving a CPU for the Host', () => {
     expect(localCpuThreadProfile(8)).toEqual({ generation: 4, prefill: 7 })
     expect(localCpuThreadProfile(1)).toEqual({ generation: 1, prefill: 1 })
