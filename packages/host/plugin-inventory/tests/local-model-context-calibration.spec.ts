@@ -94,6 +94,16 @@ describe('measured local context calibration', () => {
     expect(admitCalibratedContext(model, profile, 3 * GiB).contextWindow).toBe(model.contextWindow)
   })
 
+  it('reuses measured context growth rather than charging resident weights twice', () => {
+    const profile = { key: 'a'.repeat(64), nativeContext: 262144, maxAllocated: 32768, safeContext: 32768,
+      samples: [{ context: 32768, bytes: 6.5 * GiB, vramBytes: 0, freeRam: 3 * GiB }],
+      stopReason: 'memory' as const, checkedAt: new Date().toISOString() }
+    const resident = { ...model, contextWindow: 4096, residentContextWindow: 4096,
+      residentBytes: 6 * GiB, residentVramBytes: 0 }
+    expect(admitCalibratedContext(resident, profile, 2.7 * GiB).contextWindow).toBe(32768)
+    expect(admitCalibratedContext(resident, profile, 2.3 * GiB).contextWindow).toBe(4096)
+  })
+
   it('detects absent, stale, failed and resource-limited profiles independently', () => {
     const now = Date.parse('2026-12-06T12:00:00Z')
     const key = 'a'.repeat(64)
