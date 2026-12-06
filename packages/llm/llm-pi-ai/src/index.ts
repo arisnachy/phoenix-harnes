@@ -148,12 +148,16 @@ export const PHOENIX_LOCAL_MAX_TOKENS = 256
 async function resolvePhoenixLocalModel(
   profile: ResolvedPiAiProviderProfile,
   signal?: AbortSignal,
+  negotiation?: { modelId: string; requiredContext: number },
 ): Promise<PhoenixLocalModelMetadata | undefined> {
   if (profile.baseURL !== PHOENIX_LOCAL_BASE_URL) return undefined
-  const deadline = AbortSignal.timeout(2_000)
+  const deadline = AbortSignal.timeout(negotiation === undefined ? 6_000 : 45_000)
   try {
-    const response = await fetch(`${PHOENIX_LOCAL_BASE_URL}/phoenix-local/metadata`, {
-      headers: { Authorization: PHOENIX_LOCAL_AUTHORIZATION },
+    const suffix = negotiation === undefined ? '' : '?required_context=' + String(negotiation.requiredContext)
+    const response = await fetch(`${PHOENIX_LOCAL_BASE_URL}/phoenix-local/metadata${suffix}`, {
+      ...(negotiation === undefined ? {} : { method: 'POST' }),
+      headers: { Authorization: PHOENIX_LOCAL_AUTHORIZATION,
+        ...(negotiation === undefined ? {} : { 'x-phoenix-local-model-id': negotiation.modelId }) },
       redirect: 'error',
       signal: signal === undefined ? deadline : AbortSignal.any([signal, deadline]),
     })
@@ -380,6 +384,8 @@ export function apply(ctx: Context, config: Config): void {
       return codexCatalog.reasoningForModel(model)
     },
     resolveLocalModel: resolvePhoenixLocalModel,
+    negotiateLocalContext: (profile, modelId, requiredContext, signal) =>
+      resolvePhoenixLocalModel(profile, signal, { modelId, requiredContext }),
     resolveAttachments: () => ctx.get('attachments'),
     onReplayDegrade: ({ provider, model, reason }) => {
       ctx.logger.warn(

@@ -2,6 +2,7 @@ import path from 'node:path'
 import { synchronizeStrataCatalog } from './catalog.js'
 import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact } from './strata-runtime.ts'
 import { managedRequiredMemory } from './context-plan.js'
+import { applyLocalContextPreference, isLocalContextPreference } from './context-preference.js'
 import { availableParallelism } from 'node:os'
 import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, validOllamaTag, type OllamaDiscoveredModel } from './catalog.js'
 import {
@@ -18,6 +19,7 @@ import type {
   LocalModelRuntimeError,
   LocalModelRuntimeSnapshot,
   LocalThinking,
+  LocalContextPreference,
   LocalThinkingCapabilities,
 } from './types.js'
 
@@ -50,6 +52,7 @@ export interface LocalModelRuntimeManagerDependencies {
   /** Only the Host can enumerate, download or remove models at loopback Ollama. */
   listOllamaModels?(): Promise<OllamaDiscoveredModel[]>
   inspectOllamaModel?(modelTag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined>
+  warmOllamaContext?(model: LocalModelCatalogEntry, target: number, signal: AbortSignal): Promise<OllamaDiscoveredModel | undefined>
   enableStrata?: boolean
   pullOllamaModel?(tag: string, onProgress: (progress: { receivedBytes: number; totalBytes?: number }) => void): Promise<void>
   deleteOllamaModel?(tag: string): Promise<void>
@@ -91,8 +94,10 @@ export interface LocalModelRuntimeManager {
   refreshCatalog(): Promise<LocalModelRuntimeSnapshot>
   /** Refresh capacity for the selected Ollama model without starting it. */
   refreshSelectedOllamaContext(): Promise<void>
+  negotiateOllamaContext?(modelId: string, minimum: number, signal: AbortSignal): Promise<void>
   deleteOllamaModel(modelId: string): Promise<LocalModelRuntimeSnapshot>
   setThinking(thinking: LocalThinking): Promise<LocalModelRuntimeSnapshot>
+  setContextPreference?(modelId: string, preference: LocalContextPreference): Promise<LocalModelRuntimeSnapshot>
   dispose(): Promise<void>
 }
 
@@ -160,6 +165,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
    */
   selectedModelMetadata(): LocalModelCatalogEntry | undefined {
     const model = getLocalModel(this.persistent.selectedModelId)
+    if (model?.backend === 'ollama') return applyLocalContextPreference(model, this.persistent.contextPreferences?.[model.id])
     if (model?.backend !== 'llama-server' || this.dependencies.resolveManagedContext === undefined) return model
     if (this.contextPlan?.modelId !== model.id) {
       const planned = this.dependencies.resolveManagedContext(model, this.dependencies.freeMemoryBytes())
@@ -184,6 +190,40 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== selectedId
       || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)) return
     registerOllamaCandidate(tag, observed)
+  }
+
+  /** Negotiate a request-sized context without changing model or user preference.
+   * @param modelId - Expected selected model identity.
+   * @param minimum - Required full context including output and framing.
+   * @param signal - Caller cancellation.
+   */
+  async negotiateOllamaContext(modelId: string, minimum: number, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
+    if (this.persistent.selectedModelId !== modelId || this.persistent.mode === 'off'
+      || !this.persistent.installedModelIds.includes(modelId) || this.inferenceCount > 0
+      || this.installJob !== undefined || this.selectedRemoval
+      || ['installing', 'starting', 'stopping'].includes(this.current.phase)) return
+    const release = this.acquireInference(modelId)
+    try {
+      await this.refreshSelectedOllamaContext()
+      signal.throwIfAborted()
+      const model = this.selectedModelMetadata()
+      if (model?.backend !== 'ollama' || model.id !== modelId || model.contextWindow >= minimum
+        || this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return
+      const preference = this.persistent.contextPreferences?.[modelId] ?? 'max'
+      const ceiling = typeof preference === 'number' ? Math.min(preference, model.nativeContextWindow) : model.nativeContextWindow
+      if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling || minimum > 32768) return
+      const target = Math.min(ceiling, 32768, Math.max(16384, Math.ceil(minimum / 4096) * 4096))
+      const observed = await this.dependencies.warmOllamaContext(model, target, signal)
+      signal.throwIfAborted()
+      if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== modelId
+        || comparableOllamaTag(observed.tag) !== comparableOllamaTag(model.ollamaModel)
+        || (observed.residentContextWindow ?? 0) < target) return
+      registerOllamaCandidate(model.ollamaModel, observed)
+      this.publish(this.current)
+    } finally {
+      release()
+    }
   }
 
   /** Rate-limited live inventory: avoid flooding the daemon during a model pull. */
@@ -244,6 +284,28 @@ class RuntimeManager implements LocalModelRuntimeManager {
     } catch {
       // Older Ollama installations remain usable without thinking metadata.
     }
+    return this.snapshot()
+  }
+
+  /** Persist a context target without bypassing live memory admission.
+   * @param modelId - Selected model identity from the settings snapshot.
+   * @param preference - Automatic, native maximum or explicit token count.
+   * @returns Updated local runtime snapshot.
+   */
+  async setContextPreference(modelId: string, preference: LocalContextPreference): Promise<LocalModelRuntimeSnapshot> {
+    this.assertNoRemoval()
+    if (this.inferenceCount > 0 || this.installJob !== undefined || ['installing', 'starting', 'stopping'].includes(this.current.phase)) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está ocupado.')
+    }
+    const model = getLocalModel(this.persistent.selectedModelId)
+    if (model?.id !== modelId || model.backend !== 'ollama' || !isLocalContextPreference(preference)
+      || (preference !== 'auto' && (model.nativeContextWindow === undefined
+        || (typeof preference === 'number' && preference > model.nativeContextWindow)))) {
+      throw new LocalModelRuntimeFault('invalid-context', 'Contexto no admitido para el modelo local seleccionado.')
+    }
+    await this.savePersistent({ ...this.persistent, contextPreferences: { ...this.persistent.contextPreferences, [modelId]: preference } })
+    await this.refreshSelectedOllamaContext()
+    this.publish(this.current)
     return this.snapshot()
   }
 
