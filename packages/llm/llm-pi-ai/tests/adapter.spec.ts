@@ -67,7 +67,7 @@ beforeEach(() => {
 })
 
 describe('PiAiAdapter provider routing', () => {
-  it('fits a compact Phoenix Local turn using the selected model and keeps reply room on the wire', async () => {
+  it('rejects oversized instructions without discarding tools and retains reply room on a fitting local turn', async () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
@@ -108,18 +108,33 @@ describe('PiAiAdapter provider routing', () => {
     for await (const chunk of ctx.llm.stream(loopRequest)) chunks.push(chunk)
 
     expect(chunks).toContainEqual(expect.objectContaining({
+      type: 'finish', reason: expect.objectContaining({
+        kind: 'error', failure: expect.objectContaining({ code: CONTEXT_WINDOW_EXCEEDED_CODE }),
+      }),
+    }))
+    expect(server.paths).toEqual([])
+    expect([...localOfferedTools(loopRequest) ?? []]).toEqual(['lookup'])
+
+    const fitting = markAgentLoopRequest({
+      ...loopRequest,
+      system: 'Phoenix tools and instructions. Use authorized lookup when needed.',
+    })
+    const fittingChunks = []
+    for await (const chunk of ctx.llm.stream(fitting)) fittingChunks.push(chunk)
+    expect(fittingChunks).toContainEqual(expect.objectContaining({
       type: 'block-end', block: { type: 'text', text: 'hello' },
     }))
-    expect(chunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: { kind: 'stop' } }))
+    expect(fittingChunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: { kind: 'stop' } }))
     expect(server.paths).toEqual(['/chat/completions'])
     expect(server.headers[0]?.['x-phoenix-local-model-id']).toBe('qwen-2b')
-
     const request = server.requests[0] as { max_tokens?: unknown; messages?: unknown }
     expect(request.max_tokens).toBe(768)
     expect(JSON.stringify(request.messages)).toContain('hola local')
-    expect(JSON.stringify(request.messages)).not.toContain('Phoenix tools and instructions')
-    expect(request).not.toHaveProperty('tools')
-    expect(localOfferedTools(loopRequest)?.size).toBe(0)
+    expect(JSON.stringify(request.messages)).toContain('Phoenix tools and instructions')
+    expect(request).toHaveProperty('tools', [expect.objectContaining({
+      type: 'function', function: expect.objectContaining({ name: 'lookup' }),
+    })])
+    expect([...localOfferedTools(fitting) ?? []]).toEqual(['lookup'])
 
     selection = { selectedModelId: 'gemma-4-e2b', contextWindow: 131_072, maxTokens: 2_048 }
     await expect(adapter.resolveModel('phoenix-local', 'phoenix-local')).resolves.toMatchObject({
@@ -980,10 +995,14 @@ describe('provider profile lifecycle', () => {
         anthropic: {},
       },
     })
-    expect(ctx.llm.listProviders()).toEqual([
+    expect(ctx.llm.listProviders().map(provider => provider.id).sort()).toEqual([
+      'anthropic', 'google-account', 'google-antigravity', 'openai',
+      'opencode-free', 'phoenix-local', 'phoenix-nexus',
+    ])
+    expect(ctx.llm.listProviders()).toEqual(expect.arrayContaining([
       { id: 'openai', name: 'openai' },
       { id: 'anthropic', name: 'anthropic' },
-    ])
+    ]))
     expect(ctx.llm.providerRetryPolicy('openai')).toEqual({
       mode: 'always',
       initialDelayMs: 25,
@@ -1425,7 +1444,10 @@ describe('provider profile lifecycle', () => {
       id: 'deepseek-v4-flash',
       inputModalities: ['text', 'image'],
     })
-    await expect(adapter.resolveModel('deepseek', 'deepseek-v4-flash-vision-exp')).resolves.toMatchObject({
+    // Experimental routes may disappear from the installed SDK catalog.
+    // An explicit configured id must retain its documented vision modalities.
+    const experimental = adapterOf({ deepseek: { models: [{ id: 'deepseek-v4-flash-vision-exp' }] } })
+    await expect(experimental.resolveModel('deepseek', 'deepseek-v4-flash-vision-exp')).resolves.toMatchObject({
       id: 'deepseek-v4-flash-vision-exp',
       inputModalities: ['text', 'image'],
     })
