@@ -135,19 +135,32 @@ function rankLocalDiscovery<T extends { name: string; description: string }>(def
 /** Pick a single high-confidence native starting point; never run it here. */
 function localInitialCapability(text: string): readonly string[] {
   const query = localDiscoveryText(text)
-  // Capability questions must inspect actual scoped registration, not guess.
+  const result: string[] = []
+  // Compound tasks must not collapse to a capability overview merely because
+  // one item asks what tools exist. Reserve web entry points for real reading.
+  if (/\b(?:navega(?:r)?|entra(?:r)?|abre|abrir|visita(?:r)?|consulta(?:r)?|busca(?:r)?|investiga(?:r)?|recupera(?:r)?|navigate|open|visit|search|research|retrieve)\b/u.test(query)
+    && /\b(?:noticias|titulares|news|headlines|resumen|resume|summari[sz]e|pagina web|sitio web|website|internet)\b/u.test(query)) {
+    result.push(...(/https?:\/\//u.test(query) ? ['web_fetch', 'web_search'] : ['web_search', 'web_fetch']))
+  }
+  if (/\b(?:hardware|cpu|gpu|ram|procesos?|processes|recursos del sistema)\b/u.test(query)) {
+    result.push('system_environment_inspect')
+  }
   if (/\b(?:que|cuales|what|which)\b/u.test(query)
     && /\b(?:phoenix|herramientas?|capacidades?|tools|capabilities)\b/u.test(query)
-    && /\b(?:puedes|puede|tienes|usar|can|available|have)\b/u.test(query)) return ['system_runtime_inspect']
-  // General web-reading intent, not a catalog of newspaper names. Offer only
-  // registered scoped tools; keep discovery available and execute nothing here.
-  if (/\b(?:navega(?:r)?|entra(?:r)?|abre|abrir|visita(?:r)?|consulta(?:r)?|busca(?:r)?|investiga(?:r)?|navigate|open|visit|search|research)\b/u.test(query)
-    && /\b(?:noticias|titulares|news|headlines|resumen|resume|summari[sz]e|pagina web|sitio web|website)\b/u.test(query)) {
-    return /https?:\/\//u.test(query) ? ['web_fetch', 'web_search'] : ['web_search', 'web_fetch']
-  }
+    && /\b(?:puedes|puede|tienes|usar|can|available|have)\b/u.test(query)) result.push('system_runtime_inspect')
   const matched = LOCAL_DISCOVERY_DOMAINS.filter(domain => domain.words.test(query) && domain.preferred.length > 0)
   const [first] = matched
-  return matched.length === 1 && first !== undefined ? first.preferred.slice(0, 1) : []
+  if (result.length === 0 && matched.length === 1 && first !== undefined) result.push(...first.preferred.slice(0, 1))
+  return [...new Set(result)].slice(0, LOCAL_DISCOVERY_LIMIT)
+}
+
+/** Whether the current human explicitly requests a generated image, rather
+ * than a graph, table, retrieval or report. This is presentation, not permission.
+ */
+function localExplicitImageIntent(text: string): boolean {
+  const query = localDiscoveryText(text)
+  return /\b(?:genera(?:r|me)?|crea(?:r|me)?|disena(?:r|me)?|dibuja(?:r|me)?|haz(?:me)?|generate|create|draw|design|make)\s+(?:(?:una?|la|las|los|algunas?|a|an|the|some|\d+)\s+)?(?:imagen(?:es)?|foto(?:s)?|fotografia(?:s)?|ilustracion(?:es)?|logo|banner|poster|portada|image(?:s)?|photo(?:s)?|picture(?:s)?|illustration(?:s)?|cover)\b/u.test(query)
+    && !/\b(?:no|not|never|sin)\s+(?:genera(?:r|s)?|crea(?:r|s)?|generate|create)\b/u.test(query)
 }
 
 const PUBLIC_WEB_SEARCH = 'web_search'
@@ -1058,6 +1071,7 @@ export class ToolRuntime extends Service {
    * cannot jump ahead of Codex/local/free image routing.
    */
   private readonly nativeImageFirst = new WeakSet<Agent>()
+  private readonly localHumanText = new WeakMap<ScopeKey, string>()
   private readonly publicNavigationByScope = new WeakMap<ScopeKey, PublicNavigation>()
   private readonly layers = new ScopedLayers(
     scope => new ToolLayer(scope),
@@ -1101,6 +1115,9 @@ export class ToolRuntime extends Service {
       const text = message.content.every(block => block.type === 'text')
         ? message.content.map(block => block.text).join(' ')
         : ''
+      this.localHumanText.set(agent, text)
+      if (localDiscovery(agent)) this.discoveredMcpTools.delete(agent)
+      if (localDiscovery(agent) && !localExplicitImageIntent(text)) this.nativeImageFirst.delete(agent)
       const reading = this.nativeImageFirst.has(agent) ? undefined : parsePublicReading(text)
       const navigation = this.nativeImageFirst.has(agent) ? undefined : parsePublicNavigation(text)
       if (reading !== undefined) this.publicNavigationByScope.set(agent, { ...reading, reading: true, phase: 'start' })
@@ -1136,6 +1153,7 @@ export class ToolRuntime extends Service {
     ctx.on('agent/status', ({ agent, status }) => {
       if (status === 'idle') {
         this.nativeImageFirst.delete(agent)
+        this.localHumanText.delete(agent)
         this.discoveredMcpTools.delete(agent)
         this.eagerLocalTools.delete(agent)
         this.publicNavigationByScope.delete(agent)
@@ -1450,8 +1468,10 @@ export class ToolRuntime extends Service {
   private searchMcpTools(rawArgs: unknown, scope?: ScopeKey, requestProvider?: string): JsonValue {
     const view = this.view(scope, requestProvider)
     const local = localDiscovery(scope, requestProvider)
+    const currentText = scope === undefined ? undefined : this.localHumanText.get(scope)
     const candidates = [...view.visible.values()].filter(definition => local
       ? definition.name !== TOOL_SEARCH_NAME && definition.name !== RUN_CODE_NAME
+        && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || localExplicitImageIntent(currentText))
       : isMcpToolName(definition.name))
     if ((!local && !this.deferredMcpCatalog(view.visible.values(), scope)) || scope === undefined
       || !view.visible.has(TOOL_SEARCH_NAME)) {
@@ -1698,6 +1718,10 @@ export class ToolRuntime extends Service {
         definitions = selected
       }
       this.eagerLocalTools.set(scope, new Set(definitions.map(definition => definition.name)))
+    }
+    const currentText = incomingUserText || (scope === undefined ? undefined : this.localHumanText.get(scope))
+    if (localDiscovery(scope, requestProvider) && currentText !== undefined && !localExplicitImageIntent(currentText)) {
+      definitions = definitions.filter(definition => definition.name !== NATIVE_IMAGE_GENERATION_TOOL)
     }
     const visible = this.modelVisibleDefinitions(definitions, agent)
     if (mode === 'native') {
@@ -1959,6 +1983,9 @@ export class ToolRuntime extends Service {
     const view = this.view(scope)
     const tool = view.visible.get(name)
     if (tool === undefined) return undefined
+    const currentText = scope === undefined ? undefined : this.localHumanText.get(scope)
+    if (name === NATIVE_IMAGE_GENERATION_TOOL && localDiscovery(scope) && currentText !== undefined
+      && !localExplicitImageIntent(currentText)) return undefined
     // Deferred MCP tools are still registered and retain their normal policy
     // path, but a model/direct call cannot bypass discovery by guessing a
     // hidden name. Discovery selection is exact-agent state.

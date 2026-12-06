@@ -30,6 +30,9 @@ export function parsePublicNavigation(text: string): PublicNavigationRequest | u
   if (/^(?:(?:el|la|the) )?(?:(?:periodico|pagina web|sitio web|website) )?listin [dg]iario$/u.test(label)) {
     return { url: 'https://listindiario.com/', language }
   }
+  if (/^(?:(?:el|la|the) )?(?:(?:periodico|pagina web|sitio web|website) )?diario libre$/u.test(label)) {
+    return { url: 'https://www.diariolibre.com/', language }
+  }
   const question = spanishModal.test(request) || englishModal.test(request) || text.trimStart().startsWith('¿')
   const address = question ? target.replace(/\?$/u, '') : target
   if (/^(?:https?:\/\/\S+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#]\S*)?)$/iu.test(address)) {
