@@ -1,4 +1,5 @@
 import { once } from 'node:events'
+import { performance } from 'node:perf_hooks'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
@@ -348,6 +349,7 @@ async function forward(
       ...(idleMs === undefined ? [] : [streamIdle.signal]),
     ])
     const started = Date.now()
+    const upstreamStartedAt = performance.now()
     const upstream = await fetch(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
       : new URL('/api/chat', backendBaseUrl), {
@@ -366,7 +368,7 @@ async function forward(
           body: JSON.stringify(payload),
           signal,
         },
-      ), markActivity)
+      ), markActivity, upstreamStartedAt)
       return
     }
     response.statusCode = upstream.status
