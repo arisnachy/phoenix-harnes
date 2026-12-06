@@ -53,6 +53,13 @@ export function needsContextCalibration(
   const elapsed = now - Date.parse(profile.checkedAt)
   if (profile.stopReason === 'other-resident') return elapsed >= 30_000
   if (profile.safeContext === 0 || profile.stopReason === 'unverified' || profile.stopReason === 'budget') {
+    // A temporary memory failure is not a permanent model limit. If a
+    // previously measured allocation exists, retry sooner when RAM returns.
+    if (profile.stopReason === 'memory' && elapsed >= 30_000 && Number.isFinite(available)
+      && profile.samples.length > 0) {
+      const previous = Math.max(...profile.samples.map(s => s.freeRam + s.bytes - s.vramBytes))
+      if (available >= previous + 512 * 1024 ** 2) return true
+    }
     return elapsed >= 300_000
   }
   if (profile.safeContext >= profile.nativeContext) return false
@@ -81,8 +88,9 @@ export function admitCalibratedContext(
   const budget = free + reclaim - 2 * GiB
   const measured = Math.max(0, ...profile.samples
     .filter(s => s.context <= profile.maxAllocated && s.vramBytes === 0
-      && (model.residentContextWindow === s.context && reclaim >= s.bytes
-        ? free >= 2 * GiB : s.bytes * 1.15 <= budget))
+      && (reclaim > 0
+        ? Math.max(0, s.bytes - reclaim) * 1.15 <= free - 2 * GiB
+        : s.bytes * 1.15 <= budget))
     .map(s => s.context))
   if (measured <= model.contextWindow) return model
   return { ...model, contextWindow: measured, maxTokens: Math.max(model.maxTokens, Math.min(2048, Math.floor(measured / 8))) }
