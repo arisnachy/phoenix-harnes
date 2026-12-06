@@ -151,10 +151,11 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   useEffect(() => {
     const stage = snapshot?.installation?.stage
     const activeInstall = stage !== undefined && stage !== 'complete' && stage !== 'failed'
-    if (!busy && !activeInstall && (snapshot === undefined || !TRANSIENT_PHASES.has(snapshot.phase))) return
-    const timer = window.setInterval(() => { void refresh(false) }, 1000)
+    if (snapshot === undefined) return
+    const active = busy || activeInstall || TRANSIENT_PHASES.has(snapshot.phase) || (snapshot.activeRequests ?? 0) > 0
+    const timer = window.setInterval(() => { void refresh(false) }, active ? 1000 : 5000)
     return () => { window.clearInterval(timer) }
-  }, [refresh, busy, snapshot?.phase, snapshot?.installation?.stage])
+  }, [refresh, busy, snapshot?.phase, snapshot?.installation?.stage, snapshot?.activeRequests])
 
   const selected = useMemo(() => {
     if (snapshot === undefined) return undefined
@@ -274,6 +275,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
 
       <div className={styles['studioMetrics']}>
         <div className={styles['studioMetric']}><span>{t('studioInstalled')}</span><strong>{snapshot.installedModelIds.length}</strong></div>
+        <div className={styles['studioMetric']}><span>{t('studioActiveRequests')}</span><strong>{snapshot.activeRequests ?? 0}</strong></div>
         <div className={styles['studioMetric']}><span>{t('studioAllocated')}</span><strong>{selected?.contextWindow.toLocaleString() ?? '—'}</strong></div>
         <div className={styles['studioMetric']}><span>{t('nativeContext')}</span><strong>{selected?.nativeContextWindow?.toLocaleString() ?? '—'}</strong></div>
       </div>
