@@ -96,6 +96,8 @@ export interface LocalToolCalibration {
 
 /** Measured allocation, not proof of full-window recall or model quality. */
 export interface LocalContextCalibration {
+  /** Distinguishes the native progressive benchmark from older allocation-only profiles. */
+  allocationMethod?: 'native-progressive-v1'
   key: string
   nativeContext: number
   maxAllocated: number
