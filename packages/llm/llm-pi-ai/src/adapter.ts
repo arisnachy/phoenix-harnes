@@ -74,7 +74,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { CODEX_PROVIDER } from './codex-live-catalog.ts'
 import { codexPlatformFallbackModel, isChatGptAccessJwt, isChatGptAccountJwt } from './codex-platform.ts'
 import { applyMondayCodexMembrane, normalizeCodexToolSchemas, recoverRejectedCodexFunctionSchema, scopeCodexToolsForPaint, normalizeOpenAiFunctionToolPayload, surfaceRejectedCodexSchemaEvent, requiresMondayCodexMembrane, requiresObjectRootFunctionSchemas } from './codex-tool-schema.ts'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalRecoveryContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
 import { toStreamChunks } from './stream.ts'
 import { isNonCodexRecoveryModel } from './provider-recovery.ts'
 
@@ -594,8 +594,10 @@ export class PiAiAdapter extends LlmAdapter {
       }
       if (fitted.estimatedTokens > fitted.inputBudgetTokens) {
         if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
-          const required = Math.max(16384, Math.ceil((fitted.estimatedTokens + desiredMaxOutput + 4608) / 4096) * 4096)
-          const negotiated = await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
+          const recoveryOutput = Math.max(desiredMaxOutput, Math.min(options.maxTokens ?? 2048, 2048))
+          const required = minimumPhoenixLocalRecoveryContext(fitted.estimatedTokens, recoveryOutput, model.contextWindow)
+          const negotiated = required === undefined ? undefined
+            : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
           options.signal?.throwIfAborted()
           if (negotiated?.selectedModelId === localModel.selectedModelId && negotiated.contextWindow > model.contextWindow) {
             yield* this.streamWithSnapshot(options, snapshot, liveReasoning, recoveredSchema, recoveredModel, negotiated, true)

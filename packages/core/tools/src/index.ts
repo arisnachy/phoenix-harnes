@@ -97,6 +97,7 @@ const LOCAL_DISCOVERY_DOMAINS: readonly { words: RegExp; names: RegExp; preferre
     names: /phoenix_(?:task|watch|wake|routine)_/u, preferred: [] },
   { words: /\b(?:red local|local network|router|wifi|wi-fi|dispositivos?|devices?)\b/u, names: /network|router|device/u, preferred: [] },
   { words: /\b(?:buscar en internet|busca en internet|navegar en internet|navegar por internet|browse the internet|web search|search the web|investigar en internet)\b/u, names: /web_search|search_web/u, preferred: ['web_search'] },
+  { words: /\b(?:noticias|titulares|news|headlines|leer pagina|read page|web_fetch)\b/u, names: /web_search|search_web|web_fetch|browser.*(?:navigate|read_page)/u, preferred: ['web_search', 'web_fetch'] },
 ]
 
 /** Rank only the caller's already visible catalog. Exact matches win;
@@ -138,6 +139,12 @@ function localInitialCapability(text: string): readonly string[] {
   if (/\b(?:que|cuales|what|which)\b/u.test(query)
     && /\b(?:phoenix|herramientas?|capacidades?|tools|capabilities)\b/u.test(query)
     && /\b(?:puedes|puede|tienes|usar|can|available|have)\b/u.test(query)) return ['system_runtime_inspect']
+  // General web-reading intent, not a catalog of newspaper names. Offer only
+  // registered scoped tools; keep discovery available and execute nothing here.
+  if (/\b(?:navega(?:r)?|entra(?:r)?|abre|abrir|visita(?:r)?|consulta(?:r)?|busca(?:r)?|investiga(?:r)?|navigate|open|visit|search|research)\b/u.test(query)
+    && /\b(?:noticias|titulares|news|headlines|resumen|resume|summari[sz]e|pagina web|sitio web|website)\b/u.test(query)) {
+    return /https?:\/\//u.test(query) ? ['web_fetch', 'web_search'] : ['web_search', 'web_fetch']
+  }
   const matched = LOCAL_DISCOVERY_DOMAINS.filter(domain => domain.words.test(query) && domain.preferred.length > 0)
   const [first] = matched
   return matched.length === 1 && first !== undefined ? first.preferred.slice(0, 1) : []
@@ -1655,7 +1662,7 @@ export class ToolRuntime extends Service {
       && view.visible.has(TOOL_SEARCH_NAME) && incomingUserText !== undefined) {
       const initial = localInitialCapability(incomingUserText)
         .filter(name => view.visible.has(name) && !isMcpToolName(name))
-      if (initial.length > 0) this.searchMcpTools({ names: initial, limit: 1 }, scope, requestProvider)
+      if (initial.length > 0) this.searchMcpTools({ names: initial, limit: initial.length }, scope, requestProvider)
     }
     // Defer costly native MCP schemas in native and both. Both retains its
     // complete Code Mode SDK and nested execution capabilities, so no tool

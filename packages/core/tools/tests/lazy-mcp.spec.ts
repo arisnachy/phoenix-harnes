@@ -513,6 +513,23 @@ describe('PHOENIX Local capability-aware discovery', () => {
     expect(executed).toMatchObject({ isError: false, value: 'ran:spreadsheet_edit' })
   })
 
+  it.each(['navega a diariolibre y dime las noticias mas relevantes con un pqequeno resumen',
+    'visita BBC y resume las noticias', 'open https://example.com and summarize the website',
+    'consulta el periódico local y dame las noticias'])('offers general web reading tools without executing them: %s', async (request) => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    let executions = 0
+    for (const name of ['web_search', 'web_fetch']) ctx.tools.register({ ...tool(name),
+      execute: () => { executions++; return Promise.resolve('ok') } })
+    ctx.tools.register(tool('unrelated_tool'))
+    try {
+      const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: request } as Parameters<typeof ctx.systemPrompt.assemble>[0])
+      expect(assembly.tools.map(item => item.name)).toEqual(expect.arrayContaining(['web_search', 'web_fetch', 'tool_search']))
+      expect(assembly.tools.map(item => item.name)).not.toContain('unrelated_tool')
+      expect(executions).toBe(0)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('preselects a small native Windows capability without executing anything or changing cloud presentation', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })
