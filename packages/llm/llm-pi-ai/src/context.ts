@@ -418,31 +418,45 @@ export function resolvePhoenixLocalMaxOutput(contextWindow: number, desiredMaxOu
   return Math.max(1, Math.min(Math.floor(desiredMaxOutput), Math.floor(contextWindow / 4)))
 }
 
-/** Find the smallest recovery window that fits the complete local budget.
- * Keep the same reserves as actual admission; never round every task up to 16K.
- * @param estimatedInput - Fitted input estimate including schemas and history.
- * @param desiredMaxOutput - Reserved response budget for the next attempt.
- * @param current - Current operational window.
- * @param ceiling - Host-reported recovery ceiling; legacy Hosts keep the bounded default.
- * @returns Smallest fitting aligned window, bounded by the exact ceiling.
+/** Compute the working context independently of the currently allocated window.
+ * @param estimatedInput - Actual fitted input including policies, tools and history.
+ * @param desiredMaxOutput - Complete response budget to preserve.
+ * @param ceiling - Optional architectural limit, not a memory admission result.
+ * @returns Smallest fitting aligned context, or undefined if the ceiling cannot fit.
  */
-export function minimumPhoenixLocalRecoveryContext(estimatedInput: number, desiredMaxOutput: number, current: number, ceiling = 32768): number | undefined {
-  if (!Number.isFinite(estimatedInput) || estimatedInput < 0 || !Number.isFinite(current)
-    || !Number.isFinite(desiredMaxOutput) || desiredMaxOutput < 1 || !Number.isSafeInteger(ceiling)
-    || ceiling <= current || ceiling < 4096) return undefined
-  // Reserve the requested reply whenever the architecture permits it.
-  const output = Math.min(Math.floor(desiredMaxOutput), Math.max(1, Math.floor(ceiling / 4)))
+export function minimumPhoenixLocalWorkingContext(
+  estimatedInput: number, desiredMaxOutput: number, ceiling = Number.MAX_SAFE_INTEGER,
+): number | undefined {
+  if (!Number.isFinite(estimatedInput) || estimatedInput < 0
+    || !Number.isFinite(desiredMaxOutput) || desiredMaxOutput < 1
+    || !Number.isSafeInteger(ceiling) || ceiling < 4096) return undefined
+  const output = Math.floor(desiredMaxOutput)
   const fits = (window: number): boolean => resolvePhoenixLocalMaxOutput(window, output) >= output
     && estimatedInput <= phoenixLocalInputBudget(window, output)
-  if (!fits(ceiling) || fits(current)) return undefined
-  // Budget is monotonic; binary search avoids iterating millions of tokens.
-  let low = Math.max(4096, Math.floor(current) + 1), high = ceiling
+  if (!fits(ceiling)) return undefined
+  let low = 4096, high = ceiling
   while (low < high) {
     const mid = low + Math.floor((high - low) / 2)
     if (fits(mid)) high = mid
     else low = mid + 1
   }
   return Math.min(ceiling, Math.ceil(low / 4096) * 4096)
+}
+
+/** Find an expansion only when the current window cannot fit the required budget.
+ * @param estimatedInput - Fitted input estimate.
+ * @param desiredMaxOutput - Reserved response budget.
+ * @param current - Currently admitted context.
+ * @param ceiling - Host-reported candidate ceiling.
+ * @returns Smallest fitting expansion or undefined.
+ */
+export function minimumPhoenixLocalRecoveryContext(
+  estimatedInput: number, desiredMaxOutput: number, current: number, ceiling = 32768,
+): number | undefined {
+  if (!Number.isFinite(current) || !Number.isSafeInteger(ceiling) || ceiling <= current) return undefined
+  const output = Math.min(desiredMaxOutput, Math.max(1, Math.floor(ceiling / 4)))
+  const required = minimumPhoenixLocalWorkingContext(estimatedInput, output, ceiling)
+  return required !== undefined && required > current ? required : undefined
 }
 
 function phoenixLocalInputBudget(capacity: number, desiredMaxOutput: number): number {
