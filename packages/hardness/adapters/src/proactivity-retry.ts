@@ -85,11 +85,9 @@ export async function retryFailedProactivityTasks(
     if (!recoverGreeting && nowMs < finishedAt + delayForAttempt(attempts, policy)) continue
 
     try {
-      await engine.resume(task.id)
-      resumed += 1
+      if (await engine.resumeFailed(task)) resumed += 1
     } catch {
-      // Another actor may have paused/cancelled/completed it between list and
-      // resume. That state wins; the next pump re-reads the durable ledger.
+      // A ledger write failure leaves the task eligible for a later scan.
     }
   }
 

@@ -877,6 +877,24 @@ export class ProactivityEngine {
    */
   resume(id: string): Promise<ProactivityTask> { return this.setStatus(id, 'scheduled') }
   /**
+   * Requeue only the failed occurrence that a retry scan inspected.
+   * @param expected - Snapshot against which the retry policy was evaluated.
+   * @returns Whether the unchanged failed task was durably requeued.
+   */
+  async resumeFailed(expected: Pick<ProactivityTask, 'id' | 'updatedAt' | 'nextRunAt' | 'history'>): Promise<boolean> {
+    return this.exclusive(async () => {
+      const snapshot = await this.snapshot()
+      const current = snapshot.tasks.find(task => task.id === expected.id)
+      // Automatic retry must not reverse an explicit pause or advance a new failure.
+      if (current?.status !== 'failed' || current.updatedAt !== expected.updatedAt
+        || current.nextRunAt !== expected.nextRunAt || current.history.length !== expected.history.length) return false
+      const next: ProactivityTask = { ...current, status: 'scheduled', updatedAt: new Date().toISOString() }
+      await this.commit(snapshot.tasks.map(task => task.id === current.id ? next : task))
+      return true
+    })
+  }
+
+  /**
    * Cancel a proactive task permanently.
    * @param id - Durable task identifier.
    * @returns Updated terminal task snapshot.
