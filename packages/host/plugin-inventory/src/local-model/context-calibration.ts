@@ -59,6 +59,20 @@ export function admitCalibratedContext(
   return { ...model, contextWindow: measured, maxTokens: Math.max(model.maxTokens, Math.min(2048, Math.floor(measured / 8))) }
 }
 
+/** Find the highest aligned context within the current allocation budget.
+ * @param native - Native context ceiling.
+ * @param current - Verified resident context, or zero before a cold allocation.
+ * @param available - Bytes available for incremental context after reserves.
+ * @param perToken - Conservative bytes per token for the current placement.
+ * @returns Highest affordable 4096-token step, or the exact native ceiling.
+ */
+export function highestAffordableContext(native: number, current: number, available: number, perToken: number): number {
+  if (!positive(native) || !nonnegative(current) || current > native
+    || !Number.isFinite(available) || available < 0 || !Number.isFinite(perToken) || perToken <= 0) return current
+  const upper = Math.min(native, current + Math.floor(available / perToken))
+  return upper === native ? native : Math.max(current, Math.floor(upper / 4096) * 4096)
+}
+
 /** Probe bounded local allocations once, retaining the last safe observation.
  * No user prompts, tools, model downloads, external requests, or persistent preference changes.
  * @param model - Exact installed model with native metadata.
@@ -79,6 +93,7 @@ export async function runContextCalibration(
   const samples: Sample[] = []
   let maxAllocated = 0
   let safeContext = 0
+  let upperBound = native
   let stopReason: LocalContextCalibration['stopReason'] = 'budget'
   try {
     let residents = await io.residency(deadline)
@@ -116,11 +131,37 @@ export async function runContextCalibration(
       } else if (last !== undefined && vram === 0 && positive(model.kvBytesPerToken)) {
         admitted = Math.max(0, target - existing) * model.kvBytesPerToken * 1.5 + 512 * 1024 ** 2 <= free - reserve
       }
-      if (!Number.isFinite(free) || free < reserve || !admitted || (bytes > 0 && vram === undefined)
+      // The native limit is the search ceiling, not a license to allocate unsafe RAM.
+      // For a measured CPU allocation, evaluate the largest affordable step instead
+      // of stopping when the next doubling is too expensive.
+      if (bytes > 0 && vram === 0 && positive(existing)) {
+        const metadata = positive(model.kvBytesPerToken) ? model.kvBytesPerToken : undefined
+        const observed = first !== undefined && last !== undefined && last.context > first.context && last.bytes > first.bytes
+          ? (last.bytes - first.bytes) / (last.context - first.context) : undefined
+        const perToken = observed === undefined
+          ? (metadata === undefined ? undefined : metadata * 1.5)
+          : Math.max(32_768, observed * 1.5, (metadata ?? 0) * 0.75)
+        if (perToken !== undefined) {
+          const candidate = highestAffordableContext(native, existing, free - reserve - 256 * 1024 ** 2, perToken)
+          target = Math.min(upperBound, candidate)
+          admitted = target > existing
+        }
+      }
+      if (!Number.isFinite(free) || free < reserve || !admitted || target > upperBound || (bytes > 0 && vram === undefined)
         || (bytes === 0 && model.sizeBytes + GiB > free - reserve)) {
         stopReason = 'memory'; break
       }
-      if (!await io.load(model.ollamaModel, target, deadline)) { stopReason = 'unverified'; break }
+      if (!await io.load(model.ollamaModel, target, deadline)) {
+        // Do not retry an unsafe allocation. A failed engine request can leave a
+        // different resident context, so refresh evidence before a smaller probe.
+        upperBound = Math.floor((target - 1) / 4096) * 4096
+        residents = await io.residency(deadline)
+        if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'other-resident'; break }
+        resident = residents.get(tag)
+        if (upperBound <= safeContext || upperBound < Math.min(native, 4096)) { stopReason = 'unverified'; break }
+        target = Math.min(upperBound, Math.max(Math.min(native, 4096), safeContext + 4096))
+        continue
+      }
       residents = await io.residency(deadline)
       if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'other-resident'; break }
       resident = residents.get(tag)
