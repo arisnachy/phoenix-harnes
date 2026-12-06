@@ -218,6 +218,7 @@ async function forward(
         } : {}),
         nativeContextWindow: selected.nativeContextWindow,
         ...(selected.recoveryContextWindow === undefined ? {} : { recoveryContextWindow: selected.recoveryContextWindow }),
+        ...(selected.minimumWorkingContext === undefined ? {} : { minimumWorkingContext: selected.minimumWorkingContext }),
         ...(contextNegotiation === undefined ? {} : { contextNegotiation }),
         ...(selected.backend !== 'ollama' ? {} : { modelBytes: selected.sizeBytes,
           kvBytesPerToken: selected.kvBytesPerToken ?? null,
