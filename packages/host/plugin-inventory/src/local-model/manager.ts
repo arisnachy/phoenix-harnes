@@ -162,6 +162,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private ensureRunningPromise: Promise<string> | undefined
   private startJob: Promise<LocalModelRuntimeSnapshot> | undefined
   private inferenceCount = 0
+  private readonly requestedContextByModel = new Map<string, number>()
   private contextCalibrationController: AbortController | undefined
   private activeCalibration: { modelId: string; key: string } | undefined
   private lastCalibrationIdentityCheck = 0
@@ -195,6 +196,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
   snapshot(): LocalModelRuntimeSnapshot {
     const snapshot = cloneSnapshot(this.current)
     if (this.inferenceCount > 0) snapshot.activeRequests = this.inferenceCount
+    const required = this.requestedContextByModel.get(snapshot.selectedModelId)
+    if (required !== undefined) snapshot.lastRequiredContext = required
     const active = this.activeCalibration
     const profile = active?.modelId === snapshot.selectedModelId
       ? this.persistent.contextCalibrations?.[snapshot.selectedModelId]
@@ -444,6 +447,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (this.persistent.selectedModelId !== modelId) return outcome('model-mismatch')
     if (this.persistent.mode === 'off') return outcome('local-disabled')
     if (!this.persistent.installedModelIds.includes(modelId)) return outcome('model-not-linked')
+    if (Number.isSafeInteger(minimum) && minimum >= 4096) this.requestedContextByModel.set(modelId, minimum)
     if (this.contextCalibrationController !== undefined) return outcome('calibration-running')
     if (this.inferenceCount > 0) return outcome('inference-running')
     if ((this.installJob !== undefined && !this.backgroundOllamaInstall) || this.selectedRemoval
@@ -458,7 +462,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return outcome('metadata-unavailable')
       const ceiling = model.recoveryContextWindow ?? model.contextWindow
       if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling) return outcome('outside-context-ceiling')
-      const target = Math.min(ceiling, Math.max(16384, Math.ceil(minimum / 4096) * 4096))
+      const target = Math.min(ceiling, Math.max(model.contextWindow, Math.ceil(minimum / 4096) * 4096))
       const observed = await this.dependencies.warmOllamaContext(model, target, signal, minimum)
       signal.throwIfAborted()
       if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== modelId
