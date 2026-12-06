@@ -162,7 +162,21 @@ describe.skipIf(MODE === 'record')('web e2e: durable workflow run in Chat', () =
     await settled
     await page.locator('[data-workflow-run][data-run-status="completed"]').waitFor()
 
-    expect(await page.locator('[data-chat-flow-kind="tool-call"]').count()).toBeGreaterThanOrEqual(1)
+    // Completed operations are intentionally collapsed in Tools. Check the
+    // disclosure and the retained tool record rather than requiring an open row.
+    const recordedTools = page.locator('[data-chat-flow-kind="tool-activity"]')
+      .filter({ has: page.getByTestId('tool-activity-receipt') })
+      .getByRole('button', { name: 'Tools', exact: true })
+    await recordedTools.waitFor()
+    expect(await recordedTools.getAttribute('aria-expanded')).toBe('false')
+    await recordedTools.click()
+    await expect.poll(
+      () => page.locator('[data-chat-flow-kind="tool-call"]').count(),
+    ).toBeGreaterThanOrEqual(1)
+    await recordedTools.click()
+    expect(await recordedTools.getAttribute('aria-expanded')).toBe('false')
+    await page.getByText('WF_CHILD_OK', { exact: true }).waitFor()
+    await page.getByText('WORKFLOW_DONE', { exact: true }).waitFor()
     expect(await page.locator('[data-chat-flow-kind="workflow-run"]').count()).toBe(1)
     const terminalWorkflow = page.getByRole('button', { name: /^snapshot-flow/ })
     await terminalWorkflow.waitFor()
