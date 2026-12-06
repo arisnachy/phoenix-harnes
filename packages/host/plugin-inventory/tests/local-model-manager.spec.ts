@@ -735,3 +735,30 @@ describe('independent Ollama download lifecycle', () => {
     again()
   })
 })
+
+
+it('defers a foreign Ollama resident and retries a stale deferred profile without repeating completed probes', async () => {
+  const tag = 'fixture:deferred-calibration'
+  const id = 'ollama:' + tag
+  const key = 'd'.repeat(64)
+  const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+  dependencies.contextCalibrationKey = async () => key
+  dependencies.inspectOllamaModel = async () => ({
+    tag, sizeBytes: 1_000_000_000, estimatedRamBytes: 2_000_000_000,
+    contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512,
+  })
+  const calibrate = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['calibrateOllamaContext']>>()
+    .mockResolvedValueOnce({ key, nativeContext: 262144, maxAllocated: 0, safeContext: 0,
+      samples: [], stopReason: 'other-resident', checkedAt: new Date(Date.now() - 31_000).toISOString() })
+    .mockResolvedValueOnce({ key, nativeContext: 262144, maxAllocated: 16384, safeContext: 16384,
+      samples: [{ context: 16384, bytes: 2_000_000_000, vramBytes: 0, freeRam: 4_000_000_000 }],
+      stopReason: 'memory', checkedAt: new Date().toISOString() })
+  dependencies.calibrateOllamaContext = calibrate
+  const manager = await createLocalModelRuntimeManager(dependencies)
+  await manager.refreshContextCalibration?.(true, id)
+  expect(manager.snapshot().contextCalibration?.stopReason).toBe('other-resident')
+  await manager.refreshContextCalibration?.()
+  await manager.refreshContextCalibration?.()
+  expect(calibrate).toHaveBeenCalledTimes(2)
+  expect(manager.snapshot().contextCalibration?.safeContext).toBe(16384)
+})

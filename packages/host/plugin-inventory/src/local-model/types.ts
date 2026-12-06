@@ -97,7 +97,7 @@ export interface LocalContextCalibration {
   maxAllocated: number
   safeContext: number
   samples: { context: number; bytes: number; vramBytes: number; freeRam: number }[]
-  stopReason: 'native' | 'memory' | 'unverified' | 'budget'
+  stopReason: 'native' | 'memory' | 'unverified' | 'budget' | 'other-resident'
   checkedAt: string
   tools?: LocalToolCalibration
 }

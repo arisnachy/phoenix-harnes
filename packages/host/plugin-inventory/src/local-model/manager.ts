@@ -292,8 +292,13 @@ class RuntimeManager implements LocalModelRuntimeManager {
     this.activeCalibration = { modelId, key }
     this.lastCalibrationIdentityCheck = Date.now()
     const saved = this.persistent.contextCalibrations?.[modelId]
-    const reuseContext = !force && saved?.key === key
-    if (reuseContext && (saved?.tools !== undefined || this.dependencies.calibrateOllamaTools === undefined)) return this.snapshot()
+    const deferred = saved?.key === key && saved.stopReason === 'other-resident'
+    // A different resident is a temporary scheduling obstacle, not a failed
+    // benchmark. Check at most once per 30 seconds and only while idle.
+    if (!force && deferred && Date.now() - Date.parse(saved.checkedAt) < 30_000) return this.snapshot()
+    const reuseContext = !force && saved?.key === key && !deferred
+    if (reuseContext && (saved?.tools !== undefined || saved?.safeContext === 0
+      || this.dependencies.calibrateOllamaTools === undefined)) return this.snapshot()
     if (busy()) return busyResult()
     const controller = new AbortController()
     this.contextCalibrationController = controller
@@ -316,9 +321,14 @@ class RuntimeManager implements LocalModelRuntimeManager {
         if (isContextCalibration(profile) && !controller.signal.aborted && this.persistent.selectedModelId === modelId && profile.key === key
           && await keyFor(actual.ollamaModel) === key && !controller.signal.aborted) {
           // Save context independently; older profiles migrate without re-probing allocation.
-          const toolProbe = this.dependencies.calibrateOllamaTools
-          const attempted = toolProbe === undefined ? profile : { ...profile, tools: attemptedToolCalibration() }
-          await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted } })
+          const toolProbe = profile.safeContext > 0 && profile.stopReason !== 'other-resident'
+            ? this.dependencies.calibrateOllamaTools : undefined
+          const retained = profile.maxAllocated === 0 && saved?.key === key && saved.maxAllocated > 0
+            ? { ...saved, stopReason: profile.stopReason, checkedAt: profile.checkedAt } : profile
+          const attempted = toolProbe === undefined ? retained : { ...profile, tools: attemptedToolCalibration() }
+          await this.savePersistent({
+            ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted },
+          })
           this.activeCalibration = { modelId, key }
           if (toolProbe !== undefined && !controller.signal.aborted) {
             const tools = await toolProbe(actual, profile, controller.signal)
