@@ -37,7 +37,10 @@ export interface PhoenixLocalModelSnapshot {
   readonly activeRequests?: number
   readonly lastRequiredContext?: number
   readonly contextPreferences?: Readonly<Record<string, 'auto' | 'max' | number>>
-  readonly contextCalibration?: { readonly nativeContext: number; readonly maxAllocated: number; readonly safeContext: number; readonly checkedAt: string; readonly stopReason: 'native' | 'memory' | 'unverified' | 'budget' | 'other-resident'; readonly samples: readonly { context: number; bytes: number; vramBytes: number; freeRam: number }[]; readonly tools?: { readonly status: 'attempted' | 'completed' | 'unsupported'; readonly maxTools: number; readonly maxSchemaChars: number; readonly checkedAt: string; readonly levels: readonly { count: number; passed: number; total: number; promptTokens: number; schemaChars: number; elapsedMs: number }[] } }
+  readonly contextCalibration?: {
+    readonly workingProbe?: { readonly status: 'passed' | 'failed' | 'deferred'; readonly context: number;
+      readonly inputTokens: number; readonly outputTokens: number; readonly freeRam: number; readonly checkedAt: string }
+    readonly nativeContext: number; readonly maxAllocated: number; readonly safeContext: number; readonly checkedAt: string; readonly stopReason: 'native' | 'memory' | 'unverified' | 'budget' | 'other-resident'; readonly samples: readonly { context: number; bytes: number; vramBytes: number; freeRam: number }[]; readonly tools?: { readonly status: 'attempted' | 'completed' | 'unsupported'; readonly maxTools: number; readonly maxSchemaChars: number; readonly checkedAt: string; readonly levels: readonly { count: number; passed: number; total: number; promptTokens: number; schemaChars: number; elapsedMs: number }[] } }
   readonly calibratingContext?: boolean
   readonly thinking?: boolean | string | null
   readonly thinkingCapabilities?: { readonly values: readonly (boolean | string)[]; readonly default: boolean | string | null }
@@ -544,7 +547,11 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                 {snapshot.calibratingContext ? <span>{t('contextCalibrating')}</span> : snapshot.contextCalibration === undefined ? <span>{t('contextCalibrationPending')}</span> : <>
                   <span>{t('contextMeasured')}: {snapshot.contextCalibration.maxAllocated.toLocaleString()} tokens</span>
                   <span>{t('contextSafe')}: {snapshot.contextCalibration.safeContext.toLocaleString()} tokens</span>
-                  <span>{new Date(snapshot.contextCalibration.checkedAt).toLocaleString()} · {t('contextAllocationOnly')}</span>
+                  <span>{new Date(snapshot.contextCalibration.checkedAt).toLocaleString()}</span>
+                  {snapshot.contextCalibration.workingProbe?.status === 'passed' ? <>
+                    <span>{t('contextFunctionalMinimum')}: {snapshot.contextCalibration.workingProbe.context.toLocaleString()} tokens</span>
+                    <span>{t('contextFunctionalInput')}: {snapshot.contextCalibration.workingProbe.inputTokens.toLocaleString()} tokens</span>
+                  </> : <span>{t('contextAllocationOnly')}</span>}
                   <span>{t(snapshot.contextCalibration.stopReason === 'other-resident' ? 'contextOtherResident'
                     : snapshot.contextCalibration.stopReason === 'memory' ? 'contextMemoryLimited'
                       : snapshot.contextCalibration.stopReason === 'budget' ? 'contextBudgetLimited'
