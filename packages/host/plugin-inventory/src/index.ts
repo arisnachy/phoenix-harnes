@@ -1,5 +1,6 @@
 /** Read-only Loader inventory plus trusted PHOENIX update and local-model controls. */
 
+import { availableParallelism, freemem, totalmem } from 'node:os'
 import type { Context, FiberState } from '@phoenix-ai/cordis'
 import { credentialRef, type CredentialRef } from '@phoenix-ai/dsh-credentials'
 import type {} from '@phoenix-ai/cordis-plugin-loader'
@@ -20,6 +21,10 @@ import {
   type LocalModelRuntimeSnapshot,
 } from './local-model/index.ts'
 import { searchLocalLibrary } from './local-model/library.ts'
+import { getNativeLocalMetrics } from './local-model/ollama-native-chat.js'
+import { estimateManagedCpuCapacity } from './local-model/context-plan.js'
+import { observeLocalGpuMemory } from './local-model/gpu-memory.js'
+import { benchmarkRunningLocal } from './local-model/benchmark-running.js'
 import type { StrataOperation, StrataJob } from './types.ts'
 import { startStrataOperation, strataJobState } from './local-model/strata-manager.ts'
 import { searchOfficialMcpRegistry } from './mcp-registry.ts'
@@ -81,6 +86,7 @@ import type {
   PhoenixLocalThinkingRequest,
   PhoenixLocalModelRequest,
   PhoenixLocalModelSnapshot,
+  PhoenixLocalBenchmark,
   LocalLibraryRequest, LocalLibrarySnapshot,
   PhoenixUpdateRestartReceipt,
   PhoenixUpdateRefreshReceipt,
@@ -435,13 +441,60 @@ export class PluginInventoryGateway extends TypertRemoteService {
   @Remote('strataMaintenance')
   strataMaintenance(request: { action: StrataOperation }): StrataJob { return startStrataOperation(request.action) }
 
+  /** Execute a fixed synthetic completion without starting or changing the engine.
+   * @param request - Exact selected model identity.
+   * @returns Bounded measurement or a typed refusal.
+   */
+  @Remote('benchmarkLocalModel')
+  async benchmarkLocalModel(request: PhoenixLocalModelRequest): Promise<PhoenixLocalBenchmark> {
+    const local = await this.localModel
+    return benchmarkRunningLocal(local.snapshot(), request.modelId)
+  }
+
   @Remote('localModelState')
   async localModelState(): Promise<PhoenixLocalModelSnapshot> {
     const local = await this.localModel
     const current = local.snapshot()
-    if (['installing', 'starting', 'stopping'].includes(current.phase)) return publicLocalSnapshot(current)
-    await local.refreshCatalog()
-    return publicLocalSnapshot(await local.refreshThinking())
+    let snapshot = current
+    if (!['installing', 'starting', 'stopping'].includes(current.phase)) {
+      await local.refreshCatalog()
+      snapshot = await local.refreshThinking()
+    }
+    const catalog = getLocalModelCatalog()
+    const selected = catalog.find(model => model.id === snapshot.selectedModelId)
+    const gpuDevices = await observeLocalGpuMemory()
+    const freeRamBytes = freemem()
+    const managedCpuEstimates = catalog.flatMap(model => {
+      if (model.backend !== 'llama-server') return []
+      const estimate = estimateManagedCpuCapacity(model.contextWindow, freeRamBytes, model.sizeBytes, model.id)
+      return estimate === undefined ? [] : [{ modelId: model.id, ...estimate }]
+    })
+    const metrics = selected?.backend === 'ollama' ? getNativeLocalMetrics(selected.ollamaModel) : undefined
+    const observed = metrics?.['observedAtMs']
+    const readMetric = (key: string): number | undefined => {
+      const value = metrics?.[key]
+      return value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined
+    }
+    const ttftMs = readMetric('ttftMs')
+    const firstGeneratedMs = readMetric('firstGeneratedMs')
+    const loadMs = readMetric('loadMs')
+    const prefillMs = readMetric('prefillMs')
+    const decodeTokensPerSecond = readMetric('decodeTokensPerSecond')
+    return {
+      ...publicLocalSnapshot(snapshot),
+      optimizationDiagnostics: {
+        observedAtMs: Date.now(), cpuThreads: availableParallelism(), totalRamBytes: totalmem(), freeRamBytes,
+        managedCpuEstimates, gpuDevices,
+        ...(observed === undefined ? {} : { lastNativePass: {
+          observedAtMs: observed,
+          ...(ttftMs === undefined ? {} : { ttftMs }),
+          ...(firstGeneratedMs === undefined ? {} : { firstGeneratedMs }),
+          ...(loadMs === undefined ? {} : { loadMs }),
+          ...(prefillMs === undefined ? {} : { prefillMs }),
+          ...(decodeTokensPerSecond === undefined ? {} : { decodeTokensPerSecond }),
+        } }),
+      },
+    }
   }
 
 

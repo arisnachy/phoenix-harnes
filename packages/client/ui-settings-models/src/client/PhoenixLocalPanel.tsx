@@ -33,7 +33,41 @@ export interface PhoenixLocalModelCatalogEntry {
   readonly recommended: boolean
 }
 
+/** Bounded synthetic completion against the already running selected model. */
+export interface PhoenixLocalBenchmark {
+  readonly modelId: string
+  readonly status: 'completed' | 'not-running' | 'failed'
+  readonly elapsedMs?: number
+  readonly outputTokens?: number
+  readonly visibleOutput?: boolean
+}
+
 export interface PhoenixLocalModelSnapshot {
+  readonly optimizationDiagnostics?: {
+    readonly observedAtMs: number
+    readonly cpuThreads: number
+    readonly totalRamBytes: number
+    readonly freeRamBytes: number
+    readonly gpuDevices?: readonly {
+      readonly index: number
+      readonly totalVramBytes: number
+      readonly freeVramBytes: number
+    }[]
+    readonly managedCpuEstimates?: readonly {
+      readonly modelId: string
+      readonly contextTokens: number
+      readonly requiredBytes: number
+      readonly fits: boolean
+    }[]
+    readonly lastNativePass?: {
+      readonly observedAtMs: number
+      readonly ttftMs?: number
+      readonly firstGeneratedMs?: number
+      readonly loadMs?: number
+      readonly prefillMs?: number
+      readonly decodeTokensPerSecond?: number
+    }
+  }
   readonly thinking?: boolean | string | null
   readonly thinkingCapabilities?: { readonly values: readonly (boolean | string)[]; readonly default: boolean | string | null }
   readonly mode: PhoenixLocalModelMode
@@ -50,6 +84,7 @@ export interface PhoenixLocalModelSnapshot {
 /** Browser-safe façade over the Host-owned Phoenix Local remote. */
 export interface PhoenixLocalModelClient {
   state(): Promise<PhoenixLocalModelSnapshot>
+  benchmark?(modelId: string): Promise<PhoenixLocalBenchmark>
   searchLibrary?(request: LocalLibraryRequest): Promise<LocalLibrarySnapshot>
   strataMaintenance?(action: 'bootstrap' | 'check' | 'update'): Promise<{ phase: 'idle' | 'running' | 'success' | 'error'; message?: string }>
   strataMaintenanceState?(): Promise<{ phase: 'idle' | 'running' | 'success' | 'error'; message?: string }>

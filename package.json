@@ -21,6 +21,8 @@
     "server:run": "node scripts/phoenix-server.mjs run",
     "server:plan-ip": "node scripts/phoenix-server.mjs plan-ip",
     "test:server": "node --test scripts/phoenix-server.test.mjs",
+    "local:preflight": "node scripts/phoenix-local-preflight.mjs",
+    "test:local:adaptive": "node --test scripts/phoenix-local-model-fit.test.mjs scripts/phoenix-local-hardware.test.mjs scripts/phoenix-local-preflight.test.mjs scripts/phoenix-local-autotune.test.mjs scripts/phoenix-local-dependency-stage.test.mjs",
     "genesis": "node scripts/phoenix-genesis-console.mjs",
     "genesis:demo": "node scripts/phoenix-genesis-demo.mjs",
     "genesis:plan": "node scripts/phoenix-genesis-plan-cli.mjs",

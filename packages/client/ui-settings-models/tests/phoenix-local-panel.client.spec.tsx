@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LocalOptimizationSection } from '../src/client/LocalOptimizationSection.tsx'
 import { PhoenixLocalPanel } from '../src/client/PhoenixLocalPanel.tsx'
 import type { PhoenixLocalModelClient, PhoenixLocalModelSnapshot } from '../src/client/PhoenixLocalPanel.tsx'
 import { localEn } from '../src/client/phoenix-local-locales.ts'
@@ -301,4 +302,104 @@ it('shows real installation progress for the target in all studio tabs', async (
   fireEvent.click(screen.getByRole('button', {name:localEn.studioTabExplore}))
   expect(screen.getByText(localEn.installModelDownload)).toBeTruthy()
   expect(screen.getByText('50%')).toBeTruthy()
+})
+
+
+describe('LocalOptimizationSection', () => {
+  it('runs the manual local test only on explicit action for the selected running model', async () => {
+    const local = client(snapshot({ phase: 'running' }))
+    const benchmark = vi.fn(async (modelId: string) => ({ modelId, status: 'completed' as const, elapsedMs: 250, outputTokens: 12 }))
+    local.benchmark = benchmark
+    render(<LocalOptimizationSection localModel={local} localT={t} />)
+    await waitFor(() => { expect((screen.getByRole('button', { name: localEn.optimizationRunBenchmark }) as HTMLButtonElement).disabled).toBe(false) })
+    expect(benchmark).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: localEn.optimizationRunBenchmark }))
+    await screen.findByText(/Test completed/)
+    expect(benchmark).toHaveBeenCalledWith('gemma-4-e2b-it-q4-0')
+    expect(local.calls.start).not.toHaveBeenCalled()
+  })
+
+  it('shows advisory cold CPU capacity without starting or installing models', async () => {
+    const local = client(snapshot({ optimizationDiagnostics: {
+      observedAtMs: 1_800_000_000_000, cpuThreads: 8, totalRamBytes: 32 * 1024 ** 3, freeRamBytes: 12 * 1024 ** 3,
+      gpuDevices: [{ index: 0, totalVramBytes: 12 * 1024 ** 3, freeVramBytes: 8 * 1024 ** 3 }],
+      managedCpuEstimates: [
+        { modelId: 'gemma-4-e2b-it-q4-0', contextTokens: 4096, requiredBytes: 14 * 1024 ** 3, fits: false },
+        { modelId: 'qwen3.5-4b-q4-k-m', contextTokens: 8192, requiredBytes: 8 * 1024 ** 3, fits: true },
+      ],
+    } }))
+    render(<LocalOptimizationSection localModel={local} localT={t} />)
+    await screen.findByText(/Insufficient estimated free RAM/)
+    expect(screen.getByText('GPU 0: 8.0 GiB / 12.0 GiB')).toBeTruthy()
+    expect(screen.getByText(/Fits estimated RAM budget/)).toBeTruthy()
+    expect(local.calls.start).not.toHaveBeenCalled()
+    expect(local.calls.install).not.toHaveBeenCalled()
+  })
+
+  it('shows observed host resources and native latency without launching a benchmark', async () => {
+    const local = client(snapshot({ optimizationDiagnostics: {
+      observedAtMs: 1_800_000_000_000, cpuThreads: 8, totalRamBytes: 32 * 1024 ** 3, freeRamBytes: 12 * 1024 ** 3,
+      lastNativePass: { observedAtMs: 1_800_000_000_000, ttftMs: 1250, firstGeneratedMs: 800, decodeTokensPerSecond: 45 },
+    } }))
+    render(<LocalOptimizationSection localModel={local} localT={t} />)
+    await screen.findByText('12.0 GiB / 32.0 GiB')
+    expect(screen.getByText('1250.0 ms')).toBeTruthy()
+    expect(screen.getByText('800.0 ms')).toBeTruthy()
+    expect(screen.getByText('45.0 tok/s')).toBeTruthy()
+    expect(local.calls.start).not.toHaveBeenCalled()
+    expect(local.calls.install).not.toHaveBeenCalled()
+  })
+
+  it('discovers the three catalogs without installing or starting models', async () => {
+    const local = client(snapshot({ catalog: snapshot().catalog.map(model => ({ ...model, backend: 'ollama', parameterSize: '4B', quantization: 'Q4' })) }))
+    const search = vi.fn(async (request: { source: string }) => ({
+      fetchedAt: '2026-12-06T00:00:00Z',
+      entries: [{ name: request.source + '-example', url: 'https://example.com' }],
+      stale: request.source === 'strata',
+    }))
+    local.searchLibrary = search
+    render(<LocalOptimizationSection localModel={local} localT={t} />)
+    await screen.findByText(/ollama-example/)
+    expect(screen.getByText(/huggingface-example/)).toBeTruthy()
+    expect(screen.getByText(/strata-example/)).toBeTruthy()
+    expect(screen.getByText(localEn.optimizationStale)).toBeTruthy()
+    expect(search).toHaveBeenCalledTimes(3)
+    expect(local.calls.install).not.toHaveBeenCalled()
+    expect(local.calls.start).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: localEn.studioRefresh }))
+    await waitFor(() => { expect(search).toHaveBeenCalledTimes(6) })
+    fireEvent.click(screen.getByRole('checkbox', { name: localEn.optimizationAuto }))
+    await waitFor(() => { expect(search).toHaveBeenCalledTimes(9) })
+  })
+
+  it('reports missing discovery and Host failures without claiming compatibility', async () => {
+    const local = client()
+    local.state = vi.fn(async () => { throw new Error('Host unavailable') })
+    render(<LocalOptimizationSection localModel={local} localT={t} />)
+    await waitFor(() => { expect(screen.getAllByText(localEn.optimizationUnavailable)).toHaveLength(4) })
+    expect(local.calls.install).not.toHaveBeenCalled()
+  })
+
+  it('retains prior discovery results when refresh fails', async () => {
+    const local = client()
+    let fail = false
+    local.searchLibrary = async (request) => {
+      if (fail) throw new Error('offline')
+      return { fetchedAt: '2026-12-06T00:00:00Z', entries: [{ name: request.source + '-cached', url: 'https://example.com' }] }
+    }
+    render(<LocalOptimizationSection localModel={local} localT={t} />)
+    await screen.findByText(/ollama-cached/)
+    fail = true
+    fireEvent.click(screen.getByRole('button', { name: localEn.studioRefresh }))
+    await waitFor(() => { expect(screen.getAllByText(localEn.optimizationStale)).toHaveLength(3) })
+    expect(screen.getByText(/ollama-cached/)).toBeTruthy()
+  })
+
+  it('handles an unavailable injected façade or dictionary', () => {
+    const view = render(<LocalOptimizationSection />)
+    expect(view.container.textContent).toBe('')
+    view.rerender(<LocalOptimizationSection localModel={client()} />)
+    expect(view.container.textContent).toBe('')
+    view.unmount()
+  })
 })

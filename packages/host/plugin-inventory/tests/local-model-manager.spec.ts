@@ -113,6 +113,44 @@ describe('LocalModelRuntimeManager', () => {
     expect(vi.mocked(dependencies.spawnServer).mock.calls[2]?.[0]).toBe('gpu-server.exe')
   })
 
+  it('uses a measured CPU profile for an ordinary CPU launch', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.resolveLearnedThreads = vi.fn(async () => 6)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    const calls = vi.mocked(dependencies.spawnServer).mock.calls
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.[1]).toEqual(expect.arrayContaining(['--threads', '6', '--threads-batch', '6']))
+    await manager.stop()
+  })
+
+  it('restores default CPU threads when a measured profile cannot start', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.resolveLearnedThreads = vi.fn(async () => 6)
+    vi.mocked(dependencies.probeHealth).mockRejectedValueOnce(new Error('tuned launch failed'))
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    const calls = vi.mocked(dependencies.spawnServer).mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.[1]).toEqual(expect.arrayContaining(['--threads', '6', '--threads-batch', '6']))
+    expect(calls[1]?.[1]).toEqual(expect.arrayContaining(['--threads', '4', '--threads-batch', '7']))
+    expect(manager.snapshot().phase).toBe('running')
+    await manager.stop()
+  })
+
+  it('does not extrapolate CPU tuning to a GPU launch', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.resolveLearnedThreads = vi.fn(async () => 6)
+    dependencies.prepareAcceleratedRuntime = vi.fn(async () => 'gpu-server.exe')
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    const calls = vi.mocked(dependencies.spawnServer).mock.calls
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.[0]).toBe('gpu-server.exe')
+    expect(calls[0]?.[1]).toEqual(expect.arrayContaining(['--threads', '4', '--threads-batch', '7']))
+    await manager.stop()
+  })
+
   it('bounds generation and prefill threads while preserving a CPU for the Host', () => {
     expect(localCpuThreadProfile(8)).toEqual({ generation: 4, prefill: 7 })
     expect(localCpuThreadProfile(1)).toEqual({ generation: 1, prefill: 1 })
@@ -427,13 +465,28 @@ describe('verified local acceleration', () => {
 describe('managed GGUF adaptive context', () => {
   it('pins metadata before launch and does not change it while memory fluctuates', async () => {
     const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
+    dependencies.resolveManagedContext = vi.fn((_model, free) => free > 15.5e9 ? 16384 : 4096)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
+    // The pinned window requires about 14.3 GB, so a smaller but still safe
+    // free-memory reading must preserve it rather than replan the turn.
+    dependencies.freeMemoryBytes = vi.fn(() => 15e9)
+    await manager.ensureRunning()
+    expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![1]).toEqual(expect.arrayContaining(['--ctx-size', '16384']))
+    expect(dependencies.resolveManagedContext).toHaveBeenCalledTimes(1)
+    await manager.stop()
+  })
+
+  it('rejects a pinned context when memory falls below its safe allocation', async () => {
+    const { dependencies } = harness({ installedModelIds: ['gemma-4-e2b-it-q4-0'] })
     dependencies.resolveManagedContext = vi.fn((_model, free) => free > 10e9 ? 16384 : 4096)
     const manager = await createLocalModelRuntimeManager(dependencies)
     expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
     dependencies.freeMemoryBytes = vi.fn(() => 9e9)
-    await manager.ensureRunning()
+    await expect(manager.ensureRunning()).rejects.toMatchObject({ code: 'insufficient-memory' })
+    expect(dependencies.spawnServer).not.toHaveBeenCalled()
     expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(16384)
-    expect(vi.mocked(dependencies.spawnServer).mock.calls[0]![1]).toEqual(expect.arrayContaining(['--ctx-size', '16384']))
     expect(dependencies.resolveManagedContext).toHaveBeenCalledTimes(1)
   })
 })
