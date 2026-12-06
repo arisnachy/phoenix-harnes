@@ -70,6 +70,29 @@ it('persists a one-time Kira handoff separately from an identical recurring Fini
   }
 })
 
+it.each([false, true])('keeps direct chat and an identical Kira handoff separate (Kira first: %s)', async (kiraFirst) => {
+  const store = new MemoryProactivityStore()
+  const engine = new ProactivityEngine(store, { execute: async () => ({}) })
+  const title = 'Revisar el estado sintético'
+  const sessionId = 'kira-with-finix'
+  const direct = () => engine.create(parseFinixChat({ sessionId, instruction: title }), { browserAdmission: 'finix-chat' })
+  const delegate = () => createFinixDelegateTool(engine).execute({ title, instruction: title }, { agent: { id: sessionId } } as never)
+  let handoff: unknown
+  let message: Awaited<ReturnType<typeof direct>>
+  if (kiraFirst) {
+    handoff = await delegate()
+    message = await direct()
+  } else {
+    message = await direct()
+    handoff = await delegate()
+  }
+  expect(message).toMatchObject({ finixRequestText: title, targetAgentId: sessionId })
+  expect(handoff).not.toMatchObject({ id: message.id })
+  expect(await direct()).toEqual(message)
+  expect(await delegate()).toEqual(handoff)
+  expect((await store.load()).tasks).toHaveLength(2)
+})
+
 it('commits one durable handoff for simultaneous retries and preserves separate sessions', async () => {
   const store = new MemoryProactivityStore()
   const engine = new ProactivityEngine(store, { execute: async () => ({}) })

@@ -704,6 +704,8 @@ export class ProactivityEngine {
         const active = snapshot.tasks.find(candidate => candidate.executionPolicy === 'companion-local'
           && candidate.createdBy === 'user' && candidate.visibility === 'visible'
           && candidate.targetAgentId === task.targetAgentId
+          // Direct chat keeps its original user message, even if the text happens to match a handoff.
+          && candidate.finixRequestText === undefined
           && candidate.title === task.title && candidate.instruction === task.instruction
           && candidate.recurrence.kind === 'once' && (candidate.status === 'scheduled' || candidate.status === 'running'))
         if (active !== undefined) return cloneTask(active)
@@ -715,6 +717,7 @@ export class ProactivityEngine {
         if (options.browserAdmission === 'finix-chat' && finixAttemptId === undefined) {
           const active = visible.find(candidate => candidate.executionPolicy === 'companion-local'
             && candidate.targetAgentId === task.targetAgentId && candidate.instruction === task.instruction
+            && (!direct || candidate.finixRequestText !== undefined)
             && (candidate.status === 'scheduled' || candidate.status === 'running'
               || (task.recurrence.kind === 'interval' && candidate.status === 'paused'))
             && JSON.stringify(candidate.recurrence) === JSON.stringify(task.recurrence))
