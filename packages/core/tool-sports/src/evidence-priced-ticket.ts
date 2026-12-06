@@ -308,7 +308,7 @@ export async function evidencePricedTicket(
         dataCounts:{ eventsFound:research.verifiedEvents,quotedLegs:found,
           researchedLegs:0,candidateLegs:found,
           conditionalLegs:research.verifiedEvents,approvedForBetting:0 },
-        note:('RECUPERACIÓN PARCIAL: '+found+'/'+count+
+        note:('RECUPERACIÓN PARCIAL: ' + String(found) + '/' + String(count) +
           ' cuotas ESPN observadas en preselección; expediente NBA/NHL en curso. '+
           String(research.card.props.note??'')).slice(0,1300),
       } },verifiedEvents:research.verifiedEvents,quotedLegs:found,
@@ -549,8 +549,8 @@ export async function evidencePricedTicket(
         leg.narrative as TicketNarrative|null|undefined,specialistChecks[index],
         undefined,modelAudit[index])
     }).filter(Boolean),
-    note:(String(research.card.props.note??'')+' Especialistas consultados '+researchedLegs+'/'+count+
-      '. Contradicciones de modelo independiente: '+modelDisagreements+
+    note:(String(research.card.props.note??'')+' Especialistas consultados ' + String(researchedLegs) + '/' + String(count) +
+      '. Contradicciones de modelo independiente: ' + String(modelDisagreements) +
       '. Bet Better son probabilidades teóricas, NUNCA cuotas de bookmaker. Estado de fuentes de cuotas: '+quoteAccess+
       '. Los repositorios GitHub SportsbookReview/MLB son solo históricos.').slice(0,1000),
   } }
@@ -627,8 +627,8 @@ export async function evidencePricedTicket(
     const auditSources=initialSources.map((row)=>{
       if(row.source==='ESPN Site/Core'&&priceAttempts){
         return audited(row.source,pricePreviewOffers?'observed':'empty',
-          pricePreviewOffers,'Consulta exacta por ID para '+priceAttempts+
-          ' partidos reales; '+pricePreviewOffers+
+          pricePreviewOffers,'Consulta exacta por ID para ' + String(priceAttempts) +
+          ' partidos reales; ' + String(pricePreviewOffers) +
           ' opciones de ESPN observadas, no son picks recomendados.')
       }
       return { ...row,
@@ -637,19 +637,19 @@ export async function evidencePricedTicket(
     })
     const reportCard:ChatBlock={ ...researchCard,props:{ ...researchCard.props,
       pricePreview,pricePreviewOffers,pricePreviewEvents:priceAttempts,
-      note:('Partidos verificados: '+research.discoveryAudit.discoveredEvents+
-        '. ESPN cotejó '+priceAttempts+' encuentros por ID con '+
-        pricePreviewOffers+' opciones de cuotas. No hay pronósticos '+
+      note:('Partidos verificados: ' + String(research.discoveryAudit.discoveredEvents) +
+        '. ESPN cotejó ' + String(priceAttempts) + ' encuentros por ID con '+
+        String(pricePreviewOffers) + ' opciones de cuotas. No hay pronósticos '+
         'respaldados por el historial disponible. '+
         String(researchCard.props.note??'')).slice(0,1000),
     } }
     return{ ...base,card:reportCard,sourceAudit:auditSources,conditional:true,
       explanation:removedConflicts>0||identityConflict?
-        'Borrador CONFLICTIVO: '+removedConflicts+
+        'Borrador CONFLICTIVO: ' + String(removedConflicts) +
         ' identidades contradichas por especialistas; no se atribuyeron cuotas.':
-        'ESPN descubrió '+research.discoveryAudit.discoveredEvents+
+        'ESPN descubrió ' + String(research.discoveryAudit.discoveredEvents) +
         ' partidos; el filtro histórico no aprobó ninguna selección. '+
-        (priceAttempts?'Se consultaron '+priceAttempts+
+        (priceAttempts?'Se consultaron ' + String(priceAttempts) +
           ' eventos reales por ID y se observaron '+pricePreviewOffers+
           ' opciones de mercado. No equivalen a una selección investigada. ':
           'No se consultaron casas ni cuotas: verificar discoveryAudit primero. ')+
@@ -718,9 +718,9 @@ export async function evidencePricedTicket(
   if(exactTargets.length){
     fallbackSources.push({ provider:'ESPN Site/Core',
       status:rawExactCount?'observed':'empty',count:rawExactCount,
-      detail:'Consulta por ID real de '+exactTargets.length+
+      detail:'Consulta por ID real de ' + String(exactTargets.length) +
         ' partidos, incluyendo el siguiente día UTC; '+
-        rawExactCount+' moneylines observadas y '+rawExactReferences+
+        String(rawExactCount) + ' moneylines observadas y ' + String(rawExactReferences) +
         ' referencias sin nombre de casa o con inconsistencias; ESPN no exige updatedAt.',
     })
   }
@@ -837,7 +837,7 @@ export async function evidencePricedTicket(
     const steps=prior.steps.map(step=>step.key==='market'?{
       ...step,state:'verified' as const,
       detail:'Precio publicado observado en '+quote.source+' · '+quote.bookmaker+
-        ' · '+quote.market+' · '+quote.selection+' · '+quote.price+
+        ' · '+quote.market+' · '+quote.selection+' · ' + String(quote.price) +
         '. Evento, rivales, inicio y selección cotejados; confirmar aceptación en la casa.'+
         (validSoccerDraw?' Las tres caras del 1X2 existen; el paso estadístico de empate se evalúa por separado.':''),
     }:step)
@@ -851,7 +851,7 @@ export async function evidencePricedTicket(
       missing:steps.filter(step=>step.state==='missing').length,
       criticalPending,complete:criticalPending.length===0 },
     pendingSteps:criticalPending.length?[
-      ...pendingSteps,'Pasos obligatorios sin cerrar ('+criticalPending.length+
+      ...pendingSteps,'Pasos obligatorios sin cerrar (' + String(criticalPending.length) +
         '): '+criticalPending.slice(0,3).join('; ')]:pendingSteps }
   }
   checklistComplete=specialistComplete&&specialistChecks.every(x=>x.checklist?.complete===true)
@@ -894,7 +894,7 @@ export async function evidencePricedTicket(
     const offers=observed.get(row.source)??0
     const evidence=matched.get(row.source)??0
     if(offers)return{ ...row,status:'observed',offers,
-      note:'Se observaron '+offers+' precios publicados; '+evidence+
+      note:'Se observaron ' + String(offers) + ' precios publicados; ' + String(evidence) +
         ' coinciden con selecciones investigadas (no son garantías).' }
     const providerAttempts=fallbackSources.filter(x=>x.provider===row.source&&
       x.status!=='unconfigured')
@@ -990,14 +990,14 @@ export async function evidencePricedTicket(
       research.events[index]?.home:research.events[index]?.away
     const visible=report.pages.flatMap(page=>page.referenceMoneylines)
       .find(ref=>normalize(ref.selection)===normalize(chosen??''))
-    const reference=visible?'Moneyline visible de comparador '+visible.american+
-      ' (decimal '+visible.decimal+'), SIN casa ni fecha de actualización, '+
+    const reference=visible?'Moneyline visible de comparador ' + String(visible.american) +
+      ' (decimal ' + String(visible.decimal) + '), SIN casa ni fecha de actualización, '+
       'NO cotizable. ':''
     // Show the result in the existing rationale field as well: older clients
     // may not render the new typed webOddsResearch array yet.
     return{ ...leg,webOddsResearch:observations,
       rationale:(reference+String(leg.rationale??'')).slice(0,480),
-      oddsReferenceNote:'Investigadas '+observations.length+
+      oddsReferenceNote:'Investigadas ' + String(observations.length) +
         ' páginas públicas. Precios de comparador solo referenciales '+
         '(sin casa, actualización ni aceptación verificadas).' }
   })
@@ -1005,7 +1005,7 @@ export async function evidencePricedTicket(
     x.value?.report.pages.some(p=>p.status==='observed-team-mentions')).length
   if(siteResearch.length)sourceAudit.push(audited('ESPN/CuotasAhora/Yahoo/Oddspedia/Oddschecker/ScoresAndOdds WEB',
     webObserved?'observed':'empty',0,
-    'Se inspeccionaron '+siteResearch.length+' partidos con '+webObserved+
+    'Se inspeccionaron ' + String(siteResearch.length) + ' partidos con ' + String(webObserved) +
     ' menciones próximas de equipos; las cifras HTML son referencia sin '+
     'bookmaker ni hora de actualización, NO cuotas elegibles.'))
   // Every price found belongs to a leg, even when no single bookmaker covers
@@ -1013,16 +1013,16 @@ export async function evidencePricedTicket(
   const quotedDisplayLegs=presentObservedTicketLegs(hintedLegs,groups)
   sourceAudit.push(audited('ESPN escrutinio de candidatos',
     quoteSearch.exactAttempted?'attempted':'empty',0,
-    'Con historial '+quoteSearch.candidates+
-    ', cotizados en calendario '+quoteSearch.alreadyQuoted+
-    ', consultas exactas '+quoteSearch.exactAttempted+'/'+quoteSearch.exactTotal+
-    ', pendientes no consultados '+quoteSearch.unattempted+
+    'Con historial ' + String(quoteSearch.candidates) +
+    ', cotizados en calendario ' + String(quoteSearch.alreadyQuoted) +
+    ', consultas exactas ' + String(quoteSearch.exactAttempted) + '/' + String(quoteSearch.exactTotal) +
+    ', pendientes no consultados ' + String(quoteSearch.unattempted) +
     (quoteSearch.stoppedForBudget?'; límite de proveedor alcanzado':'')+
     '. Los pendientes no implican mercados cerrados.'))
-  const auditSummary=' Cartelera completa: '+research.discoveryAudit.discoveredEvents+
-    ' partidos; '+research.quoteScreenedCandidates+' candidatos con historial; '+
-    research.quoteObservedCandidates+' con cuota ESPN preseleccionada. '+
-    'Cuotas cotejadas: '+quotedLegs+'/'+count+
+  const auditSummary=' Cartelera completa: ' + String(research.discoveryAudit.discoveredEvents) +
+    ' partidos; ' + String(research.quoteScreenedCandidates) + ' candidatos con historial; '+
+    String(research.quoteObservedCandidates) + ' con cuota ESPN preseleccionada. '+
+    'Cuotas cotejadas: ' + String(quotedLegs) + '/' + String(count) +
     ' selecciones; proveedores: '+sourceAudit.map(x=>x.source+' '+x.status+
     ' ('+x.offers+' observaciones)').join('; ')+'.'
   const auditCard:ChatBlock={ ...researchCard,props:{ ...researchCard.props,
@@ -1041,10 +1041,10 @@ export async function evidencePricedTicket(
     decisionAudit:postQuoteAudit,
     dataCounts:{ eventsFound:research.verifiedEvents,quotedLegs,
       researchedLegs,candidateLegs:quotedLegs,conditionalLegs,approvedForBetting:0 },
-    subtitle:quotedLegs!==count?'TICKET DE INVESTIGACIÓN · '+quotedLegs+'/'+count+
-      ' cuotas verificadas · '+reportedReferences+' precios ESPN de referencia':
+    subtitle:quotedLegs!==count?'TICKET DE INVESTIGACIÓN · ' + String(quotedLegs) + '/' + String(count) +
+      ' cuotas verificadas · ' + String(reportedReferences) + ' precios ESPN de referencia':
       researchCard.props.subtitle,
-    note:(auditSummary+' ESPN aportó '+reportedReferences+
+    note:(auditSummary+' ESPN aportó ' + String(reportedReferences) +
       ' referencias adicionales no incorporadas por identidad o consistencia; falta de updatedAt no bloquea cuotas válidas. '+
       String(researchCard.props.note??'')).slice(0,1000),
   } }
@@ -1060,16 +1060,16 @@ export async function evidencePricedTicket(
       'partido verificado. No se adjudican cuotas a encuentros ambiguos.' }
   if(!research.complete)return{ ...checked,
     explanation:(removedConflicts>0?
-      'Borrador CONFLICTIVO: '+removedConflicts+
+      'Borrador CONFLICTIVO: ' + String(removedConflicts) +
       ' identidades contradictorias excluidas antes de elegir. ':'')+
-      'Borrador INCOMPLETO: '+research.verifiedEvents+'/'+count+
+      'Borrador INCOMPLETO: ' + String(research.verifiedEvents) + '/' + String(count) +
       ' partidos con tendencia histórica documentada, '+
-      quotedLegs+' con precio cotejado. '+
+      String(quotedLegs) + ' con precio cotejado. '+
       (research.multisportSatisfied?'':'No cumple diversidad de deportes. ')+
       'No se cotiza una combinada incompleta.' }
   if(quotedLegs!==count)return{ ...checked,
-    explanation:'Fuentes auditadas: '+quotedLegs+'/'+count+
-      ' selecciones tienen precios verificables; '+reportedReferences+
+    explanation:'Fuentes auditadas: ' + String(quotedLegs) + '/' + String(count) +
+      ' selecciones tienen precios verificables; ' + String(reportedReferences) +
       ' referencias ESPN no se incorporaron por identidad o consistencia, no por falta de updatedAt. '+
       'Se muestra la preselección investigada, NO una combinada cotizada ni apostada.' }
   // A realistic combined price requires the SAME bookmaker to offer all legs.
@@ -1191,7 +1191,7 @@ export async function evidencePricedTicket(
       rationale:marketRisk.legs[index]?.noVigPercent!==null&&
         marketRisk.legs[index]?.noVigPercent!==undefined?
         ('Probabilidad individual implícita del mercado sin margen: '+
-          noVigPercent+'% (NO pronóstico calibrado). '+
+          String(noVigPercent) + '% (NO pronóstico calibrado). '+
           rationale).slice(0,480):
         String(prior.rationale??'').slice(0,480),
       ...(quote?{ price:String(quote.price),bookmaker:quote.bookmaker,
@@ -1201,7 +1201,7 @@ export async function evidencePricedTicket(
         rationale:((marketRisk.legs[index]?.noVigPercent!==null&&
             marketRisk.legs[index]?.noVigPercent!==undefined?
           'Probabilidad implícita específica del mercado 1X/X2: '+
-              noVigPercent+'% (NO calibrada). ':
+              String(noVigPercent) + '% (NO calibrada). ':
           'Probabilidad específica de doble oportunidad: no estimable. ')+
             rationale.slice(0,340)+
             ' · Cubre empate; verificar precio, riesgo vigente.').slice(0,480) }:{}) }:{}) }
@@ -1235,7 +1235,7 @@ export async function evidencePricedTicket(
     // visible title must not imply bookmaker acceptance or betting approval.
     presentationStatus:'research-selection',
     subtitle:'BORRADOR COTIZADO · REQUIERE ELECCIÓN RAZONADA DE KIRA · '+
-      count+'/'+count+' selecciones · '+
+      String(count) + '/' + String(count) + ' selecciones · '+
       (espnOnlyObserved?'precios observados en ESPN':'cuotas cotejadas')+
       ' · '+best.book+' · '+(checklistComplete&&!elevatedMarketRisk?
       'expediente documentado':'advertencias pendientes'),
@@ -1252,7 +1252,7 @@ export async function evidencePricedTicket(
       'Contradicciones de Bet Better: '+modelDisagreements+
       ' (predicción independiente, no cuota). '+
       (marketRisk.weakest?'Pata mas ajustada: '+marketRisk.weakest.selection+
-        ' ('+marketRisk.weakest.noVigPercent+'% sin margen). ':'')+
+        ' (' + String(marketRisk.weakest.noVigPercent) + '% sin margen). ':'')+
       'Cada porcentaje pertenece únicamente a su pata y su mercado; '+
       'no presentar una probabilidad conjunta del boleto. '+
       'Formas y descanso históricos NO son probabilidades calibradas. El expediente deportivo puede señalar titulares, bajas y estadísticas PENDIENTES; confirmar la casa antes de apostar. '+priced.warning,
@@ -1273,12 +1273,12 @@ export async function evidencePricedTicket(
     approvedForBetting:false,
     specialistChecks,researchedLegs,modelAudit,trackingEvents,researchFixtures,
     multisportSatisfied:research.multisportSatisfied,
-    explanation:'Las '+count+' selecciones tienen '+
+    explanation:'Las ' + String(count) + ' selecciones tienen '+
       (espnOnlyObserved?'precio observado en ESPN, pendiente de confirmación en la casa':
         'cuota cotejada')+' y la misma casa '+best.book+
       '. Evaluación de riesgos individual disponible en decisionAudit. '+
       (elevatedMarketRisk?'. AVISO: pata con participacion de mercado inferior a 60%; considerar reducir el boleto.':'')+
       (checklistComplete?'. Todos los pasos especializados verificados.':
-        '. ADVERTENCIA DE INVESTIGACIÓN: '+(count-researchedLegs)+' expedientes parciales o no disponibles; verificar datos pendientes.')+
+        '. ADVERTENCIA DE INVESTIGACIÓN: ' + String(count-researchedLegs) + ' expedientes parciales o no disponibles; verificar datos pendientes.')+
       ' Es un ticket de investigación cotizado, NO apuesta aprobada ni predicción calibrada.' }
 }

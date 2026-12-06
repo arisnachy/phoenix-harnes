@@ -10,8 +10,11 @@ const obj = (value: unknown): Record<string, unknown> | undefined =>
 export function supportsNativeQuota(version: string): boolean {
   const m = version.match(/\b(\d+)\.(\d+)\.(\d+)\b/u)
   if (!m) return false
-  const [major, minor, patch] = m.slice(1).map(Number)
-  return major! > 1 || (major === 1 && (minor! > 1 || (minor === 1 && patch! >= 11)))
+  const major = Number(m[1])
+  const minor = Number(m[2])
+  const patch = Number(m[3])
+  if (![major, minor, patch].every(Number.isSafeInteger)) return false
+  return major > 1 || (major === 1 && (minor > 1 || (minor === 1 && patch >= 11)))
 }
 
 export function parseAntigravityQuota(raw: string, observedAt: number): Groups | undefined {
