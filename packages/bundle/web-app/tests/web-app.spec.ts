@@ -68,19 +68,32 @@ function stageDist(): string {
   return index
 }
 
-/** A fake webServer capturing the fallback seat and index taps. */
-function fakeHttpServer(host: '127.0.0.1' | '0.0.0.0' = '127.0.0.1'): { server: WebServer; seat: () => unknown } {
+/** A fake webServer capturing named routes, the fallback seat and index taps. */
+function fakeHttpServer(host: '127.0.0.1' | '0.0.0.0' = '127.0.0.1'): {
+  server: WebServer
+  seat: () => unknown
+  routes: Map<string, Parameters<WebServer['register']>[0]>
+} {
   let fallback: unknown
+  const routes = new Map<string, Parameters<WebServer['register']>[0]>()
   const server = {
     host,
     port: 4567,
+    register: (route: Parameters<WebServer['register']>[0]) => {
+      const key = `${route.kind}:${route.path}`
+      if (routes.has(key)) throw new Error(`webserver: duplicate ${route.kind} route "${route.path}"`)
+      routes.set(key, route)
+      return () => {
+        if (routes.get(key) === route) routes.delete(key)
+      }
+    },
     registerFallback: (handler: unknown) => {
       fallback = handler
       return () => { fallback = undefined }
     },
     renderIndex: (html: string) => html,
   } as unknown as WebServer
-  return { server, seat: () => fallback }
+  return { server, seat: () => fallback, routes }
 }
 
 /** A fake Loader whose settlement the test controls (the URL line waits on it). */
@@ -103,7 +116,7 @@ describe('web-app runtime glue', () => {
       { source: 'process', values: { VSCODE_IPC_HOOK_CLI: '/tmp/local-vscode-ipc' } },
       { source: 'project-env', path: '/work/.env', values: { SSH_CONNECTION: 'stale-project-value' } },
     ]))
-    const { server, seat } = fakeHttpServer('0.0.0.0')
+    const { server, seat, routes } = fakeHttpServer('0.0.0.0')
     ctx.provide('webServer', server)
     const contributions: BashContribution[] = []
     ctx.provide('shellEnv', {
@@ -123,6 +136,12 @@ describe('web-app runtime glue', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
 
     expect(seat()).toBeDefined() // frontend-static claimed the fallback
+    expect([...routes.keys()]).toEqual(expect.arrayContaining([
+      'exact:/phoenix-mini-browser/state',
+      'exact:/phoenix-mini-browser/frame',
+      'exact:/phoenix-mini-browser/capture',
+      'exact:/phoenix-mini-browser/action',
+    ]))
     expect(ctx.get('webRuntime')).toEqual({
       lanAddresses: ['192.168.1.5'],
       trustedHosts: ['192.168.1.5', 'lab.internal'],
@@ -145,6 +164,7 @@ describe('web-app runtime glue', () => {
     const webRuntime = contributions.find(contribution => contribution.name === 'web-runtime')
     expect(webRuntime?.resolve()).toEqual({ DSH_WEB_URL: 'http://127.0.0.1:4567' })
     await ctx.fiber.dispose()
+    expect(routes.size).toBe(0)
   })
 
   it('publishes no readiness side effect when printing and browser opening are disabled', async () => {
