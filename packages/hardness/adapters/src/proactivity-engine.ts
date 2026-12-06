@@ -921,28 +921,31 @@ export class ProactivityEngine {
     })
   }
 
-  private async executePhase(taskId: string, phase: ProactivityPhase, scheduledFor: string): Promise<ProactivityTask> {
+  private async executePhase(
+    taskId: string, phase: ProactivityPhase, scheduledFor: string, expectedNextRunAt: string,
+  ): Promise<ProactivityTask> {
     const startedAt = new Date().toISOString()
     const idempotencyKey = occurrenceKey(taskId, phase, scheduledFor)
     const leased = await this.exclusive(async () => {
       const state = await this.snapshot()
       const current = state.tasks.find(task => task.id === taskId)
       if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
-      if (current.status !== 'scheduled' || hasCompleted(current, phase, scheduledFor)) return cloneTask(current)
+      if (current.status !== 'scheduled' || current.nextRunAt !== expectedNextRunAt
+        || hasCompleted(current, phase, scheduledFor)) return { task: cloneTask(current), acquired: false }
       const running: ProactivityTask = { ...current, status: 'running', updatedAt: startedAt }
       await this.commit(state.tasks.map(item => item.id === taskId ? running : item))
-      return cloneTask(running)
+      return { task: cloneTask(running), acquired: true }
     })
 
-    if (leased.status !== 'running') return leased
-    const preparationResult = phase === 'deliver' ? completedSummary(leased, 'prepare', scheduledFor) : undefined
+    if (!leased.acquired) return leased.task
+    const preparationResult = phase === 'deliver' ? completedSummary(leased.task, 'prepare', scheduledFor) : undefined
 
     try {
-      const instruction = phase === 'prepare' ? leased.preparationInstruction : leased.instruction
+      const instruction = phase === 'prepare' ? leased.task.preparationInstruction : leased.task.instruction
       if (instruction === undefined) throw new Error(`missing preparation instruction for proactivity task: ${taskId}`)
       const result = await this.executor.execute({
         phase,
-        task: cloneTask(leased),
+        task: cloneTask(leased.task),
         scheduledFor,
         idempotencyKey,
         instruction,
@@ -953,10 +956,11 @@ export class ProactivityEngine {
         const state = await this.snapshot()
         const current = state.tasks.find(task => task.id === taskId)
         if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+        const scheduleReplaced = current.nextRunAt !== expectedNextRunAt
         const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
         const next: ProactivityTask = {
           ...current,
-          status: externallyStopped ? current.status : result.terminal === true ? 'completed' : 'scheduled',
+          status: externallyStopped || scheduleReplaced ? current.status : result.terminal === true ? 'completed' : 'scheduled',
           updatedAt: finishedAt,
           history: [...current.history, {
             phase, scheduledFor, idempotencyKey, startedAt, finishedAt, status: 'completed',
@@ -984,10 +988,11 @@ export class ProactivityEngine {
         const state = await this.snapshot()
         const current = state.tasks.find(task => task.id === taskId)
         if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+        const scheduleReplaced = current.nextRunAt !== expectedNextRunAt
         const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
         const next: ProactivityTask = {
           ...current,
-          status: externallyStopped ? current.status : 'failed',
+          status: externallyStopped || scheduleReplaced ? current.status : 'failed',
           updatedAt: finishedAt,
           history: [...current.history, {
             phase, scheduledFor, idempotencyKey, startedAt, finishedAt, status: 'failed', error: message,
@@ -999,12 +1004,15 @@ export class ProactivityEngine {
     }
   }
 
-  private async advanceAfterDelivery(taskId: string, scheduledFor: string, now: Date): Promise<ProactivityTask> {
+  private async advanceAfterDelivery(
+    taskId: string, scheduledFor: string, now: Date, expectedNextRunAt: string,
+  ): Promise<ProactivityTask | undefined> {
     return this.exclusive(async () => {
       const state = await this.snapshot()
       const current = state.tasks.find(task => task.id === taskId)
       if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
-      if (current.status !== 'scheduled' || !hasCompleted(current, 'deliver', scheduledFor)) return cloneTask(current)
+      if (current.status !== 'scheduled' || current.nextRunAt !== expectedNextRunAt
+        || !hasCompleted(current, 'deliver', scheduledFor)) return undefined
       const nextRunAt = nextAfter(current, scheduledFor)
       const next: ProactivityTask = nextRunAt === undefined
         ? { ...current, status: 'completed', updatedAt: now.toISOString() }
@@ -1027,7 +1035,7 @@ export class ProactivityEngine {
   private async prepareIfDue(task: ProactivityTask, scheduledFor: string, nowMs: number): Promise<ProactivityTask> {
     if (task.preparationInstruction === undefined || task.prepareLeadMs === undefined) return task
     if (nowMs < Date.parse(scheduledFor) - task.prepareLeadMs) return task
-    return this.executePhase(task.id, 'prepare', scheduledFor)
+    return this.executePhase(task.id, 'prepare', scheduledFor, task.nextRunAt)
   }
 
   private async runDuePass(now: Date): Promise<void> {
@@ -1052,20 +1060,24 @@ export class ProactivityEngine {
         continue
       }
 
+      let expectedNextRunAt = task.nextRunAt
       for (const scheduledFor of due) {
         task = await this.get(id)
-        if (task === undefined || task.status !== 'scheduled') break
+        // A pause/edit/resume can replace the schedule while an older run is
+        // in flight. Keep its receipt but leave the new cursor for a fresh pass.
+        if (task === undefined || task.status !== 'scheduled' || task.nextRunAt !== expectedNextRunAt) break
         task = await this.prepareIfDue(task, scheduledFor, nowMs)
-        if (task.status !== 'scheduled') break
+        if (task.status !== 'scheduled' || task.nextRunAt !== expectedNextRunAt) break
         // A temporarily deferred preparation is still scheduled, but it
         // must not deliver without its completed preparation record.
         if (task.preparationInstruction !== undefined && !hasCompleted(task, 'prepare', scheduledFor)) break
-        task = await this.executePhase(id, 'deliver', scheduledFor)
+        task = await this.executePhase(id, 'deliver', scheduledFor, expectedNextRunAt)
         // A deferred delivery remains scheduled but has no completion record.
         // Do not let the next occurrence move its schedule past this one.
         if (task.status !== 'scheduled' || !hasCompleted(task, 'deliver', scheduledFor)) break
-        task = await this.advanceAfterDelivery(id, scheduledFor, now)
-        if (task.status === 'completed') break
+        task = await this.advanceAfterDelivery(id, scheduledFor, now, expectedNextRunAt)
+        if (task === undefined || task.status === 'completed') break
+        expectedNextRunAt = task.nextRunAt
       }
     }
   }

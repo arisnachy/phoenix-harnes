@@ -225,6 +225,40 @@ describe('HARDNESS ProactivityEngine', () => {
     expect(saved?.nextRunAt).toBe('2026-09-10T14:00:00.000Z')
   })
 
+  it.each(['completed', 'terminal', 'failed'])('preserves a Finix reschedule after an older %s catch-up run', async (outcome) => {
+    const store = new MemoryProactivityStore()
+    const first = '2026-09-10T12:00:00.000Z'
+    const replacement = '2030-01-15T17:00:00.000Z'
+    const seen: string[] = []
+    const executor = {
+      execute: async (input: ProactivityExecution) => {
+        seen.push(input.scheduledFor)
+        if (input.scheduledFor === first) {
+          await engine.pause(input.task.id)
+          await engine.update(input.task.id, { runAt: replacement })
+          await engine.resume(input.task.id)
+          if (outcome === 'failed') throw new Error('Synthetic older run failure')
+          if (outcome === 'terminal') return { summary: 'Synthetic final result', terminal: true }
+        }
+        return { summary: 'Synthetic result' }
+      },
+    }
+    const engine = new ProactivityEngine(store, executor, { id: fixedIds('rescheduled-finix') })
+    const task = await engine.create({
+      title: 'Finix backlog', instruction: 'Review a fixture.', runAt: first, createdBy: 'user',
+      recurrence: { kind: 'interval', everyMs: 3_600_000 }, catchUp: 'all', executionPolicy: 'companion-local', delivery: 'work',
+    })
+    await engine.runDue(new Date('2026-09-10T13:30:00.000Z'))
+    expect(seen).toEqual([first])
+    expect(await engine.get(task.id)).toMatchObject({ status: 'scheduled', nextRunAt: replacement })
+    const restarted = new ProactivityEngine(store, executor)
+    await restarted.runDue(new Date(replacement))
+    expect(seen).toEqual([first, replacement])
+    expect((await restarted.get(task.id))?.history.map(run => [run.scheduledFor, run.status])).toEqual([
+      [first, outcome === 'failed' ? 'failed' : 'completed'], [replacement, 'completed'],
+    ])
+  })
+
   it('waits for deferred Finix preparation and reuses its saved result across restart', async () => {
     const store = new MemoryProactivityStore()
     const now = new Date('2026-09-10T12:00:00.000Z')
