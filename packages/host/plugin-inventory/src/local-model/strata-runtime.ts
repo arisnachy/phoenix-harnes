@@ -31,7 +31,7 @@ export function parseInstalledStrata(catalog: unknown, status: unknown): StrataE
       const estimatedRamBytes = typeof row.memory_gb === 'number' && Number.isFinite(row.memory_gb) && row.memory_gb > 0
         ? Math.round(row.memory_gb * 1e9) : 0
       result.push({ id: 'strata:' + row.id, backend:'strata', strataId:row.id, strataModelName:cfg.model_name,
-        displayName: (typeof family.title === 'string' ? family.title : 'Strata') + ' · ' + String(row.model ?? row.id),
+        displayName: (typeof family.title === 'string' ? family.title : 'Strata') + ' · ' + (typeof row.model === 'string' ? row.model : row.id),
         sizeBytes, estimatedRamBytes, contextWindow:cfg.context,
         maxTokens:Math.min(4096, Math.floor(cfg.context / 4)), recommended:false })
     }
@@ -309,7 +309,7 @@ export async function startInstalledStrata(
     if (rows(status.running).length || status.loading || obj(status.install).running === true) {
       throw new Error('Another Strata process is running or being installed; no process was stopped')
     }
-    const baseUrl = 'http://127.0.0.1:' + port + '/v1'
+    const baseUrl = `http://127.0.0.1:${port}/v1`
     let owned = false
     try {
       const result = obj(await callStrataTool('strata_start', { model:model.strataId, port, wait_seconds:180 }, 200_000))

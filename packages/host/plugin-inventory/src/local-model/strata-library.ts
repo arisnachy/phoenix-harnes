@@ -93,7 +93,7 @@ export function callStrataTool(tool: 'strata_models' | 'strata_status' | 'strata
       [join(root, 'tools', 'strata_mcp.py'), '--src', root, '--root', control.installRoot],
       { cwd: root, env: controlEnv(control), shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     let buffer = '', bytes = 0, finished = false
-    const timer = setTimeout(() => finish(new Error('Strata control timed out')), timeoutMs)
+    const timer = setTimeout(() => { finish(new Error('Strata control timed out')) }, timeoutMs)
     function finish(error?: Error, result?: unknown): void {
       if (finished) return
       finished = true; clearTimeout(timer)
@@ -103,9 +103,9 @@ export function callStrataTool(tool: 'strata_models' | 'strata_status' | 'strata
     const send = (method: string, params: object, id?: number): void => {
       child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method, params, ...(id === undefined ? {} : { id }) }) + '\n')
     }
-    child.on('error', () => finish(new Error('Unable to launch Strata control')))
-    child.on('exit', () => finish(new Error('Strata control exited before responding')))
-    child.stdin.on('error', () => finish(new Error('Strata control input unavailable')))
+    child.on('error', () => { finish(new Error('Unable to launch Strata control')) })
+    child.on('exit', () => { finish(new Error('Strata control exited before responding')) })
+    child.stdin.on('error', () => { finish(new Error('Strata control input unavailable')) })
     child.stderr.resume()
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {

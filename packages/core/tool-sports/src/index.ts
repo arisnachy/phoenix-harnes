@@ -757,6 +757,7 @@ export function apply(ctx: Context): void {
       // Cloud registration is based on the SAME quoted, already-researched
       // ESPN event IDs. Never use a bookmaker ID or change h2h into total.
       const cloudLegs:CloudLeg[]=[]
+      const cloudMarkets:Partial<Record<string,CloudLeg['market']>>={ h2h:'winner',spreads:'spread',totals:'total' }
       const norm=(value:string)=>value.normalize('NFD').replace(/[\u0300-\u036f]/gu,'')
         .toLowerCase().replace(/[^a-z0-9]/gu,'')
       for(const item of ticketQuoted){
@@ -765,9 +766,7 @@ export function apply(ctx: Context): void {
           x.league===candidate.league&&x.eventId===candidate.espnEventId)
         if(!event||!offer||!['basketball','hockey','football','baseball',
           'soccer','tennis'].includes(candidate.sport))break
-        const market=candidate.market==='h2h'?'winner':
-          candidate.market==='spreads'?'spread':
-            candidate.market==='totals'?'total':null
+        const market=cloudMarkets[candidate.market]
         if(!market)break
         const choice=String(offer.selection??'')
         const sameHome=norm(choice)===norm(event.home.name)

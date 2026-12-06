@@ -191,7 +191,7 @@ export async function companionOperationalEngine(
     if (source === null || typeof source !== 'object') throw new Error('Invalid cognitive observation')
     const fields = source as Record<string, unknown>
     const counts = ['sampledEvents', 'retries', 'toolErrors', 'failedTurns', 'completedTurns', 'toolCalls', 'toolResults']
-      .flatMap(key => typeof fields[key] === 'number' && Number.isSafeInteger(fields[key]) && Number(fields[key]) >= 0
+      .flatMap(key => typeof fields[key] === 'number' && Number.isSafeInteger(fields[key]) && fields[key] >= 0
         ? [key + '=' + String(fields[key])] : [])
     const next = operation === 'assess' && typeof data.next === 'string'
       && ['diagnose-before-retry', 'inspect-then-propose-reversible-change', 'measure-resource-before-start', 'check-real-outcome', 'discover-available-capability'].includes(data.next)
