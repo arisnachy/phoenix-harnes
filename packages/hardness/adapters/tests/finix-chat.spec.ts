@@ -286,7 +286,16 @@ it('admits concurrent browser retries as one Finix message without merging sessi
     expect(await dispatch('finix-missions', {})).toMatchObject({
       ok: true, value: [expect.objectContaining({ id: recurring.value.id, status: 'paused', executionPolicy: 'companion-local' })],
     })
-    for (let i = 0; i < 196; i++) {
+    const unbound = await dispatch('create', {
+      title: 'Misión independiente sintética', instruction: 'Revisar datos sintéticos',
+      runAt: new Date(Date.now() + 3_600_000).toISOString(), delivery: 'work', executionPolicy: 'companion-local',
+    })
+    expect(unbound.ok).toBe(true)
+    expect(await dispatch('finix-output', {})).toEqual({ ok: true, value: [] })
+    expect(await dispatch('finix-missions', {})).toMatchObject({
+      ok: true, value: [expect.objectContaining({ id: recurring.value.id }), unbound.ok ? unbound.value : null],
+    })
+    for (let i = 0; i < 195; i++) {
       await engine.create(parseFinixChat({ sessionId: 'session-a', instruction: 'Tarea de prueba ' + i }))
     }
     const ordinary = () => dispatch('create', {

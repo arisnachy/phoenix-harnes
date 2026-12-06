@@ -693,7 +693,7 @@ function installProactivityRpc(connection: HostConnectionHandle,
       if (endpoint === 'finix-output') {
         const sessionId = parseFinixFeedScope(input)
         const scoped = tasks.filter(task => task.executionPolicy === 'companion-resident'
-          || (task.executionPolicy === 'companion-local' && task.targetAgentId === sessionId))
+          || (sessionId !== undefined && task.executionPolicy === 'companion-local' && task.targetAgentId === sessionId))
         return { ok: true, value: scoped.map(task => ({
           // A prepared draft is input for delivery, not a chat reply. Keep
           // real failures visible without replacing a result with a draft.
