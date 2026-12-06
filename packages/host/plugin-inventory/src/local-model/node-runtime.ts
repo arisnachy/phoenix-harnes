@@ -382,8 +382,11 @@ async function warmOllamaContext(model: LocalModelCatalogEntry, target: number, 
     const reclaim = current.residentBytes !== undefined && current.residentVramBytes !== undefined
       && current.residentVramBytes >= 0 && current.residentVramBytes <= current.residentBytes
       ? Math.min(current.residentBytes - current.residentVramBytes, totalmem() - free) : 0
+    // The exact CPU residency is already charged to OS memory. Reclaim it
+    // once for the cold estimate; a fixed percentage of physical RAM can
+    // incorrectly reject a context that fits while preserving the OS reserve.
     const cpuCap = resolveAdaptiveLocalContext(current.nativeContextWindow,
-      Math.min(totalmem() * 0.6, free + Math.max(0, reclaim)), current.sizeBytes, current.kvBytesPerToken)
+      Math.min(totalmem(), free + Math.max(0, reclaim)), current.sizeBytes, current.kvBytesPerToken)
     const gpuCap = admitOllamaGpuContext(cpuCap, current.nativeContextWindow, current.sizeBytes,
       free, await ollamaDedicatedGpuFreeBytes(), current, current.kvBytesPerToken)
     return Math.min(target, Math.max(current.contextWindow, gpuCap, admitMeasuredCpuGrowth(current, free, totalmem())))
