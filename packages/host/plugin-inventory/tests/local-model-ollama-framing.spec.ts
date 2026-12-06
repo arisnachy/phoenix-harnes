@@ -133,3 +133,47 @@ it.each([true, false])('keeps the first answer when continuation would exceed th
   expect(response).toContain('"finish_reason":"length"')
   expect(continueChat).not.toHaveBeenCalled()
 })
+
+it('preserves the Ollama HTTP rejection if reading its optional error detail fails', async () => {
+  let first = true
+  const upstream = new Response(new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (first) {
+        first = false
+        controller.enqueue(encoder.encode('Invalid context option'))
+      } else {
+        controller.error(new Error('connection reset while reading error body'))
+      }
+    },
+  }, { highWaterMark: 0 }), { status: 400 })
+  const downstream = { setHeader: vi.fn(), write: vi.fn(), end: vi.fn() } as unknown as ServerResponse
+  const continueChat = vi.fn(async () => new Response(null))
+  await expect(relayNativeOllamaChat(upstream, downstream, request, continueChat))
+    .rejects.toMatchObject({ statusCode: 400, code: 'ollama_native_chat_error',
+      message: 'Ollama rechazó la solicitud (HTTP 400): Invalid context option' })
+  expect(continueChat).not.toHaveBeenCalled()
+})
+
+it('reports a bodyless Ollama rejection without assuming a memory or context limit', async () => {
+  const downstream = { setHeader: vi.fn(), write: vi.fn(), end: vi.fn() } as unknown as ServerResponse
+  const continueChat = vi.fn(async () => new Response(null))
+  await expect(relayNativeOllamaChat(new Response(null, { status: 400 }), downstream, request, continueChat))
+    .rejects.toMatchObject({ statusCode: 400, code: 'ollama_native_chat_error',
+      message: 'Ollama rechazó la solicitud (HTTP 400): el motor no dio detalles.' })
+  expect(continueChat).not.toHaveBeenCalled()
+})
+
+it('keeps caller cancellation authoritative while reading an Ollama rejection', async () => {
+  const controller = new AbortController()
+  const upstream = new Response(new ReadableStream<Uint8Array>({
+    pull(stream) {
+      controller.abort()
+      stream.error(new Error('body interrupted'))
+    },
+  }, { highWaterMark: 0 }), { status: 400 })
+  const downstream = { setHeader: vi.fn(), write: vi.fn(), end: vi.fn() } as unknown as ServerResponse
+  const continueChat = vi.fn(async () => new Response(null))
+  await expect(relayNativeOllamaChat(upstream, downstream, request, continueChat, undefined, controller.signal))
+    .rejects.toMatchObject({ name: 'AbortError' })
+  expect(continueChat).not.toHaveBeenCalled()
+})

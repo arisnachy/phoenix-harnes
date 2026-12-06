@@ -431,6 +431,10 @@ async function readNativeErrorPreview(response: Response): Promise<string> {
     // Keep the HTTP rejection, but do not wait for an arbitrarily long body.
     void reader.cancel().catch(() => undefined)
     return preview
+  } catch {
+    // Headers already confirmed the rejection. Reading auxiliary detail must
+    // not replace that status with a generic transport failure.
+    return preview + decoder.decode()
   } finally { reader.releaseLock() }
 }
 
@@ -567,9 +571,10 @@ export async function relayNativeOllamaChat(
   // old Phoenix runtime still forwarding to Ollama's /v1 endpoint.
   downstream.setHeader('x-phoenix-local-backend', 'ollama-native')
   if (!upstream.ok) {
-    const detail = await readNativeErrorPreview(upstream)
+    const detail = (await readNativeErrorPreview(upstream)).trim()
+    signal?.throwIfAborted()
     throw new NativeOllamaChatError(
-      `Ollama rechazó la solicitud (HTTP ${upstream.status}): ${detail}`,
+      `Ollama rechazó la solicitud (HTTP ${upstream.status}): ${detail || 'el motor no dio detalles.'}`,
       upstream.status >= 400 && upstream.status < 500 ? 400 : 502,
     )
   }
