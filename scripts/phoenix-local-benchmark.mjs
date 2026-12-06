@@ -185,13 +185,49 @@ function hasLongContextEvidence(text) {
   return codes.length === LONG_CONTEXT_MARKERS.length && codes.every((code, index) => code === LONG_CONTEXT_MARKERS[index])
 }
 
-export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, repeats = DEFAULT_REPEATS, profile = false}) {
+async function readPhoenixContext(base, fetcher) {
+  const response = await fetcher(base + '/phoenix-local/metadata', {
+    method: 'GET',
+    headers: {authorization: 'Bearer phoenix-local'},
+    redirect: 'error',
+    signal: AbortSignal.timeout(5_000),
+  })
+  if (!response.ok) {
+    await response.body?.cancel()
+    throw new Error('Phoenix context metadata HTTP ' + response.status)
+  }
+  const body = await response.json()
+  const positive = value => Number.isSafeInteger(value) && value > 0
+  if (typeof body?.selectedModelId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,166}$/u.test(body.selectedModelId)
+    || !positive(body.contextWindow) || !positive(body.maxTokens) || body.maxTokens >= body.contextWindow) {
+    throw new Error('Invalid Phoenix context metadata')
+  }
+  return {
+    selectedModelId: body.selectedModelId,
+    contextWindow: body.contextWindow,
+    maxTokens: body.maxTokens,
+    nativeContextWindow: positive(body.nativeContextWindow) ? body.nativeContextWindow : null,
+    residentContextWindow: positive(body.residentContextWindow) ? body.residentContextWindow : null,
+  }
+}
+
+export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, repeats = DEFAULT_REPEATS, profile = false, verifyPhoenixContext = false}) {
   const base = localEndpoint(baseURL)
   if (typeof model !== 'string' || !model.trim()) throw new Error('An exact installed model ID is required')
   if (!Number.isSafeInteger(repeats) || repeats < 2 || repeats > MAX_REPEATS) {
     throw new Error(`Repeats must be an integer from 2 to ${MAX_REPEATS}`)
   }
-  const headers = {'content-type': 'application/json', ...(apiKey ? {authorization: 'Bearer ' + apiKey} : {})}
+  if (verifyPhoenixContext && (model !== 'phoenix-local' || profile)) {
+    throw new Error('Phoenix context verification requires the phoenix-local model and a full benchmark')
+  }
+  const before = verifyPhoenixContext ? await readPhoenixContext(base, fetcher) : null
+  const headers = {'content-type': 'application/json', ...(before === null
+    ? (apiKey ? {authorization: 'Bearer ' + apiKey} : {})
+    : {
+      authorization: 'Bearer phoenix-local',
+      'x-phoenix-local-model-id': before.selectedModelId,
+      'x-phoenix-local-context-window': String(before.contextWindow),
+    })}
 
   const request = async (messages, stream, extra = {}, includeResponse = false, checkContext = false) => {
     const started = performance.now()
@@ -303,10 +339,17 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
   } catch {
     // Incompatible tool transport is a failed probe.
   }
+  const after = before === null ? null : await readPhoenixContext(base, fetcher)
+  if (before !== null && after !== null && before.selectedModelId !== after.selectedModelId) {
+    throw new Error('Phoenix changed the selected model during the benchmark; measurements were discarded')
+  }
   return {
     model,
     endpoint: base,
     synthetic: true,
+    ...(before === null || after === null ? {} : {
+      phoenixContext: {before, after, sameOperatingWindow: before.contextWindow === after.contextWindow},
+    }),
     // Keep the existing short-chat profile field and per-sample fields intact.
     samples: shortChat.samples.map(({elapsedMs, outputTokens, endToEndTokensPerSecond, visibleText}) => ({
       elapsedMs, outputTokens, endToEndTokensPerSecond, visibleText,
@@ -374,8 +417,11 @@ export async function profileLocalCapabilities({baseURL, model, apiKey, fetcher 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [baseURL, model] = process.argv.slice(2)
   try {
-    const options = {baseURL, model, apiKey: process.env.PHOENIX_LOCAL_BENCHMARK_KEY}
-    const report = process.argv.includes('--capabilities') ? await profileLocalCapabilities(options) : await benchmarkLocal(options)
+    const options = {baseURL, model, apiKey: process.env.PHOENIX_LOCAL_BENCHMARK_KEY,
+      verifyPhoenixContext: process.argv.includes('--verify-phoenix-context')}
+    const capabilities = process.argv.includes('--capabilities')
+    if (capabilities && options.verifyPhoenixContext) throw new Error('Run Phoenix context verification separately from capability probes')
+    const report = capabilities ? await profileLocalCapabilities(options) : await benchmarkLocal(options)
     console.log(JSON.stringify(report, null, 2))
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'Local benchmark failed')

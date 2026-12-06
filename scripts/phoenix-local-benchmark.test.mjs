@@ -230,3 +230,66 @@ test('capability probes accept correct answers and reject cloud endpoints', asyn
   assert.deepEqual(report.suggestedAssistance, [])
   await assert.rejects(profileLocalCapabilities({baseURL:'https://example.com/v1', model:'test'}), /loopback/)
 })
+
+test('reads and pins the Phoenix model and reports native, operating and resident context separately', async () => {
+  const snapshot = {selectedModelId: 'ollama:test:latest', contextWindow: 8192,
+    nativeContextWindow: 262144, residentContextWindow: 4096, maxTokens: 512, responseContent: 'private'}
+  let metadataReads = 0
+  let inferenceCalls = 0
+  const result = await benchmarkLocal({
+    baseURL: 'http://127.0.0.1:17842/v1', model: 'phoenix-local', verifyPhoenixContext: true, repeats: 2,
+    fetcher: async (url, options) => {
+      assert.equal(options.redirect, 'error')
+      assert.equal(options.headers.authorization, 'Bearer phoenix-local')
+      if (options.method === 'GET') {
+        assert.equal(url, 'http://127.0.0.1:17842/v1/phoenix-local/metadata')
+        metadataReads++
+        return jsonResponse(snapshot)
+      }
+      inferenceCalls++
+      assert.equal(options.headers['x-phoenix-local-model-id'], snapshot.selectedModelId)
+      assert.equal(options.headers['x-phoenix-local-context-window'], '8192')
+      const request = JSON.parse(options.body)
+      if (request.stream) return streamResponse()
+      return jsonResponse({choices: [{message: {content: 'No tool call'}}]})
+    },
+  })
+  assert.equal(metadataReads, 2)
+  assert.equal(inferenceCalls, 5)
+  assert.deepEqual(result.phoenixContext.before, {
+    selectedModelId: 'ollama:test:latest', contextWindow: 8192,
+    nativeContextWindow: 262144, residentContextWindow: 4096, maxTokens: 512,
+  })
+  assert.deepEqual(result.phoenixContext.before, result.phoenixContext.after)
+  assert.equal(result.phoenixContext.sameOperatingWindow, true)
+  assert.ok(!JSON.stringify(result).includes('private'))
+})
+
+test('does not make an inference call if Phoenix context metadata is unavailable or invalid', async () => {
+  let requests = 0
+  await assert.rejects(() => benchmarkLocal({
+    baseURL: 'http://127.0.0.1:17842/v1', model: 'phoenix-local', verifyPhoenixContext: true,
+    fetcher: async (_url, options) => {
+      requests++
+      assert.equal(options.method, 'GET')
+      return jsonResponse({selectedModelId: 'wrong model ID', contextWindow: 8192, maxTokens: 512})
+    },
+  }), /Invalid Phoenix context metadata/)
+  assert.equal(requests, 1)
+})
+
+test('discards a Phoenix benchmark if the selected model changed', async () => {
+  let reads = 0
+  await assert.rejects(() => benchmarkLocal({
+    baseURL: 'http://127.0.0.1:17842/v1', model: 'phoenix-local', verifyPhoenixContext: true, repeats: 2,
+    fetcher: async (_url, options) => {
+      if (options.method === 'GET') return jsonResponse({
+        selectedModelId: ++reads === 1 ? 'ollama:test:latest' : 'ollama:changed:latest',
+        contextWindow: 8192, maxTokens: 512,
+      })
+      assert.equal(options.headers['x-phoenix-local-model-id'], 'ollama:test:latest')
+      return JSON.parse(options.body).stream ? streamResponse() : jsonResponse({choices: []})
+    },
+  }), /changed the selected model/)
+  assert.equal(reads, 2)
+})
