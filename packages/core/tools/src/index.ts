@@ -1072,6 +1072,8 @@ export class ToolRuntime extends Service {
    */
   private readonly nativeImageFirst = new WeakSet<Agent>()
   private readonly localHumanText = new WeakMap<ScopeKey, string>()
+  private readonly localInitialSeeded = new WeakSet<ScopeKey>()
+  private readonly localWebReadPending = new WeakMap<ScopeKey, { fallbackUrl?: string; failed: boolean }>()
   private readonly publicNavigationByScope = new WeakMap<ScopeKey, PublicNavigation>()
   private readonly layers = new ScopedLayers(
     scope => new ToolLayer(scope),
@@ -1116,6 +1118,8 @@ export class ToolRuntime extends Service {
         ? message.content.map(block => block.text).join(' ')
         : ''
       this.localHumanText.set(agent, text)
+      this.localInitialSeeded.delete(agent)
+      this.localWebReadPending.delete(agent)
       if (localDiscovery(agent)) this.discoveredMcpTools.delete(agent)
       if (localDiscovery(agent) && !localExplicitImageIntent(text)) this.nativeImageFirst.delete(agent)
       const reading = this.nativeImageFirst.has(agent) ? undefined : parsePublicReading(text)
@@ -1134,6 +1138,21 @@ export class ToolRuntime extends Service {
         this.nativeImageFirst.delete(exec.agent)
       }
       const navigation = this.focusedPublicNavigation(exec.agent)
+      if (navigation === undefined && exec.agent !== undefined && localDiscovery(exec.agent)) {
+        if (exec.name === PUBLIC_WEB_FETCH) this.localWebReadPending.delete(exec.agent)
+        if (exec.name === PUBLIC_WEB_SEARCH && this.view(exec.agent).visible.has(PUBLIC_WEB_FETCH)) {
+          const human = this.localHumanText.get(exec.agent) ?? ''
+          const wantsRead = /\b(?:abre|abrir|verifica|verificar|lee|leer|recupera|open|read|verify|retrieve)\b/u.test(localDiscoveryText(human))
+          const known = /\bdiario libre\b/u.test(localDiscoveryText(human)) ? 'https://www.diariolibre.com/'
+            : /\blistin [dg]iario\b/u.test(localDiscoveryText(human)) ? 'https://listindiario.com/' : undefined
+          const meta = result.meta
+          const sources = typeof meta === 'object' && meta !== null && !Array.isArray(meta) && 'sources' in meta ? meta.sources : undefined
+          const hasSources = !result.isError && Array.isArray(sources) && sources.length > 0
+          if (wantsRead && (known !== undefined || hasSources)) {
+            this.localWebReadPending.set(exec.agent, { failed: !hasSources, ...(known === undefined ? {} : { fallbackUrl: known }) })
+          }
+        }
+      }
       if (navigation === undefined) return
       const view = this.view(exec.agent)
       if (this.publicNavigationTool(view, navigation) !== exec.name) return
@@ -1154,6 +1173,8 @@ export class ToolRuntime extends Service {
       if (status === 'idle') {
         this.nativeImageFirst.delete(agent)
         this.localHumanText.delete(agent)
+        this.localInitialSeeded.delete(agent)
+        this.localWebReadPending.delete(agent)
         this.discoveredMcpTools.delete(agent)
         this.eagerLocalTools.delete(agent)
         this.publicNavigationByScope.delete(agent)
@@ -1195,6 +1216,20 @@ export class ToolRuntime extends Service {
         return view.visible.has(PUBLIC_BROWSER_NAVIGATE)
           ? 'Ask for the exact URL of the website in the latest human request.'
           : 'The latest human request is to open a public website. Report that the browser is unavailable.'
+      },
+    })
+    ctx.systemPrompt.section({
+      name: 'tools:local-web-read-next',
+      order: 131,
+      interpolateVariables: false,
+      text: ({ scope, requestProvider }) => {
+        if (scope === undefined || !localDiscovery(scope, requestProvider)) return ''
+        const pending = this.localWebReadPending.get(scope)
+        if (pending === undefined || !this.view(scope, requestProvider).visible.has(PUBLIC_WEB_FETCH)) return ''
+        const fallback = pending.fallbackUrl === undefined ? '' : ' If no suitable article URL was returned, read the known official homepage ' + JSON.stringify(pending.fallbackUrl) + '.'
+        return 'The latest human requested source verification. Next call web_fetch with one actual source URL from the search result.' + fallback
+          + (pending.failed ? ' Search returned no verified sources; do not invent article links.' : '')
+          + ' Do not issue another search before attempting the source read. Do not repeat your plan. Continue the other requested deliverables after reading.'
       },
     })
     if (this.defaultMode !== 'native') {
@@ -1685,10 +1720,14 @@ export class ToolRuntime extends Service {
     // a fresh human request. No tool is executed, no restriction is bypassed,
     // and code-only/cloud presentation is unchanged.
     if (scope !== undefined && mode !== 'code' && localDiscovery(scope, requestProvider)
-      && view.visible.has(TOOL_SEARCH_NAME) && incomingUserText !== undefined) {
+      && view.visible.has(TOOL_SEARCH_NAME) && incomingUserText !== undefined
+      && !this.localInitialSeeded.has(scope)) {
       const initial = localInitialCapability(this.localHumanText.get(scope) ?? incomingUserText)
         .filter(name => view.visible.has(name) && !isMcpToolName(name))
       if (initial.length > 0) this.searchMcpTools({ names: initial, limit: initial.length }, scope, requestProvider)
+      // Only a claimed human mission gets a durable seed marker. Synthetic
+      // assembly callers may provide a different explicit incoming request.
+      if (this.localHumanText.has(scope)) this.localInitialSeeded.add(scope)
     }
     // Defer costly native MCP schemas in native and both. Both retains its
     // complete Code Mode SDK and nested execution capabilities, so no tool
@@ -1721,6 +1760,14 @@ export class ToolRuntime extends Service {
         definitions = selected
       }
       this.eagerLocalTools.set(scope, new Set(definitions.map(definition => definition.name)))
+    }
+    if (scope !== undefined && mode !== 'code' && localDiscovery(scope, requestProvider)
+      && this.localWebReadPending.has(scope) && view.visible.has(PUBLIC_WEB_FETCH)) {
+      const fetchDefinition = view.visible.get(PUBLIC_WEB_FETCH)
+      // A bounded stage switch, not a permission change. Search returns to
+      // the ordinary catalog after the source-read attempt settles.
+      definitions = definitions.filter(definition => definition.name !== PUBLIC_WEB_SEARCH)
+      if (fetchDefinition !== undefined && !definitions.some(definition => definition.name === PUBLIC_WEB_FETCH)) definitions.push(fetchDefinition)
     }
     const currentText = (scope === undefined ? undefined : this.localHumanText.get(scope)) ?? incomingUserText
     if (localDiscovery(scope, requestProvider) && currentText !== undefined && !localExplicitImageIntent(currentText)) {
