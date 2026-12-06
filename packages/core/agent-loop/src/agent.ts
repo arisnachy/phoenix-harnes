@@ -40,6 +40,7 @@ import { canonicalHeader, headerEquals } from '@phoenix-ai/dsh-session'
 import { joinContextSections, PHOENIX_ORIGIN_IDENTITY, renderCacheFriendlyPrompt, renderContextSections } from '@phoenix-ai/dsh-system-prompt'
 import type { PromptAssembly } from '@phoenix-ai/dsh-system-prompt'
 import type { Context } from '@phoenix-ai/cordis'
+import { settingsNamespace } from '@phoenix-ai/dsh-settings'
 import { projectRequestHistory } from './request-history.ts'
 import { tokenInputInventory } from './token-audit.ts'
 import { SystemPrefixObserver } from './cache-prefix.ts'
@@ -1151,6 +1152,11 @@ export class ReactLoopAgent implements Agent {
       }
       system = renderAdaptiveLocalHarnessPrompt(assembly, boundaryMessages, preparedCall?.context?.contextWindow,
         config.maxTokens, incomingUserText, fastConversation)
+      const locale = this.loopCtx.get('settings')?.get(settingsNamespace('locale'))
+      const preference = typeof locale === 'object' && locale !== null && 'preference' in locale ? locale.preference : undefined
+      const language = preference === 'es' ? 'Spanish (Español)' : preference === 'en' ? 'English' : preference === 'zh' ? 'Chinese (中文)' : undefined
+      if (language !== undefined) system += '\n\nUse the configured language, ' + language + ', for user-facing replies, brief progress summaries and explanations unless explicitly requested otherwise. Preserve tool identifiers, original source quotations, arguments and URLs.'
+      system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
     }
     const header = canonicalHeader({
       config,
