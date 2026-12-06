@@ -197,7 +197,10 @@ export class InputHub implements SessionInputResolver {
       if (instruction.length === 0) return { kind: 'error', text: 'Escribe tu mensaje después de @finix.' }
       try {
         const connection = this.rootCtx.get('connection') as ConnectionHandle | undefined
-        await sendFinixMessage(connection, sessionId, instruction, signal, finixAttempt?.(instruction))
+        const receipt = await sendFinixMessage(connection, sessionId, instruction, signal, finixAttempt?.(instruction))
+        if (receipt === 'cancelled') {
+          return { kind: 'error', text: 'Esa solicitud ya estaba cancelada. No se creó otra. Edita el borrador para enviar una nueva.' }
+        }
         setFinixRecipient(String(session.sessionId), true)
         window.dispatchEvent(new CustomEvent('phoenix:open-companion', { detail: { sessionId } }))
         return { kind: 'success' }

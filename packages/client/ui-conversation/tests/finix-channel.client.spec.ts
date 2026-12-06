@@ -84,3 +84,11 @@ it('requests only the active Finix conversation or unbound home feed', async () 
   await expect(loadFinixOutput(connection, signal)).resolves.toEqual([])
   expect(call).toHaveBeenLastCalledWith('/phoenix-tasks', 'finix-output', {}, signal)
 })
+
+it('reports a cancelled admission receipt without claiming it was accepted again', async () => {
+  const call = vi.fn(async () => ({ ok: true, value: { id: 'existing', status: 'cancelled' } }))
+  const connection = { rpc: { call } } as unknown as Parameters<typeof sendFinixMessage>[0]
+  await expect(sendFinixMessage(connection, 'dock', 'Revisar', new AbortController().signal, 'c'.repeat(32)))
+    .resolves.toBe('cancelled')
+  expect(call).toHaveBeenCalledOnce()
+})

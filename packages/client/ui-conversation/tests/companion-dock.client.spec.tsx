@@ -513,3 +513,20 @@ it('keeps the same retry identity on an uncertain receipt and rotates it after s
   await waitFor(() => { expect(submitMessage).toHaveBeenCalledTimes(3) })
   expect(submitMessage.mock.calls[2]?.[2]).not.toBe(first)
 })
+
+it('keeps the draft when an old attempt is cancelled and waits for an explicit new send', async () => {
+  const submitMessage = vi.fn(async (_text: string, _signal: AbortSignal, _id: string): Promise<void | 'cancelled'> => {})
+    .mockResolvedValueOnce('cancelled')
+  const view = render(<CompanionDock open onToggle={vi.fn()} composerSession="cancelled-session" submitMessage={submitMessage} />)
+  const input = view.getByRole('textbox', { name: 'Mensaje para Finix' }) as HTMLTextAreaElement
+  const send = view.getByRole('button', { name: 'Enviar a Finix' })
+  fireEvent.change(input, { target: { value: 'Revisar nota' } })
+  fireEvent.click(send)
+  expect((await view.findByRole('alert')).textContent).toContain('No se creó otra.')
+  expect(input.value).toBe('Revisar nota')
+  expect(view.queryByText('Solicitud aceptada por el Host.')).toBeNull()
+  expect(submitMessage).toHaveBeenCalledOnce()
+  fireEvent.click(send)
+  await waitFor(() => { expect(input.value).toBe('') })
+  expect(submitMessage.mock.calls[1]?.[2]).not.toBe(submitMessage.mock.calls[0]?.[2])
+})

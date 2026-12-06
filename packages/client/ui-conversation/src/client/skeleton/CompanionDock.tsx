@@ -13,7 +13,7 @@ interface Props {
   readonly team?: ReactNode
   readonly onToggle: () => void
   readonly composerSession?: string
-  readonly submitMessage?: (instruction: string, signal: AbortSignal, attemptId: string) => Promise<void>
+  readonly submitMessage?: (instruction: string, signal: AbortSignal, attemptId: string) => Promise<void | 'cancelled'>
   readonly loadOutput?: (signal: AbortSignal) => Promise<readonly FinixOutput[]>
 }
 export function companionPose(items: readonly ProactivityAttentionItem[]): MascotPose {
@@ -171,8 +171,12 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
       const attemptId = attemptIds.current.get(session)
         ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
       attemptIds.current.set(session, attemptId)
-      await submitMessage(instruction, new AbortController().signal, attemptId)
+      const result = await submitMessage(instruction, new AbortController().signal, attemptId)
       attemptIds.current.delete(session)
+      if (result === 'cancelled') {
+        setReceipt(session, { text: 'Esa solicitud ya estaba cancelada. No se creó otra. Puedes volver a enviar el borrador si quieres iniciar una nueva.', failed: true })
+        return
+      }
       setDrafts((previous) => {
         const next = new Map(previous)
         if (next.get(session)?.trim() === instruction) next.delete(session)

@@ -151,10 +151,11 @@ export function resolveFinixMessage(text: string, sessionId: string): string | u
  * @param instruction - Direct companion instruction.
  * @param signal - Cancellation signal for admission.
  * @param attemptId - Stable identity for retries of a single direct submission.
+ * @returns Cancelled when the Host returns a previously cancelled task; otherwise no value.
  */
 export async function sendFinixMessage(
   connection: ConnectionHandle | undefined, sessionId: string, instruction: string, signal: AbortSignal, attemptId?: string,
-): Promise<void> {
+): Promise<void | 'cancelled'> {
   const message = instruction.trim()
   if (message.length === 0) throw new Error('Escribe un mensaje para Finix.')
   if (message.length > 6000) throw new Error('El mensaje de Finix admite hasta 6000 caracteres.')
@@ -164,4 +165,5 @@ export async function sendFinixMessage(
     sessionId, instruction: message, ...(attemptId === undefined ? {} : { attemptId }),
   }, signal)
   if (!result.ok) throw new Error(result.error.message)
+  if (record(result.value) && result.value.status === 'cancelled') return 'cancelled'
 }
