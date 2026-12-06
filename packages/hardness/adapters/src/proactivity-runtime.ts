@@ -703,9 +703,13 @@ function installProactivityRpc(connection: HostConnectionHandle,
       if (endpoint === 'pause' || endpoint === 'resume' || endpoint === 'cancel') {
         const id = parseScheduledTaskId(input)
         // IDs for concealed surprises are not actionable through the browser.
-        if (!tasks.some(task => task.id === id)) return rpcFailure('scheduled task not found')
+        const previous = tasks.find(task => task.id === id)
+        if (previous === undefined) return rpcFailure('scheduled task not found')
         const updated = endpoint === 'pause' ? await engine.pause(id)
           : endpoint === 'resume' ? await engine.resume(id) : await engine.cancel(id)
+        // Browser resume is durable before waking the same coalescing pump as chat.
+        if (endpoint === 'resume' && previous.status === 'paused' && updated.finixRequestText !== undefined
+          && updated.status === 'scheduled' && Date.parse(updated.nextRunAt) <= Date.now()) wakeFinix()
         return { ok: true, value: taskView(updated) }
       }
       if (endpoint === 'attention') {

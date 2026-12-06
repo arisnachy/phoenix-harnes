@@ -434,3 +434,49 @@ it('preserves a completed direct result if a stale cancel arrives after delivery
   await restarted.runDue(new Date(Date.now() + 2000))
   expect(execute).toHaveBeenCalledTimes(1)
 })
+
+it('runs a resumed direct message without waiting for the next scheduler tick', async () => {
+  const execute = vi.fn(async () => ({ summary: 'Respuesta sintética' }))
+  const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute })
+  const task = await engine.create(parseFinixChat({
+    sessionId: 'finix-resume-wake', instruction: 'Revisar notas sintéticas',
+  }), { browserAdmission: 'finix-chat' })
+  await engine.pause(task.id)
+  type Reply = { ok: true; value: { id: string; status: string } } | { ok: false }
+  let dispatch: (endpoint: string, input: unknown) => Promise<Reply> = async () => {
+    throw new Error('Finix RPC handler not registered')
+  }
+  const ctx = {
+    get: (key: string) => key === 'connection' ? {
+      rpc: { handle: (_route: string, handler: typeof dispatch) => {
+        dispatch = handler
+        return async () => {}
+      } },
+    } : undefined,
+    on: () => () => {},
+    logger: { warn: () => {} },
+  } as never
+  const scanFinished = Promise.withResolvers<void>()
+  const originalRunDue = engine.runDue.bind(engine)
+  vi.spyOn(engine, 'runDue').mockImplementationOnce(async now => {
+    const result = await originalRunDue(now)
+    scanFinished.resolve()
+    return result
+  })
+  const dispose = installProactivityRuntime(ctx, engine, 3_600_000)
+  try {
+    await scanFinished.promise
+    expect(execute).not.toHaveBeenCalled()
+    expect(await dispatch('resume', { id: task.id })).toMatchObject({
+      ok: true, value: { id: task.id, status: 'scheduled' },
+    })
+    await vi.waitFor(async () => {
+      expect(await engine.get(task.id)).toMatchObject({ status: 'completed' })
+    }, { timeout: 250, interval: 5 })
+    expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      instruction: 'Revisar notas sintéticas',
+    }))
+  } finally {
+    dispose()
+  }
+})
