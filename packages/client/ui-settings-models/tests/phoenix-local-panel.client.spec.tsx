@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LocalOptimizationSection } from '../src/client/LocalOptimizationSection.tsx'
 import { PhoenixLocalPanel } from '../src/client/PhoenixLocalPanel.tsx'
 import type { PhoenixLocalModelClient, PhoenixLocalModelSnapshot } from '../src/client/PhoenixLocalPanel.tsx'
 import { localEn } from '../src/client/phoenix-local-locales.ts'
@@ -301,4 +302,60 @@ it('shows real installation progress for the target in all studio tabs', async (
   fireEvent.click(screen.getByRole('button', {name:localEn.studioTabExplore}))
   expect(screen.getByText(localEn.installModelDownload)).toBeTruthy()
   expect(screen.getByText('50%')).toBeTruthy()
+})
+
+
+describe('LocalOptimizationSection', () => {
+  it('discovers the three catalogs without installing or starting models', async () => {
+    const local = client(snapshot({ catalog: snapshot().catalog.map(model => ({ ...model, backend: 'ollama', parameterSize: '4B', quantization: 'Q4' })) }))
+    const search = vi.fn(async (request: { source: string }) => ({
+      fetchedAt: '2026-12-06T00:00:00Z',
+      entries: [{ name: request.source + '-example', url: 'https://example.com' }],
+      stale: request.source === 'strata',
+    }))
+    local.searchLibrary = search
+    render(<LocalOptimizationSection localModel={local} localT={t} />)
+    await screen.findByText(/ollama-example/)
+    expect(screen.getByText(/huggingface-example/)).toBeTruthy()
+    expect(screen.getByText(/strata-example/)).toBeTruthy()
+    expect(screen.getByText(localEn.optimizationStale)).toBeTruthy()
+    expect(search).toHaveBeenCalledTimes(3)
+    expect(local.calls.install).not.toHaveBeenCalled()
+    expect(local.calls.start).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: localEn.studioRefresh }))
+    await waitFor(() => { expect(search).toHaveBeenCalledTimes(6) })
+    fireEvent.click(screen.getByRole('checkbox', { name: localEn.optimizationAuto }))
+    await waitFor(() => { expect(search).toHaveBeenCalledTimes(9) })
+  })
+
+  it('reports missing discovery and Host failures without claiming compatibility', async () => {
+    const local = client()
+    local.state = vi.fn(async () => { throw new Error('Host unavailable') })
+    render(<LocalOptimizationSection localModel={local} localT={t} />)
+    await waitFor(() => { expect(screen.getAllByText(localEn.optimizationUnavailable)).toHaveLength(4) })
+    expect(local.calls.install).not.toHaveBeenCalled()
+  })
+
+  it('retains prior discovery results when refresh fails', async () => {
+    const local = client()
+    let fail = false
+    local.searchLibrary = async (request) => {
+      if (fail) throw new Error('offline')
+      return { fetchedAt: '2026-12-06T00:00:00Z', entries: [{ name: request.source + '-cached', url: 'https://example.com' }] }
+    }
+    render(<LocalOptimizationSection localModel={local} localT={t} />)
+    await screen.findByText(/ollama-cached/)
+    fail = true
+    fireEvent.click(screen.getByRole('button', { name: localEn.studioRefresh }))
+    await waitFor(() => { expect(screen.getAllByText(localEn.optimizationStale)).toHaveLength(3) })
+    expect(screen.getByText(/ollama-cached/)).toBeTruthy()
+  })
+
+  it('handles an unavailable injected façade or dictionary', () => {
+    const view = render(<LocalOptimizationSection />)
+    expect(view.container.textContent).toBe('')
+    view.rerender(<LocalOptimizationSection localModel={client()} />)
+    expect(view.container.textContent).toBe('')
+    view.unmount()
+  })
 })
