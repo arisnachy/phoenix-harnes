@@ -893,3 +893,48 @@ describe('PHOENIX Local public-navigation focus', () => {
     }
   })
 })
+
+
+describe('local compound web mission recovery', () => {
+  it('moves a failed public search to an authorized source read and retains discovery for the artifact', async () => {
+    const calls: string[] = []
+    const adapter = new NavigationAdapter([
+      { tool: { name: 'web_search', arguments: { queries: ['Diario Libre noticias recientes'] } } },
+      { tool: { name: 'web_fetch', arguments: { url: 'https://www.diariolibre.com/' } } },
+      { tool: { name: 'tool_search', arguments: { names: ['spreadsheet_edit'] } } },
+      { tool: { name: 'spreadsheet_edit' } },
+      { text: 'Finished the fixture.' },
+    ])
+    const ctx = await mountAgentLoop(adapter)
+    ctx.tools.register({
+      ...tool('web_search'),
+      parameters: { type: 'object', properties: { queries: { type: 'array', items: { type: 'string' } } } },
+      execute: async () => { calls.push('search'); throw new Error('fixture search unavailable') },
+    })
+    ctx.tools.register({
+      ...tool('web_fetch'),
+      parameters: { type: 'object', properties: { url: { type: 'string' } } },
+      execute: async (args) => {
+        expect(args).toEqual({ url: 'https://www.diariolibre.com/' })
+        calls.push('fetch')
+        return 'fixture source text, not live news'
+      },
+    })
+    ctx.tools.register({ ...tool('spreadsheet_edit'), execute: async () => { calls.push('spreadsheet'); return 'fixture artifact' } })
+    const agent = ctx.agentLoop.create(SessionId('compound-web-read-recovery'), { provider: 'phoenix-local', model: 'navigation-test' })
+    try {
+      const idle = waitForIdle(ctx, agent)
+      agent.followup(message('Busca noticias actuales de Diario Libre. Abre y verifica las fuentes originales. Crea un Excel.', { kind: 'user' }))
+      await idle
+      expect(adapter.requests[0]?.tools?.map(item => item.name)).toContain('web_search')
+      expect(adapter.requests[1]?.tools?.map(item => item.name)).toContain('web_fetch')
+      expect(adapter.requests[1]?.tools?.map(item => item.name)).not.toContain('web_search')
+      expect(adapter.requests[1]?.system).toContain('https://www.diariolibre.com/')
+      expect(adapter.requests[2]?.tools?.map(item => item.name)).toContain('tool_search')
+      expect(adapter.requests[3]?.tools?.map(item => item.name)).toContain('spreadsheet_edit')
+      expect(calls).toEqual(['search', 'fetch', 'spreadsheet'])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})
