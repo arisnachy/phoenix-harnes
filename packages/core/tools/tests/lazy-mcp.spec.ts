@@ -555,6 +555,23 @@ describe('PHOENIX Local capability-aware discovery', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
+  it('offers real web and hardware tools for the mixed Spanish audit, never image generation', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    for (const name of ['web_search', 'web_fetch', 'system_environment_inspect', 'system_runtime_inspect', 'image_generation', 'spreadsheet_edit']) ctx.tools.register(tool(name))
+    const audit = 'Inspecciona hardware CPU GPU RAM. Comprueba qué herramientas tienes. Navega a Diario Libre y recupera cinco noticias actuales. Crea un archivo Excel.'
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: audit })
+    const names = assembly.tools.map(item => item.name)
+    expect(names).toEqual(expect.arrayContaining(['web_search', 'web_fetch', 'system_environment_inspect', 'tool_search']))
+    expect(names).not.toContain('image_generation')
+    const eager = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: audit, localToolBudget: { maxTools: 16, maxSchemaChars: 20000 } })
+    expect(eager.tools.map(item => item.name)).not.toContain('image_generation')
+    const chart = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Inspecciona los procesos de RAM y crea un gráfico de barras interactivo.' })
+    expect(chart.tools.map(item => item.name)).not.toContain('image_generation')
+    const explicit = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Crea una imagen de un paisaje.' })
+    expect(explicit.tools.map(item => item.name)).toContain('image_generation')
+  })
+
   it('preselects a small native Windows capability without executing anything or changing cloud presentation', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })
