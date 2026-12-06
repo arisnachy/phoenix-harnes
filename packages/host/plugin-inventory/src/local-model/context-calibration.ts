@@ -39,6 +39,7 @@ export function isContextCalibration(value: unknown): value is LocalContextCalib
   if (typeof value !== 'object' || value === null) return false
   const p = value as Partial<LocalContextCalibration>
   return typeof p.key === 'string' && /^[a-f0-9]{64}$/u.test(p.key)
+    && (p.allocationMethod === undefined || p.allocationMethod === 'native-progressive-v1')
     && positive(p.nativeContext) && nonnegative(p.maxAllocated) && nonnegative(p.safeContext)
     && p.safeContext <= p.maxAllocated && p.maxAllocated <= p.nativeContext
     && typeof p.checkedAt === 'string' && Number.isFinite(Date.parse(p.checkedAt))
@@ -69,6 +70,7 @@ export function needsContextCalibration(
   if (!isContextCalibration(profile) || profile.key !== key
     || (native !== undefined && profile.nativeContext !== native)) return true
   const elapsed = now - Date.parse(profile.checkedAt)
+  if (requireWorkingProbe && profile.allocationMethod !== 'native-progressive-v1') return true
   if (profile.stopReason === 'other-resident') return elapsed >= 30_000
   if (profile.safeContext === 0 || profile.stopReason === 'unverified' || profile.stopReason === 'budget') {
     // A temporary memory failure is not a permanent model limit. If a
@@ -290,10 +292,11 @@ export async function runContextCalibration(
     }
   } catch {
     if (signal.aborted) return undefined
-    stopReason = deadline.aborted ? 'budget' : 'unverified'
+    stopReason = io.freeMemory() < reserve ? 'memory' : deadline.aborted ? 'budget' : 'unverified'
   }
   // Persist the result; the scheduler decides when evidence justifies another attempt.
-  const profile: LocalContextCalibration = { key, nativeContext: native, maxAllocated, safeContext, samples,
+  const profile: LocalContextCalibration = { allocationMethod: 'native-progressive-v1', key,
+    nativeContext: native, maxAllocated, safeContext, samples,
     stopReason, checkedAt: new Date().toISOString() }
   if (io.workingProbe === undefined || signal.aborted) return profile
   const workingProbe = await runFunctionalContextProbe(model, profile, signal, io)
