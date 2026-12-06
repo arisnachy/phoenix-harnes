@@ -35,6 +35,8 @@ interface LocalModelMetadata {
   preferredContextWindow?: number
   /** Maximum candidate for request recovery, distinct from current live admission. */
   recoveryContextWindow?: number
+  /** Smallest window passing the versioned local functional benchmark. */
+  minimumWorkingContext?: number
   /** Successful synthetic catalog size and measured schema size; not real-tool certification. */
   localToolCapacity?: { maxTools: number; maxSchemaChars: number }
   /** Native architecture limit, if independently known. */
@@ -100,6 +102,15 @@ export interface LocalContextCalibration {
   stopReason: 'native' | 'memory' | 'unverified' | 'budget' | 'other-resident'
   checkedAt: string
   tools?: LocalToolCalibration
+  /** Independent functional evidence, not a guarantee for every possible agent task. */
+  workingProbe?: {
+    status: 'passed' | 'failed' | 'deferred'
+    context: number
+    inputTokens: number
+    outputTokens: number
+    freeRam: number
+    checkedAt: string
+  }
 }
 
 /** Durable Phoenix Local preferences and installed-model inventory. */
