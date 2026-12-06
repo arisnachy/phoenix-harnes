@@ -56,7 +56,8 @@ export interface LocalModelRuntimeManagerDependencies {
   /** Only the Host can enumerate, download or remove models at loopback Ollama. */
   listOllamaModels?(): Promise<OllamaDiscoveredModel[]>
   inspectOllamaModel?(modelTag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined>
-  warmOllamaContext?(model: LocalModelCatalogEntry, target: number, signal: AbortSignal, minimum?: number): Promise<OllamaDiscoveredModel | undefined>
+  warmOllamaContext?(model: LocalModelCatalogEntry, target: number, signal: AbortSignal,
+      minimum?: number): Promise<OllamaDiscoveredModel | undefined>
   contextCalibrationKey?(tag: string): Promise<string | undefined>
   calibrateOllamaContext?(model: LocalModelCatalogEntry, key: string, signal: AbortSignal): Promise<LocalContextCalibration | undefined>
   calibrateOllamaTools?(model: LocalModelCatalogEntry, profile: LocalContextCalibration, signal: AbortSignal): Promise<LocalToolCalibration>
@@ -181,7 +182,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
   snapshot(): LocalModelRuntimeSnapshot {
     const snapshot = cloneSnapshot(this.current)
     const active = this.activeCalibration
-    const profile = active?.modelId === snapshot.selectedModelId ? this.persistent.contextCalibrations?.[snapshot.selectedModelId] : undefined
+    const profile = active?.modelId === snapshot.selectedModelId
+      ? this.persistent.contextCalibrations?.[snapshot.selectedModelId]
+      : undefined
     if (profile !== undefined && profile.key === active?.key) {
       const { key: _key, ...publicProfile } = profile
       snapshot.contextCalibration = publicProfile
@@ -311,10 +314,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
           const attempted: LocalContextCalibration = { key, nativeContext: actual.nativeContextWindow,
             maxAllocated: 0, safeContext: 0, samples: [], stopReason: 'unverified', checkedAt: new Date().toISOString(),
             ...(this.dependencies.calibrateOllamaTools === undefined ? {} : { tools: attemptedToolCalibration() }) }
-          await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted } })
+          await this.savePersistent({
+            ...this.persistent,
+            contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted } })
         }
         const profile = controller.signal.aborted ? undefined : reuseContext ? saved : await calibrate(actual, key, controller.signal)
-        if (isContextCalibration(profile) && !controller.signal.aborted && this.persistent.selectedModelId === modelId && profile.key === key
+        if (isContextCalibration(profile)
+          && !controller.signal.aborted
+          && this.persistent.selectedModelId === modelId
+          && profile.key === key
           && await keyFor(actual.ollamaModel) === key && !controller.signal.aborted) {
           // Save context independently; older profiles migrate without re-probing allocation.
           const toolProbe = profile.safeContext > 0 && profile.stopReason !== 'other-resident'
@@ -328,8 +336,13 @@ class RuntimeManager implements LocalModelRuntimeManager {
           this.activeCalibration = { modelId, key }
           if (toolProbe !== undefined && !controller.signal.aborted) {
             const tools = await toolProbe(actual, profile, controller.signal)
-            if (isToolCalibration(tools) && !controller.signal.aborted && await keyFor(actual.ollamaModel) === key && !controller.signal.aborted) {
-              await this.savePersistent({ ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: { ...profile, tools } } })
+            if (isToolCalibration(tools)
+              && !controller.signal.aborted
+              && await keyFor(actual.ollamaModel) === key
+              && !controller.signal.aborted) {
+              await this.savePersistent({
+                ...this.persistent,
+                contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: { ...profile, tools } } })
             }
           }
           await this.refreshSelectedOllamaContext()
