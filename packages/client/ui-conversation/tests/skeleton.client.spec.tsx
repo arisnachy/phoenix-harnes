@@ -332,6 +332,25 @@ describe('Approved welcome chrome', () => {
 })
 
 describe('ConversationRoot resident composer', () => {
+  it('does not open Finix in this conversation for another conversation’s late acknowledgement', () => {
+    const b = mount(conversationSnapshot({ composerPhase: 'blank', blank: true }))
+    expect(b.view.getByRole('button', { name: 'Abrir Finix' })).toBeTruthy()
+    act(() => {
+      window.dispatchEvent(new CustomEvent('phoenix:open-companion', { detail: { sessionId: 'different-session' } }))
+    })
+    expect(b.view.getByRole('button', { name: 'Abrir Finix' })).toBeTruthy()
+    act(() => {
+      window.dispatchEvent(new CustomEvent('phoenix:open-companion', { detail: { sessionId: String(SID) } }))
+    })
+    expect(b.view.getByRole('button', { name: 'Ocultar Finix' })).toBeTruthy()
+  })
+
+  it('still opens Finix from the local welcome control', () => {
+    const b = mount(conversationSnapshot({ composerPhase: 'blank', blank: true }))
+    fireEvent.click(b.view.getByRole('button', { name: 'Abrir actividad de Fénix' }))
+    expect(b.view.getByRole('button', { name: 'Ocultar Finix' })).toBeTruthy()
+  })
+
   it('keeps the original composer and universal Kira mission starters', () => {
     const b = mount(conversationSnapshot({ composerPhase: 'blank', blank: true }))
     expect(b.view.getByRole('textbox')).toBeTruthy()

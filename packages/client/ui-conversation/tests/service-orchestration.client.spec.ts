@@ -174,6 +174,11 @@ describe('ConversationController', () => {
 describe('InputHub local Finix admission', () => {
   it('retries an untouched restored draft with the same key, but not a fresh draft', async () => {
     const b = await bench()
+    const openedSessions: unknown[] = []
+    const onOpen = (event: Event) => {
+      if (event instanceof CustomEvent) openedSessions.push(event.detail)
+    }
+    window.addEventListener('phoenix:open-companion', onOpen)
     const admitted: { attemptId?: string }[] = []
     const call = vi.fn(async (_service: string, _action: string, payload: { attemptId?: string }) => {
       admitted.push(payload)
@@ -204,8 +209,10 @@ describe('InputHub local Finix admission', () => {
       expect(ids[1]).toBe(ids[0])
       expect(ids[2]).not.toBe(ids[1])
       expect(ids[3]).not.toBe(ids[2])
+      expect(openedSessions).toEqual([{ sessionId: 's1' }, { sessionId: 's1' }])
       expect(b.prompt).not.toHaveBeenCalled()
     } finally {
+      window.removeEventListener('phoenix:open-companion', onOpen)
       await b.runtime.dispose()
     }
   })

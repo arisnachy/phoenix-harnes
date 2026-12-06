@@ -2,7 +2,7 @@
 // chain, AND the composer bar (session-maybe slot) stay mounted across
 // no-session/session transitions — the bar renders inert via owner props.
 
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { IconSearchOutline16 } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { SessionId, WorkspaceId } from '@phoenix-ai/dsh-client-runtime/client'
@@ -80,11 +80,20 @@ export function ConversationRoot({
     return () => window.removeEventListener(FINIX_RECIPIENT_EVENT, refresh)
   }, [])
   const finixRecipient = sessionId !== undefined && isFinixRecipient(String(sessionId))
-  useEffect(() => {
-    const open = (): void => { setCompanionOpen(true) }
+  useLayoutEffect(() => {
+    const open = (event: Event): void => {
+      // The welcome control dispatches a plain Event. A completed send is
+      // scoped so a late Host receipt cannot open the panel in a different chat.
+      if (event instanceof CustomEvent) {
+        const detail: unknown = event.detail
+        if (sessionId === undefined || !detail || typeof detail !== 'object' || !('sessionId' in detail)
+          || detail.sessionId !== String(sessionId)) return
+      }
+      setCompanionOpen(true)
+    }
     window.addEventListener('phoenix:open-companion', open)
     return () => window.removeEventListener('phoenix:open-companion', open)
-  }, [])
+  }, [sessionId])
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pendingWorkspaceId, setPendingWorkspaceId] = useState<WorkspaceId | undefined>()
   const pickerAnchor = useRef<HTMLButtonElement>(null)

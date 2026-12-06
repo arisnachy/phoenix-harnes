@@ -199,7 +199,7 @@ export class InputHub implements SessionInputResolver {
         const connection = this.rootCtx.get('connection') as ConnectionHandle | undefined
         await sendFinixMessage(connection, sessionId, instruction, signal, finixAttempt?.(instruction))
         setFinixRecipient(String(session.sessionId), true)
-        window.dispatchEvent(new Event('phoenix:open-companion'))
+        window.dispatchEvent(new CustomEvent('phoenix:open-companion', { detail: { sessionId } }))
         return { kind: 'success' }
       } catch (error) {
         return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
