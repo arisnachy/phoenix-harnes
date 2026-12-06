@@ -617,14 +617,16 @@ export class ReactLoopAgent implements Agent {
       && isTextOnlyHumanBatch(entering)
       && !fastConversation
       && isContextualConversationFastPathText(directText)
-    const toolFreeConversation = fastConversation || contextualConversation
+    const requestProvider = this.session.requestContext()?.provider ?? this.options.provider
+    // Keep local discovery available even on conversational turns. A greeting
+    // is not a permission change or a reason to disable durable memory tools.
+    const toolFreeConversation = requestProvider !== 'phoenix-local' && (fastConversation || contextualConversation)
     const localNavigation = firstTurnBoundary && !resumeInterruptedWork && this.options.provider === 'phoenix-local'
       ? knownLocalNavigation(entering)
       : undefined
     const localGreeting = fastConversation && this.options.provider === 'phoenix-local'
       && isStandaloneGreeting(directText)
     const omitRuntimeContext = fastConversation || localNavigation !== undefined
-    const requestProvider = this.session.requestContext()?.provider ?? this.options.provider
     // Decide both low-latency paths before prompt assembly. Strict small talk
     // skips tools and runtime context; contextual openers stay tool-free while
     // retaining memory/initiative context and full conversational continuity.
@@ -1107,7 +1109,7 @@ export class ReactLoopAgent implements Agent {
     // the already-committed runtime context and original permissions stay intact.
     const previousPresentation = session.requestContext()?.provider ?? this.options.provider
     if ((previousPresentation === 'phoenix-local') !== (config.provider === 'phoenix-local')) {
-      const omitTools = tools.length === 0
+      const omitTools = config.provider !== 'phoenix-local' && tools.length === 0
       const latest = boundaryMessages.findLast(message => message.role === 'user' && message.source.kind === 'user')
       const incomingUserText = latest?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? ''
       assembly = await this.loopCtx.systemPrompt.assemble({
@@ -1157,6 +1159,11 @@ export class ReactLoopAgent implements Agent {
       const language = preference === 'es' ? 'Spanish (Español)' : preference === 'en' ? 'English' : preference === 'zh' ? 'Chinese (中文)' : undefined
       if (language !== undefined) system += '\n\nUse the configured language, ' + language + ', for user-facing replies, brief progress summaries and explanations unless explicitly requested otherwise. Preserve tool identifiers, original source quotations, arguments and URLs.'
       system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
+      if (tools.some(tool => tool.name === 'tool_search')) {
+        system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
+          + ' Discover authorized memory, skills, files and other capabilities using tool_search when needed.'
+          + ' A compact prompt is not loss of access. Never claim an unavailable capability or bypass permissions.'
+      }
     }
     const header = canonicalHeader({
       config,
