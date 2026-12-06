@@ -46,7 +46,7 @@ it('persists a one-time Kira handoff separately from an identical recurring Fini
   try {
     const title = 'Revisar evidencia sintética'
     const args = { title, instruction: title }
-    const context = { agent: { id: 'session-kira' } } as never
+    const context = { agent: { id: 'session-kira' }, signal: new AbortController().signal } as never
     const engine = newEngine()
     const recurring = await engine.create(parseFinixChat({
       sessionId: 'session-kira', instruction: 'misión: ' + title,
@@ -76,7 +76,7 @@ it.each([false, true])('keeps direct chat and an identical Kira handoff separate
   const title = 'Revisar el estado sintético'
   const sessionId = 'kira-with-finix'
   const direct = () => engine.create(parseFinixChat({ sessionId, instruction: title }), { browserAdmission: 'finix-chat' })
-  const delegate = () => createFinixDelegateTool(engine).execute({ title, instruction: title }, { agent: { id: sessionId } } as never)
+  const delegate = () => createFinixDelegateTool(engine).execute({ title, instruction: title }, { agent: { id: sessionId }, signal: new AbortController().signal } as never)
   let handoff: unknown
   let message: Awaited<ReturnType<typeof direct>>
   if (kiraFirst) {
@@ -98,8 +98,8 @@ it('commits one durable handoff for simultaneous retries and preserves separate 
   const engine = new ProactivityEngine(store, { execute: async () => ({}) })
   const tool = createFinixDelegateTool(engine)
   const args = { title: 'Revisar pruebas', instruction: 'Revisar las pruebas sintéticas' }
-  const sessionA = { agent: { id: 'kira-a' } } as never
-  const sessionB = { agent: { id: 'kira-b' } } as never
+  const sessionA = { agent: { id: 'kira-a' }, signal: new AbortController().signal } as never
+  const sessionB = { agent: { id: 'kira-b' }, signal: new AbortController().signal } as never
   const [original, retry, separate] = await Promise.all([
     tool.execute(args, sessionA), tool.execute(args, sessionA), tool.execute(args, sessionB),
   ])
@@ -109,6 +109,47 @@ it('commits one durable handoff for simultaneous retries and preserves separate 
   expect(saved.tasks.map(task => task.targetAgentId)).toEqual(['kira-a', 'kira-b'])
 })
 
+
+it('does not persist a Kira handoff cancelled while waiting to read the ledger', async () => {
+  const store = new MemoryProactivityStore()
+  const original = await store.load()
+  const readStarted = Promise.withResolvers<undefined>()
+  const read = Promise.withResolvers<typeof original>()
+  vi.spyOn(store, 'load').mockImplementationOnce(() => { readStarted.resolve(undefined); return read.promise })
+  const save = vi.spyOn(store, 'save')
+  const engine = new ProactivityEngine(store, { execute: async () => ({}) })
+  const controller = new AbortController()
+  const args = { title: 'Revisar ejemplo', instruction: 'Revisar evidencia sintética' }
+  const context = { agent: { id: 'kira-queue' }, signal: controller.signal } as never
+  const result = expect(createFinixDelegateTool(engine).execute(args, context)).rejects.toMatchObject({ name: 'AbortError' })
+  await readStarted.promise
+  controller.abort()
+  read.resolve(original)
+  await result
+  expect(save).not.toHaveBeenCalled()
+  expect((await store.load()).tasks).toEqual([])
+})
+
+it('keeps the saved handoff when cancellation races with a ledger write already in progress', async () => {
+  const store = new MemoryProactivityStore()
+  const originalSave = store.save.bind(store)
+  const saveStarted = Promise.withResolvers<undefined>()
+  const releaseSave = Promise.withResolvers<undefined>()
+  vi.spyOn(store, 'save').mockImplementationOnce(async (snapshot) => {
+    saveStarted.resolve(undefined)
+    await releaseSave.promise
+    await originalSave(snapshot)
+  })
+  const engine = new ProactivityEngine(store, { execute: async () => ({}) }, { id: () => 'durable-kira' })
+  const controller = new AbortController()
+  const context = { agent: { id: 'kira-queue' }, signal: controller.signal } as never
+  const result = createFinixDelegateTool(engine).execute({ title: 'Ejemplo', instruction: 'Revisar dato sintético' }, context)
+  await saveStarted.promise
+  controller.abort()
+  releaseSave.resolve(undefined)
+  expect(await result).toMatchObject({ id: 'durable-kira', status: 'scheduled' })
+  expect((await store.load()).tasks).toEqual([expect.objectContaining({ id: 'durable-kira', status: 'scheduled' })])
+})
 
 it('wakes the task pump for a committed Finix message even while the previous scan is busy', async () => {
   const store = new MemoryProactivityStore()

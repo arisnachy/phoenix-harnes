@@ -366,7 +366,7 @@ export function createFinixDelegateTool(engine: ProactivityEngine): ToolDefiniti
       return taskView(await engine.create({
         title, instruction, createdBy: 'user', runAt: new Date().toISOString(),
         targetAgentId: id, delivery: 'work', executionPolicy: 'companion-local', attentionMode: 'result',
-      }, { reuseActiveFinixHandoff: true }))
+      }, { reuseActiveFinixHandoff: true, admissionSignal: exec.signal }))
     },
     presentCall(args) { return { card: 'generic', title: 'Finix · ' + args.title, kind: 'execute' } },
   })

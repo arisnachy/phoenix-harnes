@@ -597,16 +597,21 @@ export class ProactivityEngine {
   /**
    * Create and persist a normalized proactive task.
    * @param input - User- or harness-supplied task definition.
-   * @param options - Trusted admission settings for Finix retries and the browser task limit.
+   * @param options - Trusted admission settings for Finix retries, cancellation and browser task limits.
    * @returns Persisted task snapshot.
    */
   async create(input: CreateProactivityTaskInput, options: {
     readonly reuseActiveFinixHandoff?: true
     readonly browserAdmission?: 'create' | 'finix-chat'
     readonly finixAttemptId?: string
+    readonly admissionSignal?: AbortSignal
   } = {}): Promise<ProactivityTask> {
     return this.exclusive(async () => {
+      options.admissionSignal?.throwIfAborted()
       const snapshot = await this.snapshot()
+      // Persisted admission is the boundary: cancellation while queued or
+      // loading is not a task. After save starts, preserve the receipt.
+      options.admissionSignal?.throwIfAborted()
       const now = new Date().toISOString()
       const recurrence = input.recurrence ?? { kind: 'once' as const }
       if (recurrence.kind === 'interval') finitePositive(recurrence.everyMs, 'recurrence.everyMs')
