@@ -515,8 +515,8 @@ describe('Web session model selection', () => {
       'agent/request', { turn: 1, step: 2, signal }, () => Promise.resolve(seed),
     )).resolves.toEqual({
       provider: 'openai-codex',
-      model: PHOENIX_CODEX_AUTO_WORKER_MODEL,
-      reasoningEffort: 'max',
+      model: PHOENIX_CODEX_AUTO_PLANNER_MODEL,
+      reasoningEffort: 'high',
     })
     await ctx.fiber.dispose()
   })
