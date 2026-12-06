@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { admitCalibratedContext, isContextCalibration, runContextCalibration } from '../src/local-model/context-calibration.js'
+import { admitCalibratedContext, highestAffordableContext, isContextCalibration, runContextCalibration } from '../src/local-model/context-calibration.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -8,6 +8,13 @@ const model: LocalModelCatalogEntry = { id: 'ollama:calibration:test', displayNa
   sizeBytes: GiB, estimatedRamBytes: 2 * GiB, kvBytesPerToken: 16384, recommended: false }
 
 describe('measured local context calibration', () => {
+  it('does not stop at 32K when an intermediate step fits the observed Qwen memory slope', () => {
+    const context = highestAffordableContext(262144, 32768, (2.83 - 2) * GiB - 256 * 1024 ** 2, 34816 * 1.5)
+    expect(context).toBe(40960)
+    expect(highestAffordableContext(262144, 32768, 0, 55296)).toBe(32768)
+    expect(highestAffordableContext(262144, 32768, 16 * GiB, 55296)).toBe(262144)
+  })
+
   it('advances through actual receipts and stops with a durable safe prefix under memory pressure', async () => {
     let context = 0
     const bytes = (): number => GiB + context * 16384
