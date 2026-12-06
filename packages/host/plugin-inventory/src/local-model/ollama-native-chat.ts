@@ -163,6 +163,7 @@ export function toNativeOllamaChat(
   model: LocalModelCatalogEntry,
   allowContinuation = false,
   thinking: LocalThinking = false,
+  harnessMinimum = 0,
 ): NativeBridgeRequest {
   if (raw === undefined || model.backend !== 'ollama') {
     throw new NativeOllamaChatError('Modelo local incompatible.', 400, 'invalid_model')
@@ -253,7 +254,8 @@ export function toNativeOllamaChat(
   // This prevents both a wasteful full 256K CPU KV cache and a silent 4K clip.
   const promptChars = JSON.stringify(messages).length + (nativeTools === undefined ? 0 : JSON.stringify(nativeTools).length)
   const framingReserve = Math.min(4_096, Math.floor(model.contextWindow / 8))
-  const requiredTokens = estimateNativePromptTokens(model.ollamaModel, promptChars) + outputTokens + framingReserve
+  const nativeMinimum = estimateNativePromptTokens(model.ollamaModel, promptChars) + outputTokens + framingReserve
+  const requiredTokens = Math.max(nativeMinimum, Number.isSafeInteger(harnessMinimum) && harnessMinimum > 0 ? harnessMinimum : 0)
   if (requiredTokens > model.contextWindow) {
     throw new NativeOllamaChatError(
       `El turno necesita aproximadamente ${requiredTokens} tokens pero ${model.ollamaModel} tiene ${model.contextWindow} asignados. Reduce historial/herramientas o selecciona un modelo con más contexto.`,
