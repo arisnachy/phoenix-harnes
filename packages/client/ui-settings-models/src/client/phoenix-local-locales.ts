@@ -41,7 +41,7 @@ export const localEn = {
   studioManaged: 'Managed models',
   studioAllocated: 'Currently admitted context',
   contextLastRequired: 'Last requested context expansion',
-  contextBelowRequired: 'Below the agent request; more memory or recalibration is needed.'
+  contextBelowRequired: 'Below the agent request; more memory or recalibration is needed.',
   studioUnknown: 'Not yet verified',
   studioInstalled: 'Installed in PHOENIX',
   nav: 'Local models',
@@ -184,7 +184,7 @@ export const localEs: { [Key in PhoenixLocalKey]: string } = {
   studioManaged: 'Modelos gestionados',
   studioAllocated: 'Contexto disponible ahora',
   contextLastRequired: 'Última ampliación requerida por PHOENIX',
-  contextBelowRequired: 'Insuficiente para la solicitud del agente; se necesita memoria o recalibración.'
+  contextBelowRequired: 'Insuficiente para la solicitud del agente; se necesita memoria o recalibración.',
   studioUnknown: 'Sin verificar',
   studioInstalled: 'Instalados en PHOENIX',
   nav: 'Modelos locales',
@@ -324,7 +324,7 @@ export const localZh: { [Key in PhoenixLocalKey]: string } = {
   studioManaged: '已管理模型',
   studioAllocated: '当前可用上下文',
   contextLastRequired: 'PHOENIX 最近请求的上下文扩展',
-  contextBelowRequired: '低于智能体需求，需要更多内存或重新校准。'
+  contextBelowRequired: '低于智能体需求，需要更多内存或重新校准。',
   studioUnknown: '尚未验证',
   studioInstalled: '已安装到 PHOENIX',
   nav: '本地模型',
