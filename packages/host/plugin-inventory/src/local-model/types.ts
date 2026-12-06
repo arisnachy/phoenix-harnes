@@ -77,6 +77,17 @@ export interface LocalRuntimeManifest {
   executableRelativePath: string
 }
 
+/** Measured allocation, not proof of full-window recall or model quality. */
+export interface LocalContextCalibration {
+  key: string
+  nativeContext: number
+  maxAllocated: number
+  safeContext: number
+  samples: { context: number; bytes: number; vramBytes: number; freeRam: number }[]
+  stopReason: 'native' | 'memory' | 'unverified' | 'budget'
+  checkedAt: string
+}
+
 /** Durable Phoenix Local preferences and installed-model inventory. */
 export interface LocalModelPersistentState {
   mode: LocalModelMode
@@ -86,6 +97,8 @@ export interface LocalModelPersistentState {
   thinking?: LocalThinking
   /** Persist explicit context choices by stable model id. */
   contextPreferences?: Record<string, LocalContextPreference>
+  /** Exact model artifact and hardware profiles; no periodic full benchmark. */
+  contextCalibrations?: Record<string, LocalContextCalibration>
 }
 
 /** Byte-level progress for a Phoenix Local artifact download. */
@@ -109,6 +122,10 @@ export interface LocalInstallReceipt {
 /** Public runtime snapshot combining persistent state with transient process state. */
 export interface LocalModelRuntimeSnapshot extends LocalModelPersistentState {
   phase: LocalModelPhase
+  contextCalibration?: Omit<LocalContextCalibration, 'key'>
+  calibratingContext?: boolean
+  /** Internal selected-model live admission after applying a matching profile. */
+  calibratedContextWindow?: number
   installation?: LocalInstallReceipt
   progress?: LocalModelProgress
   pid?: number
