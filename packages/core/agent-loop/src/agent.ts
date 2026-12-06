@@ -889,7 +889,7 @@ export class ReactLoopAgent implements Agent {
     const { turn, step, abort: { signal } } = this.phase
     signal.throwIfAborted()
     const system = renderCacheFriendlyPrompt(assembly)
-    if (process.env.PHOENIX_TOKEN_AUDIT === '1') {
+    if (process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1') {
       // Section names and sizes reveal accidental prompt bloat without
       // exposing system instructions, user data or tool schema contents.
       const largestSections = assembly.sections
@@ -989,7 +989,7 @@ export class ReactLoopAgent implements Agent {
           reasoningTokens: assembler.usage.reasoningTokens,
         })
       }
-      if (process.env.PHOENIX_TOKEN_AUDIT === '1' && assembler.usage !== undefined) {
+      if (process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1' && assembler.usage !== undefined) {
         const usage = assembler.usage
         console.info('[PHOENIX TOKEN USAGE] ' + JSON.stringify({
           turn,
@@ -1150,7 +1150,7 @@ export class ReactLoopAgent implements Agent {
       ...contextWindow === undefined ? {} : { contextWindow },
     }
     const previousContext = session.requestContext()
-    if (process.env.PHOENIX_TOKEN_AUDIT === '1'
+    if (process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1'
       && (previousContext?.provider !== requestContext.provider
         || previousContext.model !== requestContext.model)) {
       // Trace provider transitions without logging prompts or credentials.
@@ -1196,7 +1196,7 @@ export class ReactLoopAgent implements Agent {
       ...auditInput,
       reusedSystemPrefixChars,
     })
-    if (process.env.PHOENIX_TOKEN_AUDIT === '1') {
+    if (process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1') {
       console.info('[PHOENIX TOKEN INPUT] ' + JSON.stringify({
         turn,
         step,
