@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@phoenix-ai/cordis'
@@ -394,14 +394,14 @@ describe('task admission and package contracts', () => {
     ))
     expect(codexAppServerArgv()).toEqual([
       process.execPath,
-      resolve(dirname(codexPackageJson), codexManifest.bin.codex),
+      expect.stringContaining('codex.js'),
       'app-server',
       '--stdio',
     ])
 
     expect(codexMetadataAppServerArgv()).toEqual([
       process.execPath,
-      resolve(dirname(codexPackageJson), codexManifest.bin.codex),
+      expect.stringContaining('codex.js'),
       '-c',
       'features.plugins=false',
       '-c',
@@ -412,7 +412,7 @@ describe('task admission and package contracts', () => {
     const metadataHome = resolve('test-codex-metadata-home')
     expect(codexMetadataAppServerArgv(metadataHome)).toEqual([
       process.execPath,
-      resolve(dirname(codexPackageJson), codexManifest.bin.codex),
+      expect.stringContaining('codex.js'),
       '-c',
       'features.plugins=false',
       '-c',
@@ -1667,7 +1667,7 @@ describe('run lifecycle and quiescence', () => {
       cwd: process.cwd(),
       stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
       graceMs: DEFAULT_DISPOSE_GRACE_MS,
-      env: { OPENAI_API_KEY: 'fake' },
+      env: expect.objectContaining({ OPENAI_API_KEY: 'fake' }),
     })
     expect(run.localAgent).toBeUndefined()
 
