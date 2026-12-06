@@ -617,8 +617,12 @@ export class PiAiAdapter extends LlmAdapter {
       // Size the actual scoped, fitted request, not the unbounded raw catalog.
       // The working minimum is independent of both hardware admission and
       // the model's architectural ceiling; never pretend a smaller one fits.
-      const workingMinimum = localCompletions
+      const estimatedMinimum = localCompletions
         ? minimumPhoenixLocalWorkingContext(fitted.estimatedTokens, workingOutput) : undefined
+      // Only the local agent route uses the model-specific measured floor.
+      const empiricalMinimum = agentDiscovery ? localModel?.minimumWorkingContext : undefined
+      const workingMinimum = estimatedMinimum === undefined ? empiricalMinimum
+        : Math.max(estimatedMinimum, empiricalMinimum ?? 0)
       if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
         const ceiling = localModel.recoveryContextWindow ?? 32768
         const required = workingMinimum !== undefined && workingMinimum > model.contextWindow
