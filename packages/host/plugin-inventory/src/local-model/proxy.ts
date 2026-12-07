@@ -1,10 +1,13 @@
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { freemem, totalmem } from 'node:os'
 import type { LocalContextNegotiation, LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
 import { describeLocalContextPolicy } from './virtual-context.js'
 import { analyzeLocalDocument, parseLocalDocument } from './virtual-document.js'
-import { LocalInferenceAdmissionError, localInferenceAdmission, type InferenceAdmissionLease } from './inference-admission.js'
+import { VirtualMemoryGovernor } from './virtual-memory-governor.ts'
+import { LocalInferenceAdmissionError, localInferenceAdmission, type InferenceAdmissionLease,
+  type InferenceAdmission } from './inference-admission.js'
 import { getStrataRuntimeStatus, runStrataBenchmark } from './strata-runtime.ts'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
 import { NativeOllamaChatError, nativePromptTokensPerChar, relayNativeOllamaChat, toNativeOllamaChat, getNativeLocalMetrics } from './ollama-native-chat.js'
@@ -31,11 +34,15 @@ const MAX_REQUEST_BYTES = 16 * 1024 * 1024
 const OLLAMA_STREAM_IDLE_TIMEOUT_MS = 8 * 60_000
 /** Bound entire local requests, including non-streaming CPU inference. */
 const LOCAL_REQUEST_MAX_MS = 10 * 60_000
+const VIRTUAL_CHECKPOINT_HEADER = 'x-phoenix-local-checkpoint'
 
 interface LocalProxyOptions {
   port?: number
   ollamaDeadlineMs?: number
   ggufDeadlineMs?: number
+  virtualCheckpointRoot?: string
+  admission?: InferenceAdmission
+  virtualMemory?: { freeBytes: () => number; reserveBytes: number; sampleMs: number }
 }
 
 async function readBody(request: IncomingMessage): Promise<Uint8Array<ArrayBuffer> | undefined> {
@@ -61,6 +68,7 @@ function requestHeaders(request: IncomingMessage): Headers {
     if (name.toLowerCase() === 'host' || name.toLowerCase() === 'content-length'
       || name.toLowerCase() === 'x-phoenix-local-auto-continue'
       || name.toLowerCase() === 'x-phoenix-local-required-context'
+      || name.toLowerCase() === VIRTUAL_CHECKPOINT_HEADER
       || name.toLowerCase() === PHOENIX_LOCAL_MODEL_HEADER) continue
     if (Array.isArray(value)) value.forEach((item) =>{  headers.append(name, item) })
     else headers.set(name, value)
@@ -168,6 +176,7 @@ async function forward(
   let releaseInference: (() => void) | undefined
   let clearIdleTimer: (() => void) | undefined
   let backendName = 'motor local'
+  const queue = options.admission ?? localInferenceAdmission
   const clientClosed = new AbortController()
   const onClientClose = (): void => { clientClosed.abort() }
   response.once('close', onClientClose)
@@ -196,7 +205,7 @@ async function forward(
           jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
           return
         }
-        admission = await localInferenceAdmission.acquire({ profile: { key: expected, reservationBytes: 0 }, signal: clientClosed.signal })
+        admission = await queue.acquire({ profile: { key: expected, reservationBytes: 0 }, signal: clientClosed.signal })
         contextNegotiation = await manager.negotiateOllamaContext?.(expected, required, clientClosed.signal)
       } else {
         await manager.refreshSelectedOllamaContext()
@@ -264,7 +273,7 @@ async function forward(
         return
       }
       if (isStrataBenchmark) {
-        admission = await localInferenceAdmission.acquire({
+        admission = await queue.acquire({
           profile: { key: model.id, reservationBytes: 0 },
           signal: clientClosed.signal,
         })
@@ -282,7 +291,13 @@ async function forward(
       if (!response.destroyed) jsonResponse(response, 200, measurement)
       return
     }
-    const body = await readBody(request)
+    const checkpointKey = isVirtualDocument ? request.headers[VIRTUAL_CHECKPOINT_HEADER] : undefined
+    if (checkpointKey !== undefined && (typeof checkpointKey !== 'string' || !/^[0-9a-f]{64}$/u.test(checkpointKey)
+      || options.virtualCheckpointRoot === undefined)) {
+      jsonResponse(response, 400, { error: { type: 'phoenix_local_invalid_virtual_checkpoint' } })
+      return
+    }
+    let body = await readBody(request)
     const runtime = manager.snapshot()
     const selected = manager.selectedModelMetadata?.() ?? getLocalModel(runtime.selectedModelId)
     const requestedModel = request.headers[PHOENIX_LOCAL_MODEL_HEADER]
@@ -311,10 +326,12 @@ async function forward(
       })
       return
     }
-    const document = isVirtualDocument ? parseLocalDocument(body) : undefined
+    const document = isVirtualDocument ? parseLocalDocument(body, typeof checkpointKey === 'string') : undefined
+    const reservationBytes = body?.byteLength ?? 0
+    if (isVirtualDocument) body = undefined
     if (request.method === 'POST' && (route === '/chat/completions' || route === '/responses' || isVirtualDocument)) {
-      admission = await localInferenceAdmission.acquire({
-        profile: { key: selected.id, reservationBytes: body?.byteLength ?? 0 },
+      admission = await queue.acquire({
+        profile: { key: selected.id, reservationBytes },
         signal: clientClosed.signal,
       })
     }
@@ -364,8 +381,31 @@ async function forward(
         jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
         return
       }
+      const root = options.virtualCheckpointRoot
+      const governor = root === undefined ? undefined : new VirtualMemoryGovernor({
+        ...(options.virtualMemory ?? { freeBytes: freemem, reserveBytes: Math.max(2 * 1024 ** 3, totalmem() * 0.1), sampleMs: 250 }),
+        maxRecoveries: 3,
+        release: () => {
+          releaseInference?.()
+          releaseInference = undefined
+          admission?.release()
+          admission = undefined
+        },
+        readmit: async (signal) => {
+          admission = await queue.acquire({ profile: { key: model.id, reservationBytes }, signal })
+          await manager.interruptAutomaticCalibration?.(signal)
+          if (currentModel()?.id !== model.id || await manager.ensureRunning() !== backendBaseUrl) {
+            throw new NativeOllamaChatError('Cambió el motor local durante la readmisión.', 409, 'virtual_admission_changed')
+          }
+          releaseInference = manager.acquireInference?.(model.id)
+          await manager.refreshSelectedOllamaContext()
+        },
+      })
       const measurement = await analyzeLocalDocument(document, model, backendBaseUrl, currentModel,
-        AbortSignal.any([clientClosed.signal, AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)]))
+        AbortSignal.any([clientClosed.signal, AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)]), {
+          ...(governor === undefined ? {} : { governor }),
+          ...(typeof checkpointKey !== 'string' || root === undefined ? {} : { checkpoint: { root, secret: checkpointKey } }),
+        })
       if (!clientClosed.signal.aborted) jsonResponse(response, 200, measurement)
       return
     }
@@ -387,11 +427,11 @@ async function forward(
       })()
     // Larger GGUF prompts need time for CPU prefill. Renew the idle deadline
     // on each nonempty upstream chunk. Nonstreaming cannot report progress.
-    const isGgufChat = (selected.backend === 'llama-server' || selected.backend === 'strata') && request.method === 'POST'
+    const ggufStreaming = (selected.backend === 'llama-server' || selected.backend === 'strata') && request.method === 'POST'
       && suffix.split('?')[0] === '/chat/completions' && body !== undefined
-    const ggufStreaming = isGgufChat && (JSON.parse(Buffer.from(body).toString('utf8')) as { stream?: unknown } | null)?.stream === true
+      && (JSON.parse(Buffer.from(body).toString('utf8')) as { stream?: unknown } | null)?.stream === true
     const idleMs = nativeChat?.stream === true ? (options.ollamaDeadlineMs ?? OLLAMA_STREAM_IDLE_TIMEOUT_MS)
-      : ggufStreaming ? (options.ggufDeadlineMs ?? Math.min(OLLAMA_STREAM_IDLE_TIMEOUT_MS, 45_000 + body.byteLength * 4))
+      : ggufStreaming ? (options.ggufDeadlineMs ?? Math.min(OLLAMA_STREAM_IDLE_TIMEOUT_MS, 45_000 + reservationBytes * 4))
         : undefined
     const streamIdle = new AbortController()
     let idleTimer: ReturnType<typeof setTimeout> | undefined

@@ -73,6 +73,16 @@ describe('lossless context page planning', () => {
 
 describe('virtual context execution', () => {
   const count = (text: string): number => text.length
+  it('rejects invalid offsets and a source that ends early', async () => {
+    const options = {
+      pageBudget: 8, evidenceBudget: 8, countPageTokens: count, countEvidenceTokens: count,
+      readPage: async () => 'ok', reduceEvidence: async () => 'ok',
+    }
+    await expect(executeVirtualContext('₲', { ...options, resume: { coveredCodeUnits: 2, evidence: 'ok' } })).rejects.toThrow('checkpoint offset')
+    await expect(executeVirtualContext('🌐abcd', { ...options, resume: { coveredCodeUnits: 1, evidence: 'ok' } })).rejects.toThrow('checkpoint offset')
+    await expect(executeVirtualContext({ length: 4, chunks: function* () { yield { start: 0, text: 'ok' } } }, options))
+      .rejects.toThrow('Incomplete virtual document source')
+  })
   it('returns empty coverage without asking the model to process an empty source', async () => {
     const unexpectedInference = async (): Promise<string> => { throw new Error('unexpected inference') }
     await expect(executeVirtualContext('', {
