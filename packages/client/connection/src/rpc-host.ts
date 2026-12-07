@@ -1,5 +1,6 @@
 /** Host registry and HTTP adapter for generic Connection RPC channels. */
 
+import type { IncomingMessage } from 'node:http'
 import { Context, Service } from '@phoenix-ai/cordis'
 import type { WebRoute } from '@phoenix-ai/dsh-host-webserver'
 import {
@@ -26,6 +27,10 @@ const INVALID_REQUEST_RPC_ID = RpcId('invalid-request')
 const CHANNEL_PATTERN = /^\/[A-Za-z0-9._~-]+$/
 const ENDPOINT_SEGMENT_PATTERN = /^[A-Za-z0-9_$.-]+$/
 const LOCAL_OWNER_MAX_BODY_BYTES = 48 * 1024
+
+function directLoopback(socket: IncomingMessage['socket'] | undefined): boolean {
+  return socket?.remoteAddress === '127.0.0.1' && socket.localAddress === '127.0.0.1'
+}
 
 interface ConnectionRpcInterceptor {
   readonly matches: ConnectionRpcEndpointMatcher
@@ -108,7 +113,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
         // Host and Origin are not client authentication. The owner-only
         // channel is for a direct connection to this private local app.
         if (!isTrustedApiRequest(req, trustedHosts) || (localOwner
-          && (req.socket?.remoteAddress !== '127.0.0.1' || req.socket.localAddress !== '127.0.0.1'
+          && (!directLoopback(req.socket)
             || Object.keys(req.headers).some(name => name === 'forwarded' || name.startsWith('x-forwarded-'))))) {
           res.writeHead(403)
           res.end('forbidden')

@@ -5,9 +5,10 @@ import type { Context } from '@phoenix-ai/cordis'
 // The speaker is optional in Host compositions. Keep the structural hook
 // here instead of pulling browser Remote declarations into the Host graph.
 interface VoiceHost {
-  conversationStatus(): Promise<{ readonly enabled: boolean; readonly finixKokoro?: true }>
+  conversationStatus(): Promise<{ readonly enabled?: unknown; readonly finixKokoro?: unknown }>
   conversationSpeak(request: { key: string; sequence: number; text: string; final: true }): Promise<{
-    readonly accepted: boolean; readonly provider?: string
+    readonly accepted: boolean
+    readonly provider?: string
   }>
   conversationCancel(request: { key: string }): Promise<unknown>
 }
@@ -27,6 +28,11 @@ function voiceHost(ctx: Context): VoiceHost | undefined {
   }
 }
 
+// Read again across awaits: abort state and owner authority can change independently.
+function canSpeak(signal: AbortSignal, stillAllowed: () => boolean): boolean {
+  return !signal.aborted && stillAllowed()
+}
+
 async function ready(voice: VoiceHost): Promise<boolean> {
   const status = await voice.conversationStatus()
   return status.enabled === true && status.finixKokoro === true
@@ -44,14 +50,14 @@ export function createFinixKokoro(ctx: Context): FinixKokoro {
     },
     async play(answer, signal, stillAllowed) {
       const voice = voiceHost(ctx)
-      if (voice === undefined || signal.aborted || !stillAllowed() || !await ready(voice)
-        || signal.aborted || !stillAllowed()) return false
+      if (voice === undefined || !canSpeak(signal, stillAllowed) || !await ready(voice)
+        || !canSpeak(signal, stillAllowed)) return false
       const key = 'phoenix:finix-kokoro:' + randomUUID()
       const cancel = (): void => { void voice.conversationCancel({ key }).catch(() => {}) }
       signal.addEventListener('abort', cancel, { once: true })
       try {
         const result = await voice.conversationSpeak({ key, sequence: 0, text: answer.slice(0, 2_000), final: true })
-        return !signal.aborted && result.accepted && result.provider === 'kokoro'
+        return canSpeak(signal, stillAllowed) && result.accepted && result.provider === 'kokoro'
       } finally {
         signal.removeEventListener('abort', cancel)
       }

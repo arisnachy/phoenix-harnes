@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { JsonProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
+import { JsonProactivityStore, MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
 import { createFinixDelegateTool } from '../src/proactivity-tools.ts'
 
 it.each(['failed', 'quiet'] as const)('keeps the previous useful Kira result after a %s occurrence', async (outcome) => {
@@ -38,4 +38,24 @@ it.each(['failed', 'quiet'] as const)('keeps the previous useful Kira result aft
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+it('does not turn a failed delivery write into a failed model execution', async () => {
+  const ledger = new MemoryProactivityStore()
+  const fault = new Error('synthetic durable write failure')
+  const save = vi.fn(async (snapshot: Awaited<ReturnType<typeof ledger.load>>) => {
+    if (snapshot.tasks.some(task => task.history.some(row => row.status === 'completed'))) throw fault
+    await ledger.save(snapshot)
+  })
+  const execute = vi.fn(async () => ({ summary: 'Result that did not reach durable storage' }))
+  const engine = new ProactivityEngine({ load: () => ledger.load(), save }, { execute })
+  const task = await createFinixDelegateTool(engine).execute(
+    { title: 'Synthetic durable write', instruction: 'Review fixture' },
+    { agent: { id: 'kira-storage-fixture' }, signal: new AbortController().signal } as never,
+  ) as { id: string }
+  await expect(engine.runDue(new Date())).rejects.toBe(fault)
+  expect(execute).toHaveBeenCalledOnce()
+  const persisted = await engine.get(task.id)
+  expect(persisted?.history).toEqual([])
+  expect(persisted?.status).toBe('running')
 })

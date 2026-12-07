@@ -540,11 +540,12 @@ function parseSnapshot(value: unknown): ProactivitySnapshot {
 /** In-memory store used by deterministic tests and ephemeral compositions. */
 export class MemoryProactivityStore implements ProactivityStore {
   private snapshot: ProactivitySnapshot = EMPTY_SNAPSHOT
-  async load(): Promise<ProactivitySnapshot> {
-    return { version: 1, tasks: this.snapshot.tasks.map(cloneTask) }
+  load(): Promise<ProactivitySnapshot> {
+    return Promise.resolve({ version: 1, tasks: this.snapshot.tasks.map(cloneTask) })
   }
-  async save(snapshot: ProactivitySnapshot): Promise<void> {
+  save(snapshot: ProactivitySnapshot): Promise<void> {
     this.snapshot = { version: 1, tasks: snapshot.tasks.map(cloneTask) }
+    return Promise.resolve()
   }
 }
 
@@ -1113,20 +1114,63 @@ export class ProactivityEngine {
 
     const signal = leased.controller?.signal
     try {
-      signal?.throwIfAborted()
-      const instruction = phase === 'prepare' ? leased.task.preparationInstruction : leased.task.instruction
-      if (instruction === undefined) throw new Error(`missing preparation instruction for proactivity task: ${taskId}`)
-      const result = await this.executor.execute({
-        phase,
-        task: cloneTask(leased.task),
-        scheduledFor,
-        idempotencyKey,
-        instruction,
-        ...(signal === undefined ? {} : { signal }),
-        ...(preparationResult === undefined ? {} : { preparationResult }),
-      })
+      const outcome = await (async () => {
+        try {
+          signal?.throwIfAborted()
+          const instruction = phase === 'prepare' ? leased.task.preparationInstruction : leased.task.instruction
+          if (instruction === undefined) throw new Error(`missing preparation instruction for proactivity task: ${taskId}`)
+          const result = await this.executor.execute({
+            phase,
+            task: cloneTask(leased.task),
+            scheduledFor,
+            idempotencyKey,
+            instruction,
+            ...(signal === undefined ? {} : { signal }),
+            ...(preparationResult === undefined ? {} : { preparationResult }),
+          })
+          return { kind: 'success', result } as const
+        } catch (error: unknown) {
+          return { kind: 'failure', error } as const
+        }
+      })()
+      if (outcome.kind === 'failure') {
+        const { error } = outcome
+        if (error instanceof ProactivityDeferredError) {
+          return await this.exclusive(async () => {
+            const state = await this.snapshot()
+            const current = state.tasks.find(task => task.id === taskId)
+            if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+            if (current.status !== 'running') return cloneTask(current)
+            const next: ProactivityTask = { ...current, status: 'scheduled', updatedAt: new Date().toISOString() }
+            await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
+            return cloneTask(next)
+          })
+        }
+        const finishedAt = new Date().toISOString()
+        const message = error instanceof Error ? error.message : String(error)
+        return await this.exclusive(async () => {
+          const state = await this.snapshot()
+          const current = state.tasks.find(task => task.id === taskId)
+          if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+          // A cancelled local run may finish during child disposal; it is not a delivery.
+          if (signal !== undefined && current.status === 'cancelled') return cloneTask(current)
+          const scheduleReplaced = current.nextRunAt !== expectedNextRunAt
+          const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
+          const next: ProactivityTask = {
+            ...current,
+            status: externallyStopped || scheduleReplaced ? current.status : 'failed',
+            updatedAt: finishedAt,
+            history: [...current.history, {
+              phase, scheduledFor, idempotencyKey, startedAt, finishedAt, status: 'failed', error: message,
+            }],
+          }
+          await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
+          return cloneTask(next)
+        })
+      }
+      const { result } = outcome
       const finishedAt = new Date().toISOString()
-      return this.exclusive(async () => {
+      return await this.exclusive(async () => {
         const state = await this.snapshot()
         const current = state.tasks.find(task => task.id === taskId)
         if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
@@ -1141,39 +1185,6 @@ export class ProactivityEngine {
           history: [...current.history, {
             phase, scheduledFor, idempotencyKey, startedAt, finishedAt, status: 'completed',
             ...(result.summary === undefined ? {} : { summary: result.summary }),
-          }],
-        }
-        await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
-        return cloneTask(next)
-      })
-    } catch (error: unknown) {
-      if (error instanceof ProactivityDeferredError) {
-        return this.exclusive(async () => {
-          const state = await this.snapshot()
-          const current = state.tasks.find(task => task.id === taskId)
-          if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
-          if (current.status !== 'running') return cloneTask(current)
-          const next: ProactivityTask = { ...current, status: 'scheduled', updatedAt: new Date().toISOString() }
-          await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
-          return cloneTask(next)
-        })
-      }
-      const finishedAt = new Date().toISOString()
-      const message = error instanceof Error ? error.message : String(error)
-      return this.exclusive(async () => {
-        const state = await this.snapshot()
-        const current = state.tasks.find(task => task.id === taskId)
-        if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
-        // A cancelled local run may finish during child disposal; it is not a delivery.
-        if (signal !== undefined && current.status === 'cancelled') return cloneTask(current)
-        const scheduleReplaced = current.nextRunAt !== expectedNextRunAt
-        const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
-        const next: ProactivityTask = {
-          ...current,
-          status: externallyStopped || scheduleReplaced ? current.status : 'failed',
-          updatedAt: finishedAt,
-          history: [...current.history, {
-            phase, scheduledFor, idempotencyKey, startedAt, finishedAt, status: 'failed', error: message,
           }],
         }
         await this.commit(state.tasks.map(item => item.id === taskId ? next : item))

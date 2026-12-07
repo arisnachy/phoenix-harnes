@@ -152,7 +152,7 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
   if (ctx.get('apiProxy') !== undefined) assertImageBodyCapacity(ctx, maxRequestBodyBytes)
   const connection = new HostConnectionService(ctx, trustedHosts)
   if (config?.finixLocalChat === true && ctx.webServer.host === '127.0.0.1' && trustedHosts.length === 0) {
-    ctx.inject(['finixPrivateChat'], localCtx => {
+    ctx.inject(['finixPrivateChat'], (localCtx) => {
       localCtx.connection.rpc.handle('/finix', localCtx.finixPrivateChat, { authority: 'local-owner' })
     })
   }

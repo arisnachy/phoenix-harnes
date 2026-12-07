@@ -78,7 +78,7 @@ function parseHandoffs(value: unknown): readonly HandoffRow[] | undefined {
     throw new Error('No se pudieron verificar los encargos de Finix.')
   }
   const ids = new Set<string>()
-  return (value.rows as unknown[]).map(item => {
+  return (value.rows as unknown[]).map((item) => {
     if (!record(item)) throw new Error('Encargo de Finix no válido.')
     const { id, title, nextRunAt, resultAt } = item
     const status = handoffStatuses.find(value => value === item['status'])
@@ -96,8 +96,10 @@ function parseHandoffs(value: unknown): readonly HandoffRow[] | undefined {
 export class FinixPendingSendError extends Error {}
 
 interface FinixChannel {
-  handoffResult?(workspaceId: string, taskId: string, finishedAt: string, signal: AbortSignal): Promise<HandoffResult | undefined>
-  handoffs?(workspaceId: string, signal: AbortSignal): Promise<readonly HandoffRow[] | undefined>
+  handoffResult?(
+    this: void, workspaceId: string, taskId: string, finishedAt: string, signal: AbortSignal,
+  ): Promise<HandoffResult | undefined>
+  handoffs?(this: void, workspaceId: string, signal: AbortSignal): Promise<readonly HandoffRow[] | undefined>
   subscribeReset?(listener: () => void): () => void
   voiceAvailable?(workspaceId: string, signal: AbortSignal): Promise<boolean>
   play?(workspaceId: string, messageId: string, signal: AbortSignal): Promise<boolean>
@@ -116,8 +118,10 @@ export function connectPrivateFinix(
   subscribeReset?: NonNullable<FinixChannel['subscribeReset']>,
 ): FinixChannel {
   const request = async (
-    endpoint: 'availability' | 'feed' | 'send' | 'voice-availability' | 'speak' | 'handoffs' | 'handoff-result', workspaceId: string, signal: AbortSignal,
-    message?: { readonly text: string; readonly attempt: string } | { readonly messageId: string } | { readonly taskId: string; readonly finishedAt: string },
+    endpoint: 'availability' | 'feed' | 'send' | 'voice-availability' | 'speak' | 'handoffs' | 'handoff-result',
+    workspaceId: string, signal: AbortSignal,
+    message?: { readonly text: string; readonly attempt: string }
+      | { readonly messageId: string } | { readonly taskId: string; readonly finishedAt: string },
   ): Promise<unknown> => {
     signal.throwIfAborted()
     if (!uuid.test(workspaceId)) throw new Error('Elige un espacio para Finix.')

@@ -48,7 +48,7 @@ function HandoffResult({ read, workspaceId, id, finishedAt }: {
   if (view !== undefined && typeof view !== 'string') return <>
     <p><strong>Último resultado verificado:</strong> {view.text}</p>
     {view.truncated && <small>Resultado abreviado.</small>}
-    <button type="button" onClick={() => setView(undefined)}>Ocultar resultado</button>
+    <button type="button" onClick={() => { setView(undefined) }}>Ocultar resultado</button>
   </>
   return <>
     <button type="button" onClick={() => { void open() }} disabled={view === 'loading'}>
@@ -56,6 +56,22 @@ function HandoffResult({ read, workspaceId, id, finishedAt }: {
     </button>
     {view === 'unavailable' && <small role="status">No se pudo verificar el resultado de este encargo.</small>}
   </>
+}
+
+function HandoffDisclosure({ rows, read, workspaceId }: {
+  readonly rows: NonNullable<HandoffRows>
+  readonly read: Channel['handoffResult']
+  readonly workspaceId: string
+}) {
+  const [expanded, setExpanded] = useState(false)
+  return <details className={css.handoffs} onToggle={(event) => { setExpanded(event.currentTarget.open) }}>
+    <summary>Encargos de Kira ({rows.length})</summary>
+    {expanded && <ul aria-label="Encargos de Kira">{rows.map(row => <li key={row.id}>
+      {row.title}: {handoffStatusText[row.status]}
+      {read !== undefined && row.resultAt !== undefined && <HandoffResult key={row.resultAt}
+        read={read} workspaceId={workspaceId} id={row.id} finishedAt={row.resultAt} />}
+    </li>)}</ul>}
+  </details>
 }
 
 function WorkspacePane({ channel, workspaceId, visible }: Props) {
@@ -133,7 +149,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     void channel.voiceAvailable(workspaceId, controller.signal).then((supported) => {
       if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setVoiceAvailable(supported)
     }, () => {})
-    return () => controller.abort()
+    return () => { controller.abort() }
   }, [canPlay, channel, connectionEpoch, workspaceId])
   const playReply = async (id: string): Promise<void> => {
     if (latestEpoch.current !== connectionEpoch || !canPlay || !voiceAvailable
@@ -164,7 +180,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     }, () => {
       if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setAvailable(false)
     })
-    return () => controller.abort()
+    return () => { controller.abort() }
   }, [channel, connectionEpoch, visible, workspaceId])
 
   useLayoutEffect(() => {
@@ -252,20 +268,14 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
   }
 
   if (!available || !visible) return null
-  if (!open) return <button className={css.toggle} type="button" onClick={() => setOpen(true)}>Abrir chat privado de Finix</button>
+  if (!open) return <button className={css.toggle} type="button" onClick={() => { setOpen(true) }}>Abrir chat privado de Finix</button>
   const inFeed = receipt?.id !== undefined && feed?.rows.some(row => row.id === receipt.id)
   return <section className={css.pane} data-finix-private-open="" aria-label="Chat privado de Finix">
-    <header><strong>Chat privado de Finix</strong><button type="button" onClick={() => setOpen(false)}>Cerrar chat privado</button></header>
+    <header><strong>Chat privado de Finix</strong><button type="button" onClick={() => { setOpen(false) }}>Cerrar chat privado</button></header>
     <p>Solo modelo local. Este chat no cambia el destinatario de Kira.</p>
     <div className={css.feed} role="log" aria-label="Mensajes privados de Finix">
-      {handoffs !== undefined && handoffs.length > 0 && <details className={css.handoffs}>
-        <summary>Encargos de Kira ({handoffs.length})</summary>
-        <ul aria-label="Encargos de Kira">{handoffs.map(row => <li key={row.id}>
-          {row.title}: {handoffStatusText[row.status]}
-          {channel.handoffResult !== undefined && row.resultAt !== undefined && <HandoffResult key={row.resultAt}
-            read={channel.handoffResult} workspaceId={workspaceId} id={row.id} finishedAt={row.resultAt} />}
-        </li>)}</ul>
-      </details>}
+      {handoffs !== undefined && handoffs.length > 0
+        && <HandoffDisclosure rows={handoffs} read={channel.handoffResult} workspaceId={workspaceId} />}
       {handoffsFailed && <p role="status">No se pudieron verificar los encargos de Kira.</p>}
       {feedFailed && <p role="status">No se pudo actualizar el historial. Los mensajes visibles pueden estar desactualizados.</p>}
       {!feedFailed && feed === undefined && <p>Consultando historial…</p>}
@@ -290,7 +300,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
       {receipt?.busy && <p role="status">Finix tiene un mensaje en cola. Tu borrador no se envió; puedes editarlo y reintentar.</p>}
       {receipt?.id !== undefined && !inFeed && <p role="status">Mensaje recibido. Esperando respuesta.</p>}
       <textarea aria-label="Mensaje privado para Finix" maxLength={6000} rows={2} disabled={sending} readOnly={receipt?.failed === true}
-        value={draft} onChange={event => setDraft(event.currentTarget.value)} />
+        value={draft} onChange={(event) => { setDraft(event.currentTarget.value) }} />
       <button type="submit" disabled={sending || !draft.trim()}>Enviar al chat privado</button>
     </form>
   </section>
