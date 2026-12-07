@@ -512,7 +512,7 @@ describe('LocalModelRuntimeManager', () => {
     expect(manager.selectedModelMetadata?.()?.recoveryContextWindow).toBe(65536)
   })
 
-  it('requests exactly the intermediate context required by the agent', async () => {
+  it('prefers a 64K context while accepting a verified smaller request-sized allocation', async () => {
     const tag = 'fixture:intermediate-context'
     const id = 'ollama:' + tag
     const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
@@ -524,7 +524,7 @@ describe('LocalModelRuntimeManager', () => {
     const manager = await createLocalModelRuntimeManager(dependencies)
     const signal = new AbortController().signal
     await manager.negotiateOllamaContext?.(id, 12288, signal)
-    expect(warm).toHaveBeenCalledWith(expect.objectContaining({ id }), 12288, signal, 12288)
+    expect(warm).toHaveBeenCalledWith(expect.objectContaining({ id }), 65536, signal, 12288)
     expect(manager.snapshot().lastRequiredContext).toBe(12288)
     expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(12288)
   })

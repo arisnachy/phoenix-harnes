@@ -481,11 +481,12 @@ class RuntimeManager implements LocalModelRuntimeManager {
       signal.throwIfAborted()
       const model = this.selectedModelMetadata()
       if (model?.backend !== 'ollama' || model.id !== modelId) return outcome('not-ollama')
-      if (model.contextWindow >= minimum && (model.residentContextWindow ?? 0) >= minimum) return outcome('already-resident', 'confirmed')
-      if (this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return outcome('metadata-unavailable')
       const ceiling = model.recoveryContextWindow ?? model.contextWindow
       if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling) return outcome('outside-context-ceiling')
-      const target = Math.min(ceiling, Math.max(model.contextWindow, Math.ceil(minimum / 4096) * 4096))
+      const preferredFloor = Math.min(65_536, ceiling)
+      const target = Math.min(ceiling, Math.max(preferredFloor, model.contextWindow, Math.ceil(minimum / 4096) * 4096))
+      if (model.contextWindow >= target && (model.residentContextWindow ?? 0) >= target) return outcome('already-resident', 'confirmed')
+      if (this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return outcome('metadata-unavailable')
       const observed = await this.dependencies.warmOllamaContext(model, target, signal, minimum)
       signal.throwIfAborted()
       if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== modelId

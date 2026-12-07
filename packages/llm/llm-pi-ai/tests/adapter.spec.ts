@@ -68,6 +68,22 @@ beforeEach(() => {
 })
 
 describe('PiAiAdapter provider routing', () => {
+  it('does not reject a cloud request solely because its estimated input exceeds the catalog budget', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const adapter = adapterOf({ deepseek: {
+      api: 'openai-completions', baseURL: server.url,
+      models: [{ id: 'deepseek-v4-flash', contextWindow: 200_000, maxTokens: 4096 }],
+    } })
+    const current = createUserMessage({ content: [{ type: 'text', text: 'router status' }], source: { kind: 'user' } })
+    const chunks = []
+    for await (const chunk of adapter.stream({
+      provider: 'deepseek', model: 'deepseek-v4-flash',
+      system: 'x'.repeat(858_708), messages: [current],
+    })) chunks.push(chunk)
+    expect(server.paths).toEqual(['/chat/completions'])
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'hello' } }))
+  })
+
   it('rejects oversized instructions without discarding tools and retains reply room on a fitting local turn', async () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = new Context()
@@ -170,6 +186,41 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.headers[0]?.['x-phoenix-local-model-id']).toBe('qwen-2b')
     expect(JSON.stringify(server.requests[0])).toContain('tool_search')
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'hello' } }))
+  }, 20_000)
+
+  it('skips synchronous context negotiation for intact local turns below the preferred floor', async () => {
+    const server = await mockServer([{ events: textEvents }, { events: textEvents }])
+    const initial = { selectedModelId: 'qwen-9b', contextWindow: 4096, maxTokens: 512,
+      recoveryContextWindow: 262144, minimumWorkingContext: 12288 }
+    const negotiate = vi.fn(async () => ({ ...initial, contextNegotiation: {
+      status: 'blocked' as const, reason: 'context-recovery-admission', requested: 4096, freeRamBytes: 7287525376,
+    } }))
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ 'phoenix-local': {
+        api: 'openai-completions', baseURL: server.url,
+        headers: { Authorization: 'Bearer phoenix-local' },
+        compat: { maxTokensField: 'max_tokens', supportsStore: false },
+        models: [{ id: 'phoenix-local', contextWindow: 4096, maxTokens: 512 }],
+      } }),
+      resolveApiKey: () => Promise.resolve(undefined), resolveLocalModel: async () => initial,
+      negotiateLocalContext: negotiate, auth: memoryAuth(),
+    })
+    const current = createUserMessage({ content: [{ type: 'text', text: '¿Qué día es hoy?' }], source: { kind: 'user' } })
+    const system = 'Use current runtime evidence and preserve authorization.'
+    const request = markAgentLoopRequest({ provider: 'phoenix-local', model: 'phoenix-local',
+      system, messages: [current], tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } }],
+    })
+    const chunks = []
+    for await (const chunk of adapter.stream(request)) chunks.push(chunk)
+    for await (const chunk of adapter.stream(request)) chunks.push(chunk)
+    expect(negotiate).not.toHaveBeenCalled()
+    expect(server.paths).toEqual(['/chat/completions', '/chat/completions'])
+    for (const wire of server.requests) {
+      expect(JSON.stringify(wire)).toContain(system)
+      expect(JSON.stringify(wire)).toContain('tool_search')
+    }
+    expect(server.requests[0]).toEqual(server.requests[1])
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: { kind: 'stop' } }))
   }, 20_000)
 
   it('refreshes and filters the advertised catalog without removing dispatchable models', async () => {
