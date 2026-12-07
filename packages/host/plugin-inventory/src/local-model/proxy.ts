@@ -384,9 +384,14 @@ async function forward(
     const isOllama = selected.backend === 'ollama'
     backendName = isOllama ? 'Ollama' : selected.backend === 'strata' ? 'Strata' : 'llama-server'
     if (document !== undefined) {
+      if (ephemeralHistory) await manager.refreshSelectedOllamaContext()
       const currentModel = (): LocalModelCatalogEntry | undefined => {
         if (manager.snapshot().selectedModelId !== selected.id) return undefined
-        return manager.selectedModelMetadata?.() ?? getLocalModel(selected.id)
+        const live = manager.selectedModelMetadata?.() ?? getLocalModel(selected.id)
+        if (!ephemeralHistory || live?.backend !== 'ollama') return live
+        const physical = Math.min(live.contextWindow, live.residentContextWindow ?? 0)
+        if (physical < 4096) return undefined
+        return { ...live, contextWindow: physical, maxTokens: Math.min(live.maxTokens, Math.max(1, Math.floor(physical / 8))) }
       }
       const liveModel = currentModel()
       if (liveModel?.backend !== 'ollama' || liveModel.id !== selected.id) {
