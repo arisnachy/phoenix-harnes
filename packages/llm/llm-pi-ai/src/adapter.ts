@@ -98,6 +98,8 @@ export interface PhoenixLocalModelMetadata {
   recoveryContextWindow?: number
   /** Smallest tested passing representative local workload, not a universal guarantee. */
   minimumWorkingContext?: number
+  /** Zero when the local Ollama artifact still needs a cold load. */
+  ollamaResidentContext?: number
   /** Sanitized outcome of the Host's context allocation negotiation. */
   contextNegotiation?: { status: 'blocked' | 'confirmed'; reason: string; requested: number; freeRamBytes: number; detail?: string }
 }
@@ -588,7 +590,7 @@ export class PiAiAdapter extends LlmAdapter {
       const desiredMaxOutput = localCompletions
         ? Math.min(options.maxTokens ?? model.maxTokens, model.maxTokens)
         : options.maxTokens ?? model.maxTokens
-      const fitted = localCompletions
+      let fitted = localCompletions
         ? fitPhoenixLocalTextTurn(options, model.contextWindow, desiredMaxOutput, localModel?.promptTokensPerChar)
         : fitGenerateOptionsToContext(options, model.contextWindow, desiredMaxOutput)
       if (options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT === '1') {
@@ -613,36 +615,37 @@ export class PiAiAdapter extends LlmAdapter {
           textOnlyFallback: fitted.options.system !== options.system,
         }))
       }
+      let localOutput = resolvePhoenixLocalMaxOutput(model.contextWindow, desiredMaxOutput)
+      if (localCompletions && fitted.estimatedTokens > fitted.inputBudgetTokens && localOutput > 256) {
+        const compactReply = fitPhoenixLocalTextTurn(options, model.contextWindow, 256, localModel?.promptTokensPerChar)
+        if (compactReply.estimatedTokens <= compactReply.inputBudgetTokens) {
+          fitted = compactReply
+          localOutput = 256
+        }
+      }
+      const workingMinimum = localCompletions
+        ? minimumPhoenixLocalWorkingContext(fitted.estimatedTokens, localOutput) : undefined
       let localNegotiation: PhoenixLocalModelMetadata['contextNegotiation']
-      const canNegotiate = localCompletions && localModel != null && this.config.negotiateLocalContext !== undefined
-      const agentDiscovery = localCompletions && options.tools?.some(tool => tool.name === 'tool_search' || tool.name === 'run_code') === true
-      const explicitShortReply = options.maxTokens !== undefined && options.maxTokens < model.maxTokens
-      const workingOutput = canNegotiate && !explicitShortReply
-        ? Math.max(desiredMaxOutput, agentDiscovery ? 2048 : 0) : desiredMaxOutput
-      // Size the actual scoped, fitted request, not the unbounded raw catalog.
-      // The working minimum is independent of both hardware admission and
-      // the model's architectural ceiling; never pretend a smaller one fits.
-      const estimatedMinimum = localCompletions
-        ? minimumPhoenixLocalWorkingContext(fitted.estimatedTokens, workingOutput) : undefined
-      // Only the local agent route uses the model-specific measured floor.
-      const empiricalMinimum = agentDiscovery ? localModel?.minimumWorkingContext : undefined
-      const workingMinimum = estimatedMinimum === undefined ? empiricalMinimum
-        : Math.max(estimatedMinimum, empiricalMinimum ?? 0)
       if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
         const ceiling = localModel.recoveryContextWindow ?? 32768
-        const required = workingMinimum !== undefined && workingMinimum > model.contextWindow
-          && workingMinimum <= ceiling ? workingMinimum : undefined
+        const cold = localModel.ollamaResidentContext === 0
+        const required = workingMinimum !== undefined && workingMinimum <= ceiling
+          && (fitted.estimatedTokens > fitted.inputBudgetTokens || cold) ? workingMinimum : undefined
         const negotiated = required === undefined ? undefined
           : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
         options.signal?.throwIfAborted()
         if (negotiated?.selectedModelId === localModel.selectedModelId) localNegotiation = negotiated.contextNegotiation
+        if (localNegotiation?.status === 'blocked' && localNegotiation.reason === 'context-recovery-memory') {
+          const free = (localNegotiation.freeRamBytes / 1024 ** 3).toFixed(2)
+          throw new LlmError(localNegotiation.detail ??
+            (`Phoenix Local necesita más RAM para cargar este modelo. Hay ${free} GiB libres.`), 'LOCAL_MEMORY_PRESSURE')
+        }
         if (negotiated?.selectedModelId === localModel.selectedModelId && negotiated.contextWindow > model.contextWindow) {
           yield* this.streamWithSnapshot(options, snapshot, liveReasoning, recoveredSchema, recoveredModel, negotiated, true)
           return
         }
       }
-      if (fitted.estimatedTokens > fitted.inputBudgetTokens
-        || (canNegotiate && workingMinimum !== undefined && workingMinimum > model.contextWindow)) {
+      if (fitted.estimatedTokens > fitted.inputBudgetTokens) {
         // Report aggregate request sizes only: useful for diagnosing residual
         // harness bloat without logging private instructions or tool contents.
         const projectedTokens = (request: GenerateOptions): number =>
@@ -742,7 +745,7 @@ export class PiAiAdapter extends LlmAdapter {
           : {},
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...localCompletions
-          ? { maxTokens: resolvePhoenixLocalMaxOutput(model.contextWindow, desiredMaxOutput) }
+          ? { maxTokens: localOutput }
           : options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
         signal: watchdog.signal,

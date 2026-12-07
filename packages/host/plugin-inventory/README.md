@@ -6,6 +6,8 @@ The chat model picker reads Ollama thinking controls independently of idle conte
 
 A chat request takes priority over background context calibration. Allocation probes stop when physical memory reaches the system reserve. A small bootstrap can supply measured resident memory when the cold estimate is too conservative.
 
+A chat turn budgets its own prompt and reply. A synthetic benchmark result remains advisory. The Host checks a cold Ollama load against physical RAM using the exact artifact’s measured allocation when available. A rejected cold load reports a memory shortage before sending the turn.
+
 English | [中文](README.zh.md)
 
 Phoenix Local calibrates linked Ollama models during idle periods and on manual request. It stores allocation and short-inference evidence per model digest, runtime version, and hardware fingerprint. Settings reports the native limit, highest observed allocation, current usable window, and the separate synthetic workload result. The default requests the largest measured allocation that fits current physical memory. Adaptive mode sizes the window for the current turn, and a custom limit caps it. Temporary memory pressure can lower the live window while the durable evidence remains available.

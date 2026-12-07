@@ -623,10 +623,13 @@ describe('PHOENIX Local capability-aware discovery', () => {
 })
 
 describe('PHOENIX Local public-navigation focus', () => {
-  const knownRequests = ['puedes navegar a listin diario', 'entra a listin giario']
-  it.each(knownRequests)('opens a known URL without a local LLM adapter for %s', async (request) => {
+  const knownRequests = [
+    ['puedes navegar a listin diario', 'https://listindiario.com/'],
+    ['entra a listin giario', 'https://listindiario.com/'],
+    ['puedes navegar a youtubr', 'https://www.youtube.com/'],
+  ] as const
+  it.each(knownRequests)('opens a known URL without a local LLM adapter for %s', async (request, requestedUrl) => {
     const navigateName = 'mcp__phoenix_browser__navigate'
-    const requestedUrl = 'https://listindiario.com/'
     const ctx = await mountAgentLoop()
     const calls: string[] = []
     const agent = ctx.agentLoop.create(SessionId('known-public-navigation-direct'), {
@@ -638,7 +641,7 @@ describe('PHOENIX Local public-navigation focus', () => {
       parameters: { type: 'object', properties: { url: { type: 'string' } } },
       execute: (args) => {
         const url = typeof args === 'object' && args !== null && 'url' in args ? args.url : undefined
-        if (url !== requestedUrl) throw new Error('unexpected browser URL')
+        if (typeof url !== 'string' || url !== requestedUrl) throw new Error('unexpected browser URL')
         calls.push(url)
         const timeText = 'Current time: 12:00 PM'
         agent.inject(createUserMessage({
@@ -664,7 +667,7 @@ describe('PHOENIX Local public-navigation focus', () => {
         .toMatchObject({ type: 'tool-result', isError: false })
       const final = agent.session.events.findLast(event => event.type === 'assistant/message')
       expect(final?.type === 'assistant/message' && final.data.message.content).toEqual([{
-        type: 'text', text: 'Abrí la página en el navegador y confirmé que cargó. <https://listindiario.com/>',
+        type: 'text', text: 'Abrí la página en el navegador y confirmé que cargó. <' + requestedUrl + '>',
       }])
       expect(final?.type === 'assistant/message' && final.data.message.source)
         .toMatchObject({ provider: 'phoenix-host', model: 'browser-navigation' })

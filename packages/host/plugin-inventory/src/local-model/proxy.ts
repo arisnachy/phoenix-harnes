@@ -211,6 +211,7 @@ async function forward(
         ...(selected.localToolCapacity === undefined ? {} : { localToolCapacity: selected.localToolCapacity }),
         ...(selected.backend === 'ollama' ? {
           promptTokensPerChar: nativePromptTokensPerChar(selected.ollamaModel),
+          ollamaResidentContext: selected.residentContextWindow ?? 0,
           ...(selected.residentBytes === undefined ? {} : { residentBytes: selected.residentBytes }),
           ...(selected.residentVramBytes === undefined ? {} : { residentVramBytes: selected.residentVramBytes }),
           ...(selected.residentContextWindow === undefined ? {} : { residentContextWindow: selected.residentContextWindow }),
