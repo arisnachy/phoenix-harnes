@@ -1077,6 +1077,10 @@ export class ReactLoopAgent implements Agent {
       () => Promise.resolve(seedConfig),
     )
     signal.throwIfAborted()
+    const requiredProvider = this.options.requiredProvider
+    if (requiredProvider !== undefined && proposedConfig.provider !== requiredProvider) {
+      throw new LlmError('The session provider restriction rejected the proposed route', 'PROVIDER_RESTRICTED')
+    }
     if (!proposedConfig.provider || !proposedConfig.model) {
       throw new Error(`agent "${this.id}" has no provider/model: set AgentOptions.provider and AgentOptions.model or supply both via the agent/request waterfall`)
     }
@@ -1091,6 +1095,9 @@ export class ReactLoopAgent implements Agent {
       config = proposedConfig
     }
     signal.throwIfAborted()
+    if (requiredProvider !== undefined && config.provider !== requiredProvider) {
+      throw new LlmError('The session provider restriction rejected the resolved route', 'PROVIDER_RESTRICTED')
+    }
 
     // A routed local turn must not inherit the cloud-sized SDK or catalog.
     // Reassemble only the model-facing presentation on a local/cloud transition;

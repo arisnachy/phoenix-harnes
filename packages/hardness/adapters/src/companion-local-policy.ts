@@ -6,7 +6,9 @@ import type { ToolRestriction } from '@phoenix-ai/dsh-tools'
 import { COGNITIVE_FLOW_CATALOG, adaptCognitiveWorkflow, selectCognitiveWorkflow, type CognitiveWorkflowPlan } from '@phoenix-ai/dsh-hardness'
 
 /** Explicit local route. Never inherit the interactive user's provider. */
-export const COMPANION_LOCAL_MODEL: AgentOptions = { provider: 'phoenix-local', model: 'phoenix-local' }
+export const COMPANION_LOCAL_MODEL: AgentOptions = {
+  provider: 'phoenix-local', model: 'phoenix-local', requiredProvider: 'phoenix-local',
+}
 /** Start with the same known read-only discovery tools as condition watches.
  * External writes, delegation, shell and provider switching are not exposed. */
 export const COMPANION_LOCAL_TOOLS: ToolRestriction = {

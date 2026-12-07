@@ -24,6 +24,8 @@ declare module '@phoenix-ai/dsh-system-prompt' {
 export interface AgentOptions {
   /** Provider route (must have a registered adapter at call time). */
   provider?: string
+  /** Optional Host restriction: the conversation may not resolve to another provider. */
+  requiredProvider?: string
   /** Model id interpreted by the selected provider adapter. */
   model?: string
   /** Maximum output tokens for each conversation-model request. */
