@@ -28,13 +28,14 @@ export const PHOENIX_LOCAL_PROXY_AUTHORIZATION = 'Bearer phoenix-local'
 const MAX_REQUEST_BYTES = 16 * 1024 * 1024
 /** Abort a silent streaming Ollama connection, not an actively generating CPU model. */
 const OLLAMA_STREAM_IDLE_TIMEOUT_MS = 8 * 60_000
-/** Bound entire local requests, including non-streaming CPU inference. */
+/** Bound admitted local requests from queue entry through the final response. */
 const LOCAL_REQUEST_MAX_MS = 10 * 60_000
 
 interface LocalProxyOptions {
   port?: number
   ollamaDeadlineMs?: number
   ggufDeadlineMs?: number
+  requestDeadlineMs?: number
 }
 
 async function readBody(request: IncomingMessage): Promise<Uint8Array<ArrayBuffer> | undefined> {
@@ -345,13 +346,23 @@ async function forward(
     }
     const ollamaEnvelope = request.method === 'POST' && route === '/chat/completions' && isOllama
       ? parseNativeOllamaEnvelope(body) : undefined
+    backendName = isOllama ? 'Ollama' : isStrata ? 'Strata' : 'llama-server'
+    // A cold startup consumes the same budget as queueing and inference. The
+    // deadline releases this request's slot, not the manager's shared launch.
+    const deadline = AbortSignal.timeout(options.requestDeadlineMs ?? LOCAL_REQUEST_MAX_MS)
+    const requestSignal = AbortSignal.any([clientClosed.signal, deadline])
     if (request.method === 'POST' && (route === '/chat/completions' || route === '/responses')) {
-      admission = await localInferenceAdmission.acquire({
-        profile: { key: selected.id, reservationBytes: body?.byteLength ?? 0 },
-        signal: clientClosed.signal,
-      })
+      try {
+        admission = await localInferenceAdmission.acquire({
+          profile: { key: selected.id, reservationBytes: body?.byteLength ?? 0 },
+          signal: requestSignal,
+        })
+      } catch (error) {
+        deadline.throwIfAborted()
+        throw error
+      }
     }
-    clientClosed.signal.throwIfAborted()
+    requestSignal.throwIfAborted()
     const admittedRuntime = manager.snapshot()
     const admittedModelId = admittedRuntime.selectedModelId
     if (admittedModelId !== selected.id) {
@@ -365,7 +376,6 @@ async function forward(
       })
       return
     }
-    backendName = isOllama ? 'Ollama' : isStrata ? 'Strata' : 'llama-server'
     const allowContinuation = request.headers['x-phoenix-local-auto-continue'] === '1'
     const admittedThinking = admittedRuntime.thinking === undefined ? false : admittedRuntime.thinking
     const currentOllamaModel = () => {
@@ -384,7 +394,8 @@ async function forward(
     // the active-stream lease until that recovery has succeeded; the global
     // admission slot still serializes chat and benchmark work during startup.
     if (!isStrata) releaseInference = manager.acquireInference?.(runtime.selectedModelId)
-    const backendBaseUrl = await waitForRuntimeStartup(manager, clientClosed.signal)
+    const backendBaseUrl = await waitForRuntimeStartup(manager, requestSignal)
+    requestSignal.throwIfAborted()
     if (response.destroyed) return
     // Starting a managed backend can await a download/process health check.
     // Re-read the selection before rewriting or forwarding so a concurrent
@@ -474,11 +485,7 @@ async function forward(
     }
     clearIdleTimer = stopIdleTimer
     markActivity()
-    const deadline = AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)
-    const signal = AbortSignal.any([
-      clientClosed.signal, deadline,
-      ...(idleMs === undefined ? [] : [streamIdle.signal]),
-    ])
+    const signal = idleMs === undefined ? requestSignal : AbortSignal.any([requestSignal, streamIdle.signal])
     const setDownstreamPaused = (paused: boolean): void => {
       // A backpressured reader is not evidence that the model has stalled.
       // Client disconnect and the absolute lifetime are still enforced.
