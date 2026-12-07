@@ -719,7 +719,9 @@ function installProactivityRpc(connection: HostConnectionHandle,
           browserAdmission: endpoint,
           ...(finixAttemptId === undefined ? {} : { finixAttemptId }),
         })
-        if (task.status === 'scheduled' && task.recurrence.kind === 'once') wakeFinix()
+        // Both direct requests and the first occurrence of a recurring mission
+        // can be due now. A retried admission of a future occurrence stays idle.
+        if (task.status === 'scheduled' && Date.parse(task.nextRunAt) <= Date.now()) wakeFinix()
         return { ok: true, value: taskView(task) }
       }
       if (endpoint === 'create') {

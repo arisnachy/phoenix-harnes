@@ -208,7 +208,10 @@ it('wakes the scheduler promptly once a new Kira handoff commits, without runnin
   }
 })
 
-it('wakes the task pump for a committed Finix message even while the previous scan is busy', async () => {
+it.each([
+  { instruction: 'Revisar un dato sintético', expectedStatus: 'completed' },
+  { instruction: 'Misión cada 2 horas: Revisar un dato sintético', expectedStatus: 'scheduled' },
+])('wakes the task pump for a committed Finix request: $instruction', async ({ instruction, expectedStatus }) => {
   const store = new MemoryProactivityStore()
   const execute = vi.fn(() => Promise.resolve({ summary: 'Synthetic local answer' }))
   const engine = new ProactivityEngine(store, { execute })
@@ -235,7 +238,7 @@ it('wakes the task pump for a committed Finix message even while the previous sc
   const dispose = installProactivityRuntime(ctx, engine, 3_600_000)
   try {
     await entered.promise
-    const input = { sessionId: 'finix-wake-test', instruction: 'Revisar un dato sintético', attemptId: 'a'.repeat(32) }
+    const input = { sessionId: 'finix-wake-test', instruction, attemptId: 'a'.repeat(32) }
     const [first, retry] = await Promise.all([dispatch('finix-chat', input), dispatch('finix-chat', input)])
     expect(first.ok).toBe(true)
     if (!first.ok) throw new Error('Missing durable Finix acceptance')
@@ -244,8 +247,13 @@ it('wakes the task pump for a committed Finix message even while the previous sc
     expect(execute).not.toHaveBeenCalled()
     finishScan.resolve(undefined)
     await vi.waitFor(async () => {
-      expect(await engine.get(first.value.id)).toMatchObject({ status: 'completed' })
+      expect(await engine.get(first.value.id)).toMatchObject({
+        status: expectedStatus,
+        history: [{ status: 'completed', summary: 'Synthetic local answer' }],
+      })
     }, { timeout: 150, interval: 5 })
+    expect(await dispatch('finix-chat', input)).toMatchObject({ ok: true, value: { id: first.value.id } })
+    await new Promise<void>(resolve => setImmediate(resolve))
     expect(execute).toHaveBeenCalledTimes(1)
     expect(runDue).toHaveBeenCalledTimes(2)
   } finally {
