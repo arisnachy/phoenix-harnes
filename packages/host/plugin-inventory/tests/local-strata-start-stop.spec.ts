@@ -124,3 +124,67 @@ describe('resident Strata health checks after Stop', () => {
     expect(manager.snapshot()).toMatchObject({ phase: 'ready', mode: 'off' })
   })
 })
+
+describe('managed Strata startup single flight', () => {
+  it('shares one verified launch between settings and a first chat request', async () => {
+    const { deps, allocatePort } = fixture()
+    const manager = await createLocalModelRuntimeManager(deps)
+    const port = Promise.withResolvers<number>()
+    allocatePort.mockImplementation(() => port.promise)
+    const verified = { stop: vi.fn(async () => {}), baseUrl: 'http://127.0.0.1:17842/v1', pid: 4242 }
+    mockStart.mockResolvedValue(verified)
+    const settings = manager.start()
+    const chat = manager.ensureRunning()
+    const duplicate = manager.start()
+    await vi.waitFor(() => expect(allocatePort).toHaveBeenCalled())
+    port.resolve(17842)
+    await expect(settings).resolves.toMatchObject({ phase: 'running', pid: 4242 })
+    await expect(chat).resolves.toBe(verified.baseUrl)
+    await expect(duplicate).resolves.toMatchObject({ phase: 'running', pid: 4242 })
+    try {
+      expect(allocatePort).toHaveBeenCalledOnce()
+      expect(mockStart).toHaveBeenCalledOnce()
+    } finally {
+      await manager.dispose()
+    }
+    expect(verified.stop).toHaveBeenCalledOnce()
+  })
+
+  it('rejects all waiters after Stop and disposes the single late handle', async () => {
+    const { deps } = fixture()
+    const manager = await createLocalModelRuntimeManager(deps)
+    const entered = Promise.withResolvers<void>()
+    const launch = Promise.withResolvers<Awaited<ReturnType<typeof startInstalledStrata>>>()
+    mockStart.mockImplementationOnce(() => { entered.resolve(); return launch.promise })
+    const together = Promise.allSettled([manager.start(), manager.ensureRunning()])
+    await entered.promise
+    await manager.stop()
+    const stop = vi.fn(async () => {})
+    launch.resolve({ stop, baseUrl: 'http://127.0.0.1:17842/v1' })
+    try {
+      expect((await together).map(result => result.status)).toEqual(['rejected', 'rejected'])
+      expect(mockStart).toHaveBeenCalledOnce()
+      expect(stop).toHaveBeenCalledOnce()
+      expect(manager.snapshot()).toMatchObject({ phase: 'ready' })
+      expect(manager.snapshot().baseUrl).toBeUndefined()
+    } finally {
+      await manager.dispose()
+    }
+  })
+
+  it('clears a rejected shared launch so a later explicit retry may start cleanly', async () => {
+    const { deps } = fixture()
+    const manager = await createLocalModelRuntimeManager(deps)
+    const verified = { stop: vi.fn(async () => {}), baseUrl: 'http://127.0.0.1:17842/v1' }
+    mockStart.mockRejectedValueOnce(new Error('Synthetic launch refusal')).mockResolvedValue(verified)
+    try {
+      const together = await Promise.allSettled([manager.start(), manager.ensureRunning()])
+      expect(together.map(result => result.status)).toEqual(['rejected', 'rejected'])
+      expect(mockStart).toHaveBeenCalledOnce()
+      await expect(manager.ensureRunning()).resolves.toBe(verified.baseUrl)
+      expect(mockStart).toHaveBeenCalledTimes(2)
+    } finally {
+      await manager.dispose()
+    }
+  })
+})

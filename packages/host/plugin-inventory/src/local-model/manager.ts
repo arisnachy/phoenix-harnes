@@ -132,6 +132,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private persistent: LocalModelPersistentState
   private current: LocalModelRuntimeSnapshot
   private server: LocalServerHandle | undefined
+  private strataStartFlight: { modelId: string; promise: Promise<LocalModelRuntimeSnapshot> } | undefined
   private accelerationRetryAt = 0
   private contextPlan: { modelId: string; contextWindow: number } | undefined
   private ensureRunningPromise: Promise<string> | undefined
@@ -652,6 +653,28 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async start(): Promise<LocalModelRuntimeSnapshot> {
+    const modelId = this.persistent.selectedModelId
+    if (!modelId.startsWith('strata:')) return this.startSelectedRuntime()
+    if (this.persistent.mode === 'off') {
+      throw new LocalModelRuntimeFault('local-model-disabled', 'Phoenix Local está apagado en Settings.')
+    }
+    const active = this.strataStartFlight
+    if (active !== undefined) {
+      if (active.modelId !== modelId) throw new LocalModelRuntimeFault('local-model-busy', 'Otro modelo Strata sigue iniciándose.')
+      return active.promise
+    }
+    // Settings and the chat proxy share the same launch, including stale
+    // resident recovery. Preserve Stop's generation checks and owned cleanup.
+    const flight = { modelId, promise: this.startSelectedRuntime() }
+    this.strataStartFlight = flight
+    try {
+      return await flight.promise
+    } finally {
+      if (this.strataStartFlight === flight) this.strataStartFlight = undefined
+    }
+  }
+
+  private async startSelectedRuntime(): Promise<LocalModelRuntimeSnapshot> {
     if (this.selectedRemoval) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
     // Refresh even the pinned Ollama model before its first request so the
     // effective runtime window reflects the installed tag and host memory.
