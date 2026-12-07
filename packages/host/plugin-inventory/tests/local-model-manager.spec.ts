@@ -529,6 +529,25 @@ describe('LocalModelRuntimeManager', () => {
     expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(12288)
   })
 
+  it('publishes a verified smaller resident allocation without claiming the larger request succeeded', async () => {
+    const tag = 'fixture:partial-resident-recovery'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const initial = { tag, sizeBytes: 2_000_000_000, estimatedRamBytes: 3_000_000_000,
+      contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512 }
+    dependencies.inspectOllamaModel = async () => initial
+    dependencies.warmOllamaContext = async () => ({ ...initial, contextWindow: 8192,
+      residentContextWindow: 8192, residentBytes: 3_000_000_000 })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    try {
+      const outcome = await manager.negotiateOllamaContext?.(id, 16384, new AbortController().signal)
+      expect(outcome).toMatchObject({ status: 'blocked', reason: 'resident-below-request', requested: 16384 })
+      expect(manager.selectedModelMetadata?.()).toMatchObject({ contextWindow: 8192, residentContextWindow: 8192 })
+    } finally {
+      await manager.dispose()
+    }
+  })
+
   it('refreshes a saved Ollama model capacity before catalog discovery or inference', async () => {
     const tag = 'hf.co/fixture/qwen35:context'
     const id = `ollama:${tag}`
