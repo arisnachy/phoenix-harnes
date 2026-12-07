@@ -50,7 +50,14 @@ export interface SessionInputDeps {
     imageIds: readonly DraftAttachmentId[],
     mode: InputSubmitMode,
     signal: AbortSignal,
-    finixAttempt?: (instruction: string) => string,
+  ): Promise<SubmitOutcome>
+  /** Optional Host router that can deduplicate an uncertain Finix send. */
+  submitWithFinixAttempt?(
+    text: string,
+    imageIds: readonly DraftAttachmentId[],
+    mode: InputSubmitMode,
+    signal: AbortSignal,
+    finixAttempt: (instruction: string) => string,
   ): Promise<SubmitOutcome>
   /** Command-plane image plumbing (the hub owns the conversation face and the copy). */
   commandImages: {
@@ -494,7 +501,9 @@ export class SessionInputShell implements SessionInput {
       return id
     }
     const submit = (modelText: string): void => {
-      this.settleSubmit(attempt, this.deps.defaultSink(modelText, imageIds, mode, attempt.signal, finixAttempt), imageIds,
+      const outcome = this.deps.submitWithFinixAttempt?.(modelText, imageIds, mode, attempt.signal, finixAttempt)
+        ?? this.deps.defaultSink(modelText, imageIds, mode, attempt.signal)
+      this.settleSubmit(attempt, outcome, imageIds,
         () => this.core.state.draftRev === clearedRev && this.core.state.draft === '' ? requested : undefined)
     }
     if (occurrences.length === 0) {
