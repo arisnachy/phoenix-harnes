@@ -366,7 +366,7 @@ async function forward(
       }
       const measurement = await analyzeLocalDocument(document, model, backendBaseUrl, currentModel,
         AbortSignal.any([clientClosed.signal, AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)]))
-      if (!response.destroyed) jsonResponse(response, 200, measurement)
+      if (!clientClosed.signal.aborted) jsonResponse(response, 200, measurement)
       return
     }
     // Native Ollama /api/chat is the authoritative way to disable Qwen

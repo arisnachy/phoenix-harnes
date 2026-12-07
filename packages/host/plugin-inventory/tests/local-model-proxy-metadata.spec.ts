@@ -67,11 +67,12 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     let finishReason = 'stop'
     const backend = await serve((request, response) => {
       void (async () => {
-        const chunks: Buffer[] = []
-        for await (const chunk of request) chunks.push(Buffer.from(chunk))
-        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        request.setEncoding('utf8')
+        let body = ''
+        for await (const chunk of request as AsyncIterable<string>) body += chunk
+        const payload = JSON.parse(body) as { messages?: Array<{ content: string }> }
         nativeRequests.push({ url: request.url, payload })
-        const content = String(payload.messages?.[1]?.content ?? '')
+        const content = payload.messages?.[1]?.content ?? ''
         seen.push(content)
         const markers = content.match(/FIRST|MIDDLE|LAST/gu)?.join(' ') ?? 'No markers.'
         response.end(JSON.stringify({ done: true, done_reason: finishReason, message: { content: markers },
@@ -92,12 +93,12 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     const response = await send()
     expect(response.status).toBe(200)
     expect(seen.length).toBeGreaterThan(3)
-    const report = await response.json()
+    const report = await response.json() as { pages: Array<{ start: number; end: number }> }
     expect(report).toMatchObject({ answer: 'FIRST MIDDLE LAST', model: QWEN_ID,
       physicalContextWindow: 4096, logicalContextTarget: 65_536, coveredCodeUnits: document.length,
       usage: { calls: seen.length, inputTokens: seen.length * 100, outputTokens: seen.length * 10 } })
-    expect(report.pages[0].start).toBe(0)
-    expect(report.pages.at(-1).end).toBe(document.length)
+    expect(report.pages[0]?.start).toBe(0)
+    expect(report.pages.at(-1)?.end).toBe(document.length)
     expect(JSON.stringify(report)).not.toContain('a'.repeat(80))
     for (const native of nativeRequests) {
       expect(native).toMatchObject({ url: '/api/chat', payload: {

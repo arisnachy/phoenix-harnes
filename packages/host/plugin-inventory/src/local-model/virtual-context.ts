@@ -7,7 +7,10 @@ export const MIN_LOGICAL_CONTEXT = 65_536
  * @returns Physical admission and logical target; not a claim that paging is active.
  */
 export function describeLocalContextPolicy(admitted: number, ceiling?: number): {
-  physicalContextWindow: number; preferredPhysicalContext: number; logicalContextTarget: number; virtualizationRequired: boolean
+  physicalContextWindow: number
+  preferredPhysicalContext: number
+  logicalContextTarget: number
+  virtualizationRequired: boolean
 } {
   if (!Number.isSafeInteger(admitted) || admitted <= 0) throw new RangeError('Invalid physical context')
   const upper = ceiling !== undefined && Number.isSafeInteger(ceiling) && ceiling > 0 ? ceiling : admitted
