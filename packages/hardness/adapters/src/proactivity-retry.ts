@@ -77,7 +77,7 @@ export async function retryFailedProactivityTasks(
     const recoverGreeting = task.executionPolicy === 'companion-local' && task.createdBy === 'user'
       && task.recurrence.kind === 'once' && task.preparationInstruction === undefined && companionGreeting(task.instruction) !== undefined
       && !task.history.some(row => row.status === 'completed' && row.phase === 'deliver')
-    if (!recoverGreeting && task.executionPolicy === 'companion-local' && /^Finix \[LOCAL_(?:DISABLED|INSTALL|MEMORY|CONTEXT|REFUSAL|ABORTED)\]/u.test(latest.error ?? '')) continue
+    if (!recoverGreeting && task.executionPolicy === 'companion-local' && /^Finix \[LOCAL_(?:DISABLED|INSTALL|MEMORY|CONTEXT|REFUSAL|ABORTED|ROUTE_BLOCKED)\]/u.test(latest.error ?? '')) continue
     const attempts = failedAttempts(task.history, latest)
     if (!recoverGreeting && attempts >= policy.maxAttempts) continue
     const finishedAt = Date.parse(latest.finishedAt)
@@ -85,11 +85,9 @@ export async function retryFailedProactivityTasks(
     if (!recoverGreeting && nowMs < finishedAt + delayForAttempt(attempts, policy)) continue
 
     try {
-      await engine.resume(task.id)
-      resumed += 1
+      if (await engine.resumeFailed(task)) resumed += 1
     } catch {
-      // Another actor may have paused/cancelled/completed it between list and
-      // resume. That state wins; the next pump re-reads the durable ledger.
+      // A ledger write failure leaves the task eligible for a later scan.
     }
   }
 

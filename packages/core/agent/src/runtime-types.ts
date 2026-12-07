@@ -7,7 +7,7 @@
 
 import type { Context } from '@phoenix-ai/cordis'
 import type { Scoped } from '@phoenix-ai/dsh-scope'
-import type { LlmCallConfig, LlmFailure, ReasoningEffortId, ResolvedRetryPolicy } from '@phoenix-ai/dsh-llm'
+import type { LlmCallConfig, LlmFailure, MessageId, ReasoningEffortId, ResolvedRetryPolicy } from '@phoenix-ai/dsh-llm'
 import type { AgentCancelCause, Session, SessionId, UserMessage } from '@phoenix-ai/dsh-session'
 export type { AgentCancelCause } from '@phoenix-ai/dsh-session'
 import type { Inbox } from './inbox.ts'
@@ -24,6 +24,10 @@ declare module '@phoenix-ai/dsh-system-prompt' {
 export interface AgentOptions {
   /** Provider route (must have a registered adapter at call time). */
   provider?: string
+  /** Optional Host restriction: the conversation may not resolve to another provider. */
+  requiredProvider?: string
+  /** Preserve a queued follow-up when this owned Agent is disposed for later authorized re-opening. */
+  preserveFollowupOnDispose?: boolean
   /** Model id interpreted by the selected provider adapter. */
   model?: string
   /** Maximum output tokens for each conversation-model request. */
@@ -126,6 +130,12 @@ export interface Agent {
    * @param message - identified prompt content and the source that supplied it.
    */
   followup(message: UserMessage): void
+
+  /** Wake one previously admitted follow-up without appending or re-enqueuing it.
+   * @param messageId - Expected sole unclaimed next-turn message.
+   * @returns Whether the retained queue could be woken.
+   */
+  wakeRetainedFollowup?(messageId: MessageId): boolean
 
   /**
    * Submit steering for the nearest step. An idle driver starts a turn;

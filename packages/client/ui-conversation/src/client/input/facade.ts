@@ -51,6 +51,14 @@ export interface SessionInputDeps {
     mode: InputSubmitMode,
     signal: AbortSignal,
   ): Promise<SubmitOutcome>
+  /** Optional Host router that can deduplicate an uncertain Finix send. */
+  submitWithFinixAttempt?(
+    text: string,
+    imageIds: readonly DraftAttachmentId[],
+    mode: InputSubmitMode,
+    signal: AbortSignal,
+    finixAttempt: (instruction: string) => string,
+  ): Promise<SubmitOutcome>
   /** Command-plane image plumbing (the hub owns the conversation face and the copy). */
   commandImages: {
     /** Resolve ordered draft ids to wire payloads without sending them; rejects when an id no longer resolves. */
@@ -110,6 +118,7 @@ export class SessionInputShell implements SessionInput {
     readonly modelText?: string
     readonly startedAt: number
   } | undefined
+  private finixRetry?: { readonly draftRev: number; readonly instruction: string; readonly id: string } | undefined
   private disposed = false
   /** Draft persistence mirror (chat store write; receives the clipboard projection, never display-only ranges). */
   private mirrorFn: ((text: string) => void) | undefined
@@ -475,15 +484,30 @@ export class SessionInputShell implements SessionInput {
     this.pendingSubmit = {
       seq: attempt.seq,
       text: draft.trim(),
+      ...(occurrences.length === 0 ? { modelText: draft.trim() } : {}),
       startedAt: Date.now(),
     }
-    this.run(this.core.dispatch({ type: 'send-committed' }))
+    // Only an untouched, automatically restored draft can retry an earlier admission.
+    const prior = this.finixRetry?.draftRev === this.core.state.draftRev ? this.finixRetry : undefined
+    this.finixRetry = undefined
+    const committed = this.core.dispatch({ type: 'send-committed' })
+    const clearedRev = this.core.state.draftRev
+    this.run(committed)
+    let requested: { instruction: string; id: string } | undefined
+    const finixAttempt = (instruction: string): string => {
+      const id = prior?.instruction === instruction ? prior.id
+        : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+      requested = { instruction, id }
+      return id
+    }
+    const submit = (modelText: string): void => {
+      const outcome = this.deps.submitWithFinixAttempt?.(modelText, imageIds, mode, attempt.signal, finixAttempt)
+        ?? this.deps.defaultSink(modelText, imageIds, mode, attempt.signal)
+      this.settleSubmit(attempt, outcome, imageIds,
+        () => this.core.state.draftRev === clearedRev && this.core.state.draft === '' ? requested : undefined)
+    }
     if (occurrences.length === 0) {
-      const modelText = draft.trim()
-      if (this.pendingSubmit?.seq === attempt.seq) {
-        this.pendingSubmit = { ...this.pendingSubmit, modelText }
-      }
-      this.settleSubmit(attempt, this.deps.defaultSink(modelText, imageIds, mode, attempt.signal), imageIds)
+      submit(draft.trim())
       return
     }
     const inputTriggers = this.deps.inputTriggers?.()
@@ -515,7 +539,7 @@ export class SessionInputShell implements SessionInput {
           // a fast durable event can hand off without a duplicate optimistic row.
           this.publish()
         }
-        this.settleSubmit(attempt, this.deps.defaultSink(modelText, imageIds, mode, attempt.signal), imageIds)
+        submit(modelText)
       },
       (error: unknown) => {
         controller.abort()
@@ -532,6 +556,7 @@ export class SessionInputShell implements SessionInput {
     attempt: SubmitAttempt,
     pending: Promise<SubmitOutcome>,
     imageIds: readonly DraftAttachmentId[] = [],
+    readFinixRetry?: () => { instruction: string; id: string } | undefined,
   ): void {
     pending.then(
       (outcome) => {
@@ -548,12 +573,17 @@ export class SessionInputShell implements SessionInput {
           const submitted = new Set(imageIds)
           this.imageIds = this.imageIds.filter(id => !submitted.has(id))
         }
-        this.run(this.core.dispatch({
+        const retry = outcome.kind === 'error' ? readFinixRetry?.() : undefined
+        const effects = this.core.dispatch({
           type: 'submit-settled',
           attempt,
           ok: outcome.kind === 'success',
           outcome,
-        }))
+        })
+        if (retry !== undefined && this.core.state.draft === attempt.draftSnapshot) {
+          this.finixRetry = { ...retry, draftRev: this.core.state.draftRev }
+        }
+        this.run(effects)
       },
       (error: unknown) => {
         if (this.dead(attempt)) return

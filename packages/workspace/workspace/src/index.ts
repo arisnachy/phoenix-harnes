@@ -17,6 +17,7 @@ import type { WorkspaceEntityHost } from './entity.ts'
 
 export { WorkspaceMoveInvalidError } from './entity.ts'
 import { realpathNormalize } from './paths.ts'
+import { FinixBindingRegistry } from './finix-binding.ts'
 import { workspaceDomainSpec } from './spec.ts'
 import type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
 import type { Workspace, WorkspaceId as WorkspaceIdBrand } from './types.ts'
@@ -95,6 +96,7 @@ export class WorkspaceRegistry extends Service {
   private table?: KvTable<WorkspaceId, WorkspaceRecord>
   private global?: DomainGlobal<WorkspaceDomainState>
   private state?: WorkspaceDomainState
+  private finixBindings?: FinixBindingRegistry
   private readonly entities = new Map<WorkspaceId, WorkspaceEntity>()
   private readonly headers = new Map<SessionId, SessionHeader>()
   private readonly sessionPaths = new Map<SessionId, string>()
@@ -103,7 +105,7 @@ export class WorkspaceRegistry extends Service {
 
   private readonly host: WorkspaceEntityHost = {
     table: () => this.requireTable(),
-    sessionPath: id => this.sessionPaths.get(id),
+    sessionPath: id => this.isFinixSessionReserved(id) ? undefined : this.sessionPaths.get(id),
     readSessionHeader: id => this.readSessionHeader(id),
     rememberSessionPath: (id, path) => {
       this.sessionPaths.set(id, path)
@@ -122,6 +124,9 @@ export class WorkspaceRegistry extends Service {
     this.table = domain.table('workspaces')
     this.global = domain.global
     this.state = domain.global.get()
+    const finixBindings = await FinixBindingRegistry.open(this.ctx.storageDomain)
+    this.ctx.effect(() => () => finixBindings.close(), 'workspace.finixBindingsClose')
+    this.finixBindings = finixBindings
 
     await this.recoverPendingMutation()
     this.validateStoredState(this.state)
@@ -170,6 +175,29 @@ export class WorkspaceRegistry extends Service {
    */
   get(id: WorkspaceId): Workspace | undefined {
     return this.entities.get(id)
+  }
+
+  /**
+   * Allocate or recover the private Finix reservation for an authorized workspace.
+   * @param id - Workspace validated by the Host admission caller.
+   * @returns The durable reservation; not a provisioned agent.
+   */
+  reserveFinixSession(id: WorkspaceId): Promise<SessionId> {
+    return this.enqueueOperation(async () => {
+      const workspace = this.entities.get(id)
+      if (workspace === undefined) throw new Error(`workspace '${id}' not found`)
+      if (await workspace.status() !== 'ok') throw new Error('Finix workspace directory is unavailable')
+      return this.requireFinixBindings().reserve(id)
+    })
+  }
+
+  /**
+   * An ordinary workspace list or chat must not adopt a reserved Finix session.
+   * @param id - Exact session identity.
+   * @returns Whether this ID belongs to the private reservation domain.
+   */
+  isFinixSessionReserved(id: SessionId): boolean {
+    return this.requireFinixBindings().isReserved(id)
   }
 
   /**
@@ -591,6 +619,7 @@ export class WorkspaceRegistry extends Service {
   }
 
   private async indexHeader(header: SessionHeader): Promise<void> {
+    if (this.isFinixSessionReserved(header.id)) return
     this.headers.set(header.id, header)
     this.sessionPaths.delete(header.id)
     if (header.cwd === undefined) {
@@ -634,6 +663,7 @@ export class WorkspaceRegistry extends Service {
   }
 
   private async readSessionHeader(id: SessionId): Promise<SessionHeader> {
+    if (this.isFinixSessionReserved(id)) throw new Error('cannot attach a dedicated Finix session to ordinary workspace history')
     const live = this.ctx.get('sessions')?.get(id)
     if (live !== undefined) {
       this.headers.set(id, live.header)
@@ -649,6 +679,11 @@ export class WorkspaceRegistry extends Service {
       throw new Error(`cannot validate session '${id}': session persistence holds no such session`)
     }
     return header
+  }
+
+  private requireFinixBindings(): FinixBindingRegistry {
+    if (this.finixBindings === undefined) throw new Error('workspace registry is not started yet')
+    return this.finixBindings
   }
 
   private requireTable(): KvTable<WorkspaceId, WorkspaceRecord> {

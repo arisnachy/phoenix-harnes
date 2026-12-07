@@ -57,12 +57,18 @@ export interface ConnectionConfig {
    * that is not a bare, canonical authority fails the plugin load.
    */
   trustedHosts?: string[]
+  /**
+   * Enable the dedicated Finix text channel on a private, loopback-only
+   * desktop Host. Leave disabled on shared machines and reverse proxies.
+   */
+  finixLocalChat?: boolean
   /** Maximum buffered JSON body for every `/api` request. Default: 300 MiB. */
   maxRequestBodyBytes?: number
 }
 
 export const Config: z<ConnectionConfig> = z.object({
   trustedHosts: z.array(String).default([]),
+  finixLocalChat: z.boolean().default(false),
   maxRequestBodyBytes: z.natural().min(1).default(DEFAULT_MAX_REQUEST_BODY_BYTES),
 })
 
@@ -145,6 +151,11 @@ export function apply(ctx: Context, config?: ConnectionConfig): void {
   for (const entry of trustedHosts) assertTrustedAuthority(entry)
   if (ctx.get('apiProxy') !== undefined) assertImageBodyCapacity(ctx, maxRequestBodyBytes)
   const connection = new HostConnectionService(ctx, trustedHosts)
+  if (config?.finixLocalChat === true && ctx.webServer.host === '127.0.0.1' && trustedHosts.length === 0) {
+    ctx.inject(['finixPrivateChat'], localCtx => {
+      localCtx.connection.rpc.handle('/finix', localCtx.finixPrivateChat, { authority: 'local-owner' })
+    })
+  }
   const fetchHandler = connection.createSharedFetchHandler(API_PATH, {
     async fetch(request) {
       const pathname = new URL(request.url).pathname

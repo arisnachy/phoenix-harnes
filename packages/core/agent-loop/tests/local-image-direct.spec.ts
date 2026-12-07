@@ -105,6 +105,24 @@ describe('Direct local-image request isolation', () => {
       .toEqual({ kind: 'completed' })
   })
 
+  it('keeps a provider-pinned text session on the normal request path', async () => {
+    const adapter = new MockAdapter([textResponse('Aquí puedo responder por texto.')])
+    const ctx = await harness(adapter)
+    try {
+      const agent = ctx.agentLoop.create(SessionId('local-text-only'), {
+        provider: 'mock', model: 'mock', requiredProvider: 'mock',
+      })
+      send(agent, 'Genera una imagen local de una taza usando FastSD')
+      await agent.whenIdle()
+      expect(mockWorker).not.toHaveBeenCalled()
+      expect(adapter.requests).toHaveLength(1)
+      const output = agent.session.events.findLast(event => event.type === 'assistant/message')
+      expect(output?.data.message.source.provider).toBe('mock')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('surfaces real generator failures in the chat without falling back to the local LLM', async () => {
     mockWorker.mockRejectedValueOnce(new Error('FastSD CPU sin modelo descargado'))
     const adapter = new MockAdapter([])

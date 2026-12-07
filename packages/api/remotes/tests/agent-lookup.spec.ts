@@ -63,6 +63,40 @@ describe('API Remote Agent resolver lifecycle deletion barrier', () => {
 })
 
 describe('API Remote Agent resolver races', () => {
+  it('uses the inspected durable identity to choose a cold session route', async () => {
+    const ctx = await createContext()
+    try {
+      const id = sid('finix-test-session')
+      const ordinaryId = sid('ordinary-test-session')
+      const entries = [header(id), header(ordinaryId)]
+      ctx.provide('sessionPersistence', {
+        list: async () => entries,
+        inspect: async (sessionId: SessionId) => ({ meta: header(sessionId), events: [] }),
+        locate: () => undefined,
+      } as never)
+      const resume = vi.spyOn(ctx.agents, 'resume').mockImplementation(async request => {
+        const sessionId = request.resumeSessionId
+        return {
+          agent: stubAgent(ctx, { id: sessionId, header: header(sessionId) } as Session),
+          dispose: async () => undefined,
+        }
+      })
+      // Only the Host-approved fixture identity gets a constrained route.
+      const ownerApproved = new Set([id])
+      const local = { provider: 'phoenix-local', model: 'phoenix-local', requiredProvider: 'phoenix-local' }
+      const normal = { provider: 'mock', model: 'default' }
+      const resolver = createApiRemoteAgentResolver(ctx, {
+        agentOptions: session => ownerApproved.has(session.meta.id) ? local : normal,
+      })
+      expect(await resolver(id)).toMatchObject({ agent: { id } })
+      expect(await resolver(ordinaryId)).toMatchObject({ agent: { id: ordinaryId } })
+      expect(resume).toHaveBeenNthCalledWith(1, { resumeSessionId: id, agentOptions: local })
+      expect(resume).toHaveBeenNthCalledWith(2, { resumeSessionId: ordinaryId, agentOptions: normal })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('maps an inspected session without a cwd to session-not-found', async () => {
     const ctx = await createContext()
     const sessionId = sid('missing-after-inspect')
@@ -175,4 +209,52 @@ describe('API Remote Agent resolver races', () => {
     await expect(resolution).rejects.toMatchObject({ failure: { code: 'agent-busy' } })
     await ctx.fiber.dispose()
   })
+})
+
+it('does not inspect or reuse a Host-reserved identity through the ordinary resolver', async () => {
+  const ctx = await createContext()
+  try {
+    const id = sid('host-private-finix')
+    const meta = header(id)
+    const inspect = vi.fn(async () => ({ meta, events: [] }))
+    provideSession(ctx, meta, inspect)
+    const resume = vi.spyOn(ctx.agents, 'resume')
+    const resolver = createApiRemoteAgentResolver(ctx, { isDedicatedSession: candidate => candidate === id })
+    expect(await resolver(id)).toMatchObject({ error: { code: 'session-not-found' } })
+    const session = ctx.sessions.create(id, { meta: { cwd: '/proj' } })
+    ctx.agents.register(stubAgent(ctx, session))
+    expect(await resolver(id)).toMatchObject({ error: { code: 'session-not-found' } })
+    expect(inspect).not.toHaveBeenCalled()
+    expect(resume).not.toHaveBeenCalled()
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+it('rechecks Host reservations before resuming after asynchronous setup', async () => {
+  const ctx = await createContext()
+  try {
+    const id = sid('newly-reserved-finix')
+    const meta = header(id)
+    provideSession(ctx, meta, async () => ({ meta, events: [] }))
+    const entered = Promise.withResolvers<void>()
+    const unblock = Promise.withResolvers<void>()
+    let reserved = false
+    const resume = vi.spyOn(ctx.agents, 'resume').mockResolvedValue({
+      agent: stubAgent(ctx, { id, header: meta } as Session),
+      dispose: async () => undefined,
+    })
+    const resolver = createApiRemoteAgentResolver(ctx, {
+      isDedicatedSession: candidate => reserved && candidate === id,
+      setup: async () => { entered.resolve(); await unblock.promise; return () => {} },
+    })
+    const pending = resolver(id)
+    await entered.promise
+    reserved = true
+    unblock.resolve()
+    expect(await pending).toMatchObject({ error: { code: 'session-not-found' } })
+    expect(resume).not.toHaveBeenCalled()
+  } finally {
+    await ctx.fiber.dispose()
+  }
 })

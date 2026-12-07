@@ -464,6 +464,7 @@ export class VoiceRuntime extends TypertRemoteService {
       enabled: this.config.enabled,
       natural: this.config.enabled && (provider?.id === 'kokoro' || provider?.id === 'phoenix-natural'),
       ...(provider === undefined ? {} : { provider: provider.id }),
+      ...(this.config.enabled && this.ttsProviders.get('kokoro')?.available() === true ? { finixKokoro: true } : {}),
     }
   }
 
@@ -596,7 +597,8 @@ export class VoiceRuntime extends TypertRemoteService {
     if (!ui && (!this.config.enabled || !this.config.codexRealtime)) return { state: 'failed', reason: 'disabled' }
     if (!/^[A-Za-z0-9_:-]{1,128}$/u.test(key)
       || (!ui && !['open', 'close', 'speak', 'authorize'].includes(action))) return { state: 'failed', reason: 'invalid' }
-    if (ui && action !== 'ui-inspect' && !/^[0-9:]{1,64}$/u.test(text ?? '')) {
+    const uiRevision = ui && action !== 'ui-inspect' ? (text ?? '') : undefined
+    if (uiRevision !== undefined && !/^[0-9:]{1,64}$/u.test(uiRevision)) {
       return { state: 'failed', reason: 'fresh-ui-revision-required' }
     }
     const spoken = action === 'speak' ? displayOutputToVoiceText(text ?? '', 300) : ''
@@ -613,7 +615,7 @@ export class VoiceRuntime extends TypertRemoteService {
     }
     const command: VoiceAgentRealtimeCommand = { id: randomUUID(), action,
       gender: realtimeAssistantIdentity(this.ctx).gender, expiresAt: now + 90_000,
-      ...(ui && action !== 'ui-inspect' ? { text: text! } : spoken === '' ? {} : { text: spoken }) }
+      ...(uiRevision !== undefined ? { text: uiRevision } : spoken === '' ? {} : { text: spoken }) }
     const result: VoiceAgentRealtimeResult = { state: 'queued', id: command.id }
     this.agentRealtimeCommands.set(key, { command, result })
     return result
@@ -724,7 +726,11 @@ export class VoiceRuntime extends TypertRemoteService {
     const key = request.key.trim()
     // Important UI alerts allow a same-language platform voice after neural TTS.
     // Ordinary live conversation keeps the neural-only provider contract.
-    const providers = this.conversationTtsProviders(language, key.startsWith('phoenix:proactive-attention'))
+    const finixPreview = key.startsWith('phoenix:finix-kokoro:')
+    const kokoro = finixPreview ? this.ttsProviders.get('kokoro') : undefined
+    const providers = finixPreview
+      ? (kokoro?.available() === true ? [kokoro] : [])
+      : this.conversationTtsProviders(language, key.startsWith('phoenix:proactive-attention'))
     const provider = providers[0]
     if (provider === undefined) {
       return { accepted: false, reason: 'natural-unavailable' }

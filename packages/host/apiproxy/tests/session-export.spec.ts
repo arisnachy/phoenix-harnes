@@ -78,6 +78,7 @@ async function buildApi(
       root: { header: SessionHeader; live: boolean; persisted: boolean }
       descendants: readonly SessionLineageNode[]
     }>
+    isFinixSessionReserved?: (id: SessionId) => boolean
     compressionLevel?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
   } = {},
 ) {
@@ -118,6 +119,9 @@ async function buildApi(
     } as never)
   }
   if (services.sessions !== undefined) ctx.provide('sessions', services.sessions as never)
+  if (services.isFinixSessionReserved !== undefined) {
+    ctx.provide('workspaceRegistry', { isFinixSessionReserved: services.isFinixSessionReserved } as never)
+  }
   return createApiProxy(ctx, {
     defaultModelSelection: () => ({ provider: 'p', model: 'm' }),
     cwd: '/tmp',
@@ -235,6 +239,18 @@ describe('session.export download endpoint', () => {
     ])
     expect(strFromU8(files['subagents/child-a/session.jsonl'] as Uint8Array))
       .toBe(artifact('child-a').content)
+  })
+
+  it('does not read or emit a reserved private descendant in an ordinary ZIP', async () => {
+    const readRaw = vi.fn(async (id: SessionId) => artifact(id))
+    const api = await buildApi({}, [node('private-finix', node('private-child')), node('ordinary-child')], {
+      isFinixSessionReserved: id => id === sid('private-finix'), readRaw,
+    })
+    const signal = new AbortController().signal
+    const response = await api.downloads.sessionLog({ sessionId: sid('session-root'), includeDescendants: true }, signal)
+    expect(Object.keys(unzipSync(await responseBytes(response))).sort())
+      .toEqual(['session.jsonl', 'subagents/ordinary-child/session.jsonl'])
+    expect(readRaw.mock.calls.map(([id]) => id)).toEqual(['session-root', 'ordinary-child'])
   })
 
   it('flushes each live root and descendant immediately before reading its artifact', async () => {

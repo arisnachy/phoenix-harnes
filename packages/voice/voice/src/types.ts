@@ -5,6 +5,8 @@ export interface VoiceConversationStatus {
   readonly enabled: boolean
   readonly natural: boolean
   readonly provider?: string
+  /** The Host supports Finix previews with Kokoro and no fallback. */
+  readonly finixKokoro?: true
 }
 
 /** One already-stable semantic speech segment from a growing assistant reply. */

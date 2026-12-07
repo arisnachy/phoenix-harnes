@@ -187,6 +187,16 @@ describe('SidebarRoot shell', () => {
     }
   })
 
+  it('opens the dedicated Finix mission workspace for the companion event', () => {
+    const shell = mountShell()
+    fireEvent(window, new CustomEvent('phoenix:open-task-center', { detail: 'companion' }))
+    expect(screen.getByRole('heading', { name: 'Misiones de Fénix' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: /^Tareas$/u })).toBeNull()
+    expect(shell.startSession).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Volver al chat' }))
+    expect(screen.queryByRole('heading', { name: 'Misiones de Fénix' })).toBeNull()
+  })
+
   it('routes New Session (capsule + wordmark) and the column toggle', () => {
     const b = mountShell()
     expect(screen.getByTestId('custom-brand-mark')).toBeTruthy()

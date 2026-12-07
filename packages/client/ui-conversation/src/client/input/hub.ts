@@ -81,6 +81,7 @@ export class InputHub implements SessionInputResolver {
       popup: () => this.popup(actx),
       queue: queueReadFaceOf(session),
       defaultSink: (text, imageIds, mode, signal) => this.sink(session, text, imageIds, mode, signal),
+      submitWithFinixAttempt: (text, imageIds, mode, signal, finixAttempt) => this.sink(session, text, imageIds, mode, signal, finixAttempt),
       steerQueue: () => { void this.steerQueue(session, shell) },
       commandImages: {
         serialize: ids => this.conversation().serializeDraftImages(ids),
@@ -171,6 +172,7 @@ export class InputHub implements SessionInputResolver {
     imageIds: readonly DraftAttachmentId[],
     mode: InputSubmitMode,
     signal: AbortSignal,
+    finixAttempt?: (instruction: string) => string,
   ): Promise<SubmitOutcome> {
     if (text === '' && imageIds.length === 0) return Promise.resolve({ kind: 'success' })
     const sessionId = String(session.sessionId)
@@ -196,9 +198,12 @@ export class InputHub implements SessionInputResolver {
       if (instruction.length === 0) return { kind: 'error', text: 'Escribe tu mensaje después de @finix.' }
       try {
         const connection = this.rootCtx.get('connection') as ConnectionHandle | undefined
-        await sendFinixMessage(connection, String(session.sessionId), instruction, signal)
+        const receipt = await sendFinixMessage(connection, sessionId, instruction, signal, finixAttempt?.(instruction))
+        if (receipt === 'cancelled') {
+          return { kind: 'error', text: 'Esa solicitud ya estaba cancelada. No se creó otra. Edita el borrador para enviar una nueva.' }
+        }
         setFinixRecipient(String(session.sessionId), true)
-        window.dispatchEvent(new Event('phoenix:open-companion'))
+        window.dispatchEvent(new CustomEvent('phoenix:open-companion', { detail: { sessionId } }))
         return { kind: 'success' }
       } catch (error) {
         return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
