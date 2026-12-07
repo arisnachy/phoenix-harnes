@@ -2,6 +2,8 @@
 
 import { Context, Service } from '@phoenix-ai/cordis'
 import { AttachmentError } from './error.ts'
+import { readTextAttachmentPage, textAttachmentWindowEnd } from './file-content.ts'
+import type { TextAttachmentPage } from './file-content.ts'
 import type {
   FileAttachmentLimits,
   FileAttachmentRef,
@@ -20,7 +22,7 @@ export { AttachmentError, isImageAdmissionError } from './error.ts'
 export { isFileAdmissionError } from './error.ts'
 export type { AttachmentErrorCode, FileAdmissionErrorCode, ImageAdmissionErrorCode } from './error.ts'
 export { admitEncodedFiles, admitEncodedImages } from './admission.ts'
-export { isTextFile, MAX_LOCAL_PAGED_FILE_BYTES, MAX_TEXT_ATTACHMENT_PAGE_BYTES, projectFileContent, readTextAttachmentPage } from './file-content.ts'
+export { decodeTextAttachmentWindow, textAttachmentWindowEnd, isTextFile, MAX_LOCAL_PAGED_FILE_BYTES, MAX_TEXT_ATTACHMENT_PAGE_BYTES, projectFileContent, readTextAttachmentPage } from './file-content.ts'
 export type { FileContentFormat, FileContentProjection, TextAttachmentPage } from './file-content.ts'
 export type {
   AttachmentId as AttachmentIdType,
@@ -111,6 +113,28 @@ export abstract class AttachmentStore extends Service {
       'The mounted attachment provider does not read arbitrary files.',
       'ATTACHMENT_READ_FAILED',
     ))
+  }
+
+  /**
+   * Read one UTF-8 page from a verified file. Backends may stream verification
+   * while retaining only the requested bytes; older providers use a whole-file read.
+   * @param ref - Durable text file reference authorized by the caller.
+   * @param offset - Starting byte in the original file.
+   * @param maxBytes - Maximum requested page bytes.
+   * @param signal - Optional cancellation signal.
+   * @returns The verified page and continuation cursor.
+   */
+  async readFileTextPage(
+    ref: FileAttachmentRef, offset: number, maxBytes: number, signal?: AbortSignal,
+  ): Promise<TextAttachmentPage> {
+    signal?.throwIfAborted()
+    textAttachmentWindowEnd(ref, offset, maxBytes)
+    const stored = await this.readFile(ref, signal)
+    signal?.throwIfAborted()
+    if (stored.ref.attachmentId !== ref.attachmentId || stored.ref.bytes !== ref.bytes) {
+      throw new AttachmentError('Stored attachment metadata does not match its reference.', 'ATTACHMENT_CORRUPT')
+    }
+    return readTextAttachmentPage(ref, stored.data, offset, maxBytes)
   }
 
   /** Validate arbitrary-file count and any explicitly configured deployment byte caps before writes. */

@@ -1,12 +1,14 @@
 /** Content-addressed, owner-private local attachment storage. */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, createReadStream } from 'node:fs'
 import { chmod, link, mkdir, open, readFile, unlink } from 'node:fs/promises'
 import { dirname, join, parse, resolve } from 'node:path'
 import {
   AttachmentError,
   AttachmentId,
+  decodeTextAttachmentWindow,
+  textAttachmentWindowEnd,
 } from '@phoenix-ai/dsh-attachment'
 import type {
   FileAttachmentLimits,
@@ -17,6 +19,7 @@ import type {
   SaveFileAttachment,
   StoredFileAttachment,
   StoredImageAttachment,
+  TextAttachmentPage,
 } from '@phoenix-ai/dsh-attachment'
 import { normalizeImage } from './normalization.ts'
 import type { NormalizationPolicy } from './normalization.ts'
@@ -416,4 +419,56 @@ export async function readFileAttachment(
     throw new AttachmentError('Stored attachment metadata does not match its reference.', 'ATTACHMENT_CORRUPT')
   }
   return { ref, data }
+}
+
+
+/**
+ * Verify the whole durable digest while keeping only one bounded text window.
+ * @param root - Absolute, owner-private attachment root.
+ * @param ref - Durable file reference.
+ * @param offset - Start byte in the original.
+ * @param maxBytes - Requested maximum page bytes.
+ * @param signal - Optional cancellation signal.
+ * @returns A text page only after the entire object's digest and length match.
+ */
+export async function readFileAttachmentTextPage(
+  root: string, ref: FileAttachmentRef, offset: number, maxBytes: number, signal?: AbortSignal,
+): Promise<TextAttachmentPage> {
+  signal?.throwIfAborted()
+  const sha256 = ensureReference(ref)
+  const end = textAttachmentWindowEnd(ref, offset, maxBytes)
+  const window = new Uint8Array(end - offset)
+  const hash = createHash('sha256')
+  let cursor = 0
+  try {
+    const stream = createReadStream(objectPath(root, sha256), {
+      highWaterMark: 64 * 1024,
+      ...(signal === undefined ? {} : { signal }),
+    })
+    for await (const chunk of stream as AsyncIterable<unknown>) {
+      signal?.throwIfAborted()
+      if (!Buffer.isBuffer(chunk)) throw new AttachmentError('Unexpected attachment stream data.', 'ATTACHMENT_READ_FAILED')
+      const next = cursor + chunk.byteLength
+      if (next > ref.bytes) {
+        throw new AttachmentError('Stored attachment metadata does not match its reference.', 'ATTACHMENT_CORRUPT')
+      }
+      const copyStart = Math.max(cursor, offset)
+      const copyEnd = Math.min(next, end)
+      if (copyStart < copyEnd) window.set(chunk.subarray(copyStart - cursor, copyEnd - cursor), copyStart - offset)
+      hash.update(chunk)
+      cursor = next
+    }
+  } catch (error: unknown) {
+    signal?.throwIfAborted()
+    if (error instanceof AttachmentError) throw error
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      throw new AttachmentError('Attachment object is missing.', 'ATTACHMENT_NOT_FOUND')
+    }
+    throw new AttachmentError('Unable to read file attachment.', 'ATTACHMENT_READ_FAILED', { cause: error })
+  }
+  signal?.throwIfAborted()
+  if (cursor !== ref.bytes || hash.digest('hex') !== sha256) {
+    throw new AttachmentError('Stored attachment metadata does not match its reference.', 'ATTACHMENT_CORRUPT')
+  }
+  return decodeTextAttachmentWindow(ref, window, offset, maxBytes)
 }

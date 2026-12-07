@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { AttachmentId } from '@phoenix-ai/dsh-attachment'
+import { AttachmentId, readTextAttachmentPage } from '@phoenix-ai/dsh-attachment'
 import type { AttachmentStore } from '@phoenix-ai/dsh-attachment'
 import { CallId, createAssistantMessage, createUserMessage } from '@phoenix-ai/dsh-llm'
 import type { ToolRunContext } from '@phoenix-ai/dsh-tools'
@@ -36,35 +36,60 @@ function execution(provider: string, state: 'active' | 'previous' | 'plugin' | '
 }
 
 it('reads only the selected local turn attachment and returns the exact next cursor', async () => {
-  const readFile = vi.fn(async () => ({ ref: file.attachment, data }))
-  const store = { readFile } as unknown as AttachmentStore
+  const readFileTextPage = vi.fn(async (_ref: typeof file.attachment, start: number, max: number) =>
+    readTextAttachmentPage(file.attachment, data, start, max))
+  const store = { readFileTextPage } as unknown as AttachmentStore
   const current = execution('phoenix-local')
   const page = await readCurrentLocalAttachmentPage(store, current, { fileIndex: 1, offset: 0, maxBytes: 6 })
   expect(page).toMatchObject({ fileIndex: 1, text: 'Café\n', startByte: 0, endByte: 6, nextByte: 6, totalBytes: data.length })
-  expect(readFile).toHaveBeenCalledExactlyOnceWith(file.attachment, current.signal)
+  expect(readFileTextPage).toHaveBeenCalledExactlyOnceWith(file.attachment, 0, 6, current.signal)
   const remainder = await readCurrentLocalAttachmentPage(store, current, { fileIndex: 1, offset: 6, maxBytes: 256 })
   expect(remainder).toMatchObject({ text: 'Final de prueba', startByte: 6, endByte: data.length, nextByte: null })
 })
 
 it('refuses cloud, old turns, injected files, ended turns, mismatched steps and unknown indexes before reading', async () => {
-  const readFile = vi.fn()
-  const store = { readFile } as unknown as AttachmentStore
+  const readFileTextPage = vi.fn()
+  const store = { readFileTextPage } as unknown as AttachmentStore
   await expect(readCurrentLocalAttachmentPage(store, execution('cloud'), { fileIndex: 1 })).rejects.toThrow()
   for (const state of ['previous', 'plugin', 'ended', 'wrongStep'] as const) {
     await expect(readCurrentLocalAttachmentPage(store, execution('phoenix-local', state), { fileIndex: 1 })).rejects.toThrow()
   }
   await expect(readCurrentLocalAttachmentPage(store, execution('phoenix-local'), { fileIndex: 2 })).rejects.toThrow()
   await expect(readCurrentLocalAttachmentPage(store, execution('phoenix-local'), { fileIndex: 1, maxBytes: 16_385 })).rejects.toThrow()
-  expect(readFile).not.toHaveBeenCalled()
+  expect(readFileTextPage).not.toHaveBeenCalled()
 })
 
 it('does not release a page when cancellation occurs during the store read', async () => {
   const controller = new AbortController()
   const exec = { ...execution('phoenix-local'), signal: controller.signal }
-  const readFile = vi.fn(async () => {
+  const readFileTextPage = vi.fn(async () => {
     controller.abort(new Error('Local turn cancelled'))
-    return { ref: file.attachment, data }
+    return readTextAttachmentPage(file.attachment, data, 0, 2_048)
   })
-  await expect(readCurrentLocalAttachmentPage({ readFile }, exec, { fileIndex: 1 })).rejects.toThrow('Local turn cancelled')
-  expect(readFile).toHaveBeenCalledExactlyOnceWith(file.attachment, controller.signal)
+  await expect(readCurrentLocalAttachmentPage({ readFileTextPage }, exec, { fileIndex: 1 })).rejects.toThrow('Local turn cancelled')
+  expect(readFileTextPage).toHaveBeenCalledExactlyOnceWith(file.attachment, 0, 2_048, controller.signal)
+})
+
+it('does not release a page after the local step has ended during verification', async () => {
+  const exec = execution('phoenix-local')
+  const readFileTextPage = vi.fn(async () => {
+    const events = exec.agent?.session.events as unknown as { type: string; data: unknown }[]
+    events.push({ type: 'turn/end', data: { turn: 2 } })
+    return readTextAttachmentPage(file.attachment, data, 0, 2_048)
+  })
+  await expect(readCurrentLocalAttachmentPage({ readFileTextPage }, exec, { fileIndex: 1 })).rejects.toThrow()
+})
+
+
+it('rejects a mismatched page and a cursor that does not advance', async () => {
+  const page = readTextAttachmentPage(file.attachment, data, 0, 4)
+  for (const invalid of [
+    { ...page, text: page.text + 'unexpected extra content' },
+    { ...page, text: '', endByte: 0, nextByte: 0 },
+  ]) {
+    const readFileTextPage = vi.fn(async () => invalid)
+    await expect(readCurrentLocalAttachmentPage({ readFileTextPage }, execution('phoenix-local'), {
+      fileIndex: 1, offset: 0, maxBytes: 4,
+    })).rejects.toThrow(/could not be verified/u)
+  }
 })

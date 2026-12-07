@@ -91,22 +91,55 @@ export function readTextAttachmentPage(
   ref: Pick<FileAttachmentRef, 'mediaType' | 'name' | 'bytes'>,
   data: Uint8Array, startByte: number, maxBytes: number,
 ): TextAttachmentPage {
-  if (!isTextFile(ref) || ref.bytes !== data.byteLength) throw new Error('invalid text attachment page source')
-  if (!Number.isSafeInteger(startByte) || startByte < 0 || startByte > data.byteLength) {
+  if (ref.bytes !== data.byteLength) throw new Error('invalid text attachment page source')
+  const end = textAttachmentWindowEnd(ref, startByte, maxBytes)
+  return decodeTextAttachmentWindow(ref, data.subarray(startByte, end), startByte, maxBytes)
+}
+
+/**
+ * Validate text-page metadata without loading the attachment.
+ * @param ref - Authorized durable file metadata.
+ * @param startByte - Requested absolute UTF-8 byte cursor.
+ * @param maxBytes - Nonzero bounded page size.
+ * @returns The requested exclusive byte offset; decoding may trim a partial character.
+ */
+export function textAttachmentWindowEnd(
+  ref: Pick<FileAttachmentRef, 'mediaType' | 'name' | 'bytes'>, startByte: number, maxBytes: number,
+): number {
+  if (!isTextFile(ref) || !Number.isSafeInteger(ref.bytes) || ref.bytes < 0) {
+    throw new Error('invalid text attachment page source')
+  }
+  if (!Number.isSafeInteger(startByte) || startByte < 0 || startByte > ref.bytes) {
     throw new RangeError('text attachment offset is outside the source')
   }
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 4 || maxBytes > MAX_TEXT_ATTACHMENT_PAGE_BYTES) {
     throw new RangeError('invalid text attachment page byte budget')
   }
-  const end = startByte + Math.min(maxBytes, data.byteLength - startByte)
+  return startByte + Math.min(maxBytes, ref.bytes - startByte)
+}
+
+/**
+ * Decode an exact window from an already integrity-verified source, not an arbitrary path.
+ * @param ref - Authorized durable file metadata.
+ * @param window - Verified bytes in the span [startByte, requested window end).
+ * @param startByte - Requested absolute UTF-8 byte cursor.
+ * @param maxBytes - The original bound for this page.
+ * @returns The decoded interval and safe next cursor.
+ */
+export function decodeTextAttachmentWindow(
+  ref: Pick<FileAttachmentRef, 'mediaType' | 'name' | 'bytes'>,
+  window: Uint8Array, startByte: number, maxBytes: number,
+): TextAttachmentPage {
+  const end = textAttachmentWindowEnd(ref, startByte, maxBytes)
+  if (window.byteLength !== end - startByte) throw new Error('invalid text attachment page window')
   // Preserve a possible BOM to account for every consumed UTF-8 byte; strict
   // decoding also rejects a fabricated cursor inside a code point.
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-    .decode(data.subarray(startByte, end), { stream: end < data.byteLength })
+    .decode(window, { stream: end < ref.bytes })
   const endByte = startByte + new TextEncoder().encode(text).byteLength
   return {
-    text, startByte, endByte, totalBytes: data.byteLength,
-    nextByte: endByte === data.byteLength ? null : endByte,
+    text, startByte, endByte, totalBytes: ref.bytes,
+    nextByte: endByte === ref.bytes ? null : endByte,
   }
 }
 

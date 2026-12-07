@@ -1,9 +1,9 @@
 import { Context } from '@phoenix-ai/cordis'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import sharp from 'sharp'
 import LocalAttachmentStore, {
   DEFAULT_NORMALIZED_IMAGE_MAX_BYTES,
@@ -60,6 +60,49 @@ describe('local attachment service', () => {
       ))
       const ref = await service.saveImage({ data, mediaType: 'image/png' })
       await expect(service.readImage(ref)).resolves.toEqual({ ref, data })
+    } finally {
+      await rm(dshHome, { recursive: true, force: true })
+    }
+  })
+
+  it('streams a verified text page without the whole-file reader across storage chunk boundaries', async () => {
+    const dshHome = await mkdtemp(join(tmpdir(), 'dsh-text-page-'))
+    try {
+      const service = new LocalAttachmentStore(new Context(), { dshHome })
+      const data = new Uint8Array(2 * 1024 * 1024).fill(0x78)
+      const offset = 64 * 1024 - 2
+      data.set(new TextEncoder().encode('🐦final'), offset)
+      const ref = await service.saveFile({ data, name: 'source.txt', mediaType: 'text/plain' })
+      const readWhole = vi.spyOn(service, 'readFile')
+      await expect(service.readFileTextPage(ref, offset - 1, 4)).resolves.toEqual({
+        text: 'x', startByte: offset - 1, endByte: offset, totalBytes: data.byteLength, nextByte: offset,
+      })
+      await expect(service.readFileTextPage(ref, offset, 4)).resolves.toEqual({
+        text: '🐦', startByte: offset, endByte: offset + 4, totalBytes: data.byteLength, nextByte: offset + 4,
+      })
+      await expect(service.readFileTextPage(ref, offset + 1, 4)).rejects.toThrow()
+      await expect(service.readFileTextPage(ref, data.byteLength, 4)).resolves.toMatchObject({ text: '', nextByte: null })
+      expect(readWhole).not.toHaveBeenCalled()
+    } finally {
+      await rm(dshHome, { recursive: true, force: true })
+    }
+  })
+
+  it('does not release a streamed page if any other byte in the object is corrupt', async () => {
+    const dshHome = await mkdtemp(join(tmpdir(), 'dsh-text-page-integrity-'))
+    try {
+      const service = new LocalAttachmentStore(new Context(), { dshHome })
+      const data = new Uint8Array(150_000).fill(0x78)
+      const ref = await service.saveFile({ data, name: 'source.txt', mediaType: 'text/plain' })
+      const digest = String(ref.attachmentId).slice('sha256:'.length)
+      const path = join(dshHome, 'attachments', 'v1', 'objects', digest.slice(0, 2), digest)
+      if (process.platform !== 'win32') await chmod(path, 0o600)
+      data[data.byteLength - 1] = 0x79
+      await writeFile(path, data)
+      await expect(service.readFileTextPage(ref, 0, 32)).rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+      const controller = new AbortController()
+      controller.abort(new Error('Synthetic cancellation'))
+      await expect(service.readFileTextPage(ref, 0, 32, controller.signal)).rejects.toThrow('Synthetic cancellation')
     } finally {
       await rm(dshHome, { recursive: true, force: true })
     }

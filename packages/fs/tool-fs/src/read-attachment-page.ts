@@ -1,7 +1,7 @@
 /** Bounded, conversation-scoped paging of a human's text attachment. */
 
 import type { Context } from '@phoenix-ai/cordis'
-import { isTextFile, MAX_LOCAL_PAGED_FILE_BYTES, readTextAttachmentPage } from '@phoenix-ai/dsh-attachment'
+import { isTextFile, MAX_LOCAL_PAGED_FILE_BYTES } from '@phoenix-ai/dsh-attachment'
 import type { AttachmentStore, FileAttachmentRef, TextAttachmentPage } from '@phoenix-ai/dsh-attachment'
 import { defineTool } from '@phoenix-ai/dsh-tools'
 import type { ToolRunContext } from '@phoenix-ai/dsh-tools'
@@ -47,7 +47,7 @@ function currentFile(exec: ToolRunContext, fileIndex: number): FileAttachmentRef
  * @returns The page, actual byte boundaries and next cursor (null at end).
  */
 export async function readCurrentLocalAttachmentPage(
-  store: Pick<AttachmentStore, 'readFile'>, exec: ToolRunContext, args: PageArgs,
+  store: Pick<AttachmentStore, 'readFileTextPage'>, exec: ToolRunContext, args: PageArgs,
 ): Promise<TextAttachmentPage & { fileIndex: number }> {
   const { fileIndex, offset = 0, maxBytes = 2_048 } = args
   if (!Number.isSafeInteger(fileIndex) || fileIndex < 1 || !Number.isSafeInteger(offset) || offset < 0
@@ -55,12 +55,17 @@ export async function readCurrentLocalAttachmentPage(
   exec.signal.throwIfAborted()
   const ref = currentFile(exec, fileIndex)
   if (offset > ref.bytes) throw new Error('Attachment page offset is outside the file')
-  const stored = await store.readFile(ref, exec.signal)
+  const page = await store.readFileTextPage(ref, offset, maxBytes, exec.signal)
   exec.signal.throwIfAborted()
-  if (currentFile(exec, fileIndex) !== ref || stored.ref.attachmentId !== ref.attachmentId || stored.ref.bytes !== ref.bytes) {
+  if (currentFile(exec, fileIndex) !== ref || page.totalBytes !== ref.bytes || page.startByte !== offset
+    || !Number.isSafeInteger(page.endByte) || page.endByte < offset || page.endByte > Math.min(ref.bytes, offset + maxBytes)
+    || page.nextByte !== (page.endByte === ref.bytes ? null : page.endByte)
+    || (offset < ref.bytes && page.endByte === offset) || page.text.length > maxBytes
+    || new TextEncoder().encode(page.text).byteLength !== page.endByte - page.startByte) {
     throw new Error('The active attachment changed or could not be verified')
   }
-  return { fileIndex, ...readTextAttachmentPage(ref, stored.data, offset, maxBytes) }
+  const { text, startByte, endByte, totalBytes, nextByte } = page
+  return { fileIndex, text, startByte, endByte, totalBytes, nextByte }
 }
 
 /**

@@ -375,7 +375,8 @@ it.each([true, false])('uses local attachment pages only through the normal tool
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(AgentLoop, { agents: [] })
     applyReadAttachmentPageTool(ctx)
-    const read = vi.spyOn(ctx.attachments, 'readFile')
+    const read = vi.spyOn(ctx.attachments, 'readFileTextPage')
+    const readWhole = vi.spyOn(ctx.attachments, 'readFile')
     ctx.on('tools/pre-execute', async (execution, next): Promise<PreToolDecision> =>
       execution.name === name && !allow ? { kind: 'deny', reason: blocked } : next())
     const agent = ctx.agentLoop.create(SessionId('attachment-page-' + String(allow)), { provider, model: provider, maxTokens: 384 })
@@ -390,6 +391,8 @@ it.each([true, false])('uses local attachment pages only through the normal tool
     const call = agent.session.events.find(event => event.type === 'tool/call' && event.data.name === name)
     expect(JSON.parse(call?.data.arguments ?? 'null')).toEqual({ fileIndex: 2, offset: 62, maxBytes: 128 })
     expect(read).toHaveBeenCalledTimes(allow ? 1 : 0)
+    expect(readWhole).not.toHaveBeenCalled()
+    if (allow) expect(read).toHaveBeenCalledExactlyOnceWith(ref, 62, 128, expect.any(AbortSignal))
     const final = agent.session.events.findLast(event => event.type === 'assistant/message')
     expect(final?.data.message.content).toEqual([{ type: 'text', text: allow ? 'Page received' : 'Page denied' }])
   } finally {

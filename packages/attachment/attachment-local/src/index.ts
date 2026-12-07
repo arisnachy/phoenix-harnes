@@ -15,13 +15,14 @@ import type {
   SaveImageAttachment,
   StoredFileAttachment,
   StoredImageAttachment,
+  TextAttachmentPage,
 } from '@phoenix-ai/dsh-attachment'
 import { resolveDshHome } from '@phoenix-ai/dsh-home-paths'
 import type { NormalizationPolicy } from './normalization.ts'
 import { CompressionLimiter } from './compression-limiter.ts'
 import {
   commitPreparedFileAttachment, commitPreparedImageFile, prepareFileAttachment, prepareImageFile,
-  readFileAttachment, readImageFile, validateImageFile,
+  readFileAttachment, readFileAttachmentTextPage, readImageFile, validateImageFile,
 } from './store.ts'
 import { readRequestImageFile, requestImageVariantId } from './request-image.ts'
 
@@ -237,6 +238,12 @@ export class LocalAttachmentStore extends AttachmentStore {
 
   override async readFile(ref: FileAttachmentRef, signal?: AbortSignal): Promise<StoredFileAttachment> {
     return readFileAttachment(this.root, ref, signal)
+  }
+
+  override readFileTextPage(
+    ref: FileAttachmentRef, offset: number, maxBytes: number, signal?: AbortSignal,
+  ): Promise<TextAttachmentPage> {
+    return readFileAttachmentTextPage(this.root, ref, offset, maxBytes, signal)
   }
 
   override async saveImages(inputs: readonly SaveImageAttachment[]): Promise<readonly ImageAttachmentRef[]> {
