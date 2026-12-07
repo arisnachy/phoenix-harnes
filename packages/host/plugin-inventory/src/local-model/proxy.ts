@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { LocalContextNegotiation, LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
 import { describeLocalContextPolicy } from './virtual-context.js'
+import { analyzeLocalDocument, parseLocalDocument } from './virtual-document.js'
 import { LocalInferenceAdmissionError, localInferenceAdmission, type InferenceAdmissionLease } from './inference-admission.js'
 import { getStrataRuntimeStatus, runStrataBenchmark } from './strata-runtime.ts'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
@@ -234,6 +235,15 @@ async function forward(
       return
     }
     const route = suffix.split('?')[0]
+    const isVirtualDocument = route === '/phoenix-local/virtual-context'
+    if (isVirtualDocument && request.headers.authorization !== PHOENIX_LOCAL_PROXY_AUTHORIZATION) {
+      jsonResponse(response, 401, { error: { type: 'phoenix_local_unauthorized' } })
+      return
+    }
+    if (isVirtualDocument && request.method !== 'POST') {
+      jsonResponse(response, 405, { error: { type: 'phoenix_local_method_not_allowed' } })
+      return
+    }
     const isStrataStatus = route === PHOENIX_LOCAL_STRATA_STATUS_PATH
     const isStrataBenchmark = route === PHOENIX_LOCAL_STRATA_BENCHMARK_PATH
     if (isStrataStatus || isStrataBenchmark) {
@@ -277,6 +287,10 @@ async function forward(
     const selected = manager.selectedModelMetadata?.() ?? getLocalModel(runtime.selectedModelId)
     const requestedModel = request.headers[PHOENIX_LOCAL_MODEL_HEADER]
     const requestedModelId = Array.isArray(requestedModel) ? requestedModel[0] : requestedModel
+    if (isVirtualDocument && (typeof requestedModel !== 'string' || selected?.backend !== 'ollama')) {
+      jsonResponse(response, 409, { error: { type: 'phoenix_local_virtual_model_required' } })
+      return
+    }
     if (requestedModelId !== undefined && requestedModelId !== runtime.selectedModelId) {
       jsonResponse(response, 409, {
         error: {
@@ -297,7 +311,8 @@ async function forward(
       })
       return
     }
-    if (request.method === 'POST' && (route === '/chat/completions' || route === '/responses')) {
+    const document = isVirtualDocument ? parseLocalDocument(body) : undefined
+    if (request.method === 'POST' && (route === '/chat/completions' || route === '/responses' || isVirtualDocument)) {
       admission = await localInferenceAdmission.acquire({
         profile: { key: selected.id, reservationBytes: body?.byteLength ?? 0 },
         signal: clientClosed.signal,
@@ -339,6 +354,21 @@ async function forward(
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
     const isOllama = selected.backend === 'ollama'
     backendName = isOllama ? 'Ollama' : selected.backend === 'strata' ? 'Strata' : 'llama-server'
+    if (document !== undefined) {
+      const currentModel = (): LocalModelCatalogEntry | undefined => {
+        if (manager.snapshot().selectedModelId !== selected.id) return undefined
+        return manager.selectedModelMetadata?.() ?? getLocalModel(selected.id)
+      }
+      const model = currentModel()
+      if (model?.backend !== 'ollama' || model.id !== selected.id) {
+        jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
+        return
+      }
+      const measurement = await analyzeLocalDocument(document, model, backendBaseUrl, currentModel,
+        AbortSignal.any([clientClosed.signal, AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)]))
+      if (!response.destroyed) jsonResponse(response, 200, measurement)
+      return
+    }
     // Native Ollama /api/chat is the authoritative way to disable Qwen
     // reasoning. Its /v1 compatibility route has produced 64/64 hidden
     // reasoning tokens with an empty visible answer on some Ollama versions.

@@ -48,3 +48,11 @@ The shared local inference queue bounds concurrent work and waiting time. Model 
     node scripts/phoenix-local-benchmark.mjs http://127.0.0.1:8080/v1 EXACT_MODEL_ID --capabilities
 
 This explicit, sequential synthetic smoke probe checks arithmetic, strict structured output, updated-context retrieval, code tracing and uncertainty. It reports pass, fail and unavailable separately, with advisory deterministic assistance suggestions. It neither executes generated code nor modifies routing or model settings. It sends no workspace or user content, retains no raw answers, and rejects non-loopback endpoints and redirects. Five fixtures do not establish general model intelligence.
+
+## Document context benchmark
+
+With an installed Ollama model selected in Phoenix Local, run the benchmark from the checkout root. Use the selected Phoenix Local model ID from its loopback metadata, such as `qwen3.5-2b-ollama-q4-k-m`.
+
+    node scripts/phoenix-local-context-benchmark.mjs http://127.0.0.1:17842/v1 qwen3.5-2b-ollama-q4-k-m
+
+The JSON report includes the physical window, the logical target, source coverage, exact recovery of three synthetic codes, elapsed time, and aggregate inference usage. The command exits with status 1 when coverage or recall fails. A passing run measures this fixture at the observed configuration. Physical certification requires a separate workload sized to each candidate window.
