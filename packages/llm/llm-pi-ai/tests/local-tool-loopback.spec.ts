@@ -309,6 +309,36 @@ it.each([512, undefined])('admits only the explicitly bounded preview of a large
   }
 })
 
+it.each([true, false])('bounds the local printable preview of an opaque binary (%s)', async (printable) => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-local-binary-preview-'))
+  try {
+    const store = new LocalAttachmentStore(new Context(), {
+      dshHome: root, maxFileBytes: 100_000, maxMessageFileBytes: 100_000,
+    })
+    const data = new Uint8Array(64_000)
+    const encode = new TextEncoder()
+    if (printable) data.set(encode.encode('VISIBLE_BINARY_PREFIX'), 0)
+    data.set(encode.encode('UNINSPECTED_BINARY_TAIL'), 63_900)
+    const attachment = await store.saveFile({ name: 'example.bin', mediaType: 'application/octet-stream', data })
+    const { ctx, requestBodies, paths } = await loopback('native', () => ({ text: 'Local reply' }), { store, cap: 512 })
+    const user = createUserMessage({
+      content: [{ type: 'file', attachment }, { type: 'text', text: 'Report only what was included.' }],
+      source: { kind: 'user' },
+    })
+    const result = await assemble(ctx, { provider, model: provider, messages: [user], maxTokens: 768 })
+    expect(result.message.content).toEqual([{ type: 'text', text: 'Local reply' }])
+    expect(paths).toEqual(['/api/chat'])
+    const body = JSON.stringify(requestBodies[0])
+    expect(body).toContain('binary preview: inspected bytes [0, 512) of 64000; remaining bytes not inspected')
+    expect(body).not.toContain('UNINSPECTED_BINARY_TAIL')
+    if (printable) expect(body).toContain('VISIBLE_BINARY_PREFIX')
+    else expect(body).toContain('No printable text extracted from this prefix')
+    expect((await store.readFile(attachment)).data).toEqual(data)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it.each([true, false])('uses local attachment pages only through the normal tool permission gate (%s)', async (allow) => {
   const root = await mkdtemp(join(tmpdir(), 'phoenix-local-attachment-tool-'))
   const config = { dshHome: root, maxFileBytes: 100_000, maxMessageFileBytes: 100_000 }

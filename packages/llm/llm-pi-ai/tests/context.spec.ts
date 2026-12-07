@@ -591,6 +591,31 @@ describe('pi-ai request context conversion', () => {
     expect(JSON.stringify((await run('openai', true)).messages)).not.toContain('read_attachment_page')
   })
 
+  it('does not apply local opaque binary accounting or prefixing to cloud or document projections', async () => {
+    const data = new Uint8Array(5_000)
+    data.set(new TextEncoder().encode('PRINTABLE_CLOUD_SUFFIX'), 4_970)
+    const opaque = fileRef({ bytes: data.byteLength, name: 'sample.BIN', mediaType: 'application/octet-stream' })
+    const document = fileRef({ bytes: data.byteLength, name: 'sample.pdf', mediaType: 'application/pdf' })
+    const input = (attachment: FileAttachmentRef, provider: string) => ({
+      ...request([createUserMessage({ source: { kind: 'user' }, content: [{ type: 'file', attachment }] })]),
+      provider,
+    })
+    const local = input(opaque, 'phoenix-local')
+    // Reuse the same block objects to catch cross-provider cached estimates.
+    const cloud = { ...local, provider: 'openai' }
+    expect(estimateGenerateOptionsTokens(local, 512)).toBeLessThan(estimateGenerateOptionsTokens(cloud, 512))
+    expect(estimateGenerateOptionsTokens(cloud, 512)).toBe(estimateGenerateOptionsTokens(cloud))
+    const pdf = input(document, 'phoenix-local')
+    expect(estimateGenerateOptionsTokens(pdf, 512)).toBe(estimateGenerateOptionsTokens(pdf))
+    const store = fileStore(async ref => ({ ref, data }))
+    const project = async (options: GenerateOptions) =>
+      (await toPiContext(options, store, undefined, undefined, undefined, 512)).messages[0]?.content
+    expect(await project(local)).toContain('remaining bytes not inspected')
+    expect(await project(local)).not.toContain('PRINTABLE_CLOUD_SUFFIX')
+    expect(await project(cloud)).toContain('PRINTABLE_CLOUD_SUFFIX')
+    expect(await project(pdf)).toContain('PRINTABLE_CLOUD_SUFFIX')
+  })
+
   it('leaves room for long previews after accounting for small text files and ignores binary size', () => {
     const message = createUserMessage({ source: { kind: 'user' }, content: [
       { type: 'file', attachment: fileRef({ bytes: 5_000, name: 'long.txt' }) },

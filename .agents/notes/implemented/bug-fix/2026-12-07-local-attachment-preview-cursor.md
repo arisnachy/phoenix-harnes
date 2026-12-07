@@ -19,3 +19,5 @@ Sending the entire original in the first prompt can overflow the local context. 
 ## Consequences
 
 The model can resume from the preview without guessing or gaining authority over another file. The request budget reserves the continuation only for qualifying active local uploads. The assembled headless example verifies the cursor and tool result using a synthetic transport with no network. This does not guarantee exhaustive review, increase the physical context window, change cloud routing, or remove the need for measured validation with a real model.
+
+Opaque `.bin` files labeled `application/octet-stream` use only a bounded printable prefix in local requests, not the total file size as prompt text. The receipt marks the uninspected bytes even when the prefix contains no printable text. The durable store still verifies the full attachment digest and length. PDF, Office, text, and cloud conversions retain their existing paths.

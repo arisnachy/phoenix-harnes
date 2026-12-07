@@ -77,18 +77,33 @@ function estimateToolsChars(tools: NonNullable<GenerateOptions['tools']>): numbe
 const READ_ATTACHMENT_PAGE = 'read_attachment_page'
 
 const CONTENT_BLOCKS_CHAR_CACHE = new WeakMap<object, number>()
-const CAPPED_CONTENT_BLOCKS_CHAR_CACHE = new WeakMap<object, { cap: number; chars: number }>()
+const CAPPED_CONTENT_BLOCKS_CHAR_CACHE = new WeakMap<object, { cap: number; local: boolean; chars: number }>()
 
 function usesBoundedTextPage(ref: FileAttachmentRef, cap: number | undefined): cap is number {
   return cap !== undefined && Number.isSafeInteger(cap) && cap >= 4
     && cap <= MAX_TEXT_ATTACHMENT_PAGE_BYTES && cap < ref.bytes && isTextFile(ref)
 }
 
-function estimateContentBlocksChars(blocks: readonly ContentBlock[], maxInlineFileBytes?: number): number {
+// Keep PDF, Office, and text on their established paths. Opaque .bin uploads
+// use only the printable fallback, which can operate on a bounded prefix.
+function usesBoundedBinaryPreview(ref: FileAttachmentRef, cap: number | undefined): cap is number {
+  return cap !== undefined && Number.isSafeInteger(cap) && cap >= 4 && cap <= 4_096 && cap < ref.bytes
+    && ref.mediaType.toLowerCase() === 'application/octet-stream' && /\.bin$/iu.test(ref.name ?? '')
+}
+
+function binaryPreviewNotice(cap: number, bytes: number): string {
+  return `[binary preview: inspected bytes [0, ${cap}) of ${bytes}; remaining bytes not inspected]\n`
+}
+
+const NO_BINARY_PREVIEW_TEXT = 'No printable text extracted from this prefix.'
+
+function estimateContentBlocksChars(
+  blocks: readonly ContentBlock[], maxInlineFileBytes?: number, local = false,
+): number {
   const capped = maxInlineFileBytes === undefined ? undefined : CAPPED_CONTENT_BLOCKS_CHAR_CACHE.get(blocks)
   const cached = maxInlineFileBytes === undefined
     ? CONTENT_BLOCKS_CHAR_CACHE.get(blocks)
-    : capped?.cap === maxInlineFileBytes ? capped.chars : undefined
+    : capped?.cap === maxInlineFileBytes && capped.local === local ? capped.chars : undefined
   if (cached !== undefined) return cached
   let chars = 0
   for (const block of blocks) {
@@ -107,6 +122,9 @@ function estimateContentBlocksChars(blocks: readonly ContentBlock[], maxInlineFi
           // Include the exact upper-bound wrapper and truncation receipt as well.
           chars += maxInlineFileBytes + filePreviewHeading(ref).length
             + `\n[file preview: ${filePreviewRange(maxInlineFileBytes, ref.bytes)}]\n`.length
+        } else if (local && usesBoundedBinaryPreview(ref, maxInlineFileBytes)) {
+          chars += filePreviewHeading(ref).length + binaryPreviewNotice(maxInlineFileBytes, ref.bytes).length
+            + Math.max(maxInlineFileBytes, NO_BINARY_PREVIEW_TEXT.length) + 1
         } else {
           chars += Math.min(ref.bytes, DEFAULT_MAX_INLINE_FILE_BYTES)
         }
@@ -116,14 +134,14 @@ function estimateContentBlocksChars(blocks: readonly ContentBlock[], maxInlineFi
         chars += block.name.length + block.arguments.length
         break
       case 'tool-result':
-        chars += estimateContentBlocksChars(block.content, maxInlineFileBytes)
+        chars += estimateContentBlocksChars(block.content, maxInlineFileBytes, local)
         break
       default:
         break
     }
   }
   if (maxInlineFileBytes === undefined) CONTENT_BLOCKS_CHAR_CACHE.set(blocks, chars)
-  else CAPPED_CONTENT_BLOCKS_CHAR_CACHE.set(blocks, { cap: maxInlineFileBytes, chars })
+  else CAPPED_CONTENT_BLOCKS_CHAR_CACHE.set(blocks, { cap: maxInlineFileBytes, local, chars })
   return chars
 }
 
@@ -169,7 +187,9 @@ export function resolvePhoenixLocalFilePreviewCap(
  */
 export function estimateGenerateOptionsTokens(options: GenerateOptions, maxInlineFileBytes?: number): number {
   let chars = options.system?.length ?? 0
-  for (const message of options.messages) chars += estimateContentBlocksChars(message.content, maxInlineFileBytes)
+  for (const message of options.messages) {
+    chars += estimateContentBlocksChars(message.content, maxInlineFileBytes, options.provider === 'phoenix-local')
+  }
   if (maxInlineFileBytes !== undefined && options.provider === 'phoenix-local') {
     const active = options.messages.findLast(isLocalObjective)
     if (active?.role === 'user' && active.source.kind === 'user') {
@@ -1014,6 +1034,7 @@ async function userContent(
   requestFiles: ReadonlyMap<AttachmentId, StoredFileAttachment>,
   maxInlineFileBytes: number,
   localPaging = false,
+  localBinaryPreview = false,
 ): Promise<string | (TextContent | ImageContent)[]> {
   const content: (TextContent | ImageContent)[] = []
   let fileIndex = 0
@@ -1043,6 +1064,20 @@ async function userContent(
             `pi-ai request file ${block.attachment.attachmentId} was not prepared.`,
             'INVALID_REQUEST',
           )
+        }
+        if (localBinaryPreview && usesBoundedBinaryPreview(block.attachment, maxInlineFileBytes)) {
+          // Keep the store's full digest/length verification. Only the bounded
+          // prefix is searched for printable text or sent as model content.
+          const extracted = projectFileContent(
+            block.attachment, stored.data.subarray(0, maxInlineFileBytes), maxInlineFileBytes,
+          )?.text
+          content.push({
+            type: 'text',
+            text: filePreviewHeading(block.attachment)
+              + (extracted ?? NO_BINARY_PREVIEW_TEXT) + '\n'
+              + binaryPreviewNotice(maxInlineFileBytes, stored.data.byteLength),
+          })
+          break
         }
         const name = safeFileName(block.attachment)
         let projection
@@ -1084,7 +1119,7 @@ async function userContent(
       }
       case 'tool-result':
         {
-          const nested = await userContent(block.content, requestImages, requestFiles, maxInlineFileBytes)
+          const nested = await userContent(block.content, requestImages, requestFiles, maxInlineFileBytes, false, localBinaryPreview)
           if (typeof nested === 'string') {
             if (nested.length > 0) content.push({ type: 'text', text: nested })
           } else {
@@ -1357,7 +1392,7 @@ async function toPiContextWithImages(
     // user role: text + tool results (each result becomes its own message).
     const regular = message.content.filter(block => block.type !== 'tool-result')
     const content = await userContent(regular, requestImages, requestFiles, maxInlineFileBytes,
-      offersLocalPaging && message === latestObjective && message.source.kind === 'user')
+      offersLocalPaging && message === latestObjective && message.source.kind === 'user', options.provider === 'phoenix-local')
     const results = message.content.filter((block): block is Extract<ContentBlock, { type: 'tool-result' }> => (
       block.type === 'tool-result'
     ))
@@ -1365,7 +1400,7 @@ async function toPiContextWithImages(
       messages.push({ role: 'user', content, timestamp: 0 })
     }
     for (const result of results) {
-      const resultContent = await userContent(result.content, requestImages, requestFiles, maxInlineFileBytes)
+      const resultContent = await userContent(result.content, requestImages, requestFiles, maxInlineFileBytes, false, options.provider === 'phoenix-local')
       messages.push({
         role: 'toolResult',
         toolCallId: result.toolCallId,
