@@ -293,3 +293,47 @@ test('discards a Phoenix benchmark if the selected model changed', async () => {
   }), /changed the selected model/)
   assert.equal(reads, 2)
 })
+
+test('the opt-in 280 record workload checks evidence across the pinned local window', async () => {
+  const selectedModelId = 'ollama:qwen-9b:latest'
+  const longInputs = []
+  const result = await benchmarkLocal({
+    baseURL: 'http://127.0.0.1:17842/v1', model: 'phoenix-local', verifyPhoenixContext: true,
+    extendedContext: true, repeats: 2,
+    fetcher: async (_url, options) => {
+      if (options.method === 'GET') return jsonResponse({selectedModelId, contextWindow: 8192, maxTokens: 512})
+      const {messages, stream} = JSON.parse(options.body)
+      assert.equal(options.headers['x-phoenix-local-model-id'], selectedModelId)
+      assert.equal(options.headers['x-phoenix-local-context-window'], '8192')
+      if (!stream) return jsonResponse({choices: []})
+      const input = messages.at(-1).content
+      if (!input.includes('Record 001:')) return streamResponse()
+      longInputs.push(input)
+      return streamResponse({text: 'PL-817 | MD-264 | FN-593', promptTokens: 6176})
+    },
+  })
+  assert.equal(result.longChat.recordCount, 280)
+  assert.equal(longInputs.length, 2)
+  for (const input of longInputs) {
+    assert.equal(input.match(/^Record \d+:/gmu)?.length, 280)
+    assert.match(input, /^Record 001:.*PL-817/mu)
+    assert.match(input, /^Record 140:.*MD-264/mu)
+    assert.match(input, /^Record 280:.*FN-593/mu)
+  }
+  assert.deepEqual(result.longChat.summary.contextEvidence, {passed: 2, attempted: 2})
+  assert.deepEqual(result.longChat.summary.promptTokens, {p50: 6176, p95: 6176})
+})
+
+test('the extended workload refuses to send inference below the verified operating window', async () => {
+  for (const verifyPhoenixContext of [true, false]) {
+    let posts = 0
+    await assert.rejects(benchmarkLocal({
+      baseURL: 'http://127.0.0.1:17842/v1', model: 'phoenix-local', verifyPhoenixContext, extendedContext: true,
+      fetcher: async (_url, options) => {
+        if (options.method === 'POST') posts++
+        return jsonResponse({selectedModelId:'ollama:qwen-9b:latest', contextWindow:4096, nativeContextWindow:262144, maxTokens:512})
+      },
+    }), /verified operating window|verify-phoenix-context/u)
+    assert.equal(posts, 0)
+  }
+})

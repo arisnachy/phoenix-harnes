@@ -180,6 +180,17 @@ function longPrompt() {
     + observations.join('\n')
 }
 
+function extendedLongPrompt() {
+  const records = Array.from({length: 280}, (_, index) => {
+    const number = String(index + 1).padStart(3, '0')
+    const marker = index === 0 ? LONG_CONTEXT_MARKERS[0]
+      : index === 139 ? LONG_CONTEXT_MARKERS[1] : index === 279 ? LONG_CONTEXT_MARKERS[2] : undefined
+    return 'Record ' + number + ': value ' + (index * 137 + 731) + ', reference ' + (index * 83 + 419) + '.'
+      + (marker === undefined ? '' : ' Code: ' + marker + '.')
+  })
+  return 'Read all observations. Only return the codes in records 001, 140, and 280, separated by vertical bars.\n' + records.join('\n')
+}
+
 function hasLongContextEvidence(text) {
   const codes = text.match(/\b[A-Z]{2}-[0-9]{3}\b/gu) ?? []
   return codes.length === LONG_CONTEXT_MARKERS.length && codes.every((code, index) => code === LONG_CONTEXT_MARKERS[index])
@@ -211,7 +222,7 @@ async function readPhoenixContext(base, fetcher) {
   }
 }
 
-export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, repeats = DEFAULT_REPEATS, profile = false, verifyPhoenixContext = false}) {
+export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, repeats = DEFAULT_REPEATS, profile = false, verifyPhoenixContext = false, extendedContext = false}) {
   const base = localEndpoint(baseURL)
   if (typeof model !== 'string' || !model.trim()) throw new Error('An exact installed model ID is required')
   if (!Number.isSafeInteger(repeats) || repeats < 2 || repeats > MAX_REPEATS) {
@@ -220,7 +231,12 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
   if (verifyPhoenixContext && (model !== 'phoenix-local' || profile)) {
     throw new Error('Phoenix context verification requires the phoenix-local model and a full benchmark')
   }
+  if (extendedContext && !verifyPhoenixContext) throw new Error('The extended workload requires --verify-phoenix-context')
   const before = verifyPhoenixContext ? await readPhoenixContext(base, fetcher) : null
+  // This floor is for the 280-record fixture only; never configure the model here.
+  if (extendedContext && (before?.contextWindow ?? 0) < 8192) {
+    throw new Error('The extended workload needs a verified operating window of at least 8192 tokens')
+  }
   const headers = {'content-type': 'application/json', ...(before === null
     ? (apiKey ? {authorization: 'Bearer ' + apiKey} : {})
     : {
@@ -318,7 +334,8 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
 
   const shortPrompt = 'Write a concise paragraph explaining why the sky appears blue.'
   const shortChat = await runProfile(shortPrompt)
-  const longChat = await runProfile(longPrompt(), true)
+  const longChat = {...await runProfile(extendedContext ? extendedLongPrompt() : longPrompt(), true),
+    recordCount: extendedContext ? 280 : 64}
 
   const tool = {type: 'function', function: {name: 'phoenix_probe', description: 'Return a synthetic test result', parameters: {type: 'object', properties: {value: {type: 'integer'}}, required: ['value'], additionalProperties: false}}}
   let toolRoundTrip = false
@@ -417,10 +434,12 @@ export async function profileLocalCapabilities({baseURL, model, apiKey, fetcher 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [baseURL, model] = process.argv.slice(2)
   try {
+    const extendedContext = process.argv.includes('--long-context-280')
     const options = {baseURL, model, apiKey: process.env.PHOENIX_LOCAL_BENCHMARK_KEY,
+      extendedContext, ...(extendedContext ? {repeats: 2} : {}),
       verifyPhoenixContext: process.argv.includes('--verify-phoenix-context')}
     const capabilities = process.argv.includes('--capabilities')
-    if (capabilities && options.verifyPhoenixContext) throw new Error('Run Phoenix context verification separately from capability probes')
+    if (capabilities && (options.verifyPhoenixContext || extendedContext)) throw new Error('Run Phoenix context verification separately from capability probes')
     const report = capabilities ? await profileLocalCapabilities(options) : await benchmarkLocal(options)
     console.log(JSON.stringify(report, null, 2))
   } catch (error) {
