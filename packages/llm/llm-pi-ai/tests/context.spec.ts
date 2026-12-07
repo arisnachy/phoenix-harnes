@@ -963,7 +963,19 @@ it('prioritizes the newly discovered schema over an older completed tool within 
 })
 
 
-it('projects the observed runtime and skill injection before admission while keeping authorization and discovery', () => {
+it('retains fitting runtime observations and tool catalogs even below 32K', () => {
+  const task = createUserMessage({ content: [{ type: 'text', text: 'Describe my runtime' }], source: { kind: 'user' } })
+  const observation = 'runtime inventory '.repeat(100)
+  const snapshot = createUserMessage({ content: [{ type: 'text', text: observation }],
+    source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt', form: 'snapshot', sections: [{ name: 'hardness:reality-context', text: observation }] } as never })
+  const options: GenerateOptions = { ...request([task, snapshot]), provider: 'phoenix-local', model: 'phoenix-local',
+    tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } }] }
+  const fit = fitPhoenixLocalTextTurn(options, 8192, 512)
+  expect(fit.options).toBe(options)
+  expect(fit.compacted).toBe(false)
+})
+
+it('projects the observed runtime and skill injection under actual context pressure while keeping authorization and discovery', () => {
   const task = createUserMessage({ content: [{ type: 'text', text: 'puedes navegar en internet?' }], source: { kind: 'user' } })
   const sections = [
     { name: 'hardness:reality-context', text: 'environment '.repeat(780) },
@@ -974,7 +986,7 @@ it('projects the observed runtime and skill injection before admission while kee
   ]
   const snapshot = createUserMessage({ content: [{ type: 'text', text: sections.map(section => section.text).join('\n') }],
     source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt', form: 'snapshot', sections } as never })
-  const catalog = createUserMessage({ content: [{ type: 'text', text: 'catalog '.repeat(2100) }],
+  const catalog = createUserMessage({ content: [{ type: 'text', text: 'catalog '.repeat(4500) }],
     source: { kind: 'skill-catalog', form: 'catalog', entries: Array.from({ length: 70 }, (_, i) => ({ name: 'skill-' + i, description: 'summary' })) } as never })
   const tools = ['tool_search', 'skill_search', 'web_search'].map(name => ({ name, description: 'Authorized capability', parameters: { type: 'object' } }))
   const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local', system: 'Keep the user intent and authorization.', messages: [task, snapshot, catalog], tools }
