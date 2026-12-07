@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
+import { companionFailure } from '../src/companion-local-policy.ts'
 import { retryFailedProactivityTasks } from '../src/proactivity-runtime.ts'
 
 describe('proactivity automatic retry', () => {
@@ -44,6 +45,29 @@ describe('proactivity automatic retry', () => {
 
     expect(execute).toHaveBeenCalledTimes(1)
     expect((await restarted.get('retryable'))?.status).toBe('completed')
+  })
+
+  it.each([
+    { error: companionFailure('error', '', 'PROVIDER_RESTRICTED'), retry: false },
+    { error: companionFailure('error', 'ECONNREFUSED'), retry: true },
+  ])('only requeues a local failure that can recover automatically: $retry', async ({ error, retry }) => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-09-13T16:00:00.000Z'))
+    const execute = vi.fn(async () => { throw new Error(error) })
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute })
+    const task = await engine.create({
+      title: 'Revisión sintética', instruction: 'Procesar contenido de prueba.',
+      runAt: '2026-09-13T15:00:00.000Z', executionPolicy: 'companion-local', delivery: 'work', createdBy: 'user',
+    })
+    await engine.runDue(new Date())
+    expect(await engine.get(task.id)).toMatchObject({ status: 'failed' })
+    vi.setSystemTime(new Date('2026-09-13T16:10:00.000Z'))
+    expect(await retryFailedProactivityTasks(engine)).toBe(retry ? 1 : 0)
+    expect(await engine.get(task.id)).toMatchObject({ status: retry ? 'scheduled' : 'failed' })
+    if (!retry) {
+      expect(await engine.resume(task.id)).toMatchObject({ status: 'scheduled' })
+    }
+    expect(execute).toHaveBeenCalledOnce()
   })
 
   it('does not undo a user pause made after the automatic retry scan', async () => {

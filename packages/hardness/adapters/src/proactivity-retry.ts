@@ -77,7 +77,7 @@ export async function retryFailedProactivityTasks(
     const recoverGreeting = task.executionPolicy === 'companion-local' && task.createdBy === 'user'
       && task.recurrence.kind === 'once' && task.preparationInstruction === undefined && companionGreeting(task.instruction) !== undefined
       && !task.history.some(row => row.status === 'completed' && row.phase === 'deliver')
-    if (!recoverGreeting && task.executionPolicy === 'companion-local' && /^Finix \[LOCAL_(?:DISABLED|INSTALL|MEMORY|CONTEXT|REFUSAL|ABORTED)\]/u.test(latest.error ?? '')) continue
+    if (!recoverGreeting && task.executionPolicy === 'companion-local' && /^Finix \[LOCAL_(?:DISABLED|INSTALL|MEMORY|CONTEXT|REFUSAL|ABORTED|ROUTE_BLOCKED)\]/u.test(latest.error ?? '')) continue
     const attempts = failedAttempts(task.history, latest)
     if (!recoverGreeting && attempts >= policy.maxAttempts) continue
     const finishedAt = Date.parse(latest.finishedAt)
