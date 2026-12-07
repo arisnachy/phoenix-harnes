@@ -383,7 +383,10 @@ async function forward(
       }
       const root = options.virtualCheckpointRoot
       const governor = root === undefined ? undefined : new VirtualMemoryGovernor({
-        ...(options.virtualMemory ?? { freeBytes: freemem, reserveBytes: Math.max(2 * 1024 ** 3, totalmem() * 0.1), sampleMs: 250 }),
+        ...(options.virtualMemory ?? {
+          freeBytes: freemem, reserveBytes: Math.max(2 * 1024 ** 3, totalmem() * 0.1), sampleMs: 250,
+          recoveryHeadroomBytes: 512 * 1024 ** 2,
+        }),
         maxRecoveries: 3,
         release: () => {
           releaseInference?.()

@@ -30,6 +30,15 @@ function editJournal(root: string, edit: (db: DatabaseSync) => void): void {
 }
 
 describe('virtual RAM checkpoint journal', () => {
+  it('waits for a recovery margin before readmitting the model', async () => {
+    let available = 4
+    const governor = new VirtualMemoryGovernor({
+      freeBytes: () => available, reserveBytes: 5, recoveryHeadroomBytes: 3, sampleMs: 1, maxRecoveries: 1,
+      release: () => { available = 6; setTimeout(() => { available = 9 }, 15) },
+      readmit: async () => { expect(available).toBe(9) },
+    })
+    await expect(governor.run(AbortSignal.timeout(1_000), async () => 'ok')).resolves.toBe('ok')
+  })
   it('reopens a durable checkpoint and continues without repeating a committed range', async () => {
     const root = await mkdtemp(join(tmpdir(), 'phoenix-virtual-ram-'))
     const key = 'a'.repeat(64)

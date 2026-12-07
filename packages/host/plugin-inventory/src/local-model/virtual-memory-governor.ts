@@ -4,6 +4,7 @@ import { LocalInferenceAdmissionError } from './inference-admission.ts'
 interface VirtualMemoryPolicy {
   freeBytes: () => number
   reserveBytes: number
+  recoveryHeadroomBytes?: number
   sampleMs: number
   maxRecoveries: number
   release: () => void
@@ -24,8 +25,9 @@ export class VirtualMemoryGovernor {
    * @returns The result of the successful attempt.
    */
   async run<T>(signal: AbortSignal, infer: (attempt: AbortSignal) => Promise<T>): Promise<T> {
-    const { freeBytes, reserveBytes, sampleMs, maxRecoveries, release, readmit } = this.policy
+    const { freeBytes, reserveBytes, recoveryHeadroomBytes = 0, sampleMs, maxRecoveries, release, readmit } = this.policy
     const pressure = (): boolean => !(freeBytes() >= reserveBytes)
+    const readmitFloor = reserveBytes + recoveryHeadroomBytes
     for (;;) {
       signal.throwIfAborted()
       if (!pressure()) {
@@ -50,7 +52,7 @@ export class VirtualMemoryGovernor {
       }
       this.#recoveries += 1
       await delay(sampleMs, undefined, { signal })
-      while (pressure()) await delay(sampleMs, undefined, { signal })
+      while (!(freeBytes() >= readmitFloor)) await delay(sampleMs, undefined, { signal })
       await readmit(signal)
     }
   }

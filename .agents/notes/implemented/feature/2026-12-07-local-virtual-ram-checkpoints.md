@@ -12,7 +12,7 @@ Long local document analysis can lose validated work when host memory falls belo
 
 The document executor plans one range at a time and checkpoints only after its evidence and bounded aggregate are valid. A client-held capability encrypts each page and checkpoint. One SQLite transaction commits the original range and next checkpoint. Resume authenticates source identity, model configuration, and committed ranges before processing the next page.
 
-The Host watches available physical memory during background inference for explicit document analysis. Pressure interrupts the active pass, releases the local inference lease, and waits for safe readmission. Only the interrupted pass is retried. A job shares one bounded recovery budget.
+The Host watches available physical memory during inference for explicit document analysis. Pressure interrupts the active pass and releases the local inference lease. Readmission waits for 512 MiB above the stop threshold to avoid retries during fluctuations around the reserve. Only the interrupted pass is retried. A job shares one bounded recovery budget.
 
 ## Alternatives considered
 
