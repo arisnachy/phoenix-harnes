@@ -630,8 +630,13 @@ export class PiAiAdapter extends LlmAdapter {
         : Math.max(estimatedMinimum, empiricalMinimum ?? 0)
       if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
         const ceiling = localModel.recoveryContextWindow ?? 32768
-        const required = workingMinimum !== undefined && workingMinimum > model.contextWindow
-          && workingMinimum <= ceiling ? workingMinimum : undefined
+        // 32K is the preferred local operating floor, not an invented
+        // allocation. The Host may admit a smaller verified request-sized window.
+        const preferredFloor = Math.min(32_768, ceiling)
+        const required = workingMinimum !== undefined && workingMinimum <= ceiling
+          && (workingMinimum > model.contextWindow
+            || (localModel.recoveryContextWindow !== undefined && model.contextWindow < preferredFloor))
+          ? workingMinimum : undefined
         const negotiated = required === undefined ? undefined
           : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
         options.signal?.throwIfAborted()
@@ -641,8 +646,11 @@ export class PiAiAdapter extends LlmAdapter {
           return
         }
       }
-      if (fitted.estimatedTokens > fitted.inputBudgetTokens
-        || (canNegotiate && workingMinimum !== undefined && workingMinimum > model.contextWindow)) {
+      // Cloud token estimates are advisory, not a provider rejection.
+      // Retain request fitting and the actual provider's context error/recovery
+      // path; never reject a cloud request solely on this character heuristic.
+      if (options.provider === 'phoenix-local' && (fitted.estimatedTokens > fitted.inputBudgetTokens
+        || (canNegotiate && workingMinimum !== undefined && workingMinimum > model.contextWindow))) {
         // Report aggregate request sizes only: useful for diagnosing residual
         // harness bloat without logging private instructions or tool contents.
         const projectedTokens = (request: GenerateOptions): number =>
