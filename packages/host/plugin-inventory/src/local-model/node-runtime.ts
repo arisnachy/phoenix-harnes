@@ -430,8 +430,26 @@ async function warmOllamaContext(
     deadline.throwIfAborted()
     if (freemem() < reserveNow()) throw new LocalModelRuntimeFault('context-recovery-memory-pressure', 'La RAM libre está por debajo de la reserva de seguridad.')
     const pressure = new AbortController()
+    const attemptSignal = AbortSignal.any([deadline, pressure.signal])
+    // Check committed memory independently of the physical reserve. Use at
+    // most one outstanding CIM read; do not spawn PowerShell on every RAM tick.
+    const monitorCommit = mappedProbe || mappedOllamaRunnerOptions(tag).use_mmap === true
+    if (monitorCommit && (await windowsCommitHeadroom(attemptSignal) ?? 0) < 2 * GiB) {
+      throw new LocalModelRuntimeFault('context-recovery-memory-pressure', 'No se confirmó el margen de memoria comprometida.')
+    }
+    let commitPending = false
+    let finished = false
+    let lastCommitSample = Date.now()
     const watch = setInterval(() => {
       if (freemem() < reserveNow()) pressure.abort()
+      if (!monitorCommit || commitPending || pressure.signal.aborted || Date.now() - lastCommitSample < 1500) return
+      commitPending = true
+      lastCommitSample = Date.now()
+      void windowsCommitHeadroom(attemptSignal).then(headroom => {
+        if (!finished && (headroom ?? 0) < 2 * GiB) pressure.abort()
+      }, () => {
+        if (!finished) pressure.abort()
+      }).finally(() => { commitPending = false })
     }, 250)
     watch.unref()
     try {
@@ -443,7 +461,7 @@ async function warmOllamaContext(
           options: { num_ctx: context, ...mappedOllamaRunnerOptions(tag, mappedProbe),
             ...(mappedProbe ? { num_predict: 16, temperature: 0 } : {}) },
           keep_alive: mappedProbe ? '30s' : '30m' }),
-        redirect: 'error', signal: AbortSignal.any([deadline, pressure.signal]),
+        redirect: 'error', signal: attemptSignal,
       })
       if (!load.ok) {
         await load.body?.cancel()
@@ -454,12 +472,14 @@ async function warmOllamaContext(
         || !result.message.content.trim())) {
         throw new LocalModelRuntimeFault('context-recovery-mapped-unverified', 'El motor no confirmó una inferencia válida con pesos mapeados.')
       }
+      if (monitorCommit && (await windowsCommitHeadroom(attemptSignal) ?? 0) < 2 * GiB) pressure.abort()
       if (pressure.signal.aborted || freemem() < reserveNow()) throw new LocalModelRuntimeFault('context-recovery-memory-pressure', 'La carga del modelo alcanzó la reserva de seguridad.')
     } catch (error) {
       deadline.throwIfAborted()
       if (pressure.signal.aborted) throw new LocalModelRuntimeFault('context-recovery-memory-pressure', 'La carga del modelo alcanzó la reserva de seguridad.')
       throw error
     } finally {
+      finished = true
       clearInterval(watch)
     }
     deadline.throwIfAborted()
