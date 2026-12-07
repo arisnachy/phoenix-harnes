@@ -220,6 +220,35 @@ describe('PiAiAdapter provider routing', () => {
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: { kind: 'stop' } }))
   }, 20_000)
 
+  it('distinguishes actual cold-load memory pressure from context overflow', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const initial = { selectedModelId: 'qwen-9b', contextWindow: 4096, maxTokens: 512,
+      recoveryContextWindow: 262144 }
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ 'phoenix-local': {
+        api: 'openai-completions', baseURL: server.url, headers: { Authorization: 'Bearer phoenix-local' },
+        compat: { maxTokensField: 'max_tokens', supportsStore: false },
+        models: [{ id: 'phoenix-local', contextWindow: 4096, maxTokens: 512 }],
+      } }),
+      resolveApiKey: () => Promise.resolve(undefined), resolveLocalModel: async () => initial,
+      negotiateLocalContext: async () => ({ ...initial, contextNegotiation: {
+        status: 'blocked', reason: 'context-recovery-memory-pressure', requested: 8192, freeRamBytes: 6783184896,
+      } }), auth: memoryAuth(),
+    })
+    const current = createUserMessage({ content: [{ type: 'text', text: 'hola' }], source: { kind: 'user' } })
+    const request = markAgentLoopRequest({ provider: 'phoenix-local', model: 'phoenix-local',
+      system: 'Preserve policy. '.repeat(700), messages: [current] })
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    const chunks = []
+    for await (const chunk of ctx.llm.stream(request)) chunks.push(chunk)
+    expect(server.paths).toEqual([])
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: expect.objectContaining({
+      kind: 'error', failure: expect.objectContaining({ code: 'LOCAL_MEMORY_PRESSURE' }),
+    }) }))
+  }, 20_000)
+
   it('refreshes and filters the advertised catalog without removing dispatchable models', async () => {
     let providers: Record<string, LlmPiAi.PiAiProviderProfile> = { deepseek: {} }
     const refreshModels = vi.fn(async (provider: string): Promise<readonly string[]> => {
