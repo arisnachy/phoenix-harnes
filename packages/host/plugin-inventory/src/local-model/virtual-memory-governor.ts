@@ -17,6 +17,7 @@ export class VirtualMemoryGovernor {
 
   constructor(private readonly policy: VirtualMemoryPolicy) {}
 
+  /** Number of pressure-triggered recoveries attempted across the current job. */
   get recoveries(): number { return this.#recoveries }
 
   /** Run one auxiliary inference under the job-wide recovery limit.

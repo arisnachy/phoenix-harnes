@@ -660,19 +660,14 @@ export class PiAiAdapter extends LlmAdapter {
             + ` RAM libre: ${(localNegotiation.freeRamBytes / 1024 ** 3).toFixed(2)} GiB.`
             + (localNegotiation.detail === undefined ? '' : ` ${localNegotiation.detail}`)
           : ''
-        const localDetails = options.provider === 'phoenix-local'
-          ? ` Desglose estimado: instrucciones ${projectedTokens({ ...fitted.options, messages: [], tools: [] })}`
-            + `, mensajes/contexto ${projectedTokens({ ...fitted.options, system: '', tools: [] })}`
-            + `, esquemas de herramientas ${projectedTokens({ ...fitted.options, system: '', messages: [] })}`
-            + ' tokens. No se ha cambiado de modelo ni eliminado el acceso autorizado a herramientas.' + negotiationDetail
-          : ''
+        const localDetails = ` Desglose estimado: instrucciones ${projectedTokens({ ...fitted.options, messages: [], tools: [] })}`
+          + `, mensajes/contexto ${projectedTokens({ ...fitted.options, system: '', tools: [] })}`
+          + `, esquemas de herramientas ${projectedTokens({ ...fitted.options, system: '', messages: [] })}`
+          + ' tokens. No se ha cambiado de modelo ni eliminado el acceso autorizado a herramientas.' + negotiationDetail
         throw new LlmError(
-          options.provider === 'phoenix-local'
-            ? `Phoenix Local: la solicitud requiere aproximadamente ${fitted.estimatedTokens} tokens de entrada. `
-              + `Phoenix dispone de ${fitted.inputBudgetTokens} tokens de entrada para este turno (ventana operativa de ${model.contextWindow}). `
-              + ` Mínimo operativo estimado para este turno: ${workingMinimum ?? 'no calculable'} tokens.` + localDetails
-            : `pi-ai request for "${model.id}" still needs ~${fitted.estimatedTokens} input tokens after context fitting; `
-              + `the safe input budget is ${fitted.inputBudgetTokens} tokens`,
+          `Phoenix Local: la solicitud requiere aproximadamente ${fitted.estimatedTokens} tokens de entrada. `
+            + `Phoenix dispone de ${fitted.inputBudgetTokens} tokens de entrada para este turno (ventana operativa de ${model.contextWindow}). `
+            + ` Mínimo operativo estimado para este turno: ${workingMinimum ?? 'no calculable'} tokens.` + localDetails,
           CONTEXT_WINDOW_EXCEEDED_CODE,
         )
       }
