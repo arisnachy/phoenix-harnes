@@ -3,6 +3,23 @@ import { companionGreeting, companionFailure } from '../src/companion-local-poli
 import { acquireExecutionAgent, createProactivityExecutor } from '../src/proactivity-runtime.ts'
 import { MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
 describe('Finix execution recovery', () => {
+  it('forwards cancellation into persisted session restoration and releases a late handle', async () => {
+    const controller = new AbortController()
+    const stop = new Error('mission cancelled while loading')
+    const dispose = vi.fn(async () => {})
+    const pending = Promise.withResolvers<{ agent: { id: string }; dispose: typeof dispose }>()
+    const resume = vi.fn(() => pending.promise)
+    const registry = { get: () => undefined, resume, roots: () => [], list: () => [] }
+    const result = acquireExecutionAgent(registry as never, 'finix-session', {
+      pollMs: 15_000, privateWorkProvider: 'spawn', privateWorkResultChars: 2_000,
+    }, controller.signal)
+    controller.abort(stop)
+    pending.resolve({ agent: { id: 'finix-session' }, dispose })
+    await expect(result).rejects.toBe(stop)
+    expect(resume).toHaveBeenCalledExactlyOnceWith({ resumeSessionId: 'finix-session', signal: controller.signal })
+    expect(dispose).toHaveBeenCalledOnce()
+  })
+
   it('defers when a persisted mission resumes a different workspace', async () => {
     const dispose = vi.fn(async () => {})
     const resume = vi.fn(async () => ({ agent: { id: 'unrelated-session' }, dispose }))

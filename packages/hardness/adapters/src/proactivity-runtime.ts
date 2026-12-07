@@ -118,13 +118,16 @@ interface ExecutionAgentLease {
  * @param agents Live/resumable registry.
  * @param targetAgentId Original selected session, when configured.
  * @param config Persisted-preset composition policy.
+ * @param signal Optional cancellation for the restoration of the persisted session.
  * @returns Owned agent lease.
  */
 export async function acquireExecutionAgent(
   agents: ProactivityAgentRegistry,
   targetAgentId: string | undefined,
   config: ProactivityRuntimeConfig,
+  signal?: AbortSignal,
 ): Promise<ExecutionAgentLease> {
+  signal?.throwIfAborted()
   if (targetAgentId !== undefined) {
     const exact = agents.get(targetAgentId as never)
     if (exact !== undefined) {
@@ -141,7 +144,13 @@ export async function acquireExecutionAgent(
       const handle = await agents.resume({
         resumeSessionId: targetAgentId as never,
         ...(config.composeResumedAgent === undefined ? {} : { setup: config.composeResumedAgent }),
+        ...(signal === undefined ? {} : { signal }),
       })
+      if (signal?.aborted === true) {
+        // The cancellation can arrive just as the factory returns ownership.
+        await handle.dispose()
+        signal.throwIfAborted()
+      }
       if (handle.agent.id !== targetAgentId) {
         // Never hand a persisted mission to a different workspace, even if
         // the resume factory returned a usable agent handle.
@@ -160,6 +169,7 @@ export async function acquireExecutionAgent(
         },
       }
     } catch (error: unknown) {
+      signal?.throwIfAborted()
       throw new ProactivityDeferredError(
         `scheduled task target "${targetAgentId}" is not live and could not be resumed: ${error instanceof Error ? error.message : String(error)}`,
       )
@@ -371,7 +381,7 @@ export function createProactivityExecutor(
       }
       if (companion && config.privateWorkProvider !== 'spawn') throw new ProactivityDeferredError('local companion requires the in-process spawn provider')
       if (companion && (!subagents?.getProvider('spawn')?.capabilities.toolFilter || !subagents.getProvider('spawn')?.capabilities.persona)) throw new ProactivityDeferredError('local companion requires tool filtering and persona support')
-      const lease = await acquireExecutionAgent(agents, input.task.targetAgentId, config)
+      const lease = await acquireExecutionAgent(agents, input.task.targetAgentId, config, input.signal)
       const parent = lease.agent
       const missionStillActive = (): boolean => input.task.missionScope === undefined
         || scheduledMissionScopeActive(parent.session, input.task.missionScope)
