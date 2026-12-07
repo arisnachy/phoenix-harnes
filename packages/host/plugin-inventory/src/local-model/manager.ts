@@ -312,6 +312,21 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
   }
 
+  // Background calibration is subordinate to the selected model. A second
+  // runner must not consume the RAM needed for the next conversational turn.
+  private canCalibrateUnselected(model: LocalModelCatalogEntry): boolean {
+    const selected = this.selectedModelMetadata()
+    if (selected === undefined || selected.id === model.id
+      || !this.persistent.installedModelIds.includes(selected.id)) return true
+    if ((selected.residentContextWindow ?? 0) > 0 || this.server !== undefined) return false
+    const free = this.dependencies.freeMemoryBytes()
+    const selectedBytes = Math.max(selected.sizeBytes, selected.estimatedRamBytes)
+    const candidateBytes = Math.max(model.sizeBytes, model.estimatedRamBytes)
+    return Number.isFinite(free) && Number.isFinite(selectedBytes) && selectedBytes > 0
+      && Number.isFinite(candidateBytes) && candidateBytes > 0
+      && free >= selectedBytes + candidateBytes + 2 * 1024 ** 3
+  }
+
   /** Reuse one durable profile per exact model/hardware, or explicitly recalibrate.
    * @param force - Explicit user request to rerun a completed calibration.
    * @param modelId - Expected selected model, if supplied by Settings.
@@ -341,6 +356,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       model = getLocalModel(modelId)
       if (model?.backend !== 'ollama') return this.snapshot()
     }
+    if (!selected && !this.canCalibrateUnselected(model)) return this.snapshot()
     // Read-only fingerprint checks do not fence ordinary inference. Recheck
     // the selected model and ownership after the await before any allocation.
     const key = await keyFor(model.ollamaModel).catch(() => undefined)
@@ -364,6 +380,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       || saved.stopReason === 'other-resident' || saved.stopReason === 'unverified' || saved.stopReason === 'budget'
       || !selected || this.dependencies.calibrateOllamaTools === undefined)) return this.snapshot()
     if (busy()) return busyResult()
+    if (!selected && !this.canCalibrateUnselected(model)) return this.snapshot()
     const controller = new AbortController()
     const settled = Promise.withResolvers<void>()
     this.contextCalibrationController = controller
