@@ -630,14 +630,18 @@ export class PiAiAdapter extends LlmAdapter {
           ? Math.min(estimatedMinimum, model.contextWindow) : estimatedMinimum
       if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
         const ceiling = localModel.recoveryContextWindow ?? 65_536
-        // 64K is the preferred local operating floor, not an invented
-        // allocation. The Host may admit a smaller verified request-sized window.
-        const preferredFloor = Math.min(65_536, ceiling)
+        // Capacity calibration owns the preferred 64K floor. A fitting,
+        // intact turn must not synchronously reload a warm runner just to
+        // probe that preference. Keep its complete cognitive prefix and let
+        // the host reuse the native prompt cache. Negotiate only if the actual
+        // request needs more space, fitting projected part of the context,
+        // or the Host has not verified enough resident capacity for a cold load.
         const originalInput = Math.ceil(estimateGenerateOptionsTokens(options) * 4 * (localModel.promptTokensPerChar ?? 1 / 3.5))
         const fullMinimum = minimumPhoenixLocalWorkingContext(originalInput, workingOutput, ceiling)
         const required = workingMinimum !== undefined && workingMinimum <= ceiling
-          && (workingMinimum > model.contextWindow || (fullMinimum ?? 0) > model.contextWindow
-            || (localModel.recoveryContextWindow !== undefined && model.contextWindow < preferredFloor))
+          && (workingMinimum > model.contextWindow
+            || (fitted.compacted && (fullMinimum ?? 0) > model.contextWindow)
+            || (localModel.recoveryContextWindow !== undefined && (localModel.residentContextWindow ?? 0) < workingMinimum))
           ? workingMinimum : undefined
         let negotiated = required === undefined ? undefined
           : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
