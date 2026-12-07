@@ -1,3 +1,4 @@
+import { applyLocalContextPreference } from './local-model/context-preference.js'
 /** Read-only Loader inventory plus trusted PHOENIX update and local-model controls. */
 
 import type { Context, FiberState } from '@phoenix-ai/cordis'
@@ -39,7 +40,7 @@ import type {} from '@phoenix-ai/dsh-agent'
 import { PluginEnablementStore } from './plugin-enablement.ts'
 import { readTelegramBotState, saveTelegramBot, removeTelegramBot, TelegramInbox } from './telegram-bot.ts'
 import { theOddsApiConnectorState, configureTheOddsApiConnector, disconnectTheOddsApiConnector } from './odds-api-connector.ts'
-import {sportsApiKeyStates,saveSportsApiKey,removeSportsApiKey,verifySportsApiKey} from './sports-api-connectors.ts'
+import { sportsApiKeyStates,saveSportsApiKey,removeSportsApiKey,verifySportsApiKey } from './sports-api-connectors.ts'
 import {
   BINANCE_AGENT_OS_SERVER_NAME,
   BINANCE_AGENT_OS_URL,
@@ -134,31 +135,40 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
     selectedModelId: snapshot.selectedModelId,
     installedModelIds: [...snapshot.installedModelIds],
     ...(snapshot.ollamaInstalledModelIds === undefined ? {} : { ollamaInstalledModelIds: [...snapshot.ollamaInstalledModelIds] }),
-    ...(snapshot.strataInstalledModelIds === undefined ? {} : {strataInstalledModelIds:[...snapshot.strataInstalledModelIds]}),
-    ...(snapshot.strataActive === undefined ? {} : {strataActive:snapshot.strataActive}),
+    ...(snapshot.strataInstalledModelIds === undefined ? {} : { strataInstalledModelIds:[...snapshot.strataInstalledModelIds] }),
+    ...(snapshot.strataActive === undefined ? {} : { strataActive:snapshot.strataActive }),
     thinking: snapshot.thinking ?? null,
+    ...(snapshot.contextPreferences === undefined ? {} : { contextPreferences: snapshot.contextPreferences }),
+    ...(snapshot.contextCalibration === undefined ? {} : { contextCalibration: snapshot.contextCalibration }),
+    ...(snapshot.calibratingContext === undefined ? {} : { calibratingContext: snapshot.calibratingContext }),
     ...(snapshot.thinkingCapabilities === undefined ? {} : { thinkingCapabilities: snapshot.thinkingCapabilities }),
     phase: snapshot.phase,
+    ...(snapshot.activeRequests === undefined ? {} : { activeRequests: snapshot.activeRequests }),
+    ...(snapshot.lastRequiredContext === undefined ? {} : { lastRequiredContext: snapshot.lastRequiredContext }),
     ...(snapshot.installation === undefined ? {} : { installation: { ...snapshot.installation } }),
     ...snapshot.progress === undefined ? {} : { progress: { ...snapshot.progress } },
     ...snapshot.error === undefined ? {} : { error: { ...snapshot.error } },
-    catalog: getLocalModelCatalog().map(model => ({
-      id: model.id,
-      displayName: model.displayName,
-      backend: model.backend,
-      sizeBytes: model.sizeBytes,
-      estimatedRamBytes: model.estimatedRamBytes,
-      contextWindow: model.contextWindow,
-      ...(model.nativeContextWindow === undefined ? {} : { nativeContextWindow: model.nativeContextWindow }),
-      ...(model.residentBytes === undefined ? {} : { residentBytes: model.residentBytes }),
-      ...(model.residentVramBytes === undefined ? {} : { residentVramBytes: model.residentVramBytes }),
-      ...(model.residentContextWindow === undefined ? {} : { residentContextWindow: model.residentContextWindow }),
-      ...(model.capabilities === undefined ? {} : { capabilities: [...model.capabilities] }),
-      ...(model.quantization === undefined ? {} : { quantization: model.quantization }),
-      ...(model.parameterSize === undefined ? {} : { parameterSize: model.parameterSize }),
-      maxTokens: model.maxTokens,
-      recommended: model.recommended,
-    })),
+    catalog: getLocalModelCatalog().map((entry) => {
+      const model = applyLocalContextPreference(entry.id === snapshot.selectedModelId && snapshot.calibratedContextWindow !== undefined
+        ? { ...entry, contextWindow: snapshot.calibratedContextWindow } : entry, snapshot.contextPreferences?.[entry.id])
+      return {
+        id: model.id,
+        displayName: model.displayName,
+        backend: model.backend,
+        sizeBytes: model.sizeBytes,
+        estimatedRamBytes: model.estimatedRamBytes,
+        contextWindow: model.contextWindow,
+        ...(model.nativeContextWindow === undefined ? {} : { nativeContextWindow: model.nativeContextWindow }),
+        ...(model.residentBytes === undefined ? {} : { residentBytes: model.residentBytes }),
+        ...(model.residentVramBytes === undefined ? {} : { residentVramBytes: model.residentVramBytes }),
+        ...(model.residentContextWindow === undefined ? {} : { residentContextWindow: model.residentContextWindow }),
+        ...(model.capabilities === undefined ? {} : { capabilities: [...model.capabilities] }),
+        ...(model.quantization === undefined ? {} : { quantization: model.quantization }),
+        ...(model.parameterSize === undefined ? {} : { parameterSize: model.parameterSize }),
+        maxTokens: model.maxTokens,
+        recommended: model.recommended,
+      }
+    }),
   }
 }
 
@@ -296,7 +306,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
 
   /** Reapply only exact, still-installed Loader identities after a staged restart. */
   private schedulePluginRestore(): void {
-    void this.pluginPreferences.list().then(async choices => {
+    void this.pluginPreferences.list().then(async (choices) => {
       for (const choice of choices) {
         try {
           const entry = this.ctx.loader.resolve(choice.entryId)
@@ -455,6 +465,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
     const current = local.snapshot()
     if (['installing', 'starting', 'stopping'].includes(current.phase)) return publicLocalSnapshot(current)
     await local.refreshCatalog()
+    await local.refreshContextCalibration?.()
     return publicLocalSnapshot(await local.refreshThinking())
   }
 
@@ -870,7 +881,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
    * @returns Redacted connector configuration outcome.
    */
   @Remote('configureTheOddsApi')
-  async configureTheOddsApi(request:{apiKey:string}):Promise<OddsApiConnectorState>{
+  async configureTheOddsApi(request:{ apiKey:string }):Promise<OddsApiConnectorState>{
     return configureTheOddsApiConnector(this.ctx,request.apiKey)
   }
 
@@ -1220,6 +1231,25 @@ export class PluginInventoryGateway extends TypertRemoteService {
   @Remote('setLocalModelThinking')
   async setLocalModelThinking(request: PhoenixLocalThinkingRequest): Promise<PhoenixLocalModelSnapshot> {
     return publicLocalSnapshot(await (await this.localModel).setThinking(request.thinking))
+  }
+
+  /** Explicit settings-only recalibration of the selected local model. */
+  @Remote('recalibrateLocalModelContext')
+  async recalibrateLocalModelContext(request: { modelId: string }): Promise<PhoenixLocalModelSnapshot> {
+    const local = await this.localModel
+    if (local.refreshContextCalibration === undefined) throw new Error('Context calibration is unavailable.')
+    return publicLocalSnapshot(await local.refreshContextCalibration(true, request.modelId))
+  }
+
+  /** Set a per-model context preference within the runtime's memory limits.
+   * @param request - Model identity and context preference.
+   * @returns Updated sanitized Phoenix Local state.
+   */
+  @Remote('setLocalModelContext')
+  async setLocalModelContext(request: { modelId: string; preference: 'auto' | 'max' | number }): Promise<PhoenixLocalModelSnapshot> {
+    const local = await this.localModel
+    if (local.setContextPreference === undefined) throw new Error('Context configuration is unavailable.')
+    return publicLocalSnapshot(await local.setContextPreference(request.modelId, request.preference))
   }
 
   /**

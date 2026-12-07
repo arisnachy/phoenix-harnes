@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-Phoenix Local 在调整请求之前刷新 Ollama 的实测上下文。已加载模型可继续使用当前分配的窗口，并根据可用物理内存和模型预估的 KV 缓存成本扩展窗口，上限为模型的原生窗口。代理为当前轮次请求足够的上下文，并在现有分配足够时复用它。
+Phoenix Local 在空闲时或收到手动请求后校准已连接的 Ollama 模型。它按模型摘要、运行时版本和硬件指纹保存窗口分配与短推理证据。设置界面显示原生上限、实测最大分配、当前可用窗口和单独的合成工作负载结果。默认请求当前物理内存可容纳的最大实测窗口。自适应模式按当前轮次调整窗口，自定义值限制窗口上限。短时内存压力可以降低实时窗口，持久化证据仍可用于后续恢复。
 
 用于当前 Cordis Loader 树与 PHOENIX stable 更新生命周期的 Host 诊断服务。`PluginInventoryGateway` 注册 `pluginInventory` Remote 命名空间。`pluginInventory/list` 仍是对非 group Loader 条目的只读即时投影；`pluginInventory/updateState` 暴露经过清理的仓库本地更新器状态；`pluginInventory/restartForUpdate` 只有在受信任状态恰好为 `ready` 且带有有效的已准备 target 时才接受重启请求。
 
@@ -15,6 +15,34 @@ Loader 清单每次调用都直接读取 `ctx.loader.entries()`，跳过结构�
 更新器状态位于 checkout 的 Git 目录中，不在 `$DSH_HOME`。Host 只按 checkout 根目录缓存解析出的 Git 控制目录；根目录的 `.git` 标记身份或指针内容变化、或标记消失时会使路径查找失效，而每次快照读取都会重新读取更新器 JSON。更新器会原子地替换这个 JSON 文档，Host 也会重试短暂的读取竞争。Host 桥只接受文档规定的更新状态词汇，限制自由文本字段长度，只接受完整的 40 字符 commit id，并且绝不允许浏览器提供激活 target。重启请求会绑定到分离 stable 更新器已经写入的精确 `ready` target，随后 Host 只会在该请求持久写入后安排自身退出。Host 退出之后，激活、rollback 与重新启动都由更新器进程负责。
 
 公开 payload 类型位于 `./types`，Typert 生成由 `./typert` 与 `./remote` 导出的 Host 和 Client Remote 产物。该服务仅供 Remote 使用，刻意不声明同进程 Cordis `Context` merge。Client 包通过显式的 [`api-remotes`](../../api/remotes/README.zh.md) 组合消费它，而不导入 Host 实现。
+
+## 三维解剖连接器
+
+连接器的三维解剖页面展示七项独立检测的本地能力。用户可授权 Host 安装各个组件。勾选表示检测到软件包，临床验证另行开展。Windows 安装隔离在 `%LOCALAPPDATA%\PHOENIX\anatomy`，无需读取 HealthIA 病历。
+
+- **3D Slicer + SlicerHeart：** 使用官方 WinGet 安装程序并验证扩展。
+- **MONAI + nnU-Net：** 使用独立的 Python 环境，各任务的模型权重单独管理。
+- **TotalSegmentator：** 只有满足资源要求才下载开放的 `total` 模型。其他任务可能需要许可证。
+- **Cornerstone3D + OHIF：** 安装 Cornerstone 库。OHIF 还需单独部署，并接入经授权的 PACS 或 DICOMweb。
+- **SimVascular / openCARP：** 检测官方外部或 WSL2 二进制文件。安装和生理模型运行由用户配置。
+- **Three.js + vtk.js：** 本地三维库提供实验性 GLB 查看器。体数据切割和网格验证需要额外步骤。
+
+更新程序 `update-phoenix.ps1` 和 `pnpm phoenix` 启动准备流程，界面保持可用。单项安装限于允许的组件 ID，并需要相应的本地资源、网络和许可证。
+
+在仓库根目录执行以下诊断命令。
+
+```powershell
+node .\\scripts\\phoenix-anatomy-auto.mjs --status
+node .\\scripts\\phoenix-anatomy-auto.mjs --install-component totalsegmentator
+node .\\scripts\\phoenix-anatomy-simulation.mjs doctor
+Get-Content "$env:LOCALAPPDATA\\PHOENIX\\anatomy\\install.log" -Tail 50
+```
+
+Kira 提供 `health_anatomy_connectors`、`health_anatomy_status` 和 `health_anatomy_prepare(component)`。检查实际安装的软件包、输出的 GLB 文件或仿真结果，以确认操作完成。临床验证、具体研究、患者隐私与其他教学模型分别管理。
+
+Host 通过本地 /api/tags 和 /api/show 获取 Ollama 模型并限制刷新频率。只有用户明确安装时才拉取缺失模型。删除模型需要单独确认。取消 Phoenix 关联会保留 Ollama 模型。运行上下文和输出上限取决于检测到的容量。
+
+聊天模型选择器可以用 `installedOnly: true` 调用 `setDefaultLocalModel`。该路径在关联前验证现有 Ollama 标签，拒绝缺失的托管模型，并且无需拉取模型权重。选择在整个 Host 范围内生效。
 
 ## 模型体验
 

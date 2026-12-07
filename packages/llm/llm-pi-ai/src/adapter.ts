@@ -74,7 +74,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { CODEX_PROVIDER } from './codex-live-catalog.ts'
 import { codexPlatformFallbackModel, isChatGptAccessJwt, isChatGptAccountJwt } from './codex-platform.ts'
 import { applyMondayCodexMembrane, normalizeCodexToolSchemas, recoverRejectedCodexFunctionSchema, scopeCodexToolsForPaint, normalizeOpenAiFunctionToolPayload, surfaceRejectedCodexSchemaEvent, requiresMondayCodexMembrane, requiresObjectRootFunctionSchemas } from './codex-tool-schema.ts'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
 import { toStreamChunks } from './stream.ts'
 import { isNonCodexRecoveryModel } from './provider-recovery.ts'
 
@@ -93,6 +93,13 @@ export interface PhoenixLocalModelMetadata {
   maxTokens: number
   /** Measured token density from the exact selected local backend. */
   promptTokensPerChar?: number
+  localToolCapacity?: { maxTools: number; maxSchemaChars: number }
+  /** Host-owned candidate ceiling, not a guarantee of current allocation. */
+  recoveryContextWindow?: number
+  /** Smallest tested passing representative local workload, not a universal guarantee. */
+  minimumWorkingContext?: number
+  /** Sanitized outcome of the Host's context allocation negotiation. */
+  contextNegotiation?: { status: 'blocked' | 'confirmed'; reason: string; requested: number; freeRamBytes: number; detail?: string }
 }
 
 /** Constructor options for {@link PiAiAdapter}: the two resolution hooks the plugin owns. */
@@ -134,6 +141,10 @@ export interface PiAiAdapterOptions {
   reasoningForModel?: (provider: string, model: string) => LlmModelReasoningInfo | undefined
   /** Resolve the live selection for the built-in loopback route. */
   resolveLocalModel?: (profile: ResolvedPiAiProviderProfile, signal?: AbortSignal) => Promise<PhoenixLocalModelMetadata | undefined>
+  /** Negotiate one larger local context before any generation is emitted. */
+  negotiateLocalContext?: (profile: ResolvedPiAiProviderProfile,
+    modelId: string, requiredContext: number,
+    signal?: AbortSignal) => Promise<PhoenixLocalModelMetadata | undefined>
   /** Resolve the optional durable attachment service at request time. */
   resolveAttachments?: () => AttachmentStore | undefined
   /**
@@ -412,7 +423,8 @@ export class PiAiAdapter extends LlmAdapter {
       id: model,
       name: resolvedModel.name,
       inputModalities: [...resolvedModel.input],
-      context: { contextWindow: localModel?.contextWindow ?? resolvedModel.contextWindow },
+      context: { contextWindow: localModel?.contextWindow ?? resolvedModel.contextWindow,
+        ...(localModel?.localToolCapacity === undefined ? {} : { localToolCapacity: localModel.localToolCapacity }) },
       ...configuredMaxTokens === undefined ? {} : { defaultMaxTokens: configuredMaxTokens },
       ...liveReasoning === undefined
         ? reasoningInfo(resolvedModel, defaultLevel)
@@ -451,6 +463,7 @@ export class PiAiAdapter extends LlmAdapter {
     recoveredSchema = false,
     recoveredModel = false,
     preparedLocalModel?: PhoenixLocalModelMetadata | null,
+    recoveredLocalContext = false,
   ): AsyncIterable<StreamChunk> {
     if (options.stop !== undefined) {
       throw new LlmError('llm-pi-ai does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
@@ -491,7 +504,13 @@ export class PiAiAdapter extends LlmAdapter {
     const localModelLookup = preparedLocalModel === undefined
       ? this.localModelFor(snapshot, options.provider, options.model, options.signal)
       : undefined
-    const localModel = localModelLookup === undefined ? preparedLocalModel : await localModelLookup
+    let localModel = localModelLookup === undefined ? preparedLocalModel : await localModelLookup
+    if (localModel == null && options.provider === 'phoenix-local' && this.config.negotiateLocalContext !== undefined) {
+      localModel = await this.localModelFor(snapshot, options.provider, options.model, options.signal)
+      if (localModel == null && profile.baseURL === 'http://127.0.0.1:17842/v1') {
+        throw new LlmError('Phoenix Local: el Host no confirmó el contexto operativo del modelo; no se sustituirá por un límite ficticio de 4096.', 'SERVER')
+      }
+    }
     const model = localModel == null
       ? descriptor
       : { ...descriptor, contextWindow: localModel.contextWindow, maxTokens: localModel.maxTokens }
@@ -594,22 +613,56 @@ export class PiAiAdapter extends LlmAdapter {
           textOnlyFallback: fitted.options.system !== options.system,
         }))
       }
-      if (fitted.estimatedTokens > fitted.inputBudgetTokens) {
+      let localNegotiation: PhoenixLocalModelMetadata['contextNegotiation']
+      const canNegotiate = localCompletions && localModel != null && this.config.negotiateLocalContext !== undefined
+      const agentDiscovery = localCompletions && options.tools?.some(tool => tool.name === 'tool_search' || tool.name === 'run_code') === true
+      const explicitShortReply = options.maxTokens !== undefined && options.maxTokens < model.maxTokens
+      const workingOutput = canNegotiate && !explicitShortReply
+        ? Math.max(desiredMaxOutput, agentDiscovery ? 2048 : 0) : desiredMaxOutput
+      // Size the actual scoped, fitted request, not the unbounded raw catalog.
+      // The working minimum is independent of both hardware admission and
+      // the model's architectural ceiling; never pretend a smaller one fits.
+      const estimatedMinimum = localCompletions
+        ? minimumPhoenixLocalWorkingContext(fitted.estimatedTokens, workingOutput) : undefined
+      // Only the local agent route uses the model-specific measured floor.
+      const empiricalMinimum = agentDiscovery ? localModel?.minimumWorkingContext : undefined
+      const workingMinimum = estimatedMinimum === undefined ? empiricalMinimum
+        : Math.max(estimatedMinimum, empiricalMinimum ?? 0)
+      if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
+        const ceiling = localModel.recoveryContextWindow ?? 32768
+        const required = workingMinimum !== undefined && workingMinimum > model.contextWindow
+          && workingMinimum <= ceiling ? workingMinimum : undefined
+        const negotiated = required === undefined ? undefined
+          : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
+        options.signal?.throwIfAborted()
+        if (negotiated?.selectedModelId === localModel.selectedModelId) localNegotiation = negotiated.contextNegotiation
+        if (negotiated?.selectedModelId === localModel.selectedModelId && negotiated.contextWindow > model.contextWindow) {
+          yield* this.streamWithSnapshot(options, snapshot, liveReasoning, recoveredSchema, recoveredModel, negotiated, true)
+          return
+        }
+      }
+      if (fitted.estimatedTokens > fitted.inputBudgetTokens
+        || (canNegotiate && workingMinimum !== undefined && workingMinimum > model.contextWindow)) {
         // Report aggregate request sizes only: useful for diagnosing residual
         // harness bloat without logging private instructions or tool contents.
         const projectedTokens = (request: GenerateOptions): number =>
           Math.ceil(estimateGenerateOptionsTokens(request) * 4 * (localModel?.promptTokensPerChar ?? 1 / 3.5))
+        const negotiationDetail = localNegotiation?.status === 'blocked'
+          ? ` Ampliación a ${localNegotiation.requested} rechazada por el Host: ${localNegotiation.reason}.`
+            + ` RAM libre: ${(localNegotiation.freeRamBytes / 1024 ** 3).toFixed(2)} GiB.`
+            + (localNegotiation.detail === undefined ? '' : ` ${localNegotiation.detail}`)
+          : ''
         const localDetails = options.provider === 'phoenix-local'
           ? ` Desglose estimado: instrucciones ${projectedTokens({ ...fitted.options, messages: [], tools: [] })}`
             + `, mensajes/contexto ${projectedTokens({ ...fitted.options, system: '', tools: [] })}`
             + `, esquemas de herramientas ${projectedTokens({ ...fitted.options, system: '', messages: [] })}`
-            + ' tokens. No se ha cambiado de modelo ni eliminado el acceso autorizado a herramientas.'
+            + ' tokens. No se ha cambiado de modelo ni eliminado el acceso autorizado a herramientas.' + negotiationDetail
           : ''
         throw new LlmError(
           options.provider === 'phoenix-local'
             ? `Phoenix Local: la solicitud requiere aproximadamente ${fitted.estimatedTokens} tokens de entrada. `
               + `Phoenix dispone de ${fitted.inputBudgetTokens} tokens de entrada para este turno (ventana operativa de ${model.contextWindow}). `
-              + 'Revisa el desglose para ver qué ocupa el contexto.' + localDetails
+              + ` Mínimo operativo estimado para este turno: ${workingMinimum ?? 'no calculable'} tokens.` + localDetails
             : `pi-ai request for "${model.id}" still needs ~${fitted.estimatedTokens} input tokens after context fitting; `
               + `the safe input budget is ${fitted.inputBudgetTokens} tokens`,
           CONTEXT_WINDOW_EXCEEDED_CODE,
@@ -649,7 +702,7 @@ export class PiAiAdapter extends LlmAdapter {
       if (options.provider === 'phoenix-local') {
         recordLocalOfferedTools(options, providerContext.tools?.map(tool => tool.name) ?? [])
       }
-      const auditLocalWire = options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT === '1'
+      const auditLocalWire = options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1'
       // Codex /fast selects a serving tier, not a model or reasoning level.
       const codexFast = options.provider === CODEX_PROVIDER && options.serviceTier === 'fast'
       const needsPayloadProjection = requiresFunctionSchemaProjection || codexWireReasoningEffort !== undefined
@@ -698,6 +751,8 @@ export class PiAiAdapter extends LlmAdapter {
         headers: {
           ...requestHeaders(profile.provider, profile.headers),
           ...localModel == null ? {} : { 'x-phoenix-local-model-id': localModel.selectedModelId },
+          ...(localCompletions && workingMinimum !== undefined && workingMinimum <= model.contextWindow
+            ? { 'x-phoenix-local-required-context': String(workingMinimum) } : {}),
           // Only Phoenix Local gets one native Ollama length continuation.
           // Keep explicit short caps (e.g. 64 tokens) authoritative; agent
           // defaults at model capability are eligible too.

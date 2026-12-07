@@ -10,8 +10,36 @@ import type {
 } from '@phoenix-ai/dsh-attachment'
 import { CallId, createMessage, createUserMessage, OFFLOADED_IMAGE_TEXT } from '@phoenix-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, Message } from '@phoenix-ai/dsh-llm'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, toPiContext } from '../src/context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalRecoveryContext, minimumPhoenixLocalWorkingContext, toPiContext } from '../src/context.ts'
 import { toPiAssistant } from '../src/replay.ts'
+
+describe('local recovery window sizing', () => {
+  it('computes the real Phoenix greeting floor independently of cold model admission', () => {
+    expect(minimumPhoenixLocalWorkingContext(3581, 2048)).toBe(8192)
+    expect(minimumPhoenixLocalWorkingContext(3581, 2048, 4096)).toBeUndefined()
+    expect(minimumPhoenixLocalWorkingContext(11702, 2048)).toBe(20480)
+    expect(minimumPhoenixLocalWorkingContext(1000, 512)).toBe(4096)
+  })
+
+  it('expands a small agent window for the full reply reserve without repeatedly growing a fitting context', () => {
+    expect(minimumPhoenixLocalRecoveryContext(1000, 2048, 4096, 262144)).toBe(8192)
+    expect(minimumPhoenixLocalRecoveryContext(1000, 2048, 8192, 262144)).toBeUndefined()
+    expect(minimumPhoenixLocalRecoveryContext(11702, 2048, 4096, 262144)).toBe(20480)
+  })
+  it('admits intermediate windows for any task without weakening reserves', () => {
+    expect(minimumPhoenixLocalRecoveryContext(5918, 2048, 4096)).toBe(12288)
+    expect(minimumPhoenixLocalRecoveryContext(3000, 512, 4096)).toBe(8192)
+    expect(minimumPhoenixLocalRecoveryContext(11702, 2048, 4096)).toBe(20480)
+    expect(minimumPhoenixLocalRecoveryContext(50000, 2048, 4096)).toBeUndefined()
+    expect(minimumPhoenixLocalRecoveryContext(5918, 2048, 32768)).toBeUndefined()
+    expect(minimumPhoenixLocalRecoveryContext(50000, 2048, 4096, 262144)).toBe(57344)
+    expect(minimumPhoenixLocalRecoveryContext(200000, 2048, 32768, 262144)).toBe(208896)
+    expect(minimumPhoenixLocalRecoveryContext(255000, 2048, 131072, 262144)).toBe(262144)
+    expect(minimumPhoenixLocalRecoveryContext(260000, 2048, 131072, 262144)).toBeUndefined()
+    expect(minimumPhoenixLocalRecoveryContext(200000, 2048, 32768, 131072)).toBeUndefined()
+    expect(minimumPhoenixLocalRecoveryContext(94000, 2048, 32768, 100700)).toBe(100700)
+  })
+})
 
 const ref: ImageAttachmentRef = {
   attachmentId: AttachmentId(`sha256:${'a'.repeat(64)}`),
@@ -84,29 +112,44 @@ function history(role: 'system' | 'assistant', content: ContentBlock[]): Message
   return createMessage({ role, content, source: { kind: 'plugin', plugin: 'test' } })
 }
 
-describe('Phoenix Local text-only small-model fallback', () => {
+describe('Phoenix Local capability-preserving context pressure', () => {
   const big = 'a'.repeat(400_000)
-  it('prevents the pi-ai fixed 4096-token reserve from shrinking a 768-token local reply to 1', () => {
+
+  it('keeps the original identity and reports overflow rather than denying agent capabilities', () => {
     const latest = user([{ type: 'text', text: 'hola' }])
     const options: GenerateOptions = {
-      ...request([latest]),
-      provider: 'phoenix-local',
-      model: 'phoenix-local',
-      system: 'Kira persona with lots of tools and instructions. '.repeat(850),
-      tools: [],
+      ...request([latest]), provider: 'phoenix-local', model: 'phoenix-local',
+      system: big,
     }
-    // The old scaled reserve (2048 at 16K) admitted this nearly-full
-    // prompt, but pi-ai subsequently kept another fixed 4096 and clamped
-    // max_tokens independently, sometimes down to 1.
-    const oldFit = fitGenerateOptionsToContext(options, 16_384, 768)
-    expect(oldFit.compacted).toBe(false)
     const fitted = fitPhoenixLocalTextTurn(options, 16_384, 768)
-    expect(fitted.compacted).toBe(true)
-    expect(fitted.options.messages).toEqual([latest])
+    expect(fitted.estimatedTokens).toBeGreaterThan(fitted.inputBudgetTokens)
+    expect(fitted.options.system).toBe(big)
+    expect(fitted.options.tools?.map(tool => tool.name)).toEqual(['lookup'])
+    expect(fitted.options.messages.at(-1)).toBe(latest)
+  })
+
+  it('does not silently discard the discovery gateway when the original instructions overflow', () => {
+    const latest = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Busca en mi memoria' }] })
+    const options: GenerateOptions = {
+      ...request([latest]), provider: 'phoenix-local', model: 'phoenix-local', system: big,
+      tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } }],
+    }
+    const fitted = fitPhoenixLocalTextTurn(options, 4096, 512)
+    expect(fitted.estimatedTokens).toBeGreaterThan(fitted.inputBudgetTokens)
+    expect(fitted.options.system).toBe(big)
+    expect(fitted.options.tools?.map(tool => tool.name)).toEqual(['tool_search'])
+    expect(fitted.options.messages.at(-1)).toBe(latest)
+  })
+
+  it('preserves explicitly tool-free instructions instead of substituting a different assistant', () => {
+    const latest = user([{ type: 'text', text: 'hola' }])
+    const options: GenerateOptions = {
+      ...request([latest]), provider: 'phoenix-local', model: 'phoenix-local', system: big, tools: [],
+    }
+    const fitted = fitPhoenixLocalTextTurn(options, 4096, 512)
+    expect(fitted.estimatedTokens).toBeGreaterThan(fitted.inputBudgetTokens)
+    expect(fitted.options.system).toBe(big)
     expect(fitted.options.tools).toEqual([])
-    expect(fitted.estimatedTokens).toBeLessThan(fitted.inputBudgetTokens)
-    expect(fitted.inputBudgetTokens).toBe(11_008)
-    expect(options.system?.length).toBeGreaterThan(30_000)
   })
 
   it('does not discard tools or persona when local input has ample reply room', () => {
@@ -132,74 +175,6 @@ describe('Phoenix Local text-only small-model fallback', () => {
     expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
     expect(fitted.inputBudgetTokens).toBe(1_792)
     expect(fitted.compacted).toBe(false)
-  })
-
-  it('keeps a latest text request above the optional-history cap when the local envelope still fits it', () => {
-    const latest = user([{ type: 'text', text: 'z'.repeat(6_000) }])
-    const options: GenerateOptions = {
-      ...request([latest]),
-      provider: 'phoenix-local',
-      model: 'phoenix-local',
-      system: 'Phoenix agent instructions and tool catalog. '.repeat(2_000),
-      tools: [],
-    }
-
-    const fitted = fitPhoenixLocalTextTurn(options, 16_384, 768)
-
-    expect(fitted.compacted).toBe(true)
-    expect(fitted.options.messages).toEqual([latest])
-    expect(fitted.estimatedTokens).toBeGreaterThan(1_024)
-    expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
-  })
-
-  it('lets Qwen answer hola despite 100k tokens of global instructions', () => {
-    const latest = user([{ type: 'text', text: 'hola' }])
-    const options: GenerateOptions = {
-      ...request([latest]),
-      provider: 'phoenix-local',
-      model: 'phoenix-local',
-      system: big,
-    }
-    const normal = fitGenerateOptionsToContext(options, 4096, 256)
-    expect(normal.estimatedTokens).toBeGreaterThan(100_000)
-    const fitted = fitPhoenixLocalTextTurn(options, 16_384, 256)
-    expect(fitted.estimatedTokens).toBeLessThan(fitted.inputBudgetTokens)
-    expect(fitted.options.messages).toEqual([latest])
-    expect(fitted.options.tools).toEqual([])
-    expect(fitted.options.system?.length).toBeLessThan(700)
-    expect(fitted.compacted).toBe(true)
-    expect(options.system).toBe(big)
-    expect(options.tools?.length).toBe(1)
-  })
-
-  it('leaves headroom by dropping long prior text from a small local turn', () => {
-    const older = user([{ type: 'text', text: 'z'.repeat(15_000) }])
-    const latest = user([{ type: 'text', text: 'hola' }])
-    const options: GenerateOptions = {
-      ...request([older, latest]),
-      system: 'global'.repeat(50_000),
-      provider: 'phoenix-local',
-      model: 'phoenix-local',
-    }
-    const fitted = fitPhoenixLocalTextTurn(options, 16_384, 256)
-    expect(fitted.estimatedTokens).toBeLessThanOrEqual(1_024)
-    expect(fitted.options.messages).toEqual([latest])
-    expect(fitted.options.tools).toEqual([])
-  })
-
-  it('retains the original latest user message and only bounded prior chat', () => {
-    const previous = user([{ type: 'text', text: 'Qué tal' }])
-    const assistant = history('assistant', [{ type: 'text', text: 'Bien' }])
-    const last = user([{ type: 'text', text: 'hola' }])
-    const options: GenerateOptions = {
-      ...request([previous, assistant, last]),
-      provider: 'phoenix-local',
-      model: 'phoenix-local',
-      system: big,
-    }
-    const fitted = fitPhoenixLocalTextTurn(options, 16_384, 256)
-    expect(fitted.options.messages).toEqual([previous, assistant, last])
-    expect(fitted.options.messages.at(-1)).toBe(last)
   })
 
   it('does not discard in-flight tool cycles to hide a context failure', () => {
@@ -850,24 +825,24 @@ describe('Phoenix Local agent discovery context', () => {
 })
 
 it('fits a 16K local agent request with a large observed inventory without dropping the active request or policies', () => {
-  const current = createUserMessage({ content: [{type:'text',text:'¿Puedes revisar mi correo?'}], source: {kind:'user'} })
-  const sections = [{name:'hardness:humanos-self-model',text:'inventory '.repeat(20000)},{name:'approval:policy',text:'External writes require approval.'}]
-  const snapshot = createUserMessage({content:[{type:'text',text:sections.map(section => section.text).join('\n')}],source:{kind:'plugin',plugin:'@phoenix-ai/dsh-system-prompt',form:'snapshot',sections} as never})
-  const options: GenerateOptions = { provider:'phoenix-local', model:'phoenix-local', system:'Keep the user task and authorized tools.', messages:[current,snapshot], tools:[{name:'tool_search',description:'Discover authorized tools',parameters:{type:'object'}}] }
+  const current = createUserMessage({ content: [{ type:'text',text:'¿Puedes revisar mi correo?' }], source: { kind:'user' } })
+  const sections = [{ name:'hardness:humanos-self-model',text:'inventory '.repeat(20000) },{ name:'approval:policy',text:'External writes require approval.' }]
+  const snapshot = createUserMessage({ content:[{ type:'text',text:sections.map(section => section.text).join('\n') }],source:{ kind:'plugin',plugin:'@phoenix-ai/dsh-system-prompt',form:'snapshot',sections } as never })
+  const options: GenerateOptions = { provider:'phoenix-local', model:'phoenix-local', system:'Keep the user task and authorized tools.', messages:[current,snapshot], tools:[{ name:'tool_search',description:'Discover authorized tools',parameters:{ type:'object' } }] }
   const fitted = fitPhoenixLocalTextTurn(options,16384,2560)
   expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
   expect(fitted.options.messages[0]).toEqual(current)
   expect(JSON.stringify(fitted.options.messages.map(message => message.content))).toContain('External writes require approval.')
   expect(fitted.options.tools?.some(tool => tool.name === 'tool_search')).toBe(true)
-  expect(snapshot.content[0]).toMatchObject({type:'text',text:sections.map(section => section.text).join('\n')})
+  expect(snapshot.content[0]).toMatchObject({ type:'text',text:sections.map(section => section.text).join('\n') })
 })
 
 it('preserves argument names and literal JSON values when compacting tool schemas', () => {
-  const message = createUserMessage({content:[{type:'text',text:'edit the description'}],source:{kind:'user'}})
-  const parameters = {type:'object',description:'x'.repeat(50000),properties:{description:{type:'string'},title:{type:'string'},payload:{type:'object',const:{description:'retain this'},default:{title:'retain this too'}}},required:['description','title']}
-  const options: GenerateOptions = {provider:'phoenix-local',model:'phoenix-local',messages:[message],tools:[{name:'edit',description:'edit',parameters}]}
+  const message = createUserMessage({ content:[{ type:'text',text:'edit the description' }],source:{ kind:'user' } })
+  const parameters = { type:'object',description:'x'.repeat(50000),properties:{ description:{ type:'string' },title:{ type:'string' },payload:{ type:'object',const:{ description:'retain this' },default:{ title:'retain this too' } } },required:['description','title'] }
+  const options: GenerateOptions = { provider:'phoenix-local',model:'phoenix-local',messages:[message],tools:[{ name:'edit',description:'edit',parameters }] }
   const fitted = fitGenerateOptionsToContext(options,8192,512)
-  expect(fitted.options.tools?.[0]?.parameters).toEqual({type:'object',properties:parameters.properties,required:parameters.required})
+  expect(fitted.options.tools?.[0]?.parameters).toEqual({ type:'object',properties:parameters.properties,required:parameters.required })
   expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
 })
 

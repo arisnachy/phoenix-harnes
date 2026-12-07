@@ -1,12 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
-import { planLocalOllamaResources, retainResidentContext } from '../src/local-model/resource-plan.js'
+import { admitOllamaGpuContext, planLocalOllamaResources, retainResidentContext } from '../src/local-model/resource-plan.js'
 
 const GiB = 1024 ** 3
 const model = getLocalModel('qwen3.5-2b-ollama-q4-k-m')!
 const resident = { ...model, contextWindow: 16_384, residentContextWindow: 16_384, residentBytes: 4 * GiB, residentVramBytes: 2 * GiB }
 
 describe('local resource plan', () => {
+  it('admits independently measured dedicated GPU capacity without summing devices or bypassing host reserve', () => {
+    expect(admitOllamaGpuContext(4096, 262144, 1.6 * GiB, 4 * GiB, [10 * GiB], undefined, 32768)).toBeGreaterThan(131072)
+    expect(admitOllamaGpuContext(4096, 262144, 1.6 * GiB, GiB, [10 * GiB], undefined, 32768)).toBe(4096)
+    expect(admitOllamaGpuContext(4096, 262144, 1.6 * GiB, 4 * GiB, [], undefined, 32768)).toBe(4096)
+    expect(admitOllamaGpuContext(4096, 262144, 1.6 * GiB, 4 * GiB, [4 * GiB, 4 * GiB], undefined, 32768))
+      .toBe(admitOllamaGpuContext(4096, 262144, 1.6 * GiB, 4 * GiB, [4 * GiB], undefined, 32768))
+    const onDevice = { residentBytes: 2 * GiB, residentVramBytes: 2 * GiB, residentContextWindow: 4096 }
+    expect(admitOllamaGpuContext(4096, 262144, 1.6 * GiB, 4 * GiB, [10 * GiB], onDevice, 32768)).toBe(262144)
+  })
   it('reuses an admitted resident allocation without forcing GPU placement', () => {
     expect(planLocalOllamaResources(resident, 5000, 12 * GiB, 32 * GiB)).toEqual({
       contextTokens: 16_384, keepAlive: '30m',
@@ -18,6 +27,12 @@ describe('local resource plan', () => {
     })
     expect(planLocalOllamaResources(resident, 5000, 4 * GiB, 32 * GiB).keepAlive).toBe('10m')
   })
+  it('honors the highest admitted target until memory pressure requires a smaller window', () => {
+    const preferred = { ...resident, contextWindow: 65536, preferredContextWindow: 65536 }
+    expect(planLocalOllamaResources(preferred, 5000, 3.5 * GiB, 32 * GiB).contextTokens).toBe(65536)
+    expect(planLocalOllamaResources(preferred, 5000, GiB, 32 * GiB).contextTokens).toBe(16384)
+  })
+
   it('does not reuse an allocation beyond the admitted cap or without residency evidence', () => {
     expect(planLocalOllamaResources({ ...resident, contextWindow: 8192 }, 5000, 12 * GiB, 32 * GiB).contextTokens).toBe(8192)
     expect(planLocalOllamaResources({ ...resident, residentBytes: 0 }, 5000, 12 * GiB, 32 * GiB).contextTokens).toBe(8192)

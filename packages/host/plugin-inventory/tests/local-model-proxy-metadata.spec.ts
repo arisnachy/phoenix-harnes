@@ -75,6 +75,32 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     await expect(response.json()).resolves.toMatchObject({ selectedModelId: QWEN_ID, contextWindow: 12_288 })
   })
 
+  it('negotiates a larger context only for the authenticated exact selected model', async () => {
+    const model = getLocalModel(QWEN_ID)!
+    const manager = runtimeManager(QWEN_ID, async () => { throw new Error('Unexpected generic startup') })
+    let contextWindow = 4096
+    let calls = 0
+    manager.selectedModelMetadata = () => ({ ...model, contextWindow })
+    manager.negotiateOllamaContext = async (id, minimum) => {
+      expect(id).toBe(QWEN_ID)
+      expect(minimum).toBe(16384)
+      calls++
+      contextWindow = minimum
+      return { status: 'confirmed', reason: 'resident-verified', requested: minimum,
+        freeRamBytes: 5_000_000_000, phase: 'ready', mode: 'on-demand', linked: true }
+    }
+    const proxy = await startProxy(manager)
+    const url = `http://127.0.0.1:${port(proxy)}/v1${PHOENIX_LOCAL_METADATA_PATH}?required_context=16384`
+    const headers = { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION, [PHOENIX_LOCAL_MODEL_HEADER]: QWEN_ID }
+    expect((await fetch(url, { method: 'POST' })).status).toBe(401)
+    expect((await fetch(url, { method: 'POST', headers: { ...headers, [PHOENIX_LOCAL_MODEL_HEADER]: GEMMA_ID } })).status).toBe(409)
+    const response = await fetch(url, { method: 'POST', headers })
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toMatchObject({ selectedModelId: QWEN_ID, contextWindow: 16384,
+      contextNegotiation: { status: 'confirmed', reason: 'resident-verified' } })
+    expect(calls).toBe(1)
+  })
+
   it('returns selected model metadata without starting the backend', async () => {
     let startCalls = 0
     const proxy = await startProxy(runtimeManager(QWEN_ID, async () => {

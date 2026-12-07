@@ -28,9 +28,46 @@ export function planLocalOllamaResources(
     && resident >= minimum && resident <= ceiling
     && (model.residentBytes ?? 0) > 0
   return {
-    contextTokens: reuse ? resident : minimum,
+    contextTokens: !pressure && model.preferredContextWindow !== undefined
+      ? Math.max(minimum, Math.min(ceiling, model.preferredContextWindow))
+      : reuse ? resident : minimum,
     keepAlive: pressure ? '2m' : moderate ? '10m' : '30m',
   }
+}
+
+/** Extend an Ollama admission using measured dedicated GPU memory, not a sum
+ * of unrelated memory pools. Ollama still owns device placement and allocation.
+ * @param cpuContext - Existing RAM/residency-based admission.
+ * @param nativeContext - Model-reported architecture maximum.
+ * @param weights - Exact installed model artifact bytes.
+ * @param freeRam - OS free host memory.
+ * @param freeGpuBytes - Independent NVIDIA device free-memory measurements.
+ * @param resident - Exact model's Ollama residency observation.
+ * @param kvBytesPerToken - Model-specific conservative KV estimate.
+ * @returns Bounded context candidate, not a claim of actual allocation.
+ */
+export function admitOllamaGpuContext(
+  cpuContext: number, nativeContext: number | undefined, weights: number, freeRam: number,
+  freeGpuBytes: readonly number[], resident: Pick<LocalModelCatalogEntry, 'residentBytes' | 'residentVramBytes' | 'residentContextWindow'> | undefined,
+  kvBytesPerToken?: number,
+): number {
+  if (nativeContext === undefined || !Number.isSafeInteger(nativeContext) || nativeContext <= 0
+    || !Number.isFinite(freeRam) || freeRam < 2 * GiB
+    || !Number.isFinite(weights) || weights <= 0
+    || freeGpuBytes.length === 0 || freeGpuBytes.some(bytes => !Number.isFinite(bytes) || bytes < 0)) return cpuContext
+  const perToken = kvBytesPerToken !== undefined && Number.isFinite(kvBytesPerToken) && kvBytesPerToken > 0
+    ? Math.max(32_768, kvBytesPerToken) : 512 * 1024
+  // Use only a single device's free VRAM; never add VRAM to free RAM.
+  const gpu = Math.max(...freeGpuBytes)
+  const reserve = Math.max(GiB, Math.ceil(gpu * 0.15))
+  const cold = Math.floor(Math.max(0, gpu - reserve - Math.ceil(weights * 1.15) - GiB) / perToken / 4096) * 4096
+  const loaded = resident?.residentContextWindow
+  // Only a single measured NVIDIA device plus wholly GPU-resident weights can
+  // justify incremental growth without charging the weights twice.
+  const increment = freeGpuBytes.length === 1 && loaded !== undefined && Number.isSafeInteger(loaded) && loaded > 0
+    && (resident?.residentBytes ?? 0) > 0 && resident?.residentVramBytes === resident?.residentBytes
+    ? loaded + Math.floor(Math.max(0, gpu - reserve) / perToken / 4096) * 4096 : 0
+  return Math.max(cpuContext, Math.min(nativeContext, Math.max(cold, increment)))
 }
 
 /** Admit an Ollama context using the measured allocation and available RAM.
@@ -64,4 +101,44 @@ export function retainResidentContext(
   const headroom = Math.max(0, freeRamBytes - reserve)
   const growth = perToken === undefined ? 0 : Math.floor(headroom / perToken / 4096) * 4096
   return Math.max(coldContext, Math.min(nativeContext, window + growth))
+}
+
+/** Extend a measured CPU-only allocation by incremental KV cost instead of
+ * charging its already resident weights a second time. Unknown geometry is
+ * never interpreted as free capacity; the same live RAM reserve still applies.
+ * @param model - Exact selected Ollama catalog and resident observation.
+ * @param free - Fresh available RAM in bytes.
+ * @param total - Total physical host RAM in bytes.
+ * @returns Additional admitted window, or zero when evidence is insufficient.
+ */
+export function admitMeasuredCpuGrowth(model: LocalModelCatalogEntry, free: number, total: number): number {
+  if (model.backend !== 'ollama' || model.residentVramBytes !== 0
+    || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0
+    || !Number.isSafeInteger(model.residentContextWindow) || !Number.isSafeInteger(model.nativeContextWindow)
+    || !Number.isFinite(model.residentBytes) || (model.residentBytes ?? 0) <= 0
+    || !Number.isFinite(model.kvBytesPerToken) || (model.kvBytesPerToken ?? 0) <= 0) return 0
+  const resident = model.residentContextWindow ?? 0
+  const native = model.nativeContextWindow ?? 0
+  if (resident < 4096 || resident > native) return 0
+  const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
+  if (free < reserve) return 0
+  const perToken = Math.max(32768, model.kvBytesPerToken ?? 0)
+  const growth = Math.floor(Math.max(0, free - reserve - 256 * 1024 ** 2) / perToken / 4096) * 4096
+  return Math.min(native, resident + growth)
+}
+
+/** Allow one small cold-start probe only if estimated weights, startup margin
+ * and the existing host reserve all fit. A probe is not a large-context grant.
+ * @param model - Exact installed model metadata.
+ * @param free - Available host RAM in bytes.
+ * @param total - Total physical host RAM in bytes.
+ * @returns Whether a 4096-token bootstrap may be attempted.
+ */
+export function canBootstrapOllamaContext(model: LocalModelCatalogEntry, free: number, total: number): boolean {
+  if (model.backend !== 'ollama' || (model.nativeContextWindow ?? 0) < 4096
+    || model.residentContextWindow !== undefined || model.residentBytes !== undefined
+    || !Number.isFinite(model.sizeBytes) || model.sizeBytes <= 0
+    || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0 || free > total) return false
+  const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
+  return free >= reserve + Math.ceil(model.sizeBytes * 1.15) + 1_000_000_000
 }

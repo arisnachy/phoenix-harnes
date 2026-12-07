@@ -31,7 +31,6 @@ const MAX_RESPONSE_RESERVE_TOKENS = 4096
 const PRESSURE_TOOL_DESCRIPTION_MAX_CHARS = 160
 const PRESSURE_SKILL_CATALOG_MAX_CHARS = 12_000
 /** Bound optional conversation history in the text-only fallback. */
-const LOCAL_LITE_HISTORY_BUDGET_TOKENS = 1_024
 const SCHEMA_DECORATION_KEYS = new Set([
   'description',
   'title',
@@ -404,35 +403,9 @@ export function fitGenerateOptionsToContext(
     compacted: true,
   }
 }
-/**
- * A 2B, 4K-window model cannot ingest the full agent harness transcript.
- * When an oversized request is a new, ordinary text turn, use a separate
- * explicitly TEXT-ONLY local conversation envelope. The model receives no
- * tools or old system/plugin instructions it cannot fully honor, and cannot
- * claim agentic operations. A current tool cycle or attachment must instead
- * use the normal fit/error path: never truncate a pending tool result or
- * the user's actual request.
- */
-const LOCAL_LITE_SYSTEM = [
-  'You are Phoenix Local, a brief offline conversational assistant.',
-  'This turn uses a reduced view of recent conversation, not full agent memory.',
-  'You have no tool, file, browser, or system access in this lightweight turn.',
-  'Never claim to perform an action, see an unprovided file, or remember omitted details.',
-  'If a task requires tools, full history or long context, explain that the user',
-  'should use a lightweight agent preset or a larger/cloud model.',
-  'Answer the latest user request concisely in its language.',
-].join(' ')
-
 function isAuxiliarySkillCatalog(message: Message): boolean {
   // Skill-catalog is a runtime-augmented source not yet in the core Source union.
   return (message.source as { kind?: unknown }).kind === 'skill-catalog'
-}
-
-function isPlainLocalTextMessage(message: Message): boolean {
-  if (message.role !== 'user' && message.role !== 'assistant') return false
-  if (isAuxiliarySkillCatalog(message) || message.source.kind === 'tool') return false
-  return message.content.length > 0
-    && message.content.every(block => block.type === 'text')
 }
 
 /**
@@ -445,6 +418,54 @@ export function resolvePhoenixLocalMaxOutput(contextWindow: number, desiredMaxOu
   return Math.max(1, Math.min(Math.floor(desiredMaxOutput), Math.floor(contextWindow / 4)))
 }
 
+/** Compute the working context independently of the currently allocated window.
+ * @param estimatedInput - Actual fitted input including policies, tools and history.
+ * @param desiredMaxOutput - Complete response budget to preserve.
+ * @param ceiling - Optional architectural limit, not a memory admission result.
+ * @returns Smallest fitting aligned context, or undefined if the ceiling cannot fit.
+ */
+export function minimumPhoenixLocalWorkingContext(
+  estimatedInput: number, desiredMaxOutput: number, ceiling = Number.MAX_SAFE_INTEGER,
+): number | undefined {
+  if (!Number.isFinite(estimatedInput) || estimatedInput < 0
+    || !Number.isFinite(desiredMaxOutput) || desiredMaxOutput < 1
+    || !Number.isSafeInteger(ceiling) || ceiling < 4096) return undefined
+  const output = Math.floor(desiredMaxOutput)
+  const fits = (window: number): boolean => resolvePhoenixLocalMaxOutput(window, output) >= output
+    && estimatedInput <= phoenixLocalInputBudget(window, output)
+  if (!fits(ceiling)) return undefined
+  let low = 4096, high = ceiling
+  while (low < high) {
+    const mid = low + Math.floor((high - low) / 2)
+    if (fits(mid)) high = mid
+    else low = mid + 1
+  }
+  return Math.min(ceiling, Math.ceil(low / 4096) * 4096)
+}
+
+/** Find an expansion only when the current window cannot fit the required budget.
+ * @param estimatedInput - Fitted input estimate.
+ * @param desiredMaxOutput - Reserved response budget.
+ * @param current - Currently admitted context.
+ * @param ceiling - Host-reported candidate ceiling.
+ * @returns Smallest fitting expansion or undefined.
+ */
+export function minimumPhoenixLocalRecoveryContext(
+  estimatedInput: number, desiredMaxOutput: number, current: number, ceiling = 32768,
+): number | undefined {
+  if (!Number.isFinite(current) || !Number.isSafeInteger(ceiling) || ceiling <= current) return undefined
+  const output = Math.min(desiredMaxOutput, Math.max(1, Math.floor(ceiling / 4)))
+  const required = minimumPhoenixLocalWorkingContext(estimatedInput, output, ceiling)
+  return required !== undefined && required > current ? required : undefined
+}
+
+function phoenixLocalInputBudget(capacity: number, desiredMaxOutput: number): number {
+  const responseTokens = resolvePhoenixLocalMaxOutput(capacity, desiredMaxOutput)
+  const safetyReserve = Math.min(PI_CONTEXT_SAFETY_TOKENS, Math.floor(capacity / 4))
+  const framingReserve = Math.min(512, Math.floor(capacity / 8))
+  return Math.max(1, capacity - safetyReserve - framingReserve - responseTokens)
+}
+
 /** Fit the local request before passing it to the OpenAI-compatible transport. */
 function fitPhoenixLocalHeadroom(
   options: GenerateOptions,
@@ -454,13 +475,10 @@ function fitPhoenixLocalHeadroom(
   tokensPerChar = 1 / 3.5,
 ): ContextBudgetFit {
   const capacity = Math.max(1, Math.floor(contextWindow))
-  const responseTokens = resolvePhoenixLocalMaxOutput(capacity, desiredMaxOutput)
-  const safetyReserve = Math.min(PI_CONTEXT_SAFETY_TOKENS, Math.floor(capacity / 4))
-  const framingReserve = Math.min(512, Math.floor(capacity / 8))
   return {
     options,
     estimatedTokens: Math.ceil(estimateGenerateOptionsTokens(options) * ESTIMATED_CHARS_PER_TOKEN * tokensPerChar),
-    inputBudgetTokens: Math.max(1, capacity - safetyReserve - framingReserve - responseTokens),
+    inputBudgetTokens: phoenixLocalInputBudget(capacity, desiredMaxOutput),
     compacted,
   }
 }
@@ -483,7 +501,8 @@ function compactLocalObservation(message: Message, proactive = false): Message {
   if (message.content.length !== 1 || block?.type !== 'text') return message
   let projected = block.text
   for (const section of source.sections as { name: string; text: string }[]) {
-    if (!Object.hasOwn(retrieval, section.name) || section.text.length <= (proactive ? 700 : 2400) || !projected.includes(section.text)) continue
+    if (!Object.hasOwn(retrieval, section.name) || section.text.length <= (proactive ? 700 : 2400)
+      || !projected.includes(section.text)) continue
     const note = '[Large observation ' + section.name + ' retained in durable history. For current facts, discover the relevant authorized tool by exact name with tool_search or use it directly: ' + retrieval[section.name] + '. Read only the necessary fields when supported; do not infer omitted facts.]'
     projected = projected.replace(section.text, () => note)
   }
@@ -516,12 +535,12 @@ function projectLocalSkillCatalog(message: Message): Message {
  */
 function compactLocalSpillPreviews(options: GenerateOptions, previewChars: number): GenerateOptions {
   let changed = false
-  const messages = options.messages.map(message => {
+  const messages = options.messages.map((message) => {
     let messageChanged = false
-    const content = message.content.map(block => {
+    const content = message.content.map((block) => {
       if (block.type !== 'tool-result' || block.isError === true) return block
       let resultChanged = false
-      const projectedContent = block.content.map(text => {
+      const projectedContent = block.content.map((text) => {
         if (text.type !== 'text') return text
         const boundary = text.text.lastIndexOf('\n\n(Omitted ')
         if (boundary <= previewChars) return text
@@ -625,7 +644,7 @@ export function fitPhoenixLocalTextTurn(
   const skillDiscovery = nativeDiscovery && options.tools?.some(tool => tool.name === 'skill_search') === true
   // Budget observations before ordinary admission, rather than waiting for
   // a context overflow. Preserve every unknown policy and human message.
-  const initialMessages = nativeDiscovery ? options.messages.map(message => {
+  const initialMessages = nativeDiscovery ? options.messages.map((message) => {
     const observation = compactLocalObservation(message, true)
     return skillDiscovery ? projectLocalSkillCatalog(observation) : observation
   }) : options.messages
@@ -644,7 +663,9 @@ export function fitPhoenixLocalTextTurn(
   const runtimeSelectedFit = fitHeadroom(runtimeSelected, contextWindow, desiredMaxOutput, true)
   const hasGateway = (fit: ContextBudgetFit): boolean => gateway !== undefined
     && fit.options.tools?.some(tool => tool.name === gateway.name) === true
-  if (hasGateway(runtimeSelectedFit) && runtimeSelectedFit.estimatedTokens <= runtimeSelectedFit.inputBudgetTokens) return runtimeSelectedFit
+  if (hasGateway(runtimeSelectedFit) && runtimeSelectedFit.estimatedTokens <= runtimeSelectedFit.inputBudgetTokens) {
+    return runtimeSelectedFit
+  }
 
   // Preserve the active mission and every current tool call/result pair. Drop
   // only older history from the request projection, never from durable state.
@@ -706,11 +727,12 @@ export function fitPhoenixLocalTextTurn(
     if (gateway !== undefined && selectedNames.has(gateway.name) && fitted.estimatedTokens <= fitted.inputBudgetTokens) {
       return recoverLocalTextHistory(fitted, prior, contextWindow, desiredMaxOutput, tokensPerChar)
     }
-    if (gateway === undefined && selectedNames.size > 0 && activeToolsRetained && fitted.estimatedTokens <= fitted.inputBudgetTokens) return fitted
+    if (gateway === undefined && selectedNames.size === (options.tools?.length ?? 0)
+      && activeToolsRetained && fitted.estimatedTokens <= fitted.inputBudgetTokens) return fitted
     // A long chain of individually bounded browser/tool results can still
     // overflow the aggregate window. Reduce only retrievable spill previews,
     // and reselect schemas against the actual remaining budget.
-    if (gateway !== undefined || selectedNames.has('read')) {
+    if (gateway !== undefined) {
       for (const previewChars of [512, 128]) {
         const compacted = compactLocalSpillPreviews(projected, previewChars)
         if (compacted === projected) continue
@@ -720,88 +742,18 @@ export function fitPhoenixLocalTextTurn(
         )
         const names = new Set(candidate.options.tools?.map(tool => tool.name))
         if (candidate.estimatedTokens <= candidate.inputBudgetTokens
-          && (gateway !== undefined ? names.has(gateway.name) : names.has('read') && [...used].every(name => names.has(name)))) return candidate
+          && names.has(gateway.name)) return candidate
       }
     }
-    if (gateway !== undefined || used.size > 0) return projectedFit
-    // Only an ordinary text turn without active tools can use the existing lite fallback.
+    // Without a discovery gateway, preserve the original scoped schemas.
+    // A too-large request must negotiate more context or report a real limit.
+    return projectedFit
   }
 
-  // Keep the full instructions, real tool signatures and user history whenever
-  // a more conservative, request-only projection can still fit the model window.
-  const condensed = compactAuxiliaryContextForPressure(runtimeProjected)
-  // A live tool cycle must retain its known tool names, schemas and results.
-  // Under pressure fail with a clear context error rather than silently
-  // stripping a tool the assistant has already called in this turn.
-  const inFlightToolCycle = options.messages.some(message =>
-    message.source.kind === 'tool'
-    || message.content.some(block => block.type === 'tool-call' || block.type === 'tool-result'))
-  const selected = inFlightToolCycle
-    ? condensed
-    : selectToolsForPressureBudget(
-      condensed,
-      Math.max(1, schemaBudget(localRegular.inputBudgetTokens)),
-    )
-  const localCompacted = fitHeadroom(selected, contextWindow, desiredMaxOutput, true)
-  if (localCompacted.estimatedTokens <= localCompacted.inputBudgetTokens) return localCompacted
-
-  const messages = options.messages
-  const findCurrentUser = (requireHuman: boolean): number => {
-    for (let index = messages.length - 1; index >= 0; index--) {
-      const message = messages[index]
-      if (message?.role !== 'user') continue
-      if (message.source.kind === 'tool' || isAuxiliarySkillCatalog(message)) continue
-      if (requireHuman && message.source.kind !== 'user') continue
-      return index
-    }
-    return -1
-  }
-  const currentUserIndex = (() => {
-    const human = findCurrentUser(true)
-    return human >= 0 ? human : findCurrentUser(false)
-  })()
-  if (currentUserIndex < 0) return localCompacted
-  const currentUser = messages[currentUserIndex]
-  // The latest human request must be plain text; never silently substitute an
-  // earlier greeting for a newer image, file, or tool-bearing request.
-  if (currentUser === undefined || !isPlainLocalTextMessage(currentUser)) return localCompacted
-
-  // Never drop an in-flight tool call/result, even when these are encoded as
-  // user/assistant messages. Skill catalogs are auxiliary and may be omitted.
-  if (messages.slice(currentUserIndex + 1).some(message =>
-    message.content.some(block => block.type === 'tool-call' || block.type === 'tool-result')
-    || message.source.kind === 'tool'
-    || message.role === 'assistant'
-    || (message.role === 'user' && !isAuxiliarySkillCatalog(message)),
-  )) return localCompacted
-
-  const reduced: GenerateOptions = {
-    ...options,
-    system: LOCAL_LITE_SYSTEM,
-    messages: [currentUser],
-    tools: [],
-  }
-  let fit = fitHeadroom(reduced, contextWindow, desiredMaxOutput, true)
-  // The current human message is never clipped; if it cannot fit alone,
-  // return the original oversized error instead.
-  if (fit.estimatedTokens > fit.inputBudgetTokens) return localCompacted
-
-  // Keep only a few complete plain-text messages that fit. Durable history
-  // and current model selection are not changed by this request projection.
-  const recent: Message[] = []
-  for (let index = currentUserIndex - 1; index >= 0 && recent.length < 4; index--) {
-    const previous = messages[index]
-    if (previous === undefined || !isPlainLocalTextMessage(previous)) continue
-    const candidate: GenerateOptions = {
-      ...reduced,
-      messages: [previous, ...recent, currentUser],
-    }
-    const evaluated = fitHeadroom(candidate, contextWindow, desiredMaxOutput, true)
-    if (evaluated.estimatedTokens > Math.min(evaluated.inputBudgetTokens, LOCAL_LITE_HISTORY_BUDGET_TOKENS)) break
-    recent.unshift(previous)
-    fit = evaluated
-  }
-  return { ...fit, compacted: true }
+  // Explicit tool-free requests remain tool-free. Never replace the real
+  // agent identity with a capability-denying system prompt. Keep the original
+  // instructions and let the caller negotiate context or report its real limit.
+  return fitHeadroom(compactAuxiliaryContextForPressure(runtimeProjected), contextWindow, desiredMaxOutput, true)
 }
 
 /** Join the text blocks of a harness message. */

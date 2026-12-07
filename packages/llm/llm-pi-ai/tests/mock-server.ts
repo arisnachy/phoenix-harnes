@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
+import { brotliDecompressSync, gunzipSync, inflateSync, zstdDecompressSync } from 'node:zlib'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
-import { zstdDecompressSync } from 'node:zlib'
 
 export interface MockServer {
   url: string
@@ -52,8 +52,15 @@ export async function mockServer(script: {
       if (body.length === 0) parsed = undefined
       else {
         try {
-          const decoded = request.headers['content-encoding'] === 'zstd' ? zstdDecompressSync(body) : body
-          parsed = JSON.parse(decoded.toString('utf8'))
+          // Modern provider SDKs may compress the actual JSON request.
+          // Preserve the original bytes until the declared encoding is decoded.
+          const encoding = request.headers['content-encoding']?.toLowerCase().trim()
+          const bytes = encoding === 'gzip' ? gunzipSync(body)
+            : encoding === 'deflate' ? inflateSync(body)
+              : encoding === 'br' ? brotliDecompressSync(body)
+                : encoding === 'zstd' ? zstdDecompressSync(body)
+                  : body
+          parsed = JSON.parse(bytes.toString('utf8'))
         } catch {
           response.writeHead(400, { 'content-type': 'application/json' })
           response.end(JSON.stringify({ error: { message: 'Invalid JSON request body in provider fixture' } }))

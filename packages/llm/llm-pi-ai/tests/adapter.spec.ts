@@ -68,7 +68,7 @@ beforeEach(() => {
 })
 
 describe('PiAiAdapter provider routing', () => {
-  it('fits a compact Phoenix Local turn using the selected model and keeps reply room on the wire', async () => {
+  it('rejects oversized instructions without discarding tools and retains reply room on a fitting local turn', async () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
@@ -109,24 +109,67 @@ describe('PiAiAdapter provider routing', () => {
     for await (const chunk of ctx.llm.stream(loopRequest)) chunks.push(chunk)
 
     expect(chunks).toContainEqual(expect.objectContaining({
+      type: 'finish', reason: expect.objectContaining({
+        kind: 'error', failure: expect.objectContaining({ code: CONTEXT_WINDOW_EXCEEDED_CODE }),
+      }),
+    }))
+    expect(server.paths).toEqual([])
+    expect([...localOfferedTools(loopRequest) ?? []]).toEqual(['lookup'])
+
+    const fitting = markAgentLoopRequest({
+      ...loopRequest,
+      system: 'Phoenix tools and instructions. Use authorized lookup when needed.',
+    })
+    const fittingChunks = []
+    for await (const chunk of ctx.llm.stream(fitting)) fittingChunks.push(chunk)
+    expect(fittingChunks).toContainEqual(expect.objectContaining({
       type: 'block-end', block: { type: 'text', text: 'hello' },
     }))
-    expect(chunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: { kind: 'stop' } }))
+    expect(fittingChunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: { kind: 'stop' } }))
     expect(server.paths).toEqual(['/chat/completions'])
     expect(server.headers[0]?.['x-phoenix-local-model-id']).toBe('qwen-2b')
-
     const request = server.requests[0] as { max_tokens?: unknown; messages?: unknown }
     expect(request.max_tokens).toBe(768)
     expect(JSON.stringify(request.messages)).toContain('hola local')
-    expect(JSON.stringify(request.messages)).not.toContain('Phoenix tools and instructions')
-    expect(request).not.toHaveProperty('tools')
-    expect(localOfferedTools(loopRequest)?.size).toBe(0)
+    expect(JSON.stringify(request.messages)).toContain('Phoenix tools and instructions')
+    expect(request).toHaveProperty('tools', [expect.objectContaining({
+      type: 'function', function: expect.objectContaining({ name: 'lookup' }),
+    })])
+    expect([...localOfferedTools(fitting) ?? []]).toEqual(['lookup'])
 
     selection = { selectedModelId: 'gemma-4-e2b', contextWindow: 131_072, maxTokens: 2_048 }
     await expect(adapter.resolveModel('phoenix-local', 'phoenix-local')).resolves.toMatchObject({
       context: { contextWindow: 131_072 },
       defaultMaxTokens: 2_048,
     })
+  }, 20_000)
+
+  it('negotiates a larger local window before emitting a context failure and retains discovery tools', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const initial = { selectedModelId: 'qwen-2b', contextWindow: 4096, maxTokens: 512 }
+    const negotiate = vi.fn(async () => ({ ...initial, contextWindow: 32768, maxTokens: 2048 }))
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ 'phoenix-local': {
+        api: 'openai-completions', baseURL: server.url,
+        headers: { Authorization: 'Bearer phoenix-local' },
+        compat: { maxTokensField: 'max_tokens', supportsStore: false },
+        models: [{ id: 'phoenix-local', contextWindow: 4096, maxTokens: 256 }],
+      } }),
+      resolveApiKey: () => Promise.resolve(undefined), resolveLocalModel: async () => initial,
+      negotiateLocalContext: negotiate, auth: memoryAuth(),
+    })
+    const current = createUserMessage({ content: [{ type: 'text', text: 'qu puedes hacer' }], source: { kind: 'user' } })
+    const request = markAgentLoopRequest({ provider: 'phoenix-local', model: 'phoenix-local',
+      system: 'Preserve the authorized agent policy. '.repeat(450),
+      messages: [current], tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } }],
+    })
+    const chunks = []
+    for await (const chunk of adapter.stream(request)) chunks.push(chunk)
+    expect(negotiate).toHaveBeenCalledTimes(1)
+    expect(server.paths).toEqual(['/chat/completions'])
+    expect(server.headers[0]?.['x-phoenix-local-model-id']).toBe('qwen-2b')
+    expect(JSON.stringify(server.requests[0])).toContain('tool_search')
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'hello' } }))
   }, 20_000)
 
   it('refreshes and filters the advertised catalog without removing dispatchable models', async () => {
