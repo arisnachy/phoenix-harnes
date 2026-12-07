@@ -74,7 +74,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { CODEX_PROVIDER } from './codex-live-catalog.ts'
 import { codexPlatformFallbackModel, isChatGptAccessJwt, isChatGptAccountJwt } from './codex-platform.ts'
 import { applyMondayCodexMembrane, normalizeCodexToolSchemas, recoverRejectedCodexFunctionSchema, scopeCodexToolsForPaint, normalizeOpenAiFunctionToolPayload, surfaceRejectedCodexSchemaEvent, requiresMondayCodexMembrane, requiresObjectRootFunctionSchemas } from './codex-tool-schema.ts'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, measurePhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
 import { toStreamChunks } from './stream.ts'
 import { isNonCodexRecoveryModel } from './provider-recovery.ts'
 
@@ -633,10 +633,15 @@ export class PiAiAdapter extends LlmAdapter {
         // 64K is the preferred local operating floor, not an invented
         // allocation. The Host may admit a smaller verified request-sized window.
         const preferredFloor = Math.min(65_536, ceiling)
-        const required = workingMinimum !== undefined && workingMinimum <= ceiling
-          && (workingMinimum > model.contextWindow
-            || (localModel.recoveryContextWindow !== undefined && model.contextWindow < preferredFloor))
-          ? workingMinimum : undefined
+        // Negotiate for the original evidence, not merely the smaller projection.
+        const intact = measurePhoenixLocalTextTurn(options, model.contextWindow, workingOutput, localModel.promptTokensPerChar)
+        const intactMinimum = minimumPhoenixLocalWorkingContext(intact.estimatedTokens, workingOutput, ceiling)
+        const viableMinimum = intactMinimum === undefined ? workingMinimum
+          : Math.max(intactMinimum, empiricalMinimum ?? 0)
+        const requestedMinimum = viableMinimum === undefined ? undefined
+          : Math.max(viableMinimum, localModel.recoveryContextWindow === undefined ? 0 : preferredFloor)
+        const required = requestedMinimum !== undefined && requestedMinimum <= ceiling
+          && requestedMinimum > model.contextWindow ? requestedMinimum : undefined
         const negotiated = required === undefined ? undefined
           : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
         options.signal?.throwIfAborted()

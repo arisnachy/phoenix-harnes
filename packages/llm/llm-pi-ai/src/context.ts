@@ -649,6 +649,22 @@ function recoverLocalTextHistory(
   return result
 }
 
+/**
+ * Measure the original local request without dropping observations or schemas.
+ * @param options - Complete assembled request.
+ * @param contextWindow - Current admitted context.
+ * @param desiredMaxOutput - Reserved output.
+ * @param promptTokensPerChar - Calibrated tokenizer ratio.
+ * @returns Intact request and measured budget.
+ */
+export function measurePhoenixLocalTextTurn(
+  options: GenerateOptions, contextWindow: number, desiredMaxOutput: number, promptTokensPerChar = 1 / 3.5,
+): ContextBudgetFit {
+  const ratio = Number.isFinite(promptTokensPerChar)
+    ? Math.min(2, Math.max(1 / 3.5, promptTokensPerChar)) : 1 / 3.5
+  return fitPhoenixLocalHeadroom(options, contextWindow, desiredMaxOutput, false, ratio)
+}
+
 export function fitPhoenixLocalTextTurn(
   options: GenerateOptions,
   contextWindow: number,
@@ -660,12 +676,9 @@ export function fitPhoenixLocalTextTurn(
   const fitHeadroom = (request: GenerateOptions, window: number, output: number, compacted: boolean): ContextBudgetFit =>
     fitPhoenixLocalHeadroom(request, window, output, compacted, tokensPerChar)
   const schemaBudget = (tokens: number): number => Math.max(1, Math.floor(tokens / (tokensPerChar * ESTIMATED_CHARS_PER_TOKEN)))
-  // Preserve complete observations and skill catalogs on roomy models when
-  // the original request fits. Small windows keep their eager compression.
-  if (contextWindow >= 32_768 && Number.isFinite(contextWindow)) {
-    const intact = fitHeadroom(options, contextWindow, desiredMaxOutput, false)
-    if (intact.estimatedTokens <= intact.inputBudgetTokens) return intact
-  }
+  // Preserve the original request at every capacity when it actually fits.
+  const intact = fitHeadroom(options, contextWindow, desiredMaxOutput, false)
+  if (intact.estimatedTokens <= intact.inputBudgetTokens) return intact
   // Budget against the actual local reserve before selecting schemas. The generic
   // fitter uses a different safety margin and can discard the gateway too early.
   const gateway = options.tools?.find(tool => tool.name === 'tool_search')
