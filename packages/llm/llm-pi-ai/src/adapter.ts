@@ -74,7 +74,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { CODEX_PROVIDER } from './codex-live-catalog.ts'
 import { codexPlatformFallbackModel, isChatGptAccessJwt, isChatGptAccountJwt } from './codex-platform.ts'
 import { applyMondayCodexMembrane, normalizeCodexToolSchemas, recoverRejectedCodexFunctionSchema, scopeCodexToolsForPaint, normalizeOpenAiFunctionToolPayload, surfaceRejectedCodexSchemaEvent, requiresMondayCodexMembrane, requiresObjectRootFunctionSchemas } from './codex-tool-schema.ts'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, recoverPhoenixLocalVirtualHistory, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
 import { toStreamChunks } from './stream.ts'
 import { isNonCodexRecoveryModel } from './provider-recovery.ts'
 
@@ -91,6 +91,10 @@ export interface PhoenixLocalModelMetadata {
   selectedModelId: string
   contextWindow: number
   maxTokens: number
+  /** Exact live Ollama residency, distinct from its candidate context. */
+  residentContextWindow?: number
+  /** Host supports encrypted ephemeral paging on the same resident model. */
+  virtualHistorySupported?: boolean
   /** Measured token density from the exact selected local backend. */
   promptTokensPerChar?: number
   localToolCapacity?: { maxTools: number; maxSchemaChars: number }
@@ -648,9 +652,14 @@ export class PiAiAdapter extends LlmAdapter {
         }
         options.signal?.throwIfAborted()
         if (negotiated?.selectedModelId === localModel.selectedModelId) localNegotiation = negotiated.contextNegotiation
-        if (negotiated?.selectedModelId === localModel.selectedModelId && negotiated.contextWindow > model.contextWindow) {
-          yield* this.streamWithSnapshot(options, snapshot, liveReasoning, recoveredSchema, recoveredModel, negotiated, true)
-          return
+        if (negotiated?.selectedModelId === localModel.selectedModelId) {
+          if (negotiated.contextWindow > model.contextWindow
+            || (negotiated.residentContextWindow !== undefined && negotiated.contextWindow < model.contextWindow)) {
+            yield* this.streamWithSnapshot(options, snapshot, liveReasoning, recoveredSchema, recoveredModel, negotiated, true)
+            return
+          }
+          // Residency can become verified without changing the 4K estimate.
+          localModel = negotiated
         }
       }
       // A blocked optional expansion must not starve an otherwise fitting
@@ -699,6 +708,33 @@ export class PiAiAdapter extends LlmAdapter {
             + ` Mínimo operativo estimado para este turno: ${workingMinimum ?? 'no calculable'} tokens.` + localDetails,
           CONTEXT_WINDOW_EXCEEDED_CODE,
         )
+      }
+      // Under physical pressure, recover old completed textual exchanges using
+      // the Host's encrypted disk-backed paging route. Never send trusted
+      // system policy, active tool cycles or private data to another provider.
+      if (localCompletions && localModel?.virtualHistorySupported === true
+        && profile.baseURL === 'http://127.0.0.1:17842/v1'
+        && (localModel.residentContextWindow ?? 0) >= model.contextWindow && fitted.compacted) {
+        const exactModel = localModel.selectedModelId
+        try {
+          fitted = await recoverPhoenixLocalVirtualHistory(options, fitted, model.contextWindow, desiredMaxOutput,
+            exactModel, async (document, question) => {
+              const response = await fetch('http://127.0.0.1:17842/v1/phoenix-local/virtual-context', {
+                method: 'POST', redirect: 'error',
+                signal: AbortSignal.any([watchdog.signal, AbortSignal.timeout(600_000)]),
+                headers: { authorization: 'Bearer phoenix-local', 'content-type': 'application/json',
+                  'x-phoenix-local-model-id': exactModel, 'x-phoenix-local-ephemeral-history': '1' },
+                body: JSON.stringify({ document, question }),
+              })
+              if (!response.ok) { await response.body?.cancel(); return undefined }
+              return await response.json() as unknown
+            }, localModel.promptTokensPerChar)
+        } catch (error) {
+          watchdog.signal.throwIfAborted()
+          // A failed auxiliary read must not discard an otherwise valid turn.
+          // No partial or unverified evidence is passed to the model.
+          if (process.env.PHOENIX_TOKEN_AUDIT === '1') console.info('[PHOENIX LOCAL HISTORY] recovery not verified')
+        }
       }
       const requiresFunctionSchemaProjection = requiresObjectRootFunctionSchemas(options.provider, model.api)
       const requiresMondayMembrane = requiresMondayCodexMembrane(options.provider, model.api)
