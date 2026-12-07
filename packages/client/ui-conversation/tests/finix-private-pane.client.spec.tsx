@@ -193,16 +193,18 @@ it('discards a feed from the previous connection, even if it resolves at reset',
 })
 
 it('shows verified Kira status only after the private pane opens and clears it on workspace switch', async () => {
+  const finishedAt = '2026-12-07T20:40:00.000Z'
   const call = vi.fn(async (_path: string, endpoint: string, payload: unknown) => {
     if (endpoint === 'availability') return { ok: true, value: { available: true } } as const
     if (endpoint === 'voice-availability') return { ok: true, value: { available: false } } as const
     if (endpoint === 'feed') return { ok: true, value: empty } as const
     if (endpoint === 'handoffs') {
       const rows = (payload as { workspaceId: string }).workspaceId === first ? [
-        { id: 'synthetic-1', title: 'Revisar notas sintéticas', status: 'running', nextRunAt: '2026-12-08T00:00:00.000Z' },
+        { id: 'synthetic-1', title: 'Revisar notas sintéticas', status: 'running', nextRunAt: '2026-12-08T00:00:00.000Z', resultAt: finishedAt },
       ] : []
       return { ok: true, value: { rows } } as const
     }
+    if (endpoint === 'handoff-result') return { ok: true, value: { text: 'Entrega sintética', truncated: false } } as const
     throw new Error('Unexpected endpoint')
   })
   const channel = connectPrivateFinix(() => ({ rpc: { call } }))
@@ -213,6 +215,13 @@ it('shows verified Kira status only after the private pane opens and clears it o
   fireEvent.click(await view.findByText('Encargos de Kira (1)'))
   expect(await view.findByText('Revisar notas sintéticas: Trabajando')).toBeTruthy()
   expect(call.mock.calls.find(([, endpoint]) => endpoint === 'handoffs')?.[2]).toEqual({ workspaceId: first })
+  expect(call.mock.calls.some(([, endpoint]) => endpoint === 'handoff-result')).toBe(false)
+  fireEvent.click(view.getByRole('button', { name: 'Ver resultado' }))
+  expect(await view.findByText('Entrega sintética')).toBeTruthy()
+  expect(call.mock.calls.find(([, endpoint]) => endpoint === 'handoff-result')?.[2]).toEqual({
+    workspaceId: first, taskId: 'synthetic-1', finishedAt,
+  })
   view.rerender(<PrivateFinixPane channel={channel} workspaceId={second} visible />)
   expect(view.queryByText('Revisar notas sintéticas: Trabajando')).toBeNull()
+  expect(view.queryByText('Entrega sintética')).toBeNull()
 })

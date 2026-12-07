@@ -65,24 +65,30 @@ interface HandoffRow {
   readonly title: string
   readonly status: HandoffStatus
   readonly nextRunAt: string
+  readonly resultAt?: string
+}
+interface HandoffResult {
+  readonly text: string
+  readonly truncated: boolean
 }
 
 function parseHandoffs(value: unknown): readonly HandoffRow[] | undefined {
   if (value === null) return undefined
   if (!record(value) || Object.keys(value).length !== 1 || !Array.isArray(value.rows) || value.rows.length > 12) {
-    throw new Error('No se pudo verificar los encargos de Finix.')
+    throw new Error('No se pudieron verificar los encargos de Finix.')
   }
   const ids = new Set<string>()
   return (value.rows as unknown[]).map(item => {
     if (!record(item)) throw new Error('Encargo de Finix no válido.')
-    const { id, title, nextRunAt } = item
+    const { id, title, nextRunAt, resultAt } = item
     const status = handoffStatuses.find(value => value === item['status'])
-    if (Object.keys(item).length !== 4 || !textWithin(id, 128) || ids.has(id) || !textWithin(title, 120)
-      || status === undefined || !textWithin(nextRunAt, 40) || !Number.isFinite(Date.parse(nextRunAt))) {
+    if (Object.keys(item).length !== (resultAt === undefined ? 4 : 5) || !textWithin(id, 128) || ids.has(id) || !textWithin(title, 120)
+      || status === undefined || !textWithin(nextRunAt, 40) || !Number.isFinite(Date.parse(nextRunAt))
+      || (resultAt !== undefined && (!textWithin(resultAt, 40) || !Number.isFinite(Date.parse(resultAt))))) {
       throw new Error('Encargo de Finix no válido.')
     }
     ids.add(id)
-    return { id, title, status, nextRunAt }
+    return { id, title, status, nextRunAt, ...(typeof resultAt === 'string' ? { resultAt } : {}) }
   })
 }
 
@@ -90,6 +96,7 @@ function parseHandoffs(value: unknown): readonly HandoffRow[] | undefined {
 export class FinixPendingSendError extends Error {}
 
 interface FinixChannel {
+  handoffResult?(workspaceId: string, taskId: string, finishedAt: string, signal: AbortSignal): Promise<HandoffResult | undefined>
   handoffs?(workspaceId: string, signal: AbortSignal): Promise<readonly HandoffRow[] | undefined>
   subscribeReset?(listener: () => void): () => void
   voiceAvailable?(workspaceId: string, signal: AbortSignal): Promise<boolean>
@@ -109,8 +116,8 @@ export function connectPrivateFinix(
   subscribeReset?: NonNullable<FinixChannel['subscribeReset']>,
 ): FinixChannel {
   const request = async (
-    endpoint: 'availability' | 'feed' | 'send' | 'voice-availability' | 'speak' | 'handoffs', workspaceId: string, signal: AbortSignal,
-    message?: { readonly text: string; readonly attempt: string } | { readonly messageId: string },
+    endpoint: 'availability' | 'feed' | 'send' | 'voice-availability' | 'speak' | 'handoffs' | 'handoff-result', workspaceId: string, signal: AbortSignal,
+    message?: { readonly text: string; readonly attempt: string } | { readonly messageId: string } | { readonly taskId: string; readonly finishedAt: string },
   ): Promise<unknown> => {
     signal.throwIfAborted()
     if (!uuid.test(workspaceId)) throw new Error('Elige un espacio para Finix.')
@@ -130,6 +137,15 @@ export function connectPrivateFinix(
 
   return {
     ...(subscribeReset === undefined ? {} : { subscribeReset }),
+    async handoffResult(workspaceId, taskId, finishedAt, signal) {
+      if (!textWithin(taskId, 128) || !textWithin(finishedAt, 40) || !Number.isFinite(Date.parse(finishedAt))) return undefined
+      const result = await request('handoff-result', workspaceId, signal, { taskId, finishedAt })
+      if (result === null) return undefined
+      if (!record(result) || Object.keys(result).length !== 2 || !textWithin(result.text, 2400) || typeof result.truncated !== 'boolean') {
+        throw new Error('Resultado de Finix no válido.')
+      }
+      return { text: result.text, truncated: result.truncated }
+    },
     async handoffs(workspaceId, signal) {
       return parseHandoffs(await request('handoffs', workspaceId, signal))
     },

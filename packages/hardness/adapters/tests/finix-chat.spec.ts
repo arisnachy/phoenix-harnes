@@ -838,8 +838,17 @@ it('projects durable marked receipts only for authorized exact sessions after re
     await restarted.runDue(new Date())
     const rows = await open().finixHandoffStatuses(new Set([origin]), new AbortController().signal)
     expect(rows).toEqual([{
-      originSessionId: origin, id: one.id, title: args.title, status: 'completed', nextRunAt: expect.any(String),
+      originSessionId: origin, id: one.id, title: args.title, status: 'completed',
+      nextRunAt: expect.any(String), resultAt: expect.any(String),
     }])
+    const resultAt = rows[0]?.resultAt
+    if (resultAt === undefined) throw new Error('Missing durable result revision')
+    const signal = new AbortController().signal
+    expect(await open().finixHandoffResult(new Set([origin]), one.id, resultAt, signal)).toEqual({
+      originSessionId: origin, id: one.id, finishedAt: resultAt, text: 'Synthetic private result', truncated: false,
+    })
+    expect(await open().finixHandoffResult(new Set(['kira-in-other-workspace']), one.id, resultAt, signal)).toBeUndefined()
+    expect(await open().finixHandoffResult(new Set([origin]), one.id, '1970-01-01T00:00:00.000Z', signal)).toBeUndefined()
   } finally {
     await rm(root, { recursive: true, force: true })
   }

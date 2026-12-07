@@ -1,8 +1,16 @@
-import { FINIX_HANDOFF_STATUS_LIMIT, type FinixHandoffStatusProvider, type FinixHandoffStatusRow } from '@phoenix-ai/dsh-host-apiproxy/src/finix-handoff-status.ts'
+import { FINIX_HANDOFF_STATUS_LIMIT, type FinixHandoffResultProvider, type FinixHandoffStatusProvider, type FinixHandoffStatusRow } from '@phoenix-ai/dsh-host-apiproxy/src/finix-handoff-status.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { ScheduledMissionScope } from './mission-scope.ts'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+
+// Preparation, diagnostics and quiet no-change receipts are never deliveries.
+function latestFinixDelivery(task: ProactivityTask): { finishedAt: string; text: string } | undefined {
+  const recorded = task.history.findLast(row => row.phase === 'deliver')
+  const text = recorded?.summary?.trim()
+  return recorded?.status === 'completed' && text && !/^NO_MATERIAL_UPDATE[.!]?$/iu.test(text)
+    ? { finishedAt: recorded.finishedAt, text } : undefined
+}
 
 /** Durable lifecycle states for a proactive task. */
 export type ProactivityTaskStatus = 'scheduled' | 'running' | 'completed' | 'failed' | 'paused' | 'cancelled'
@@ -864,10 +872,24 @@ export class ProactivityEngine {
       const task = tasks[i]
       if (task?.finixHandoff !== true || task.targetAgentId === undefined || !origins.has(task.targetAgentId)
         || task.visibility !== 'visible' || task.id.length > 128) continue
+      const resultAt = latestFinixDelivery(task)?.finishedAt
       rows.push({ originSessionId: task.targetAgentId, id: task.id, title: task.title.slice(0, 120),
-        status: task.status, nextRunAt: task.nextRunAt })
+        status: task.status, nextRunAt: task.nextRunAt, ...(resultAt === undefined ? {} : { resultAt }) })
     }
     return rows
+  })
+
+  /** Return a bounded receipt for the requested successful delivery, with no private history. */
+  readonly finixHandoffResult: FinixHandoffResultProvider = (origins, taskId, finishedAt, signal) => this.exclusive(async () => {
+    signal.throwIfAborted()
+    const task = (await this.snapshot()).tasks.find(item => item.id === taskId)
+    signal.throwIfAborted()
+    if (task?.finixHandoff !== true || task.visibility !== 'visible'
+      || task.targetAgentId === undefined || !origins.has(task.targetAgentId)) return undefined
+    const delivery = latestFinixDelivery(task)
+    if (delivery === undefined || delivery.finishedAt !== finishedAt) return undefined
+    return { originSessionId: task.targetAgentId, id: task.id, finishedAt,
+      text: delivery.text.slice(0, 2400), truncated: delivery.text.length > 2400 }
   })
 
   /**

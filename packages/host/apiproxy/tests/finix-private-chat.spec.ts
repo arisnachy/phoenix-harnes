@@ -225,3 +225,32 @@ it('discards a handoff read if workspace access is revoked while it is in flight
     await f.ctx.fiber.dispose()
   }
 })
+
+it('reads a requested handoff delivery without returning private ledger fields or waking the agent', async () => {
+  const f = await fixture()
+  try {
+    const owner = SessionId('synthetic-origin')
+    const finishedAt = '2026-12-07T20:40:00.000Z'
+    const read = vi.fn(async (_origins: ReadonlySet<string>, _id: string, _finishedAt: string) => ({
+      originSessionId: owner, id: 'synthetic-receipt', finishedAt, text: 'Resultado local sintético', truncated: false,
+      instruction: 'Do not project this',
+    })).mockResolvedValueOnce({
+      originSessionId: SessionId('foreign-origin'), id: 'synthetic-receipt', finishedAt, text: 'Foreign', truncated: false,
+      instruction: 'Do not project this',
+    })
+    f.ctx.provide('workspaceRegistry', { get: () => ({ sessionIds: [owner] }), isFinixSessionReserved: () => false })
+    f.ctx.provide('finixHandoffResult', read)
+    const request = { workspaceId, taskId: 'synthetic-receipt', finishedAt }
+    expect(await f.chat('handoff-result', { ...request, originSessionId: owner }, f.signal, () => true)).toMatchObject({ ok: false })
+    expect(await f.chat('handoff-result', request, f.signal, () => false)).toMatchObject({ ok: false })
+    expect(read).not.toHaveBeenCalled()
+    expect(await f.chat('handoff-result', request, f.signal, () => true)).toEqual({ ok: true, value: null })
+    expect(await f.chat('handoff-result', request, f.signal, () => true)).toEqual({
+      ok: true, value: { text: 'Resultado local sintético', truncated: false },
+    })
+    expect(read.mock.calls[1]).toEqual([new Set([owner]), request.taskId, finishedAt, f.signal])
+    expect(f.open).not.toHaveBeenCalled()
+  } finally {
+    await f.ctx.fiber.dispose()
+  }
+})

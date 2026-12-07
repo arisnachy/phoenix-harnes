@@ -708,6 +708,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
       }
       proactivity.bindExecutor(createProactivityExecutor(agents, subagents, runtimeConfig))
       disposers.push(ctx.provide('finixHandoffStatus', proactivity.engine.finixHandoffStatuses))
+      disposers.push(ctx.provide('finixHandoffResult', proactivity.engine.finixHandoffResult))
       disposers.push(() => { void mailbox.dispose() })
       disposers.push(installProactivityRuntime(
         ctx,

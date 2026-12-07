@@ -22,6 +22,40 @@ const statusText = {
   unanswered: 'Sin respuesta confirmada', partial: 'Respuesta parcial', failed: 'No se completó',
 } as const
 
+function HandoffResult({ read, workspaceId, id, finishedAt }: {
+  readonly read: NonNullable<Channel['handoffResult']>
+  readonly workspaceId: string
+  readonly id: string
+  readonly finishedAt: string
+}) {
+  const [view, setView] = useState<Awaited<ReturnType<typeof read>> | 'loading' | 'unavailable'>()
+  const pending = useRef<AbortController>()
+  useLayoutEffect(() => () => pending.current?.abort(), [])
+  const open = async (): Promise<void> => {
+    if (pending.current !== undefined) return
+    const controller = new AbortController()
+    pending.current = controller
+    setView('loading')
+    try {
+      const result = await read(workspaceId, id, finishedAt, controller.signal)
+      if (!controller.signal.aborted) setView(result ?? 'unavailable')
+    } catch {
+      if (!controller.signal.aborted) setView('unavailable')
+    } finally {
+      if (pending.current === controller) pending.current = undefined
+    }
+  }
+  if (view !== undefined && typeof view !== 'string') return <>
+    <p>{view.text}</p>
+    {view.truncated && <small>Resultado abreviado.</small>}
+    <button type="button" onClick={() => setView(undefined)}>Ocultar resultado</button>
+  </>
+  return <>
+    <button type="button" onClick={() => { void open() }} disabled={view === 'loading'}>Ver resultado</button>
+    {view === 'unavailable' && <small role="status">No se pudo verificar el resultado de este encargo.</small>}
+  </>
+}
+
 function WorkspacePane({ channel, workspaceId, visible }: Props) {
   const [available, setAvailable] = useState(false)
   const [open, setOpen] = useState(false)
@@ -207,6 +241,8 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
         <summary>Encargos de Kira ({handoffs.length})</summary>
         <ul aria-label="Encargos de Kira">{handoffs.map(row => <li key={row.id}>
           {row.title}: {handoffStatusText[row.status]}
+          {channel.handoffResult !== undefined && row.resultAt !== undefined && <HandoffResult key={row.resultAt}
+            read={channel.handoffResult} workspaceId={workspaceId} id={row.id} finishedAt={row.resultAt} />}
         </li>)}</ul>
       </details>}
       {feedFailed && <p role="status">No se pudo actualizar el historial. Los mensajes visibles pueden estar desactualizados.</p>}

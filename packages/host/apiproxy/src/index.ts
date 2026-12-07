@@ -18,7 +18,7 @@ import type {} from '@phoenix-ai/dsh-agent-default-model'
 import type { ApiProxy } from './api/index.ts'
 import { ClientRealityService } from './client-reality.ts'
 import type { RpcResult } from './api/rpc.ts'
-import type { FinixHandoffStatusProvider } from './finix-handoff-status.ts'
+import type { FinixHandoffResultProvider, FinixHandoffStatusProvider } from './finix-handoff-status.ts'
 import { createFinixPrivateChat } from './finix-private-chat.ts'
 import { createApiProxy, DEFAULT_COLD_BLANK_PROBE_MAX_BYTES } from './api-proxy.ts'
 import {
@@ -42,6 +42,8 @@ declare module '@phoenix-ai/cordis' {
     apiProxy: ApiProxy
     /** Read-only task ledger view supplied by the host scheduler. */
     finixHandoffStatus: FinixHandoffStatusProvider
+    /** Read one explicitly requested, completed Finix delivery. */
+    finixHandoffResult: FinixHandoffResultProvider
     /** Private Finix handler for the explicitly opted-in local owner carrier. */
     finixPrivateChat: (endpoint: string, payload: unknown, signal: AbortSignal) => Promise<RpcResult<unknown>>
   }
