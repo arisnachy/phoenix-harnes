@@ -416,6 +416,12 @@ async function warmOllamaContext(
     // Keep an already verified allocation, but require real startup headroom
     // before treating that fallback as an affordable cold load.
     const resident = current.residentContextWindow ?? 0
+    // A mapped runner is a verified low-memory mode, not a license to reuse
+    // an optimistic cold estimate. Only measured incremental CPU growth can
+    // extend its resident window until a normal hardware calibration succeeds.
+    if (resident >= 4096 && mappedOllamaRunnerOptions(tag).use_mmap === true) {
+      return Math.min(target, Math.max(resident, admitMeasuredCpuGrowth(current, free, totalmem())))
+    }
     const candidate = Math.min(target, Math.max(current.contextWindow, gpuCap, admitMeasuredCpuGrowth(current, free, totalmem())))
     if (resident === 0 && candidate <= 4096 && !canBootstrapOllamaContext(current, free, totalmem())) return 0
     return candidate
@@ -510,8 +516,12 @@ async function warmOllamaContext(
       const freshCommit = await windowsCommitHeadroom(deadline)
       if (freshCommit !== undefined && canTryMappedOllamaBootstrap(model, freemem(), totalmem(), freshCommit)) {
         const mapped = await loadVerified(4096, true)
-        if (mapped !== undefined) return { ...mapped, contextWindow: mapped.residentContextWindow ?? 4096,
-          maxTokens: Math.min(mapped.maxTokens, Math.max(1, Math.floor((mapped.residentContextWindow ?? 4096) / 8))) }
+        if (mapped !== undefined) {
+          const resident = mapped.residentContextWindow ?? 4096
+          bootstrapObserved = { ...mapped, contextWindow: resident,
+            maxTokens: Math.min(mapped.maxTokens, Math.max(1, Math.floor(resident / 8))) }
+          admitted = await plan({ ...model, ...bootstrapObserved })
+        }
       }
     }
   }
