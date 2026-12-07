@@ -339,13 +339,39 @@ export interface ContextBudgetFit {
   compacted: boolean
 }
 
+/** Remove complete old exchanges from the wire when history alone exceeds the cloud budget. */
+function fitCloudHistory(options: GenerateOptions, inputBudgetTokens: number): GenerateOptions {
+  const starts = options.messages.flatMap((message, index) =>
+    message.role === 'user' && message.source.kind === 'user' ? [index] : [])
+  if (starts.length < 2) return options
+  let chars = estimateGenerateOptionsTokens({ ...options, tools: [] }) * ESTIMATED_CHARS_PER_TOKEN
+  const removed = new Set<Message>()
+  for (const [index, start] of starts.entries()) {
+    const end = starts[index + 1]
+    if (end === undefined || chars <= inputBudgetTokens * ESTIMATED_CHARS_PER_TOKEN) break
+    const turn = options.messages.slice(start, end).filter(message => message.role !== 'system'
+      && (message.source.kind === 'user' || message.source.kind === 'model' || message.source.kind === 'tool'))
+    const last = turn.at(-1)
+    if (last?.source.kind !== 'model' || !last.content.some(block => block.type === 'text')
+      || last.content.some(block => block.type === 'tool-call')) continue
+    const blocks = turn.flatMap(message => message.content)
+    const calls = new Set(blocks.flatMap(block => block.type === 'tool-call' ? [block.id] : []))
+    const results = new Set(blocks.flatMap(block => block.type === 'tool-result' ? [block.toolCallId] : []))
+    if (calls.size !== results.size || [...calls].some(id => !results.has(id))) continue
+    for (const message of turn) {
+      removed.add(message)
+      chars -= estimateContentBlocksChars(message.content)
+    }
+  }
+  return removed.size === 0 ? options : { ...options, messages: options.messages.filter(message => !removed.has(message)) }
+}
+
 /**
  * Reserve useful answer room before pi-ai applies its own context clamp.
  *
- * This does not mutate durable conversation state. Under pressure it only
- * compacts model-facing skill-catalog prose and schema documentation; tool
- * names, argument structure, user messages, system instructions and history
- * remain intact.
+ * Under pressure, compact auxiliary prose and schema annotations. Cloud
+ * requests may omit completed exchanges from the request projection while
+ * retaining system instructions and the active turn. The durable log is unchanged.
  * @param options - fully assembled request before provider conversion.
  * @param contextWindow - model context capacity used by pi-ai for request clamping.
  * @param desiredMaxOutput - caller/model output budget before context-based clamping.
@@ -395,7 +421,11 @@ export function fitGenerateOptionsToContext(
     }
   }
 
-  const budgetedOptions = selectToolsForPressureBudget(compactedOptions, inputBudgetTokens)
+  // Spilled results retain their original retrieval path and tool identity.
+  const cloudOptions = options.provider === 'phoenix-local' ? compactedOptions
+    : fitCloudHistory(compactSpillPreviews(compactedOptions, 4_096), inputBudgetTokens)
+  const budgetedOptions = estimateGenerateOptionsTokens(cloudOptions) <= inputBudgetTokens
+    ? cloudOptions : selectToolsForPressureBudget(cloudOptions, inputBudgetTokens)
   return {
     options: budgetedOptions,
     estimatedTokens: estimateGenerateOptionsTokens(budgetedOptions),
@@ -533,7 +563,7 @@ function projectLocalSkillCatalog(message: Message): Message {
  * an unspilled result, human request, attachment, or error. This is only a
  * wire projection, so durable history and the original spill remain intact.
  */
-function compactLocalSpillPreviews(options: GenerateOptions, previewChars: number): GenerateOptions {
+function compactSpillPreviews(options: GenerateOptions, previewChars: number): GenerateOptions {
   let changed = false
   const messages = options.messages.map((message) => {
     let messageChanged = false
@@ -549,7 +579,7 @@ function compactLocalSpillPreviews(options: GenerateOptions, previewChars: numbe
         const head = Math.floor(previewChars / 2)
         const tail = previewChars - head
         const preview = text.text.slice(0, boundary)
-        const projected = preview.slice(0, head) + '\n[Additional preview omitted for local context; use the original spill retrieval hint below.]\n'
+        const projected = preview.slice(0, head) + '\n[Additional preview omitted for context; use the original spill retrieval hint below.]\n'
           + preview.slice(-tail) + '\n\n' + notice
         if (projected.length >= text.text.length) return text
         resultChanged = true
@@ -734,7 +764,7 @@ export function fitPhoenixLocalTextTurn(
     // and reselect schemas against the actual remaining budget.
     if (gateway !== undefined) {
       for (const previewChars of [512, 128]) {
-        const compacted = compactLocalSpillPreviews(projected, previewChars)
+        const compacted = compactSpillPreviews(projected, previewChars)
         if (compacted === projected) continue
         const candidate = fitHeadroom(
           selectToolsForPressureBudget(compacted, Math.max(1, schemaBudget(projectedFit.inputBudgetTokens))),

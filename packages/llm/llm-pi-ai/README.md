@@ -103,6 +103,8 @@ Research publication continues to require real `report.references` with HTTPS UR
 
 An OpenRouter `length` stop is treated as an output-limit finish instead of inferring context overflow merely because the provider returned fewer tokens than the model's declared maximum. Actual context-window overflows remain errors. When the agent-loop's Phoenix Auto-Continue policy selects this route, it can then resume safely with preserved text and a bounded number of calls. This does not change OpenAI Codex's native route.
 
+Cloud routes use the selected model capacity. If completed exchanges would push a request beyond its input budget, the adapter omits the oldest complete exchanges from the wire. The active turn and instruction messages stay in the request, and the session retains its full transcript.
+
 ## Catalog resolution
 
 A profile's `models` list *replaces* the route's installed catalog rather than extending it; omitting it (or leaving it empty) serves that catalog unchanged. Each entry defaults its unset fields from the installed model of the same `id`, so narrowing a catalog route to two models, correcting one capacity, or adding a model newer than the installed catalog are all one-line edits — but declaring any `models` list means every model the route should keep serving must appear in it, an entry of nothing but `id` being enough. The configurable entry fields are `id`, `name`, `contextWindow`, `maxTokens`, `reasoningEfforts`, and `compat`. Pricing and input modalities have no harness consumer and ride the installed entry or are absent.

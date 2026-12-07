@@ -199,7 +199,7 @@ export async function readOllamaThinkingCapabilities(model: string): Promise<Loc
   }
   const values = raw.values.filter((value): value is boolean | string =>
     typeof value === 'boolean' || (typeof value === 'string' && value.length > 0 && value.length <= 64))
-  if (values.length === 0 || values.length > 16) return undefined
+  if (!values.some(value => value !== false) || values.length > 16) return undefined
   const defaultValue = raw.default
   const selectedDefault = values.find(value => value === defaultValue) ?? null
   return { values, default: selectedDefault }

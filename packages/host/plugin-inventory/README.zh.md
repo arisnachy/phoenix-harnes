@@ -4,6 +4,8 @@
 
 Phoenix Local 在空闲时或收到手动请求后校准已连接的 Ollama 模型。它按模型摘要、运行时版本和硬件指纹保存窗口分配与短推理证据。设置界面显示原生上限、实测最大分配、当前可用窗口和单独的合成工作负载结果。默认请求当前物理内存可容纳的最大实测窗口。自适应模式按当前轮次调整窗口，自定义值限制窗口上限。短时内存压力可以降低实时窗口，持久化证据仍可用于后续恢复。
 
+聊天模型选择器独立于空闲上下文校准读取 Ollama 推理选项。选择器显示已为当前模型确认的命名级别或布尔选项。
+
 用于当前 Cordis Loader 树与 PHOENIX stable 更新生命周期的 Host 诊断服务。`PluginInventoryGateway` 注册 `pluginInventory` Remote 命名空间。`pluginInventory/list` 仍是对非 group Loader 条目的只读即时投影；`pluginInventory/updateState` 暴露经过清理的仓库本地更新器状态；`pluginInventory/restartForUpdate` 只有在受信任状态恰好为 `ready` 且带有有效的已准备 target 时才接受重启请求。
 
 ChatGPT Web 生命周期也由 Host 持有。`pluginInventory/chatGptWebState`、`pluginInventory/enableChatGptWeb` 与 `pluginInventory/disableChatGptWeb` 为本地回环浏览器桥接器提供经过清理的 ON/OFF 控制。enabled 偏好与进程所有权分开持久化：只有用户明确留下的 ON 会在 Host 启动后恢复；Settings 只有在 `/v1/models` 返回可用健康结果后才会暴露 provider 路由；浏览器凭据绝不会跨越这条 Remote 边界。

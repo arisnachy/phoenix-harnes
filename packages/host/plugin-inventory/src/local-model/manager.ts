@@ -1294,8 +1294,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
         throw new LocalModelRuntimeFault('model-not-installed', 'El modelo no está instalado.')
       }
       if (modelId === this.persistent.selectedModelId && this.persistent.installedModelIds.includes(modelId)) {
-        await this.refreshThinking()
-        return this.refreshContextCalibration()
+        return this.refreshThinking()
       }
     }
     if (this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy','El modelo local está respondiendo.')
@@ -1307,7 +1306,6 @@ class RuntimeManager implements LocalModelRuntimeManager {
     const { thinkingCapabilities: _oldCapabilities, strataActive:_oldStrata, ...withoutCapabilities } = this.current
     this.publish({ ...withoutCapabilities, phase })
     await this.refreshThinking()
-    if (model.backend === 'ollama' && phase === 'ready') await this.refreshContextCalibration()
     if ((this.persistent.mode === 'always-on' || (model.backend === 'strata' && installedOnly)) && phase === 'ready') { await this.ensureRunning(); return this.snapshot() }
     return this.snapshot()
   }

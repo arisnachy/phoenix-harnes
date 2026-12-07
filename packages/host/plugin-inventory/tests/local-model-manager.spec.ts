@@ -380,6 +380,23 @@ describe('LocalModelRuntimeManager', () => {
     expect(manager.snapshot().contextCalibration?.maxAllocated).toBe(65536)
   })
 
+  it('returns thinking choices on selection without awaiting the idle context benchmark', async () => {
+    const id = 'qwen3.5-2b-ollama-q4-k-m'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.contextCalibrationKey = async () => 'd'.repeat(64)
+    dependencies.readOllamaThinking = async () => ({ values: ['low', 'medium', 'high'], default: 'medium' })
+    const calibrate = vi.fn(async () => undefined)
+    dependencies.calibrateOllamaContext = calibrate
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    try {
+      const state = await manager.setDefaultModel(id, true)
+      expect(state.thinkingCapabilities).toEqual({ values: ['low', 'medium', 'high'], default: 'medium' })
+      expect(calibrate).not.toHaveBeenCalled()
+    } finally {
+      await manager.dispose()
+    }
+  })
+
   it('scans separate model profiles without changing selection or context preferences', async () => {
     const first = 'fixture:scan-first'
     const second = 'fixture:scan-second'

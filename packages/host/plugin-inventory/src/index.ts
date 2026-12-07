@@ -465,7 +465,6 @@ export class PluginInventoryGateway extends TypertRemoteService {
     const current = local.snapshot()
     if (['installing', 'starting', 'stopping'].includes(current.phase)) return publicLocalSnapshot(current)
     await local.refreshCatalog()
-    await local.refreshContextCalibration?.()
     return publicLocalSnapshot(await local.refreshThinking())
   }
 

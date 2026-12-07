@@ -10,6 +10,8 @@ Phoenix can report the model's architectural limit while using a small cold-star
 
 The Host calibrates linked Ollama models in idle scans and lets a user rerun calibration from Settings. Allocation samples require both a completed generation and a residency observation. The profile key includes the exact model digest, Ollama version, and Windows hardware inventory. The selected model prefers the largest usable sample under current memory, and the local route can request a larger verified allocation for a turn. The synthetic functional workload has its own result because short inference confirms allocation only.
 
+The chat picker loads the selected model's reasoning choices without awaiting allocation probes. Cloud routes fit against the selected provider capacity and can omit complete historical exchanges from the outgoing request. The newest human turn, system messages, and incomplete tool transactions stay available.
+
 ## Alternatives considered
 
 Keeping only the latest context estimate loses evidence when available memory changes. A fixed context floor can reject a fitting request or reserve more memory than a small turn needs.

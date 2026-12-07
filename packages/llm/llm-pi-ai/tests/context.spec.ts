@@ -336,6 +336,36 @@ describe('pi-ai request context conversion', () => {
     expect(fitted.options.messages).toEqual([userMessage])
   })
 
+  it('fits the free router by dropping an older complete tool turn while keeping the active request', () => {
+    const human = (text: string) => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })
+    const previous = human('Read the old source')
+    const current = human('puedes darme el consumo de energia en mi pc')
+    const oldId = CallId('old-search')
+    const source = { kind: 'model' as const, provider: 'openrouter', model: 'openrouter/free' }
+    const oldCall = createMessage({ role: 'assistant', source,
+      content: [{ type: 'tool-call', id: oldId, name: 'search', arguments: '{}' }] })
+    const oldOutput = createUserMessage({ source: { kind: 'tool', callId: oldId }, content: [
+      { type: 'tool-result', toolCallId: oldId, content: [{ type: 'text', text: 'a'.repeat(869_400) }] },
+    ] })
+    const oldAnswer = createMessage({ role: 'assistant', source, content: [{ type: 'text', text: 'Completed.' }] })
+    const policy = history('system', [{ type: 'text', text: 'Preserve authorized tool boundaries.' }])
+    const messages = [
+      previous, oldCall, oldOutput, oldAnswer, policy, current,
+    ]
+    const options = { ...request(messages), provider: 'openrouter', model: 'openrouter/free' }
+
+    const result = fitGenerateOptionsToContext(options, 200_000, 4096)
+
+    expect(result.inputBudgetTokens).toBe(191_808)
+    expect(result.estimatedTokens).toBeLessThan(result.inputBudgetTokens)
+    expect(result.options.messages).toEqual([policy, current])
+    expect(options.messages).toEqual(messages)
+
+    const unfinished = fitGenerateOptionsToContext({ ...options, messages: [previous, oldCall, oldOutput, current] }, 200_000, 4096)
+    expect(unfinished.estimatedTokens).toBeGreaterThan(unfinished.inputBudgetTokens)
+    expect(unfinished.options.messages).toContain(oldOutput)
+  })
+
   it('preserves the exact user content and refuses oversized requests rather than silently truncating', () => {
     const message = user([{ type: 'text', text: 'd'.repeat(800_000) }])
     const source = request([message])
