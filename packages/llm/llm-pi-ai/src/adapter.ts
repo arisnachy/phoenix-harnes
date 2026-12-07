@@ -615,30 +615,37 @@ export class PiAiAdapter extends LlmAdapter {
       }
       let localNegotiation: PhoenixLocalModelMetadata['contextNegotiation']
       const canNegotiate = localCompletions && localModel != null && this.config.negotiateLocalContext !== undefined
-      const agentDiscovery = localCompletions && options.tools?.some(tool => tool.name === 'tool_search' || tool.name === 'run_code') === true
-      const explicitShortReply = options.maxTokens !== undefined && options.maxTokens < model.maxTokens
-      const workingOutput = canNegotiate && !explicitShortReply
-        ? Math.max(desiredMaxOutput, agentDiscovery ? 2048 : 0) : desiredMaxOutput
-      // Size the actual scoped, fitted request, not the unbounded raw catalog.
-      // The working minimum is independent of both hardware admission and
-      // the model's architectural ceiling; never pretend a smaller one fits.
+      // A representative benchmark is a quality hint, not a hard per-turn
+      // requirement. Reserve the actual output budget used on the wire.
+      const workingOutput = localCompletions
+        ? resolvePhoenixLocalMaxOutput(model.contextWindow, desiredMaxOutput) : desiredMaxOutput
       const estimatedMinimum = localCompletions
         ? minimumPhoenixLocalWorkingContext(fitted.estimatedTokens, workingOutput) : undefined
-      // Only the local agent route uses the model-specific measured floor.
-      const empiricalMinimum = agentDiscovery ? localModel?.minimumWorkingContext : undefined
-      const workingMinimum = estimatedMinimum === undefined ? empiricalMinimum
-        : Math.max(estimatedMinimum, empiricalMinimum ?? 0)
+      const workingMinimum = estimatedMinimum === undefined ? undefined
+        : fitted.estimatedTokens <= fitted.inputBudgetTokens
+          ? Math.min(estimatedMinimum, model.contextWindow) : estimatedMinimum
       if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
         const ceiling = localModel.recoveryContextWindow ?? 65_536
         // 64K is the preferred local operating floor, not an invented
         // allocation. The Host may admit a smaller verified request-sized window.
         const preferredFloor = Math.min(65_536, ceiling)
+        const originalInput = Math.ceil(estimateGenerateOptionsTokens(options) * 4 * (localModel.promptTokensPerChar ?? 1 / 3.5))
+        const fullMinimum = minimumPhoenixLocalWorkingContext(originalInput, workingOutput, ceiling)
         const required = workingMinimum !== undefined && workingMinimum <= ceiling
-          && (workingMinimum > model.contextWindow
+          && (workingMinimum > model.contextWindow || (fullMinimum ?? 0) > model.contextWindow
             || (localModel.recoveryContextWindow !== undefined && model.contextWindow < preferredFloor))
           ? workingMinimum : undefined
-        const negotiated = required === undefined ? undefined
+        let negotiated = required === undefined ? undefined
           : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
+        options.signal?.throwIfAborted()
+        // After verified admission, try one larger allocation for the intact
+        // request. A failed optional expansion cannot erase a fitting budget.
+        if (negotiated !== undefined && negotiated.selectedModelId === localModel.selectedModelId
+          && negotiated.contextNegotiation?.status === 'confirmed'
+          && fullMinimum !== undefined && fullMinimum > negotiated.contextWindow) {
+          const expanded = await this.config.negotiateLocalContext(profile, localModel.selectedModelId, fullMinimum, options.signal)
+          if (expanded?.selectedModelId === localModel.selectedModelId && expanded.contextWindow > negotiated.contextWindow) negotiated = expanded
+        }
         options.signal?.throwIfAborted()
         if (negotiated?.selectedModelId === localModel.selectedModelId) localNegotiation = negotiated.contextNegotiation
         if (negotiated?.selectedModelId === localModel.selectedModelId && negotiated.contextWindow > model.contextWindow) {

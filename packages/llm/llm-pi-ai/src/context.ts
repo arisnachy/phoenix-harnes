@@ -660,9 +660,9 @@ export function fitPhoenixLocalTextTurn(
   const fitHeadroom = (request: GenerateOptions, window: number, output: number, compacted: boolean): ContextBudgetFit =>
     fitPhoenixLocalHeadroom(request, window, output, compacted, tokensPerChar)
   const schemaBudget = (tokens: number): number => Math.max(1, Math.floor(tokens / (tokensPerChar * ESTIMATED_CHARS_PER_TOKEN)))
-  // Preserve complete observations and skill catalogs on roomy models when
-  // the original request fits. Small windows keep their eager compression.
-  if (contextWindow >= 32_768 && Number.isFinite(contextWindow)) {
+  // Preserve the complete request on every local model when it actually fits.
+  // Apply pressure projection only when the measured window requires it.
+  if (contextWindow > 0 && Number.isFinite(contextWindow)) {
     const intact = fitHeadroom(options, contextWindow, desiredMaxOutput, false)
     if (intact.estimatedTokens <= intact.inputBudgetTokens) return intact
   }
