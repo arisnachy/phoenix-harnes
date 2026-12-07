@@ -128,6 +128,39 @@ function estimateContentBlocksChars(blocks: readonly ContentBlock[], maxInlineFi
 }
 
 /**
+ * Reserve one share of the local input window for text previews, not one
+ * share per attachment. Small uploads consume their actual bytes first.
+ * @param messages - Request history before local fitting.
+ * @param contextWindow - Currently admitted model context in tokens.
+ * @param configuredCap - Provider's upper bound for one inline file.
+ * @returns The shared per-file cap; preflight still evaluates wrappers and tool history.
+ */
+export function resolvePhoenixLocalFilePreviewCap(
+  messages: readonly Message[], contextWindow: number, configuredCap: number,
+): number {
+  const budget = Math.min(4_096, Math.max(4, Math.floor(contextWindow / 8)))
+  const maximum = Math.min(configuredCap, budget)
+  const sizes: number[] = []
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    for (const block of message.content) {
+      if (block.type === 'file' && isTextFile(block.attachment)) sizes.push(block.attachment.bytes)
+    }
+  }
+  if (sizes.length <= 1) return maximum
+  sizes.sort((a, b) => a - b)
+  let remaining = budget
+  for (const [i, bytes] of sizes.entries()) {
+    const share = Math.min(maximum, Math.max(4, Math.floor(remaining / (sizes.length - i))))
+    // All later files are at least this large, so this cap spends the
+    // remaining share evenly without letting one file use the whole window.
+    if (bytes > share) return share
+    remaining -= bytes
+  }
+  return maximum
+}
+
+/**
  * Conservative request-size estimate using the same 4-chars/token convention
  * pi-ai 0.82.x uses before it clamps maxTokens to remaining context.
  * @param options - fully assembled harness request before adapter conversion.

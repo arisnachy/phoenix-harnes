@@ -10,7 +10,7 @@ import type {
 } from '@phoenix-ai/dsh-attachment'
 import { CallId, createMessage, createUserMessage, OFFLOADED_IMAGE_TEXT } from '@phoenix-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, Message } from '@phoenix-ai/dsh-llm'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, toPiContext } from '../src/context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, resolvePhoenixLocalFilePreviewCap, toPiContext } from '../src/context.ts'
 import { toPiAssistant } from '../src/replay.ts'
 
 const ref: ImageAttachmentRef = {
@@ -589,6 +589,19 @@ describe('pi-ai request context conversion', () => {
     expect(local.messages[1]?.content).not.toContain('resto importante')
     expect(JSON.stringify((await run('phoenix-local', false)).messages)).not.toContain('read_attachment_page')
     expect(JSON.stringify((await run('openai', true)).messages)).not.toContain('read_attachment_page')
+  })
+
+  it('leaves room for long previews after accounting for small text files and ignores binary size', () => {
+    const message = createUserMessage({ source: { kind: 'user' }, content: [
+      { type: 'file', attachment: fileRef({ bytes: 5_000, name: 'long.txt' }) },
+      { type: 'file', attachment: fileRef({ bytes: 80, name: 'short.txt' }) },
+      { type: 'file', attachment: fileRef({ bytes: 5_000, name: 'other.txt' }) },
+      { type: 'file', attachment: fileRef({ bytes: 8_000, name: 'cover.bin', mediaType: 'application/octet-stream' }) },
+    ] })
+    expect(resolvePhoenixLocalFilePreviewCap([message], 4_096, 4_096)).toBe(216)
+    expect(resolvePhoenixLocalFilePreviewCap([message], 4_096, 64)).toBe(64)
+    expect(resolvePhoenixLocalFilePreviewCap([], 16_384, 4_096)).toBe(2_048)
+    expect(resolvePhoenixLocalFilePreviewCap([message], 1, 4_096)).toBe(4)
   })
 
   it('reserves cursor space for the active local upload without inflating historical or cloud requests', () => {

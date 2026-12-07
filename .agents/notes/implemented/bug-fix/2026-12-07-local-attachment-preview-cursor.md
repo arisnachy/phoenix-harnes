@@ -10,7 +10,7 @@ A local request can show a short file preview but omit the continuation argument
 
 ## Decision
 
-The Pi adapter projects a continuation using the reader's actual next byte and the one-based ordinal among all files in the active human message. Local completions cap each inline text preview at one eighth of the active context window in bytes, at most 4 KiB, while honoring any smaller configured cap. The adapter adds the cursor only for a bounded, truncated UTF-8 preview when the local request offers the existing paging tool and the file is within that tool's limits. The tool still verifies the active local step and the permissions pipeline still decides whether to execute the call.
+The Pi adapter projects a continuation using the reader's actual next byte and the one-based ordinal among all files in the active human message. Local completions share a preview budget of one eighth of the active context window in bytes, at most 4 KiB. Small files pay their actual size first; longer text previews divide the rest, honor the configured per-file cap, and retain a minimum page size so the UTF-8 cursor can advance. The regular local preflight still rejects requests whose full framing exceeds the available context. The adapter adds the cursor only for a bounded, truncated UTF-8 preview when the local request offers the existing paging tool and the file is within that tool's limits. The tool still verifies the active local step and the permissions pipeline still decides whether to execute the call.
 
 ## Alternatives considered
 

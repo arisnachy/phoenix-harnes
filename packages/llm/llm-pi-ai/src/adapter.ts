@@ -74,7 +74,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { CODEX_PROVIDER } from './codex-live-catalog.ts'
 import { codexPlatformFallbackModel, isChatGptAccessJwt, isChatGptAccountJwt } from './codex-platform.ts'
 import { applyMondayCodexMembrane, normalizeCodexToolSchemas, recoverRejectedCodexFunctionSchema, scopeCodexToolsForPaint, normalizeOpenAiFunctionToolPayload, surfaceRejectedCodexSchemaEvent, requiresMondayCodexMembrane, requiresObjectRootFunctionSchemas } from './codex-tool-schema.ts'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, resolvePhoenixLocalFilePreviewCap, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
 import { toStreamChunks } from './stream.ts'
 import { isNonCodexRecoveryModel } from './provider-recovery.ts'
 
@@ -570,7 +570,7 @@ export class PiAiAdapter extends LlmAdapter {
       // completions instead preserve headroom before the first model call,
       // even when the paging tool has not been discovered yet.
       const localPreviewCap = localCompletions
-        ? Math.min(profile.maxInlineFileBytes, 4_096, Math.max(4, Math.floor(model.contextWindow / 8)))
+        ? resolvePhoenixLocalFilePreviewCap(options.messages, model.contextWindow, profile.maxInlineFileBytes)
         : undefined
       const desiredMaxOutput = localCompletions
         ? Math.min(options.maxTokens ?? model.maxTokens, model.maxTokens)

@@ -47,3 +47,55 @@ it('replays a bounded attachment turn using the exact cursor from Phoenix Local'
     }
   `)
 })
+
+it('shares the preview budget across several long text attachments', async () => {
+  const configPath = file('../local-attachment.cordis.yml')
+  const { stdout, stderr } = await runLoaderSmoke({
+    label: 'Phoenix Local multiple attachments',
+    tempDirPrefix: 'phoenix-local-attachment-example-',
+    binScript: bin,
+    libBinScript: bin,
+    configPath,
+    binArgs: [configPath, 'multiple'],
+    tsconfigPath: file('../../../tsconfig.json'),
+    env: { DSH_TELEMETRY_DISABLED: '1', PHOENIX_TOKEN_AUDIT: '0' },
+  })
+  expect(stderr).toBe('')
+  const result: unknown = JSON.parse(stdout)
+  expect(result).toMatchObject({
+    provider: 'phoenix-local', result: 'completed', answer: 'ATTACHMENT_REVIEWED_C7',
+    requests: [
+      { cursor: null, hasEvidenceInUser: false, hasEvidence: false },
+      { cursor: 'read_attachment_page({"fileIndex":2,"offset":126})', hasEvidenceInUser: false, hasEvidence: false },
+      { cursor: 'read_attachment_page({"fileIndex":2,"offset":126})', hasEvidenceInUser: false, hasEvidence: true },
+    ],
+  })
+  expect(result).toMatchInlineSnapshot(`
+    {
+      "answer": "ATTACHMENT_REVIEWED_C7",
+      "provider": "phoenix-local",
+      "requests": [
+        {
+          "cursor": null,
+          "hasEvidence": false,
+          "hasEvidenceInUser": false,
+        },
+        {
+          "cursor": "read_attachment_page({"fileIndex":2,"offset":126})",
+          "hasEvidence": false,
+          "hasEvidenceInUser": false,
+        },
+        {
+          "cursor": "read_attachment_page({"fileIndex":2,"offset":126})",
+          "hasEvidence": true,
+          "hasEvidenceInUser": false,
+        },
+      ],
+      "result": "completed",
+      "tools": [
+        "tool_search",
+        "read_attachment_page",
+      ],
+    }
+  `)
+})

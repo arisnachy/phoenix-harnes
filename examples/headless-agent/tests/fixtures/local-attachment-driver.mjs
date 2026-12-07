@@ -5,6 +5,8 @@ import { createUserMessage } from '@phoenix-ai/dsh-llm'
 const origin = 'http://127.0.0.1:17842'
 const evidence = 'ATTACHMENT_REVIEWED_C7'
 const requests = []
+const multiple = process.argv[3] === 'multiple'
+const lead = multiple ? 126 : 510
 const selectedModel = 'ollama:synthetic-attachment'
 const reply = (delta, stop) => ({
   id: 'attachment-replay', object: 'chat.completion.chunk', created: 0,
@@ -54,14 +56,19 @@ try {
   const cover = await ctx.attachments.saveFile({ name: 'cover.bin', mediaType: 'application/octet-stream', data: Uint8Array.of(1, 2, 3) })
   const file = await ctx.attachments.saveFile({
     name: 'review.txt', mediaType: 'text/plain',
-    data: new TextEncoder().encode('a'.repeat(510) + '🐦' + 'b'.repeat(100) + evidence + 'b'.repeat(4800)),
+    data: new TextEncoder().encode('a'.repeat(lead) + '🐦' + 'b'.repeat(100) + evidence + 'b'.repeat(4800)),
   })
+  const extraFiles = multiple ? await Promise.all([1, 2, 3].map(index => ctx.attachments.saveFile({
+    name: 'supplement-' + index + '.txt', mediaType: 'text/plain',
+    data: new TextEncoder().encode('c'.repeat(5200) + 'supplement-' + index),
+  }))) : []
   // All other tools remain denied for this fixture, independently of the transcript.
   ctx.on('tools/pre-execute', async (invocation, next) =>
     invocation.name === 'tool_search' || invocation.name === 'read_attachment_page'
       ? next() : { kind: 'deny', reason: 'Not allowed in the attachment replay.' })
   agent.followup(createUserMessage({ source: { kind: 'user' }, content: [
     { type: 'file', attachment: cover }, { type: 'file', attachment: file },
+    ...extraFiles.map(attachment => ({ type: 'file', attachment })),
     { type: 'text', text: 'Read the text attachment and report only its evidence marker.' },
   ] }))
   await agent.whenIdle()
