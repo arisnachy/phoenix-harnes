@@ -188,8 +188,8 @@ describe('PiAiAdapter provider routing', () => {
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'hello' } }))
   }, 20_000)
 
-  it('does not reject a fitting local turn when a larger synthetic working floor is unavailable', async () => {
-    const server = await mockServer([{ events: textEvents }])
+  it('skips synchronous context negotiation for intact local turns below the preferred floor', async () => {
+    const server = await mockServer([{ events: textEvents }, { events: textEvents }])
     const initial = { selectedModelId: 'qwen-9b', contextWindow: 4096, maxTokens: 512,
       recoveryContextWindow: 262144, minimumWorkingContext: 12288 }
     const negotiate = vi.fn(async () => ({ ...initial, contextNegotiation: {
@@ -212,11 +212,14 @@ describe('PiAiAdapter provider routing', () => {
     })
     const chunks = []
     for await (const chunk of adapter.stream(request)) chunks.push(chunk)
-    expect(negotiate).toHaveBeenCalledOnce()
-    expect(negotiate).toHaveBeenCalledWith(expect.anything(), 'qwen-9b', 4096, undefined)
-    expect(server.paths).toEqual(['/chat/completions'])
-    expect(JSON.stringify(server.requests[0])).toContain(system)
-    expect(JSON.stringify(server.requests[0])).toContain('tool_search')
+    for await (const chunk of adapter.stream(request)) chunks.push(chunk)
+    expect(negotiate).not.toHaveBeenCalled()
+    expect(server.paths).toEqual(['/chat/completions', '/chat/completions'])
+    for (const wire of server.requests) {
+      expect(JSON.stringify(wire)).toContain(system)
+      expect(JSON.stringify(wire)).toContain('tool_search')
+    }
+    expect(server.requests[0]).toEqual(server.requests[1])
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: { kind: 'stop' } }))
   }, 20_000)
 
