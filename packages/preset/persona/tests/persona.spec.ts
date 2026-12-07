@@ -46,6 +46,8 @@ describe('the persona row', () => {
     await createScope(ctx, key).ctx.plugin(Persona, { text, localText: 'Local identity and permissions.' })
 
     expect(await personaText(ctx, key, 'phoenix-local')).toBe('Local identity and permissions.')
+    const fullLocal = await ctx.systemPrompt.assemble({ scope: key, requestProvider: 'phoenix-local', preferFullLocalPersona: true })
+    expect(fullLocal.sections.find(section => section.name === PERSONA_SECTION)?.text).toBe(text)
     expect(await personaText(ctx, key, 'deepseek')).toBe(text)
     expect(await personaText(ctx, key)).toBe(text)
   })
