@@ -276,7 +276,7 @@ it('does not silently send a partial request when the complete current text stil
   expect(user.content).toEqual([{ type: 'text', text }])
 })
 
-it.each([512, undefined])('admits only the explicitly bounded preview of a large durable file (cap: %s)', async (cap) => {
+it.each([512, undefined])('streams the bounded initial preview of a large durable text file (cap: %s)', async (cap) => {
   const root = await mkdtemp(join(tmpdir(), 'phoenix-local-preview-'))
   try {
     const store = new LocalAttachmentStore(new Context(), {
@@ -284,25 +284,25 @@ it.each([512, undefined])('admits only the explicitly bounded preview of a large
     })
     const data = new TextEncoder().encode('FIRST_PAGE Café\n' + 'offline note '.repeat(2_000) + '\nPRIVATE_TAIL')
     const attachment = await store.saveFile({ name: 'document.txt', mediaType: 'text/plain', data })
+    const full = vi.spyOn(store, 'readFile')
+    const page = vi.spyOn(store, 'readFileTextPage')
     const { ctx, requestBodies, paths } = await loopback('native', () => ({ text: 'Local preview received' }), { store, cap })
     const user = createUserMessage({
       content: [{ type: 'file', attachment }, { type: 'text', text: 'Summarize only what you received.' }],
       source: { kind: 'user' },
     })
     const result = await assemble(ctx, { provider, model: provider, messages: [user], maxTokens: 768 })
-    if (cap === undefined) {
-      expect(result.finish).toMatchObject({ kind: 'error', failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE } })
-      expect(paths).toHaveLength(0)
-    } else {
-      expect(result.message.content).toEqual([{ type: 'text', text: 'Local preview received' }])
-      expect(paths).toEqual(['/api/chat'])
-      const body = JSON.stringify(requestBodies[0])
-      expect(body).toContain('FIRST_PAGE Café')
-      expect(body).toContain(`bytes [0, ${cap}) of ${data.byteLength}; remaining bytes not included`)
-      expect(body).toContain('Summarize only what you received.')
-      expect(body).not.toContain('PRIVATE_TAIL')
-      expect(requestBodies[0]).toMatchObject({ options: { num_ctx: 4096, num_predict: 768 } })
-    }
+    const budget = cap ?? 512
+    expect(result.message.content).toEqual([{ type: 'text', text: 'Local preview received' }])
+    expect(paths).toEqual(['/api/chat'])
+    const body = JSON.stringify(requestBodies[0])
+    expect(body).toContain('FIRST_PAGE Café')
+    expect(body).toContain(`bytes [0, ${budget}) of ${data.byteLength}; remaining bytes not included`)
+    expect(body).toContain('Summarize only what you received.')
+    expect(body).not.toContain('PRIVATE_TAIL')
+    expect(requestBodies[0]).toMatchObject({ options: { num_ctx: 4096, num_predict: 768 } })
+    expect(full).not.toHaveBeenCalled()
+    expect(page).toHaveBeenCalledExactlyOnceWith(attachment, 0, budget, expect.any(AbortSignal))
     expect((await store.readFile(attachment)).data).toEqual(data)
   } finally {
     await rm(root, { recursive: true, force: true })

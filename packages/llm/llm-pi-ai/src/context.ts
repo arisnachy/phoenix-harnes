@@ -14,6 +14,7 @@ import type {
   ImageRequestPolicy,
   RequestImageAttachment,
   StoredFileAttachment,
+  TextAttachmentPage,
 } from '@phoenix-ai/dsh-attachment'
 import {
   isTextFile, MAX_LOCAL_PAGED_FILE_BYTES, MAX_TEXT_ATTACHMENT_PAGE_BYTES, projectFileContent, readTextAttachmentPage,
@@ -1028,10 +1029,35 @@ function assertSupportedImageRoles(messages: readonly Message[]): void {
   }
 }
 
+type PreparedRequestFile =
+  | { readonly kind: 'full'; readonly stored: StoredFileAttachment }
+  | { readonly kind: 'text-page'; readonly page: TextAttachmentPage }
+
+function textPageContent(
+  ref: FileAttachmentRef, page: TextAttachmentPage, fileIndex: number, localPaging: boolean,
+): TextContent {
+  const pageHint = localPaging && page.nextByte !== null && page.totalBytes <= MAX_LOCAL_PAGED_FILE_BYTES
+    ? filePageHint(fileIndex, page.nextByte) : ''
+  const text = page.text.replace(/^\uFEFF/u, '')
+  const notice = page.nextByte === null ? '' : `\n[file preview: ${filePreviewRange(page.endByte, page.totalBytes)}]`
+  return { type: 'text', text: filePreviewHeading(ref) + text + notice + '\n' + pageHint }
+}
+
+function invalidPreparedFile(ref: FileAttachmentRef): LlmError {
+  return new LlmError(`pi-ai request file ${ref.attachmentId} was not prepared.`, 'INVALID_REQUEST')
+}
+
+function validateTextPreview(ref: FileAttachmentRef, page: TextAttachmentPage, cap: number): void {
+  if (!usesBoundedTextPage(ref, cap) || page.startByte !== 0 || page.totalBytes !== ref.bytes
+    || !Number.isSafeInteger(page.endByte) || page.endByte < 1 || page.endByte > cap
+    || page.nextByte !== page.endByte || page.text.length > cap
+    || new TextEncoder().encode(page.text).byteLength !== page.endByte) throw invalidPreparedFile(ref)
+}
+
 async function userContent(
   blocks: readonly ContentBlock[],
   requestImages: ReadonlyMap<AttachmentId, RequestImageAttachment>,
-  requestFiles: ReadonlyMap<AttachmentId, StoredFileAttachment>,
+  requestFiles: ReadonlyMap<AttachmentId, PreparedRequestFile>,
   maxInlineFileBytes: number,
   localPaging = false,
   localBinaryPreview = false,
@@ -1055,65 +1081,49 @@ async function userContent(
       }
       case 'file': {
         fileIndex++
-        const stored = requestFiles.get(block.attachment.attachmentId)
-        if (stored === undefined
-          || stored.ref.attachmentId !== block.attachment.attachmentId
-          || stored.ref.bytes !== stored.data.byteLength
-          || stored.ref.bytes !== block.attachment.bytes) {
-          throw new LlmError(
-            `pi-ai request file ${block.attachment.attachmentId} was not prepared.`,
-            'INVALID_REQUEST',
-          )
+        const ref = block.attachment
+        const file = requestFiles.get(ref.attachmentId)
+        if (file?.kind === 'text-page') {
+          validateTextPreview(ref, file.page, maxInlineFileBytes)
+          content.push(textPageContent(ref, file.page, fileIndex, localPaging))
+          break
         }
-        if (localBinaryPreview && usesBoundedBinaryPreview(block.attachment, maxInlineFileBytes)) {
+        const stored = file?.stored
+        if (stored === undefined || stored.ref.attachmentId !== ref.attachmentId
+          || stored.ref.bytes !== stored.data.byteLength || stored.ref.bytes !== ref.bytes) {
+          throw invalidPreparedFile(ref)
+        }
+        if (localBinaryPreview && usesBoundedBinaryPreview(ref, maxInlineFileBytes)) {
           // Keep the store's full digest/length verification. Only the bounded
           // prefix is searched for printable text or sent as model content.
-          const extracted = projectFileContent(
-            block.attachment, stored.data.subarray(0, maxInlineFileBytes), maxInlineFileBytes,
-          )?.text
+          const extracted = projectFileContent(ref, stored.data.subarray(0, maxInlineFileBytes), maxInlineFileBytes)?.text
           content.push({
             type: 'text',
-            text: filePreviewHeading(block.attachment)
-              + (extracted ?? NO_BINARY_PREVIEW_TEXT) + '\n'
+            text: filePreviewHeading(ref) + (extracted ?? NO_BINARY_PREVIEW_TEXT) + '\n'
               + binaryPreviewNotice(maxInlineFileBytes, stored.data.byteLength),
           })
           break
         }
-        const name = safeFileName(block.attachment)
+        const name = safeFileName(ref)
         let projection
-        let previewRange: string | undefined
-        let pageHint = ''
         try {
-          const page = usesBoundedTextPage(block.attachment, maxInlineFileBytes)
-            ? readTextAttachmentPage(block.attachment, stored.data, 0, maxInlineFileBytes)
-            : undefined
-          projection = page === undefined
-            ? projectFileContent(block.attachment, stored.data, maxInlineFileBytes)
-            : { text: page.text.replace(/^\uFEFF/u, ''), truncated: page.nextByte !== null }
-          if (page !== undefined) {
-            previewRange = filePreviewRange(page.endByte, page.totalBytes)
-            if (localPaging && page.nextByte !== null && page.totalBytes <= MAX_LOCAL_PAGED_FILE_BYTES) {
-              pageHint = filePageHint(fileIndex, page.nextByte)
-            }
+          if (usesBoundedTextPage(ref, maxInlineFileBytes)) {
+            const page = readTextAttachmentPage(ref, stored.data, 0, maxInlineFileBytes)
+            content.push(textPageContent(ref, page, fileIndex, localPaging))
+            break
           }
+          projection = projectFileContent(ref, stored.data, maxInlineFileBytes)
         } catch (error: unknown) {
-          throw new LlmError(
-            `pi-ai request file "${name}" is not valid UTF-8 text.`,
-            'UNSUPPORTED_CONTENT',
-            { cause: error },
-          )
+          throw new LlmError(`pi-ai request file "${name}" is not valid UTF-8 text.`, 'UNSUPPORTED_CONTENT', { cause: error })
         }
         if (projection === undefined) {
-          content.push({
-            type: 'text',
-            text: `Attached binary file "${name}" (${block.attachment.mediaType}, ${block.attachment.bytes} bytes).\n`,
-          })
+          content.push({ type: 'text', text: `Attached binary file "${name}" (${ref.mediaType}, ${ref.bytes} bytes).\n` })
           break
         }
         content.push({
           type: 'text',
-          text: filePreviewHeading(block.attachment)
-            + `${projection.text}${projection.truncated ? `\n[file preview: ${previewRange ?? `truncated at ${maxInlineFileBytes}-byte limit`}]` : ''}\n${pageHint}`,
+          text: filePreviewHeading(ref)
+            + projection.text + (projection.truncated ? `\n[file preview: truncated at ${maxInlineFileBytes}-byte limit]` : '') + '\n',
         })
         break
       }
@@ -1185,28 +1195,43 @@ async function prepareRequestImages(
   return versions
 }
 
-/** Collect durable file references in request and nested tool-result order. */
-function collectFileRefs(
-  blocks: readonly ContentBlock[],
-  refs: Map<AttachmentId, FileAttachmentRef>,
-): void {
+/** Visit durable file references in request and nested tool-result order. */
+function visitFileRefs(blocks: readonly ContentBlock[], visit: (ref: FileAttachmentRef) => void): void {
   for (const block of blocks) {
-    if (block.type === 'file') refs.set(block.attachment.attachmentId, block.attachment)
-    else if (block.type === 'tool-result') collectFileRefs(block.content, refs)
+    if (block.type === 'file') visit(block.attachment)
+    else if (block.type === 'tool-result') visitFileRefs(block.content, visit)
   }
 }
 
-/** Resolve every file that the pi-ai request will project into model text. */
+/** Prepare the exact projection needed for each authorized file, once per object. */
 async function prepareRequestFiles(
   messages: readonly Message[],
   attachments: AttachmentStore,
+  localPreviewCap: number | undefined,
   signal?: AbortSignal,
-): Promise<Map<AttachmentId, StoredFileAttachment>> {
+): Promise<Map<AttachmentId, PreparedRequestFile>> {
   const refs = new Map<AttachmentId, FileAttachmentRef>()
-  for (const message of messages) collectFileRefs(message.content, refs)
-  const entries = await Promise.all([...refs.values()].map(async (ref) => {
-    const stored = await attachments.readFile(ref, signal)
-    return [ref.attachmentId, stored] as const
+  const requiresFull = new Set<AttachmentId>()
+  for (const message of messages) visitFileRefs(message.content, (ref) => {
+    // Identical bytes can appear under several names or MIME types. If any
+    // occurrence needs another projection (PDF/binary/whole text), retain the
+    // verified bytes so no alias is accidentally rendered as a streamed page.
+    if (!usesBoundedTextPage(ref, localPreviewCap)) requiresFull.add(ref.attachmentId)
+    refs.set(ref.attachmentId, ref)
+  })
+  const entries = await Promise.all([...refs.values()].map(async (ref): Promise<readonly [AttachmentId, PreparedRequestFile]> => {
+    if (!requiresFull.has(ref.attachmentId) && usesBoundedTextPage(ref, localPreviewCap)) {
+      try {
+        const page = await attachments.readFileTextPage(ref, 0, localPreviewCap, signal)
+        signal?.throwIfAborted()
+        return [ref.attachmentId, { kind: 'text-page', page }]
+      } catch (error: unknown) {
+        signal?.throwIfAborted()
+        if (!(error instanceof TypeError)) throw error
+        throw new LlmError(`pi-ai request file "${safeFileName(ref)}" is not valid UTF-8 text.`, 'UNSUPPORTED_CONTENT', { cause: error })
+      }
+    }
+    return [ref.attachmentId, { kind: 'full', stored: await attachments.readFile(ref, signal) }]
   }))
   return new Map(entries)
 }
@@ -1358,7 +1383,9 @@ async function toPiContextWithImages(
   })
   assertLatestHumanImagesRetained(options.messages, requestMessages)
   const requestImages = await prepareRequestImages(requestMessages, attachments, requestImagePolicy, options.signal)
-  const requestFiles = await prepareRequestFiles(requestMessages, attachments, options.signal)
+  const requestFiles = await prepareRequestFiles(
+    requestMessages, attachments, options.provider === 'phoenix-local' ? maxInlineFileBytes : undefined, options.signal,
+  )
   const exactMessages = offloadRequestImagesWithPolicy(requestMessages, {
     representation: 'base64',
     ...maxRequestImageBytes === undefined ? {} : { maxBytes: maxRequestImageBytes },

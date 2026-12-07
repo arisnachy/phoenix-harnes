@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { AttachmentId, ImageVariantId } from '@phoenix-ai/dsh-attachment'
+import { AttachmentId, AttachmentStore, ImageVariantId } from '@phoenix-ai/dsh-attachment'
 import type {
-  AttachmentStore,
   FileAttachmentRef,
   ImageAttachmentRef,
   ImageRequestPolicy,
@@ -61,7 +60,7 @@ function fileRef(overrides: Partial<FileAttachmentRef> = {}): FileAttachmentRef 
 function fileStore(
   readFile: (value: FileAttachmentRef, signal?: AbortSignal) => Promise<StoredFileAttachment>,
 ): AttachmentStore {
-  return { readFile } as unknown as AttachmentStore
+  return { readFile, readFileTextPage: AttachmentStore.prototype.readFileTextPage } as unknown as AttachmentStore
 }
 
 const attachments = projectionStore()
@@ -589,6 +588,61 @@ describe('pi-ai request context conversion', () => {
     expect(local.messages[1]?.content).not.toContain('resto importante')
     expect(JSON.stringify((await run('phoenix-local', false)).messages)).not.toContain('read_attachment_page')
     expect(JSON.stringify((await run('openai', true)).messages)).not.toContain('read_attachment_page')
+  })
+
+  it('streams an object once only when all aliases use the bounded local text projection', async () => {
+    const data = new TextEncoder().encode('Café 🐦 texto de prueba')
+    const original = fileRef({ bytes: data.byteLength, name: 'first.txt' })
+    const namedAgain = { ...original, name: 'second.txt' }
+    const binaryAlias = { ...original, name: 'copy.bin', mediaType: 'application/octet-stream' }
+    const readFile = vi.fn(async (ref: FileAttachmentRef) => ({ ref, data }))
+    const store = fileStore(readFile)
+    const readPage = vi.spyOn(store, 'readFileTextPage')
+    const project = (provider: string, refs: readonly FileAttachmentRef[]) => toPiContext({
+      ...request([createUserMessage({ source: { kind: 'user' }, content: refs.map(attachment => ({ type: 'file', attachment })) })]),
+      provider,
+    }, store, undefined, undefined, undefined, 8)
+
+    const streamed = await project('phoenix-local', [original, namedAgain])
+    expect(streamed.messages[0]?.content).toContain('first.txt')
+    expect(streamed.messages[0]?.content).toContain('second.txt')
+    expect(streamed.messages[0]?.content).not.toContain('texto de prueba')
+    // This test mounts the abstract fallback, so one verified full read
+    // supplies the mocked page. Local disk streaming is pinned by loopback.
+    expect(readPage).toHaveBeenCalledExactlyOnceWith(namedAgain, 0, 8, undefined)
+    expect(readFile).toHaveBeenCalledTimes(1)
+
+    readPage.mockClear()
+    readFile.mockClear()
+    const mixed = await project('phoenix-local', [original, binaryAlias])
+    expect(mixed.messages[0]?.content).toContain('Attached file "first.txt"')
+    expect(mixed.messages[0]?.content).toContain('Attached file "copy.bin"')
+    expect(mixed.messages[0]?.content).toContain('binary preview')
+    expect(readPage).not.toHaveBeenCalled()
+    expect(readFile).toHaveBeenCalledExactlyOnceWith(binaryAlias, undefined)
+
+    readFile.mockClear()
+    await project('openai', [original])
+    expect(readPage).not.toHaveBeenCalled()
+    expect(readFile).toHaveBeenCalledExactlyOnceWith(original, undefined)
+  })
+
+  it('does not render a local preview with a foreign size or nonadvancing cursor', async () => {
+    const data = new TextEncoder().encode('Longer synthetic attachment')
+    const ref = fileRef({ bytes: data.byteLength })
+    const store = fileStore(async attachment => ({ ref: attachment, data }))
+    const page = vi.spyOn(store, 'readFileTextPage')
+    const generate = () => toPiContext({
+      ...request([createUserMessage({ source: { kind: 'user' }, content: [{ type: 'file', attachment: ref }] })]),
+      provider: 'phoenix-local',
+    }, store, undefined, undefined, undefined, 8)
+    for (const result of [
+      { text: '', startByte: 0, endByte: 0, totalBytes: ref.bytes, nextByte: 0 },
+      { text: 'safe', startByte: 0, endByte: 4, totalBytes: ref.bytes + 1, nextByte: 4 },
+    ]) {
+      page.mockResolvedValueOnce(result)
+      await expect(generate()).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    }
   })
 
   it('does not apply local opaque binary accounting or prefixing to cloud or document projections', async () => {
