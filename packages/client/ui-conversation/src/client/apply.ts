@@ -39,6 +39,7 @@ import { ApprovalPanel } from './skeleton/ApprovalPanel.tsx'
 import { todoDockEntry } from './skeleton/TodoPanel.tsx'
 import { queueDockEntry } from './queue/QueueDock.tsx'
 import { ConversationRoot } from './skeleton/ConversationRoot.tsx'
+import { connectPrivateFinix } from './input/finix-private-channel.ts'
 import { loadFinixOutput, sendFinixMessage } from './input/finix-channel.ts'
 import { recordProactivityAttention, refreshProactivityAttention } from './skeleton/ProactivityAttention.ts'
 import { ConversationSession, ConversationSessionHeader } from './skeleton/ConversationSession.tsx'
@@ -170,6 +171,7 @@ export function apply(ctx: Context): void {
   const workspaces = ctx.workspaces
   const layout = ctx.layout
   const slots = ctx.slots
+  const privateFinix = connectPrivateFinix(() => ctx.get('connection') as ConnectionHandle | undefined)
 
   const disposeVoiceRemote = configureVoiceAssistantRemote(
     ctx.remote.voice,
@@ -499,6 +501,7 @@ export function apply(ctx: Context): void {
     },
     inject: (sessionId: SessionId | undefined): ConversationInjected => ({
       setSidebarFocus: layout.setSidebarFocus,
+      privateFinix,
       loadFinixOutput: signal => loadFinixOutput(
         ctx.get('connection') as ConnectionHandle | undefined, signal, sessionId === undefined ? undefined : String(sessionId),
       ),

@@ -28,7 +28,7 @@ it('keeps completed Kira handoffs and same-clock later turns out of Finix chat c
   const now = new Date('2026-09-13T15:00:00.000Z')
   const engine = new ProactivityEngine(new MemoryProactivityStore(), {
     execute: async ({ instruction }) => ({ summary: 'Synthetic result: ' + instruction }),
-  }, { now: () => now })
+  })
   const sessionId = 'local-finix-context'
   const direct = (instruction: string, session = sessionId) => engine.create(
     parseFinixChat({ sessionId: session, instruction }, now.getTime()), { browserAdmission: 'finix-chat' },
@@ -734,6 +734,33 @@ it('keeps the delivered Finix result visible while preparing the next occurrence
         { phase: 'prepare', status: 'failed', error: 'No se pudo preparar la prueba' },
       ] }],
     })
+  } finally {
+    stop()
+  }
+})
+
+it('keeps private-space tasks out of the old Finix feed and does not accept a reserved session ID on that route', async () => {
+  const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
+  const reserved = 'reserved-finix-space'
+  const ordinary = 'ordinary-finix'
+  const hidden = await engine.create(parseFinixChat({ sessionId: reserved, instruction: 'Fixture private task' }, Date.now() + 86_400_000))
+  const visible = await engine.create(parseFinixChat({ sessionId: ordinary, instruction: 'Fixture ordinary task' }, Date.now() + 86_400_000))
+  let dispatch: (endpoint: string, input: unknown) => Promise<unknown> = async () => { throw new Error('task route missing') }
+  const ctx = {
+    get: (key: string) => key === 'connection' ? {
+      rpc: { handle: (_route: string, handler: typeof dispatch) => { dispatch = handler; return async () => {} } },
+    } : undefined,
+    on: () => () => {},
+    logger: { warn: () => {} },
+  } as never
+  const stop = installProactivityRuntime(ctx, engine, 3_600_000, undefined, undefined, undefined, id => id === reserved)
+  try {
+    expect(await dispatch('finix-chat', { sessionId: reserved, instruction: 'Fixture second private task' })).toMatchObject({ ok: false })
+    expect(await dispatch('finix-output', { sessionId: reserved })).toMatchObject({ ok: false })
+    expect(await dispatch('run-now', { id: hidden.id })).toMatchObject({ ok: false })
+    expect(await dispatch('list', {})).toMatchObject({ ok: true, value: [{ id: visible.id }] })
+    expect(await dispatch('finix-output', { sessionId: ordinary })).toMatchObject({ ok: true, value: [{ id: visible.id }] })
+    expect(await engine.list()).toHaveLength(2)
   } finally {
     stop()
   }

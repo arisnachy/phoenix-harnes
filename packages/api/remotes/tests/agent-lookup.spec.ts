@@ -210,3 +210,51 @@ describe('API Remote Agent resolver races', () => {
     await ctx.fiber.dispose()
   })
 })
+
+it('does not inspect or reuse a Host-reserved identity through the ordinary resolver', async () => {
+  const ctx = await createContext()
+  try {
+    const id = sid('host-private-finix')
+    const meta = header(id)
+    const inspect = vi.fn(async () => ({ meta, events: [] }))
+    provideSession(ctx, meta, inspect)
+    const resume = vi.spyOn(ctx.agents, 'resume')
+    const resolver = createApiRemoteAgentResolver(ctx, { isDedicatedSession: candidate => candidate === id })
+    expect(await resolver(id)).toMatchObject({ error: { code: 'session-not-found' } })
+    const session = ctx.sessions.create(id, { meta: { cwd: '/proj' } })
+    ctx.agents.register(stubAgent(ctx, session))
+    expect(await resolver(id)).toMatchObject({ error: { code: 'session-not-found' } })
+    expect(inspect).not.toHaveBeenCalled()
+    expect(resume).not.toHaveBeenCalled()
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+it('rechecks Host reservations before resuming after asynchronous setup', async () => {
+  const ctx = await createContext()
+  try {
+    const id = sid('newly-reserved-finix')
+    const meta = header(id)
+    provideSession(ctx, meta, async () => ({ meta, events: [] }))
+    const entered = Promise.withResolvers<void>()
+    const unblock = Promise.withResolvers<void>()
+    let reserved = false
+    const resume = vi.spyOn(ctx.agents, 'resume').mockResolvedValue({
+      agent: stubAgent(ctx, { id, header: meta } as Session),
+      dispose: async () => undefined,
+    })
+    const resolver = createApiRemoteAgentResolver(ctx, {
+      isDedicatedSession: candidate => reserved && candidate === id,
+      setup: async () => { entered.resolve(); await unblock.promise; return () => {} },
+    })
+    const pending = resolver(id)
+    await entered.promise
+    reserved = true
+    unblock.resolve()
+    expect(await pending).toMatchObject({ error: { code: 'session-not-found' } })
+    expect(resume).not.toHaveBeenCalled()
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})

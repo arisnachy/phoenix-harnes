@@ -10,6 +10,8 @@
 .dock[data-available='false'] .team { display: contents; }
 .dock[data-available='false'] :global([data-kira-teams]), .dock[data-available='false'] .launcher, .dock[data-available='false'] .speech { display: none; }
 .panel { position: relative; flex: 1 1 0; width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: inherit; color: var(--dsw-alias-label-primary); box-sizing: border-box; }
+.panel[hidden], .panel:has([data-finix-private-open]) .legacyContent { display: none; }
+.legacyContent { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; }
 .heading { display: flex; align-items: center; gap: 9px; flex: none; padding: 12px 11px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
 .avatar { flex: none; display: grid; place-items: center; width: 38px; height: 38px; }
 .avatar > svg { width: 38px; height: 36px; }

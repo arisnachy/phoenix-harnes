@@ -17,6 +17,8 @@ import z from '@phoenix-ai/schemastery'
 import type {} from '@phoenix-ai/dsh-agent-default-model'
 import type { ApiProxy } from './api/index.ts'
 import { ClientRealityService } from './client-reality.ts'
+import type { RpcResult } from './api/rpc.ts'
+import { createFinixPrivateChat } from './finix-private-chat.ts'
 import { createApiProxy, DEFAULT_COLD_BLANK_PROBE_MAX_BYTES } from './api-proxy.ts'
 import {
   DEFAULT_SESSION_LOG_COMPRESSION_LEVEL,
@@ -37,6 +39,8 @@ declare module '@phoenix-ai/cordis' {
   interface Context {
     /** The host-side ApiProxy implementation (the transport-agnostic gateway face). */
     apiProxy: ApiProxy
+    /** Private Finix handler for the explicitly opted-in local owner carrier. */
+    finixPrivateChat: (endpoint: string, payload: unknown, signal: AbortSignal) => Promise<RpcResult<unknown>>
   }
 }
 
@@ -124,6 +128,9 @@ export class ApiProxyService extends Service implements ApiProxy {
   constructor(ctx: Context, config: Config) {
     super(ctx, 'apiProxy')
     this.clientReality = new ClientRealityService(ctx)
+    const handleFinix = createFinixPrivateChat(ctx)
+    ctx.provide('finixPrivateChat', (endpoint, payload, signal) =>
+      handleFinix(endpoint, payload, signal, id => ctx.workspaceRegistry.get(id) !== undefined))
     const api = createApiProxy(ctx, {
       defaultModelSelection: () => ctx.agentDefaultModel.currentSelection(),
       defaultDisplayModelSelection: () => ctx.agentDefaultModel.preferredSelection(),

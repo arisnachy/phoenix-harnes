@@ -1,0 +1,30 @@
+.toggle {
+  align-self: start;
+}
+
+.pane {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  min-height: 0;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-block: 1px solid currentColor;
+}
+
+.pane header,
+.pane form {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.feed {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.feed p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

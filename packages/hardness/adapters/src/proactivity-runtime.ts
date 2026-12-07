@@ -57,6 +57,8 @@ export interface ProactivityRuntimeConfig {
    * This restores the same preset/tool world the original conversation used.
    */
   readonly composeResumedAgent?: (agentCtx: Context) => Promise<void>
+  /** Dedicated spaces do not use the legacy scheduler or its generic routes. */
+  readonly isDedicatedSession?: (id: string) => boolean
 }
 
 /** Browser-safe task projection; unrevealed surprises never reach this surface. */
@@ -108,6 +110,10 @@ type ProactivityAgentRegistry =
   Pick<AgentRegistry, 'get' | 'roots' | 'list'>
   & Partial<Pick<AgentRegistry, 'resume'>>
 
+function dedicatedSessionDeferred(): ProactivityDeferredError {
+  return new ProactivityDeferredError('a dedicated Finix session does not accept legacy scheduled work')
+}
+
 interface ExecutionAgentLease {
   readonly agent: Agent
   readonly resumed: boolean
@@ -129,6 +135,7 @@ export async function acquireExecutionAgent(
 ): Promise<ExecutionAgentLease> {
   signal?.throwIfAborted()
   if (targetAgentId !== undefined) {
+    if (config.isDedicatedSession?.(targetAgentId)) throw dedicatedSessionDeferred()
     const exact = agents.get(targetAgentId as never)
     if (exact !== undefined) {
       return { agent: exact, resumed: false, release: async () => {} }
@@ -150,6 +157,10 @@ export async function acquireExecutionAgent(
         // The cancellation can arrive just as the factory returns ownership.
         await handle.dispose()
         signal.throwIfAborted()
+      }
+      if (config.isDedicatedSession?.(targetAgentId)) {
+        await handle.dispose()
+        throw dedicatedSessionDeferred()
       }
       if (handle.agent.id !== targetAgentId) {
         // Never hand a persisted mission to a different workspace, even if
@@ -176,7 +187,8 @@ export async function acquireExecutionAgent(
     }
   }
 
-  const agent = agents.roots()[0] ?? agents.list()[0]
+  const ordinary = (agent: Agent): boolean => config.isDedicatedSession?.(agent.id) !== true
+  const agent = agents.roots().find(ordinary) ?? agents.list().find(ordinary)
   if (agent === undefined) {
     throw new ProactivityDeferredError('no live Phoenix agent is available for an untargeted scheduled task')
   }
@@ -368,6 +380,8 @@ export function createProactivityExecutor(
   requirePositive(config.privateWorkResultChars, 'privateWorkResultChars')
   return {
     async execute(input): Promise<ProactivityExecutionResult> {
+      const target = input.task.targetAgentId
+      if (target !== undefined && config.isDedicatedSession?.(target)) throw dedicatedSessionDeferred()
       if (input.task.executionPolicy === 'companion-resident') {
         if (config.executeResident === undefined) throw new ProactivityDeferredError('Finix resident runtime unavailable')
         return config.executeResident(input)
@@ -729,12 +743,14 @@ function rpcFailure(message: string): RpcResult<never> {
 function installProactivityRpc(connection: HostConnectionHandle,
   engine: ProactivityEngine,
   wakeFinix: () => void,
-  attention?: AttentionStore,
-  extraAttention?: () => Promise<readonly ProactivityAttentionItem[]>): () => Promise<void> {
+  attention: AttentionStore | undefined,
+  extraAttention: (() => Promise<readonly ProactivityAttentionItem[]>) | undefined,
+  isDedicatedSession: ((id: string) => boolean) | undefined): () => Promise<void> {
   return connection.rpc.handle('/phoenix-tasks', async (endpoint, input): Promise<RpcResult<readonly ProactivityTaskView[] | readonly ProactivityAttentionItem[] | ProactivityTaskView | null>> => {
     try {
       if (endpoint === 'finix-chat') {
         const { finixAttemptId, ...request } = parseFinixChat(input)
+        if (request.targetAgentId !== undefined && isDedicatedSession?.(request.targetAgentId)) return rpcFailure('Finix conversation not found')
         const task = await engine.create(request, {
           browserAdmission: endpoint,
           ...(finixAttemptId === undefined ? {} : { finixAttemptId }),
@@ -749,7 +765,7 @@ function installProactivityRpc(connection: HostConnectionHandle,
       }
       // `list()` intentionally omits surprises until reveal time. Hidden task
       // content therefore never crosses the browser transport ahead of time.
-      const tasks = await engine.list()
+      const tasks = (await engine.list()).filter(task => task.targetAgentId === undefined || !isDedicatedSession?.(task.targetAgentId))
       if (endpoint === 'list') return { ok: true, value: tasks.map(taskView) }
       if (endpoint === 'finix-missions') {
         return { ok: true, value: tasks.filter(task => task.executionPolicy === 'companion-local'
@@ -757,6 +773,7 @@ function installProactivityRpc(connection: HostConnectionHandle,
       }
       if (endpoint === 'finix-output') {
         const sessionId = parseFinixFeedScope(input)
+        if (sessionId !== undefined && isDedicatedSession?.(sessionId)) return rpcFailure('Finix conversation not found')
         const scoped = tasks.filter(task => task.executionPolicy === 'companion-resident'
           || (sessionId !== undefined && task.executionPolicy === 'companion-local' && task.targetAgentId === sessionId))
         return { ok: true, value: scoped.map(task => ({
@@ -826,6 +843,7 @@ function installProactivityRpc(connection: HostConnectionHandle,
  * @param attention Durable home-feed receipts.
  * @param extraAttention Material outcomes from the local assistant mailbox.
  * @param ensureResident Idempotent initialization of resident companion work.
+ * @param isDedicatedSession Host reservation predicate used to fence legacy task RPC.
  * @returns A disposer that stops polling and unmounts lifecycle/RPC handlers.
  */
 export function installProactivityRuntime(ctx: Context,
@@ -833,7 +851,8 @@ export function installProactivityRuntime(ctx: Context,
   pollMs: number,
   attention?: AttentionStore,
   extraAttention?: () => Promise<readonly ProactivityAttentionItem[]>,
-  ensureResident?: () => Promise<void>): () => void {
+  ensureResident?: () => Promise<void>,
+  isDedicatedSession?: (id: string) => boolean): () => void {
   requirePositive(pollMs, 'pollMs')
   let disposed = false
   let pumping = false
@@ -851,7 +870,7 @@ export function installProactivityRuntime(ctx: Context,
     if (previous !== undefined) void previous()
     if (connection === undefined) return
     activeConnection = connection
-    rpcDispose = installProactivityRpc(connection, engine, wakeFinix, attention, extraAttention)
+    rpcDispose = installProactivityRpc(connection, engine, wakeFinix, attention, extraAttention, isDedicatedSession)
   }
 
   const pump = async (): Promise<void> => {

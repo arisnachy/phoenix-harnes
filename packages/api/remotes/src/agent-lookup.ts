@@ -47,6 +47,8 @@ export interface ApiRemoteAgentOptions {
   readonly onOwnedHandle?: (handle: AgentHandle) => void
   /** A deletion fence blocks late and concurrent cold resumes. */
   readonly isDeletingSession?: (sessionId: SessionId) => boolean
+  /** Host-owned dedicated sessions are not resolvable through the generic Agent or Session routes. */
+  readonly isDedicatedSession?: (sessionId: SessionId) => boolean
 }
 /** Ordinary resolver callable, with an admission barrier for deletion. */
 export type ApiRemoteAgentResolver = ((sessionId: SessionId) => Promise<ApiRemoteAgentResult>) & {
@@ -144,6 +146,12 @@ export function createApiRemoteAgentResolver(
     details: { reason: 'deletion is already in progress' },
   })
 
+  const dedicatedError = (sessionId: SessionId): ApiRemoteLookupError => ({
+    code: 'session-not-found',
+    message: `session "${sessionId}" not found`,
+    details: { sessionId },
+  })
+
   const fencedLiveAgent = (sessionId: SessionId): ApiRemoteAgentResult | undefined => {
     const live = ctx.agents.get(sessionId)
     if (live === undefined) return undefined
@@ -154,6 +162,7 @@ export function createApiRemoteAgentResolver(
   }
 
   const agentFor = async (sessionId: SessionId): Promise<ApiRemoteAgentResult> => {
+    if (options.isDedicatedSession?.(sessionId)) return { error: dedicatedError(sessionId) }
     if (options.isDeletingSession?.(sessionId)) return { error: deletingError(sessionId) }
     const fenced = fencedLiveAgent(sessionId)
     if (fenced !== undefined) return fenced
@@ -175,6 +184,7 @@ export function createApiRemoteAgentResolver(
           // window.
           const setup = options.setup === undefined ? undefined : await options.setup(inspected)
           const agentOptions = options.agentOptions?.(inspected)
+          if (options.isDedicatedSession?.(sessionId)) throw new ApiRemoteSessionNotFound(dedicatedError(sessionId).message)
           const publishedSession = ctx.sessions.get(sessionId)
           const publishedAgent = ctx.agents.get(sessionId)
           if (publishedSession !== undefined
@@ -189,6 +199,10 @@ export function createApiRemoteAgentResolver(
             ...agentOptions === undefined ? {} : { agentOptions },
             ...setup === undefined ? {} : { setup },
           })
+          if (options.isDedicatedSession?.(sessionId)) {
+            await handle.dispose()
+            throw new ApiRemoteSessionNotFound(dedicatedError(sessionId).message)
+          }
           options.onOwnedHandle?.(handle)
           if (options.isDeletingSession?.(sessionId)) {
             await handle.dispose()
@@ -202,8 +216,11 @@ export function createApiRemoteAgentResolver(
       resumes.set(sessionId, resume)
     }
     try {
-      return { agent: await resume }
+      const agent = await resume
+      if (options.isDedicatedSession?.(sessionId)) return { error: dedicatedError(sessionId) }
+      return { agent }
     } catch (error: unknown) {
+      if (options.isDedicatedSession?.(sessionId)) return { error: dedicatedError(sessionId) }
       if (error instanceof ApiRemoteSessionNotFound) {
         return { error: { code: 'session-not-found', message: error.message, details: { sessionId } } }
       }

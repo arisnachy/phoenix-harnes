@@ -191,7 +191,7 @@ describe('SidebarRoot shell', () => {
     const shell = mountShell()
     fireEvent(window, new CustomEvent('phoenix:open-task-center', { detail: 'companion' }))
     expect(screen.getByRole('heading', { name: 'Misiones de Fénix' })).toBeTruthy()
-    expect(screen.queryByRole('heading', { name: 'Tareas', exact: true })).toBeNull()
+    expect(screen.queryByRole('heading', { name: /^Tareas$/u })).toBeNull()
     expect(shell.startSession).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Volver al chat' }))
     expect(screen.queryByRole('heading', { name: 'Misiones de Fénix' })).toBeNull()

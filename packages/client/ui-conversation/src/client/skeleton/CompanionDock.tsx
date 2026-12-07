@@ -5,12 +5,15 @@ import type { FinixOutput } from '../input/finix-channel.ts'
 import type { ProactivityAttentionItem } from '../contract/slots.ts'
 import { MarkdownText } from '@phoenix-ai/dsh-client-ui-primitives'
 import { LivingMascot, type MascotPose } from '../chat/LivingMascot.tsx'
+import { PrivateFinixPane } from './PrivateFinixPane.tsx'
+import type { ComponentProps } from 'react'
 import css from './CompanionDock.module.css'
 interface Props {
   readonly open: boolean
   readonly hero?: boolean
   readonly available?: boolean
   readonly team?: ReactNode
+  readonly privateChat?: Omit<ComponentProps<typeof PrivateFinixPane>, 'visible'>
   readonly onToggle: () => void
   readonly composerSession?: string
   readonly submitMessage?: (instruction: string, signal: AbortSignal, attemptId: string) => Promise<void | 'cancelled'>
@@ -39,7 +42,7 @@ function readCleared(): Map<string, string> {
   } catch { return new Map() }
 }
 function outputRevision(row: FinixOutput): string { return row.revision ?? row.status }
-export function CompanionDock({ open, hero = false, available = true, team, onToggle, loadOutput, composerSession, submitMessage }: Props) {
+export function CompanionDock({ open, hero = false, available = true, team, onToggle, loadOutput, composerSession, submitMessage, privateChat }: Props) {
   const id = useId()
   const launcher = useRef<HTMLButtonElement>(null)
   const close = useRef<HTMLButtonElement>(null)
@@ -249,73 +252,76 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const showNotice = !open && notice !== undefined && notice !== acknowledged
   return <aside className={css.dock} data-finix-dock="" data-open={open ? 'true' : 'false'} data-hero={hero ? 'true' : 'false'} data-available={available ? 'true' : 'false'} aria-label="Centro de actividad de Finix y Kira">
     <div className={css.team} data-shared-kira-seat="">{team}</div>
-    {open && <section id={id} className={css.panel} aria-label="Salida de Finix" onKeyDown={(event) => {
+    {(open || privateChat !== undefined) && <section hidden={!open} id={id} className={css.panel} aria-label="Salida de Finix" onKeyDown={(event) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
       event.preventDefault()
       event.stopPropagation()
       toggleFromDock()
     }}>
-      <div className={css.heading}>
+      {open && <div className={css.heading}>
         <span className={css.avatar}><LivingMascot pose={pose} /></span>
         <div className={css.identity}><strong>{name}</strong><small>{running ? 'Trabajando localmente' : !error && rows.some(row => row.resident && row.status === 'scheduled') ? 'Supervisión residente programada' : 'Tu compañero autónomo'}</small></div>
         <button type="button" className={css.rename} aria-label="Limpiar conversación de Finix" title="Limpiar solo la vista, sin cancelar misiones" onClick={clearConversation}>⌫</button>
         <button type="button" className={css.rename} aria-label="Personalizar nombre de Finix" onClick={() => { setDraftName(name); setEditingName(value => !value) }}>✎</button>
         <button type="button" ref={close} className={css.close} aria-label="Cerrar salida de Finix" onClick={toggleFromDock}>×</button>
-      </div>
-      {editingName && <form className={css.nameForm} onSubmit={(event) => {
-        event.preventDefault(); setName(saveCompanionName(draftName)); setEditingName(false)
-      }}><label>Nombre<input aria-label="Nombre de tu compañero" value={draftName} maxLength={24} onChange={event => setDraftName(event.currentTarget.value)} /></label><button type="submit">Guardar</button></form>}
-      <div className={css.items} ref={feed} role="log" aria-label="Conversación de Finix" onScroll={(event) => {
-        const el = event.currentTarget
-        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
-      }}>
-        {error && <p role="status">{error}. {visibleRows.length > 0 ? 'Se muestran los últimos resultados disponibles.' : 'Todavía no hay resultados disponibles.'}</p>}
-        {!loaded && !error && <p>{canLoad ? 'Consultando el Host…' : 'La salida de Finix no está disponible en esta vista.'}</p>}
-        {loaded && visibleRows.length === 0 && <p>Tu conversación está limpia. Las misiones continúan activas.</p>}
-        {[...visibleRows].reverse().map(row => <article className={row.resident ? css.resident : css.thread} key={row.id}>
-          {!row.resident && <div className={css.request}>{row.recurring ? 'Misión · ' : ''}{row.requestText ?? row.title}</div>}
-          <div className={css.byline}><span className={css.miniAvatar}><LivingMascot pose={row.status === 'running' && !error ? 'plan' : row.status === 'failed' ? 'tools' : 'ready'} /></span><strong>{name}</strong><span>· {row.resident ? 'Iniciativa propia' : 'Respuesta'}</span></div>
-          {row.resident && row.initiative && <div className={css.result}>{row.initiative}</div>}
-          {!row.resident && !isCleared(row) && row.recentHistory.slice(-1)
-            .filter(item => item.summary !== undefined || item.error !== undefined)
-            .map((item, i) =>
-              <div className={css.result} key={i}>
-                <MarkdownText text={item.summary ?? item.error ?? ''} />
-                {error === undefined && item.status === 'completed' && item.summary?.trim() && <button type="button"
-                  className={css.rename} disabled={playingPreview !== undefined}
-                  onClick={() => { void playPreview(row.id, item.summary ?? '') }}>
-                  {playingPreview === row.id ? 'Reproduciendo…' : 'Escuchar extracto con Kokoro'}
-                </button>}
-                {error === undefined && previewFailed === row.id && <p role="status">Kokoro no pudo reproducir el extracto.</p>}
-              </div>)}
-          {(error || !row.resident || row.status === 'running' || row.status === 'failed' || row.status === 'paused'
-            || row.status === 'cancelled') &&
-            <span className={css.state}>{error ? 'Estado anterior · sin conexión actual' : liveStatus(row)}</span>}
-          {error === undefined && row.recurring && row.status === 'scheduled' && row.nextRunAt !== undefined &&
-            <span className={css.state}>Programada para <time dateTime={row.nextRunAt}>{scheduledTime.format(new Date(row.nextRunAt))}</time></span>}
-        </article>)}
-      </div>
-      <form className={css.composer} aria-label="Enviar mensaje directo a Finix" onSubmit={(event) => { event.preventDefault(); void sendMessage() }}>
-        {receipt !== undefined && <p className={css.composerReceipt} role={receipt.failed ? 'alert' : 'status'}>{receipt.text}</p>}
-        <div className={css.composerRow}>
-          <textarea aria-label={'Mensaje para ' + name} placeholder={composerSession === undefined ? 'Abre una conversación…' : 'Habla con ' + name + '…'} rows={1} maxLength={6000} value={draft}
-            disabled={submitMessage === undefined || composerSession === undefined || sending}
-            onChange={event => setDraft(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
-              event.preventDefault()
-              void sendMessage()
-            }} />
-          <button type="submit" aria-label="Enviar a Finix" title="Enviar a Finix" disabled={sending || submitMessage === undefined || composerSession === undefined || !draft.trim()}>
-            {sending ? '…' : '↑'}
-          </button>
+      </div>}
+      {privateChat !== undefined && <PrivateFinixPane {...privateChat} visible={open && available} />}
+      {open && <div className={css.legacyContent}>
+        {editingName && <form className={css.nameForm} onSubmit={(event) => {
+          event.preventDefault(); setName(saveCompanionName(draftName)); setEditingName(false)
+        }}><label>Nombre<input aria-label="Nombre de tu compañero" value={draftName} maxLength={24} onChange={event => setDraftName(event.currentTarget.value)} /></label><button type="submit">Guardar</button></form>}
+        <div className={css.items} ref={feed} role="log" aria-label="Conversación de Finix" onScroll={(event) => {
+          const el = event.currentTarget
+          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+        }}>
+          {error && <p role="status">{error}. {visibleRows.length > 0 ? 'Se muestran los últimos resultados disponibles.' : 'Todavía no hay resultados disponibles.'}</p>}
+          {!loaded && !error && <p>{canLoad ? 'Consultando el Host…' : 'La salida de Finix no está disponible en esta vista.'}</p>}
+          {loaded && visibleRows.length === 0 && <p>Tu conversación está limpia. Las misiones continúan activas.</p>}
+          {[...visibleRows].reverse().map(row => <article className={row.resident ? css.resident : css.thread} key={row.id}>
+            {!row.resident && <div className={css.request}>{row.recurring ? 'Misión · ' : ''}{row.requestText ?? row.title}</div>}
+            <div className={css.byline}><span className={css.miniAvatar}><LivingMascot pose={row.status === 'running' && !error ? 'plan' : row.status === 'failed' ? 'tools' : 'ready'} /></span><strong>{name}</strong><span>· {row.resident ? 'Iniciativa propia' : 'Respuesta'}</span></div>
+            {row.resident && row.initiative && <div className={css.result}>{row.initiative}</div>}
+            {!row.resident && !isCleared(row) && row.recentHistory.slice(-1)
+              .filter(item => item.summary !== undefined || item.error !== undefined)
+              .map((item, i) =>
+                <div className={css.result} key={i}>
+                  <MarkdownText text={item.summary ?? item.error ?? ''} />
+                  {error === undefined && item.status === 'completed' && item.summary?.trim() && <button type="button"
+                    className={css.rename} disabled={playingPreview !== undefined}
+                    onClick={() => { void playPreview(row.id, item.summary ?? '') }}>
+                    {playingPreview === row.id ? 'Reproduciendo…' : 'Escuchar extracto con Kokoro'}
+                  </button>}
+                  {error === undefined && previewFailed === row.id && <p role="status">Kokoro no pudo reproducir el extracto.</p>}
+                </div>)}
+            {(error || !row.resident || row.status === 'running' || row.status === 'failed' || row.status === 'paused'
+              || row.status === 'cancelled') &&
+              <span className={css.state}>{error ? 'Estado anterior · sin conexión actual' : liveStatus(row)}</span>}
+            {error === undefined && row.recurring && row.status === 'scheduled' && row.nextRunAt !== undefined &&
+              <span className={css.state}>Programada para <time dateTime={row.nextRunAt}>{scheduledTime.format(new Date(row.nextRunAt))}</time></span>}
+          </article>)}
         </div>
-        <button type="button" className={`${css.rename} ${css.missions}`}
-          onClick={() => { window.dispatchEvent(new CustomEvent('phoenix:open-task-center', { detail: 'companion' })) }}>
-          Misiones de Finix
-        </button>
-        <p className={css.hint}>{composerSession === undefined ? 'Selecciona un espacio y una conversación.' : 'También desde el input principal con @finix-local · misión: objetivo'}</p>
-      </form>
+        <form className={css.composer} aria-label="Enviar mensaje directo a Finix" onSubmit={(event) => { event.preventDefault(); void sendMessage() }}>
+          {receipt !== undefined && <p className={css.composerReceipt} role={receipt.failed ? 'alert' : 'status'}>{receipt.text}</p>}
+          <div className={css.composerRow}>
+            <textarea aria-label={'Mensaje para ' + name} placeholder={composerSession === undefined ? 'Abre una conversación…' : 'Habla con ' + name + '…'} rows={1} maxLength={6000} value={draft}
+              disabled={submitMessage === undefined || composerSession === undefined || sending}
+              onChange={event => setDraft(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+                event.preventDefault()
+                void sendMessage()
+              }} />
+            <button type="submit" aria-label="Enviar a Finix" title="Enviar a Finix" disabled={sending || submitMessage === undefined || composerSession === undefined || !draft.trim()}>
+              {sending ? '…' : '↑'}
+            </button>
+          </div>
+          <button type="button" className={`${css.rename} ${css.missions}`}
+            onClick={() => { window.dispatchEvent(new CustomEvent('phoenix:open-task-center', { detail: 'companion' })) }}>
+            Misiones de Finix
+          </button>
+          <p className={css.hint}>{composerSession === undefined ? 'Selecciona un espacio y una conversación.' : 'También desde el input principal con @finix-local · misión: objetivo'}</p>
+        </form>
+      </div>}
     </section>}
     {showNotice && <div className={css.speech} role="status" data-finix-initiative-bubble=""><button type="button" className={css.speechText} onClick={toggleFromDock}><strong>{name}</strong><span>{notice}</span></button><button type="button" className={css.speechClose} aria-label="Descartar aviso de Finix" onClick={() => setAcknowledged(notice)}>×</button></div>}
     <button type="button" ref={launcher} className={css.launcher} aria-label={open ? 'Ocultar Finix' : 'Abrir Finix'}

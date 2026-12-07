@@ -1452,6 +1452,8 @@ export interface FixtureOptions {
   createFrameOrder?: 'session-first' | 'workspace-first'
   /** Opt-in assembled voice lane: expose a deterministic native voice RPC trace. */
   voiceStreaming?: boolean
+  /** Opt-in assembled direct Finix transcript, wholly in fixture memory. */
+  finixPrivateChat?: boolean
 }
 
 /** Captured native voice calls from the opt-in assembled browser lane. */
@@ -1581,8 +1583,10 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
   const wid = (raw: string): WorkspaceId => raw as WorkspaceId
   const fixtureEpoch = new Date(Date.now() - 300_000).toISOString()
   const FIXTURE_HOME = '/home/fixture'
+  const workspaceId = wid(options.finixPrivateChat === true ? '13db67e1-bccf-4adb-9125-c87c8ba34832' : 'fx-ws-fixture')
+  const finixAttempts = new Map<string, { id: string; text: string }>()
   const workspaces: WorkspaceView[] = options.empty ? [] : [{
-    workspaceId: wid('fx-ws-fixture'),
+    workspaceId,
     path: '/tmp/fixture',
     title: 'fixture',
     sessionIds: [sid('fx-alpha'), sid('fx-beta'), sid('fx-gamma')],
@@ -3194,6 +3198,27 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
 
   const rpc: ClientConnectionRpc = {
     call(channel, endpoint, payload) {
+      if (channel === '/finix' && options.finixPrivateChat === true) {
+        const input = payload as { workspaceId?: unknown; attempt?: unknown; text?: unknown }
+        if (input.workspaceId !== workspaceId) return Promise.reject(new Error('Fixture workspace not available'))
+        if (endpoint === 'availability') return Promise.resolve({ ok: true, value: { available: true } })
+        if (endpoint === 'feed') return Promise.resolve({
+          ok: true, value: {
+            rows: [...finixAttempts.values()].map(row => ({
+              ...row, status: 'completed', answer: 'Resultado local de prueba.',
+            })),
+            truncated: false,
+          },
+        })
+        if (endpoint === 'send' && typeof input.attempt === 'string' && typeof input.text === 'string') {
+          const prior = finixAttempts.get(input.attempt)
+          if (prior !== undefined && prior.text !== input.text) return Promise.reject(new Error('Fixture attempt text changed'))
+          const row = prior ?? { id: 'fx-finix-' + (finixAttempts.size + 1), text: input.text }
+          finixAttempts.set(input.attempt, row)
+          return Promise.resolve({ ok: true, value: { accepted: true, messageId: row.id } })
+        }
+        return Promise.reject(new Error('Fixture Finix operation unavailable'))
+      }
       if (channel !== '/api') {
         return Promise.reject(new Error(`fixture connection RPC channel ${JSON.stringify(channel)} is unavailable`))
       }
@@ -3455,5 +3480,6 @@ function fixtureOptionsFromLocation(): FixtureOptions {
     dropSessionCreateResponse: query.get('fixtureSessionCreate') === 'drop-response',
     createFrameOrder: query.get('fixtureFrames') === 'workspace-first' ? 'workspace-first' : 'session-first',
     voiceStreaming: query.get('fixtureVoice') === 'stream',
+    finixPrivateChat: query.get('fixtureFinix') === 'private',
   }
 }

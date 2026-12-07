@@ -688,8 +688,10 @@ export class ReactLoopAgent implements Agent {
       // Local image commands have no dependency on the LLM. Dispatch before
       // systemPrompt.assemble() and session.deriveMessages(), the two sources
       // of oversized Phoenix Local context. Never consume an injected step
-      // or a context-dependent/attachment-bearing user request here.
-      const imagePrompt = this.inbox.nextStep.length === 0
+      // or a context-dependent/attachment-bearing user request here. A
+      // provider-pinned agent must go through the normal request policy and
+      // cannot directly dispatch an independent FastSD worker.
+      const imagePrompt = this.options.requiredProvider === undefined && this.inbox.nextStep.length === 0
         ? localImageDirectPrompt(this.inbox.nextTurn[0])
         : undefined
       if (imagePrompt !== undefined) {

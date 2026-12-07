@@ -1,0 +1,59 @@
+/** Append-only, local chat admission for a Host-confirmed Finix agent. */
+import type { Agent } from '@phoenix-ai/dsh-agent'
+import { createUserMessage, type MessageId } from '@phoenix-ai/dsh-llm'
+import type { Session, UserMessage } from '@phoenix-ai/dsh-session'
+import { RpcId } from './api/rpc.ts'
+
+function recordedAttempt(session: Session, rpcId: RpcId): UserMessage | undefined {
+  const matches = (message: UserMessage): boolean => message.source.kind === 'user' && 'rpcId' in message.source && message.source.rpcId === rpcId
+  for (let i = session.events.length - 1; i >= 0; i--) {
+    const event = session.events[i]
+    if (event?.type === 'user/message' && matches(event.data)) return event.data
+    if (event?.type === 'agent/inbox/spliced') {
+      const inserted = event.data.inserted.find(matches)
+      if (inserted !== undefined) return inserted
+    }
+  }
+  return undefined
+}
+
+/**
+ * Queue exactly one text message per attempt, scoped to the session's own log.
+ * An acknowledgement confirms persistence, not inference or completion. An
+ * uncertain acknowledgement can be retried with the original attempt and text.
+ * @param agent - The dedicated Agent already confirmed by the Host owner.
+ * @param draft - Text received from the human UI.
+ * @param attempt - Stable 128-bit hexadecimal attempt from that UI.
+ * @param flush - The Host persistence checkpoint for this exact live session.
+ * @returns A receipt for the committed inbox/log message.
+ */
+export async function admitFinixText(
+  agent: Agent,
+  draft: string,
+  attempt: string,
+  flush: (session: Session) => Promise<boolean>,
+): Promise<{ accepted: true; messageId: MessageId }> {
+  const text = draft.trim()
+  if (text.length === 0 || text.length > 6000) throw new Error('Invalid Finix message length')
+  if (!/^[a-f0-9]{32}$/u.test(attempt)) throw new Error('Invalid Finix send attempt')
+  const rpcId = RpcId('finix-direct:' + attempt)
+  const prior = recordedAttempt(agent.session, rpcId)
+  let messageId: MessageId
+  if (prior !== undefined) {
+    const block = prior.content[0]
+    if (prior.content.length !== 1 || block?.type !== 'text' || block.text !== text) {
+      throw new Error('This Finix send attempt was already used for different text')
+    }
+    messageId = prior.id
+  } else {
+    const message = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user', rpcId } })
+    // No await between observing the log and appending to this Agent's inbox.
+    agent.followup(message)
+    if (recordedAttempt(agent.session, rpcId)?.id !== message.id) {
+      throw new Error('Finix did not queue this text as a chat message')
+    }
+    messageId = message.id
+  }
+  if (!await flush(agent.session)) throw new Error('Finix message durability could not be confirmed')
+  return { accepted: true, messageId }
+}

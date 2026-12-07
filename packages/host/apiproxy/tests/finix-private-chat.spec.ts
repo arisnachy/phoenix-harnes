@@ -1,0 +1,110 @@
+import { Context } from '@phoenix-ai/cordis'
+import type { Agent } from '@phoenix-ai/dsh-agent'
+import { createAssistantMessage } from '@phoenix-ai/dsh-llm'
+import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
+import type { Session, UserMessage } from '@phoenix-ai/dsh-session'
+import { WorkspaceId } from '@phoenix-ai/dsh-workspace'
+import { expect, it, vi } from 'vitest'
+import { createFinixPrivateChat } from '../src/finix-private-chat.ts'
+
+const workspaceId = WorkspaceId('13db67e1-bccf-4adb-9125-c87c8ba34832')
+const attempt = '3'.repeat(32)
+
+async function fixture() {
+  const ctx = new Context()
+  await ctx.plugin(SessionStore)
+  const session = ctx.sessions.create(SessionId('synthetic-finix-composition'), { meta: { cwd: '/synthetic' } })
+  const queued: UserMessage[] = []
+  const followup = vi.fn((message: UserMessage) => {
+    session.append('agent/inbox/spliced', { target: 'next-turn', start: queued.length, inserted: [message] })
+    queued.push(message)
+  })
+  const agent = { session, inbox: { nextTurn: queued, nextStep: [] }, followup } as unknown as Agent
+  const open = vi.fn(async (_id: typeof workspaceId) => agent)
+  const flush = vi.fn(async (_session: Session) => {})
+  ctx.on('session/flush', flush)
+  const chat = createFinixPrivateChat(ctx, { open })
+  return { ctx, session, agent, chat, open, followup, flush, queued, signal: new AbortController().signal }
+}
+
+it('composes receipt, queue and local answer for the authorized workspace', async () => {
+  const f = await fixture()
+  try {
+    const allow = (id: typeof workspaceId) => id === workspaceId
+    const draft = { workspaceId, text: 'Lee la nota sintética', attempt }
+    const send = () => f.chat('send', draft, f.signal, allow)
+    const one = await send()
+    expect(one).toMatchObject({ ok: true, value: { accepted: true } })
+    expect(await send()).toEqual(one)
+    expect(f.followup).toHaveBeenCalledOnce()
+    expect(f.flush).toHaveBeenCalledWith(f.session)
+    expect(await f.chat('feed', { workspaceId }, f.signal, allow)).toMatchObject({
+      ok: true, value: { rows: [{ text: draft.text, status: 'queued' }] },
+    })
+    const message = f.queued.shift()!
+    f.session.append('turn/start', { turn: 1 })
+    f.session.append('user/message', message, { surfaceOp: 'append' })
+    f.session.append('assistant/message', {
+      turn: 1, step: 1,
+      message: createAssistantMessage({ content: [{ type: 'text', text: 'Hola' }], source: { provider: 'phoenix-local', model: 'synthetic' } }),
+    }, { surfaceOp: 'append' })
+    f.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    expect(await f.chat('feed', { workspaceId }, f.signal, allow)).toEqual({
+      ok: true, value: { truncated: false, rows: [{ id: message.id, text: draft.text, status: 'completed', answer: 'Hola' }] },
+    })
+  } finally {
+    await f.ctx.fiber.dispose()
+  }
+})
+
+it('fails closed before opening, and never sends after workspace access is revoked', async () => {
+  const f = await fixture()
+  try {
+    const draft = { workspaceId, text: 'Una nota', attempt }
+    expect(await f.chat('send', { ...draft, sessionId: 'unrelated' }, f.signal, () => true)).toMatchObject({ ok: false, error: { code: 'bad-request' } })
+    expect(await f.chat('feed', { workspaceId }, f.signal, () => false)).toMatchObject({ ok: false, error: { code: 'workspace-not-found' } })
+    expect(f.open).not.toHaveBeenCalled()
+    let allowed = true
+    f.open.mockImplementationOnce(async () => {
+      allowed = false
+      return f.agent
+    })
+    expect(await f.chat('send', draft, f.signal, () => allowed)).toMatchObject({ ok: false, error: { code: 'workspace-not-found' } })
+    expect(f.followup).not.toHaveBeenCalled()
+  } finally {
+    await f.ctx.fiber.dispose()
+  }
+})
+
+it('does not return a receipt or disclose raw storage errors', async () => {
+  const f = await fixture()
+  try {
+    f.flush.mockRejectedValueOnce(new Error('synthetic private path'))
+    const draft = { workspaceId, text: 'Una nota', attempt }
+    const failed = await f.chat('send', draft, f.signal, () => true)
+    expect(failed).toMatchObject({ ok: false, error: { code: 'internal' } })
+    expect(JSON.stringify(failed)).not.toContain('synthetic private path')
+    expect(await f.chat('send', draft, f.signal, () => true)).toMatchObject({ ok: true, value: { accepted: true } })
+    expect(f.followup).toHaveBeenCalledOnce()
+  } finally {
+    await f.ctx.fiber.dispose()
+  }
+})
+
+it('checks availability without opening a session or queuing work', async () => {
+  const f = await fixture()
+  try {
+    const payload = { workspaceId }
+    expect(await f.chat('availability', payload, f.signal, () => false))
+      .toMatchObject({ ok: false, error: { code: 'workspace-not-found' } })
+    expect(await f.chat('availability', { ...payload, sessionId: 'not-allowed' }, f.signal, () => true))
+      .toMatchObject({ ok: false, error: { code: 'bad-request' } })
+    expect(await f.chat('availability', payload, f.signal, id => id === workspaceId))
+      .toEqual({ ok: true, value: { available: true } })
+    expect(f.open).not.toHaveBeenCalled()
+    expect(f.followup).not.toHaveBeenCalled()
+    expect(f.flush).not.toHaveBeenCalled()
+  } finally {
+    await f.ctx.fiber.dispose()
+  }
+})

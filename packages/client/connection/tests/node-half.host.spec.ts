@@ -3,7 +3,7 @@ import { EventEmitter, once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import { PassThrough, Readable } from 'node:stream'
 import { Context } from '@phoenix-ai/cordis'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { AddressInfo } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ApiProxy } from '@phoenix-ai/dsh-host-apiproxy/api'
@@ -17,7 +17,7 @@ import { DEFAULT_MAX_REQUEST_BODY_BYTES } from '../src/http-bridge.ts'
 function fakeHttpServer(
   routes: WebRoute[],
   upgrades: WebUpgradeRoute[],
-): Pick<WebServer, 'register' | 'registerUpgrade' | 'tapIndex' | 'port'> {
+): Pick<WebServer, 'register' | 'registerUpgrade' | 'tapIndex' | 'port' | 'host'> {
   return {
     register(route) {
       if (routes.some(candidate => candidate.kind === route.kind && candidate.path === route.path)) {
@@ -32,6 +32,7 @@ function fakeHttpServer(
     },
     tapIndex: () => () => {},
     port: 0,
+    host: '127.0.0.1',
   }
 }
 
@@ -62,7 +63,11 @@ function fakeResponse(): { response: ServerResponse; state: { status?: number; b
   const chunks: Buffer[] = []
   const response = Object.assign(new EventEmitter(), {
     writableEnded: false,
-    writeHead(value: number) { state.status = value; return this },
+    writeHead(value: number, headers?: Record<string, string>) {
+      state.status = value
+      if (headers !== undefined) Object.assign(state, { headers })
+      return this
+    },
     write(value: string | Uint8Array) { chunks.push(Buffer.from(value)); return true },
     end(this: { writableEnded: boolean }, value?: unknown) {
       if (typeof value === 'string' || value instanceof Uint8Array) chunks.push(Buffer.from(value))
@@ -217,6 +222,50 @@ describe('connection node half', () => {
     }), declared.response)
     expect(declared.state.status).toBe(404)
     await dispose()
+  })
+
+  it('mounts private Finix RPC only by opt-in on a loopback-only Host', async () => {
+    const handler = vi.fn(async () => ({ ok: true, value: { rows: [], truncated: false } }))
+    for (const [enabled, host, trustedHosts, expected] of [
+      [false, '127.0.0.1', [], false],
+      [true, '0.0.0.0', [], false],
+      [true, '127.0.0.1', ['workspace.example'], false],
+      [true, '127.0.0.1', [], true],
+    ] as const) {
+      const ctx = new Context()
+      const routes: WebRoute[] = []
+      ctx.provide('webServer', {
+        ...fakeHttpServer(routes, []), host,
+      } as WebServer)
+      ctx.provide('finixPrivateChat', handler)
+      const fiber = ctx.plugin({ inject: [...inject], apply }, { finixLocalChat: enabled, trustedHosts: [...trustedHosts] })
+      await fiber.await()
+      try {
+        const dedicated = routes.find(candidate => candidate.path === '/finix')
+        expect(dedicated !== undefined).toBe(expected)
+        if (dedicated === undefined) continue
+        for (const [remoteAddress, forwarded, remoteStatus] of [
+          ['127.0.0.1', false, 200],
+          ['192.0.2.5', false, 403],
+          ['127.0.0.1', true, 403],
+        ] as const) {
+          const request = fakePost({
+            host: '127.0.0.1:3080', 'sec-fetch-site': 'same-origin',
+            ...(forwarded ? { forwarded: 'for=127.0.0.1' } : {}),
+          }, '/finix/feed', {
+            type: 'client-request', rpcId: 'finix-local-feed', method: 'feed', payload: { workspaceId: 'fixture' },
+          })
+          Object.assign(request, { socket: { remoteAddress, localAddress: '127.0.0.1' } })
+          const result = fakeResponse()
+          await dedicated.handler(request, result.response)
+          expect(result.state.status).toBe(remoteStatus)
+          if (remoteStatus === 200) expect(result.state).toMatchObject({ headers: { 'cache-control': 'no-store' } })
+        }
+      } finally {
+        await fiber.dispose()
+      }
+    }
+    expect(handler).toHaveBeenCalledExactlyOnceWith('feed', { workspaceId: 'fixture' }, expect.any(AbortSignal))
   })
 
   it('provides a disposable dedicated RPC channel without requiring apiProxy', async () => {

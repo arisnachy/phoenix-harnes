@@ -672,6 +672,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
         ...(harnessMailIdentity === undefined ? {} : { harnessMailIdentity }),
         resolveDefaultMailRecipient: () => connectedGoogleEmail(authorization),
         composeResumedAgent: (agentCtx: Context) => composeResumedScheduledAgent(ctx, agentCtx),
+        isDedicatedSession: (id: string) => ctx.get('workspaceRegistry')?.isFinixSessionReserved(id as never) === true,
       }
       const mailbox = installAssistantMail(ctx, {
         directory: config.mailDirectory?.trim() || join(dirname(taskLedgerPath(config)), 'phoenix-mail'),
@@ -714,6 +715,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
         new AttentionStore(`${taskLedgerPath(config)}.attention.json`),
         async () => [...await mailbox.attention(), ...finixAttention(proactivity.engine.peek())],
         () => ensureFinixResident(proactivity.engine),
+        runtimeConfig.isDedicatedSession,
       ))
       wake.bindExecutor(createWakeExecutor(agents, {
         composeResumedAgent: (agentCtx: Context) => composeResumedScheduledAgent(ctx, agentCtx),

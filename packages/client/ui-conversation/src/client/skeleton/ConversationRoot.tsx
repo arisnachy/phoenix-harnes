@@ -53,7 +53,7 @@ const SessionBodyOutlet = memo(function SessionBodyOutlet({
 
 export function ConversationRoot({
   sessionId, useSession, useSessions, useWorkspaces, useInput, inputActions, useComposerBlock, useUserProfile,
-  useProactivityAttention, recordAttention, setSidebarFocus, loadFinixOutput, submitFinixMessage, renderSlot, renderSlotChain, selectWorkspace, t,
+  useProactivityAttention, recordAttention, setSidebarFocus, loadFinixOutput, submitFinixMessage, privateFinix, renderSlot, renderSlotChain, selectWorkspace, t,
 }: ConversationRootProps) {
   const ambient = useAmbientSeason()
   const openState = useSession(s => s.openState)
@@ -310,6 +310,8 @@ export function ConversationRoot({
   const sessionWorkspace = sessionId === undefined
     ? undefined
     : workspaces.items.find(workspace => workspace.sessionIds.includes(sessionId))
+  const confirmedPrivateWorkspace = workspaces.phase === 'ready' && pendingWorkspaceId === undefined
+    ? sessionWorkspace?.workspaceId : undefined
   const pendingWorkspace = workspaces.items.find(
     workspace => workspace.workspaceId === pendingWorkspaceId,
   )
@@ -589,6 +591,9 @@ export function ConversationRoot({
           available={activeApplication === 'general' && !visualActive} hero={hero}
           team={renderSlot('conversation.side.activity', {})}
           onToggle={() => setCompanionOpen(value => !value)}
+          {...(privateFinix === undefined || confirmedPrivateWorkspace === undefined ? {} : {
+            privateChat: { channel: privateFinix, workspaceId: String(confirmedPrivateWorkspace) },
+          })}
           {...(sessionId === undefined || submitFinixMessage === undefined ? {} : { composerSession: String(sessionId), submitMessage: submitFinixMessage })}
           {...(loadFinixOutput === undefined || activeApplication !== 'general' || visualActive ? {} : { loadOutput: loadFinixOutput })} />
       </div>

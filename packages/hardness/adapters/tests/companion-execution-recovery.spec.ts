@@ -182,3 +182,22 @@ describe('Finix execution recovery', () => {
     expect(companionFailure('error', 'PROVIDER_RESTRICTED in raw output')).toContain('[LOCAL_UNKNOWN]')
   })
 })
+
+it('does not adopt a dedicated Finix session for a legacy mission, including the untargeted fallback', async () => {
+  const dedicated = { id: 'dedicated-finix' }
+  const ordinary = { id: 'kira-ordinary' }
+  const get = vi.fn(() => dedicated)
+  const resume = vi.fn()
+  const roots = vi.fn(() => [dedicated, ordinary])
+  const registry = { get, resume, roots, list: roots }
+  const config = {
+    pollMs: 15_000, privateWorkProvider: 'spawn', privateWorkResultChars: 2_000,
+    isDedicatedSession: (id: string) => id === dedicated.id,
+  }
+
+  await expect(acquireExecutionAgent(registry as never, dedicated.id, config)).rejects.toThrow(/dedicated Finix/u)
+  expect(get).not.toHaveBeenCalled()
+  expect(resume).not.toHaveBeenCalled()
+  expect(roots).not.toHaveBeenCalled()
+  expect((await acquireExecutionAgent(registry as never, undefined, config)).agent.id).toBe(ordinary.id)
+})
