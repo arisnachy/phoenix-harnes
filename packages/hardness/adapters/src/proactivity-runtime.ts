@@ -489,8 +489,9 @@ export function createProactivityExecutor(
             if (companion) {
               const end = run.localAgent?.session.events.findLast(event => event.type === 'turn/end')
               const reason = end?.type === 'turn/end' ? end.data.reason : undefined
-              const evidence = reason?.kind === 'error' ? reason.error.code + ' ' + reason.error.message : ''
-              throw new Error(companionFailure(result.stopReason, evidence + ' ' + (result.diagnostic ?? '')))
+              const error = reason?.kind === 'error' ? reason.error : undefined
+              const evidence = error === undefined ? '' : error.code + ' ' + error.message
+              throw new Error(companionFailure(result.stopReason, evidence + ' ' + (result.diagnostic ?? ''), error?.code))
             }
             throw new Error(result.diagnostic ?? `private proactive work ended with ${result.stopReason}`)
           }

@@ -74,6 +74,37 @@ describe('Finix execution recovery', () => {
     expect(dispose).toHaveBeenCalledOnce()
     expect(await engine.get(task.id)).toMatchObject({ status: 'cancelled', history: [] })
   })
+  it('records a fixed explanation when the local provider fence rejects a mission route', async () => {
+    const parent = { session: { events: [] }, ctx: { tools: { schemas: () => [] } } }
+    const dispose = vi.fn(async () => undefined)
+    const start = vi.fn(async () => ({
+      result: Promise.resolve({ stopReason: 'error', output: [], diagnostic: 'private-value' }),
+      localAgent: { session: { events: [{
+        type: 'turn/end', data: { reason: { kind: 'error', error: {
+          code: 'PROVIDER_RESTRICTED', message: 'private-route',
+        } } },
+      }] } },
+      dispose,
+    }))
+    const executor = createProactivityExecutor(
+      { get: () => parent, roots: () => [], list: () => [] } as never,
+      { getProvider: () => ({ capabilities: { toolFilter: true, persona: true } }), start } as never,
+      { pollMs: 15_000, privateWorkProvider: 'spawn', privateWorkResultChars: 2000 },
+    )
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), executor)
+    const task = await engine.create({
+      title: 'Prueba Finix', targetAgentId: 'session-fixture', instruction: 'Resume estas notas sintéticas.',
+      runAt: '2026-09-13T15:00:00.000Z', createdBy: 'user', delivery: 'work', executionPolicy: 'companion-local',
+    })
+    await engine.runDue(new Date('2026-09-13T16:00:00.000Z'))
+    const result = await engine.get(task.id)
+    expect(result?.history.at(-1)).toMatchObject({
+      status: 'failed', error: expect.stringContaining('[LOCAL_ROUTE_BLOCKED]'),
+    })
+    expect(JSON.stringify(result)).not.toContain('private-')
+    expect(start).toHaveBeenCalledOnce()
+    expect(dispose).toHaveBeenCalledOnce()
+  })
   it('does not treat requests or questions as greetings', () => {
     expect(companionGreeting('¡Hola, Finix!')).toContain('¡Hola!')
     expect(companionGreeting('hola, revisa mis archivos')).toBeUndefined()
@@ -85,5 +116,6 @@ describe('Finix execution recovery', () => {
     expect(companionFailure('error', 'pi-ai stream idle timeout')).toContain('[LOCAL_TIMEOUT]')
     expect(companionFailure('error', 'secret=abc')).not.toContain('secret=abc')
     expect(companionFailure('error', 'unclassified')).toContain('[LOCAL_UNKNOWN]')
+    expect(companionFailure('error', 'PROVIDER_RESTRICTED in raw output')).toContain('[LOCAL_UNKNOWN]')
   })
 })
