@@ -142,3 +142,40 @@ export function canBootstrapOllamaContext(model: LocalModelCatalogEntry, free: n
   const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
   return free >= reserve + Math.ceil(model.sizeBytes * 1.15) + 1_000_000_000
 }
+
+/** A bounded disk-mapped probe is not permission to count swap as physical RAM.
+ * @param model - Exact cold model selected by the user.
+ * @param free - Measured available physical memory.
+ * @param total - Measured total physical memory.
+ * @param commitHeadroom - Independently measured OS commit limit minus usage.
+ * @returns Whether a small, guarded mapped-weight inference may be attempted.
+ */
+export function canTryMappedOllamaBootstrap(model: LocalModelCatalogEntry, free: number, total: number, commitHeadroom: number): boolean {
+  if (model.backend !== 'ollama' || (model.nativeContextWindow ?? 0) < 4096
+    || model.residentContextWindow !== undefined || model.residentBytes !== undefined
+    || !Number.isFinite(model.sizeBytes) || model.sizeBytes <= 0
+    || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0 || free > total
+    || !Number.isFinite(commitHeadroom)) return false
+  const reserve = Math.max(2 * GiB, total * 0.08)
+  // Preserve working-buffer RAM and independently reserve conservative commit.
+  return free >= reserve + GiB && commitHeadroom >= Math.ceil(model.sizeBytes * 1.15) + 2 * GiB
+}
+
+const mappedRunnerTags = new Set<string>()
+
+/** Retain the exact runner options only after a successful mapped-weight probe.
+ * @param tag - The exact Ollama model tag that passed the probe.
+ */
+export function retainMappedOllamaRunner(tag: string): void {
+  if (mappedRunnerTags.size >= 128 && !mappedRunnerTags.has(tag)) return
+  mappedRunnerTags.add(tag)
+}
+
+/** Return a consistent low-buffer runner configuration for a verified model.
+ * @param tag - Exact Ollama tag.
+ * @param probing - True only during the guarded initial probe.
+ * @returns Native runner options; ordinary models retain their backend defaults.
+ */
+export function mappedOllamaRunnerOptions(tag: string, probing = false): { use_mmap?: true; num_batch?: number } {
+  return probing || mappedRunnerTags.has(tag) ? { use_mmap: true, num_batch: 64 } : {}
+}
