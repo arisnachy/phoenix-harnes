@@ -691,7 +691,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
           method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
           body: JSON.stringify({ model: tag, messages: [{ role: 'user', content: 'Reply with OK.' }],
             stream: false, ...(model.capabilities?.includes('thinking') === true ? { think: false } : {}),
-            options: { num_ctx: context, ...mappedOllamaRunnerOptions(tag), num_predict: 24, temperature: 0 }, keep_alive: '30s' }),
+            options: { num_ctx: context, ...mappedOllamaRunnerOptions(tag), num_predict: 24, temperature: 0 }, keep_alive: '2m' }),
           signal: AbortSignal.any([abort, AbortSignal.timeout(60_000)]),
         })
         if (!response.ok) { await response.body?.cancel(); return false }
@@ -763,7 +763,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
         const response = await fetch('http://127.0.0.1:11434/api/chat', {
           method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
           body: JSON.stringify({ model: tag, messages: [{ role: 'user', content: prompt }], tools, stream: false,
-            think: false, options: { num_ctx: context, ...mappedOllamaRunnerOptions(tag), num_predict: 256, temperature: 0 }, keep_alive: '30s' }),
+            think: false, options: { num_ctx: context, ...mappedOllamaRunnerOptions(tag), num_predict: 256, temperature: 0 }, keep_alive: '2m' }),
           signal: AbortSignal.any([abort, AbortSignal.timeout(35_000)]),
         })
         if (!response.ok) { await response.body?.cancel(); throw new Error('Ollama synthetic call failed') }

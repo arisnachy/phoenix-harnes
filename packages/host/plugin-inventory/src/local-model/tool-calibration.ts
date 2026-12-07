@@ -122,8 +122,12 @@ export async function runToolCalibration(
     const resident = residents.get(tag)
     const reclaim = resident?.residentVramBytes === 0 ? resident.residentBytes ?? 0 : 0
     const free = io.freeMemory()
-    const safe = profile.samples.filter(s => s.context <= Math.min(profile.safeContext, 65536)
-      && (resident?.residentContextWindow === s.context || (s.vramBytes === 0 && s.bytes * 1.15 <= free + reclaim - 2 * GiB)))
+    // Reuse an exact, already resident safe allocation even above 64K. The
+    // synthetic catalog does not need to resize a model just to test tools.
+    const existing = profile.samples.find(s => s.context === resident?.residentContextWindow
+      && s.context <= profile.safeContext && (resident?.residentBytes ?? 0) > 0)
+    const safe = existing ?? profile.samples.filter(s => s.context <= Math.min(profile.safeContext, 65536)
+      && s.vramBytes === 0 && Math.max(0, s.bytes - reclaim) * 1.15 <= free - 2 * GiB)
       .sort((a, b) => b.context - a.context)[0]
     if (safe === undefined || free < 2 * GiB) return result
     for (const n of LEVELS) {
