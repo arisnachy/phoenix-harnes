@@ -1315,9 +1315,12 @@ export class ToolRuntime extends Service {
         // it would swamp small local models and contradict the empty tool list.
         if (context.omitTools === true) return ''
         const mode = this.modeFor(context.scope)
-        // Local models in both mode use native calls instead of a second, large SDK catalog.
+        // Defer the duplicate SDK only while the local catalog is constrained.
+        // Full measured admission preserves the cloud's code transport and SDK.
+        const eager = context.scope === undefined ? undefined : this.eagerLocalTools.get(context.scope)
         if (mode === 'native' || (mode === 'both' && localDiscovery(context.scope, context.requestProvider)
-          && this.view(context.scope, context.requestProvider).visible.has(TOOL_SEARCH_NAME))) return ''
+          && this.view(context.scope, context.requestProvider).visible.has(TOOL_SEARCH_NAME)
+          && !eager?.has(RUN_CODE_NAME))) return ''
         const runtime = this.requireCodeRuntime(mode)
         // Own-property read: a language like `toString`/`constructor` would
         // otherwise resolve an inherited Object.prototype member as a renderer.
@@ -1759,7 +1762,7 @@ export class ToolRuntime extends Service {
     if (scope !== undefined && mode !== 'code' && requestProvider === 'phoenix-local' && localToolBudget !== undefined
       && view.visible.has(TOOL_SEARCH_NAME) && (agent === undefined || !this.nativeImageFirst.has(agent))) {
       const currentText = this.localHumanText.get(scope) ?? incomingUserText
-      const all = [...view.visible.values()].filter(definition => definition.name !== RUN_CODE_NAME
+      const all = [...view.visible.values()].filter(definition => (definition.name !== RUN_CODE_NAME || mode === 'both')
         && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || localExplicitImageIntent(currentText)))
       const cost = (definition: ToolDefinition): number => JSON.stringify(this.schemaOf(definition, false)).length + 64
       const base = definitions.filter(definition => definition.name !== RUN_CODE_NAME
@@ -1774,7 +1777,7 @@ export class ToolRuntime extends Service {
         const chosen = new Set(base.map(definition => definition.name))
         let used = base.reduce((sum, definition) => sum + cost(definition), 0)
         const selected = [...base]
-        for (const definition of rankLocalDiscovery(all.filter(candidate => !chosen.has(candidate.name)), incomingUserText ?? '')) {
+        for (const definition of rankLocalDiscovery(all.filter(candidate => candidate.name !== RUN_CODE_NAME && !chosen.has(candidate.name)), incomingUserText ?? '')) {
           if (selected.length >= maxTools) break
           const next = cost(definition)
           if (used + next > maxChars) continue
@@ -1810,7 +1813,8 @@ export class ToolRuntime extends Service {
     // language with no SDK renderer.
     this.requireCodeRuntime(mode)
     const schemas = visible.map(definition => this.schemaOf(definition, false))
-    if (mode === 'both' && localDiscovery(scope, requestProvider) && view.visible.has(TOOL_SEARCH_NAME)) {
+    if (mode === 'both' && localDiscovery(scope, requestProvider) && view.visible.has(TOOL_SEARCH_NAME)
+      && (scope === undefined || !this.eagerLocalTools.get(scope)?.has(RUN_CODE_NAME))) {
       return { schemas: schemas.filter(schema => schema.name !== RUN_CODE_NAME), knownNames: [...view.knownNames, RUN_CODE_NAME] }
     }
     if (mode === 'code') {
@@ -2108,7 +2112,11 @@ export class ToolRuntime extends Service {
   /** Project admitted/discovered MCP tools, retaining full run_code bindings. */
   private sdkSchemas(scope?: ScopeKey, agent?: Agent, requestProvider?: string): ToolSdkSchema[] {
     const view = this.view(scope, requestProvider)
-    return this.modelVisibleDefinitions(this.promptVisibleDefinitions(view, scope, requestProvider), agent)
+    const eager = scope === undefined ? undefined : this.eagerLocalTools.get(scope)
+    const definitions = localDiscovery(scope, requestProvider) && eager?.has(RUN_CODE_NAME)
+      ? [...view.visible.values()].filter(definition => eager.has(definition.name))
+      : this.promptVisibleDefinitions(view, scope, requestProvider)
+    return this.modelVisibleDefinitions(definitions, agent)
       .filter(definition => definition.name !== RUN_CODE_NAME)
       .map((definition): ToolSdkSchema => {
         const output = snapshotJsonValue(definition.output.schema)
