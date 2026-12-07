@@ -59,6 +59,64 @@ afterEach(async () => {
 })
 
 describe('Phoenix Local proxy metadata and model fencing', () => {
+  it('runs exhaustive text analysis through the selected Ollama route and reports measured usage', async () => {
+    const document = 'FIRST\n' + 'a'.repeat(5_000) + '\nMIDDLE\n' + 'b'.repeat(5_000) + '\nLAST'
+    const question = 'Return the three markers.'
+    const seen: string[] = []
+    const nativeRequests: Array<{ url: string | undefined; payload: unknown }> = []
+    let finishReason = 'stop'
+    const backend = await serve((request, response) => {
+      void (async () => {
+        const chunks: Buffer[] = []
+        for await (const chunk of request) chunks.push(Buffer.from(chunk))
+        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        nativeRequests.push({ url: request.url, payload })
+        const content = String(payload.messages?.[1]?.content ?? '')
+        seen.push(content)
+        const markers = content.match(/FIRST|MIDDLE|LAST/gu)?.join(' ') ?? 'No markers.'
+        response.end(JSON.stringify({ done: true, done_reason: finishReason, message: { content: markers },
+          prompt_eval_count: 100, eval_count: 10 }))
+      })()
+    })
+    const manager = runtimeManager(QWEN_ID, async () => `http://127.0.0.1:${port(backend)}/v1`)
+    manager.selectedModelMetadata = () => ({ ...getLocalModel(QWEN_ID)!, contextWindow: 4096 })
+    const proxy = await startProxy(manager)
+    const url = `http://127.0.0.1:${port(proxy)}/v1/phoenix-local/virtual-context`
+    const headers = { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION, [PHOENIX_LOCAL_MODEL_HEADER]: QWEN_ID }
+    const send = (overrides: Record<string, string> = {}) => fetch(url, { method: 'POST', headers: { ...headers, ...overrides },
+      body: JSON.stringify({ document, question }) })
+    expect((await send({ authorization: '' })).status).toBe(401)
+    expect((await send({ [PHOENIX_LOCAL_MODEL_HEADER]: GEMMA_ID })).status).toBe(409)
+    expect((await fetch(url, { method: 'POST', headers, body: '{' })).status).toBe(400)
+    expect(seen).toEqual([])
+    const response = await send()
+    expect(response.status).toBe(200)
+    expect(seen.length).toBeGreaterThan(3)
+    const report = await response.json()
+    expect(report).toMatchObject({ answer: 'FIRST MIDDLE LAST', model: QWEN_ID,
+      physicalContextWindow: 4096, logicalContextTarget: 65_536, coveredCodeUnits: document.length,
+      usage: { calls: seen.length, inputTokens: seen.length * 100, outputTokens: seen.length * 10 } })
+    expect(report.pages[0].start).toBe(0)
+    expect(report.pages.at(-1).end).toBe(document.length)
+    expect(JSON.stringify(report)).not.toContain('a'.repeat(80))
+    for (const native of nativeRequests) {
+      expect(native).toMatchObject({ url: '/api/chat', payload: {
+        model: 'qwen3.5:2b-q4_K_M', stream: false, options: { num_ctx: 4096 },
+      } })
+      expect(native.payload).not.toHaveProperty('tools')
+    }
+    expect(seen.every(content => Buffer.byteLength(content) < 4096)).toBe(true)
+
+    const small = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ document: 'FIRST', question }) })
+    expect(small.status).toBe(200)
+    await expect(small.json()).resolves.toMatchObject({ answer: 'FIRST', pages: [{ start: 0, end: 5 }], usage: { calls: 1 } })
+
+    finishReason = 'length'
+    const incomplete = await send()
+    expect(incomplete.status).toBe(502)
+    await expect(incomplete.json()).resolves.toMatchObject({ error: { type: 'virtual_inference_incomplete' } })
+  })
+
   it('publishes the refreshed Ollama allocation before fitting the next request', async () => {
     const model = getLocalModel(QWEN_ID)!
     let contextWindow = 4096

@@ -13,6 +13,13 @@ describe('local virtual context policy', () => {
       preferredPhysicalContext: 8192, logicalContextTarget: 65536, virtualizationRequired: true,
     })
   })
+  it('uses the current admission when the physical ceiling is unknown or invalid', () => {
+    for (const ceiling of [undefined, 0, Infinity]) {
+      expect(describeLocalContextPolicy(8192, ceiling)).toMatchObject({
+        physicalContextWindow: 8192, preferredPhysicalContext: 8192,
+      })
+    }
+  })
   it('retains exact million-token and larger admissions', () => {
     for (const capacity of [1_000_000, 2_000_000]) {
       expect(describeLocalContextPolicy(capacity, capacity)).toMatchObject({
@@ -47,6 +54,16 @@ describe('lossless context page planning', () => {
     expect(planContextPages('abc', 5, s => s.length)).toEqual([{ start: 0, end: 3, tokens: 3 }])
     expect(planContextPages('', 5, s => s.length)).toEqual([])
   })
+  it('advances past each complete code point when a candidate boundary splits a surrogate pair', () => {
+    const text = 'a🧠b'
+    const pages = planContextPages(text, 2, s => s.length)
+    expect(pages.map(({ start, end }) => text.slice(start, end))).toEqual(['a', '🧠', 'b'])
+  })
+  it('uses the space between exponential search bounds', () => {
+    const text = 'abcdefgh'
+    const pages = planContextPages(text, 3, s => s.length)
+    expect(pages.map(({ start, end }) => text.slice(start, end))).toEqual(['abc', 'def', 'gh'])
+  })
   it('fails explicitly when no page can fit or the counter is invalid', () => {
     expect(() => planContextPages('a', 1, () => 2)).toThrow(RangeError)
     expect(() => planContextPages('a', 1, () => NaN)).toThrow(RangeError)
@@ -56,6 +73,35 @@ describe('lossless context page planning', () => {
 
 describe('virtual context execution', () => {
   const count = (text: string): number => text.length
+  it('returns empty coverage without asking the model to process an empty source', async () => {
+    const unexpectedInference = async (): Promise<string> => { throw new Error('unexpected inference') }
+    await expect(executeVirtualContext('', {
+      pageBudget: 4, evidenceBudget: 4, countPageTokens: count, countEvidenceTokens: count,
+      readPage: unexpectedInference, reduceEvidence: unexpectedInference,
+    })).resolves.toEqual({ receipts: [], evidence: '', coveredCodeUnits: 0 })
+  })
+  it('refuses an invalid evidence budget before inference', async () => {
+    const unexpectedInference = async (): Promise<string> => { throw new Error('unexpected inference') }
+    await expect(executeVirtualContext('source', {
+      pageBudget: 8, evidenceBudget: 0, countPageTokens: count, countEvidenceTokens: count,
+      readPage: unexpectedInference, reduceEvidence: unexpectedInference,
+    })).rejects.toThrow('Invalid evidence budget')
+  })
+  it.each([NaN, -1])('rejects an invalid evidence token count of %s', async (tokens) => {
+    await expect(executeVirtualContext('source', {
+      pageBudget: 8, evidenceBudget: 4, countPageTokens: count, countEvidenceTokens: () => tokens,
+      readPage: async () => 'ok', reduceEvidence: async () => 'ok',
+    })).rejects.toThrow('Invalid evidence token count')
+  })
+  it.each(['   ', 'oversized'])('rejects unusable page evidence %j before checkpointing', async (evidence) => {
+    const saved: string[] = []
+    await expect(executeVirtualContext('source', {
+      pageBudget: 8, evidenceBudget: 4, countPageTokens: count, countEvidenceTokens: count,
+      readPage: async () => evidence, reduceEvidence: async () => 'ok',
+      onPage: async (page) => { saved.push(page.evidence) },
+    })).rejects.toThrow('Invalid virtual context evidence')
+    expect(saved).toEqual([])
+  })
   it('processes every page sequentially and checkpoints original ranges', async () => {
     const original = 'abcdefghijklmnopqrstuvwxyz'
     const visited: string[] = []
@@ -64,7 +110,7 @@ describe('virtual context execution', () => {
       pageBudget: 5, evidenceBudget: 16, countPageTokens: count, countEvidenceTokens: count,
       readPage: async (page, text) => { visited.push(text); return String(page.start) },
       reduceEvidence: async () => 'x',
-      onPage: async page => { saved.push(page.end) },
+      onPage: async (page) => { saved.push(page.end) },
     })
     expect(visited.join('')).toBe(original)
     expect(saved).toEqual(result.receipts.map(page => page.end))

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/phoenix-local-adaptive-acceleration.md
-phoenix-local-adaptive-acceleration.md: ef9e790035ed6ade60c70d53f6076269e270a962
-phoenix-local-adaptive-acceleration.zh.md: a5c453e52182fcdd7e4c8e9b5cb485c0599cd5bb
+phoenix-local-adaptive-acceleration.md: 0370ee23f2050598748a5c350164a335c5a32a09
+phoenix-local-adaptive-acceleration.zh.md: e4ec492f52c3475f044e09a3f0a8b28e5c78bf84
