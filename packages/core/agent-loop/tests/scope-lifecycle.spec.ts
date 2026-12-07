@@ -1211,6 +1211,27 @@ describe('local capability prompt hydration', () => {
       .toContain(bulk + 'tool:research_search')
   })
 
+  it('preserves universal evidence checks even in compact and fast local prompts', () => {
+    const protocol = '<phoenix_reality_operating_protocol>\nFull evidence policy.'
+    const assembly = {
+      sections: [{ name: 'hardness:reality-operating-protocol', text: protocol }],
+      contexts: [], variables: {},
+      tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: {} }],
+    }
+    for (const request of ['dime que dia es hoy', 'cuanta RAM tengo', 'se guardo el archivo', 'cuanto cuesta', 'hola']) {
+      const compact = renderLocalHarnessPrompt(assembly, request)
+      const fast = renderLocalHarnessPrompt({ ...assembly, tools: [] }, request, true)
+      for (const prompt of [compact, fast]) {
+        expect(prompt).toContain('compare material claims with the latest applicable trusted evidence')
+        expect(prompt).toContain('Never contradict a known fact')
+        expect(prompt).toContain('actual tool receipts')
+      }
+    }
+    expect(renderLocalHarnessPrompt({ ...assembly, tools: [
+      ...assembly.tools, { name: 'phoenix_reality_now', description: 'Read evidence', parameters: {} },
+    ] })).toContain(protocol)
+  })
+
   it('keeps native discovery and protected custom instructions while deferring unrelated full domain guidance', () => {
     const bulk = 'known domain details '.repeat(7600)
     const connector = '<phoenix_connector_protocol>' + bulk
