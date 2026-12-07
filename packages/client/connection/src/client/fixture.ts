@@ -1585,6 +1585,10 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
   const FIXTURE_HOME = '/home/fixture'
   const workspaceId = wid(options.finixPrivateChat === true ? '13db67e1-bccf-4adb-9125-c87c8ba34832' : 'fx-ws-fixture')
   const finixAttempts = new Map<string, { id: string; text: string }>()
+  const finixHandoff = {
+    id: 'fx-kira-failed-after-delivery', title: 'Revisión sintética de Kira', status: 'failed',
+    nextRunAt: '2026-12-07T20:30:00.000Z', resultAt: '2026-12-07T19:30:00.000Z',
+  }
   const workspaces: WorkspaceView[] = options.empty ? [] : [{
     workspaceId,
     path: '/tmp/fixture',
@@ -3199,9 +3203,20 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
   const rpc: ClientConnectionRpc = {
     call(channel, endpoint, payload) {
       if (channel === '/finix' && options.finixPrivateChat === true) {
-        const input = payload as { workspaceId?: unknown; attempt?: unknown; text?: unknown }
+        const input = payload as {
+          workspaceId?: unknown
+          attempt?: unknown
+          text?: unknown
+          taskId?: unknown
+          finishedAt?: unknown
+        }
         if (input.workspaceId !== workspaceId) return Promise.reject(new Error('Fixture workspace not available'))
         if (endpoint === 'availability') return Promise.resolve({ ok: true, value: { available: true } })
+        if (endpoint === 'handoffs') return Promise.resolve({ ok: true, value: { rows: [finixHandoff] } })
+        if (endpoint === 'handoff-result') {
+          const exact = input.taskId === finixHandoff.id && input.finishedAt === finixHandoff.resultAt
+          return Promise.resolve({ ok: true, value: exact ? { text: 'Entrega sintética anterior de Kira.', truncated: false } : null })
+        }
         if (endpoint === 'feed') return Promise.resolve({
           ok: true, value: {
             rows: [...finixAttempts.values()].map(row => ({
@@ -3213,7 +3228,7 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
         if (endpoint === 'send' && typeof input.attempt === 'string' && typeof input.text === 'string') {
           const prior = finixAttempts.get(input.attempt)
           if (prior !== undefined && prior.text !== input.text) return Promise.reject(new Error('Fixture attempt text changed'))
-          const row = prior ?? { id: 'fx-finix-' + (finixAttempts.size + 1), text: input.text }
+          const row = prior ?? { id: 'fx-finix-' + String(finixAttempts.size + 1), text: input.text }
           finixAttempts.set(input.attempt, row)
           return Promise.resolve({ ok: true, value: { accepted: true, messageId: row.id } })
         }
