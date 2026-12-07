@@ -247,6 +247,9 @@ jobs:
           pnpm exec vitest run
           packages/sandbox/sandbox-policy/tests/hardness.spec.ts
           packages/shell/tool-pwsh/tests/computer.spec.ts
+      - name: Verify managed update and rollback preserve a synthetic profile
+        shell: pwsh
+        run: pnpm exec vitest run scripts/phoenix-managed-update.integration.spec.ts
       - name: Run required native Windows gates
         shell: pwsh
         run: pnpm run check:ci:windows-blocking

@@ -47,7 +47,7 @@
     },
     {
       "name": "create_goal",
-      "description": "Create one persisted same-session completion goal when the current direct human request is a long-running objective that should continue across autonomous goal rounds. You may infer that intent without requiring the user to say \"create a goal\". Do not use this for trivial single-turn work. Execution rejects non-human and subagent authority.",
+      "description": "Create a persisted same-session Goal ONLY when the direct human explicitly asks to create or activate Goal/persistent-goal mode. Never infer consent from complexity, unfinished steps, failed tools, retries, or ordinary implementation requests. The execution boundary enforces this consent, including for the root coordinator.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -253,6 +253,40 @@
           "file_path",
           "line",
           "character"
+        ]
+      }
+    },
+    {
+      "name": "openclaw_plugin_catalog",
+      "description": "List the exact external OpenClaw plugin tools approved by the owner in PHOENIX Settings. The tools are provided by a separate OpenClaw Gateway; this does not grant access to other plugins.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "openclaw_plugin_invoke",
+      "description": "Invoke a specific OpenClaw plugin tool already authorized in PHOENIX Connectors. First consult openclaw_plugin_catalog; use only for an explicit user request. Tool permissions, runtime ownership, and Gateway policy are checked again on each call.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "plugin_id": {
+            "type": "string",
+            "description": "Exact approved plugin ID"
+          },
+          "tool_name": {
+            "type": "string",
+            "description": "Exact approved tool name"
+          },
+          "arguments_json": {
+            "type": "string",
+            "description": "JSON object of arguments for the selected plugin tool."
+          }
+        },
+        "required": [
+          "plugin_id",
+          "tool_name",
+          "arguments_json"
         ]
       }
     },
@@ -700,6 +734,23 @@
         "required": [
           "name"
         ]
+      }
+    },
+    {
+      "name": "skill_search",
+      "description": "Find available task skills by exact name or keywords. Returns a small page of names and summaries; use skill to load instructions.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Skill name or task keywords. Empty lists the next page."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Page offset (default 0)."
+          }
+        }
       }
     },
     {

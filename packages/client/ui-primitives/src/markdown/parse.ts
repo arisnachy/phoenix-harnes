@@ -55,12 +55,12 @@ export function protectCurrencyInMarkdown(source: string): string {
       if (start !== undefined && end !== undefined) {
         const literal = source.slice(start, end)
         for (const found of literal.matchAll(price)) {
-          dollarOffsets.push(start + (found.index ?? 0))
+          dollarOffsets.push(start + found.index)
         }
       }
     }
     if ('children' in node) {
-      for (const child of node.children) walk(child as Root['children'][number])
+      for (const child of node.children) walk(child)
     }
   }
   walk(root)

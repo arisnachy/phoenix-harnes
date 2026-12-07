@@ -2,43 +2,43 @@
  * Pure mapping: never fetches, invents a referee edge, copies a tipster pick,
  * or promotes an exploratory/model-free percentage into betting confidence.
  */
-import type {DeepSportsContext} from './sports-deep-context.ts'
-import type {SpecialistGate} from './ticket-specialist-gate.ts'
+import type { DeepSportsContext } from './sports-deep-context.ts'
+import type { SpecialistGate } from './ticket-specialist-gate.ts'
 
 export type TicketNarrativeEvent={
-  eventId:string;sport:string;league:string;home:string;away:string;
+  eventId:string;sport:string;league:string;home:string;away:string
   kickoff:string;pick:'home'|'away'|'draw'
 }
 export type TicketEvidenceState='verified'|'partial'|'missing'
 export type TicketNewsItem={
-  headline:string;publishedAt:string|null;publisher:string;
+  headline:string;publishedAt:string|null;publisher:string
   articleUrl:string|null;imageUrl:string|null
 }
 export type TicketNarrative={
-  eventId:string;selected:string;title:string;status:'documented'|'conditional';
-  selectionWhy:string;favorable:string[];contradictions:string[];
-  specialistEvidence:string[];criticalPending:string[];
+  eventId:string;selected:string;title:string;status:'documented'|'conditional'
+  selectionWhy:string;favorable:string[];contradictions:string[]
+  specialistEvidence:string[];criticalPending:string[]
   /** Verifiable per-sport steps for the user-facing research checklist. */
-  researchSteps?:Array<{key:string;title:string;critical:boolean;
-    state:'verified'|'partial'|'missing'|'conflict'|'stale';detail:string;sources?:string[];
-    group?:'universal'|'specialist'}>;
-  news:TicketNewsItem[];
-  externalOpinions:Array<{publisher:string;headline:string;publishedAt:string|null;
-    discoveryUrl:string;status:'indexed-headline-only'}>;
-  globalNews:Array<{publisher:string;headline:string;indexedAt:string|null;
-    articleUrl:string;status:'indexed-only'}>;
-  externalModel:{provider:string;status:'support'|'contradiction'|'unavailable';
-    selection:string|null;modelProbabilityPercent:number|null;updatedAt:string|null;
-    sourceUrl:string|null};
-  venue:{name:string|null;city:string|null;venueSplit:'verified'|'not-verified';
-    games:number;wins:number;losses:number};
-  directOpponentHistory:{status:'verified'|'not-verified';note:string;
-    games:number;wins:number;losses:number};
-  referee:{names:string[];bias:'not-assessed';note:string};
-  weather:{status:'verified'|'unavailable'|'not-applicable';description:string;source:string|null};
-  imagery:{imageUrl:string|null;attribution:string|null;articleUrl:string|null};
-  percentage:{value:number|null;kind:'exploratory-recent-form'|'market-no-vig'|'unavailable';warning:string};
-  sources:Array<{name:string;status:TicketEvidenceState;url:string|null}>;
+  researchSteps?:Array<{ key:string;title:string;critical:boolean
+    state:'verified'|'partial'|'missing'|'conflict'|'stale';detail:string;sources?:string[]
+    group?:'universal'|'specialist' }>
+  news:TicketNewsItem[]
+  externalOpinions:Array<{ publisher:string;headline:string;publishedAt:string|null
+    discoveryUrl:string;status:'indexed-headline-only' }>
+  globalNews:Array<{ publisher:string;headline:string;indexedAt:string|null
+    articleUrl:string;status:'indexed-only' }>
+  externalModel:{ provider:string;status:'support'|'contradiction'|'unavailable'
+    selection:string|null;modelProbabilityPercent:number|null;updatedAt:string|null
+    sourceUrl:string|null }
+  venue:{ name:string|null;city:string|null;venueSplit:'verified'|'not-verified'
+    games:number;wins:number;losses:number }
+  directOpponentHistory:{ status:'verified'|'not-verified';note:string
+    games:number;wins:number;losses:number }
+  referee:{ names:string[];bias:'not-assessed';note:string }
+  weather:{ status:'verified'|'unavailable'|'not-applicable';description:string;source:string|null }
+  imagery:{ imageUrl:string|null;attribution:string|null;articleUrl:string|null }
+  percentage:{ value:number|null;kind:'exploratory-recent-form'|'market-no-vig'|'unavailable';warning:string }
+  sources:Array<{ name:string;status:TicketEvidenceState;url:string|null }>
   explanationForChat:string
 }
 const clean=(x:unknown,max=300):string=>typeof x==='string'
@@ -114,23 +114,23 @@ export function composeTicketLegNarrative(
   const stated=leg.legProbabilitySource
   const kind=percent!==null&&stated==='bookmaker-market-no-vig'?'market-no-vig':
     percent!==null&&stated==='exploratory-recent-form'?'exploratory-recent-form':'unavailable'
-  const percentage={
+  const percentage: TicketNarrative['percentage'] = {
     value:kind==='unavailable'?null:percent,
     kind,
     warning:kind==='market-no-vig'?'Probabilidad implícita sin margen de la casa; no es pronóstico calibrado.':
       kind==='exploratory-recent-form'?'Estimación exploratoria basada en resultados previos; no calibrada ni validada contra mercado.':
         'Sin porcentaje individual verificable; no inferirlo de la cuota o de un consenso.',
-  } as TicketNarrative['percentage']
+  }
   const favorable=uniq([
     ...(clean(leg.rationale,650)?['Hipótesis deportiva: '+clean(leg.rationale,320)]:[]),
     ...specialistEvidence.slice(0,3).map(x=>'Dato investigado: '+x),
   ],5)
   const sources:TicketNarrative['sources']=[
-    {name:'ESPN Site/Core: resumen de evento',
+    { name:'ESPN Site/Core: resumen de evento',
       status:deep?.sources.some(x=>x.name==='ESPN match summary'&&x.status==='verified')
         ?'verified':'missing',
       url:'https://site.api.espn.com/apis/site/v2/sports/'+event.sport+'/'+event.league+
-        '/summary?event='+encodeURIComponent(event.eventId)},
+        '/summary?event='+encodeURIComponent(event.eventId) },
     ...news.filter(x=>x.articleUrl).slice(0,3).map(x=>({
       name:clean(x.publisher,60)+': '+x.headline.slice(0,65),
       status:'partial' as const,url:x.articleUrl,
@@ -178,32 +178,36 @@ export function composeTicketLegNarrative(
     eventId:event.eventId,selected,title,status:documented?'documented':'conditional',
     selectionWhy,favorable,contradictions,specialistEvidence,criticalPending,
     researchSteps:audit?.checklist?.fullSteps??audit?.checklist?.steps??[],news,
-    externalOpinions:[],globalNews:[],externalModel:{provider:'Bet Better',status:'unavailable',
-      selection:null,modelProbabilityPercent:null,updatedAt:null,sourceUrl:null},
-    venue:{name:venueName,city:venueCity,venueSplit:venueGames>0?'verified':'not-verified',
-      games:venueGames,wins:venueWins,losses:venueLosses},
-    directOpponentHistory:{status:opponentGames>0?'verified':'not-verified',
+    externalOpinions:[],globalNews:[],externalModel:{ provider:'Bet Better',status:'unavailable',
+      selection:null,modelProbabilityPercent:null,updatedAt:null,sourceUrl:null },
+    venue:{ name:venueName,city:venueCity,venueSplit:venueGames>0?'verified':'not-verified',
+      games:venueGames,wins:venueWins,losses:venueLosses },
+    directOpponentHistory:{ status:opponentGames>0?'verified':'not-verified',
       games:opponentGames,wins:opponentWins,losses:opponentLosses,
       note:opponentGames>0?'Registros ESPN observados entre los últimos encuentros; no extrapolar al duelo individual.':
-        'No se debe extrapolar el H2H histórico a jugadores o porteros actuales sin IDs, fecha y muestra.'},
-    referee:{names:uniq(officials,6),bias:'not-assessed',
-      note:'Penalizaciones, tarjetas y faltas requieren tasas ajustadas y datos anteriores al encuentro; jamás inferir favoritismo de un registro bruto.'},
-    weather:{status:weatherStatus,description:weatherDescription,
-      source:weatherStatus==='verified'?'Open-Meteo Forecast API':null},
-    imagery:{imageUrl:image,attribution:image?'ESPN News':null,
-      articleUrl:storyWithImage?.articleUrl??null},
+        'No se debe extrapolar el H2H histórico a jugadores o porteros actuales sin IDs, fecha y muestra.' },
+    referee:{ names:uniq(officials,6),bias:'not-assessed',
+      note:'Penalizaciones, tarjetas y faltas requieren tasas ajustadas y datos anteriores al encuentro; jamás inferir favoritismo de un registro bruto.' },
+    weather:{ status:weatherStatus,description:weatherDescription,
+      source:weatherStatus==='verified'?'Open-Meteo Forecast API':null },
+    imagery:{ imageUrl:image,attribution:image?'ESPN News':null,
+      articleUrl:storyWithImage?.articleUrl??null },
     percentage,sources,explanationForChat:chat,
   }
 }
 
+// A prior narrative can come from an older persisted card.
+type PriorTicketNarrative = Omit<TicketNarrative, 'specialistEvidence'> &
+  Partial<Pick<TicketNarrative, 'specialistEvidence'>>
+
 /** Promote only verified specialist findings; a quote never repairs missing data. */
 export function enrichSpecialistNarrative(
-  prior:TicketNarrative|null|undefined,
+  prior:PriorTicketNarrative|null|undefined,
   specialist?:SpecialistGate,
   marketNoVigPercent?:number|null,
-  externalOpinion?:{status:'support'|'contradiction'|'unavailable';prediction?:{
-    selection:string;modelProbabilityPct:number;updatedAt:string;provider:string;
-  }|null},
+  externalOpinion?:{ status:'support'|'contradiction'|'unavailable';prediction?:{
+    selection:string;modelProbabilityPct:number;updatedAt:string;provider:string
+  }|null },
 ):TicketNarrative|null{
   if(!prior)return null
   const check=specialist?.eventId===prior.eventId?specialist:undefined
@@ -272,19 +276,20 @@ export function enrichSpecialistNarrative(
   const hasPrice=typeof marketNoVigPercent==='number'&&
     Number.isFinite(marketNoVigPercent)&&marketNoVigPercent>=0&&marketNoVigPercent<=100
   const percentage:TicketNarrative['percentage']=hasPrice?{
-    value:marketNoVigPercent as number,kind:'market-no-vig' as const,
+    value:marketNoVigPercent,kind:'market-no-vig' as const,
     warning:'Probabilidad implícita SIN margen de la casa: referencia de mercado, no probabilidad de acierto calibrada.',
   }:prior.percentage
   const documented=check?.status==='researched'&&check.checklist?.complete===true&&
     contradictions.length===0
   const prediction=externalOpinion?.prediction
+  const modelStatus=externalOpinion?.status??'unavailable'
   const modelPercent=prediction&&Number.isFinite(prediction.modelProbabilityPct)&&
     prediction.modelProbabilityPct>=0&&prediction.modelProbabilityPct<=100?
     prediction.modelProbabilityPct:null
-  const externalModel=prediction?{provider:'Bet Better',status:externalOpinion?.status??'unavailable',
+  const externalModel=prediction?{ provider:'Bet Better',status:modelStatus,
     selection:clean(prediction.selection,100)||null,modelProbabilityPercent:modelPercent,
     updatedAt:Number.isFinite(Date.parse(prediction.updatedAt))?prediction.updatedAt:null,
-    sourceUrl:'https://betbetter.world'} as TicketNarrative['externalModel']:
+    sourceUrl:'https://betbetter.world' } as TicketNarrative['externalModel']:
     prior.externalModel
   const baseChat=prior.explanationForChat.split('\n').filter(line=>
     !line.startsWith('Disponibilidad del elegido:')&&
@@ -303,25 +308,25 @@ export function enrichSpecialistNarrative(
     (pending.length?'\nPendientes: '+pending.slice(0,5).join('; ')+'.':'')+
     (prediction?'\nModelo externo independiente Bet Better: pronostica '+
       clean(prediction.selection,100)+', '+(modelPercent===null?'porcentaje no verificado':
-      modelPercent.toFixed(1)+'%')+', '+(externalOpinion?.status??'unavailable')+
+      modelPercent.toFixed(1)+'%')+', '+modelStatus+
       '. Fuente https://betbetter.world, actualizado '+clean(prediction.updatedAt,45)+
       '. Es segunda opinión con licencia CC BY, no precio de bookmaker ni certeza.':
       '\nModelo externo: sin predicción comprobada para este evento.')+
     '\nChecklist completo PHOENIX (10 universales + 12/13 por deporte), hechos verificados por paso: '+(researchSteps.length?
-      researchSteps.map(x=>x.title+' ['+x.state+'] '+clean(x.detail,90)+
+    researchSteps.map(x=>x.title+' ['+x.state+'] '+clean(x.detail,90)+
         (x.sources?.length?' · Rutas: '+x.sources.slice(0,2).join(' → '):'')).join('; '):
-      'sin expediente de pasos individuales todavía.')+
+    'sin expediente de pasos individuales todavía.')+
     '\nDisponibilidad del elegido: '+(ownInjuries.length?ownInjuries.join('; '):
-      selectedSide?.matched?'sin bajas individualizadas en esta respuesta; NO confirma plantilla sana.':
-        'reporte no disponible para verificar ausencias.')+
+    selectedSide?.matched?'sin bajas individualizadas en esta respuesta; NO confirma plantilla sana.':
+      'reporte no disponible para verificar ausencias.')+
     '\nDisponibilidad del rival: '+(opponentInjuries.length?opponentInjuries.join('; '):
-      opponentSide?.matched?'sin bajas individualizadas en esta respuesta; NO confirma plantilla sana.':
-        'reporte no disponible para verificar ausencias.')+
+    opponentSide?.matched?'sin bajas individualizadas en esta respuesta; NO confirma plantilla sana.':
+      'reporte no disponible para verificar ausencias.')+
     '\nFuente de disponibilidad: '+(injuries?
-      'ESPN '+injuries.status+' · '+(injuries.feedUpdatedAt??'sin hora verificable')+
+    'ESPN '+injuries.status+' · '+(injuries.feedUpdatedAt??'sin hora verificable')+
       ' · '+injuries.source+'. Requiere cotejo con parte oficial y quintetos antes de apostar.':
-      'sin parte comprobado; investigación condicional.')
-  return {...prior,status:documented?'documented':'conditional',
+    'sin parte comprobado; investigación condicional.')
+  return { ...prior,status:documented?'documented':'conditional',
     specialistEvidence:evidence,criticalPending:pending,contradictions,percentage,
     researchSteps,
     externalModel,
@@ -341,12 +346,12 @@ export function enrichSpecialistNarrative(
     sources:[
       ...nhlSources,
       ...(injuries?[
-      {name:'ESPN lesiones de ambos equipos · reporte no definitivo',
-        status:injuries.status==='verified'?'verified' as const:
-          injuries.status==='partial'?'partial' as const:'missing' as const,
-        url:https(injuries.source,['espn.com'])},
+        { name:'ESPN lesiones de ambos equipos · reporte no definitivo',
+          status:injuries.status==='verified'?'verified' as const:
+            injuries.status==='partial'?'partial' as const:'missing' as const,
+          url:https(injuries.source,['espn.com']) },
       ]:[]),
       ...prior.sources,
     ].slice(0,16),
-    explanationForChat}
+    explanationForChat }
 }

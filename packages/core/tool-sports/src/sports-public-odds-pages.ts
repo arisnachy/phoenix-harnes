@@ -7,8 +7,13 @@
 export type PublicOddsProvider='ESPN'|'Oddschecker'|'ScoresAndOdds'|'CuotasAhora'|'YahooSports'|'Oddspedia'|'Covers'|'VegasInsider'|'SportsbookReview'
 export type PageStatus='observed-team-mentions'|'page-accessible'|'not-found'|'blocked'|'unavailable'
 export type PublicMoneylineHint={
-  selection:string;american:string;decimal:number
-  market:'moneyline';status:'reference-only';bookmaker:null;quoteUpdatedAt:null
+  selection:string
+  american:string
+  decimal:number
+  market:'moneyline'
+  status:'reference-only'
+  bookmaker:null
+  quoteUpdatedAt:null
   detail:string
 }
 /** Recognize only explicit single-number moneyline links in ScoresAndOdds.
@@ -32,7 +37,7 @@ export function scoresAndOddsMoneylineHints(
     if(!/^[+-]\d{3,5}$/u.test(raw))continue
     const price=Number(raw)
     if(!Number.isFinite(price)||Math.abs(price)<100||Math.abs(price)>10000)continue
-    const at=match.index??-1
+    const at=match.index
     const team=candidates.map(name=>({
       name,index:html.toLowerCase().lastIndexOf(name.toLowerCase(),at),
     })).filter(x=>x.index>=0&&at-x.index<=850)
@@ -73,7 +78,7 @@ function scoresAndOddsTableMoneylines(html:string,home:string,away:string):Publi
         .map(m=>clean(m[1]??''))
       if(cells.length<=column)continue
       const teamCell=escaped(cells.slice(0,2).join(' '))
-      const team=choices.find(name=>{
+      const team=choices.find((name)=>{
         const whole=escaped(name),nickname=whole.split(' ').at(-1)??''
         return (whole.length>=5&&teamCell.includes(whole))||
           (nickname.length>=5&&new RegExp('(?:^| )'+nickname+'(?: |$)','u').test(teamCell))
@@ -84,11 +89,11 @@ function scoresAndOddsTableMoneylines(html:string,home:string,away:string):Publi
       const price=Number(american)
       if(Math.abs(price)<100||Math.abs(price)>10000)continue
       detected.add(team)
-      hints.push({selection:team,american,
+      hints.push({ selection:team,american,
         decimal:Number((price>0?1+price/100:1+100/Math.abs(price)).toFixed(4)),
         market:'moneyline',status:'reference-only',bookmaker:null,quoteUpdatedAt:null,
         detail:'Precio en columna Moneyline del comparador, no oferta del bookmaker. '+
-          'Fecha, casa, hora del partido y aceptación sin verificar'})
+          'Fecha, casa, hora del partido y aceptación sin verificar' })
     }
   }
   // An individual team alone is not evidence of the proposed MATCHUP.
@@ -96,19 +101,32 @@ function scoresAndOddsTableMoneylines(html:string,home:string,away:string):Publi
 }
 
 export type OddsPageObservation={
-  provider:PublicOddsProvider;url:string;status:PageStatus
-  checkedAt:string;pageObservedAt:string;quoteUpdatedAt:null
-  bookmakerVerified:false;eventVerified:false;priced:false
-  htmlTitle:string|null;snippet:string|null
-  markets:string[];referenceMoneylines:PublicMoneylineHint[];detail:string
+  provider:PublicOddsProvider
+  url:string
+  status:PageStatus
+  checkedAt:string
+  pageObservedAt:string
+  quoteUpdatedAt:null
+  bookmakerVerified:false
+  eventVerified:false
+  priced:false
+  htmlTitle:string|null
+  snippet:string|null
+  markets:string[]
+  referenceMoneylines:PublicMoneylineHint[]
+  detail:string
 }
 export type PublicOddsWebsiteReport={
-  sportKey:string;requestedDate:string;home:string|null;away:string|null
+  sportKey:string
+  requestedDate:string
+  home:string|null
+  away:string|null
   pages:OddsPageObservation[]
-  bookmakerQuotes:number;bookmakerVerified:false
+  bookmakerQuotes:number
+  bookmakerVerified:false
   warning:string
 }
-type Page={provider:PublicOddsProvider;url:string}
+type Page={ provider:PublicOddsProvider;url:string }
 const sportsPages:Readonly<Record<string,string>>={
   basketball_nba:'nba',basketball_wnba:'wnba',
   americanfootball_nfl:'nfl',baseball_mlb:'mlb',icehockey_nhl:'nhl',
@@ -129,9 +147,9 @@ const today=(now:number)=>new Intl.DateTimeFormat('en-CA',{
 export function publicOddsWebsitePages(sportKey:string):Page[]{
   if(!/^[a-z0-9_]{3,75}$/u.test(sportKey))throw Error('Liga no válida')
   const routes:Page[]=[
-    {provider:'ESPN',url:'https://www.espn.com/sports-betting/odds'},
-    {provider:'CuotasAhora',url:'https://www.cuotasahora.com/'},
-    {provider:'YahooSports',url:'https://sports.yahoo.com/betting/odds/'},
+    { provider:'ESPN',url:'https://www.espn.com/sports-betting/odds' },
+    { provider:'CuotasAhora',url:'https://www.cuotasahora.com/' },
+    { provider:'YahooSports',url:'https://sports.yahoo.com/betting/odds/' },
   ]
   if(sportsPages[sportKey])routes.push({
     provider:'ESPN',url:'https://www.espn.com/'+sportsPages[sportKey]+'/odds',
@@ -140,32 +158,32 @@ export function publicOddsWebsitePages(sportKey:string):Page[]{
   if(northAmerica){
     // The daily scoreboard and the market comparison grid are separate routes.
     // Reuse both without claiming either represents accepted house prices.
-    routes.push({provider:'ScoresAndOdds',url:'https://www.scoresandodds.com/'+northAmerica})
-    routes.push({provider:'ScoresAndOdds',url:'https://www.scoresandodds.com/'+northAmerica+'/odds'})
+    routes.push({ provider:'ScoresAndOdds',url:'https://www.scoresandodds.com/'+northAmerica })
+    routes.push({ provider:'ScoresAndOdds',url:'https://www.scoresandodds.com/'+northAmerica+'/odds' })
     const covers:Readonly<Record<string,string>>={
       nba:'basketball/nba',wnba:'basketball/wnba',nfl:'football/nfl',
       mlb:'baseball/mlb',nhl:'hockey/nhl',
     }
-    if(covers[northAmerica])routes.push({provider:'Covers',
-      url:'https://www.covers.com/sport/'+covers[northAmerica]+'/odds'})
-    routes.push({provider:'VegasInsider',
-      url:'https://www.vegasinsider.com/'+northAmerica+'/odds/las-vegas/'})
-    if(northAmerica==='nba')routes.push({provider:'SportsbookReview',
-      url:'https://www.sportsbookreview.com/betting-odds/nba-basketball/'})
+    if(covers[northAmerica])routes.push({ provider:'Covers',
+      url:'https://www.covers.com/sport/'+covers[northAmerica]+'/odds' })
+    routes.push({ provider:'VegasInsider',
+      url:'https://www.vegasinsider.com/'+northAmerica+'/odds/las-vegas/' })
+    if(northAmerica==='nba')routes.push({ provider:'SportsbookReview',
+      url:'https://www.sportsbookreview.com/betting-odds/nba-basketball/' })
   }
   if(sportKey.startsWith('soccer_')){
     const slug=soccerPages[sportKey]
-    routes.push({provider:'Oddschecker',url:'https://www.oddschecker.com/us/soccer'+
-      (slug?'/'+slug:'')})
-    routes.push({provider:'Oddspedia',url:'https://oddspedia.com/es/futbol'})
-    if(sportKey==='soccer_epl')routes.push({provider:'Covers',
-      url:'https://www.covers.com/sport/soccer/premier-league/odds'})
+    routes.push({ provider:'Oddschecker',url:'https://www.oddschecker.com/us/soccer'+
+      (slug?'/'+slug:'') })
+    routes.push({ provider:'Oddspedia',url:'https://oddspedia.com/es/futbol' })
+    if(sportKey==='soccer_epl')routes.push({ provider:'Covers',
+      url:'https://www.covers.com/sport/soccer/premier-league/odds' })
   }
   return routes
 }
 const decode=(text:string)=>text.replace(/&#(?:x([0-9a-f]+)|([0-9]+));|&(amp|lt|gt|quot|apos|nbsp);/giu,
   (raw:string,hex:string|undefined,dec:string|undefined,entity:string|undefined)=>{
-    if(entity)return ({amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' '} as Record<string,string>)[entity.toLowerCase()]??raw
+    if(entity)return ({ amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' ' } as Record<string,string>)[entity.toLowerCase()]??raw
     const n=parseInt(hex??dec??'',hex?16:10)
     return Number.isFinite(n)&&n>=32&&n<=0x10ffff?String.fromCodePoint(n):' '
   })
@@ -203,7 +221,9 @@ export function websiteTeamExcerpt(visible:string,home:string,away:string):strin
   }
   return null
 }
-const isBlocked=(html:string)=>/just a moment|verify that you(?:\s+are|['’]re) not a robot|are you a human|captcha|cloudflare challenge|enable javascript and then reload the page/iu.test(html)
+const isBlocked=(html:string)=>
+  /just a moment|verify that you(?:\s+are|['’]re) not a robot|are you a human|captcha|cloudflare challenge/iu.test(html)
+  || /enable javascript and then reload the page/iu.test(html)
   ||(/<title[^>]*>[^<]*access denied/iu.test(html))
 const hosts:Readonly<Record<PublicOddsProvider,string>>={
   ESPN:'www.espn.com',Oddschecker:'www.oddschecker.com',
@@ -214,15 +234,15 @@ const hosts:Readonly<Record<PublicOddsProvider,string>>={
 }
 // A shared league page can serve multiple fixture checks. Reuse only its raw
 // HTML, never the result of a different fixture's identity search.
-type PageSnapshot={html:string;httpStatus:number;observedAt:string}
-const documentCache=new Map<string,{expires:number;work:Promise<PageSnapshot>}>()
+type PageSnapshot={ html:string;httpStatus:number;observedAt:string }
+const documentCache=new Map<string,{ expires:number;work:Promise<PageSnapshot> }>()
 async function readPublicDocument(url:string,fetcher:typeof fetch,now:number):Promise<PageSnapshot>{
   const work=async():Promise<PageSnapshot>=>{
-    const response=await fetcher(url,{headers:{accept:'text/html'},
-      redirect:'error',signal:AbortSignal.timeout(4200)})
+    const response=await fetcher(url,{ headers:{ accept:'text/html' },
+      redirect:'error',signal:AbortSignal.timeout(4200) })
     const observedAt=new Date(fetcher===fetch?Date.now():now).toISOString()
     if(![401,403,429].includes(response.status)){
-      if(!response.ok)throw Error('HTTP '+response.status)
+      if(!response.ok)throw Error('HTTP '+String(response.status))
       const kind=response.headers.get('content-type')??''
       if(!/text\/html|application\/xhtml\+xml/iu.test(kind))
         throw Error('La página no devolvió HTML público verificable')
@@ -231,7 +251,7 @@ async function readPublicDocument(url:string,fetcher:typeof fetch,now:number):Pr
     }
     const html=[401,403,429].includes(response.status)?'':await response.text()
     if(html.length>1_500_000)throw Error('Página demasiado grande')
-    return {html,httpStatus:response.status,observedAt}
+    return { html,httpStatus:response.status,observedAt }
   }
   if(fetcher!==fetch)return work()
   const previous=documentCache.get(url)
@@ -241,10 +261,10 @@ async function readPublicDocument(url:string,fetcher:typeof fetch,now:number):Pr
     if(documentCache.get(url)?.work===pending)documentCache.delete(url)
     throw error
   })
-  documentCache.set(url,{expires:Date.now()+90_000,work:pending})
+  documentCache.set(url,{ expires:Date.now()+90_000,work:pending })
   return pending
 }
-const cache=new Map<string,{expires:number;work:Promise<OddsPageObservation>}>()
+const cache=new Map<string,{ expires:number;work:Promise<OddsPageObservation> }>()
 export async function readPublicOddsWebsitePage(
   page:Page,home:string|null,away:string|null,fetcher:typeof fetch=fetch,now=Date.now(),
 ):Promise<OddsPageObservation>{
@@ -253,36 +273,36 @@ export async function readPublicOddsWebsitePage(
     uri.username||uri.password||uri.search||uri.hash||uri.pathname.length>140)
     throw Error('Página de cuotas no autorizada')
   const checkedAt=new Date(now).toISOString()
-  const base={provider:page.provider,url:uri.toString(),checkedAt,pageObservedAt:checkedAt,
+  const base={ provider:page.provider,url:uri.toString(),checkedAt,pageObservedAt:checkedAt,
     quoteUpdatedAt:null,bookmakerVerified:false as const,eventVerified:false as const,
-    priced:false as const,referenceMoneylines:[] as PublicMoneylineHint[]}
+    priced:false as const,referenceMoneylines:[] as PublicMoneylineHint[] }
   const work=async():Promise<OddsPageObservation>=>{
     try{
       const snapshot=await readPublicDocument(uri.toString(),fetcher,now)
       base.pageObservedAt=snapshot.observedAt
       if([401,403,429].includes(snapshot.httpStatus))
-        return {...base,status:'blocked',htmlTitle:null,snippet:null,markets:[],
-          detail:'Acceso restringido HTTP '+snapshot.httpStatus+'; no intentar eludir protecciones'}
+        return { ...base,status:'blocked',htmlTitle:null,snippet:null,markets:[],
+          detail:'Acceso restringido HTTP '+String(snapshot.httpStatus)+'; no intentar eludir protecciones' }
       const html=snapshot.html
-      if(isBlocked(html))return {...base,status:'blocked',htmlTitle:null,snippet:null,
-        markets:[],detail:'Verificación humana/JavaScript requerida; usar navegación autorizada'}
-      const titleMatch=/<title[^>]*>([\s\S]{0,200}?)<\/title>/iu.exec(html)
-      const htmlTitle=titleMatch?clean(titleMatch[1]!).slice(0,120):null
+      if(isBlocked(html))return { ...base,status:'blocked',htmlTitle:null,snippet:null,
+        markets:[],detail:'Verificación humana/JavaScript requerida; usar navegación autorizada' }
+      const title=/<title[^>]*>([\s\S]{0,200}?)<\/title>/iu.exec(html)?.[1]
+      const htmlTitle=title===undefined?null:clean(title).slice(0,120)
       const visible=clean(html).slice(0,400_000)
       if(visible.length<80)throw Error('HTML sin texto utilizable; quizá renderizado dinámico')
       const excerpt=home&&away?websiteTeamExcerpt(visible,home,away):null
       const terms=['moneyline','spread','total','1x2','draw','handicap','over/under']
         .filter(x=>new RegExp('\\b'+x.replace('/','\\/')+'\\b','iu').test(visible)).slice(0,7)
       const status:PageStatus=excerpt?'observed-team-mentions':home&&away?'not-found':'page-accessible'
-      const referenceMoneylines=page.provider==='ScoresAndOdds'&&excerpt?
-        scoresAndOddsMoneylineHints(html,home!,away!):[]
-      return {...base,status,htmlTitle,snippet:excerpt,markets:terms,referenceMoneylines,
+      const referenceMoneylines=page.provider==='ScoresAndOdds'&&excerpt&&home&&away?
+        scoresAndOddsMoneylineHints(html,home,away):[]
+      return { ...base,status,htmlTitle,snippet:excerpt,markets:terms,referenceMoneylines,
         detail:excerpt?'Ambos equipos mencionados cerca en HTML; horario, mercado, precio, casa y vigencia NO confirmados':
           home&&away?'No aparecen ambos equipos cercanos; no prueba que el evento no exista':
-            'Sitio accesible; ninguna oferta individual de casa ha sido comprobada'}
+            'Sitio accesible; ninguna oferta individual de casa ha sido comprobada' }
     }catch(error){
-      return {...base,status:'unavailable',htmlTitle:null,snippet:null,markets:[],
-        detail:'Acceso no confirmado: '+String(error instanceof Error?error.message:error).slice(0,160)}
+      return { ...base,status:'unavailable',htmlTitle:null,snippet:null,markets:[],
+        detail:'Acceso no confirmado: '+String(error instanceof Error?error.message:error).slice(0,160) }
     }
   }
   if(fetcher!==fetch)return work()
@@ -293,11 +313,14 @@ export async function readPublicOddsWebsitePage(
   if(cached&&cached.expires>now)return cached.work
   if(cache.size>30)cache.clear()
   const value=work()
-  cache.set(cacheKey,{expires:now+90_000,work:value})
+  cache.set(cacheKey,{ expires:now+90_000,work:value })
   return value
 }
 export async function researchPublicOddsWebsites(input:{
-  sportKey:string;date?:string;home?:string;away?:string
+  sportKey:string
+  date?:string
+  home?:string
+  away?:string
 },fetcher:typeof fetch=fetch,now=Date.now()):Promise<PublicOddsWebsiteReport>{
   const date=input.date??today(now)
   if(!validDay(date))throw Error('Fecha inválida')
@@ -307,7 +330,7 @@ export async function researchPublicOddsWebsites(input:{
   const pages=publicOddsWebsitePages(input.sportKey)
   const reports=await Promise.all(pages.map(page=>
     readPublicOddsWebsitePage(page,home,away,fetcher,now)))
-  return {sportKey:input.sportKey,requestedDate:date,home,away,pages:reports,
+  return { sportKey:input.sportKey,requestedDate:date,home,away,pages:reports,
     bookmakerQuotes:0,bookmakerVerified:false,
-    warning:'ESPN, Covers, VegasInsider, SportsbookReview y otros comparadores se investigan; cada precio requiere mercado, casa, partido y timestamp verificables para ser cotizable. CuotasAhora, Yahoo Sports y Oddspedia se consultan como referencias públicas; un HTML no acredita cuota vigente. Los precios visibles de ScoresAndOdds se etiquetan referencia y NO son cuotas elegibles: falta casa, hora de actualización y cotejo de evento. Las páginas son referencias de investigación, NO cotizaciones elegibles. Ninguna cifra de HTML se transforma en cuota sin identidad de ambos equipos, fecha/hora del evento, casa, mercado, período, precio y marca temporal de la casa. No eludir geobloqueos, CAPTCHA ni paywalls. Ante falta de precios, presentar borrador CONDICIONAL y finalizar la respuesta, sin repetir notas de progreso.'}
+    warning:'ESPN, Covers, VegasInsider, SportsbookReview y otros comparadores se investigan; cada precio requiere mercado, casa, partido y timestamp verificables para ser cotizable. CuotasAhora, Yahoo Sports y Oddspedia se consultan como referencias públicas; un HTML no acredita cuota vigente. Los precios visibles de ScoresAndOdds se etiquetan referencia y NO son cuotas elegibles: falta casa, hora de actualización y cotejo de evento. Las páginas son referencias de investigación, NO cotizaciones elegibles. Ninguna cifra de HTML se transforma en cuota sin identidad de ambos equipos, fecha/hora del evento, casa, mercado, período, precio y marca temporal de la casa. No eludir geobloqueos, CAPTCHA ni paywalls. Ante falta de precios, presentar borrador CONDICIONAL y finalizar la respuesta, sin repetir notas de progreso.' }
 }

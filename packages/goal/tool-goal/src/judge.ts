@@ -1,5 +1,6 @@
 /** Aegis: Phoenix's silent independent completion judge backed by an adversarial clean-room gate. */
 
+import { awaitAbortable } from './await-abortable.ts'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { ContentBlock, LlmRuntime } from '@phoenix-ai/dsh-llm'
 import type { GoalJudgeAuditEntry } from '@phoenix-ai/dsh-goal'
@@ -91,20 +92,6 @@ function unavailable(verificationIncidents: readonly string[] = []): GoalJudgeRe
     findings: [],
     requiredChanges: [],
     ...(verificationIncidents.length === 0 ? {} : { verificationIncidents: [...verificationIncidents].slice(0, MAX_ITEMS) }),
-  }
-}
-
-async function awaitAbortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
-  signal.throwIfAborted()
-  let onAbort: (() => void) | undefined
-  const aborted = new Promise<never>((_resolve, reject) => {
-    onAbort = () =>{  reject(signal.reason ?? new Error('operation aborted')) }
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
-  try {
-    return await Promise.race([operation, aborted])
-  } finally {
-    if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
   }
 }
 

@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-07-visual-pdf-print-isolation.zh.md)
+
 ## Problem
 
 Clicking "Imprimir / PDF" on a PHOENIX Visual Intelligence card called `window.print()` on the *entire* browser page. A user screenshot on 2026-11-07 showed menus, conversation history, user composer, sidebar and browser chrome in the print preview, rather than an authored report. Other intelligent UI elements relied primarily on viewport media queries, although a conversation bubble may be narrow even on a large desktop screen.

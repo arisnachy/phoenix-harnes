@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/phoenix-location-awareness.md
+phoenix-location-awareness.md: ad677cbb57db36eee3612d7a0c441c1976388606
+phoenix-location-awareness.zh.md: 2fd78ca546b29846998e4e21db970db036b6a079

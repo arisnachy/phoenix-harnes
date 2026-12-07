@@ -22,6 +22,13 @@ describe('Memory MCP persistent environment', () => {
     expect(hydrateMemoryMcpEnvironment(config, { MEMORY_FILE_PATH: explicit }, options)['MEMORY_FILE_PATH']).toBe(explicit)
     expect(() => hydrateMemoryMcpEnvironment(config, { MEMORY_FILE_PATH: 'relative.jsonl' }, options)).toThrow(/absolute/)
   })
+  it.each(['npx.cmd', 'npx.exe', 'C:\\tools\\npx.cmd'])('recognizes the Windows launcher %s', command => {
+    const home = resolve('test-home')
+    const ensureDirectory = vi.fn()
+    expect(hydrateMemoryMcpEnvironment({ ...config, command }, {}, { home, configuredHome: '', ensureDirectory })['MEMORY_FILE_PATH'])
+      .toBe(join(home, '.dsh', 'mcp', 'memory', 'memory.jsonl'))
+    expect(ensureDirectory).toHaveBeenCalledOnce()
+  })
   it('never changes an unrelated or custom launch', () => {
     const ensureDirectory = vi.fn()
     const env = { OTHER: 'value' }

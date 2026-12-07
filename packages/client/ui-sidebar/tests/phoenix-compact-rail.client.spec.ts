@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { readNativeMenu } from '../src/client/NativeSelfMenu.ts'
 
 const css = readFileSync(fileURLToPath(new URL('../src/client/SidebarRoot.module.css', import.meta.url)), 'utf8')
 const component = readFileSync(fileURLToPath(new URL('../src/client/SidebarRoot.tsx', import.meta.url)), 'utf8')
@@ -8,14 +9,15 @@ const finalRail = css.slice(css.indexOf('/* Compact Phoenix icon rail'))
 
 describe('Phoenix compact golden rail', () => {
   it('keeps every real navigation action and accessible toggle', () => {
-    for (const feature of ['nav.home', 'nav.discover', 'nav.connectors', 'nav.team', 'nav.library']) {
-      expect(component).toContain("t('" + feature + "')")
-    }
-    expect(component).toContain('width={wide ? 19 : 18}')
-    expect(component).toContain('height={wide ? 19 : 18}')
-    expect(component).toContain('size={wide ? 19 : 18}')
+    const menu = readNativeMenu({ getItem: () => null, setItem: () => {} })
+    expect(menu.entries.map(entry => entry.target)).toEqual(['home', 'tasks', 'connectors', 'team', 'library'])
+    expect(component).toContain('nativeMenu.entries.map')
+    expect(component).toContain('aria-label={title}')
+    expect(component).toContain('navigateNative(entry.target)')
+    expect(component).toMatch(/width=\{wide\s*\?\s*19\s*:\s*18\}/u)
+    expect(component).toMatch(/height=\{wide\s*\?\s*19\s*:\s*18\}/u)
+    expect(component).toMatch(/size=\{wide\s*\?\s*19\s*:\s*18\}/u)
     expect(component).toContain('<IconNewChatOutline16 size={wide ? 14 : 18} />')
-    expect(component).toContain('onClick={openLibrary}')
     expect(component).toContain('toggleSidebar()')
     expect(component).toContain("renderSlot('sidebar.workspaces'")
     expect(component).toContain("renderSlot('sidebar.footer.action'")

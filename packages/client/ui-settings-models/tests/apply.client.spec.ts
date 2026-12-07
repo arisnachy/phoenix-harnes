@@ -145,15 +145,18 @@ describe('ui-settings-models apply', () => {
     b.locale.setLocale('en')
     expect(resolveSlotLabel(section(b.slots, 'models').options.label)).toBe('Cloud models')
     expect(resolveSlotLabel(section(b.slots, 'connectors').options.label)).toBe('MCP connectors')
+    expect(resolveSlotLabel(section(b.slots, 'mail').options.label)).toBe('Intelligent mail')
     const injected = section(b.slots, 'models').inject as unknown as () => import('../src/client/ModelsSection.tsx').ModelsSectionInjected
     expect(injected().t('deleteTitle')).toBe('Delete {provider}?')
     expect(resolveSlotLabel(section(b.slots, 'models-local').options.label)).toBe('Local models')
     b.locale.setLocale('es')
     expect(resolveSlotLabel(section(b.slots, 'models').options.label)).toBe('Modelos Cloud')
     expect(resolveSlotLabel(section(b.slots, 'models-local').options.label)).toBe('Modelos locales')
+    expect(resolveSlotLabel(section(b.slots, 'mail').options.label)).toBe('Correo inteligente')
     b.locale.setLocale('zh')
     expect(resolveSlotLabel(section(b.slots, 'models').options.label)).toBe('云端模型')
     expect(resolveSlotLabel(section(b.slots, 'connectors').options.label)).toBe('MCP 连接器')
+    expect(resolveSlotLabel(section(b.slots, 'mail').options.label)).toBe('智能邮件')
     expect(injected().t('deleteTitle')).toBe('删除 {provider}？')
   })
 

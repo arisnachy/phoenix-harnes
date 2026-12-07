@@ -1,6 +1,8 @@
 /** Runtime-grounded execution evidence for visible Agent Team claims. */
 
 import type { SessionEvent } from '@phoenix-ai/dsh-session'
+import { isTeamAssignmentGuidance } from './assignment-guidance.ts'
+import { isTeamLanguageInstruction } from './language.ts'
 
 /** Strength of proof required by a delegated assignment. */
 export type TeamExecutionRequirement = 'none' | 'evidence' | 'effect'
@@ -52,7 +54,6 @@ export function teamExecutionRequirement(text: string): TeamExecutionRequirement
   // side effect. The handoff can be phrased in ordinary language ("envía tu
   // respuesta a Kira") without spelling the literal send_message tool.
   // Only external operations require an additional execution receipt.
-  // oxlint-disable-next-line @stylistic/max-len -- Bilingual Team recipient signals are intentionally explicit.
   const teamRecipient = /\b(?:lead|kira|equipo|team|teammate|especialista|compa[nñ]er[oa])\b/iu.test(candidate)
   // oxlint-disable-next-line @stylistic/max-len -- Team-only dialogue verbs and protocol names.
   const teamConversation = /\b(?:send_message|followup_task|team_chat_read|team_chat_reply_to_peer|responde\p{L}*|respond\p{L}*|contesta\p{L}*|env[ií]a\p{L}*|manda\p{L}*|comunica\p{L}*|entrega\p{L}*|reporta\p{L}*|answer|reply|send|report)\b/iu.test(candidate)
@@ -120,7 +121,15 @@ function latestAssignment(
     // Review/status/blocker chatter must not erase an unfinished assignment's
     // proof obligation. Only an explicit Team assignment starts a new scope.
     if (source.kind === 'team-message' && source.purpose !== 'assignment') continue
-    const delivered = textOf(event.data.content)
+    const { content } = event.data
+    const guidance = content.at(-2)
+    const language = content.at(-1)
+    // Fresh Team sessions append these two exact runtime blocks after the task.
+    // Keep every requested block, including in older sessions with this layout.
+    const hasRosterGuidance = source.kind === 'user'
+      && guidance?.type === 'text' && isTeamAssignmentGuidance(guidance.text)
+      && language?.type === 'text' && isTeamLanguageInstruction(language.text)
+    const delivered = textOf(hasRosterGuidance ? content.slice(0, -2) : content)
     const directed = source.kind === 'user' ? directedTeamUserText(delivered) : undefined
     const text = directed ?? delivered
     const requirement = teamExecutionRequirement(text)

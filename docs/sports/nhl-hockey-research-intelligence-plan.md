@@ -60,10 +60,7 @@ El nivel NHL debe ser profundo. Luego ampliar por **adaptadores por competición
 
 La matriz NHL no es una tabla arbitraria 18×18 de cruces directos. Son **líneas ofensivas 1–4 vs parejas de defensas 1–3, con portero titular**, además de power-play unit 1/2 vs PK unit 1/2, faceoffs específicos y especialistas de shootout si aplican. Cada entidad tiene playerId, club vigente, posición, TOI y proporción de turnos demostrada por shift chart o líneas publicadas. Si esas fuentes faltan, solo se presentan **candidatos por posición**, no enfrentamientos confirmados.
 
-**Porteros:** evaluar últimos 5/10 starts, carga de tiros, consistencia, rebounds, high-danger SV%, SV% en PP/PK, descanso, GSAx vs expectativas si existe fuente independiente; evitar confundir GAA bajo con más calidad individual cuando defensa restringe tiros. Para goalie saves props investigar tiros rival por 60, calidad, estilo defensa y riesgo de pulled goalie.
-**Forwards:** G/A/P, SOG, SOG/60, shooting%, TOI, PP time, faceoffs de centros, Corsi/shot share 5v5, últimas cinco salidas, roles por línea. 
-**Defense:** blocks, hits, shots, carry-outs, +/- contextual, penalty kill time, parejas defensivas, rival forwards; métricas observadas por fuente.
-**Banquillo:** scratches, cambios y suplentes, definición por situación NHL.
+**Porteros:** evaluar últimos 5/10 starts, carga de tiros, consistencia, rebounds, high-danger SV%, SV% en PP/PK, descanso, GSAx vs expectativas si existe fuente independiente; evitar confundir GAA bajo con más calidad individual cuando defensa restringe tiros. Para goalie saves props investigar tiros rival por 60, calidad, estilo defensa y riesgo de pulled goalie. **Forwards:** G/A/P, SOG, SOG/60, shooting%, TOI, PP time, faceoffs de centros, Corsi/shot share 5v5, últimas cinco salidas, roles por línea. **Defense:** blocks, hits, shots, carry-outs, +/- contextual, penalty kill time, parejas defensivas, rival forwards; métricas observadas por fuente. **Banquillo:** scratches, cambios y suplentes, definición por situación NHL.
 
 ## 4. Menú de mercados y liquidación
 
@@ -102,18 +99,7 @@ La selección para ticket de 5/6 patas no debe forzarse. Múltiples legs del mis
 
 ## 7. Hitos operativos con pruebas
 
-**H0** plan NHL+mundo documentado, con fuentes/limitaciones.
-**H1** fixture NHL por fecha e ID oficial, cruce con ESPN, season playoffs; tests error/fecha/evento inexistente.
-**H2** roster por club, stats por skater/goalie, player landing/last5; usar IDs y datos observados.
-**H3** investigar porteros y su estatus probable/confirmado, SV% GAA starts, noticia y fuente; prohibir confirmación a partir de roster.
-**H4** 5v5 por club, PP/PK y cambios por línea/pareja; shift charts y xG donde se autoricen.
-**H5** forma local/visita, calendario, fatigue, lesión y noticias/coach; endpoints con TTL.
-**H6** research matchups line×pair y goalie×shooters con evidencia por situación, sin líneas ficticias.
-**H7** cuotas reales con house+fecha+market+period y settlement 60min/OT/SO/player props; pruebas 3-way vs ML y push.
-**H8** integración con Kira UI/chat compacto y generador mixto 5/6-patas sin forzar.
-**H9** prueba real de al menos 1 NHL regular season y 1 playoff + fallo de fuentes + muestra internacional, fuentes independientes.
-**H10** snapshots históricos y replay (antes de juego), errores por escenario/mercado, validación predictiva si se usa P(win).
-**H11** revisión CI integradora, sync main/stable con SHA iguales, sin falsear checks.
+**H0** plan NHL+mundo documentado, con fuentes/limitaciones. **H1** fixture NHL por fecha e ID oficial, cruce con ESPN, season playoffs; tests error/fecha/evento inexistente. **H2** roster por club, stats por skater/goalie, player landing/last5; usar IDs y datos observados. **H3** investigar porteros y su estatus probable/confirmado, SV% GAA starts, noticia y fuente; prohibir confirmación a partir de roster. **H4** 5v5 por club, PP/PK y cambios por línea/pareja; shift charts y xG donde se autoricen. **H5** forma local/visita, calendario, fatigue, lesión y noticias/coach; endpoints con TTL. **H6** research matchups line×pair y goalie×shooters con evidencia por situación, sin líneas ficticias. **H7** cuotas reales con house+fecha+market+period y settlement 60min/OT/SO/player props; pruebas 3-way vs ML y push. **H8** integración con Kira UI/chat compacto y generador mixto 5/6-patas sin forzar. **H9** prueba real de al menos 1 NHL regular season y 1 playoff + fallo de fuentes + muestra internacional, fuentes independientes. **H10** snapshots históricos y replay (antes de juego), errores por escenario/mercado, validación predictiva si se usa P(win). **H11** revisión CI integradora, sync main/stable con SHA iguales, sin falsear checks.
 
 **Criterios irrenunciables:** fixture id verificado; goalies no confirmados por roster; skaters correctos; shots/blocked attempts separados; PP/PK no confundidos; lineups no inventados; 60 vs OT/SO bien liquidados; NHL playoffs sin SO; odds frescas y coincidentes; TTL; pruebas aisladas y caso real; cobertura internacional no fingida; no afirmar «completo» hasta H0-H11.
 

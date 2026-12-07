@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-23-ollama-gemma-timeout-and-model-picker.zh.md)
+
 ## Problem
 
 An on-device CPU model can spend more than ninety seconds loading or evaluating the first prompt without sending a visible streaming event. A provider stream watchdog and Ollama loopback proxy may end that otherwise valid request. The Settings page already lists installed Ollama models and can pull a typed tag, but requires users to know the exact tag in advance.

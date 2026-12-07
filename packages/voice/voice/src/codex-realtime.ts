@@ -158,7 +158,7 @@ export function queueCodexLiveRepair(
   const path = join(folder, 'live-repair-request.json')
   try {
     if (existsSync(path)) {
-      const previous = JSON.parse(readFileSync(path, 'utf8')) as { requestedAt?: unknown }
+      const previous = JSON.parse(readFileSync(path, 'utf8')) as { requestedAt?: unknown } | null
       const last = typeof previous?.requestedAt === 'string' ? Date.parse(previous.requestedAt) : NaN
       if (Number.isFinite(last) && now - last >= 0 && now - last < LIVE_REPAIR_COOLDOWN_MS) return 'recent'
     }
@@ -179,6 +179,12 @@ export function queueCodexLiveRepair(
 /** Read the existing updater's progress without starting npm or exposing credentials. */
 export type CodexLiveRepairPhase = 'idle' | 'checking' | 'updating' | 'waiting-upstream' | 'ready' | 'blocked' | 'disabled'
 
+/**
+ * Read the current live-voice repair phase from profile markers without starting the updater.
+ * @param home - PHOENIX profile root containing the managed Codex CLI state.
+ * @param now - Current timestamp in milliseconds for validating the repair request.
+ * @returns Phase of the active repair, or idle when no current request exists.
+ */
 export function codexLiveRepairPhase(home: string, now = Date.now()): CodexLiveRepairPhase {
   const root = join(resolve(home), 'codex-cli')
   const requestPath = join(root, 'live-repair-request.json')
@@ -244,6 +250,7 @@ export function findManagedCodexRealtimeBin(dshHome: string): string | undefined
  * @param managed - Validated managed Node CLI, when present.
  * @param platform - Runtime platform, injectable for tests.
  * @param comSpec - Windows command interpreter.
+ * @param sqliteHome - Canonical Codex SQLite home override for direct launches.
  * @returns Command and argument vector for the Codex app-server.
  */
 export function codexRealtimeLaunchCommand(
@@ -288,7 +295,8 @@ export function codexRealtimeLaunchCommand(
  * Codex's migration/backfill lock could then exceed the 30s initialize RPC
  * budget while the standard Codex account connection was already healthy.
  * Separate voice threads/sessions remain isolated by their RPC identity.
- * @param parent Process environment, injectable for regression tests.
+ * @param parent - Process environment, injectable for regression tests.
+ * @returns Copy without the API key, with Codex home and SQLite home aligned.
  */
 export function codexRealtimeEnvironment(parent: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env = { ...parent }
@@ -959,7 +967,7 @@ export class CodexRealtimeBridge {
     const timer = setTimeout(() => {
       void this.stop(key).catch(() => undefined)
     }, MAX_REALTIME_CALL_MS)
-    timer.unref?.()
+    timer.unref()
     this.callTimers.set(key, timer)
   }
 

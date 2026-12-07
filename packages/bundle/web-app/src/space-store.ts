@@ -11,7 +11,9 @@ import type { DatabaseSync } from 'node:sqlite'
 import { mergeLibraryDraft } from './space-merge.ts'
 import { summarizeSpaceSheet } from './space-workflows.ts'
 
+/** Supported durable library artifact categories. */
 export type SpaceKind = 'document'|'slides'|'sheet'|'image'|'game'|'app'|'code'|'file'
+/** Persisted library artifact and its revision, origin, deletion and size metadata. */
 export interface SpaceItem {
   id: string; kind: SpaceKind; space: string; title: string; mime: string;
   content: string; sourceKey: string|null; revision: number; deleted: boolean;
@@ -35,10 +37,20 @@ function asItem(row:Record<string,unknown>):SpaceItem {
     revision:Number(row.revision),deleted:Number(row.deleted)===1,
     createdAt:String(row.created_at),updatedAt:String(row.updated_at),bytes:Number(row.bytes)}
 }
+/**
+ * Resolve the OS-user-specific library directory.
+ * @param env - Environment overrides for the library and application data directories.
+ * @returns Absolute library root path.
+ */
 export function phoenixSpaceRoot(env:NodeJS.ProcessEnv=process.env):string {
   const base=env.LOCALAPPDATA?join(env.LOCALAPPDATA,'PHOENIX'):join(homedir(),'.phoenix')
   return resolve(env.PHOENIX_SPACE_HOME||join(base,'space'))
 }
+/**
+ * Validate and normalize a new library record without writing it.
+ * @param raw - Untrusted value checked before use.
+ * @returns Validated artifact fields and optional source key.
+ */
 export function validateSpacePayload(raw:unknown):{
   kind:SpaceKind;space:string;title:string;mime:string;content:string;sourceKey?:string
 }{
@@ -55,7 +67,9 @@ export function validateSpacePayload(raw:unknown):{
   const sourceKey=x.sourceKey===undefined?undefined:required(x.sourceKey,'Origen',200)
   return {kind,space,title,mime,content:x.content,...sourceKey===undefined?{}:{sourceKey}}
 }
+/** OS-user-scoped SQLite artifact library with revision history, dependency tracking and local imports. */
 export class PhoenixSpaceStore {
+  /** Absolute directory containing the local library database and imported files. */
   readonly root:string
   private readonly db:DatabaseSync
   constructor(root=phoenixSpaceRoot()) {
@@ -85,16 +99,32 @@ export class PhoenixSpaceStore {
       'CREATE TABLE IF NOT EXISTS space_restricted(item_id TEXT PRIMARY KEY);'
     )
   }
+  /** Close the library database connection. */
   close():void{this.db.close()}
+  /**
+   * Find an item by validated UUID.
+   * @param id - Library item identifier.
+   * @returns Stored item or null if not found.
+   */
   get(id:string):SpaceItem|null {
     if(!/^[a-f0-9-]{36}$/u.test(id))return null
     const row=this.db.prepare('SELECT * FROM space_items WHERE id=?').get(id) as Record<string,unknown>|undefined
     return row?asItem(row):null
   }
+  /**
+   * Find the item associated with a source key.
+   * @param key - Stable source key used for deduplication.
+   * @returns Matching item or null.
+   */
   bySource(key:string):SpaceItem|null {
     const row=this.db.prepare('SELECT * FROM space_items WHERE source_key=?').get(key) as Record<string,unknown>|undefined
     return row?asItem(row):null
   }
+  /**
+   * Search and filter the durable library.
+   * @param filter - Optional text, category, space and deletion-state filters.
+   * @returns Matching library items.
+   */
   list(filter:{q?:string;kind?:string;space?:string;deleted?:boolean}={}):SpaceItem[] {
     const q=(filter.q||'').trim().slice(0,120).toLowerCase()
     const kind=filter.kind&&filter.kind!=='all'?kindOf(filter.kind):null
@@ -105,6 +135,12 @@ export class PhoenixSpaceStore {
     ).all(filter.deleted?1:0,kind,kind,space,space,q,q,q) as Record<string,unknown>[]
     return rows.map(asItem)
   }
+  /**
+   * Create a validated artifact or return an existing source-key match.
+   * @param raw - Untrusted value checked before use.
+   * @param id - Optional UUID for the newly created artifact.
+   * @returns Created or existing artifact.
+   */
   create(raw:unknown,id=randomUUID()):SpaceItem {
     const x=validateSpacePayload(raw)
     if(x.sourceKey) {
@@ -116,6 +152,13 @@ export class PhoenixSpaceStore {
       .run(id,x.kind,x.space,x.title,x.mime,x.content,x.sourceKey??null,now,now)
     return this.get(id)!
   }
+  /**
+   * Apply changes using optimistic concurrency.
+   * @param id - Library item identifier.
+   * @param expected - Expected current revision; conflicting changes are rejected.
+   * @param change - Requested title, content, space or deletion-state changes.
+   * @returns Updated library item.
+   */
   update(id:string,expected:number,change:{title?:unknown;content?:unknown;space?:unknown;deleted?:unknown}):SpaceItem {
     return this.updateInternal(id,expected,change,true)
   }
@@ -151,13 +194,24 @@ export class PhoenixSpaceStore {
 
 
 
-  /** Explicit distribution policy for this library; not an OS-wide DLP boundary. */
+  /**
+   * Explicit distribution policy for this library; not an OS-wide DLP boundary.
+   * @param id - Library item identifier.
+   * @returns Effective restriction and whether it is directly set on this item.
+   */
   distributionPolicy(id:string):{restricted:boolean;own:boolean}{
     if(!this.get(id))throw Error('Elemento no encontrado')
     const own=!!this.db.prepare('SELECT item_id FROM space_restricted WHERE item_id=?').get(id)
     const inherited=this.db.prepare('WITH RECURSIVE ancestry(id) AS (SELECT ? UNION SELECT d.source_id FROM space_dependencies d JOIN ancestry a ON d.target_id=a.id UNION SELECT f.parent_id FROM space_forks f JOIN ancestry a ON f.child_id=a.id) SELECT 1 FROM ancestry a JOIN space_restricted r ON r.item_id=a.id LIMIT 1').get(id)
     return {own,restricted:own||!!inherited}
   }
+  /**
+   * Set the item's explicit distribution restriction.
+   * @param id - Library item identifier.
+   * @param expected - Expected current revision; conflicting changes are rejected.
+   * @param restricted - Boolean restriction flag.
+   * @returns Effective policy after the transaction.
+   */
   setDistributionPolicy(id:string,expected:number,restricted:unknown):{restricted:boolean;own:boolean}{
     if(typeof restricted!=='boolean')throw Error('Política inválida')
     this.db.exec('BEGIN IMMEDIATE')
@@ -178,7 +232,13 @@ export class PhoenixSpaceStore {
     if(this.distributionPolicy(source).restricted)this.db.prepare('WITH RECURSIVE descendants(id) AS (SELECT ? UNION SELECT d.target_id FROM space_dependencies d JOIN descendants a ON d.source_id=a.id UNION SELECT f.child_id FROM space_forks f JOIN descendants a ON f.parent_id=a.id) INSERT OR IGNORE INTO space_restricted(item_id) SELECT id FROM descendants').run(target)
   }
 
-  /** Establish an opt-in live transformation once. A manually changed result is never overwritten. */
+  /**
+   * Establish an opt-in live transformation once. A manually changed result is never overwritten.
+   * @param id - Library item identifier.
+   * @param expected - Expected current revision; conflicting changes are rejected.
+   * @param kind - Target document or slides category.
+   * @returns Created derived artifact.
+   */
   deriveSummary(id:string,expected:number,kind:unknown):SpaceItem{
     if(kind!=='document'&&kind!=='slides')throw Error('Tipo inválido')
     this.db.exec('BEGIN IMMEDIATE')
@@ -219,7 +279,13 @@ export class PhoenixSpaceStore {
     }
   }
 
-  /** Reconcile independent concurrent edits using the actual retained base. */
+  /**
+   * Reconcile independent concurrent edits using the actual retained base.
+   * @param id - Library item identifier.
+   * @param baseRevision - Revision shared by the two edits.
+   * @param raw - Proposed title, content and space.
+   * @returns Reconciled artifact, or throws when edits conflict.
+   */
   reconcileEdit(id:string,baseRevision:number,raw:unknown):SpaceItem{
     if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Edición inválida')
     const x=raw as Record<string,unknown>
@@ -236,7 +302,12 @@ export class PhoenixSpaceStore {
       return result
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
-  /** Return a prior version without changing the active item. */
+  /**
+   * Return a prior version without changing the active item.
+   * @param id - Library item identifier.
+   * @param revision - Requested historical or current revision.
+   * @returns Version snapshot or null if unavailable.
+   */
   version(id:string,revision:number):{title:string;content:string;space:string}|null {
     const current=this.get(id)
     if(!current||current.deleted)return null
@@ -244,7 +315,13 @@ export class PhoenixSpaceStore {
     return (this.db.prepare('SELECT title,content,space FROM space_history WHERE item_id=? AND revision=?')
       .get(id,revision) as {title:string;content:string;space:string}|undefined)??null
   }
-  /** Explicitly create one editable alternate; binary uploads are not duplicated. */
+  /**
+   * Explicitly create one editable alternate; binary uploads are not duplicated.
+   * @param id - Library item identifier.
+   * @param expected - Expected current revision; conflicting changes are rejected.
+   * @param title - Title of the alternate artifact.
+   * @returns New editable fork.
+   */
   fork(id:string,expected:number,title:unknown):SpaceItem {
     this.db.exec('BEGIN IMMEDIATE')
     try{
@@ -260,11 +337,22 @@ export class PhoenixSpaceStore {
       return child
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
+  /**
+   * Look up the recorded lineage of an alternate artifact.
+   * @param id - Library item identifier.
+   * @returns Parent identifier and base revision, or null.
+   */
   forkOrigin(id:string):{parentId:string;baseRevision:number}|null {
     const row=this.db.prepare('SELECT parent_id,base_revision FROM space_forks WHERE child_id=?').get(id) as {parent_id:string;base_revision:number}|undefined
     return row?{parentId:row.parent_id,baseRevision:row.base_revision}:null
   }
-  /** Fast-forward only. Concurrent parent changes require human reconciliation. */
+  /**
+   * Fast-forward only. Concurrent parent changes require human reconciliation.
+   * @param id - Library item identifier.
+   * @param expectedChild - Expected revision of the fork.
+   * @param expectedParent - Expected revision of its parent.
+   * @returns Updated parent artifact.
+   */
   mergeFork(id:string,expectedChild:number,expectedParent:number):SpaceItem {
     this.db.exec('BEGIN IMMEDIATE')
     try{
@@ -281,7 +369,12 @@ export class PhoenixSpaceStore {
       return updated
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
-  /** Replace dependency declarations using observed source revisions; never move data. */
+  /**
+   * Replace dependency declarations using observed source revisions; never move data.
+   * @param id - Library item identifier.
+   * @param expected - Expected current revision; conflicting changes are rejected.
+   * @param raw - Bounded dependency declarations with observed source revisions.
+   */
   setDependencies(id:string,expected:number,raw:unknown):void {
     if(!Array.isArray(raw)||raw.length>16)throw new Error('Límite de dependencias')
     this.db.exec('BEGIN IMMEDIATE')
@@ -305,7 +398,11 @@ export class PhoenixSpaceStore {
       this.db.exec('COMMIT')
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
-  /** Derive staleness transitively from live source revisions; no extra snapshots. */
+  /**
+   * Derive staleness transitively from live source revisions; no extra snapshots.
+   * @param id - Library item identifier.
+   * @returns Source revision comparisons and aggregate staleness and truncation flags.
+   */
   dependencies(id:string):{sources:Array<{id:string;revision:number;currentRevision:number|null;stale:boolean}>;stale:boolean;truncated:boolean} {
     const target=this.get(id)
     if(!target||target.deleted)throw new Error('Elemento no encontrado')
@@ -331,18 +428,38 @@ export class PhoenixSpaceStore {
     return {sources,stale:stale||truncated,truncated}
   }
 
+  /**
+   * Read retained revision metadata, newest first.
+   * @param id - Library item identifier.
+   * @returns Up to 30 historical revisions.
+   */
   history(id:string):Array<{revision:number;title:string;changedAt:string}> {
     if(!this.get(id))return []
     const rows=this.db.prepare('SELECT revision,title,changed_at FROM space_history WHERE item_id=? ORDER BY revision DESC LIMIT 30')
       .all(id) as Array<{revision:number;title:string;changed_at:string}>
     return rows.map(x=>({revision:x.revision,title:x.title,changedAt:x.changed_at}))
   }
+  /**
+   * Restore retained fields as a new revision without erasing history.
+   * @param id - Library item identifier.
+   * @param revision - Historical revision to restore.
+   * @param expected - Expected current revision; conflicting changes are rejected.
+   * @returns Updated current item.
+   */
   restore(id:string,revision:number,expected:number):SpaceItem {
     const row=this.db.prepare('SELECT title,content,space FROM space_history WHERE item_id=? AND revision=?')
       .get(id,revision) as {title:string;content:string;space:string}|undefined
     if(!row)throw new Error('Versión no encontrada')
     return this.update(id,expected,row)
   }
+  /**
+   * Store a bounded local binary import and its library metadata.
+   * @param title - Display title.
+   * @param mime - MIME type.
+   * @param bytes - File bytes within the size limit.
+   * @param space - Target library space.
+   * @returns Imported library item.
+   */
   importFile(title:unknown,mime:unknown,bytes:Buffer,space='personal'):SpaceItem {
     if(bytes.length<1||bytes.length>MAX_FILE)throw new Error('Archivo demasiado grande')
     const m=required(mime,'MIME',120)
@@ -359,6 +476,11 @@ export class PhoenixSpaceStore {
       return {...item,bytes:bytes.length}
     }catch(error){rmSync(dest,{force:true});rmSync(dest+'.tmp',{force:true});throw error}
   }
+  /**
+   * Read the bytes of an active, bounded imported file.
+   * @param id - Library item identifier.
+   * @returns Imported file bytes or null when unavailable.
+   */
   importedBytes(id:string):Buffer|null {
     const item=this.get(id)
     if(!item||item.deleted||item.bytes<1||item.bytes>MAX_FILE)return null

@@ -2,9 +2,13 @@
 
 The Phoenix Local loopback proxy uses an eight-minute resettable Ollama stream idle limit rather than cutting off slow CPU inference after ninety seconds. Its ten-minute overall request limit and client cancellation remain in force. The pi-ai adapter separately defaults `phoenix-local` to a nine-minute idle budget; explicitly configured provider timeouts still take precedence. Installed Ollama tags are enumerated only through local `/api/tags` and inspected via `/api/show`. Pull and deletion remain explicit Host-only operations.
 
+The chat model picker reads Ollama thinking controls independently of idle context calibration. The selector offers the exact named or Boolean choices confirmed for the selected model.
+
+A chat request takes priority over background context calibration. Allocation probes stop when physical memory reaches the system reserve. A small bootstrap can supply measured resident memory when the cold estimate is too conservative.
+
 English | [中文](README.zh.md)
 
-Phoenix Local refreshes Ollama’s measured context before request fitting. For an already loaded model, the current allocation remains usable and additional context is budgeted against free physical RAM and the model’s estimated KV cache cost, up to its native window. The proxy requests enough context for the turn and reuses an existing allocation when it fits.
+Phoenix Local calibrates linked Ollama models during idle periods and on manual request. It stores allocation and short-inference evidence per model digest, runtime version, and hardware fingerprint. Settings reports the native limit, highest observed allocation, current usable window, and the separate synthetic workload result. The default requests the largest measured allocation that fits current physical memory. Adaptive mode sizes the window for the current turn, and a custom limit caps it. Temporary memory pressure can lower the live window while the durable evidence remains available.
 
 Host diagnostics service for the current Cordis Loader tree and PHOENIX stable-update lifecycle. `PluginInventoryGateway` registers the `pluginInventory` Remote namespace. `pluginInventory/list` remains a read-only point-in-time projection of non-group Loader entries; `pluginInventory/updateState` exposes a sanitized snapshot of the repository-local updater state; `pluginInventory/refreshForUpdate` durably wakes the detached watcher for an immediate stable-channel check; `pluginInventory/restartForUpdate` accepts a restart only when that trusted state is exactly `ready` with a valid prepared target.
 
@@ -19,22 +23,6 @@ Updater state lives under the checkout's Git directory, outside `$DSH_HOME`. The
 Public payload types live under `./types`, and Typert generates the Host and Client Remote artifacts exposed by `./typert` and `./remote`. The service is Remote-only and deliberately declares no same-process Cordis `Context` merge. Client packages consume it through the explicit [`api-remotes`](../../api/remotes/README.md) assembly rather than importing the Host implementation.
 
 Telegram owner-paired messages run through the configured Phoenix session gateway; while execution is pending, the Host emits Telegram's ephemeral `sendChatAction(typing)` indicator, not an automatic acknowledgement message. Only model-visible answers or explicit failure reports become chat text. Typing failures do not prevent the Agent from completing.
-
-## Model Experience
-
-None, as this Host-only diagnostics and update-control service registers no prompt, tool, message, or provider request.
-
-#### KV Cache effect
-
-None; this package never assembles model input.
-
-## Known Limitations and Deferred Work
-
-- **Point-in-time plugin state only** — the inventory contains no durable plugin failure history or subscription; a missing root Fiber is reported as `null` regardless of why no live root exists.
-- **Updater progress is phase-based** — the updater reports source, dependency, build, smoke, activation, and rollback phases rather than byte-level download percentages.
-- **Restart is intentionally narrow** — Web can request activation only for the updater's exact prepared `ready` target; arbitrary checkout switching and plugin mutation are outside this service.
-
-Registry installation accepts only concrete remote endpoints. URI templates with literal or percent-encoded braces are excluded from automatic installation, allowing a later concrete endpoint in the same server entry to be selected.
 
 ## Anatomía 3D · Conectores
 
@@ -63,3 +51,21 @@ Kira dispone de `health_anatomy_connectors`, `health_anatomy_status` y `health_a
 Local Ollama management: the Host inventories loopback /api/tags and /api/show, rate-limits refresh, pulls missing models only on explicit install, and exposes a separate confirmed delete action. User-owned Ollama models are never removed by the Phoenix unlink action. Operational context and output limits are bounded by detected capacity. No local model or credential information is committed to the repository.
 
 The chat model selector may call `setDefaultLocalModel` with `installedOnly: true`. This path verifies an existing Ollama tag before linking it, rejects missing managed models, and never pulls weights. The local runtime selection remains Host-wide.
+
+`POST /v1/phoenix-local/virtual-context` accepts `{ document, question }` as UTF-8 JSON from a local client using the built-in provider authorization and exact selected `x-phoenix-local-model-id`. The selected model must be linked through Ollama. The Host uses the shared inference queue and returns the answer, SHA-256 of the original UTF-8 document, half-open UTF-16 ranges processed, and total input and output tokens observed by Ollama. Coverage describes completed source ranges. Exact recall is measured separately by the [synthetic benchmark](../../../docs/phoenix-local-adaptive-acceleration.md).
+
+## Model Experience
+
+None, as this Host-only diagnostics and update-control service registers no prompt, tool, message, or provider request.
+
+#### KV Cache effect
+
+None; this package never assembles model input.
+
+## Known Limitations and Deferred Work
+
+- **Point-in-time plugin state only** — the inventory contains no durable plugin failure history or subscription; a missing root Fiber is reported as `null` regardless of why no live root exists.
+- **Updater progress is phase-based** — the updater reports source, dependency, build, smoke, activation, and rollback phases rather than byte-level download percentages.
+- **Restart is intentionally narrow** — Web can request activation only for the updater's exact prepared `ready` target; arbitrary checkout switching and plugin mutation are outside this service.
+
+Registry installation accepts only concrete remote endpoints. URI templates with literal or percent-encoded braces are excluded from automatic installation, allowing a later concrete endpoint in the same server entry to be selected.

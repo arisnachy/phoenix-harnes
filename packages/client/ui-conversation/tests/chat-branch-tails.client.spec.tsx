@@ -1013,7 +1013,7 @@ describe('useCalendarDay boundary refresh', () => {
 })
 
 describe('small branch tails', () => {
-  it('AssistantMarkdown hides single-line internal reasoning behind localized status', () => {
+  it('AssistantMarkdown leaves a reasoning-only block to the activity surface', () => {
     const view = render(
       <AssistantMarkdown
         t={t}
@@ -1022,7 +1022,7 @@ describe('small branch tails', () => {
         renderMessageImages={renderMessageImages}
       />,
     )
-    expect(view.getByText(zh['reasoning.hidden'])).toBeTruthy()
+    expect(view.container.firstChild).toBeNull()
     expect(view.queryByText('one-liner')).toBeNull()
   })
 

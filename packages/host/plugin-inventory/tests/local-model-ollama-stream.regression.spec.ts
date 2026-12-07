@@ -226,9 +226,11 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     })
   })
 
-  it('reports an explicit error if the model produces only hidden reasoning', async () => {
+  it('reports an explicit error after exactly one recovery if the model still produces only hidden reasoning', async () => {
+    let attempts = 0
     const ollama = await serve(async (request, response) => {
       await captureRequest(request)
+      attempts++
       response.writeHead(200, { 'content-type': 'application/json' })
       response.end(JSON.stringify({
         message: { role: 'assistant', content: '', thinking: 'invisible analysis' },
@@ -248,6 +250,39 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(result.status).toBe(502)
     const data = await result.json() as { error: { type: string } }
     expect(data.error.type).toBe('ollama_no_visible_output')
+    expect(attempts).toBe(2)
+  })
+
+  it.each([true, false])('recovers an empty generation without losing tools or leaking hidden thinking (stream=%s)', async (stream) => {
+    const seen: Record<string, unknown>[] = []
+    const ollama = await serve(async (request, response) => {
+      seen.push(await captureRequest(request))
+      const chunk = seen.length === 1 ? {
+        message: { role: 'assistant', content: '', thinking: 'PRIVATE_ANALYSIS' },
+        done: true, done_reason: 'length', prompt_eval_count: 20, eval_count: 64,
+      } : {
+        message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'tool_search', arguments: { query: 'diagram' } } }] },
+        done: true, done_reason: 'stop', prompt_eval_count: 30, eval_count: 8,
+      }
+      response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
+      response.end(JSON.stringify(chunk) + (stream ? '\n' : ''))
+    })
+    const proxy = await startProxy(ollama)
+    const tools = [{ type: 'function', function: { name: 'tool_search', parameters: { type: 'object' } } }]
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', stream, max_tokens: 64, tools,
+        messages: [{ role: 'user', content: 'crea un diagrama de flujo' }] }),
+    })
+    expect(result.status).toBe(200)
+    expect(result.headers.get('x-phoenix-local-recovery')).toBe('empty-output')
+    const text = await result.text()
+    expect(text).toContain('tool_search')
+    expect(text).not.toContain('PRIVATE_ANALYSIS')
+    expect(text).toContain('"completion_tokens":72')
+    expect(seen).toHaveLength(2)
+    expect(seen[1]).toMatchObject({ model: seen[0]?.['model'], think: false, tools, options: seen[0]?.['options'] })
+    expect((seen[1]?.['messages'] as unknown[]).at(-1)).toEqual({ role: 'user', content: 'crea un diagrama de flujo' })
   })
 
   it('bridges native tool calls and maps the next OpenAI tool result back by call ID', async () => {

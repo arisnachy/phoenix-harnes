@@ -73,6 +73,7 @@ function obj(x:unknown):RecordData {
   if(!x||typeof x!=='object'||Array.isArray(x))fail('Datos inválidos')
   return x as RecordData
 }
+/** Minimum password length enforced by local clinic credential validation. */
 export const CLINIC_MIN_PASSWORD_LENGTH=6
 function safePassword(p:unknown):string {
   if(typeof p!=='string'||p.length<CLINIC_MIN_PASSWORD_LENGTH||p.length>256)
@@ -149,6 +150,9 @@ export class HealthClinicStore {
    * Patient portal pilot is an independent, default-disabled authorization
    * domain. Patient credentials NEVER grant a staff role or access to list().
    * Deliver invitations out-of-band, never into the general PHOENIX chat.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param patientId - Patient identifier scoped to the actor's organization.
+   * @returns Single-use invitation and its expiration timestamp.
    */
   issuePatientPortalInvite(actor:Actor,patientId:string):{invite:string;expiresAt:string} {
     if(actor.role!=='admin'&&actor.role!=='clinician')fail('Permiso clínico insuficiente')
@@ -167,7 +171,12 @@ export class HealthClinicStore {
     return {invite,expiresAt:new Date(expires).toISOString()}
   }
 
-  /** Exchange a single-use, short-lived invitation for independent patient credentials. */
+  /**
+   * Exchange a single-use, short-lived invitation for independent patient credentials.
+   * @param invite - Untrusted invitation token.
+   * @param password - New independent patient password.
+   * @returns Patient portal account identifier.
+   */
   redeemPatientPortalInvite(invite:unknown,password:unknown):{accountId:string} {
     if(typeof invite!=='string'||!/^[a-f0-9]{64}$/u.test(invite))fail('Invitación inválida o caducada')
     const pass=safePassword(password)
@@ -198,7 +207,12 @@ export class HealthClinicStore {
     return {accountId}
   }
 
-  /** Patient account authentication is intentionally independent from staff login. */
+  /**
+   * Patient account authentication is intentionally independent from staff login.
+   * @param accountId - Patient portal account identifier.
+   * @param password - Patient-supplied password.
+   * @returns New session cookie and CSRF token.
+   */
   loginPatientPortal(accountId:unknown,password:unknown):{cookie:string;csrf:string} {
     if(typeof accountId!=='string'||!/^[a-f0-9]{32}$/u.test(accountId))fail('Credenciales incorrectas')
     const pass=str(password,'Contraseña',256)
@@ -217,7 +231,13 @@ export class HealthClinicStore {
     return {cookie,csrf}
   }
 
-  /** Internal-only identity. HTTP responses must not echo patient IDs or session secrets. */
+  /**
+   * Internal-only identity. HTTP responses must not echo patient IDs or session secrets.
+   * @param cookie - Patient portal session cookie, independent of staff credentials.
+   * @param csrf - Patient portal CSRF token required for writes.
+   * @param write - Whether the request changes state and must pass CSRF validation.
+   * @returns CSRF token for the validated active session.
+   */
   patientPortalSession(cookie:string|undefined,csrf?:string,write=false):{csrf:string} {
     const session=cookie?this.patientSessions.get(cookie):undefined
     if(!session||Date.now()>=session.expires||!this.key)fail('Sesión del paciente caducada')
@@ -228,11 +248,19 @@ export class HealthClinicStore {
     return {csrf:session.csrf}
   }
 
+  /**
+   * Invalidate the supplied patient session without affecting staff sessions.
+   * @param cookie - Patient portal session cookie, independent of staff credentials.
+   */
   logoutPatientPortal(cookie:string|undefined):void {
     if(cookie)this.patientSessions.delete(cookie)
   }
 
-  /** Only explicitly released appointments/prescriptions, never entire EHR or notes. */
+  /**
+   * Only explicitly released appointments/prescriptions, never entire EHR or notes.
+   * @param cookie - Patient portal session cookie, independent of staff credentials.
+   * @returns Patient-visible released appointment and prescription records.
+   */
   patientPortalFeed(cookie:string|undefined):readonly RecordData[] {
     this.patientPortalSession(cookie)
     const session=this.patientSessions.get(cookie!)!
@@ -256,8 +284,14 @@ export class HealthClinicStore {
     return result
   }
 
-  /** Patient-authored preconsultation is encrypted, patient-scoped, and never
-   * merged into verified medical history without a professional review. */
+  /**
+   * Patient-authored preconsultation is encrypted, patient-scoped, and never
+   * merged into verified medical history without a professional review.
+   * @param cookie - Patient portal session cookie, independent of staff credentials.
+   * @param csrf - Patient portal CSRF token required for writes.
+   * @param input - Untrusted patient-authored preconsultation answers.
+   * @returns Submission identifier, creation time and pending-review status.
+   */
   patientPortalSubmitIntake(cookie:string|undefined,csrf:string|undefined,input:unknown):{
     id:string;createdAt:string;status:'pending-review'
   }{
@@ -299,7 +333,11 @@ export class HealthClinicStore {
     return {id,createdAt,status:'pending-review'}
   }
 
-  /** A patient can inspect only their own previously submitted preconsultations. */
+  /**
+   * A patient can inspect only their own previously submitted preconsultations.
+   * @param cookie - Patient portal session cookie, independent of staff credentials.
+   * @returns Patient-scoped submission summaries.
+   */
   patientPortalIntakes(cookie:string|undefined):readonly RecordData[]{
     this.patientPortalSession(cookie)
     const session=this.patientSessions.get(cookie!)!
@@ -312,7 +350,12 @@ export class HealthClinicStore {
         complaint:(x.data.answers as RecordData)?.complaint}))
   }
 
-  /** Read only submissions for a clinician's authorized patient. */
+  /**
+   * Read only submissions for a clinician's authorized patient.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param patientId - Patient identifier scoped to the actor's organization.
+   * @returns Versioned preconsultation records visible to the authorized professional.
+   */
   patientIntakes(actor:Actor,patientId:string):readonly RecordData[]{
     if(!['clinician','psychologist'].includes(actor.role))fail('Profesional asistencial requerido')
     const id=str(patientId,'Paciente',80)
@@ -325,7 +368,13 @@ export class HealthClinicStore {
       .map(x=>({id:x.row.id,version:x.row.version,createdAt:x.row.created_at,...x.data}))
   }
 
-  /** Acknowledge patient statements without turning them into verified diagnoses. */
+  /**
+   * Acknowledge patient statements without turning them into verified diagnoses.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param submissionId - Patient submission identifier.
+   * @param version - Expected current record version for optimistic concurrency.
+   * @returns Updated submission record with acknowledgement and incremented version.
+   */
   reviewPatientIntake(actor:Actor,submissionId:string,version:number):RecordData{
     if(!['clinician','psychologist'].includes(actor.role))fail('Profesional asistencial requerido')
     if(!Number.isSafeInteger(version)||version<1)fail('Versión de preconsulta inválida')
@@ -354,7 +403,12 @@ export class HealthClinicStore {
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
 
-  /** Publish narrowly reviewed records, with real care relationship + audit. */
+  /**
+   * Publish narrowly reviewed records, with real care relationship + audit.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param kind - Permitted appointment or prescription record kind.
+   * @param recordId - Reviewed record identifier.
+   */
   publishPatientPortalItem(actor:Actor,kind:string,recordId:string):void {
     if(actor.role!=='clinician'||!['appointments','prescriptions'].includes(kind))
       fail('Permiso profesional requerido')
@@ -374,7 +428,11 @@ export class HealthClinicStore {
     }catch(e){this.db.exec('ROLLBACK');throw e}
   }
 
-  /** Revocation invalidates portal credentials, pending invites and all releases. */
+  /**
+   * Revocation invalidates portal credentials, pending invites and all releases.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param patientId - Patient identifier scoped to the actor's organization.
+   */
   revokePatientPortalAccess(actor:Actor,patientId:string):void {
     if(actor.role!=='admin'&&actor.role!=='clinician')fail('Permiso clínico insuficiente')
     this.find(actor,'patients',str(patientId,'Paciente',80))
@@ -398,8 +456,17 @@ export class HealthClinicStore {
    * @returns The operation result, restricted to this authorized clinical context.
    */
   initialized():boolean {return this.meta('salt')!==undefined}
-  /** Nonclinical institution branding, served only by the loopback clinical Host. */
+  /**
+   * Nonclinical institution branding, served only by the loopback clinical Host.
+   * @returns Stored institution logo data URL or null if unset.
+   */
   brandingLogo():string|null {return this.meta('branding-logo')??null}
+  /**
+   * Validate and persist institution branding under administrator authorization.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param logoDataUrl - Untrusted logo data URL, validated before storage.
+   * @returns Updated logo data URL or null when cleared.
+   */
   setBranding(actor:ClinicActor,logoDataUrl:unknown):string|null {
     if(actor.role!=='admin')fail('Acceso administrativo requerido')
     const logo=safeClinicLogo(logoDataUrl)
@@ -418,6 +485,7 @@ export class HealthClinicStore {
    * @param username - Validated username input for this clinical operation.
    * @param password - Validated password input for this clinical operation.
    * @param organization - Validated organization input for this clinical operation.
+   * @param logoDataUrl - Optional institution logo data URL.
    */
   initialize(username:unknown,password:unknown,organization:unknown,logoDataUrl?:unknown):void {
     if(this.initialized())fail('La clínica ya fue configurada')
@@ -674,6 +742,9 @@ export class HealthClinicStore {
   /**
    * Clinician-scoped longitudinal projection from the single encrypted clinical
    * repository. This endpoint never exports PHI to the model or other HealthIA stores.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param patientId - Patient identifier scoped to the actor's organization.
+   * @returns Authorized longitudinal clinical context, limited by role and care relationship.
    */
   patientContext(actor:Actor,patientId:string):RecordData {
     if(actor.role!=='clinician'&&actor.role!=='psychologist')
@@ -713,7 +784,12 @@ export class HealthClinicStore {
    * No model, chat, persistence or external connector is involved. The output
    * may be used only inside the same authenticated /health clinical session.
    */
-  /** Authorize a transient field refinement without reading unrelated patient fields. */
+  /**
+   * Authorize a transient field refinement without reading unrelated patient fields.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param id - Encounter identifier resolved inside the authorized clinical repository.
+   * @param version - Expected current record version for optimistic concurrency.
+   */
   assertClinicalEditorModel(actor:Actor,id:string,version:number):void {
     if(actor.role!=='clinician')fail('Profesional clínico requerido')
     const target=this.find(actor,'encounters',str(id,'Consulta',80))
@@ -722,7 +798,13 @@ export class HealthClinicStore {
       fail('Consulta no editable, reservada o modificada')
   }
 
-  /** Bounded clinical context, resolved from the authorized encounter, never a client patient ID. */
+  /**
+   * Bounded clinical context, resolved from the authorized encounter, never a client patient ID.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param id - Encounter identifier resolved inside the authorized clinical repository.
+   * @param version - Expected current record version for optimistic concurrency.
+   * @returns Bounded recent clinical context and explicit limitations.
+   */
   clinicalEditorContext(actor:Actor,id:string,version:number):RecordData {
     this.assertClinicalEditorModel(actor,id,version)
     const encounter=this.find(actor,'encounters',id).data
@@ -752,6 +834,12 @@ export class HealthClinicStore {
       scope:'Limited recent records; not the complete chart. Prior values are not current measurements.'}
   }
 
+  /**
+   * Compose a local unreviewed narrative from recorded clinical facts for an authorized professional.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param id - Encounter identifier resolved inside the authorized clinical repository.
+   * @returns Note proposal with encounter identity, revision and local-model eligibility.
+   */
   suggestClinicalNote(actor:Actor,id:string):ClinicalNoteProposal & {readonly encounterId:string;readonly encounterVersion:number;readonly mayUseLocalModel:boolean} {
     if(actor.role!=='clinician'&&actor.role!=='psychologist')
       fail('Profesional clínico requerido')
@@ -882,6 +970,12 @@ export class HealthClinicStore {
       fail('Sección de borrador no permitida')
     return createHash('sha256').update(actor.org+'\0'+actor.username+'\0'+scope).digest('hex')
   }
+  /**
+   * Retrieve the actor's encrypted draft within the authorized scope.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param scope - Authorized workspace section or encounter draft scope.
+   * @returns Draft values, expansion state and update timestamp, or null when absent.
+   */
   getClinicalDraft(actor:Actor,scope:string):RecordData|null {
     const id=this.draftKey(actor,scope)
     const row=this.db.prepare('SELECT id,org,version,iv,tag,payload,updated_at FROM health_drafts WHERE id=? AND org=? AND username=? AND scope=?')
@@ -890,6 +984,13 @@ export class HealthClinicStore {
     const draft=this.open({...row,kind:'draft',created_at:row.updated_at})
     return {values:draft.values,expanded:draft.expanded,updatedAt:row.updated_at}
   }
+  /**
+   * Validate and persist the actor's encrypted workspace or encounter draft.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param scope - Authorized workspace section or encounter draft scope.
+   * @param input - Untrusted draft values and expansion state.
+   * @returns Timestamp of the committed draft.
+   */
   saveClinicalDraft(actor:Actor,scope: string,input:unknown):{savedAt:string} {
     const id=this.draftKey(actor,scope),body=obj(input),incoming=obj(body.values)
     if(/^[0-9a-f-]{36}$/u.test(scope)){
@@ -926,13 +1027,22 @@ export class HealthClinicStore {
       return {savedAt}
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
+  /**
+   * Delete only the actor's draft for the authorized scope.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param scope - Authorized workspace section or encounter draft scope.
+   */
   clearClinicalDraft(actor:Actor,scope:string):void {
     const id=this.draftKey(actor,scope)
     this.db.prepare('DELETE FROM health_drafts WHERE id=? AND org=? AND username=? AND scope=?')
       .run(id,actor.org,actor.username,scope)
   }
 
-  /** Read only the institution's non-PHI intake configuration. */
+  /**
+   * Read only the institution's non-PHI intake configuration.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @returns Validated institution template, or default template when not configured.
+   */
   getPatientIntakeTemplate(actor:Actor):PatientIntakeTemplate {
     if(!['admin','clinician','reception'].includes(actor.role))fail('Acceso al formulario no autorizado')
     const key='patient-intake:'+createHash('sha256').update(actor.org).digest('hex')
@@ -942,7 +1052,12 @@ export class HealthClinicStore {
     return parsePatientIntakeTemplate(decoded,decoded.revision)
   }
 
-  /** Versioned operator-only updates; arbitrary code and provider lookups are forbidden. */
+  /**
+   * Versioned operator-only updates; arbitrary code and provider lookups are forbidden.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param input - Untrusted template and revision payload.
+   * @returns Validated updated institution intake template.
+   */
   updatePatientIntakeTemplate(actor:Actor,input:unknown):PatientIntakeTemplate {
     if(!['admin','clinician'].includes(actor.role))fail('Solo un profesional o administrador configura el formulario')
     const body=obj(input)
@@ -987,7 +1102,12 @@ export class HealthClinicStore {
     return {matches,restrictedCount,documentExists,probableExists}
   }
 
-  /** Local authenticated, organization-scoped duplicate inspection before registration. */
+  /**
+   * Local authenticated, organization-scoped duplicate inspection before registration.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param value - Untrusted candidate demographic and identity fields.
+   * @returns Accessible potential duplicates and a count of restricted matches.
+   */
   findPatientCandidates(actor:Actor,value:unknown):{
     matches:Array<{id:string;name:string;dateOfBirth:string;reason:string}>;restrictedCount:number
   } {
@@ -1174,7 +1294,12 @@ export class HealthClinicStore {
 
 
 
-  /** Store a patient-provided clinical file locally; never send it to chat or email. */
+  /**
+   * Store a patient-provided clinical file locally; never send it to chat or email.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param value - Untrusted patient attachment metadata and encoded file.
+   * @returns Persisted attachment metadata without the raw payload.
+   */
   addAttachment(actor:Actor,value:unknown):RecordData {
     if(actor.role!=='clinician'&&actor.role!=='psychologist')fail('Permiso clínico insuficiente para adjuntar')
     const x=obj(value),patientId=str(x.patientId,'Paciente',80)
@@ -1242,7 +1367,12 @@ export class HealthClinicStore {
   private openAttachment(row:AttachmentRow):RecordData {
     return this.open({...row,kind:'attachment',updated_at:row.created_at})
   }
-  /** Return metadata only, never the unencrypted binary payload. */
+  /**
+   * Return metadata only, never the unencrypted binary payload.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param patientId - Patient identifier scoped to the actor's organization.
+   * @returns Authorized attachment metadata, excluding binary content.
+   */
   listAttachments(actor:Actor,patientId:string):readonly RecordData[]{
     if(actor.role!=='clinician'&&actor.role!=='psychologist')fail('Permiso clínico insuficiente')
     const id=str(patientId,'Paciente',80)
@@ -1260,7 +1390,12 @@ export class HealthClinicStore {
       return [{...details,id:row.id,version:row.version,createdAt:row.created_at}]
     })
   }
-  /** Read attachment bytes only for an authenticated assigned clinician. */
+  /**
+   * Read attachment bytes only for an authenticated assigned clinician.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param id - Attachment identifier.
+   * @returns Decrypted attachment bytes and validated MIME type.
+   */
   readAttachment(actor:Actor,id:string):{mime:string;bytes:Buffer}{
     const row=this.attachmentRow(actor,id),attachment=this.openAttachment(row)
     const mime=str(attachment.mime,'Tipo de archivo',80)
@@ -1269,8 +1404,12 @@ export class HealthClinicStore {
   }
 
 
-  /** Securely archive the clinician's evidence-bound interpretation draft.
+  /**
+   * Securely archive the clinician's evidence-bound interpretation draft.
    * A PDF, photo or GLB is NEVER itself an automated medical diagnosis.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param value - Untrusted clinician interpretation and source-linkage fields.
+   * @returns Stored preliminary interpretation and its record revision.
    */
   createStudyInterpretation(actor:Actor,value:unknown):RecordData{
     if(actor.role!=='clinician')fail('Solo un médico asignado puede registrar interpretaciones')
@@ -1309,7 +1448,12 @@ export class HealthClinicStore {
     return {...stored,id,version:1}
   }
 
-  /** Only an assigned clinician may read linked assessments; no underlying image bytes. */
+  /**
+   * Only an assigned clinician may read linked assessments; no underlying image bytes.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param patientId - Patient identifier scoped to the actor's organization.
+   * @returns Authorized study interpretation records without binary attachment bytes.
+   */
   listStudyInterpretations(actor:Actor,patientId:string):readonly RecordData[]{
     if(actor.role!=='clinician')fail('Permiso médico requerido')
     const id=str(patientId,'Paciente',80)
@@ -1328,7 +1472,13 @@ export class HealthClinicStore {
     }))
   }
 
-  /** Physician attests reading the original, not that its medical claims are correct. */
+  /**
+   * Physician attests reading the original, not that its medical claims are correct.
+   * @param actor - Authenticated clinical actor; role and organization access are enforced.
+   * @param id - Attachment identifier.
+   * @param expectedVersion - Expected current record version for optimistic concurrency.
+   * @returns Updated attachment metadata after recorded professional review.
+   */
   reviewAttachment(actor:Actor,id:string,expectedVersion:number):RecordData {
     if(actor.role!=='clinician')fail('Solo el médico puede revisar documentos aportados')
     if(!Number.isSafeInteger(expectedVersion)||expectedVersion<1)

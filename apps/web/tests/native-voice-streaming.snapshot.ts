@@ -2,7 +2,7 @@
 // Built-graph voice acceptance lane. This deliberately drives the shipped
 // AppWebEntry/Loader bundles and only fakes browser WebRTC/media primitives;
 // the Remote calls are captured by the opt-in in-memory fixture transport.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { installAssembledBootEnv, mountAssembledApp, waitForAssembledBoot } from './assembled-boot.ts'
 
@@ -102,7 +102,7 @@ async function openFixtureSession(): Promise<void> {
   await screen.findByRole('button', { name: 'Start voice assistant' })
 }
 
-it('requests the first native sentence while the assembled turn remains open', async () => {
+it('speaks only the settled reply after an assembled turn closes', async () => {
   installFakeMedia()
   mountAssembledApp('?fixture&fixtureVoice=stream')
   await waitForAssembledBoot()
@@ -110,8 +110,9 @@ it('requests the first native sentence while the assembled turn remains open', a
 
   // The shipped composer publishes its first glyph before the header expands.
   const composer = document.querySelector<HTMLTextAreaElement>('[data-input-scroll] textarea')
-  const conversation = composer?.closest('[data-conversation-scroll]')?.parentElement
-  if (composer === null || conversation === null || conversation === undefined) throw new Error('assembled composer missing')
+  const conversation = composer?.closest('[data-phase="active"]')
+  if (composer === null || conversation === null || conversation === undefined) throw new Error('assembled active conversation missing')
+  expect(conversation.getAttribute('data-header-compact')).toBe('true')
   fireEvent.change(composer, { target: { value: 'p' } })
   expect(composer.value).toBe('p')
   expect(conversation.getAttribute('data-header-compact')).toBe('true')
@@ -131,47 +132,40 @@ it('requests the first native sentence while the assembled turn remains open', a
   if (channel === undefined) throw new Error('fake realtime data channel missing')
   channel.onopen?.()
 
-  // This produces real step/start + assistant chunk events through the same
-  // mux/fold/AssistantNodeView path the shipped client consumes. The turn is
-  // intentionally left open while the first sentence is requested.
+  // Drive real conversational-tail events through the session fold and wait
+  // for both pieces to render. The open turn has not authorized speech yet.
   const streamingTurn = timing.startConversationalTail('fx-alpha')
-  await waitFor(() => { expect(trace.speaks.length).toBeGreaterThan(0) }, { timeout: 10_000 })
-  expect(trace.speaks[0]?.key).toBe('fx-alpha')
-  expect(trace.speaks[0]?.text).toMatch(/[.!?]$/u)
-  expect(trace.speaks[0]?.text).toContain('Primera oración.')
-
-  // Complete the active native segment before allowing the next cursor to
-  // advance. The second sentence is appended while the same turn is open.
-  channel.onmessage?.({ data: JSON.stringify({ type: 'response.done' }) })
+  await screen.findByText('Primera oración.', { exact: true })
+  expect(trace.speaks).toEqual([])
   timing.appendConversationalTailText('fx-alpha', ' Segunda oración.')
-  await waitFor(() => { expect(trace.speaks.length).toBeGreaterThan(1) }, { timeout: 10_000 })
-  expect(trace.speaks[1]?.text).toContain('Segunda oración.')
-  expect(trace.stops).toHaveLength(0)
+  await screen.findByText('Primera oración. Segunda oración.', { exact: true })
+  expect(trace.speaks).toEqual([])
 
   timing.finishConversationalTail('fx-alpha')
-  await waitFor(() => { expect(document.querySelector(`[data-turn-tail="${streamingTurn}"]`)).not.toBeNull() })
-  channel.onmessage?.({ data: JSON.stringify({ type: 'response.done' }) })
-  await waitFor(() => { expect(trace.speaks).toHaveLength(2) })
-  // The observed call trace is the assertion surface; no synthetic latency
-  // is measured here, only the ordering required for pre-close speech.
+  await waitFor(() => {
+    expect(document.querySelector(`[data-turn-tail="${streamingTurn}"]`)).not.toBeNull()
+    expect(trace.speaks).toHaveLength(1)
+  })
+  await act(async () => {
+    channel.onmessage?.({ data: JSON.stringify({ type: 'response.done' }) })
+  })
+  // Duplicate presentation owners or late completion events must not cause
+  // a second utterance after the same reply was accepted.
+  expect(trace.speaks).toHaveLength(1)
   expect({
     hasStatusProbes: trace.statusCalls > 0,
     hasRealtimeStatusProbes: trace.realtimeStatusCalls > 0,
     started: trace.starts.length,
-    spokenBeforeClose: trace.speaks.slice(0, 2).map(({ key, text }) => ({ key, text })),
+    spokenAfterClose: trace.speaks.map(({ key, text }) => ({ key, text })),
     stopped: trace.stops.length,
   }).toMatchInlineSnapshot(`
     {
       "hasRealtimeStatusProbes": true,
       "hasStatusProbes": true,
-      "spokenBeforeClose": [
+      "spokenAfterClose": [
         {
           "key": "fx-alpha",
-          "text": "Primera oración.",
-        },
-        {
-          "key": "fx-alpha",
-          "text": "Segunda oración.",
+          "text": "Primera oración. Segunda oración.",
         },
       ],
       "started": 1,

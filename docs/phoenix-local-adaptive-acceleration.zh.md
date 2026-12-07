@@ -48,3 +48,17 @@ DFlash 默认自动选择明确支持的托管目标。首个组合是 Qwen3.5-4
     node scripts/phoenix-local-benchmark.mjs http://127.0.0.1:8080/v1 EXACT_MODEL_ID --capabilities
 
 此显式、顺序执行的合成冒烟测试检查算术、严格结构化输出、更新后上下文检索、代码追踪和不确定性。分别报告通过、失败和不可用，并给出确定性辅助建议。不执行生成的代码，也不修改路由或模型设置。不发送工作区或用户内容，不保留原始答案，拒绝非回环端点和重定向。五个测试不能证明模型的通用智能。
+
+## 文档上下文基准测试
+
+在 Phoenix Local 中选定一个已安装的 Ollama 模型，然后从检出目录的根目录运行基准测试。使用环回元数据中显示的 Phoenix Local 模型 ID，例如 `qwen3.5-2b-ollama-q4-k-m`。
+
+    node scripts/phoenix-local-context-benchmark.mjs http://127.0.0.1:17842/v1 qwen3.5-2b-ollama-q4-k-m
+
+JSON 报告包含物理窗口、逻辑目标、源文档覆盖范围、三个合成代码的精确召回、耗时与推理用量总计。覆盖或召回失败时，命令以状态码 1 退出。通过仅代表所测配置下的这一试例。认证物理窗口需要按各候选窗口的大小单独测试。
+
+本地文档路由接受 `x-phoenix-local-checkpoint`，值为客户端生成并编码为小写十六进制的 32 字节随机密钥。重启后发送 `sourceSha256`（原始 UTF-8 文本的 SHA-256）、相同的 `question` 和密钥。PHOENIX 验证日志，并在 Ollama 模型制品、运行时版本和物理窗口一致时从首个未提交区间继续。请妥善保管密钥。本地应用数据目录保存加密的源文本块、分页证据和检查点。
+
+在 Windows 上，可在实验期间运行只读采样程序，记录物理 RAM、已提交内存、页面文件、SSD、磁盘活动和推理及 Node 进程的工作集与私有字节。`nvidia-smi` 可用时，报告包含实时 NVIDIA 显存。根据采样时间比较负载和资源压力。
+
+    powershell -NoProfile -File scripts/phoenix-local-memory-observe.ps1 -Samples 30 -IntervalSeconds 5

@@ -12,7 +12,7 @@ function fixture() {
     'packages/client/ui-conversation/src/client/skeleton/ConversationRoot.module.css':
       '.unifiedHeader { min-height: 72px; max-width: 1200px; } @container conversation-root (max-width: 700px) {} .unifiedHeader .sessionNavRow {} .unifiedHeader .crumbCurrent { text-overflow: ellipsis; }',
     'packages/client/ui-sidebar/src/client/SidebarRoot.module.css':
-      '.root.collapsed {} .collapsed .primaryNavigation {} .collapsed .navLink {} --phoenix-side-ember: #e76020;',
+      '.root.collapsed {} .collapsed .primaryNavigation {} .collapsed .navLink {} --phoenix-side-ember: var(--dsw-specific-phoenix-nav-action);',
     'packages/client/ui-layout/src/client/columns.ts':
       'export const SIDEBAR_COLLAPSED = 72',
     'packages/client/ui-conversation/src/client/chat/ChatView.module.css':
@@ -22,7 +22,7 @@ function fixture() {
     'packages/client/ui-theme/src/client/styles.ts':
       "installThemeStyles const leases = new Map lease.owners += 1 import designPlatform from '../styles/design-platform.css?inline' ['design-platform.css', designPlatform]",
     'packages/client/ui-theme/src/styles/design-platform.css':
-      '--dsw-static-phoenix-orange-500: rgb(226, 95, 37); --dsw-alias-bg-base: rgb(248, 247, 244); --dsw-alias-label-primary-bluish: var(--dsw-static-phoenix-orange-600); --dsw-specific-phoenix-accent: var(--dsw-static-phoenix-orange-500);',
+      '--dsw-static-phoenix-orange-500: rgb(180, 91, 57); --dsw-alias-bg-base: rgb(248, 247, 244); --dsw-alias-label-primary-bluish: var(--dsw-static-phoenix-orange-600); --dsw-specific-phoenix-accent: var(--dsw-static-phoenix-orange-500);',
     'apps/web/index.html':
       '<html><head><meta name="phoenix-ui" content="modern-orange" /></head></html>',
     'packages/client/ui-theme/src/styles/base.css': ':root { color-scheme: light; }',
@@ -44,14 +44,14 @@ describe('PHOENIX visual release integrity', () => {
   it('rejects a release missing the warm sidebar theme before activation', () => {
     const root = fixture()
     const path = join(root, 'packages/client/ui-sidebar/src/client/SidebarRoot.module.css')
-    writeFileSync(path, readFileSync(path, 'utf8').replace('--phoenix-side-ember: #e76020', ''))
-    expect(() => verifyPhoenixVisualBaseline(root)).toThrow('visual integrity check failed')
+    writeFileSync(path, readFileSync(path, 'utf8').replace('--phoenix-side-ember: var(--dsw-specific-phoenix-nav-action)', ''))
+    expect(() => verifyPhoenixVisualBaseline(root)).toThrow('missing --phoenix-side-ember:')
   })
   it('rejects a legacy blue-and-white palette even when the default is still light', () => {
     const root = fixture()
     const path = join(root, 'packages/client/ui-theme/src/styles/design-platform.css')
-    writeFileSync(path, readFileSync(path, 'utf8').replace('rgb(226, 95, 37)', 'rgb(37, 99, 235)'))
-    expect(() => verifyPhoenixVisualBaseline(root)).toThrow('visual integrity check failed')
+    writeFileSync(path, readFileSync(path, 'utf8').replace('rgb(180, 91, 57)', 'rgb(37, 99, 235)'))
+    expect(() => verifyPhoenixVisualBaseline(root)).toThrow('missing --dsw-static-phoenix-orange-500:')
   })
   it('rejects the old HTML entry without a Phoenix modern-theme marker', () => {
     const root = fixture()

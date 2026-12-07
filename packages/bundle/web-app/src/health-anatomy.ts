@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto'
-/** Validate an uploaded GLB 2.0 container; never certify anatomy. */
-export function inspectAnatomicalGlb(bytes: Buffer): {meshes:number;geometryStatus:'unreviewed'} {
+/**
+ * Validate an uploaded GLB 2.0 container without certifying anatomy.
+ * @param bytes - The complete uploaded GLB file.
+ * @returns The mesh count and an unreviewed geometry status.
+ * @throws If the container, metadata, or embedded resources are invalid.
+ */
+export function inspectAnatomicalGlb(bytes: Buffer): { meshes:number;geometryStatus:'unreviewed' } {
   if(bytes.length<32||bytes.toString('ascii',0,4)!=='glTF'||bytes.readUInt32LE(4)!==2||bytes.readUInt32LE(8)!==bytes.length)
     throw new Error('Modelo GLB 2.0 inválido')
   const size=bytes.readUInt32LE(12)
@@ -10,7 +15,7 @@ export function inspectAnatomicalGlb(bytes: Buffer): {meshes:number;geometryStat
   try{parsed=JSON.parse(bytes.toString('utf8',20,20+size))}catch{throw new Error('Metadatos GLB inválidos')}
   if(parsed===null||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Estructura GLB inválida')
   const doc=parsed as Record<string,unknown>
-  if(!doc.asset||typeof doc.asset!=='object'||(doc.asset as {version?:unknown}).version!=='2.0')
+  if(!doc.asset||typeof doc.asset!=='object'||(doc.asset as { version?:unknown }).version!=='2.0')
     throw new Error('Versión GLB no admitida')
   if(!Array.isArray(doc.meshes)||doc.meshes.length===0||doc.meshes.length>200)
     throw new Error('Modelo sin mallas o demasiado complejo')
@@ -33,14 +38,35 @@ export function inspectAnatomicalGlb(bytes: Buffer): {meshes:number;geometryStat
       throw new Error('Segmento binario GLB inválido')
     offset+=chunk+8
   }
-  return {meshes:doc.meshes.length,geometryStatus:'unreviewed'}
+  return { meshes:doc.meshes.length,geometryStatus:'unreviewed' }
 }
 
 /**
  * Validate file integrity and neutral provenance for an imported GLB.
  * This does NOT authenticate source images, annotator or medical accuracy.
+ * @param raw - The supplied evidence manifest, or null if none was supplied.
+ * @param bytes - The GLB bytes to compare against the manifest's SHA-256 digest.
+ * @returns The normalized integrity-only evidence, or null when no manifest was supplied.
+ * @throws If the manifest is malformed or does not match the file.
  */
-export function verifyAnatomicalEvidence(raw:unknown, bytes:Buffer) {
+export function verifyAnatomicalEvidence(raw: unknown, bytes: Buffer): {
+  schema: number
+  modality: 'ct' | 'mr'
+  glbSha256: string
+  sourceRegistration: unknown
+  affectedRegions: number
+  structures: Array<{
+    structure: string
+    layer: unknown
+    state: unknown
+    sourceMaskSha256?: unknown
+    triangles?: unknown
+    volumeMl?: unknown
+  }>
+  needsExpertReview: boolean
+  clinicalStatus: 'UNVALIDATED_RESEARCH_OUTPUT'
+  verification: 'glb-manifest-integrity-only'
+} | null {
   if(raw===undefined||raw===null)return null
   if(raw===null||typeof raw!=='object'||Array.isArray(raw))
     throw new Error('Manifiesto anatómico inválido')
@@ -77,11 +103,11 @@ export function verifyAnatomicalEvidence(raw:unknown, bytes:Buffer) {
     if(layer.state==='unreviewed'&&
       (typeof volumeMl!=='number'||!Number.isFinite(volumeMl)||volumeMl<0))
       throw new Error('Volumen de capa inválido')
-    return {structure:layer.structure,layer:layer.layer,state:layer.state,
+    return { structure:layer.structure,layer:layer.layer,state:layer.state,
       ...(layer.state==='unreviewed'?{
         sourceMaskSha256:layer.sourceMaskSha256,
         triangles,volumeMl,
-      }:{})}
+      }:{}) }
   })
   const count=layers.filter(x=>x.layer==='clinician-supplied-affected-region').length
   if(typeof x.affectedRegions!=='number'||!Number.isSafeInteger(x.affectedRegions)||x.affectedRegions!==count||

@@ -18,7 +18,8 @@ function breakoutHistory(): BinanceCandle[] {
   const bar = 15 * 60_000
   return Array.from({ length: 80 }, (_, index) => {
     const close = 100 + index * 0.5 + (index === 79 ? 3 : 0)
-    const closeTime = now - 1 - (79 - index) * bar
+    // Leave the last bar safely closed even if the scan captured its clock before this fixture ran.
+    const closeTime = now - 60_000 - (79 - index) * bar
     return {
       openTime: closeTime - bar + 1,
       closeTime,

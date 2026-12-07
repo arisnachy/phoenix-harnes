@@ -4,6 +4,7 @@
  * The professional /health record remains separate from conversational demos.
  */
 export type PatientInputKind = 'text' | 'number' | 'date' | 'email' | 'tel' | 'select'
+/** Declarative custom patient intake field; only supported kinds and choices are accepted. */
 export interface PatientInputField {
   readonly id: string
   readonly label: string
@@ -11,11 +12,13 @@ export interface PatientInputField {
   readonly required: boolean
   readonly choices?: readonly string[]
 }
+/** Versioned clinic intake schema with an administrator-controlled revision. */
 export interface PatientIntakeTemplate {
   readonly version: 1
   readonly revision: number
   readonly fields: readonly PatientInputField[]
 }
+/** Untrusted identity attributes compared conservatively without external identity verification. */
 export interface CandidateIdentity {
   readonly name?: unknown
   readonly dateOfBirth?: unknown
@@ -24,8 +27,10 @@ export interface CandidateIdentity {
   readonly phone?: unknown
   readonly email?: unknown
 }
+/** Evidence category for a potential identity match, or null if insufficient. */
 export type IdentityMatch = 'document' | 'name-and-birth' | 'contact-and-birth' | null
 
+/** Initial optional custom fields for a clinic without an edited intake template. */
 export const DEFAULT_PATIENT_INTAKE: PatientIntakeTemplate = Object.freeze({
   version: 1, revision: 0,
   fields: Object.freeze([
@@ -67,7 +72,12 @@ function validText(value: unknown, max: number): value is string {
     && !/[\u0000-\u001f\u007f]/u.test(value)
 }
 
-/** Validate a schema authored by a clinic administrator; no custom executable callbacks. */
+/**
+ * Validate an administrator-authored schema without allowing executable callbacks.
+ * @param value - Untrusted template payload.
+ * @param revision - Nonnegative revision assigned to the validated template.
+ * @returns Normalized version-one intake template; rejects invalid fields.
+ */
 export function parsePatientIntakeTemplate(value: unknown, revision: number): PatientIntakeTemplate {
   const input = record(value)
   if (input.version !== 1 || !Array.isArray(input.fields) || input.fields.length > MAX_FIELDS)
@@ -98,7 +108,12 @@ export function parsePatientIntakeTemplate(value: unknown, revision: number): Pa
   return { version: 1, revision, fields }
 }
 
-/** Enforce the configured schema at the encrypted EHR boundary. */
+/**
+ * Enforce the configured schema at the encrypted EHR boundary.
+ * @param template - Validated clinic intake template.
+ * @param value - Untrusted custom field values.
+ * @returns Normalized values for declared fields only; rejects invalid or missing required values.
+ */
 export function patientIntakeValues(template: PatientIntakeTemplate, value: unknown): Record<string,string> {
   if (value === undefined || value === null) value = {}
   const input = record(value)
@@ -133,7 +148,12 @@ export function patientIntakeValues(template: PatientIntakeTemplate, value: unkn
   return result
 }
 
-/** Format-only document validation; it is NOT a JCE identity verification. */
+/**
+ * Validate document format only; this is not JCE identity verification.
+ * @param type - Untrusted document type.
+ * @param value - Untrusted document number.
+ * @returns Normalized type and number, or null for no document.
+ */
 export function validatePatientDocument(type: unknown, value: unknown): {
   documentType: 'cedula' | 'passport' | 'other'
   documentNumber: string
@@ -149,7 +169,12 @@ export function validatePatientDocument(type: unknown, value: unknown): {
   return { documentType, documentNumber }
 }
 
-/** Conservative matching: a shared phone/email alone never proves identity. */
+/**
+ * Compare identities conservatively; a shared phone or email alone never proves identity.
+ * @param a - First candidate identity.
+ * @param b - Second candidate identity.
+ * @returns Potential match category, or null for insufficient evidence.
+ */
 export function patientIdentityMatch(a: CandidateIdentity, b: CandidateIdentity): IdentityMatch {
   const ad = documentKey(a.documentNumber)
   const bd = documentKey(b.documentNumber)

@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-27-windows-reality-probe-directory.zh.md)
+
 ## Problem
 
 A PowerShell thermal probe and an input-idle probe outlived their original Phoenix Host. Both inherited the Host runtime as their working directory. Windows held that directory open after Git removed its registration and the runtime counted against the update quota.

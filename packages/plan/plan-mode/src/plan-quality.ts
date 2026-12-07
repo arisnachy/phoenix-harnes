@@ -108,10 +108,10 @@ export function auditPlanMarkdown(markdown: string): PlanAudit | undefined {
   const invalid = (message: string): PlanAudit => ({ errors: [message], waves: [], coverage: 0 })
   if (starts.length !== 1) return invalid('Use one phoenix-plan appendix.')
   const start = starts[0]
-  if (start === undefined || start.index === undefined) return invalid('Invalid appendix.')
+  if (start === undefined) return invalid('Invalid appendix.')
   const body = markdown.slice(start.index + start[0].length)
   const end = /^\x60{3}[ \t]*\r?$/mu.exec(body)
-  if (end === null || end.index === undefined || end.index > 64000)
+  if (end === null || end.index > 64000)
     return invalid('Missing closing fence or appendix exceeds 64k characters.')
   try {
     const value: unknown = JSON.parse(body.slice(0, end.index))

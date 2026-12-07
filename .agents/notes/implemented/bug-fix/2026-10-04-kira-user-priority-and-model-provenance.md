@@ -12,6 +12,8 @@ A person addressing a busy teammate needs an answer without aborting its current
 
 An accepted Team user request enters the addressed child at the next safe step boundary. The child answers the person and continues its existing mission unless the person explicitly changes or cancels it. `team_chat_answer` publishes a bounded, idempotent answer to an accepted conversational request without completing the mission. Operational requests and affirmative operational claims require matching execution evidence. Reactions remain optional and cannot substitute for execution.
 
+The assignment verifier separates the roster's two appended guidance blocks from the teammate's original task before classifying evidence requirements. This also works for recorded sessions with the same block layout. Tests exercise conversational handoffs and verify that external actions still require matching tool receipts.
+
 The existing [main conversation ownership](../feature/2026-10-01-kira-main-chat.md) remains responsible for durable participants, public output, delivery receipts, and reactions. This note owns the narrower safe-boundary and conversational-answer rules.
 
 Kira keeps her fixed portrait. A small adjacent badge identifies actual output provenance: sun for Sol, moon for Luna, star for Astra, and lightning for other models, with the exact provider/model in its accessible label and tooltip. The client uses the durable `assistant/message` source for settled output. Streaming uses the prepared `request/header` configuration attached to the owning Step; a retry can replace that configuration, and an unchanged route carries into the next Step. Missing evidence produces no badge. Changing the selected route cannot relabel historical messages.

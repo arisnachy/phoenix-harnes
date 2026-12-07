@@ -9,14 +9,18 @@ export const VISUAL_KINDS = {
   timeline: { label: 'Secuencia', description: 'Flujo y etapas', icon: 'clock' },
   alert: { label: 'Aviso', description: 'Estados y mensajes', icon: 'info' },
 } as const
+/** Identifier of an allowlisted declarative widget category. */
 export type VisualKind = keyof typeof VISUAL_KINDS
+/** Supported half-width or full-width widget layout. */
 export type VisualSpan = 'half' | 'full'
+/** Widget identity, category, title and span; contains no executable content. */
 export interface VisualWidget {
   readonly id: string
   readonly kind: VisualKind
   readonly title: string
   readonly span: VisualSpan
 }
+/** Versioned generic-app visual configuration scoped to one section. */
 export interface VisualBoard {
   readonly version: 1
   readonly appId: string
@@ -24,11 +28,18 @@ export interface VisualBoard {
   readonly revision: number
   readonly widgets: readonly VisualWidget[]
 }
+/** Allowed metadata-only widget mutations. */
 export type VisualOperation = 'add-widget'|'remove-widget'|'rename-widget'|'move-widget'|'set-widget-span'
+/**
+ * Recognize the supported widget operations.
+ * @param value - Untrusted operation name.
+ * @returns Whether the operation is allowlisted.
+ */
 export function isVisualOperation(value:unknown):value is VisualOperation {
   return value==='add-widget'||value==='remove-widget'||value==='rename-widget'
     ||value==='move-widget'||value==='set-widget-span'
 }
+/** Revision-scoped declarative widget operation with operation-specific arguments. */
 export interface VisualCommand {
   readonly appId: string
   readonly sectionId: string
@@ -59,10 +70,23 @@ function storageKey(appId:string,sectionId:string):string {
   if(!APP.test(appId)||!SECTION.test(sectionId)) throw new Error('VISUAL_INVALID_SCOPE')
   return prefix+appId+'.'+sectionId
 }
+/**
+ * Create a default empty board for a validated scope.
+ * @param appId - Validated generic application identifier.
+ * @param sectionId - Section identifier within the application.
+ * @returns Empty revision-zero visual board.
+ */
 export function emptyVisualBoard(appId:string,sectionId:string):VisualBoard {
   storageKey(appId,sectionId)
   return {version:1,appId,sectionId,revision:0,widgets:[]}
 }
+/**
+ * Validate exact scope, version, widget count and unique widget metadata.
+ * @param raw - Untrusted board configuration.
+ * @param appId - Validated generic application identifier.
+ * @param sectionId - Section identifier within the application.
+ * @returns Whether the configuration matches the board contract.
+ */
 export function validateVisualBoard(raw:unknown,appId:string,sectionId:string):raw is VisualBoard {
   if(!raw||typeof raw!=='object'||Array.isArray(raw)) return false
   const board=raw as Record<string,unknown>
@@ -85,6 +109,13 @@ function decode(raw:string|null,appId:string,sectionId:string):VisualBoard|null 
   try { const value:unknown=JSON.parse(raw);return validateVisualBoard(value,appId,sectionId)?value:null }
   catch { return null }
 }
+/**
+ * Read the current valid board, falling back to backup or empty state.
+ * @param appId - Validated generic application identifier.
+ * @param sectionId - Section identifier within the application.
+ * @param store - Optional local metadata storage implementation.
+ * @returns Validated visual board.
+ */
 export function readVisualBoard(appId:string,sectionId:string,store:Store|undefined=storeNow()):VisualBoard {
   const key=storageKey(appId,sectionId)
   if(!store) return emptyVisualBoard(appId,sectionId)
@@ -106,6 +137,13 @@ function persist(next:VisualBoard,store:Store|undefined):VisualBoard {
   try {store.setItem(key+'.backup',updated)}catch { /* previous valid snapshot retained */ }
   return next
 }
+/**
+ * Restore a retained valid rollback snapshot for the same section.
+ * @param appId - Validated generic application identifier.
+ * @param sectionId - Section identifier within the application.
+ * @param store - Optional local metadata storage implementation.
+ * @returns Restored board or current safe fallback.
+ */
 export function restoreVisualBoard(appId:string,sectionId:string,store:Store|undefined=storeNow()):VisualBoard {
   if(!store) return emptyVisualBoard(appId,sectionId)
   const key=storageKey(appId,sectionId)
@@ -115,7 +153,11 @@ export function restoreVisualBoard(appId:string,sectionId:string,store:Store|und
   store.setItem(key+'.backup',JSON.stringify(previous))
   return previous
 }
-/** Untrusted chat commands must pass this narrow exact-schema parser. */
+/**
+ * Untrusted chat commands must pass this narrow exact-schema parser.
+ * @param value - Untrusted proposed widget command.
+ * @returns Validated command or null.
+ */
 export function parseVisualCommand(value:unknown):VisualCommand|null {
   if(!value||typeof value!=='object'||Array.isArray(value)) return null
   const v=value as Record<string,unknown>
@@ -140,6 +182,12 @@ export function parseVisualCommand(value:unknown):VisualCommand|null {
   if(op==='set-widget-span'&&!validSpan(v.span)) return null
   return v as unknown as VisualCommand
 }
+/**
+ * Check command scope, expected revision and widget constraints without persisting a change.
+ * @param command - Untrusted widget command.
+ * @param board - Current scoped board.
+ * @returns Admission decision and explicit reason.
+ */
 export function preflightVisualCommand(command:unknown,board:VisualBoard):{valid:boolean;reason:string} {
   const v=parseVisualCommand(command)
   if(!v||v.appId!==board.appId||v.sectionId!==board.sectionId) return {valid:false,reason:'VISUAL_INVALID_COMMAND'}
@@ -153,6 +201,12 @@ export function preflightVisualCommand(command:unknown,board:VisualBoard):{valid
     return {valid:false,reason:'VISUAL_BOUNDARY'}
   return {valid:true,reason:'VISUAL_STRUCTURE_CHANGE'}
 }
+/**
+ * Apply a preflight-validated widget mutation and persist the next board revision.
+ * @param command - Proposed widget operation.
+ * @param store - Optional local metadata storage implementation.
+ * @returns Persisted updated visual board.
+ */
 export function applyVisualCommand(command:VisualCommand,store:Store|undefined=storeNow()):VisualBoard {
   const current=readVisualBoard(command.appId,command.sectionId,store)
   const preflight=preflightVisualCommand(command,current)

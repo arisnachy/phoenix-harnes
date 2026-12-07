@@ -17,12 +17,24 @@ async function append(path:string,entry:Prediction|Outcome):Promise<void>{
   await mkdir(dirname(path),{recursive:true,mode:0o700})
   await appendFile(path,JSON.stringify(entry)+'\n',{encoding:'utf8',mode:0o600,flag:'a'})
 }
+/**
+ * Append a frozen forecast or scenario; an abstention is not a prediction.
+ * @param path - Path to the owner-local JSONL ledger.
+ * @param result - Model result to freeze at the current time.
+ * @returns The appended entry and its newly assigned identifier.
+ */
 export async function recordOracle(path:string,result:OracleResult):Promise<Prediction> {
   if(result.status!=='forecast'&&result.status!=='scenario') throw new Error('Una abstención no se registra como predicción.')
   const entry:Prediction={kind:'prediction',id:randomUUID(),createdAt:new Date().toISOString(),result}
   await append(path,entry)
   return entry
 }
+/**
+ * Append a single reported outcome without authenticating its source.
+ * @param path - Path to the owner-local JSONL ledger.
+ * @param input - Prediction ID, observation time and value, and reported source.
+ * @returns The appended observation with applicable error scores.
+ */
 export async function auditOracle(path:string,input:{id:string;observedAt:string;observedValue:number;source:string}):Promise<Outcome>{
   if(!/^[a-f0-9-]{36}$/i.test(input.id)) throw new Error('ID de pronóstico inválido.')
   if(!Number.isFinite(input.observedValue)) throw new Error('El resultado observado debe ser numérico finito.')
@@ -40,6 +52,11 @@ export async function auditOracle(path:string,input:{id:string;observedAt:string
   await append(path,entry)
   return entry
 }
+/**
+ * Summarize frozen predictions and reported outcomes without claiming host verification.
+ * @param path - Path to the owner-local JSONL ledger.
+ * @returns Counts and mean error scores; a score is null when no applicable outcomes exist.
+ */
 export async function oracleSummary(path:string):Promise<{total:number;settled:number;binarySettled:number;meanAbsoluteError:number|null;meanBrierScore:number|null;verifiedByHost:0}>{
   const rows=await records(path),pred=rows.filter(row=>row.kind==='prediction'),outcomes=rows.filter((row):row is Outcome=>row.kind==='outcome')
   const binary=outcomes.filter(x=>x.brierError!==undefined)
@@ -49,7 +66,11 @@ export async function oracleSummary(path:string):Promise<{total:number;settled:n
 }
 
 
-/** Evaluate only forecasts frozen before their target date; results remain user-reported until independently authenticated. */
+/**
+ * Evaluate only forecasts frozen before their target date; outcomes remain unverified.
+ * @param path - Path to the owner-local JSONL ledger.
+ * @returns Calibration metrics and the number of excluded retrospective records.
+ */
 export async function oracleCalibrationLedger(path:string):Promise<OracleCalibration & {retrospectiveExcluded:number}>{
   const all=await records(path)
   const predictions=new Map(all.filter((r):r is Prediction=>r.kind==='prediction').map(r=>[r.id,r]))
@@ -84,6 +105,12 @@ export interface OracleHistoryRow {
   state:'awaiting-report'|'outcome-reported'
   supersedes?:string
 }
+/**
+ * Read the newest entries in a bounded view of frozen forecasts.
+ * @param path - Path to the owner-local JSONL ledger.
+ * @param limit - Maximum number of entries, from 1 to 30; defaults to 20.
+ * @returns The newest visible forecast entries with their outcome reporting state.
+ */
 export async function oracleHistory(path:string,limit=20):Promise<OracleHistoryRow[]> {
   if(!Number.isInteger(limit)||limit<1||limit>30)throw new Error('Historial máximo 30 pronósticos.')
   const rows=await records(path)
@@ -98,7 +125,13 @@ export async function oracleHistory(path:string,limit=20):Promise<OracleHistoryR
     ...(r.supersedes?{supersedes:r.supersedes}:{}),
   }))
 }
-/** Add a new frozen version; never edit the previous entry or its outcome. */
+/**
+ * Add a new frozen version without editing the previous entry or its outcome.
+ * @param path - Path to the owner-local JSONL ledger.
+ * @param previousId - ID of the existing prediction to link as superseded.
+ * @param result - New forecast or scenario, with a future target if one is provided.
+ * @returns The new ledger entry linked to its predecessor.
+ */
 export async function reviseOracle(path:string,previousId:string,result:OracleResult):Promise<Prediction>{
   if(!/^[a-f0-9-]{36}$/i.test(previousId))throw new Error('ID anterior inválido.')
   if(result.status!=='forecast'&&result.status!=='scenario')throw new Error('No registrar abstención como actualización.')
@@ -111,7 +144,11 @@ export async function reviseOracle(path:string,previousId:string,result:OracleRe
 }
 
 
-/** Find past-due event outcomes for independent verification; never marks them true by itself. */
+/**
+ * Find predictions due for independent verification without recording an outcome.
+ * @param path - Path to the owner-local JSONL ledger.
+ * @returns Up to 20 recent predictions whose target passed and that lack a report.
+ */
 export async function oracleDuePredictions(path:string):Promise<OracleHistoryRow[]>{
   const rows=await oracleHistory(path,30)
   const now=Date.now()

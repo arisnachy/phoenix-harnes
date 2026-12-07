@@ -12,6 +12,8 @@ Per-session preset mounts made the model-facing registry surface per-agent while
 
 A preset is one composition per PROCESS, not one per session. The roster mounts it once under a synthetic standing scope; each agent joins by binding its scope key to the mount's (`bindScopeParent(agentKey, standingKey)`). Two `dsh-scope` mechanisms carry everything: registration views walk the parent chain (`agent → preset → global`, nearest shadowing farthest), and scoped dispatch admits listeners tagged with an ancestor of the carrier key — upward only, so a sibling preset's listeners stay deaf.
 
+Agent Teams registers per-agent tools only for sessions that belong to its standing preset. When a blank session commits a preset switch, the newly applicable instance takes ownership and releases the earlier registration. A switch to a preset without Team tools removes the old prompt and tools.
+
 ## Consequences
 
 Standing mounts fix the class, not the instances: the registrations a reader needs exist for the process lifetime, keyed by preset id, no agent required. What made it cheap

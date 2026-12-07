@@ -42,6 +42,7 @@ async function bench(isLoopback = true) {
     isLoopback,
   } as never)
   new TestRemote(ctx)
+  ctx.provide('remote.pluginInventory', {})
   await ctx.plugin({ inject: [...settingsInject], apply: settingsApply }).await()
   return { ctx, slots: ctx.get('slots') as SlotRegistry, locale, settingsDescribe }
 }
@@ -51,13 +52,7 @@ function declare(slots: SlotRegistry): () => void {
     {
       name: 'root',
       children: {
-        'settings.trigger': { kind: 'single', scope: 'root' },
-        'settings.trigger.trailing': { kind: 'single', scope: 'session-maybe' },
-        'settings.header': { kind: 'single', scope: 'root' },
-        'settings.action': { kind: 'list', scope: 'root' },
-        'settings.close': { kind: 'single', scope: 'root' },
-        'settings.section': { kind: 'list', scope: 'root' },
-        'settings.onboarding': { kind: 'list', scope: 'root' },
+        'sidebar.settings': { kind: 'single', scope: 'root' },
       },
     } as never,
     () => null,
@@ -70,7 +65,7 @@ function generalEntry(slots: SlotRegistry) {
 
 describe('ui-settings-general apply', () => {
   it('declares only the services owned by the Settings shell', () => {
-    expect(inject).toEqual(['slots', 'locale', 'connection', 'settingsScope'])
+    expect(inject).toEqual(['slots', 'locale', 'connection', 'settingsScope', 'remote', 'remote.pluginInventory'])
   })
 
   it('fills shell seats while leaving settings.trigger.trailing for feature-owned status', async () => {
@@ -78,8 +73,11 @@ describe('ui-settings-general apply', () => {
     declare(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     for (const [name, component] of SEATS) {
-      expect(b.slots.entries(name)[0]!.component).toBe(component)
+      expect(b.slots.entries(name).map(entry => entry.component)).toContain(component)
     }
+    expect(b.slots.entries('settings.section').map(entry => entry.options.id).sort()).toEqual([
+      'general', 'tasks', 'telemetry', 'versions',
+    ])
     expect(b.slots.entries('settings.trigger.trailing')).toEqual([])
     const entry = generalEntry(b.slots)!
     expect(entry.options).toMatchObject({ id: 'general', order: 0 })
@@ -96,7 +94,7 @@ describe('ui-settings-general apply', () => {
     expect(resolveSlotLabel(generalEntry(b.slots)!.options.label)).toBe('General')
     SEATS.forEach(([name], i) => {
       expect(b.slots.getVersion(name)).toBe(versions[i]!)
-      expect(b.slots.entries(name)).toHaveLength(1)
+      expect(b.slots.entries(name)).toHaveLength(name === 'settings.section' ? 4 : 1)
     })
   })
 
@@ -105,6 +103,7 @@ describe('ui-settings-general apply', () => {
     declare(b.slots)
     const fiber = b.ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
+    expect(generalEntry(b.slots)).toBeDefined()
     expect(b.slots.entries('settings.action')).toEqual([])
     expect(b.settingsDescribe).not.toHaveBeenCalled()
     await fiber.dispose()
@@ -120,7 +119,7 @@ describe('ui-settings-general apply', () => {
     declare(b.slots)
     await Promise.resolve()
     for (const [name, component] of SEATS) {
-      expect(b.slots.entries(name)[0]!.component).toBe(component)
+      expect(b.slots.entries(name).map(entry => entry.component)).toContain(component)
     }
     await fiber.dispose()
     for (const [name] of SEATS) expect(b.slots.entries(name)).toHaveLength(0)

@@ -19,7 +19,7 @@ export interface UserProfileRowActions {
   setConsent: (field: ConsentField, value: boolean) => void
   save: () => void
   discard: () => void
-  clear: () => void
+  clear: (removeLocalAvatar: () => Promise<void>) => void
 }
 
 /** Injected face for the row's store and actions. */
@@ -176,7 +176,7 @@ export class UserProfileForm {
       setConsent: (field, value) => { this.setConsent(field, value) },
       save: () => { void this.save() },
       discard: () => { this.discard() },
-      clear: () => { void this.clear() },
+      clear: (removeLocalAvatar) => { void this.clear(removeLocalAvatar) },
     }
   }
 
@@ -240,7 +240,7 @@ export class UserProfileForm {
     this.publish()
   }
 
-  private async clear(): Promise<void> {
+  private async clear(removeLocalAvatar: () => Promise<void>): Promise<void> {
     const snapshot = this.scope.getSnapshot()
     if (!snapshot.writable || snapshot.status !== 'ready' || this.saving) return
     this.saving = true
@@ -255,11 +255,17 @@ export class UserProfileForm {
         ok = false
       }
     }
-    const next = this.scope.getSnapshot().value
-    if (next !== undefined) {
-      this.source = next
-      this.draft = toDraft(next)
+    // Do not erase the separate local avatar when the Host rejects the profile
+    // reset. Keep the row busy until both steps have actually finished.
+    if (ok) {
+      try {
+        await removeLocalAvatar()
+      } catch {
+        ok = false
+      }
     }
+    this.source = this.scope.getSnapshot().value
+    this.draft = toDraft(this.source)
     this.failed = !ok
     this.saving = false
     this.publish()
@@ -273,7 +279,7 @@ export class UserProfileForm {
     this.saved = false
     this.publish()
     let ok = true
-    const values: Record<string, unknown> = {
+    const values = {
       assistantName: this.draft.assistantName.trim(),
       preferredName: this.draft.preferredName.trim(),
       profession: this.draft.profession.trim(),
@@ -283,12 +289,14 @@ export class UserProfileForm {
       gender: this.draft.gender.trim(),
       pronouns: this.draft.pronouns.trim(),
       tone: this.draft.tone.trim(),
+      countryCode: this.draft.countryCode.trim().toUpperCase(),
+      momentsTimeZone: this.draft.momentsTimeZone.trim(),
       assistantGender: this.draft.assistantGender,
       assistantGenderSource: this.draft.assistantGenderSource,
       family: parseFamily(this.draft.family),
       specialDates: parseSpecialDates(this.draft.specialDates),
       consent: this.draft.consent,
-    }
+    } satisfies Record<TextField, string> & Record<string, unknown>
     try {
       if (values.assistantGenderSource === 'auto') {
         await this.scope.unset('assistantGenderSource')
@@ -346,10 +354,15 @@ export class UserProfileForm {
   }
 
   private invalidAgainst(value: UserProfileSettings): boolean {
+    // Automatic mode relinquishes the manual value. The Host may resolve a
+    // default or infer a different value before returning the saved snapshot.
+    const genderMismatch = this.draft.assistantGenderSource === 'auto'
+      ? value.assistantGenderSource === 'manual'
+      : this.draft.assistantGender !== value.assistantGender
+        || this.draft.assistantGenderSource !== value.assistantGenderSource
     return this.draft.specialDates.trim() !== (value.specialDates?.map(row => `${row.date} | ${row.label}${row.solemn ? ' | solemn' : ''}`).join('\n') ?? '')
       || this.draft.assistantName.trim() !== textValue(value.assistantName)
-      || this.draft.assistantGender !== value.assistantGender
-      || this.draft.assistantGenderSource !== (value.assistantGenderSource ?? 'auto')
+      || genderMismatch
       || this.draft.addressingMode !== (value.addressingMode ?? 'automatic')
       || this.draft.dateOfBirth.trim() !== textValue(value.dateOfBirth)
       || this.draft.family.trim() !== (value.family?.map(member => member.name === undefined ? member.relationship : `${member.relationship} | ${member.name}`).join('\n') ?? '')

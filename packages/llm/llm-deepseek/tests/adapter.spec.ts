@@ -911,7 +911,7 @@ describe('DeepSeekAdapter against a mock server', () => {
     expect(server.fileRequests.filter(request => request.method === 'POST')).toHaveLength(2)
   })
 
-  it.each(['deepseek-v4-flash', 'unlisted-pass-through'])(
+  it.each(['deepseek-v4-pro', 'unlisted-pass-through'])(
     'rejects image input for text-only model %s before credentials, attachments, or fetch',
     async (model) => {
       const server = await mockServer([])
@@ -1559,7 +1559,7 @@ describe('plugin registration and config', () => {
       .resolves.toMatchObject({
         provider: 'deepseek-official',
         id: 'deepseek-v4-flash',
-        name: 'DeepSeek-V4-Flash',
+        name: 'DeepSeek-V4-Flash (legacy alias)',
         context: { contextWindow: 1_000_000 },
         defaultMaxTokens: 256_000,
         reasoning: {
@@ -1576,7 +1576,7 @@ describe('plugin registration and config', () => {
       .resolves.toMatchObject({
         provider: 'deepseek-official',
         id: 'deepseek-v4-flash-vision-exp',
-        name: 'DeepSeek-V4-Flash-Vision-Exp',
+        name: 'DeepSeek-V4-Flash-Vision-Exp (legacy alias)',
         inputModalities: ['text', 'image'],
         context: { contextWindow: 1_000_000 },
         defaultMaxTokens: 256_000,

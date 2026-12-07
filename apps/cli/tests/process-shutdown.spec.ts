@@ -20,6 +20,21 @@ afterEach(() => {
 })
 
 describe('process shutdown', () => {
+  it('does not start a background worker after a one-shot asks to exit', async () => {
+    const disposal = deferred()
+    const controller = createProcessShutdown(() => disposal.promise, vi.fn(), vi.fn())
+    const start = vi.fn()
+    controller.startBackgroundWork(start)
+    expect(start).toHaveBeenCalledOnce()
+
+    const completion = controller.shutdown(0)
+    controller.startBackgroundWork(start)
+    disposal.resolve()
+    await completion
+    controller.startBackgroundWork(start)
+    expect(start).toHaveBeenCalledOnce()
+  })
+
   it('completes naturally after disposal resolves and forces exit when it rejects', async () => {
     const resolvedExit = vi.fn()
     const resolvedComplete = vi.fn()
@@ -56,6 +71,14 @@ describe('process shutdown', () => {
     } finally {
       process.exitCode = originalExitCode
     }
+  })
+
+  it('calls the default process exit on an interrupt after disposal', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation(_code => undefined as never)
+    const shutdown = createProcessShutdown(() => Promise.resolve())
+    shutdown.interrupt(130)
+    await shutdown.shutdown(0)
+    expect(exit).toHaveBeenCalledExactlyOnceWith(130)
   })
 
   it('forces exit when graceful disposal reaches its bound', async () => {

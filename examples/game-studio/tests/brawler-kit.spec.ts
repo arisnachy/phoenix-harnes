@@ -25,7 +25,8 @@ const kit = runInNewContext(code + '\nPhoenixBrawlerKit;', {}) as {
   enemyAI: (a: Actor, target: Actor, dt: number, belt: object, w: number, emit?: (e: CombatEvent) => void) => void
   bossAI: (a: Actor, target: Actor, dt: number, belt: object, w: number, emit?: (e: CombatEvent) => void) => void
   cameraX: (target: Actor, camera: number, w: number, world: number, dt: number) => number
-  drawStage: (ctx: object, level: object, imageFor: (id: string, family: string) => unknown, camera: number, w: number, h: number) => boolean
+  drawStage: (ctx: object, level: object, imageFor: (id: string, family: string) => unknown,
+    camera: number, w: number, h: number) => boolean
   drawActorsByDepth: (ctx: object, fighters: Actor[], atlas: (id: string) => unknown, camera: number, clock: number, kit: object) => void
   audioBus: (doc: object) => {
     unlock: () => void
@@ -51,7 +52,8 @@ describe('Phoenix street beat-em-up runtime (no placeholder art)', () => {
   it('resolves timed attacks only in front and on a matching depth lane, once per swing', () => {
     const hero = kit.fighter({ id: 'hero', x: 100, y: 340, team: 'player' })
     const enemy = kit.fighter({ id: 'enemy', x: 143, y: 349, hp: 50, team: 'enemy' })
-    const behind = kit.fighter({ id: 'behind', x: 90, y: 340, hp: 50 })
+    // Stay beyond the hitbox's 10-pixel overlap tolerance.
+    const behind = kit.fighter({ id: 'behind', x: 89, y: 340, hp: 50 })
     const anotherLane = kit.fighter({ id: 'far-y', x: 144, y: 415, hp: 50 })
     const events: CombatEvent[] = []
     expect(kit.queueAttack(hero, 'punch')).toBe(true)
@@ -61,6 +63,8 @@ describe('Phoenix street beat-em-up runtime (no placeholder art)', () => {
     kit.advance(hero, .05)
     expect(kit.resolveHits(hero, [enemy, behind, anotherLane], e => events.push(e))).toBe(1)
     expect(enemy.hp).toBe(43)
+    expect(behind.hp).toBe(50)
+    expect(anotherLane.hp).toBe(50)
     expect(enemy.stun).toBeGreaterThan(0)
     expect(hero.hitstop).toBeGreaterThan(0)
     expect(kit.resolveHits(hero, [enemy], e => events.push(e))).toBe(0)
@@ -82,7 +86,7 @@ describe('Phoenix street beat-em-up runtime (no placeholder art)', () => {
     expect(events.some(e => e.type === 'boss-phase')).toBe(true)
     // The VM mutates boss.action during AI, which TypeScript cannot infer after
     // this test explicitly cleared it above. Read the post-call runtime value.
-    const enragedMove = Reflect.get(boss, 'action') as Actor['action']
+    const enragedMove = Reflect.get(boss, 'action')
     expect(['sweep', 'charge']).toContain(enragedMove?.name)
   })
 

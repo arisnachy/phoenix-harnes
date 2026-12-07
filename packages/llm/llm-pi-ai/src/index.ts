@@ -148,12 +148,16 @@ export const PHOENIX_LOCAL_MAX_TOKENS = 256
 async function resolvePhoenixLocalModel(
   profile: ResolvedPiAiProviderProfile,
   signal?: AbortSignal,
+  negotiation?: { modelId: string; requiredContext: number },
 ): Promise<PhoenixLocalModelMetadata | undefined> {
   if (profile.baseURL !== PHOENIX_LOCAL_BASE_URL) return undefined
-  const deadline = AbortSignal.timeout(2_000)
+  const deadline = AbortSignal.timeout(negotiation === undefined ? 15_000 : 75_000)
   try {
-    const response = await fetch(`${PHOENIX_LOCAL_BASE_URL}/phoenix-local/metadata`, {
-      headers: { Authorization: PHOENIX_LOCAL_AUTHORIZATION },
+    const suffix = negotiation === undefined ? '' : '?required_context=' + String(negotiation.requiredContext)
+    const response = await fetch(`${PHOENIX_LOCAL_BASE_URL}/phoenix-local/metadata${suffix}`, {
+      ...(negotiation === undefined ? {} : { method: 'POST' }),
+      headers: { Authorization: PHOENIX_LOCAL_AUTHORIZATION,
+        ...(negotiation === undefined ? {} : { 'x-phoenix-local-model-id': negotiation.modelId }) },
       redirect: 'error',
       signal: signal === undefined ? deadline : AbortSignal.any([signal, deadline]),
     })
@@ -164,15 +168,36 @@ async function resolvePhoenixLocalModel(
     const metadata = await response.json() as Partial<PhoenixLocalModelMetadata> | null
     if (metadata === null || typeof metadata.selectedModelId !== 'string'
       || metadata.selectedModelId.length > 167
-      || !/^(?:[a-z0-9][a-z0-9.-]*|ollama:[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*(?::[a-zA-Z0-9][a-zA-Z0-9._-]*)?)$/u.test(metadata.selectedModelId)
+      || !(/^[a-z0-9][a-z0-9.-]*$/u.test(metadata.selectedModelId)
+        || /^ollama:[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*(?::[a-zA-Z0-9][a-zA-Z0-9._-]*)?$/u
+          .test(metadata.selectedModelId))
       || typeof metadata.contextWindow !== 'number' || !Number.isSafeInteger(metadata.contextWindow)
       || metadata.contextWindow < 4_096
       || typeof metadata.maxTokens !== 'number' || !Number.isSafeInteger(metadata.maxTokens)
       || metadata.maxTokens < 1 || metadata.maxTokens >= metadata.contextWindow) return undefined
+    const outcome = metadata.contextNegotiation
+    const contextNegotiation = outcome !== undefined && outcome !== null
+      && (outcome.status === 'blocked' || outcome.status === 'confirmed')
+      && typeof outcome.reason === 'string' && /^[a-z0-9-]{1,100}$/u.test(outcome.reason)
+      && Number.isSafeInteger(outcome.requested) && outcome.requested > 0
+      && Number.isFinite(outcome.freeRamBytes) && outcome.freeRamBytes >= 0
+      ? { status: outcome.status, reason: outcome.reason, requested: outcome.requested, freeRamBytes: outcome.freeRamBytes,
+        ...(typeof outcome.detail === 'string' ? { detail: outcome.detail.slice(0, 1600) } : {}) } : undefined
     return {
       selectedModelId: metadata.selectedModelId,
       contextWindow: metadata.contextWindow,
       maxTokens: metadata.maxTokens,
+      ...(contextNegotiation === undefined ? {} : { contextNegotiation }),
+      ...(typeof metadata.minimumWorkingContext === 'number' && Number.isSafeInteger(metadata.minimumWorkingContext)
+        && metadata.minimumWorkingContext >= 4096 ? { minimumWorkingContext: metadata.minimumWorkingContext } : {}),
+      ...(typeof metadata.recoveryContextWindow === 'number' && Number.isSafeInteger(metadata.recoveryContextWindow)
+        && metadata.recoveryContextWindow >= metadata.contextWindow
+        ? { recoveryContextWindow: metadata.recoveryContextWindow } : {}),
+      ...(metadata.localToolCapacity !== undefined && Number.isSafeInteger(metadata.localToolCapacity.maxTools)
+        && metadata.localToolCapacity.maxTools > 0 && metadata.localToolCapacity.maxTools <= 512
+        && Number.isSafeInteger(metadata.localToolCapacity.maxSchemaChars) && metadata.localToolCapacity.maxSchemaChars > 0
+        && metadata.localToolCapacity.maxSchemaChars <= 1_000_000
+        ? { localToolCapacity: metadata.localToolCapacity } : {}),
       ...(typeof metadata.promptTokensPerChar === 'number' && Number.isFinite(metadata.promptTokensPerChar)
         && metadata.promptTokensPerChar >= 1 / 3.5 && metadata.promptTokensPerChar <= 2
         ? { promptTokensPerChar: metadata.promptTokensPerChar } : {}),
@@ -303,10 +328,9 @@ export function apply(ctx: Context, config: Config): void {
       && memoized !== undefined
     ) return memoized
 
-    const providers = { ...nvidiaCatalog.overlayProviders(codexCatalog.overlayProviders(raw.providers ?? {})) }
-    // The native CLI owns this route; never register it as a generic API model.
-    delete providers[GOOGLE_ACCOUNT_PROVIDER]
-    delete providers[ANTIGRAVITY_MODEL_PROVIDER]
+    // Native providers own these routes.
+    const { [GOOGLE_ACCOUNT_PROVIDER]: _google, [ANTIGRAVITY_MODEL_PROVIDER]: _antigravity, ...providers } =
+      nvidiaCatalog.overlayProviders(codexCatalog.overlayProviders(raw.providers ?? {}))
     const next = resolveProfiles({
       ...providers,
       [PHOENIX_LOCAL_PROVIDER]: phoenixLocalProfile(),
@@ -380,6 +404,8 @@ export function apply(ctx: Context, config: Config): void {
       return codexCatalog.reasoningForModel(model)
     },
     resolveLocalModel: resolvePhoenixLocalModel,
+    negotiateLocalContext: (profile, modelId, requiredContext, signal) =>
+      resolvePhoenixLocalModel(profile, signal, { modelId, requiredContext }),
     resolveAttachments: () => ctx.get('attachments'),
     onReplayDegrade: ({ provider, model, reason }) => {
       ctx.logger.warn(
@@ -466,7 +492,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(['tools'], (toolCtx) => {
     type InspectionRegistry = {
       tools: { register(definition: {
-        name: string; description: string; parameters: Record<string, unknown>
+        name: string
+        description: string
+        parameters: Record<string, unknown>
         output: { schema: Record<string, unknown>; render(args: unknown, value: unknown): { type: 'text'; text: string }[] }
         timeoutMs: number
         execute(args: unknown, exec: { signal: AbortSignal; agent?: { session?: { id?: string } } }): Promise<unknown>

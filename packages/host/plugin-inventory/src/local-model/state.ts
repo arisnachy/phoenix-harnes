@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { DEFAULT_LOCAL_MODEL_ID } from './catalog.js'
+import { isLocalContextPreference } from './context-preference.js'
+import { isContextCalibration } from './context-calibration.js'
 import type { LocalModelMode, LocalModelPersistentState } from './types.js'
 
 /** Filesystem I/O required by the durable Phoenix Local state store. */
@@ -57,7 +59,18 @@ function normalizeState(value: unknown, migrateLegacyDefault = false): LocalMode
   const thinking = rawThinking === null || typeof rawThinking === 'boolean'
     || (typeof rawThinking === 'string' && rawThinking.length > 0 && rawThinking.length <= 64)
     ? rawThinking : (DEFAULT_STATE.thinking ?? false)
-  return { mode, selectedModelId, installedModelIds, thinking }
+  const rawContexts = record['contextPreferences']
+  const contextPreferences = typeof rawContexts === 'object' && rawContexts !== null && !Array.isArray(rawContexts)
+    ? Object.fromEntries(Object.entries(rawContexts)
+      .filter(([id, preference]) => id.length > 0 && id.length <= 512 && isLocalContextPreference(preference)))
+    : {}
+  const rawCalibrations = record['contextCalibrations']
+  const contextCalibrations = typeof rawCalibrations === 'object' && rawCalibrations !== null && !Array.isArray(rawCalibrations)
+    ? Object.fromEntries(Object.entries(rawCalibrations)
+      .filter(([id, profile]) => id.length > 0 && id.length <= 512 && isContextCalibration(profile)).slice(0, 128)) : {}
+  return { mode, selectedModelId, installedModelIds, thinking,
+    ...(Object.keys(contextPreferences).length === 0 ? {} : { contextPreferences }),
+    ...(Object.keys(contextCalibrations).length === 0 ? {} : { contextCalibrations }) }
 }
 
 function isMissingFile(error: unknown): boolean {

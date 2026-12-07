@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-06-federated-public-research.md
+2026-11-06-federated-public-research.md: 8207e90a2b6aa1ef8b23cf169b6b9446824442da
+2026-11-06-federated-public-research.zh.md: 4c9dc2a495d782353363c31010577af8c97c697e

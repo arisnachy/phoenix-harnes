@@ -2,7 +2,18 @@
  * No remotely loaded scripts, shader strings from the model, or unsafe textures.
  */
 type Vector = readonly [number,number,number]
-interface Face { readonly vertices: readonly Vector[]; readonly color: string; readonly alpha: number; readonly smoothNormals?: readonly Vector[]; readonly material?: { readonly roughness?: number; readonly metallic?: number; readonly clearcoat?: number; readonly emissive?: string } }
+interface Face {
+  readonly vertices: readonly Vector[]
+  readonly color: string
+  readonly alpha: number
+  readonly smoothNormals?: readonly Vector[]
+  readonly material?: {
+    readonly roughness?: number
+    readonly metallic?: number
+    readonly clearcoat?: number
+    readonly emissive?: string
+  }
+}
 interface Bounds { readonly center: Vector; readonly radius: number }
 interface Pipeline {
   readonly gl: WebGL2RenderingContext
@@ -89,7 +100,7 @@ void main(){
 function pipeline(canvas: HTMLCanvasElement): Pipeline | undefined {
   const previous=pipelines.get(canvas)
   if(previous!==undefined)return previous
-  const gl=canvas.getContext('webgl2',{alpha:false,antialias:true})
+  const gl=canvas.getContext('webgl2',{ alpha:false,antialias:true })
   if(gl===null || typeof gl.createShader!=='function')return undefined
   const shader=(type:number,source:string):WebGLShader|undefined=>{
     const s=gl.createShader(type)
@@ -107,7 +118,7 @@ function pipeline(canvas: HTMLCanvasElement): Pipeline | undefined {
   gl.attachShader(program,vs);gl.attachShader(program,fs);gl.linkProgram(program)
   gl.deleteShader(vs);gl.deleteShader(fs)
   if(gl.getProgramParameter(program,gl.LINK_STATUS)!==true)return undefined
-  const item:Pipeline={gl,program,buffer,
+  const item:Pipeline={ gl,program,buffer,
     position:gl.getAttribLocation(program,'aPosition'),
     normal:gl.getAttribLocation(program,'aNormal'),
     color:gl.getAttribLocation(program,'aColor'),
@@ -118,7 +129,7 @@ function pipeline(canvas: HTMLCanvasElement): Pipeline | undefined {
     distance:gl.getUniformLocation(program,'uDistance'),
     pan:gl.getUniformLocation(program,'uPan'),
     projection:gl.getUniformLocation(program,'uProjection'),
-    light:gl.getUniformLocation(program,'uLight')}
+    light:gl.getUniformLocation(program,'uLight') }
   pipelines.set(canvas,item)
   return item
 }
@@ -129,37 +140,61 @@ function surfaceNormal(a:Vector,b:Vector,c:Vector):Vector{
   const m=Math.hypot(x,y,z)||1
   return [x/m,y/m,z/m]
 }
+function normalizedHexRgb(hex: string): Vector {
+  return [
+    parseInt(hex.slice(1, 3), 16) / 255,
+    parseInt(hex.slice(3, 5), 16) / 255,
+    parseInt(hex.slice(5, 7), 16) / 255,
+  ]
+}
 function geometry(faces:readonly Face[]):Float32Array{
   const numbers:number[]=[]
   for(const face of faces){
     const a=face.vertices[0]
     if(a===undefined)continue
-    const hex=face.color
-    const rgb=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255)
+    const rgb = normalizedHexRgb(face.color)
     const material=face.material
     const pbr=[material?.roughness??.72,material?.metallic??0,material?.clearcoat??0]
     const emissive=material?.emissive??'#000000'
     const emission=/^#[0-9a-f]{6}$/iu.test(emissive)
-      ?[1,3,5].map(i=>parseInt(emissive.slice(i,i+2),16)/255):[0,0,0]
+      ? normalizedHexRgb(emissive) : [0, 0, 0]
+    const smooth = face.smoothNormals?.length === face.vertices.length ? face.smoothNormals : undefined
     for(let index=1;index+1<face.vertices.length;index++){
-      const b=face.vertices[index]!,c=face.vertices[index+1]!
-      const normal=surfaceNormal(a,b,c)
-      const smooth=face.smoothNormals
-      const normals = smooth?.length===face.vertices.length
-        ? [smooth[0]!,smooth[index]!,smooth[index+1]!] : [normal,normal,normal]
-      for(const [i,vertex] of [a,b,c].entries())numbers.push(
-        ...vertex,...normals[i]!,rgb[0]!,rgb[1]!,rgb[2]!,face.alpha,...pbr,...emission)
+      const b = face.vertices[index], c = face.vertices[index + 1]
+      if (b === undefined || c === undefined) continue
+      const sa = smooth?.[0], sb = smooth?.[index], sc = smooth?.[index + 1]
+      let normals: readonly [Vector, Vector, Vector]
+      if (sa !== undefined && sb !== undefined && sc !== undefined) {
+        normals = [sa, sb, sc]
+      } else {
+        const normal = surfaceNormal(a, b, c)
+        normals = [normal, normal, normal]
+      }
+      for (const [vertex, direction] of [[a, normals[0]], [b, normals[1]], [c, normals[2]]] as const) {
+        numbers.push(...vertex, ...direction, ...rgb, face.alpha, ...pbr, ...emission)
+      }
     }
   }
   return new Float32Array(numbers)
 }
-/** True means GPU rendering completed; false permits the existing Canvas2D fallback. */
+/**
+ * Draw a preview with the canvas's WebGL pipeline when available.
+ * @param canvas - Canvas that receives the rendered frame.
+ * @param faces - Scene faces and their render attributes.
+ * @param bounds - Scene center and radius used for framing.
+ * @param background - Hex RGB color used to clear the canvas.
+ * @param yaw - Horizontal camera rotation in radians.
+ * @param pitch - Vertical camera rotation in radians.
+ * @param zoom - Camera magnification factor.
+ * @param pan - Horizontal and vertical viewport displacement in CSS pixels.
+ * @returns True after submitting a draw; false lets the caller use Canvas2D.
+ */
 export function drawWebGLScene(canvas:HTMLCanvasElement,faces:readonly Face[],
   bounds:Bounds,background:string,yaw:number,pitch:number,zoom:number,
   pan:readonly [number,number]):boolean {
   const p=pipeline(canvas)
   if(p===undefined)return false
-  const {gl}=p
+  const { gl }=p
   const rect=canvas.getBoundingClientRect()
   const width=Math.max(1,rect.width||canvas.clientWidth||640)
   const height=Math.max(1,rect.height||canvas.clientHeight||400)
@@ -167,8 +202,7 @@ export function drawWebGLScene(canvas:HTMLCanvasElement,faces:readonly Face[],
   const w=Math.round(width*dpr),h=Math.round(height*dpr)
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
   gl.viewport(0,0,w,h)
-  const rgb=[1,3,5].map(i=>parseInt(background.slice(i,i+2),16)/255)
-  gl.clearColor(rgb[0]!,rgb[1]!,rgb[2]!,1)
+  gl.clearColor(...normalizedHexRgb(background),1)
   gl.clearDepth(1)
   gl.enable(gl.DEPTH_TEST)
   gl.depthFunc(gl.LEQUAL)

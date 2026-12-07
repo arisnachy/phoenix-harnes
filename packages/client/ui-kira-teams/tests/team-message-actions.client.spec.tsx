@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentType } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AssistantReactionAction, TeamMessageActions } from '../src/client/TeamMessageActions.tsx'
 import type { TeamChatReaction } from '@phoenix-ai/dsh-agent-team/chat-types'
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 const View = TeamMessageActions as unknown as ComponentType<Record<string, unknown>>
 const AssistantView = AssistantReactionAction as unknown as ComponentType<Record<string, unknown>>
 it('groups actual participants and removes only the user reaction from the selected message', async () => {
@@ -103,4 +103,83 @@ it('pulses only a newly received real reaction and respects reduced motion', () 
   view.rerender(<View {...props} useProjection={projection([first, incoming, { ...incoming, id: 'another-real-reaction' }])} />)
   expect(animate).toHaveBeenCalledTimes(1)
   vi.unstubAllGlobals()
+})
+
+it('shows reaction errors, allows another attempt, and quotes missing optional metadata as empty', async () => {
+  const reply = vi.fn()
+  const react = vi.fn()
+    .mockRejectedValueOnce(new Error('Unavailable'))
+    .mockRejectedValueOnce('offline')
+    .mockResolvedValueOnce(undefined)
+  render(<View messageId="reply-target" authorId="worker" authorKind="agent"
+    useProjection={() => undefined} react={react} reply={reply} t={(key: string) => key} />)
+  fireEvent.click(screen.getByRole('button', { name: 'chat.reply' }))
+  expect(reply).toHaveBeenCalledWith('reply-target', 'worker', '', '')
+  fireEvent.click(screen.getByRole('button', { name: 'chat.addReaction' }))
+  fireEvent.click(screen.getByRole('button', { name: '❤️' }))
+  expect((await screen.findByRole('alert')).textContent).toBe('Unavailable')
+  fireEvent.click(screen.getByRole('button', { name: '❤️' }))
+  await vi.waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('Error') })
+  fireEvent.click(screen.getByRole('button', { name: '❤️' }))
+  await vi.waitFor(() => {
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('button', { name: 'chat.addReaction' }).getAttribute('aria-expanded')).toBe('false')
+  })
+  expect(react.mock.calls).toEqual(Array.from({ length: 3 }, () => ['reply-target', '❤️', true]))
+})
+
+it('uses the full native picker for an emoji outside quick reactions without sending another while pending', async () => {
+  vi.stubGlobal('IntersectionObserver', class {
+    private readonly targets = new Set<Element>()
+    constructor(private readonly callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
+    observe(target: Element) {
+      this.targets.add(target)
+      queueMicrotask(() => {
+        if (this.targets.has(target)) this.callback([{ target, isIntersecting: true, intersectionRatio: 1 }])
+      })
+    }
+    unobserve(target: Element) { this.targets.delete(target) }
+    disconnect() { this.targets.clear() }
+  })
+  const pending = Promise.withResolvers<undefined>()
+  const react = vi.fn(() => pending.promise)
+  render(<View messageId="native-target" authorId="user" authorKind="user"
+    useProjection={() => undefined} react={react} t={(key: string) => key} />)
+  const add = screen.getByRole('button', { name: 'chat.addReaction' })
+  fireEvent.click(add)
+  fireEvent.click(screen.getByRole('button', { name: '+' }))
+  const search = await screen.findByPlaceholderText('chat.searchEmoji')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  fireEvent.change(search, { target: { value: 'grinning face' } })
+  await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+  const emoji = document.querySelector<HTMLButtonElement>('button[data-unified="1f600"]')
+  expect(emoji?.getAttribute('aria-label')).toBeTruthy()
+  expect(emoji?.textContent).toBe('😀')
+  fireEvent.click(emoji!)
+  expect(react).toHaveBeenCalledExactlyOnceWith('native-target', '😀', true)
+  fireEvent.click(emoji!)
+  expect(react).toHaveBeenCalledTimes(1)
+  // The picker debounces its suggested-emoji state even after selection.
+  await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+  await act(async () => { pending.resolve(undefined) })
+  expect(add.getAttribute('aria-expanded')).toBe('false')
+
+})
+
+it('keeps fresh projected reactions safe without Web Animations or an inline Kira chip', () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  const entry: TeamChatReaction = {
+    id: 'fresh-user', messageId: 'recent', reactorId: 'user', reactorName: 'User',
+    reactorKind: 'user', emoji: '👍', createdAt: Date.now(),
+  }
+  const props = {
+    messageId: 'recent',
+    useProjection: (key: string) => key === 'teamChatReactions' ? { recent: [entry] } : {},
+    react: vi.fn(), t: (key: string) => key,
+  }
+  const inline = render(<View {...props} authorKind="kira" />)
+  expect(inline.queryByRole('button', { name: '👍 · User' })).toBeNull()
+  inline.unmount()
+  const withChip = render(<View {...props} authorKind="user" />)
+  expect(withChip.getByRole('button', { name: '👍 · User' }).getAttribute('aria-pressed')).toBe('true')
 })

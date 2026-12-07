@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[English](2026-11-07-visual-intelligence-universal-surfaces.md) | 中文
+
 ## Problem
 
 PHOENIX 已分别支持通用画布、表格、临床表单和地图，但缺少统一受限协议，不能按数据自动选择界面、探索大型数据、编辑文档、展示多媒体、核实来源或安全分享。简单的查询、排序或缩放往往需要重新调用模型。

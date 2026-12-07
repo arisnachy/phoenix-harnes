@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[English](2026-11-07-universal-source-aware-visual-entities.md) | 中文
+
 ## Problem
 
 PHOENIX 的通用 `ui_canvas` 已支持指标、图表和表格，但缺少带图片的实体行、具有对应图标的结果，以及覆盖医疗、科学、教育和业务的图标词汇。体育已有专用卡片，但其他领域仍容易变成平面表格。

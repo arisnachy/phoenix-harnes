@@ -3,6 +3,7 @@ import {DIAGNOSTIC_INPUT_GROUPS,DIAGNOSTIC_INPUTS,diagnosticPolicyFor}
 /**
  * Render the local clinical workspace without exposing clinical data to Kira's prompt.
  * @param nonce - Fresh per-response CSP nonce injected into the inline script.
+ * @param patientPortalEnabled - Whether to expose the optional patient portal entry point.
  * @returns HTML for the authenticated local workspace.
  */
 export function renderHealthPage(nonce:string, patientPortalEnabled=false):string {

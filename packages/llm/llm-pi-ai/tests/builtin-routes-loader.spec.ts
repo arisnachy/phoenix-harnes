@@ -1,3 +1,4 @@
+import { BUILTIN_PROVIDER_IDS } from './builtin-provider-fixture.ts'
 import { once } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -84,14 +85,32 @@ describe('llm-pi-ai built-in route lifecycle', () => {
 
   it('streams Phoenix Local without requiring an API key', async () => {
     let authorization: string | undefined
+    let requestedModel: string | string[] | undefined
+    const selectedModelId = 'qwen3.5-2b-ollama-q4-k-m'
     localServer = createServer((request, response) => {
+      if (request.method === 'GET' && request.url === '/v1/phoenix-local/metadata') {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ selectedModelId, contextWindow: 16_384, maxTokens: 768 }))
+        return
+      }
       authorization = request.headers.authorization
+      requestedModel = request.headers['x-phoenix-local-model-id']
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       for (const event of textEvents) response.write(`data: ${event}\n\n`)
       response.end()
     })
-    localServer.listen(17_842, '127.0.0.1')
+    localServer.listen(0, '127.0.0.1')
     await once(localServer, 'listening')
+    const address = localServer.address()
+    if (address === null || typeof address === 'string') throw new Error('Expected a loopback fixture port')
+    const productionOrigin = new URL(LlmPiAi.PHOENIX_LOCAL_BASE_URL).origin
+    const fetchOriginal = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>((input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input)
+      if (url.origin !== productionOrigin) return fetchOriginal(input, init)
+      url.port = String(address.port)
+      return fetchOriginal(input instanceof Request ? new Request(url, input) : url, init)
+    }))
 
     const ctx = await loadBareModelRuntime()
     const result = await assemble(ctx, {
@@ -103,6 +122,7 @@ describe('llm-pi-ai built-in route lifecycle', () => {
     expect(result.finish).toEqual({ kind: 'stop' })
     expect(result.message.content).toEqual([{ type: 'text', text: 'hello' }])
     expect(authorization).toBe(LlmPiAi.PHOENIX_LOCAL_AUTHORIZATION)
+    expect(requestedModel).toBe(selectedModelId)
   })
 
   it('uses Host capabilities for the selected qwen3.5 catalog identifier', async () => {
@@ -146,10 +166,7 @@ describe('llm-pi-ai built-in route lifecycle', () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 404 })))
     const ctx = await loadBareModelRuntime()
 
-    expect(ctx.llm.listProviders().map(provider => provider.id).sort()).toEqual([
-      'opencode-free',
-      'phoenix-local',
-    ])
+    expect(ctx.llm.listProviders().map(provider => provider.id).sort()).toEqual(BUILTIN_PROVIDER_IDS)
     await expect(ctx.llm.resolveModelInfo(
       LlmPiAi.PHOENIX_LOCAL_PROVIDER,
       LlmPiAi.PHOENIX_LOCAL_MODEL,
