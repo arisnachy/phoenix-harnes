@@ -62,6 +62,7 @@ export function parsePrivateFinixFeed(value: unknown): FinixFeed {
 export class FinixPendingSendError extends Error {}
 
 interface FinixChannel {
+  subscribeReset?(listener: () => void): () => void
   voiceAvailable?(workspaceId: string, signal: AbortSignal): Promise<boolean>
   play?(workspaceId: string, messageId: string, signal: AbortSignal): Promise<boolean>
   available(workspaceId: string, signal: AbortSignal): Promise<boolean>
@@ -71,9 +72,13 @@ interface FinixChannel {
 
 /** Wire the dedicated conversation without consulting or changing Kira's recipient.
  * @param connection - Latest Host RPC carrier, which may reconnect.
+ * @param subscribeReset - Host reconnect subscription, when mounted in the application.
  * @returns Workspace-scoped operations; send returns a receipt ID, not an answer.
  */
-export function connectPrivateFinix(connection: () => Pick<ConnectionHandle, 'rpc'> | undefined): FinixChannel {
+export function connectPrivateFinix(
+  connection: () => Pick<ConnectionHandle, 'rpc'> | undefined,
+  subscribeReset?: NonNullable<FinixChannel['subscribeReset']>,
+): FinixChannel {
   const request = async (
     endpoint: 'availability' | 'feed' | 'send' | 'voice-availability' | 'speak', workspaceId: string, signal: AbortSignal,
     message?: { readonly text: string; readonly attempt: string } | { readonly messageId: string },
@@ -95,6 +100,7 @@ export function connectPrivateFinix(connection: () => Pick<ConnectionHandle, 'rp
   }
 
   return {
+    ...(subscribeReset === undefined ? {} : { subscribeReset }),
     async voiceAvailable(workspaceId, signal) {
       try {
         const value = await request('voice-availability', workspaceId, signal)

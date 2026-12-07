@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { connectPrivateFinix } from '../src/client/input/finix-private-channel.ts'
 import { PrivateFinixPane } from '../src/client/skeleton/PrivateFinixPane.tsx'
@@ -108,4 +108,85 @@ it('plays only on click and sends the private receipt ID, never the answer, to t
   view.rerender(<PrivateFinixPane channel={channel} workspaceId={second} visible />)
   expect(signal.aborted).toBe(true)
   expect(view.queryByText(answer)).toBeNull()
+})
+
+
+it('rechecks a reset connection and retries an interrupted send with the original receipt identity', async () => {
+  const stale = Promise.withResolvers<string>()
+  let reset: (() => void) | undefined
+  const send = vi.fn((_workspace: string, _text: string, _attempt: string, _signal: AbortSignal) => Promise.resolve('fresh-id'))
+    .mockReturnValueOnce(stale.promise)
+  const available = vi.fn(async () => true)
+  const feed = vi.fn(async () => empty)
+  const channel = { available, feed, send, subscribeReset: (listener: () => void) => {
+    reset = listener
+    return () => { reset = undefined }
+  } }
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  fireEvent.click(await view.findByRole('button', { name: openName }))
+  fireEvent.change(view.getByRole('textbox'), { target: { value: 'Dato sintético pendiente' } })
+  fireEvent.click(view.getByRole('button', { name: confirmName }))
+  const original = send.mock.calls[0]
+  expect(original).toBeDefined()
+  await act(async () => { reset?.() })
+  expect(original?.[3].aborted).toBe(true)
+  expect(available).toHaveBeenCalledTimes(2)
+  expect((await view.findByRole('alert')).textContent).toContain('borrador')
+  const input = view.getByRole('textbox') as HTMLTextAreaElement
+  expect(input.value).toBe('Dato sintético pendiente')
+  expect(input.disabled).toBe(false)
+  expect(input.readOnly).toBe(true)
+  await act(async () => { stale.resolve('stale-id') })
+  expect(input.value).toBe('Dato sintético pendiente')
+  expect(send).toHaveBeenCalledOnce()
+  fireEvent.click(view.getByRole('button', { name: confirmName }))
+  expect(await view.findByText('Mensaje recibido. Esperando respuesta.')).toBeTruthy()
+  expect(send.mock.calls[1]?.slice(0, 3)).toEqual(original?.slice(0, 3))
+  view.unmount()
+  expect(reset).toBeUndefined()
+})
+
+it('offers the private pane after a reset if the first connection was unavailable', async () => {
+  let reset: (() => void) | undefined
+  const available = vi.fn(async () => true).mockResolvedValueOnce(false)
+  const channel = { available, feed: vi.fn(async () => empty), send: vi.fn(), subscribeReset: (listener: () => void) => {
+    reset = listener
+    return () => { reset = undefined }
+  } }
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  await waitFor(() => expect(available).toHaveBeenCalledOnce())
+  expect(view.queryByRole('button', { name: openName })).toBeNull()
+  await act(async () => { reset?.() })
+  expect(await view.findByRole('button', { name: openName })).toBeTruthy()
+  expect(channel.feed).not.toHaveBeenCalled()
+})
+
+it('discards a feed from the previous connection, even if it resolves at reset', async () => {
+  const old = Promise.withResolvers<unknown>()
+  let reset: (() => void) | undefined
+  const call = vi.fn(async (_path: string, endpoint: string) => {
+    if (endpoint === 'availability') return { ok: true, value: { available: true } } as const
+    if (endpoint === 'voice-availability') return { ok: true, value: { available: false } } as const
+    if (endpoint === 'feed') return { ok: true, value: empty } as const
+    throw new Error('Unexpected endpoint')
+  })
+  const oldCall = vi.fn(async (_path: string, endpoint: string) => {
+    if (endpoint === 'feed') return { ok: true, value: await old.promise } as const
+    return call(_path, endpoint)
+  })
+  let current = oldCall as typeof oldCall | typeof call
+  const channel = connectPrivateFinix(() => ({ rpc: { call: current } }), listener => {
+    reset = listener
+    return () => { reset = undefined }
+  })
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  fireEvent.click(await view.findByRole('button', { name: openName }))
+  await waitFor(() => expect(oldCall.mock.calls.some(([, endpoint]) => endpoint === 'feed')).toBe(true))
+  await act(async () => {
+    current = call
+    reset?.()
+    old.resolve({ rows: [{ id: 'stale', text: 'Antiguo', status: 'completed', answer: 'Resultado antiguo' }], truncated: false })
+  })
+  expect(await view.findByText('Aún no hay mensajes privados.')).toBeTruthy()
+  expect(view.queryByText('Resultado antiguo')).toBeNull()
 })

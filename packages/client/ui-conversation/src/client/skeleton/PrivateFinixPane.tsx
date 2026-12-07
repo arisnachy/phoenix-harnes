@@ -23,6 +23,9 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
   const [feed, setFeed] = useState<Feed>()
   const [feedFailed, setFeedFailed] = useState(false)
   const [refresh, setRefresh] = useState(0)
+  const [connectionEpoch, setConnectionEpoch] = useState(0)
+  const latestEpoch = useRef(0)
+  const previousChannel = useRef(channel)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [receipt, setReceipt] = useState<{ readonly id?: string; readonly failed?: true; readonly busy?: true }>()
@@ -31,6 +34,34 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
   const [voiceAvailable, setVoiceAvailable] = useState(false)
   const [audio, setAudio] = useState<{ id: string; playing: boolean }>()
   const activeAudio = useRef<AbortController>()
+  useLayoutEffect(() => {
+    const reset = (): void => {
+      // An interrupted acknowledgement is not proof of rejection. Keep the
+      // draft and its attempt identity, but never replay it automatically.
+      const sending = activeSend.current
+      if (sending !== undefined) {
+        activeSend.current = undefined
+        sending.abort()
+        setSending(false)
+        setReceipt({ failed: true })
+      }
+      activeAudio.current?.abort()
+      activeAudio.current = undefined
+      setAvailable(false)
+      setFeed(undefined)
+      setFeedFailed(false)
+      setConnectionEpoch(++latestEpoch.current)
+    }
+    if (previousChannel.current !== channel) {
+      previousChannel.current = channel
+      reset()
+    }
+    const unsubscribe = channel.subscribeReset?.(reset)
+    return () => {
+      unsubscribe?.()
+      activeSend.current?.abort()
+    }
+  }, [channel])
   const canPlay = visible && open && available && !feedFailed
   useLayoutEffect(() => {
     setAudio(undefined)
@@ -40,17 +71,17 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
       activeAudio.current = undefined
       playing?.abort()
     }
-  }, [channel, workspaceId, canPlay])
+  }, [channel, connectionEpoch, workspaceId, canPlay])
   useEffect(() => {
     if (!canPlay || channel.voiceAvailable === undefined || channel.play === undefined) return
     const controller = new AbortController()
     void channel.voiceAvailable(workspaceId, controller.signal).then(supported => {
-      if (!controller.signal.aborted) setVoiceAvailable(supported)
+      if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setVoiceAvailable(supported)
     }, () => {})
     return () => controller.abort()
-  }, [canPlay, channel, workspaceId])
+  }, [canPlay, channel, connectionEpoch, workspaceId])
   const playReply = async (id: string): Promise<void> => {
-    if (!canPlay || !voiceAvailable || channel.play === undefined || activeAudio.current !== undefined) return
+    if (latestEpoch.current !== connectionEpoch || !canPlay || !voiceAvailable || channel.play === undefined || activeAudio.current !== undefined) return
     const controller = new AbortController()
     activeAudio.current = controller
     setAudio({ id, playing: true })
@@ -69,45 +100,44 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     setAudio(undefined)
   }
 
-
   useEffect(() => {
     if (!visible) return
     const controller = new AbortController()
     void channel.available(workspaceId, controller.signal).then((granted) => {
-      if (!controller.signal.aborted) setAvailable(granted)
+      if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setAvailable(granted)
     }, () => {
-      if (!controller.signal.aborted) setAvailable(false)
+      if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setAvailable(false)
     })
     return () => controller.abort()
-  }, [channel, visible, workspaceId])
+  }, [channel, connectionEpoch, visible, workspaceId])
 
   useEffect(() => {
     if (!visible || !available || !open) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
+    const isCurrent = (): boolean => !controller.signal.aborted && latestEpoch.current === connectionEpoch
     const poll = async (): Promise<void> => {
+      if (!isCurrent()) return
       try {
         const next = await channel.feed(workspaceId, controller.signal)
-        if (!controller.signal.aborted) {
+        if (isCurrent()) {
           setFeed(next)
           setFeedFailed(false)
         }
       } catch {
-        if (!controller.signal.aborted) setFeedFailed(true)
+        if (isCurrent()) setFeedFailed(true)
       } finally {
         // A slow read never overlaps the next polling request.
-        if (!controller.signal.aborted) timer = setTimeout(() => { void poll() }, 4000)
+        if (isCurrent()) timer = setTimeout(() => { void poll() }, 4000)
       }
     }
     void poll()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [available, channel, open, refresh, visible, workspaceId])
-
-  useEffect(() => () => activeSend.current?.abort(), [channel, workspaceId])
+  }, [available, channel, connectionEpoch, open, refresh, visible, workspaceId])
 
   const send = async (): Promise<void> => {
     const text = draft.trim()
-    if (!visible || !available || !open || text === '' || activeSend.current !== undefined) return
+    if (latestEpoch.current !== connectionEpoch || !visible || !available || !open || text === '' || activeSend.current !== undefined) return
     const previous = pending.current
     const attempt = previous?.text === text ? previous.id
       : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -160,7 +190,6 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
               </button>
         )}
         {audio?.id === row.id && !audio.playing && <p role="status">Kokoro no pudo reproducir esta respuesta.</p>}
-
       </article>)}
     </div>
     <form onSubmit={event => { event.preventDefault(); void send() }}>

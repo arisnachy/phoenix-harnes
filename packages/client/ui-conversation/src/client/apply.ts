@@ -171,7 +171,10 @@ export function apply(ctx: Context): void {
   const workspaces = ctx.workspaces
   const layout = ctx.layout
   const slots = ctx.slots
-  const privateFinix = connectPrivateFinix(() => ctx.get('connection') as ConnectionHandle | undefined)
+  const privateFinix = connectPrivateFinix(
+    () => ctx.get('connection') as ConnectionHandle | undefined,
+    listener => ctx.on('connection/reset', listener),
+  )
 
   const disposeVoiceRemote = configureVoiceAssistantRemote(
     ctx.remote.voice,
