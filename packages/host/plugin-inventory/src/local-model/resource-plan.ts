@@ -17,16 +17,18 @@ export function planLocalOllamaResources(
   totalRamBytes: number,
 ): { contextTokens: number; keepAlive: string } {
   const ceiling = model.contextWindow
-  const minimum = Math.min(ceiling, Math.max(Math.min(4096, ceiling), Math.ceil(requiredTokens / 4096) * 4096))
+  const minimumRequired = Math.max(Math.min(4096, ceiling), requiredTokens)
+  const minimum = Math.min(ceiling, Math.ceil(minimumRequired / 4096) * 4096)
   const free = Number.isFinite(freeRamBytes) ? Math.max(0, freeRamBytes) : 0
   const total = Number.isFinite(totalRamBytes) ? Math.max(0, totalRamBytes) : 0
   const pressure = free < Math.max(2 * GiB, total * 0.08)
   const moderate = free < Math.max(4 * GiB, total * 0.15)
   const resident = model.residentContextWindow
-  // Reusing a measured allocation avoids reloading the already resident model.
+  // Round only a new allocation. An exact resident window that fits already
+  // does not need to grow just to reach the next 4K block.
   const reuse = Number.isSafeInteger(resident) && resident !== undefined
-    && resident >= minimum && resident <= ceiling
-    && (model.residentBytes ?? 0) > 0
+    && resident >= minimumRequired && resident <= ceiling
+    && Number.isFinite(model.residentBytes) && (model.residentBytes ?? 0) > 0
   return {
     contextTokens: reuse ? resident : minimum,
     keepAlive: pressure ? '2m' : moderate ? '10m' : '30m',

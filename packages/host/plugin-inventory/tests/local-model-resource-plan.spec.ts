@@ -7,6 +7,14 @@ const model = getLocalModel('qwen3.5-2b-ollama-q4-k-m')!
 const resident = { ...model, contextWindow: 16_384, residentContextWindow: 16_384, residentBytes: 4 * GiB, residentVramBytes: 2 * GiB }
 
 describe('local resource plan', () => {
+  it('keeps a measured intermediate window when it fits without rounding up', () => {
+    const loaded = { ...resident, residentContextWindow: 6_144 }
+    expect(planLocalOllamaResources(loaded, 5_800, 12 * GiB, 32 * GiB).contextTokens).toBe(6_144)
+    expect(planLocalOllamaResources(loaded, 6_145, 12 * GiB, 32 * GiB).contextTokens).toBe(8_192)
+    expect(planLocalOllamaResources({ ...loaded, residentBytes: 0 }, 5_800, 12 * GiB, 32 * GiB).contextTokens).toBe(8_192)
+    expect(planLocalOllamaResources({ ...loaded, residentBytes: Infinity }, 5_800, 12 * GiB, 32 * GiB).contextTokens).toBe(8_192)
+  })
+
   it('reuses an admitted resident allocation without forcing GPU placement', () => {
     expect(planLocalOllamaResources(resident, 5000, 12 * GiB, 32 * GiB)).toEqual({
       contextTokens: 16_384, keepAlive: '30m',
