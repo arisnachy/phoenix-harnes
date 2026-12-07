@@ -178,6 +178,60 @@ export async function runFunctionalContextProbe(
   return last
 }
 
+/** Restore an exact-model measured allocation after smaller diagnostic probes.
+ * Re-admit only recorded safe CPU points using fresh incremental memory; never
+ * evict another resident model or treat an SSD as physical RAM. A failed
+ * restoration does not invalidate the historical calibration.
+ * @param model - Exact installed model.
+ * @param profile - Completed allocation calibration.
+ * @param signal - Manager lifecycle cancellation.
+ * @param io - Local memory, residency and guarded allocation operations.
+ * @returns Whether a larger measured allocation was confirmed.
+ */
+export async function restoreCalibratedResidency(
+  model: LocalModelCatalogEntry, profile: LocalContextCalibration, signal: AbortSignal, io: CalibrationIo,
+): Promise<boolean> {
+  if (model.backend !== 'ollama' || model.nativeContextWindow !== profile.nativeContext || signal.aborted) return false
+  const tag = comparableOllamaTag(model.ollamaModel)
+  const reserve = Math.max(2 * GiB, io.totalMemory() * 0.1)
+  const pressure = new AbortController()
+  const deadline = AbortSignal.any([signal, pressure.signal, AbortSignal.timeout(60_000)])
+  try {
+    const residents = await io.residency(deadline)
+    if ([...residents.keys()].some(name => name !== tag)) return false
+    const resident = residents.get(tag)
+    const current = resident?.residentContextWindow
+    const bytes = resident?.residentBytes
+    if (!positive(current) || !positive(bytes) || resident?.residentVramBytes !== 0) return false
+    const free = io.freeMemory()
+    if (!Number.isFinite(free) || free < reserve + 256 * 1024 ** 2) return false
+    const ceiling = Math.min(profile.safeContext, model.preferredContextWindow ?? profile.nativeContext)
+    const target = profile.samples.filter(sample => sample.context > current && sample.context <= ceiling
+      && sample.vramBytes === 0 && sample.freeRam >= reserve
+      && Math.max(0, sample.bytes - bytes) * 1.15 + 256 * 1024 ** 2 <= free - reserve)
+      .sort((a, b) => b.context - a.context)[0]
+    if (target === undefined) return false
+    // Recheck immediately before allocation, then monitor the live reserve.
+    if (io.freeMemory() < reserve + Math.max(0, target.bytes - bytes) * 1.15 + 256 * 1024 ** 2) return false
+    const watch = setInterval(() => {
+      if (io.freeMemory() < reserve) pressure.abort()
+    }, 250)
+    watch.unref()
+    try {
+      if (!await io.load(model.ollamaModel, target.context, deadline)) return false
+      deadline.throwIfAborted()
+      const after = await io.residency(deadline)
+      return ![...after.keys()].some(name => name !== tag)
+        && after.get(tag)?.residentContextWindow === target.context
+        && positive(after.get(tag)?.residentBytes) && io.freeMemory() >= reserve
+    } finally {
+      clearInterval(watch)
+    }
+  } catch {
+    return false
+  }
+}
+
 /** Find the highest aligned context within the current allocation budget.
  * @param native - Native context ceiling.
  * @param current - Verified resident context, or zero before a cold allocation.
@@ -360,5 +414,8 @@ export async function runContextCalibration(
     stopReason, checkedAt: new Date().toISOString() }
   if (io.workingProbe === undefined || signal.aborted) return profile
   const workingProbe = await runFunctionalContextProbe(model, profile, signal, io)
+  // Small functional probes must not leave a larger safe allocation stranded.
+  // Restoration is best effort and cannot turn a historical receipt into a live guarantee.
+  await restoreCalibratedResidency(model, profile, signal, io)
   return signal.aborted ? undefined : { ...profile, workingProbe, checkedAt: new Date().toISOString() }
 }
