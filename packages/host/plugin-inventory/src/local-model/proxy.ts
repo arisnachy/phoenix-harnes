@@ -1,4 +1,4 @@
-import { once } from 'node:events'
+import { addAbortListener, once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { freemem, totalmem } from 'node:os'
 import type { LocalContextNegotiation, LocalModelRuntimeManager } from './manager.js'
@@ -40,6 +40,7 @@ interface LocalProxyOptions {
   port?: number
   ollamaDeadlineMs?: number
   ggufDeadlineMs?: number
+  requestDeadlineMs?: number
   virtualCheckpointRoot?: string
   admission?: InferenceAdmission
   virtualMemory?: { freeBytes: () => number; reserveBytes: number; sampleMs: number }
@@ -164,6 +165,24 @@ function responseHeaders(source: Headers, target: ServerResponse): void {
       || name.toLowerCase() === 'connection') return
     target.setHeader(name, value)
   })
+}
+
+/**
+ * Stop waiting for a disconnected caller without cancelling the manager's
+ * shared startup. Another admitted request can wait on that same operation.
+ */
+async function waitForRuntimeStartup(manager: LocalModelRuntimeManager, signal: AbortSignal): Promise<string> {
+  signal.throwIfAborted()
+  const cancelled = Promise.withResolvers<never>()
+  const listener = addAbortListener(signal, () => {
+    const reason: unknown = signal.reason
+    cancelled.reject(reason instanceof Error ? reason : new DOMException('Local request cancelled', 'AbortError'))
+  })
+  try {
+    return await Promise.race([manager.ensureRunning(), cancelled.promise])
+  } finally {
+    listener[Symbol.dispose]()
+  }
 }
 
 async function forward(
@@ -329,14 +348,22 @@ async function forward(
     const document = isVirtualDocument ? parseLocalDocument(body, typeof checkpointKey === 'string') : undefined
     const reservationBytes = body?.byteLength ?? 0
     if (isVirtualDocument) body = undefined
+    const isOllama = selected.backend === 'ollama'
+    backendName = isOllama ? 'Ollama' : selected.backend === 'strata' ? 'Strata' : 'llama-server'
+    // Share one deadline across admission, cold launch, and inference.
+    const deadline = AbortSignal.timeout(options.requestDeadlineMs ?? LOCAL_REQUEST_MAX_MS)
+    const requestSignal = AbortSignal.any([clientClosed.signal, deadline])
     if (request.method === 'POST' && (route === '/chat/completions' || route === '/responses' || isVirtualDocument)) {
-      admission = await queue.acquire({
-        profile: { key: selected.id, reservationBytes },
-        signal: clientClosed.signal,
-      })
+      try {
+        admission = await queue.acquire({ profile: { key: selected.id, reservationBytes }, signal: requestSignal })
+      } catch (error) {
+        deadline.throwIfAborted()
+        throw error
+      }
     }
-    clientClosed.signal.throwIfAborted()
-    if (admission !== undefined) await manager.interruptAutomaticCalibration?.(clientClosed.signal)
+    requestSignal.throwIfAborted()
+    if (admission !== undefined) await manager.interruptAutomaticCalibration?.(requestSignal)
+    requestSignal.throwIfAborted()
     const admittedModelId = manager.snapshot().selectedModelId
     if (admittedModelId !== selected.id) {
       jsonResponse(response, 409, {
@@ -350,7 +377,8 @@ async function forward(
       return
     }
     releaseInference = manager.acquireInference?.(runtime.selectedModelId)
-    const backendBaseUrl = await manager.ensureRunning()
+    const backendBaseUrl = await waitForRuntimeStartup(manager, requestSignal)
+    requestSignal.throwIfAborted()
     if (response.destroyed) return
     // Starting a managed backend can await a download/process health check.
     // Re-read the selection before rewriting or forwarding so a concurrent
@@ -369,8 +397,6 @@ async function forward(
       return
     }
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
-    const isOllama = selected.backend === 'ollama'
-    backendName = isOllama ? 'Ollama' : selected.backend === 'strata' ? 'Strata' : 'llama-server'
     if (document !== undefined) {
       const currentModel = (): LocalModelCatalogEntry | undefined => {
         if (manager.snapshot().selectedModelId !== selected.id) return undefined
@@ -397,18 +423,17 @@ async function forward(
         readmit: async (signal) => {
           admission = await queue.acquire({ profile: { key: model.id, reservationBytes }, signal })
           await manager.interruptAutomaticCalibration?.(signal)
-          if (currentModel()?.id !== model.id || await manager.ensureRunning() !== backendBaseUrl) {
+          if (currentModel()?.id !== model.id || await waitForRuntimeStartup(manager, signal) !== backendBaseUrl) {
             throw new NativeOllamaChatError('Cambió el motor local durante la readmisión.', 409, 'virtual_admission_changed')
           }
           releaseInference = manager.acquireInference?.(model.id)
           await manager.refreshSelectedOllamaContext()
         },
       })
-      const measurement = await analyzeLocalDocument(document, model, backendBaseUrl, currentModel,
-        AbortSignal.any([clientClosed.signal, AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)]), {
-          ...(governor === undefined ? {} : { governor }),
-          ...(typeof checkpointKey !== 'string' || root === undefined ? {} : { checkpoint: { root, secret: checkpointKey } }),
-        })
+      const measurement = await analyzeLocalDocument(document, model, backendBaseUrl, currentModel, requestSignal, {
+        ...(governor === undefined ? {} : { governor }),
+        ...(typeof checkpointKey !== 'string' || root === undefined ? {} : { checkpoint: { root, secret: checkpointKey } }),
+      })
       if (!clientClosed.signal.aborted) jsonResponse(response, 200, measurement)
       return
     }
@@ -448,11 +473,7 @@ async function forward(
     }
     clearIdleTimer = () => { if (idleTimer !== undefined) clearTimeout(idleTimer) }
     markActivity()
-    const deadline = AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)
-    const signal = AbortSignal.any([
-      clientClosed.signal, deadline,
-      ...(idleMs === undefined ? [] : [streamIdle.signal]),
-    ])
+    const signal = idleMs === undefined ? requestSignal : AbortSignal.any([requestSignal, streamIdle.signal])
     const started = Date.now()
     const upstream = await fetch(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
@@ -494,7 +515,7 @@ async function forward(
           if (isOllama) response.setHeader('x-phoenix-local-first-byte-ms', String(Date.now() - started))
         }
         if (!response.write(Buffer.from(value))) {
-          await once(response, 'drain', { signal: clientClosed.signal })
+          await once(response, 'drain', { signal })
         }
       }
     } finally {

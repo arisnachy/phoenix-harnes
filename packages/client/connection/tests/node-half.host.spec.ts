@@ -15,12 +15,10 @@ import { RpcId, type ClientRequest } from '@phoenix-ai/dsh-host-apiproxy/api'
 import type { WebServer, WebRoute, WebUpgradeRoute } from '@phoenix-ai/dsh-host-webserver'
 import { API_PATH, apply, HOST_EVENTS_PATH, inject, MUX_EVENTS_PATH, type HostConnectionHandle } from '../src/index.ts'
 import { DEFAULT_MAX_REQUEST_BODY_BYTES } from '../src/http-bridge.ts'
-import { createWebConnectionRpc } from '../src/client/rpc.ts'
 import { WorkspaceId } from '@phoenix-ai/dsh-workspace'
 import { createFinixPrivateChat } from '../../../host/apiproxy/src/finix-private-chat.ts'
 import { JsonProactivityStore, ProactivityEngine } from '../../../hardness/adapters/src/proactivity-engine.ts'
 import { createFinixDelegateTool } from '../../../hardness/adapters/src/proactivity-tools.ts'
-import { connectPrivateFinix } from '../../ui-conversation/src/client/input/finix-private-channel.ts'
 
 /** Structural webServer fake recording both route registries. */
 function fakeHttpServer(
@@ -315,40 +313,38 @@ describe('connection node half', () => {
       const route = routes.find(entry => entry.path === '/finix')
       if (route === undefined) throw new Error('Private Finix route was not mounted')
       let remoteAddress = '127.0.0.1'
-      const transport = vi.fn(async (url: URL, init: RequestInit) => {
-        if (typeof init.body !== 'string') throw new Error('Missing serialized Finix request')
-        const request = fakeRawPost({
-          ...Object.fromEntries(new Headers(init.headers)),
+      const post = async (endpoint: string, payload: unknown) => {
+        const request = fakePost({
           host: '127.0.0.1:3080', origin: 'http://127.0.0.1:3080', 'sec-fetch-site': 'same-origin',
-        }, url.pathname, init.body)
+        }, '/finix/' + endpoint, { type: 'client-request', rpcId: 'finix-handoff-fixture', method: endpoint, payload })
         Object.assign(request, { socket: { remoteAddress, localAddress: '127.0.0.1' } })
         const reply = fakeResponse()
         await route.handler(request, reply.response)
-        if (reply.state.status === 200) {
-          expect(reply.state).toMatchObject({ headers: { 'cache-control': 'no-store' } })
-        }
-        if (reply.state.status === undefined || typeof reply.state.body !== 'string') {
-          throw new Error('Missing serialized Finix response')
-        }
-        return new Response(reply.state.body, { status: reply.state.status })
-      })
-      const rpc = createWebConnectionRpc(transport)
-      const client = connectPrivateFinix(() => ({ rpc }))
-      const rows = await client.handoffs?.(workspaceId, signal)
-      expect(rows).toHaveLength(1)
-      expect(transport).toHaveBeenCalledOnce()
-      const row = rows?.[0]
+        return reply.state
+      }
+      const read = async (endpoint: string, payload: unknown): Promise<unknown> => {
+        const reply = await post(endpoint, payload)
+        expect(reply).toMatchObject({ status: 200, headers: { 'cache-control': 'no-store' } })
+        if (typeof reply.body !== 'string') throw new Error('Missing serialized Finix response')
+        const envelope = JSON.parse(reply.body) as { rpcId: string; result: { ok: boolean; value: unknown } }
+        expect(envelope.rpcId).toBe('finix-handoff-fixture')
+        expect(envelope.result.ok).toBe(true)
+        return envelope.result.value
+      }
+      const listing = await read('handoffs', { workspaceId }) as { rows: Array<{ resultAt?: string; nextRunAt: string }> }
+      expect(listing.rows).toHaveLength(1)
+      const row = listing.rows[0]
       if (row?.resultAt === undefined) throw new Error('Missing durable Finix delivery revision')
       const { resultAt } = row
       expect(row).toEqual({ id: handoff.id, title: 'Revisión sintética', status: 'completed',
         nextRunAt: row.nextRunAt, resultAt })
-      await expect(client.handoffResult?.(workspaceId, handoff.id, resultAt, signal))
-        .resolves.toEqual({ text: resultText, truncated: false })
+      const resultQuery = { workspaceId, taskId: handoff.id, finishedAt: resultAt }
+      await expect(read('handoff-result', resultQuery)).resolves.toEqual({ text: resultText, truncated: false })
       remoteAddress = '192.0.2.5'
-      await expect(client.handoffResult?.(workspaceId, handoff.id, resultAt, signal)).rejects.toThrow('HTTP 403')
+      await expect(post('handoff-result', resultQuery)).resolves.toMatchObject({ status: 403 })
       remoteAddress = '127.0.0.1'
       ownsOrigin = false
-      await expect(client.handoffResult?.(workspaceId, handoff.id, resultAt, signal)).resolves.toBeUndefined()
+      await expect(read('handoff-result', resultQuery)).resolves.toBeNull()
       expect(open).not.toHaveBeenCalled()
       expect(execute).toHaveBeenCalledOnce()
     } finally {
