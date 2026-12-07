@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
+import { admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -44,9 +44,18 @@ describe('guarded mapped-weight recovery', () => {
   it('does not apply mapped runner options to another model', () => {
     const tag = 'fixture:mapped-probe'
     expect(mappedOllamaRunnerOptions(tag)).toEqual({})
-    expect(mappedOllamaRunnerOptions(tag, true)).toEqual({ use_mmap: true, num_batch: 64 })
+    expect(mappedOllamaRunnerOptions(tag, true)).toEqual({ use_mmap: true, num_batch: 16 })
     retainMappedOllamaRunner(tag)
-    expect(mappedOllamaRunnerOptions(tag)).toEqual({ use_mmap: true, num_batch: 64 })
+    expect(mappedOllamaRunnerOptions(tag)).toEqual({ use_mmap: true, num_batch: 16 })
     expect(mappedOllamaRunnerOptions('fixture:other')).toEqual({})
+  })
+})
+
+describe('cold memory recovery cooldown', () => {
+  it('does not repeat an unsuccessful cold load under unchanged pressure', () => {
+    expect(canRetryColdMemory(7.51 * GiB, 7.6 * GiB, 1000, 2000)).toBe(false)
+    expect(canRetryColdMemory(7.51 * GiB, 8.6 * GiB, 1000, 2000)).toBe(true)
+    expect(canRetryColdMemory(7.51 * GiB, 7.6 * GiB, 1000, 121000)).toBe(true)
+    expect(canRetryColdMemory(7.51 * GiB, NaN, 1000, 121000)).toBe(false)
   })
 })
