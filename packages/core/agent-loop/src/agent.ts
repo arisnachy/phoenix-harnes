@@ -175,9 +175,10 @@ export function renderAdaptiveLocalHarnessPrompt(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined,
   maxTokens: number | undefined, userText: string, fastConversation: boolean,
 ): string {
-  const nativeDiscovery = assembly.tools.some(tool => tool.name === 'tool_search')
-  if (!fastConversation && !nativeDiscovery && !hasFocusedPublicNavigation(assembly)
-    && contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow >= 32_768) {
+  // Discovery and conversational classification are not evidence of memory pressure.
+  // Prefer the exact same full assembled instructions used by cloud when they fit.
+  if (!hasFocusedPublicNavigation(assembly)
+    && contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow >= 4096) {
     const full = renderCacheFriendlyPrompt(assembly)
     const estimate = Math.ceil(tokenInputInventory(full, assembly.tools, messages).approximateInputTokens * 4 / 3.5)
     const output = Math.min(maxTokens ?? 2_048, Math.floor(contextWindow / 4))

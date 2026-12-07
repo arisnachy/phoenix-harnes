@@ -963,7 +963,7 @@ it('prioritizes the newly discovered schema over an older completed tool within 
 })
 
 
-it('projects the observed runtime and skill injection before admission while keeping authorization and discovery', () => {
+it('preserves fitting runtime and skill injection and projects only under actual context pressure', () => {
   const task = createUserMessage({ content: [{ type: 'text', text: 'puedes navegar en internet?' }], source: { kind: 'user' } })
   const sections = [
     { name: 'hardness:reality-context', text: 'environment '.repeat(780) },
@@ -981,7 +981,10 @@ it('projects the observed runtime and skill injection before admission while kee
   const wide = fitPhoenixLocalTextTurn(options, 131_072, 2048)
   expect(wide.options).toBe(options)
   expect(wide.compacted).toBe(false)
-  const fitted = fitPhoenixLocalTextTurn(options, 16384, 2048)
+  const medium = fitPhoenixLocalTextTurn(options, 24_576, 2048)
+  expect(medium.options).toBe(options)
+  expect(medium.compacted).toBe(false)
+  const fitted = fitPhoenixLocalTextTurn(options, 8192, 2048)
   expect(fitted.estimatedTokens).toBeLessThan(1500)
   expect(fitted.options.tools).toEqual(tools)
   const visible = JSON.stringify(fitted.options.messages.map(message => message.content))
