@@ -161,7 +161,10 @@ export function canTryMappedOllamaBootstrap(model: LocalModelCatalogEntry, free:
   return free >= reserve + GiB && commitHeadroom >= Math.ceil(model.sizeBytes * 1.15) + 2 * GiB
 }
 
+// Keep the smallest recovery batch across subsequent native calls. This
+// reduces scratch-buffer allocation, not the weight or context capacity.
 const mappedRunnerTags = new Set<string>()
+const MAPPED_RECOVERY_BATCH = 16
 
 /** Retain the exact runner options only after a successful mapped-weight probe.
  * @param tag - The exact Ollama model tag that passed the probe.
@@ -177,5 +180,19 @@ export function retainMappedOllamaRunner(tag: string): void {
  * @returns Native runner options; ordinary models retain their backend defaults.
  */
 export function mappedOllamaRunnerOptions(tag: string, probing = false): { use_mmap?: true; num_batch?: number } {
-  return probing || mappedRunnerTags.has(tag) ? { use_mmap: true, num_batch: 64 } : {}
+  return probing || mappedRunnerTags.has(tag) ? { use_mmap: true, num_batch: MAPPED_RECOVERY_BATCH } : {}
+}
+
+/** Decide when another cold attempt has materially different memory evidence.
+ * @param failedFreeBytes - Physical RAM available before the unsuccessful load.
+ * @param freeBytes - Current OS available RAM.
+ * @param failedAtMs - Timestamp of the failed attempt.
+ * @param nowMs - Current timestamp.
+ * @returns Whether the next bounded probe may run.
+ */
+export function canRetryColdMemory(failedFreeBytes: number, freeBytes: number, failedAtMs: number, nowMs: number): boolean {
+  if (![failedFreeBytes, freeBytes, failedAtMs, nowMs].every(Number.isFinite)) return false
+  // The previous probe is not proof of permanent incompatibility. Allow an
+  // immediate retry after materially improved headroom, or a periodic retry.
+  return freeBytes >= failedFreeBytes + GiB || nowMs - failedAtMs >= 120_000
 }
