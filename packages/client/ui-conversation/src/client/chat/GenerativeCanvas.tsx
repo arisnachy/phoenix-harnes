@@ -63,7 +63,7 @@ const text = (x: unknown, max = 240): x is string =>
 const optionalText = (x: unknown, max = 240): boolean =>
   x === undefined || text(x, max)
 const status = (x: unknown): boolean =>
-  x === undefined || ['positive', 'neutral', 'warning', 'negative', 'info'].includes(String(x))
+  x === undefined || (typeof x === 'string' && ['positive', 'neutral', 'warning', 'negative', 'info'].includes(x))
 const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
 const id = (x: unknown): x is string => typeof x === 'string' && /^[a-z][a-z0-9_-]{0,39}$/.test(x)
 const labels = (x: unknown, max: number): x is string[] =>
@@ -88,7 +88,7 @@ const optionalIcon = (value: unknown): boolean =>
 const optionalTone = (value: unknown): boolean => value === undefined || isPhoenixUiIconTone(value)
 const optionalHexColor = (value: unknown): boolean => value === undefined || isPhoenixUiHexColor(value)
 const statusCell = (value: unknown): ReactNode => {
-  const label = String(value ?? '')
+  const label = typeof value === 'string' ? value : ''
   const normalized = label.trim().toLocaleLowerCase()
   if (['normal','listo','conectado','activo','completado'].includes(normalized))
     return <PhoenixStatusPill label={label} tone="positive" />
@@ -107,7 +107,7 @@ function validateNode(value: unknown, depth: number, count: { n: number }, ids: 
     case 'animated_scene': return validateAnimatedScene(value)
     case 'group':
       return keys(value, ['type','layout','children'])
-        && (value.layout === undefined || ['column','row','grid'].includes(String(value.layout)))
+        && (value.layout === undefined || (typeof value.layout === 'string' && ['column','row','grid'].includes(value.layout)))
         && Array.isArray(value.children) && value.children.length <= 24
         && value.children.every(child => validateNode(child, depth + 1, count, ids))
     case 'text':
@@ -129,7 +129,8 @@ function validateNode(value: unknown, depth: number, count: { n: number }, ids: 
       return keys(value, ['type','name','subtitle','value','detail','badge','status','icon','iconTone','iconColor','image','source'])
         && text(value.name) && optionalText(value.subtitle) && optionalText(value.value)
         && optionalText(value.detail) && optionalText(value.badge, 80)
-        && status(value.status) && optionalIcon(value.icon) && optionalTone(value.iconTone) && optionalHexColor(value.iconColor) && optionalImage(value.image)
+        && status(value.status) && optionalIcon(value.icon)
+        && optionalTone(value.iconTone) && optionalHexColor(value.iconColor) && optionalImage(value.image)
         && (value.image === undefined ? value.source === undefined : text(value.source, 180))
     case 'image':
       return keys(value, ['type','src','alt','source','caption','fit'])
@@ -179,7 +180,7 @@ function validateNode(value: unknown, depth: number, count: { n: number }, ids: 
         || ids.has(value.id) || !text(value.label) || !Array.isArray(value.options)
         || value.options.length < 1 || value.options.length > 30
         || !value.options.every(o => text(o) || (isObject(o) && keys(o,['label','value']) && text(o.label) && text(o.value)))
-        || (value.value !== undefined && !value.options.some(o => typeof o === 'string' ? o === value.value : o.value === value.value))) return false
+        || (value.value !== undefined && !value.options.some(o => typeof o === 'string' ? o === value.value : isObject(o) && o.value === value.value))) return false
       ids.add(value.id)
       return true
     case 'toggle':
@@ -249,7 +250,7 @@ function collectFilters(nodes: readonly CanvasNode[], values: Values): TableFilt
   const result: TableFilter[] = []
   const visit = (node: CanvasNode): void => {
     if (node.type === 'group') node.children.forEach(visit)
-    else if (node.type === 'tabs') node.tabs.forEach(tab => tab.children.forEach(visit))
+    else if (node.type === 'tabs') node.tabs.forEach((tab) => { tab.children.forEach(visit) })
     else if (node.type === 'input' && /search|buscar|find|filtrar/i.test(node.id + ' ' + node.label)) {
       const term = String(values[node.id] ?? '').trim()
       if (term) result.push({ kind: 'search', term })
@@ -263,27 +264,31 @@ function collectFilters(nodes: readonly CanvasNode[], values: Values): TableFilt
 }
 
 function matchesTable(row: readonly string[], columns: readonly string[], filters: readonly TableFilter[]): boolean {
-  return filters.every(filter => {
+  return filters.every((filter) => {
     if (filter.kind === 'search') return row.some(cell => matchText(cell).includes(matchText(filter.term)))
     const columnIndex = columns.findIndex(column => matchText(column) === matchText(filter.label))
     // Unrelated selects (e.g. display options) must never hide table rows.
-    return columnIndex < 0 || matchText(row[columnIndex] ?? '').includes(matchText(filter.term))
+    if (columnIndex < 0) return true
+    const cell = matchText(row[columnIndex] ?? '')
+    const term = matchText(filter.term)
+    // An optional detail suffix is not part of the selected category.
+    return cell === term || cell.startsWith(`${term} · `)
   })
 }
 
-const isFilterButton = (node: Extract<CanvasNode,{type:'button'}>): boolean =>
+const isFilterButton = (node: Extract<CanvasNode,{ type: 'button' }>): boolean =>
   node.action === 'filter' || /^(aplicar filtros|apply filters|filtrar|filter)$/i.test(node.label.trim())
 function hasFilterButton(nodes: readonly CanvasNode[]): boolean {
   return nodes.some(node => node.type === 'button' ? isFilterButton(node)
     : node.type === 'group' ? hasFilterButton(node.children)
-    : node.type === 'tabs' ? node.tabs.some(tab => hasFilterButton(tab.children))
-    : false)
+      : node.type === 'tabs' ? node.tabs.some(tab => hasFilterButton(tab.children))
+        : false)
 }
 function initialValues(nodes: CanvasNode[]): Values {
   const values: Values = {}
   const walk = (node: CanvasNode): void => {
     if (node.type === 'group') node.children.forEach(walk)
-    else if (node.type === 'tabs') node.tabs.forEach(tab => tab.children.forEach(walk))
+    else if (node.type === 'tabs') node.tabs.forEach((tab) => { tab.children.forEach(walk) })
     else if (node.type === 'input') values[node.id] = node.value ?? ''
     else if (node.type === 'select') values[node.id] = node.value ?? node.options[0]?.value ?? ''
     else if (node.type === 'toggle') values[node.id] = node.value ?? false
@@ -308,7 +313,7 @@ function expandPrompt(prompt: string, values: Values): string {
 }
 
 function Tabs({ tabs, values, setValue, onAction, onFilter, filters }: {
-  tabs: Extract<CanvasNode,{type:'tabs'}>['tabs']
+  tabs: Extract<CanvasNode,{ type: 'tabs' }>['tabs']
   values: Values
   setValue: RendererProps['setValue']
   onAction?: CanvasAction | undefined
@@ -321,11 +326,13 @@ function Tabs({ tabs, values, setValue, onAction, onFilter, filters }: {
       <div className={css.tabStrip} role="tablist">
         {tabs.map((tab, i) => (
           <button key={i} type="button" role="tab" aria-selected={active === i}
-            className={active === i ? css.selected : ''} onClick={() => setActive(i)}>{tab.label}</button>
+            className={active === i ? css.selected : ''} onClick={() => { setActive(i) }}>{tab.label}</button>
         ))}
       </div>
       <div role="tabpanel" className={css.column}>
-        {tabs[active]?.children.map((node, i) => <Node key={i} node={node} values={values} setValue={setValue} onAction={onAction} onFilter={onFilter} filters={filters} />)}
+        {tabs[active]?.children.map((node, i) => <Node key={i} node={node}
+          values={values} setValue={setValue} onAction={onAction}
+          onFilter={onFilter} filters={filters} />)}
       </div>
     </div>
   )
@@ -342,7 +349,7 @@ function Node({ node, values, setValue, onAction, onFilter, filters }: RendererP
       if (allButtons && onAction !== undefined) {
         return <QuickReplyButtons buttons={node.children.map((child, index) => ({
           label: child.type === 'button' ? child.label : '', id: String(index),
-        }))} onSelect={id => {
+        }))} onSelect={(id) => {
           const item = node.children[Number(id)]
           if (item?.type !== 'button') return
           if (isFilterButton(item)) { onFilter(); return }
@@ -350,7 +357,9 @@ function Node({ node, values, setValue, onAction, onFilter, filters }: RendererP
         }} />
       }
       return <div className={node.layout === 'grid' ? css.grid : node.layout === 'row' ? css.row : css.column}>
-        {node.children.map((child, i) => <Node key={i} node={child} values={values} setValue={setValue} onAction={onAction} onFilter={onFilter} filters={filters} />)}
+        {node.children.map((child, i) => <Node key={i} node={child}
+          values={values} setValue={setValue} onAction={onAction}
+          onFilter={onFilter} filters={filters} />)}
       </div>
     }
     case 'heading': return <h4 className={css.heading}>{node.text}</h4>
@@ -372,7 +381,7 @@ function Node({ node, values, setValue, onAction, onFilter, filters }: RendererP
           <PhoenixUiIcon name={node.icon ?? choosePhoenixUiIcon(node.name,node.status)} size={23}
             tone={node.iconTone ?? choosePhoenixUiTone(node.name,node.status)} color={node.iconColor} label={node.name}/>
           {node.image && <img src={node.image} alt="" loading="lazy" referrerPolicy="no-referrer"
-            title={node.source} onError={event => { event.currentTarget.hidden = true }} />}
+            title={node.source} onError={(event) => { event.currentTarget.hidden = true }} />}
         </span>
         <span className={css.entityCopy}>
           <strong>{node.name}</strong>
@@ -389,14 +398,14 @@ function Node({ node, values, setValue, onAction, onFilter, filters }: RendererP
         <div className={css.mediaFrame} data-fit={node.fit ?? 'contain'}>
           <PhoenixUiIcon name="image" size={28} />
           <img src={node.src} alt={node.alt} loading="lazy" referrerPolicy="no-referrer"
-            onError={event => { event.currentTarget.hidden = true }} />
+            onError={(event) => { event.currentTarget.hidden = true }} />
         </div>
         <figcaption>{node.caption && <span>{node.caption} · </span>}<span>Fuente: {node.source}</span></figcaption>
       </figure>
     case 'alert':
       return <AlertBox type={node.status === 'positive' ? 'success'
         : node.status === 'negative' ? 'error'
-        : node.status === 'warning' ? 'warning' : 'info'} {...(node.title === undefined ? {} : { title: node.title })} message={node.message} />
+          : node.status === 'warning' ? 'warning' : 'info'} {...(node.title === undefined ? {} : { title: node.title })} message={node.message} />
     case 'timeline': return <Timeline {...(node.title === undefined ? {} : { title: node.title })} items={node.items} />
     case 'progress': {
       const max = node.max ?? 100
@@ -421,29 +430,33 @@ function Node({ node, values, setValue, onAction, onFilter, filters }: RendererP
       </div>
     }
     case 'forecast_chart':
-      return <ForecastFanChart title={node.title} unit={node.unit} points={node.points} {...(node.axis === undefined ? {} : { axis: node.axis })} />
+      return <ForecastFanChart title={node.title} unit={node.unit} points={node.points}
+        {...(node.axis === undefined ? {} : { axis: node.axis })} />
     case 'input':
       return <label className={css.field}>{node.label}<input type="text" maxLength={500}
         placeholder={node.placeholder} value={String(values[node.id] ?? '')}
-        onChange={event => setValue(node.id,event.target.value)} /></label>
+        onChange={(event) => { setValue(node.id, event.target.value) }} /></label>
     case 'select':
       return <label className={css.field}>{node.label}<select value={String(values[node.id] ?? '')}
-        onChange={event => setValue(node.id,event.target.value)}>{node.options.map(o =>
-        <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
+        onChange={(event) => { setValue(node.id, event.target.value) }}>{node.options.map(o =>
+          <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
     case 'toggle':
       return <label className={css.toggle}><input type="checkbox" checked={Boolean(values[node.id])}
-        onChange={event => setValue(node.id,event.target.checked)} />{node.label}</label>
+        onChange={(event) => { setValue(node.id, event.target.checked) }} />{node.label}</label>
     case 'slider':
       return <label className={css.field}>{node.label}: {String(values[node.id] ?? node.min)}
         <input type="range" min={node.min} max={node.max} step={node.step ?? 1}
           value={Number(values[node.id] ?? node.min)}
-          onChange={event => setValue(node.id,Number(event.target.value))} /></label>
+          onChange={(event) => { setValue(node.id, Number(event.target.value)) }} /></label>
     case 'button': {
       const localFilter = isFilterButton(node)
       return <button type="button" className={css.action}
         disabled={!localFilter && onAction === undefined}
         title={!localFilter && onAction === undefined ? 'Acción no disponible en esta conversación' : undefined}
-        onClick={() => localFilter ? onFilter() : onAction?.(expandPrompt(node.prompt, values), node.action === 'submit' ? 'submit' : 'draft')}>
+        onClick={() => {
+          if (localFilter) onFilter()
+          else onAction?.(expandPrompt(node.prompt, values), node.action === 'submit' ? 'submit' : 'draft')
+        }}>
         {node.label}
       </button>
     }
@@ -455,14 +468,17 @@ function Node({ node, values, setValue, onAction, onFilter, filters }: RendererP
 export function GenerativeCanvas({ spec, onAction }: { spec: CanvasSpec; onAction?: CanvasAction | undefined }): ReactNode {
   const [values, setValues] = useState<Values>(() => initialValues(spec.props.children))
   const [applied, setApplied] = useState<Values>(() => initialValues(spec.props.children))
-  const setValue = (key: string, value: string | number | boolean): void =>
+  const setValue = (key: string, value: string | number | boolean): void => {
     setValues(current => ({ ...current, [key]: value }))
-  const onFilter = (): void => setApplied({ ...values })
+  }
+  const onFilter = (): void =>{  setApplied({ ...values }) }
   const filters = collectFilters(spec.props.children, hasFilterButton(spec.props.children) ? applied : values)
   return <section className={css.canvas} data-generative-ui="ui_canvas">
     <header><h3>{spec.props.title}</h3>{spec.props.subtitle && <p>{spec.props.subtitle}</p>}</header>
     <div className={css.column}>
-      {spec.props.children.map((node,i) => <Node key={i} node={node} values={values} setValue={setValue} onAction={onAction} onFilter={onFilter} filters={filters} />)}
+      {spec.props.children.map((node,i) => <Node key={i} node={node}
+        values={values} setValue={setValue} onAction={onAction}
+        onFilter={onFilter} filters={filters} />)}
     </div>
   </section>
 }

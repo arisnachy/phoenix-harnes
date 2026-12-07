@@ -1,3 +1,6 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): git blob hashes
-2026-11-07-universal-source-aware-visual-entities.md: 64cfb412a2f93d34c90e4c242b7e5c72526fa245
-2026-11-07-universal-source-aware-visual-entities.zh.md: 6a8afd4f5edcffed92204e511af47f2cd21c2eec
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-07-universal-source-aware-visual-entities.md
+2026-11-07-universal-source-aware-visual-entities.md: bc8ad93fc750b9fe809b090f219b8d221a450d52
+2026-11-07-universal-source-aware-visual-entities.zh.md: 948441527a81b53f35042292cb3d5e44371f2450

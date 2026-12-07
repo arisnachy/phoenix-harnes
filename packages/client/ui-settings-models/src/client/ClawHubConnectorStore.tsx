@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ClawHubCatalogItem, ClawHubFamily, ClawHubState, OpenClawRoutingSnapshot, OpenClawRoutedTool, OpenClawGatewayCredentialState } from '@phoenix-ai/dsh-api-remotes/client'
 import type { ConnectorKey } from './connectors-locales.ts'
 import type { McpRegistryClient } from './AuthorizationPanel.tsx'
@@ -44,41 +44,50 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
   const [authorizationUrl, setAuthorizationUrl] = useState<string | null>(null)
   const [gatewayCredential, setGatewayCredential] = useState<OpenClawGatewayCredentialState | null>(null)
   const [gatewaySaving, setGatewaySaving] = useState(false)
-  const browse = registry?.clawHubCatalog
-  const readState = registry?.clawHubState
-  const installSkill = registry?.clawHubInstallSkill
-  const installPackage = registry?.clawHubInstallPackage
-  const prepareCli = registry?.prepareClawHubCli
-  const inspectTools = registry?.openClawPluginTools
-  const setRoutingPermission = registry?.setOpenClawPluginTool
-  const setPluginEnabled = registry?.setOpenClawPluginEnabled
-  const readGatewayCredential = registry?.openClawGatewayCredential
-  const saveGatewayCredential = registry?.configureOpenClawGatewayCredential
+  const { browse, readState, installSkill, installPackage, prepareCli, inspectTools,
+    setRoutingPermission, setPluginEnabled, readGatewayCredential, saveGatewayCredential } = useMemo(() => ({
+    browse: registry?.clawHubCatalog?.bind(registry),
+    readState: registry?.clawHubState?.bind(registry),
+    installSkill: registry?.clawHubInstallSkill?.bind(registry),
+    installPackage: registry?.clawHubInstallPackage?.bind(registry),
+    prepareCli: registry?.prepareClawHubCli?.bind(registry),
+    inspectTools: registry?.openClawPluginTools?.bind(registry),
+    setRoutingPermission: registry?.setOpenClawPluginTool?.bind(registry),
+    setPluginEnabled: registry?.setOpenClawPluginEnabled?.bind(registry),
+    readGatewayCredential: registry?.openClawGatewayCredential?.bind(registry),
+    saveGatewayCredential: registry?.configureOpenClawGatewayCredential?.bind(registry),
+  }), [registry])
 
   useEffect(() => {
-    if (readState === undefined) return
+    if (readState === undefined) {
+      setRuntime(null)
+      return
+    }
     let active = true
-    void readState().then(value => { if (active) setRuntime(value) }, () => { if (active) setRuntime(null) })
+    void readState().then((value) => { if (active) setRuntime(value) }, () => { if (active) setRuntime(null) })
     return () => { active = false }
   }, [readState, reload])
   useEffect(() => {
-    if (browse === undefined) return
-    let active = true
     setItems(null)
     setError(false)
+    if (browse === undefined) return
+    let active = true
     void browse({ family, query, officialOnly: official, limit }).then(
-      value => { if (active) setItems(value.items) },
+      (value) => { if (active) setItems(value.items) },
       () => { if (active) setError(true) },
     )
     return () => { active = false }
   }, [browse, family, query, official, limit, reload])
 
   useEffect(() => {
-    if (inspectTools === undefined) return
-    let active = true
     setRoutingError(false)
+    if (inspectTools === undefined) {
+      setRouting(null)
+      return
+    }
+    let active = true
     void inspectTools().then(
-      snapshot => { if (active) setRouting(snapshot) },
+      (snapshot) => { if (active) setRouting(snapshot) },
       () => { if (active) setRoutingError(true) },
     )
     return () => { active = false }
@@ -91,7 +100,7 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
     setRoutingError(false)
     void setRoutingPermission({ pluginId: tool.pluginId, toolName: tool.name,
       approved: !tool.approved }).then(
-      value => { setRouting(value) },
+      (value) => { setRouting(value) },
       () => { setRoutingError(true) },
     ).finally(() => { setRoutingBusy(null) })
   }
@@ -101,15 +110,18 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
     setPluginBusy(pluginId)
     setRoutingError(false)
     void setPluginEnabled({ pluginId, enabled }).then(
-      value => { setRouting(value); setRoutingRefresh(n => n + 1) },
+      (value) => { setRouting(value); setRoutingRefresh(n => n + 1) },
       () => { setRoutingError(true) },
     ).finally(() => { setPluginBusy(null) })
   }
 
   useEffect(() => {
-    if (readGatewayCredential === undefined) return
+    if (readGatewayCredential === undefined) {
+      setGatewayCredential(null)
+      return
+    }
     let active = true
-    void readGatewayCredential().then(value => {
+    void readGatewayCredential().then((value) => {
       if (active) setGatewayCredential(value)
     }, () => { if (active) setGatewayCredential(null) })
     return () => { active = false }
@@ -120,7 +132,7 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
     setGatewaySaving(true)
     setNotice('')
     void saveGatewayCredential({ auto: true }).then(
-      value => {
+      (value) => {
         setGatewayCredential(value)
         setAuthorizationUrl(value.authorizationUrl ?? null)
         setNotice(t(value.configured ? 'storeGatewayTokenSaved' : 'storeGatewayBrowserOnly'))
@@ -130,7 +142,7 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
     ).finally(() => { setGatewaySaving(false) })
   }
 
-  const fresh = (items ?? []).filter(item => !duplicate(item, connectedIds))
+  const fresh = (items ?? []).filter(item => item.installed || !duplicate(item, connectedIds))
     .sort((left, right) => Number(right.installed) - Number(left.installed))
   const hidden = (items?.length ?? 0) - fresh.length
   const familyLabel = (value: ClawHubFamily): string => value === 'skill'
@@ -146,8 +158,8 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
   }
 
   const installNative = (item: ClawHubCatalogItem): void => {
-    if (item.family === 'skill' || busy !== null || installPackage === undefined
-      || runtime?.openclaw !== 'available') return
+    if (item.family === 'skill' || item.installed || installedPlugins.includes(item.name)
+      || busy !== null || installPackage === undefined || runtime?.openclaw !== 'available') return
     setBusy(item.name)
     setNotice('')
     void installPackage({ name: item.name, family: item.family }).then(
@@ -166,7 +178,7 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
     setPreparing(true)
     setNotice('')
     void prepareCli().then(
-      value => { setRuntime(value); setNotice(t('storeCliRepairSuccess')); setReload(n => n + 1) },
+      (value) => { setRuntime(value); setNotice(t('storeCliRepairSuccess')); setReload(n => n + 1) },
       () => { setNotice(t('storeCliRepairError')); setReload(n => n + 1) },
     ).finally(() => { setPreparing(false) })
   }
@@ -202,13 +214,13 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
           ))}
         </div>
         <label className={css.safetyNote}>
-          <input type="checkbox" checked={official} onChange={e => { setOfficial(e.currentTarget.checked) }}/>
+          <input type="checkbox" checked={official} onChange={(e) => { setOfficial(e.currentTarget.checked) }}/>
           {' '}{t('storeOfficial')}
         </label>
       </div>
-      <form className={css.toolbar} onSubmit={event => { event.preventDefault(); setQuery(draft.trim()) }}>
+      <form className={css.toolbar} onSubmit={(event) => { event.preventDefault(); setQuery(draft.trim()) }}>
         <input className={css.search} type="search" maxLength={80} aria-label={t('storeSearch')}
-          placeholder={t('storeSearch')} value={draft} onChange={e => { setDraft(e.currentTarget.value) }} />
+          placeholder={t('storeSearch')} value={draft} onChange={(e) => { setDraft(e.currentTarget.value) }} />
         <button className={css.compactButton} type="submit">{t('storeSearchAction')}</button>
         <button className={css.compactButton} type="button" onClick={() => { setReload(n => n + 1) }}>
           {t('storeReload')}
@@ -239,9 +251,9 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
                 <div className={css.toolbar}>
                   <button className={css.compactButton} type="button"
                     disabled={busy !== null || installPackage === undefined
-                      || runtime?.openclaw !== 'available' || installedPlugins.includes(item.name)}
+                      || runtime?.openclaw !== 'available' || item.installed || installedPlugins.includes(item.name)}
                     onClick={() => { installNative(item) }}>
-                    {installedPlugins.includes(item.name) ? t('storeNativeInstalledStatus')
+                    {item.installed || installedPlugins.includes(item.name) ? t('storeNativeInstalledStatus')
                       : busy === item.name ? t('storeInstalling') : t('storeNativeInstall')}
                   </button>
                   {runtime?.openclaw !== 'available' ? (
@@ -275,7 +287,7 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
             <h3>{t('storeGatewayTokenTitle')}</h3>
             <p>{t('storeGatewayTokenHint')}</p>
           </div>
-          {authorizationUrl ? (
+          {saveGatewayCredential !== undefined && authorizationUrl ? (
             <a href={authorizationUrl} target="_blank" rel="noreferrer">
               {t('storeGatewayOpenUi')}
             </a>
@@ -312,23 +324,23 @@ export function ClawHubConnectorStore({ registry, t, connectedIds }: ClawHubConn
           ? <p className={css.safetyNote}>{t('storeRoutingMissingToken')}</p> : null}
         {routing !== null && routing.plugins.length > 0 ? (
           <>
-          <h4>{t('storeMyPlugins')}</h4>
-          <div className={css.presetGrid}>
-            {routing.plugins.map(plugin => (
-              <article key={plugin.id} className={css.presetCard}>
-                <strong className={css.presetName}>{plugin.id}</strong>
-                <small>{plugin.loaded ? t('storePluginLoaded')
-                  : plugin.enabled ? t('storePluginNeedsRuntime')
-                    : plugin.status === 'error' ? t('storePluginFailed') : t('storePluginDisabled')}</small>
-                <button className={css.compactButton} type="button"
-                  disabled={pluginBusy !== null || setPluginEnabled === undefined}
-                  onClick={() => { togglePlugin(plugin.id, !plugin.enabled) }}>
-                  {pluginBusy === plugin.id ? t('storeInstalling')
-                    : plugin.enabled ? t('storePluginDisable') : t('storePluginEnable')}
-                </button>
-              </article>
-            ))}
-          </div>
+            <h4>{t('storeMyPlugins')}</h4>
+            <div className={css.presetGrid}>
+              {routing.plugins.map(plugin => (
+                <article key={plugin.id} className={css.presetCard}>
+                  <strong className={css.presetName}>{plugin.id}</strong>
+                  <small>{plugin.loaded ? t('storePluginLoaded')
+                    : plugin.enabled ? t('storePluginNeedsRuntime')
+                      : plugin.status === 'error' ? t('storePluginFailed') : t('storePluginDisabled')}</small>
+                  <button className={css.compactButton} type="button"
+                    disabled={pluginBusy !== null || setPluginEnabled === undefined}
+                    onClick={() => { togglePlugin(plugin.id, !plugin.enabled) }}>
+                    {pluginBusy === plugin.id ? t('storeInstalling')
+                      : plugin.enabled ? t('storePluginDisable') : t('storePluginEnable')}
+                  </button>
+                </article>
+              ))}
+            </div>
           </>
         ) : null}
         {routing !== null && routing.tools.length === 0 ? <p>{t('storeRoutingEmpty')}</p> : null}

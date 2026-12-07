@@ -12,13 +12,20 @@ import { antigravityExecutable, antigravityInstalled, ensureAntigravityInstalled
 import { relayGoogleCliLogin } from './antigravity-login.ts'
 import { createAntigravityQuotaReader } from './antigravity-quota.ts'
 
+/** Legacy account-scoped route identifier retained for existing sessions. */
 export const GOOGLE_ACCOUNT_PROVIDER = 'google-account'
+/** Current native Google Antigravity CLI model route identifier. */
 export const ANTIGRAVITY_MODEL_PROVIDER = 'google-antigravity'
 
-/** The old and current selector IDs both execute the native CLI, never an API key. */
+/**
+ * The old and current selector IDs both execute the native CLI, never an API key.
+ * @param provider - Candidate provider identifier.
+ * @returns Whether the provider selects the native Google account CLI.
+ */
 export function isGoogleAccountRoute(provider: string | undefined): boolean {
   return provider === GOOGLE_ACCOUNT_PROVIDER || provider === ANTIGRAVITY_MODEL_PROVIDER
 }
+/** Credential key for the verified Google account session marker, not an API key. */
 export const GOOGLE_ACCOUNT_KEY = credentialKey('llm-pi-ai', GOOGLE_ACCOUNT_PROVIDER)
 
 const phoenixToolResponseSchema = JSON.stringify({
@@ -60,7 +67,7 @@ function decodePhoenixResponse(response: string): unknown {
     const finalText = final.text
     const prefix = text.slice(0, lastLine)
     const ui = [...prefix.matchAll(/\x60{3}generative-ui[ \t]*\r?\n([\s\S]*?)\x60{3}/gi)]
-      .filter(match => {
+      .filter((match) => {
         try {
           const value = JSON.parse(match[1] ?? '') as { component?: unknown; version?: unknown } | null
           return value?.version === 1 && typeof value.component === 'string'
@@ -88,7 +95,10 @@ export function assertGoogleAccountMode(): void {
   assertGoogleAccountSettings(config)
 }
 
-/** Account mode must not silently use a configured API billing provider. */
+/**
+ * Account mode must not silently use a configured API billing provider.
+ * @param config - Untrusted CLI settings; incompatible billing modes are rejected.
+ */
 export function assertGoogleAccountSettings(config: unknown): void {
   if (typeof config !== 'object' || config === null || Array.isArray(config)) {
     throw new LlmError('Configuración de Antigravity inválida; revisa settings.json.', 'GOOGLE_AUTH_MODE_UNKNOWN')
@@ -101,18 +111,32 @@ export function assertGoogleAccountSettings(config: unknown): void {
   }
 }
 
-/** Keep unrelated API credentials out of the account-only child process. */
+/**
+ * Keep unrelated API credentials out of the account-only child process.
+ * @param env - Source process environment.
+ * @returns Child environment with unrelated API and application credentials excluded.
+ */
 export function googleAccountEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'AGY_ADC_AUTH', 'GOOGLE_APPLICATION_CREDENTIALS'].includes(key.toUpperCase())))
 }
 
 
-/** Classify provider diagnostics without exposing arbitrary CLI output or credentials. */
+/**
+ * Classify provider diagnostics without exposing arbitrary CLI output or credentials.
+ * @param value - Untrusted diagnostic text from the CLI.
+ * @returns Whether the text indicates an authentication failure.
+ */
 export function isGoogleCliAuthFailure(value: string): boolean {
   return /api[ _-]?key|unauthenticated|authentication|sign[ -]?in|log[ -]?in|oauth|\b(?:401|403)\b/iu.test(value)
 }
 
-/** Send sensitive prompts through stdin, never process command arguments. */
+/**
+ * Send sensitive prompts through stdin, never process command arguments.
+ * @param args - Native CLI argument vector without prompt content.
+ * @param input - Prompt or protocol input sent through standard input.
+ * @param signal - Optional cancellation signal.
+ * @returns Captured CLI standard output.
+ */
 export function runGoogleCli(args: readonly string[], input = '', signal?: AbortSignal): Promise<string> {
   assertGoogleAccountMode()
   return new Promise((resolve, reject) => {
@@ -149,7 +173,8 @@ export function runGoogleCli(args: readonly string[], input = '', signal?: Abort
         pendingLine = lines.pop() ?? ''
         for (const line of lines) {
           try {
-            if (JSON.parse(line).event === 'result') {
+            const event: unknown = JSON.parse(line)
+            if (typeof event === 'object' && event !== null && 'event' in event && event.event === 'result') {
               terminalSeen = true
               child.stdin.end()
               break
@@ -163,10 +188,12 @@ export function runGoogleCli(args: readonly string[], input = '', signal?: Abort
       }
     })
     child.stderr.on('data', (data: string) => { errorText = (errorText + data).slice(-2000) })
-    child.on('error', () => finish(new LlmError(
-      'Instala Antigravity CLI y ejecuta agy para iniciar sesión con Google.',
-      'GOOGLE_CLI_MISSING',
-    )))
+    child.on('error', () => {
+      finish(new LlmError(
+        'Instala Antigravity CLI y ejecuta agy para iniciar sesión con Google.',
+        'GOOGLE_CLI_MISSING',
+      ))
+    })
     child.on('close', (code) => {
       if (signal?.aborted) finish(new LlmError('Google CLI cancelled', 'ABORTED'))
       else if (code !== 0) {
@@ -193,11 +220,16 @@ export function runGoogleCli(args: readonly string[], input = '', signal?: Abort
   })
 }
 
-/** Only advertise real Gemini slugs from the account-scoped CLI listing. */
+/**
+ * Only advertise real Gemini slugs from the account-scoped CLI listing.
+ * @param value - CLI model listing text.
+ * @returns Unique normalized Gemini model identifiers observed in the listing.
+ */
 export function parseGoogleModels(value: string): string[] {
   return [...new Set((value.match(/\bgemini-[a-z0-9][a-z0-9._-]*\b/giu) ?? []).map(id => id.toLowerCase()))]
 }
 
+/** Structured terminal CLI response with optional output, error and token usage. */
 export interface GoogleCliResult {
   status: string
   response?: string
@@ -205,6 +237,11 @@ export interface GoogleCliResult {
   usage?: { input_tokens?: number; output_tokens?: number; thinking_tokens?: number; cache_read_tokens?: number }
 }
 
+/**
+ * Extract the structured terminal result from stream-JSON output.
+ * @param value - CLI standard output containing newline-delimited protocol events.
+ * @returns Parsed terminal result; malformed or absent result is rejected.
+ */
 export function parseGoogleResult(value: string): GoogleCliResult {
   let result: GoogleCliResult | undefined
   for (const line of value.split(/\r?\n/u)) {
@@ -225,22 +262,30 @@ export function parseGoogleResult(value: string): GoogleCliResult {
   return result
 }
 
-/** Encode the documented stream-json user event, not a bare content string. */
+/**
+ * Encode the documented stream-json user event, not a bare content string.
+ * @param text - Nonempty prompt text.
+ * @returns Serialized stream-JSON user event followed by a newline.
+ */
 export function encodeGoogleUserEvent(text: string): string {
   if (text.trim() === '') throw new LlmError('Antigravity no recibió contenido de texto.', 'GOOGLE_CLI_EMPTY_INPUT')
   return JSON.stringify({ event: 'user', message: { content: [{ type: 'text', text }] } }) + '\n'
 }
 
-function isInternalContext(message: GenerateOptions['messages'][number]): boolean {
-  const sourceKind: string | undefined = message.source?.kind
-  return sourceKind === 'skill-catalog'
-    || (message.source?.kind === 'plugin' && message.source.plugin === '@phoenix-ai/dsh-system-prompt')
+function isInternalContext(source: unknown): boolean {
+  if (typeof source !== 'object' || source === null || !('kind' in source)) return false
+  return source.kind === 'skill-catalog'
+    || (source.kind === 'plugin' && 'plugin' in source && source.plugin === '@phoenix-ai/dsh-system-prompt')
 }
 
-/** Preserve the ordered transcript and put the actual latest turn at the end. */
+/**
+ * Preserve the ordered transcript and put the actual latest turn at the end.
+ * @param request - Model request with system context, ordered messages, tools and model identifier.
+ * @returns Prompt containing the ordered transcript and current actionable turn.
+ */
 export function buildPrompt(request: Pick<GenerateOptions, 'system' | 'messages' | 'tools' | 'model'>): string {
   const turns: string[] = []
-  const latest = request.messages.findLast(message => !isInternalContext(message))
+  const latest = request.messages.findLast(message => !isInternalContext(message.source))
   if (latest === undefined || latest.role !== 'user' || !latest.content.some(block => block.type === 'tool-result' || (block.type === 'text' && block.text.trim()))) {
     throw new LlmError('Antigravity no recibió un turno actual de usuario o herramienta.', 'GOOGLE_CLI_EMPTY_INPUT')
   }
@@ -270,7 +315,7 @@ export function buildPrompt(request: Pick<GenerateOptions, 'system' | 'messages'
     }
     const text = message.content.map(block => block.type === 'text' ? block.text : JSON.stringify(block)).join('\n')
     if (!text.trim()) continue
-    if (isInternalContext(message)) internalContext.push(text)
+    if (isInternalContext(message.source)) internalContext.push(text)
     else conversation.push(message.role.toUpperCase() + ':\n' + text)
   }
   if (conversation.length === 0) throw new LlmError('Antigravity no recibió mensajes de conversación.', 'GOOGLE_CLI_EMPTY_INPUT')
@@ -280,6 +325,7 @@ export function buildPrompt(request: Pick<GenerateOptions, 'system' | 'messages'
 
 }
 
+/** Native account-authenticated Antigravity adapter for PHOENIX model and tool requests. */
 export class GoogleAccountCliAdapter extends LlmAdapter {
   constructor(private readonly route: string = ANTIGRAVITY_MODEL_PROVIDER, private readonly execute = runGoogleCli) { super() }
 
@@ -292,6 +338,10 @@ export class GoogleAccountCliAdapter extends LlmAdapter {
       return slugs.map(id => ({ provider: this.route, id, name: 'Gemini · ' + id, inputModalities: ['text'] as const }))
     } catch { return [] }
   }
+  /**
+   * Stream the account CLI model response through the adapter protocol.
+   * @param request - Generation request, including model, provider, messages and cancellation.
+   */
   override async *stream(request: GenerateOptions): AsyncIterable<StreamChunk> {
     if (request.provider !== this.route || !/^gemini-[a-z0-9._-]+$/iu.test(request.model)) {
       throw new LlmError('Modelo Gemini no reconocido', 'INVALID_MODEL')
@@ -345,8 +395,7 @@ export class GoogleAccountCliAdapter extends LlmAdapter {
       } else throw new LlmError('Antigravity no devolvió una respuesta estructurada para PHOENIX.', 'GOOGLE_CLI_PROTOCOL')
     }
     if (calls !== undefined) {
-      for (let index = 0; index < calls.length; index += 1) {
-        const call = calls[index]!
+      for (const [index, call] of calls.entries()) {
         const id = CallId(randomUUID())
         yield { type: 'block-start', index, blockType: 'tool-call' }
         yield { type: 'tool-call-delta', index, id, name: call.name, argumentsDelta: call.arguments }
@@ -370,7 +419,10 @@ export class GoogleAccountCliAdapter extends LlmAdapter {
   }
 }
 
-/** Add Google account models and store only a verified account-session marker. */
+/**
+ * Add Google account models and store only a verified account-session marker.
+ * @param ctx - Host context containing model and credential services.
+ */
 export function registerGoogleAccountCli(ctx: Context): void {
   ctx.llm.registerAdapter([ANTIGRAVITY_MODEL_PROVIDER], new GoogleAccountCliAdapter(ANTIGRAVITY_MODEL_PROVIDER))
   // Preserve conversations saved using the temporary native route identifier.
@@ -418,7 +470,7 @@ export function registerGoogleAccountCli(ctx: Context): void {
         })
         await relayGoogleCliLogin(login, {
           signal: session.signal,
-          notify: notice => session.notify(notice),
+          notify: (notice) => { session.notify(notice) },
           prompt: prompt => session.prompt(prompt),
         })
         session.notify({ message: 'Comprobando automáticamente los modelos y la respuesta de tu cuenta…' })
@@ -430,7 +482,7 @@ export function registerGoogleAccountCli(ctx: Context): void {
           '--input-format', 'stream-json', '--output-format', 'stream-json', '--model', first, '--sandbox', '--mode', 'default', '--disable-slash-commands',
         ], test, session.signal))
         if (verified.response?.trim() !== challenge) throw new LlmError('Antigravity respondió, pero no confirmó la recepción exacta del mensaje de prueba.', 'AUTH_UNVERIFIED')
-        await authorized.credentials.modifyRecord(GOOGLE_ACCOUNT_KEY, async () => ({
+        await authorized.credentials.modifyRecord(GOOGLE_ACCOUNT_KEY, () => Promise.resolve({
           kind: 'grant', payload: { kind: 'native-cli-session-marker', verifiedAt: new Date().toISOString() },
         }))
         session.notify({ message: 'Cuenta verificada con una llamada real. OAuth sigue en el almacén seguro del sistema.' })

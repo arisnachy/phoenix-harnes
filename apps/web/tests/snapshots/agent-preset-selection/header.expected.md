@@ -1,11 +1,18 @@
-- navigation "Session hierarchy":
-  - button "Seeded turn" [disabled]
-  - text: /
-  - button "1 subagent":
-    - text: 1 subagent
+- banner:
+  - navigation "Session hierarchy":
+    - button "Seeded turn" [disabled]
+    - text: /
+    - button "1 subagent":
+      - text: 1 subagent
+      - img
+  - button "Session log":
+    - text: Session log
     - img
-- img
-- text: Minimal mode
-- button "Session log":
-  - text: Session log
   - img
+  - text: Minimal mode
+  - button "Tasks":
+    - text: Tasks
+    - img
+  - tablist:
+    - tab "Chat" [selected]
+    - tab "Trajectory"

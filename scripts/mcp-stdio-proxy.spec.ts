@@ -28,36 +28,14 @@ describe('PHOENIX MCP stdio proxy', () => {
     expect(Buffer.concat(output).toString()).toBe('phoenix-probe\n')
   })
 
-  it('preloads the EPIPE guard into Node MCP children', async () => {
-    const child = spawn(
-      process.execPath,
-      [
-        proxy,
-        process.execPath,
-        '-e',
-        "process.stdout.emit('error', Object.assign(new Error('broken pipe'), { code: 'EPIPE' }))",
-      ],
-      { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
-    )
-    child.stdout.resume()
-    const stderr: Buffer[] = []
-    child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
-    const [code] = await once(child, 'close') as [number | null]
-    expect(code).toBe(0)
-    expect(Buffer.concat(stderr).toString()).not.toContain('Unhandled')
-  })
-
-  it('preloads the EPIPE guard into descendants spawned by an MCP command', async () => {
-    const child = spawn(
-      process.execPath,
-      [
-        proxy,
-        process.execPath,
-        '-e',
-        "import { spawn } from 'node:child_process'; const nested = spawn(process.execPath, ['-e', `process.stdout.emit('error', Object.assign(new Error('broken pipe'), { code: 'EPIPE' }))`], { stdio: ['ignore', 'inherit', 'inherit'] }); nested.once('close', code => process.exit(code ?? 1))",
-      ],
-      { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
-    )
+  it.each([
+    ['Node MCP children', "process.stdout.emit('error', Object.assign(new Error('broken pipe'), { code: 'EPIPE' }))"],
+    ['descendants spawned by an MCP command', "import { spawn } from 'node:child_process'; const nested = spawn(process.execPath, ['-e', `process.stdout.emit('error', Object.assign(new Error('broken pipe'), { code: 'EPIPE' }))`], { stdio: ['ignore', 'inherit', 'inherit'] }); nested.once('close', code => process.exit(code ?? 1))"],
+  ])('preloads the EPIPE guard into %s', async (_target, program) => {
+    const child = spawn(process.execPath, [proxy, process.execPath, '-e', program], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    })
     child.stdout.resume()
     const stderr: Buffer[] = []
     child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))

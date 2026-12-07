@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/phoenix-gnosis.md
+phoenix-gnosis.md: 9c33b0414ec6005c0ebe142f5785cfdbac67738a
+phoenix-gnosis.zh.md: 7a362c04b3858e8312394ccc5c9e437fb7e16182

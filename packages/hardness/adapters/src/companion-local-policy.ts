@@ -70,8 +70,8 @@ export function companionCognitiveContext(plan: CognitiveWorkflowPlan): string {
  */
 export function companionWantsCognitiveReceipt(instruction: string): boolean {
   const text = instruction.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-  return /\b(motor(?:es)?|engines?|cognitiv\w*|hardness)\b/u.test(text)
-    || /\b(reasoningbank|reflexion|elephant.goldfish|superpowers|rlm|dspy|gepa|graphiti)\b/u.test(text)
+  return /\b(motor(?:es)?|engines?|cognitiv\w*|hardness|reasoningbank|reflexion|elephant.goldfish)\b/u.test(text)
+    || /\b(superpowers|rlm|dspy|gepa|graphiti)\b/u.test(text)
     || /\b(como (?:piensas|funcionas|razonas)|pasos? (?:que|sigues|haces)|how (?:you|do you) (?:think|work|reason))\b/u.test(text)
 }
 
@@ -130,9 +130,7 @@ export function companionEngineReceipts(events: readonly SessionEvent[]): readon
  * @returns Measured compiler outcome.
  */
 export async function companionCompilePlan(
-  plan: CognitiveWorkflowPlan,
-  agent: Agent,
-  signal: AbortSignal,
+  plan: CognitiveWorkflowPlan, agent: Agent, signal: AbortSignal,
 ): Promise<CompanionEngineReceipt> {
   const engine = 'phoenix_amplifier/compile'
   const began = performance.now()
@@ -193,7 +191,7 @@ export async function companionOperationalEngine(
     if (source === null || typeof source !== 'object') throw new Error('Invalid cognitive observation')
     const fields = source as Record<string, unknown>
     const counts = ['sampledEvents', 'retries', 'toolErrors', 'failedTurns', 'completedTurns', 'toolCalls', 'toolResults']
-      .flatMap(key => typeof fields[key] === 'number' && Number.isSafeInteger(fields[key]) && Number(fields[key]) >= 0
+      .flatMap(key => typeof fields[key] === 'number' && Number.isSafeInteger(fields[key]) && fields[key] >= 0
         ? [key + '=' + String(fields[key])] : [])
     const next = operation === 'assess' && typeof data.next === 'string'
       && ['diagnose-before-retry', 'inspect-then-propose-reversible-change', 'measure-resource-before-start', 'check-real-outcome', 'discover-available-capability'].includes(data.next)
@@ -236,7 +234,12 @@ export function companionGreeting(text: string): string | undefined {
   return undefined
 }
 
-/** Only fixed, actionable categories leave the host. Raw model errors may contain secrets. */
+/**
+ * Only fixed, actionable categories leave the host. Raw model errors may contain secrets.
+ * @param reason - Structured reason for the turn ending.
+ * @param evidence - Raw diagnostic text used only to choose a category.
+ * @returns A fixed user-facing explanation without raw diagnostic text.
+ */
 export function companionFailure(reason: string, evidence = ''): string {
   if (/local-model-disabled|phoenix local est[aá] apagado|local model (?:is )?disabled/i.test(evidence)) return 'Finix [LOCAL_DISABLED]: Phoenix Local está desactivado. Puedes habilitarlo en Configuración → Modelos; no utilizaré un proveedor externo sin autorización.'
   // The local gateway may preserve either the error type or only the HTTP message.

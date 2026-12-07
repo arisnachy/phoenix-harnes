@@ -18,16 +18,16 @@ const UNIVERSAL = new Map<string, string>([
 function localDay(now: Date, timeZone?: string): string {
   const parts = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: '2-digit', day: '2-digit',
     ...(timeZone === undefined ? {} : { timeZone }) }).formatToParts(now)
-  const part = (type: string) => parts.find(row => row.type === type)?.value ?? ''
-  return `${part('year')}-${part('month')}-${part('day')}`
+  const { year, month, day } = Object.fromEntries(parts.map(({ type, value }) => [type, value]))
+  return `${year}-${month}-${day}`
 }
 function occasion(profile: UserProfileSettings, today: string, holidays: readonly Holiday[]): Occasion | undefined {
-  if (!profile.consent.moments) return undefined
   const md = today.slice(-5)
   if (profile.dateOfBirth?.slice(-5) === md && profile.consent.dateOfBirth) return { label: 'Tu cumpleaños', kind: 'personal' }
   const saved = profile.specialDates?.find(row => row.date.slice(-5) === md)
   if (saved !== undefined) return { label: saved.label, kind: saved.solemn ? 'solemn' : 'personal' }
-  if (profile.countryCode === 'DO' && DOMINICAN.has(md)) return { label: DOMINICAN.get(md) ?? '', kind: 'patriotic' }
+  const dominican = profile.countryCode === 'DO' ? DOMINICAN.get(md) : undefined
+  if (dominican !== undefined) return { label: dominican, kind: 'patriotic' }
   const publicDay = holidays.find(row => row.date === today && row.countryCode === profile.countryCode)
   if (publicDay !== undefined) {
     const name = publicDay.localName || publicDay.name
@@ -51,8 +51,11 @@ export function MomentsAmbient(props: { scope: SettingsScope<UserProfileSettings
     const timer = setInterval(() => { setNow(new Date()) }, 60_000)
     return () => { clearInterval(timer) }
   }, [])
-  const country = profile?.consent.moments ? profile.countryCode : undefined
-  const year = now.getFullYear()
+  const activeProfile = profile?.consent.moments ? profile : undefined
+  const day = localDay(now, activeProfile?.momentsTimeZone)
+  const country = activeProfile?.countryCode
+  // The displayed occasion and the calendar lookup must use the same year.
+  const year = day.slice(0, 4)
   useEffect(() => {
     if (!country || !/^[A-Z]{2}$/.test(country)) { setHolidays([]); return }
     const controller = new AbortController()
@@ -72,11 +75,10 @@ export function MomentsAmbient(props: { scope: SettingsScope<UserProfileSettings
       }).catch(() => { if (!controller.signal.aborted) setHolidays([]) })
     return () => { controller.abort() }
   }, [country, year])
-  if (!profile?.consent.moments) return null
-  const day = localDay(now, profile.momentsTimeZone)
-  const moment = occasion(profile, day, holidays)
+  if (activeProfile === undefined) return null
+  const moment = occasion(activeProfile, day, holidays)
   if (moment === undefined) return null
-  const flag = profile.countryCode?.replace(/./g, letter => String.fromCodePoint(letter.charCodeAt(0) + 127397)) ?? '🏳️'
+  const flag = country?.replace(/./g, letter => String.fromCodePoint(letter.charCodeAt(0) + 127397)) ?? '🏳️'
   const emoji = moment.kind === 'personal' ? '🎂' : moment.kind === 'patriotic' ? flag : moment.kind === 'solemn' ? '🕯️'
     : moment.label === 'Halloween' ? '🎃' : moment.label === 'Navidad' ? '🎄' : '✨'
   const variant = variantFor(day, moment.label)

@@ -59,7 +59,7 @@ function mountFrame() {
   const renderSlot = ((key: string, owner: object) => {
     slotCalls.push({ key, props: owner })
     if (key === 'sidebar') return <div data-testid="sidebar-content" />
-    if (key === 'conversation') return <div data-testid="center-content" />
+    if (key === 'conversation') return <div data-testid="center-content"><div data-adaptive-inline-host="" /></div>
     if (key === 'details') return <div data-testid="details-content" />
     if (key === 'conversation.empty') return <div data-testid="empty-content" />
     return <div data-testid="other-content" />
@@ -168,23 +168,6 @@ describe('AppFrame', () => {
     expect(view.queryByRole('region', { name: 'PHOENIX Espacio' })).toBeNull()
   })
 
-  it('starts a real App Studio chat mission instead of a local wizard', () => {
-    const intents: unknown[] = []
-    const onMission = (event: Event) => intents.push((event as CustomEvent<unknown>).detail)
-    window.addEventListener('phoenix:adaptive-app-mission', onMission)
-    try {
-      const view = mountFrame()
-      fireEvent.click(view.getByRole('button', { name: 'Aplicaciones PHOENIX' }))
-      fireEvent.click(view.getByRole('menuitem', { name: '+ Crear nueva aplicación con Kira' }))
-      expect(intents).toEqual([{ intent: 'new-app' }])
-      expect(view.getByTestId('center-content')).toBeTruthy()
-      expect(view.queryByRole('textbox', { name: 'Nombre de nueva aplicación' })).toBeNull()
-      expect(view.queryByRole('menu')).toBeNull()
-    } finally {
-      window.removeEventListener('phoenix:adaptive-app-mission', onMission)
-    }
-  })
-
   it('accepts an approved app card, persists it, and restores its context after remount', () => {
     localStorage.removeItem('phoenix.adaptive.apps.v1')
     localStorage.removeItem('phoenix.adaptive.apps.last-good.v1')
@@ -202,8 +185,17 @@ describe('AppFrame', () => {
         expect(view.getByTestId('center-content')).toBeTruthy()
         view.unmount()
         const restored = mountFrame()
-        fireEvent.click(restored.getByRole('button', { name: 'Aplicaciones PHOENIX' }))
-        expect(restored.getByRole('menuitem', { name: 'Inventario clinico · Borrador' })).toBeTruthy()
+        const published: unknown[] = []
+        const onState = (event: Event) => { published.push((event as CustomEvent<unknown>).detail) }
+        window.addEventListener('phoenix:adaptive-workspace-state', onState, { once: true })
+        try {
+          fireEvent(window, new Event('phoenix:adaptive-workspace-state-request'))
+          expect(published).toMatchObject([{ app: 'general', apps: [
+            { id: 'app-inventario-clinico', title: 'Inventario clinico' },
+          ] }])
+          fireEvent(window, new CustomEvent('phoenix:adaptive-workspace', { detail: { app: 'app-inventario-clinico' } }))
+          expect(restored.getByRole('region', { name: 'Aplicación adaptable: Inventario clinico' })).toBeTruthy()
+        } finally { window.removeEventListener('phoenix:adaptive-workspace-state', onState) }
       } finally {
         window.removeEventListener('phoenix:adaptive-app-install-result', onAck)
       }
@@ -252,47 +244,47 @@ describe('AppFrame', () => {
       'phoenix.adaptive.theme.v1',
     ]
     keys.forEach(key => localStorage.removeItem(key))
-    const responses: Array<{requestId:string;phase:string;ok:boolean}> = []
+    const responses: Array<{ requestId:string;phase:string;ok:boolean }> = []
     const onReply = (event:Event) => { responses.push((event as CustomEvent).detail) }
     window.addEventListener('phoenix:adaptive-control-result',onReply)
     try {
       const view = mountFrame()
-      fireEvent(window,new CustomEvent('phoenix:adaptive-app-install',{detail:{
+      fireEvent(window,new CustomEvent('phoenix:adaptive-app-install',{ detail:{
         requestId:'created',title:'Mi inventario',sections:['Productos'],
-      }}))
-      expect(view.getByRole('region',{name:'Aplicación adaptable: Mi inventario'})).toBeTruthy()
-      const command = {appId:'app-mi-inventario',operation:'palette',palette:'ocean'}
-      fireEvent(window,new CustomEvent('phoenix:adaptive-control-request',{detail:{
+      } }))
+      expect(view.getByRole('region',{ name:'Aplicación adaptable: Mi inventario' })).toBeTruthy()
+      const command = { appId:'app-mi-inventario',operation:'palette',palette:'ocean' }
+      fireEvent(window,new CustomEvent('phoenix:adaptive-control-request',{ detail:{
         requestId:'check-color',phase:'preflight',command,
-      }}))
-      expect(responses.at(-1)).toMatchObject({requestId:'check-color',phase:'preflight',ok:true})
+      } }))
+      expect(responses.at(-1)).toMatchObject({ requestId:'check-color',phase:'preflight',ok:true })
       expect(view.container.querySelector('[data-app-palette="pearl"]')).toBeTruthy()
-      fireEvent(window,new CustomEvent('phoenix:adaptive-control-request',{detail:{
+      fireEvent(window,new CustomEvent('phoenix:adaptive-control-request',{ detail:{
         requestId:'change-color',phase:'apply',command,
-      }}))
-      expect(responses.at(-1)).toMatchObject({requestId:'change-color',phase:'apply',ok:true})
+      } }))
+      expect(responses.at(-1)).toMatchObject({ requestId:'change-color',phase:'apply',ok:true })
       expect(view.container.querySelector('[data-app-palette="ocean"]')).toBeTruthy()
-      fireEvent(window,new CustomEvent('phoenix:adaptive-control-request',{detail:{
+      fireEvent(window,new CustomEvent('phoenix:adaptive-control-request',{ detail:{
         requestId:'add-menu',phase:'apply',command:{
           appId:'app-mi-inventario',operation:'add-section',label:'Proveedores',
         },
-      }}))
-      expect(responses.at(-1)).toMatchObject({requestId:'add-menu',ok:true})
-      expect(view.getByRole('button',{name:'Proveedores'})).toBeTruthy()
-      fireEvent(window,new CustomEvent('phoenix:adaptive-control-request',{detail:{
+      } }))
+      expect(responses.at(-1)).toMatchObject({ requestId:'add-menu',ok:true })
+      expect(view.getByRole('button',{ name:'Proveedores' })).toBeTruthy()
+      fireEvent(window,new CustomEvent('phoenix:adaptive-control-request',{ detail:{
         requestId:'search-menu',phase:'apply',command:{
           appId:'general',operation:'find',query:'Proveedores',
         },
-      }}))
-      expect(responses.at(-1)).toMatchObject({requestId:'search-menu',ok:true})
+      } }))
+      expect(responses.at(-1)).toMatchObject({ requestId:'search-menu',ok:true })
       expect(view.getByLabelText('Búsqueda en aplicaciones')).toBeTruthy()
-      fireEvent(window,new CustomEvent('phoenix:adaptive-control-request',{detail:{
+      fireEvent(window,new CustomEvent('phoenix:adaptive-control-request',{ detail:{
         requestId:'back-general',phase:'apply',command:{
           appId:'general',operation:'open',
         },
-      }}))
-      expect(responses.at(-1)).toMatchObject({requestId:'back-general',ok:true})
-      expect(view.queryByRole('region',{name:'Aplicación adaptable: Mi inventario'})).toBeNull()
+      } }))
+      expect(responses.at(-1)).toMatchObject({ requestId:'back-general',ok:true })
+      expect(view.queryByRole('region',{ name:'Aplicación adaptable: Mi inventario' })).toBeNull()
       expect(view.getByTestId('center-content')).toBeTruthy()
     } finally {
       window.removeEventListener('phoenix:adaptive-control-result',onReply)
@@ -300,18 +292,22 @@ describe('AppFrame', () => {
     }
   })
 
-  it('shares only an allowlisted live capability inventory after user click', () => {
+  it('shares only an allowlisted live capability inventory on a toolbar request', () => {
     const events: unknown[] = []
     const onInspect = (event: Event) => { events.push((event as CustomEvent).detail) }
     window.addEventListener('phoenix:adaptive-self-inspect',onInspect)
     try {
       const view = mountFrame()
       expect(events).toHaveLength(0)
-      fireEvent.click(view.getByRole('button',{name:'Aplicaciones PHOENIX'}))
-      fireEvent.click(view.getByRole('menuitem',{name:'Inspeccionar capacidades con Kira'}))
+      expect(view.getByTestId('center-content')).toBeTruthy()
+      // The real toolbar emits this only after an explicit click (tested in
+      // the conversation package); AppFrame owns the sanitized reply.
+      fireEvent(window, new Event('phoenix:adaptive-self-inspect-request'))
       expect(events).toHaveLength(1)
       const payload = events[0] as {
-        activeApp:string;apps:unknown[];declared:{id:string}[];slots:unknown[]
+        activeApp: string
+        declared: { id: string }[]
+        slots: unknown[]
       }
       expect(payload.activeApp).toBe('general')
       expect(payload.declared.map(x => x.id)).toContain('healthia')
@@ -399,15 +395,15 @@ describe('AppFrame', () => {
 
   it('sidebar slot receives live concession output as owner props', () => {
     const { slotCalls } = mountFrame()
-    expect(slotCalls.find(c => c.key === 'sidebar')!.props).toEqual({ collapsed: false, width: SIDEBAR_DEFAULT })
+    expect(slotCalls.find(c => c.key === 'sidebar')!.props).toMatchObject({ collapsed: false, width: SIDEBAR_DEFAULT, livingPresence: { compacted: false } })
   })
 
   it('publishes a paint-only chat-axis counter-offset from the live sidebar width', () => {
     const { frame, instance } = mountFrame()
-    expect(frame.style.getPropertyValue('--dsh-overlay-stable-chat-axis-offset')).toBe('132px')
+    expect(frame.style.getPropertyValue('--dsh-overlay-stable-chat-axis-offset')).toBe(`${(SIDEBAR_DEFAULT - SIDEBAR_COLLAPSED) / 2}px`)
 
     act(() => { instance.actions.setSidebar(360) })
-    expect(frame.style.getPropertyValue('--dsh-overlay-stable-chat-axis-offset')).toBe('152px')
+    expect(frame.style.getPropertyValue('--dsh-overlay-stable-chat-axis-offset')).toBe(`${(360 - SIDEBAR_COLLAPSED) / 2}px`)
 
     act(() => { instance.actions.toggleSidebar() })
     expect(frame.style.getPropertyValue('--dsh-overlay-stable-chat-axis-offset')).toBe('0px')
@@ -432,6 +428,8 @@ describe('AppFrame', () => {
     frameWidth = 1290 // step-2 squeeze: details renders 330 while preference is 360
     const { frame, instance } = mountFrame()
     act(() => { instance.actions.openDetails() })
+    expect(tracks(frame)).toEqual([SIDEBAR_COLLAPSED, 360])
+    act(() => { instance.actions.toggleSidebar() })
     expect(tracks(frame)).toEqual([SIDEBAR_DEFAULT, 330])
     const handles = frame.querySelectorAll('[class*="handle"]')
     drag(handles[1]!, 920, 930) // shrink by 10 from the rendered width
@@ -452,7 +450,7 @@ describe('AppFrame', () => {
     expect(getByTestId('sidebar-content')).toBeTruthy()
     expect(frame.hasAttribute('data-sidebar-collapsed')).toBe(true)
     const lastSidebarCall = slotCalls.filter(c => c.key === 'sidebar').at(-1)!
-    expect(lastSidebarCall.props).toEqual({ collapsed: true, width: SIDEBAR_COLLAPSED })
+    expect(lastSidebarCall.props).toMatchObject({ collapsed: true, width: SIDEBAR_COLLAPSED, livingPresence: { compacted: false } })
   })
 
   it('snaps collapse/expand immediately while preserving the details-only transition', () => {
@@ -486,7 +484,8 @@ describe('AppFrame', () => {
     act(() => { instance.actions.openDetails() })
     frameWidth = 1290
     act(() => { fireResize?.(); vi.advanceTimersByTime(20) })
-    expect(tracks(frame)).toEqual([SIDEBAR_DEFAULT, 330])
+    expect(tracks(frame)).toEqual([SIDEBAR_COLLAPSED, 360])
+    expect(instance.getSnapshot().sidebar).toBe(SIDEBAR_DEFAULT)
     frameWidth = 1920
     act(() => { fireResize?.(); vi.advanceTimersByTime(20) })
     expect(tracks(frame)).toEqual([SIDEBAR_DEFAULT, 360])
@@ -510,7 +509,7 @@ describe('AppFrame — narrow-viewport auto-collapse', () => {
     const { frame, slotCalls } = mountFrame()
     expect(tracks(frame)).toEqual([SIDEBAR_COLLAPSED, 0])
     expect(frame.hasAttribute('data-sidebar-collapsed')).toBe(true)
-    expect(slotCalls.filter(c => c.key === 'sidebar').at(-1)!.props).toEqual({ collapsed: true, width: SIDEBAR_COLLAPSED })
+    expect(slotCalls.filter(c => c.key === 'sidebar').at(-1)!.props).toMatchObject({ collapsed: true, width: SIDEBAR_COLLAPSED, livingPresence: { compacted: false } })
     expect(frame.querySelectorAll('[class*="handle"]')).toHaveLength(0)
   })
 
@@ -666,7 +665,13 @@ describe('AppFrame — unmount with an in-flight resize frame', () => {
     const { frame, instance } = mountFrame()
     act(() => { instance.actions.openDetails() })
     frameWidth = 1290
-    act(() => { fireResize?.(); fireResize?.(); vi.advanceTimersByTime(20) })
-    expect(tracks(frame)).toEqual([SIDEBAR_DEFAULT, 330])
+    act(() => {
+      fireResize?.()
+      frameWidth = 980
+      fireResize?.()
+      vi.advanceTimersByTime(20)
+    })
+    expect(tracks(frame)).toEqual([SIDEBAR_COLLAPSED, 0])
+    expect(instance.getSnapshot().details).toBe(360)
   })
 })

@@ -30,12 +30,25 @@ export interface TurnProgress {
   readonly startedAt?: number
 }
 
-/** Detect real creation/editing tools, not image search, read, or upload. */
+const IMAGE_CREATION_OBJECT = String.raw`(?:images?|photos?|pictures?|illustrations?|im[aá]genes?)\b`
+const IMAGE_CREATION_ACTION = 'generate|generar|create|crear|render|edit|editar|upscale|transform|draw|dibujar'
+const IMAGE_ACTION_FIRST = new RegExp(String.raw`\b(?:${IMAGE_CREATION_ACTION})\s+(?:an?\s+)?${IMAGE_CREATION_OBJECT}`, 'u')
+const IMAGE_OBJECT_FIRST = new RegExp(
+  String.raw`\b(?:images?|photos?|pictures?|im[aá]genes?)\s+`
+  + String.raw`(?:gen|generation|generator|generate|generar|render|create|creation|edit|editing|upscale|transform)\b`,
+  'u',
+)
+
+/**
+ * Detect tools for image creation or editing, not search, read, or upload.
+ * @param name - Tool identifier reported by the runtime.
+ * @returns Whether the identifier represents image generation or editing.
+ */
 export function isImageGenerationTool(name: string): boolean {
   const normalized = name.toLowerCase().replace(/[_.:/-]+/gu, ' ').replace(/\s+/gu, ' ').trim()
   return /\b(?:text2im|img2img|imagegen|image2image|dall\s*e|imagen)\b/u.test(normalized)
-    || /\b(?:generate|generar|create|crear|render|edit|editar|upscale|transform|draw|dibujar)\s+(?:an?\s+)?(?:images?|photos?|pictures?|illustrations?|im[aá]genes?)\b/u.test(normalized)
-    || /\b(?:images?|photos?|pictures?|im[aá]genes?)\s+(?:gen|generation|generator|generate|generar|render|create|creation|edit|editing|upscale|transform)\b/u.test(normalized)
+    || IMAGE_ACTION_FIRST.test(normalized)
+    || IMAGE_OBJECT_FIRST.test(normalized)
 }
 
 const TOOL_ACTIVITY_MATCHERS: readonly (readonly [TurnActivity, RegExp])[] = [

@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
-
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionId, SessionListState, SessionSummary } from '@phoenix-ai/dsh-client-runtime/client'
@@ -384,21 +382,16 @@ describe('individual KIRA portrait assets', () => {
   })
 
   it('renders the individual portrait while keeping live phase data for animation', () => {
-    const ready: ReactElement<Record<string, unknown> & { children?: ReactNode }> = ModelActivityAvatar({ kind: 'argo', activity: undefined, running: false, pending: false, ready: true, variant: 'card' })
-    const live: ReactElement<Record<string, unknown> & { children?: ReactNode }> = ModelActivityAvatar({
-      kind: 'atlas', activity: { model: 'gpt-5.6-luna', phase: 'running-tools' }, running: true, pending: false, variant: 'card',
-    })
-    const readyChildren = Children.toArray(ready.props.children).filter(isValidElement<Record<string, unknown>>)
-    const liveChildren = Children.toArray(live.props.children).filter(isValidElement<Record<string, unknown>>)
-    const readyPortrait = readyChildren.find((child: { props?: Record<string, unknown> }) => child?.props?.['data-agent-portrait-image'] === true)
-    const livePortrait = liveChildren.find((child: { props?: Record<string, unknown> }) => child?.props?.['data-agent-portrait-image'] === true)
-
-    expect(ready.props).toMatchObject({ 'data-avatar': 'argo', 'data-phase': 'idle', 'data-state': 'ready' })
-    expect(readyPortrait?.type).toBe('img')
-    expect(readyPortrait?.props?.src).toBe(portraitSrcForKind('argo'))
-    expect(live.props).toMatchObject({ 'data-avatar': 'atlas', 'data-phase': 'running-tools', 'data-state': 'running' })
-    expect(livePortrait?.type).toBe('img')
-    expect(livePortrait?.props?.src).toBe(portraitSrcForKind('atlas'))
+    const { container } = render(<>
+      <ModelActivityAvatar kind="argo" activity={undefined} running={false} pending={false} ready variant="card" />
+      <ModelActivityAvatar kind="atlas" activity={{ model: 'gpt-5.6-luna', phase: 'running-tools' }} running pending={false} variant="card" />
+    </>)
+    const ready = container.querySelector<HTMLElement>('[data-avatar="argo"]')
+    const live = container.querySelector<HTMLElement>('[data-avatar="atlas"]')
+    expect(ready?.dataset).toMatchObject({ phase: 'idle', state: 'ready' })
+    expect(ready?.querySelector('img[data-agent-portrait-image]')?.getAttribute('src')).toBe(portraitSrcForKind('argo'))
+    expect(live?.dataset).toMatchObject({ phase: 'running-tools', state: 'running' })
+    expect(live?.querySelector('img[data-agent-portrait-image]')?.getAttribute('src')).toBe(portraitSrcForKind('atlas'))
   })
 })
 

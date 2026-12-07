@@ -3197,6 +3197,15 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
       if (channel !== '/api') {
         return Promise.reject(new Error(`fixture connection RPC channel ${JSON.stringify(channel)} is unavailable`))
       }
+      // The fixture has no dynamically installed Cordis packages or host-side
+      // inspect queries. Match the host's read and manifest acknowledgement
+      // contracts without pretending to execute lifecycle or inspect actions.
+      if (endpoint === 'dynamicCordisRunner/inventory') {
+        return Promise.resolve({ ok: true, value: [] })
+      }
+      if (endpoint === 'dynamicCordisRunner/syncInspectManifest') {
+        return Promise.resolve({ ok: true, value: null })
+      }
       // The assembled voice lane uses the same Remote surface as production,
       // but captures calls in memory so the test can prove when native speech
       // was requested. Keep this branch opt-in: ordinary fixture journeys do

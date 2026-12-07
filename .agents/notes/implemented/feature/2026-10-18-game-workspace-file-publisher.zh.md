@@ -1,4 +1,4 @@
-# Agent Note：Game Studio 直接发布工作目录内生成的 HTML
+# Agent Note: Game Studio 直接发布工作目录内生成的 HTML
 
 Status: implemented
 
@@ -13,6 +13,10 @@ Phoenix 能发现 Game Studio 技能，但发布工具要求 Kira 在模型工�
 在现有 `phoenix_game` 工具中加入可选的 `file_path` 输入，与内联 `html` 二选一。文件必须是代理自身真实工作目录下的普通 `.html`，大小不得超过 16 MiB。拒绝符号链接逃逸、外部路径、URL、缺失文件、缺失工作目录和含糊的双输入。发布器只读取一次文件，执行现有清单绑定与校验，并将通过验证的完整 HTML 保存在调用结果中，避免之后的文件修改改变聊天里的作品。
 
 小型游戏仍可使用原来的内联 `html`。Game Studio 技能要求 Kira 自行编写、校验并发布工作目录中的源文件，不需要用户了解工具名或文件路径。
+
+## Alternatives considered
+
+要求 Kira 在工具参数中重新传入完整游戏 HTML 不符合预期，因为大型程序和捆绑资源会令调用昂贵，即使源文件已经在工作目录中生成。完全删除现有内联输入也不合适，小型游戏仍可使用它。
 
 ## Tests and evidence
 

@@ -2,11 +2,15 @@
 import { defineTool, ToolArgsError, type JsonValue, type ToolDefinition } from '@phoenix-ai/dsh-tools'
 import { searchEuropePmc, type ScholarlyRecord } from './scholarly.ts'
 
+/** The fixed allowlist of bibliographic providers supported by the federated search. */
 export const FEDERATED_SOURCES = ['europepmc', 'crossref', 'openalex', 'datacite', 'semanticscholar'] as const
+/** A provider ID accepted by the federated search. */
 export type FederatedSource = typeof FEDERATED_SOURCES[number]
+/** Bibliographic metadata with the providers that supplied a matching record. */
 export interface FederatedRecord extends ScholarlyRecord {
   providers: string[]
 }
+/** Bounded metadata from the search with access outcomes reported per provider. */
 export interface FederatedResponse {
   state: 'ok' | 'partial' | 'empty' | 'unavailable'
   retrievedAt: string
@@ -48,14 +52,19 @@ const createRecord = (source: string, titleValue: unknown, authors: string, pubY
     source,
   }
 }
-/** Each adapter only projects provider-supplied fields; absent metadata stays absent. */
+/**
+ * Project provider-supplied fields without filling in missing metadata.
+ * @param source - Provider that supplied the payload; Europe PMC uses a separate adapter.
+ * @param payload - Untrusted decoded provider response.
+ * @returns Usable bibliographic records with a title and an eligible citation link.
+ */
 export function projectFederatedRecords(source: Exclude<FederatedSource, 'europepmc'>, payload: unknown): ScholarlyRecord[] {
   const root = row(payload)
   const records: ScholarlyRecord[] = []
   if (source === 'crossref') {
     for (const item of list(row(root.message).items)) {
       const x = row(item)
-      const authors = list(x.author).map(a => { const p = row(a); return clean([p.given, p.family].filter(v => typeof v === 'string').join(' ')) }).filter(Boolean).join('; ')
+      const authors = list(x.author).map((a) => { const p = row(a); return clean([p.given, p.family].filter(v => typeof v === 'string').join(' ')) }).filter(Boolean).join('; ')
       const parts = first(row(x.published)['date-parts'])
       const pubYear = first(parts)
       const out = createRecord('Crossref', first(x.title), authors, pubYear, first(x['container-title']), x.DOI, '', '')
@@ -133,7 +142,15 @@ async function requestRecords(source: FederatedSource, query: string, limit: num
   if (raw.length > 900_000) throw new Error('response exceeds size budget')
   return projectFederatedRecords(source, JSON.parse(raw) as unknown)
 }
-/** Federate provider search concurrently; do not swallow individual outages or invent references. */
+/**
+ * Search approved bibliographic providers concurrently and report individual outages.
+ * @param query - Bibliographic search text; leading and trailing whitespace is removed for requests.
+ * @param sources - Approved provider IDs to search; duplicates are queried once.
+ * @param perSource - Requested records per provider, between 1 and 15.
+ * @param signal - Optional caller cancellation, combined with the search deadline.
+ * @param fetcher - HTTP transport for provider calls; defaults to the runtime fetch.
+ * @returns Deduplicated metadata records and the outcome for each queried provider.
+ */
 export async function searchFederatedScholar(
   query: string, sources: readonly FederatedSource[] = FEDERATED_SOURCES, perSource = 6,
   signal?: AbortSignal, fetcher: typeof fetch = fetch,
@@ -147,7 +164,7 @@ export async function searchFederatedScholar(
   const selected = [...new Set(sources)]
   const scopedSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(14_000)])
     : AbortSignal.timeout(14_000)
-  const results = await Promise.all(selected.map(async source => {
+  const results = await Promise.all(selected.map(async (source) => {
     try {
       const records = await requestRecords(source, query.trim(), perSource, scopedSignal, fetcher)
       return { id: source, state: records.length ? 'ok' as const : 'empty' as const, records }
@@ -196,7 +213,10 @@ export async function searchFederatedScholar(
     note: 'Metadatos de proveedores públicos; no son texto completo, evaluación metodológica ni evidencia clínica contrastada. Verificar DOI/PMID, fecha, diseño, retractación y lectura antes de concluir.',
   }
 }
-/** Model-facing parallel academic source search with explicit provider health. */
+/**
+ * Define the model-facing parallel academic metadata search.
+ * @returns Tool definition exposing records and provider availability, not verified evidence.
+ */
 export function createFederatedScholarTool(): ToolDefinition {
   return defineTool({
     name: 'research_federated',

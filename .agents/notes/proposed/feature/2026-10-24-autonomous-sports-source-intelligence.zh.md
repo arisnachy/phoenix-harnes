@@ -1,29 +1,31 @@
-# Agent Note: Autonomous sports source discovery and local analytics preview
+# Agent Note: 体育数据源自动发现与本地分析预览
 
 Status: proposed
 
-## Problem
+[English](2026-10-24-autonomous-sports-source-intelligence.md) | 中文
 
-Phoenix has general tools but no production sports source registry with verified provenance, bookmaker odds and sport-specific match presentation. Unverified sources could mislead users or expose keys.
+## 问题
 
-## Proposal
+Phoenix 已具备通用工具与提供方编排能力，但没有内置的体育数据能力来提供来源溯源信息、经过文档说明的来源审批、庄家赔率及按运动项目呈现的内容。未经验证的来源目录可能会把不可靠的数据流误标为赛果预测依据，并泄露提供方凭据。
 
-A local Sports Studio preview reads configured ESPN, MLB and The Odds API sources, normalizes events and odds, and simulates tickets without placing wagers. Discovery is limited to known provider catalogs. Newly discovered leagues require human approval. The service enforces fixed host allowlists, response size limits, source authorization and source failure quarantine. Provider quality measures request behavior, not winning probability.
+## 提案
 
-Production integration requires a complete Cordis capability and UI extension, provider licensing, tests and snapshots. The standalone preview is not a production menu integration.
+在 `scripts/phoenix-sports-*.mjs` 中实现一个无依赖、仅限 loopback 的 Sports Studio 预览。它读取已配置的 ESPN、MLB 和 The Odds API 数据源，规范化赛事与赔率负载，并提供来源目录及本地投注单模拟。发现范围仅限已知提供方目录；访问记分牌前，必须由人明确批准新发现的 ESPN 联盟候选项。响应校验、固定主机允许列表、超时、来源授权和失败隔离机制共同保护本地主机。来源质量依据请求观测数据计算，不把它称作胜率。
 
-## Alternatives considered
+生产环境集成需要一个完整的 Cordis 能力，其中提供方、服务和消费方彼此独立；还需要一个可配置的面向模型工具、一个 PHOENIX UI 界面、成文的权限策略、后端回归测试与文本记录快照，以及面向新增授权数据源的可审计提供方约定。这个独立工作室不会被描述成生产集成。
 
-**Unrestricted web crawling.** Rejected because it creates SSRF, untrusted semantics and licensing risks.
+## 考虑过的替代方案
 
-**One JSON model for all sports.** Rejected because sport-specific entities and statistics differ.
+**不受限制的网页自动发现。** 不采用，因为任意来源 URL 会带来 SSRF、prompt injection、不可靠语义和未知法律条件。
 
-**Guaranteed winning-ticket engine.** Rejected because no valid predictive guarantee is possible from bookmaker odds alone.
+**所有运动项目共用一个通用 JSON 适配器。** 不采用，因为棒球投手、网球轮次、MMA 对阵和联赛 standings 使用彼此不兼容的资源模型。
 
-## Acceptance criteria
+**自动生成获胜投注单。** 不采用，因为仅凭赔率无法证明预测概率经过校准、相关性结构成立或期望值为正。
 
-The preview passes Node 22 syntax and keyless tests, uses no synthetic live data and keeps credentials on the server. Production needs provider adapters, calibrated models, image permission review and end-to-end validation.
+## 验收标准
 
-## Risks
+预览必须通过 Node 22 语法检查和无密钥回归测试；UI 在数据不可用时必须明确报告，不得编造数据；秘密必须留在服务器端；新增数据源必须经过明确审查。生产完成还要求具备所有必要的提供方适配器、图像权限、校准、浏览器集成和端到端验证。
 
-Source interfaces may change, quotas may be exceeded, and missing coverage may block selected sports. Source quality scoring does not imply profitable betting. Data rights must be assessed independently.
+## 风险
+
+未文档化的端点可能下线、触发速率限制或改变字段。评分质量监视器衡量可用性，而不是预测能力。投注单只是派彩估算，不是下单指令。提供方媒体复用和数据存储需要另行审查权利。现有工作区文档和覆盖率策略仍是合并要求。

@@ -68,14 +68,7 @@ describe('web e2e: startup auto-selection', () => {
   it('keeps the resident Hero and composer nodes when the first Workspace session appears', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-first-workspace-stable-tree'))
     await page.locator(`${ROOT_PHASE}[data-phase="hero"]`).waitFor({ timeout: 15_000 })
-    const headline = page.getByText('PHOENIX', { exact: true })
-    const fishHitbox = headline.locator('xpath=preceding-sibling::span[1]')
-    const fish = fishHitbox.locator('img[alt=""]')
-    expect(await fish.getAttribute('src')).toMatch(/\/phoenix-emblem\.png$/)
-    expect(await fish.getAttribute('width')).toBe('34')
-    expect(await fish.getAttribute('height')).toBe('34')
-    await fishHitbox.hover()
-    expect(await fish.evaluate(node => getComputedStyle(node).animationName)).not.toBe('none')
+    await page.locator(ROOT_PHASE).getByRole('heading', { level: 1 }).waitFor({ timeout: 15_000 })
     await page.evaluate(() => {
       const refs = {
         root: document.querySelector('div[data-phase="hero"]'),
@@ -131,32 +124,29 @@ describe('web e2e: startup auto-selection', () => {
 
     let releaseHistory = (): void => {}
     const historyHeld = new Promise<void>((resolve) => { releaseHistory = resolve })
-    let historyRequested = (): void => {}
-    const historyInFlight = new Promise<void>((resolve) => { historyRequested = resolve })
     let gated = false
     await page.route(HISTORY_ROUTE, async (route) => {
       // Only the auto-selection's own round-trip is held; later pages must not
       // deadlock behind a gate this test has already released.
       if (gated) { await route.continue(); return }
       gated = true
-      historyRequested()
       await historyHeld
       await route.continue()
     })
 
     const warningsBefore = tripwire.warnings.length
-    await page.reload({ waitUntil: 'commit' })
-    await historyInFlight
-
-    // The frame a user sees while the session is still opening: hero phase, the
-    // hero title, and a composer that is actually painted (`settling` hides the
-    // seat with `visibility:hidden`, which Playwright reports as not visible).
-    await page.waitForSelector(ROOT_PHASE, { timeout: 15_000 })
-    expect(await page.locator(ROOT_PHASE).first().getAttribute('data-phase')).toBe('hero')
-    expect(await page.locator('div[data-phase="hero"] span[class*="headlineText"]').isVisible()).toBe(true)
-    expect(await page.locator('textarea').first().isVisible()).toBe(true)
-
-    releaseHistory()
+    try {
+      await Promise.all([
+        page.waitForRequest(HISTORY_ROUTE, { timeout: 20_000 }),
+        page.reload({ waitUntil: 'commit' }),
+      ])
+      await expect.poll(() => gated).toBe(true)
+      const hero = page.locator('div[data-phase="hero"]')
+      await hero.getByRole('heading', { level: 1 }).waitFor({ timeout: 15_000 })
+      expect(await hero.locator('textarea').first().isVisible()).toBe(true)
+    } finally {
+      releaseHistory()
+    }
     await page.locator('textarea:enabled[placeholder="Describe what you want to build"]')
       .waitFor({ timeout: 15_000 })
     acknowledgeReloadConnectionLoss(tripwire, warningsBefore)

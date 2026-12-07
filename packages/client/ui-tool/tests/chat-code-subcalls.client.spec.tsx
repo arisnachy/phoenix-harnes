@@ -9,7 +9,7 @@
 // (runningCalls) nest their so-far dispatches the same way.
 
 import { Context } from '@phoenix-ai/cordis'
-import { stubSettingsScope } from '@phoenix-ai/dsh-client-test-runtime'
+import { stubSettingsScope, usePinnedBrowserLanguages } from '@phoenix-ai/dsh-client-test-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import {
@@ -25,7 +25,9 @@ import { LocaleRuntime } from '@phoenix-ai/dsh-client-locale/client'
 import type { PropsRenderSlots } from '@phoenix-ai/dsh-client-ui-slots'
 import { apply as applyConversation, inject as injectConversation } from '@phoenix-ai/dsh-client-ui-conversation/client'
 import { apply as applyTool, inject as injectTool } from '../src/client/apply.ts'
-import { toolChatSnapshot } from './tool-details-render.client.tsx'
+import { openToolHistory, toolChatSnapshot } from './tool-details-render.client.tsx'
+
+usePinnedBrowserLanguages('en-US')
 
 const SID = 's1' as SessionId
 
@@ -116,7 +118,7 @@ async function bench(snapshot: ConversationSnapshot) {
     phase: 'ready', subagentsByParent: {}, jobsBySession: {}, currentAddress: undefined,
   })
   const scoped = { send: vi.fn(async () => {}), cancel: vi.fn(async () => {}) }
-  const layout = { openDetails: vi.fn(), closeDetails: vi.fn() }
+  const layout = { openDetails: vi.fn(), closeDetails: vi.fn(), setSidebarFocus: vi.fn() }
   // Provide-channel contributions land in this bundle the way the runtime
   // materializes them; the renderer host serves it through provideInfo.
   const provided: { hooks: Record<string, unknown>; props: Record<string, unknown> } = { hooks: {}, props: {} }
@@ -164,7 +166,9 @@ async function bench(snapshot: ConversationSnapshot) {
     hostDescription: { getSnapshot: () => undefined, subscribe: () => () => {} },
   } as never)
   // ui-theme's Appearance row binds a durable scope through these two.
-  ctx.provide('remote', { $on: () => () => {} } as never)
+  const voice = { conversationStatus: async () => ({ ok: false }) }
+  ctx.provide('remote', { $on: () => () => {}, voice } as never)
+  ctx.provide('remote.voice', voice as never)
   ctx.provide('settingsScope', { bind: () => stubSettingsScope().scope } as never)
   const locale = new LocaleRuntime(ctx)
   ctx.provide('locale', locale)
@@ -176,6 +180,7 @@ async function bench(snapshot: ConversationSnapshot) {
     children: {
       'conversation': { kind: 'single', scope: 'session-maybe' },
       'details': { kind: 'single', scope: 'session' },
+      'space.specialized': { kind: 'single', scope: 'root' },
     },
   }, AppRoot)
 
@@ -187,7 +192,9 @@ async function bench(snapshot: ConversationSnapshot) {
 }
 
 function mountApp(slots: SlotRegistry) {
-  return render(<>{slots.renderSlot('root', {})}</>)
+  const view = render(<>{slots.renderSlot('root', {})}</>)
+  openToolHistory(view.container)
+  return view
 }
 
 describe('run_code sub-calls through the real chat machinery', () => {
@@ -207,15 +214,15 @@ describe('run_code sub-calls through the real chat machinery', () => {
     expect(view.getByText('List the notes directory')).toBeTruthy()
 
     // Nested rows are ALWAYS visible (no parent expand needed): the bash
-    // sub-call landed in the bash sample plugin's keyed registration — Bash ·
+    // sub-call landed in the bash sample plugin's keyed registration — Ran ·
     // description chrome, same as a top-level bash row — and the unregistered
     // sub-tool fell back to GenericToolCard at the same render site.
     const nest = view.container.querySelector('[data-subcalls]')
     expect(nest).not.toBeNull()
     expect(nest!.querySelector('[data-sample="bash"]')).not.toBeNull()
-    expect(view.getByText('Bash')).toBeTruthy()
+    expect(view.getByText('Ran')).toBeTruthy()
     expect(view.getByText('List notes')).toBeTruthy()
-    expect(view.getByText('Tool call')).toBeTruthy()
+    expect(view.getByText('mystery')).toBeTruthy()
   })
 
   it('renders Cordis sub-calls with lifecycle titles over the generic variants', async () => {

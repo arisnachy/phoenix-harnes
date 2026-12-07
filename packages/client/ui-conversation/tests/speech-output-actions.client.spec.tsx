@@ -50,9 +50,9 @@ describe('assistant speech output control', () => {
       fireEvent.click(screen.getByRole('button', { name: '朗读回答' }))
       expect(cancel).toHaveBeenCalled()
     } finally {
-      if (descriptorSynthesis === undefined) delete (window as Window & { speechSynthesis?: unknown }).speechSynthesis
+      if (descriptorSynthesis === undefined) Reflect.deleteProperty(window, 'speechSynthesis')
       else Object.defineProperty(window, 'speechSynthesis', descriptorSynthesis)
-      if (descriptorUtterance === undefined) delete (window as Window & { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance
+      if (descriptorUtterance === undefined) Reflect.deleteProperty(window, 'SpeechSynthesisUtterance')
       else Object.defineProperty(window, 'SpeechSynthesisUtterance', descriptorUtterance)
     }
   })

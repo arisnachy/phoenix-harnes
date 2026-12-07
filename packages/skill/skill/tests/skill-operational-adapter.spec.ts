@@ -21,6 +21,19 @@ describe('skill operational adapter', () => {
     expect(profile.externalRequirements).toContain('demo CLI')
   })
 
+  it('does not treat English or Spanish prose before CLI as a tool name', () => {
+    const prose = skill({
+      description: 'Use the CLI.',
+      content: 'Si no hay MCP, usa el CLI de Godot y CLI estándar, o el demo CLI.',
+    })
+    const profile = buildOperationalProfile(prose, new Set())
+    expect(profile.externalRequirements).toEqual(['demo CLI'])
+    expect(profile.toolMappings).toEqual([{ documented: 'demo CLI', available: false }])
+    const onlyProse = buildOperationalProfile({ ...prose, content: 'Usa el CLI de Godot.' }, new Set())
+    expect(onlyProse.executionMode).toBe('instruction-only')
+    expect(onlyProse.externalRequirements).toEqual([])
+  })
+
   it('does not invent tools that are absent from runtime capabilities', () => {
     const profile = buildOperationalProfile(skill({ description: 'Call web_fetch for a report.' }), new Set(['skill']))
     expect(profile.toolMappings).not.toContainEqual(expect.objectContaining({ available: true }))

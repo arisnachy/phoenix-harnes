@@ -1,3 +1,4 @@
+import { BUILTIN_PROVIDER_IDS } from './builtin-provider-fixture.ts'
 import { once } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -192,13 +193,7 @@ describe('llm-pi-ai built-in route lifecycle', () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 404 })))
     const ctx = await loadBareModelRuntime()
 
-    expect(ctx.llm.listProviders().map(provider => provider.id).sort()).toEqual([
-      'google-account',
-      'google-antigravity',
-      'opencode-free',
-      'phoenix-local',
-      'phoenix-nexus',
-    ])
+    expect(ctx.llm.listProviders().map(provider => provider.id).sort()).toEqual(BUILTIN_PROVIDER_IDS)
     await expect(ctx.llm.resolveModelInfo(
       LlmPiAi.PHOENIX_LOCAL_PROVIDER,
       LlmPiAi.PHOENIX_LOCAL_MODEL,

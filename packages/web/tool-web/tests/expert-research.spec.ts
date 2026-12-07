@@ -12,6 +12,17 @@ describe('APEX professional research contract', () => {
     expect(resolveExpertDiscipline('Algo universal', 'general')).toBe('general')
   })
 
+  it.each([
+    ['Verificar un diagnóstico del registro', 'medicine'],
+    ['Revisar conceptos de hidráulica', 'engineering'],
+    ['Explicar programación básica', 'software'],
+    ['Resumir conceptos de jurisprudencia', 'law'],
+    ['Cómo se plantea una hipótesis', 'science'],
+  ])('uses conservative text routing for %s when no domain is known', (question, discipline) => {
+    expect(resolveExpertDiscipline(question, 'unclassified')).toBe(discipline)
+    expect(resolveExpertDiscipline(question, 'toString')).toBe(discipline)
+  })
+
   it('requires circuits, temporal mechanisms and a useful diagram for stress neuroscience', () => {
     const contract = buildExpertResearchContract({
       question: 'puedes ayudarme a entender la fisiología del estress que ocurre a nivel cerebral',

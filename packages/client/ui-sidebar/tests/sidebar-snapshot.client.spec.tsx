@@ -34,6 +34,7 @@ afterEach(() => {
 async function bench(options: { locale?: 'en' } = {}) {
   const runtime = await SlotTestRuntime.create()
   runtime.provide('layout', { toggleSidebar: vi.fn() })
+  runtime.provide('connection', { rpc: { call: vi.fn() } })
   const locale = new LocaleRuntime(runtime.ctx)
   if (options.locale === 'en') locale.setLocale('en')
   runtime.provide('locale', locale)
@@ -74,7 +75,7 @@ describe('sidebar shell snapshots', () => {
     })
     // Functional rail icons are stable contracts; avoid a brittle DOM snapshot
     // when updating an intentionally redesigned collapsed navigation.
-    for (const name of ['Home', 'Discover', 'Connectors', 'Team', 'Library']) {
+    for (const name of ['Home', 'Scheduled tasks', 'Connectors', 'Team', 'Library']) {
       expect(slot.view.getByRole('button', { name })).toBeTruthy()
     }
     // Same tree position: the owner flip re-rendered the shell in place.

@@ -1,5 +1,5 @@
 /** Qualitative pregame dossier: facts for the language model, never a score. */
-import type {SpecialistGate} from './ticket-specialist-gate.ts'
+import type { SpecialistGate } from './ticket-specialist-gate.ts'
 
 export type PregameAvailability={
   athlete:string
@@ -11,15 +11,15 @@ export type PregameQualitativeReview={
   observations:string[]
   selectedAvailability:PregameAvailability[]
   opposingAvailability:PregameAvailability[]
-  rest:{selectedHours:number|null;opposingHours:number|null}|null
+  rest:{ selectedHours:number|null;opposingHours:number|null }|null
   needsRecheck:boolean
   /** Only unresolved factual verification, never an invented numeric severity. */
   criticalUnknowns:string[]
 }
-type Report={athlete:string;status:string;reportedAt:string|null}
+type Report={ athlete:string;status:string;reportedAt:string|null }
 const latestPublished=(rows:readonly Report[],now:number,kickoff:number,
   source:PregameAvailability['source']):PregameAvailability[]=>{
-  const latest=new Map<string,Report>()
+  const latest=new Map<string, { row: Report; published: number }>()
   for(const row of rows){
     const published=Date.parse(row.reportedAt??'')
     if(!row.athlete.trim()||!Number.isFinite(published)||
@@ -27,10 +27,10 @@ const latestPublished=(rows:readonly Report[],now:number,kickoff:number,
     const key=row.athlete.normalize('NFD').replace(/[\u0300-\u036f]/gu,'')
       .trim().toLowerCase()
     const old=latest.get(key)
-    if(old&&Date.parse(old.reportedAt??'')>published)continue
-    latest.set(key,row)
+    if(old&&old.published>published)continue
+    latest.set(key, { row, published })
   }
-  return [...latest.values()].map(row=>({...row,source}))
+  return [...latest.values()].map(({ row })=>({ ...row,source }))
 }
 
 /** Compare BOTH teams' roster availability, actual schedule and starter status.
@@ -40,7 +40,7 @@ const latestPublished=(rows:readonly Report[],now:number,kickoff:number,
  * @returns Model-readable evidence; no scores, weights, confidence or EV.
  */
 export function assessPregamePreselectionRisk(
-  candidate:{sport:string;pick:'home'|'away'|'draw';kickoff:string},
+  candidate:{ sport:string;pick:'home'|'away'|'draw';kickoff:string },
   check:SpecialistGate,now:number,
 ):PregameQualitativeReview{
   const own=candidate.pick==='away'?'away':'home'
@@ -89,6 +89,6 @@ export function assessPregamePreselectionRisk(
     criticalUnknowns.push('Expediente especializado '+check.status+
       '; conservar evidencia disponible y buscar fuente alternativa')
   const critical=[...new Set(criticalUnknowns)]
-  return{observations,selectedAvailability,opposingAvailability,rest,
-    needsRecheck:critical.length>0,criticalUnknowns:critical}
+  return{ observations,selectedAvailability,opposingAvailability,rest,
+    needsRecheck:critical.length>0,criticalUnknowns:critical }
 }

@@ -203,11 +203,21 @@ export class ClientModuleSystem implements ClientModuleLoader {
     return this.materialize(id).exports
   }
 
-  async prefetch(id: string): Promise<void> {
+  async prefetch(id: string, revision?: string): Promise<void> {
     const normalized = stripClientSuffix(id)
-    if (this.loadCache.has(normalized)) return
-    const row = this.graphRows.get(normalized)
+    if (revision === undefined && this.loadCache.has(normalized)) return
+    let row = this.graphRows.get(normalized)
     if (row === undefined) throw new Error(`client-modules: prefetch("${id}") — not a graph entry`)
+    if (revision !== undefined) {
+      if (!/^[0-9a-f]{12}$/u.test(revision)) throw new Error('client-modules: invalid bundle revision')
+      // Drain any boot arrival before dropping its registration. The Host
+      // can reject that old URL; a failed old arrival must not block this one.
+      await this.pendingArrival.get(normalized)?.catch(() => {})
+      const url = `/plugins/${row.id}/client.js?rev=${revision}`
+      row = { ...row, rev: revision, url }
+      this.graphRows.set(normalized, row)
+      this.invalidate(normalized)
+    }
     await this.arriveGraphRow(row)
   }
 

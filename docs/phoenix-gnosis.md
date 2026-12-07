@@ -1,5 +1,7 @@
 # PHOENIX GNOSIS — semantic operational intelligence
 
+English | [中文](phoenix-gnosis.zh.md)
+
 GNOSIS is a local, model-neutral read-only layer over the current scoped tool inventory and HARDNESS evidence. Inspired by the public concepts in NVIDIA Auto-Ontology; no source code, API, Docker service, vector DB or new dependency imported.
 
 ## Current release

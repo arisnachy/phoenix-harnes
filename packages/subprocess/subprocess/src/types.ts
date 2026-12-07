@@ -75,6 +75,8 @@ export interface SubprocessStdio {
 export interface SubprocessSpawnSpec {
   /** Executable and arguments; `argv[0]` is the program. Never shell-interpreted here. */
   argv: readonly string[]
+  /** Windows only. Pass prequoted arguments verbatim for callers that own the command-line syntax. */
+  windowsVerbatimArguments?: boolean
   /** Working directory for the child. */
   cwd: string
   /** Per-stream stdio dispositions. */

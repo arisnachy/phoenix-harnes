@@ -23,10 +23,12 @@ const STOP = new Set((
  * @returns Normalized comparison string.
  */
 export function normalizeResearchText(value: string): string {
-  return value.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()
-    .replace(/%[0-9a-f]{2}/giu, match => {
-      try { return decodeURIComponent(match) } catch { return match }
-    })
+  // Decode consecutive UTF-8 bytes together and before accent/case folding.
+  // A partial or invalid sequence remains untrusted literal text.
+  const decoded = value.replace(/(?:%[0-9a-f]{2})+/giu, (match) => {
+    try { return decodeURIComponent(match) } catch { return match }
+  })
+  return decoded.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()
     .replace(/[_./?&+=:-]/gu, ' ').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/gu, ' ').trim()
 }
 
@@ -92,10 +94,10 @@ function phraseAnchor(question: string): string | undefined {
 }
 function aliasesForPhrase(phrase: string): string[] {
   const equivalents: Record<string, string> = { ii: '2', iii: '3', iv: '4', vi: '6', vii: '7', viii: '8', ix: '9', x: '10' }
-  const parts = phrase.split(' ')
-  if (parts.length !== 2) return [phrase]
-  const digit = equivalents[parts[1] ?? '']
-  return digit ? [phrase, parts[0] + ' ' + digit] : [phrase]
+  const separator = phrase.indexOf(' ')
+  if (separator < 0 || phrase.indexOf(' ', separator + 1) >= 0) return [phrase]
+  const digit = equivalents[phrase.slice(separator + 1)]
+  return digit ? [phrase, phrase.slice(0, separator) + ' ' + digit] : [phrase]
 }
 
 /** Auditable screening result. A relevant search hit still must be opened. */
@@ -158,7 +160,8 @@ export function assessResearchRelevance(question: string, source: WebSearchSourc
  */
 export function isBlockedResearchBody(body: string): boolean {
   const start = body.slice(0, 8000)
-  return /(?:<title[^>]*>\s*(?:just a moment|captcha|access denied)|cf-chl|g-recaptcha|hcaptcha|verify you are human|checking your browser|unusual traffic|robot verification)/iu.test(start)
+  return /<title[^>]*>\s*(?:just a moment|captcha|access denied)/iu.test(start)
+    || /cf-chl|g-recaptcha|hcaptcha|verify you are human|checking your browser|unusual traffic|robot verification/iu.test(start)
 }
 
 /**
@@ -175,12 +178,12 @@ export function readableResearchExcerpt(body: string, kind: 'html' | 'text', max
       .replace(/<!--[^]*?-->/gu, ' ')
       .replace(/<[^>]*>/gu, ' ')
     : bounded
-  const namedEntities: Record<string, string> = {
-    '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"',
-  }
+  const namedEntities = new Map([
+    ['&nbsp;', ' '], ['&amp;', '&'], ['&lt;', '<'], ['&gt;', '>'], ['&quot;', '"'],
+  ])
   return content.replace(/&#(\d+);/gu, (_full, n: string) => {
     const code = Number(n)
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ' '
-  }).replace(/&(?:nbsp|amp|lt|gt|quot);/giu, token => namedEntities[token.toLowerCase()] ?? ' ')
+  }).replace(/&[a-z]+;/giu, token => namedEntities.get(token.toLowerCase()) ?? token)
     .replace(/\s+/gu, ' ').trim().slice(0, maxChars)
 }

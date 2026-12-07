@@ -8495,6 +8495,9 @@ importers:
       '@phoenix-ai/dsh-agent-loop-testkit':
         specifier: workspace:^
         version: link:../../test-support/agent-loop-testkit
+      '@phoenix-ai/dsh-agent-presets':
+        specifier: workspace:^
+        version: link:../../preset/agent-presets
       '@phoenix-ai/dsh-agent-team':
         specifier: workspace:^
         version: link:../agent-team

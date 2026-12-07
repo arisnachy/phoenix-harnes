@@ -41,13 +41,25 @@ function load(store: Store | undefined): readonly AdaptiveFormDraft[] {
   catch { return [] }
 }
 
-/** Return only a validated form definition, not user-entered values. */
+/**
+ * Return only a validated form definition, not user-entered values.
+ * @param appId - Application identifier.
+ * @param templateId - Form template identifier.
+ * @param store - Optional local metadata storage implementation.
+ * @returns Validated form configuration or undefined.
+ */
 export function readAdaptiveForm(
   appId: string, templateId: string, store: Store | undefined = currentStore(),
 ): AdaptiveFormDraft | undefined {
   return load(store).find(form => form.appId === appId && form.templateId === templateId)
 }
 
+/**
+ * Persist a validated generic form definition with revision protection and recovery metadata.
+ * @param form - Validated form draft configuration.
+ * @param store - Optional local metadata storage implementation.
+ * @returns Persisted form configuration.
+ */
 export function saveAdaptiveForm(
   form: AdaptiveFormDraft, store: Store | undefined = currentStore(),
 ): AdaptiveFormDraft {
@@ -71,8 +83,12 @@ export function saveAdaptiveForm(
   return form
 }
 
-/** Recover the most recent previous VALIDATED form definitions after an app crash.
- * No clinical values are stored or affected. */
+/**
+ * Recover the most recent previous VALIDATED form definitions after an app crash.
+ * No clinical values are stored or affected.
+ * @param store - Optional local metadata storage implementation.
+ * @returns Recovered generic form definitions.
+ */
 export function restorePreviousAdaptiveForms(store: Store | undefined = currentStore()): readonly AdaptiveFormDraft[] {
   if (!store) return []
   const snapshot = parse(store.getItem(ROLLBACK))
@@ -93,6 +109,11 @@ type ProposedField = {
  * Append a model-proposed FORM STRUCTURE after a user clicked approval.
  * Validates every object, builds stable non-executable field IDs and commits
  * exactly one revision. Values, API addresses and code are never accepted.
+ * @param appId - Application identifier.
+ * @param sectionId - Form section identifier.
+ * @param input - Untrusted proposed field configuration.
+ * @param store - Optional local metadata storage implementation.
+ * @returns Validated persisted form definition.
  */
 export function applyAdaptiveFormFields(
   appId: string, sectionId: string, input: unknown, store: Store | undefined = currentStore(),
@@ -137,7 +158,14 @@ export function applyAdaptiveFormFields(
   return saveAdaptiveForm(next, store)
 }
 
-/** Restore only one generic form, as a new revision. Other apps and EHR are untouched. */
+/**
+ * Restore only one generic form, as a new revision. Other apps and EHR are untouched.
+ * @param appId - Application identifier.
+ * @param sectionId - Form section identifier.
+ * @param revision - Expected active revision.
+ * @param store - Optional local metadata storage implementation.
+ * @returns Eligible retained snapshot or undefined.
+ */
 export function previousAdaptiveForm(appId:string,sectionId:string,revision:number,
   store:Store|undefined=currentStore()):AdaptiveFormDraft|undefined{
   if(!store||!/^app-[a-z0-9-]{1,45}$/u.test(appId)||!Number.isSafeInteger(revision))return undefined
@@ -151,6 +179,14 @@ export function previousAdaptiveForm(appId:string,sectionId:string,revision:numb
   if(protectedFields.some(field=>!prior.fields.some(p=>JSON.stringify(p)===JSON.stringify(field))))return undefined
   return prior
 }
+/**
+ * Restore an eligible retained form snapshot as a new revision.
+ * @param appId - Application identifier.
+ * @param sectionId - Form section identifier.
+ * @param revision - Expected active revision.
+ * @param store - Optional local metadata storage implementation.
+ * @returns Persisted restored form configuration.
+ */
 export function restoreAdaptiveFormRevision(appId:string,sectionId:string,revision:number,
   store:Store|undefined=currentStore()):AdaptiveFormDraft{
   const prior=previousAdaptiveForm(appId,sectionId,revision,store)

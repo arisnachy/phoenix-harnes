@@ -217,7 +217,17 @@ function gltfData(scene:Scene3D):string{
   buffers[0]={...buffers[0],uri:'data:application/octet-stream;base64,'+bytesBase64(binary)}
   return JSON.stringify(json,null,2)
 }
+/**
+ * Export a Phoenix scene as glTF 2.0 JSON with an inline binary buffer.
+ * @param scene - Scene to encode.
+ * @returns The serialized glTF document.
+ */
 export function exportSceneGLTF(scene:Scene3D):string{return gltfData(scene)}
+/**
+ * Export a Phoenix scene as a binary glTF 2.0 container.
+ * @param scene - Scene to encode.
+ * @returns The GLB bytes, including aligned JSON and binary chunks.
+ */
 export function exportSceneGLB(scene:Scene3D):Uint8Array{
   const {json,binary}=buildDocument(scene)
   const source=new TextEncoder().encode(JSON.stringify(json))
@@ -327,6 +337,11 @@ function parseMaterial(m:unknown,texture:(index:number)=>string):{color:string;m
     ...(obj(data.occlusionTexture)?{occlusionTexture:texture(Number(data.occlusionTexture.index))}:{})
   }}
 }
+/**
+ * Read supported glTF 2.0 scenes from a self-contained document or GLB.
+ * @param input - glTF JSON text or binary GLB bytes.
+ * @returns The decoded Phoenix scene.
+ */
 export function importSceneGLTF(input:string|Uint8Array):Scene3D{
   const {json,binary}=readDocument(input)
   if(!obj(json.asset)||(json.asset.version!=='2.0'&&json.asset.minVersion!=='2.0'))throw Error('Solo se admite glTF 2.0.')

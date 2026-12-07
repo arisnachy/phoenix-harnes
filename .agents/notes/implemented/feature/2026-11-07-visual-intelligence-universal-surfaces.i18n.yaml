@@ -1,3 +1,6 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): git blob hashes
-2026-11-07-visual-intelligence-universal-surfaces.md: 27ee2a35201812a862efc00f1c41d4d71a0b4346
-2026-11-07-visual-intelligence-universal-surfaces.zh.md: 065eb117d5dfa87941fd013b56513f763d6bb91a
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-07-visual-intelligence-universal-surfaces.md
+2026-11-07-visual-intelligence-universal-surfaces.md: 1c8d3adeb932ca83d32c0f11a5c7df674216c75d
+2026-11-07-visual-intelligence-universal-surfaces.zh.md: b1f201b326c12d9486642403c7e385e11bddb777

@@ -458,8 +458,18 @@ export class PiAiAdapter extends LlmAdapter {
     // A live NVIDIA catalog may retire a model between two turns. Redirect
     // before any provider I/O, never after producing content or tool calls.
     if (!recoveredModel) {
-      const needsImage = options.messages.some(message => contentHasImage(message.content))
-      const selected = this.config.preferredModel?.(options.provider, options.model, needsImage)
+      let selected: string | undefined
+      try {
+        const needsImage = options.messages.some(message => contentHasImage(message.content))
+        selected = this.config.preferredModel?.(options.provider, options.model, needsImage)
+      } catch (error: unknown) {
+        // Model selection runs before the stream watchdog and its error boundary.
+        // Preserve ordinary conversion errors, but honor cancellation by the caller.
+        if (options.signal?.aborted) {
+          throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
+        }
+        throw error
+      }
       if (selected !== undefined && selected !== options.model) {
         yield* this.streamWithSnapshot(
           carryLocalToolProjection(options, { ...options, model: selected }),
@@ -592,9 +602,9 @@ export class PiAiAdapter extends LlmAdapter {
         const projectedTokens = (request: GenerateOptions): number =>
           Math.ceil(estimateGenerateOptionsTokens(request, localPreviewCap) * 4 * (localModel?.promptTokensPerChar ?? 1 / 3.5))
         const localDetails = options.provider === 'phoenix-local'
-          ? ' Desglose estimado: instrucciones ' + projectedTokens({ ...fitted.options, messages: [], tools: [] })
-            + ', mensajes/contexto ' + projectedTokens({ ...fitted.options, system: '', tools: [] })
-            + ', esquemas de herramientas ' + projectedTokens({ ...fitted.options, system: '', messages: [] })
+          ? ` Desglose estimado: instrucciones ${projectedTokens({ ...fitted.options, messages: [], tools: [] })}`
+            + `, mensajes/contexto ${projectedTokens({ ...fitted.options, system: '', tools: [] })}`
+            + `, esquemas de herramientas ${projectedTokens({ ...fitted.options, system: '', messages: [] })}`
             + ' tokens. No se ha cambiado de modelo ni eliminado el acceso autorizado a herramientas.'
           : ''
         throw new LlmError(

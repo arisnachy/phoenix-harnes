@@ -95,10 +95,11 @@ describe('catalog-route model discovery', () => {
 
     const models = await ctx.llm.discoverModels('llm-pi-ai', { provider: 'deepseek', baseURL: server.url })
 
-    // pi-ai's own registry is the authority for its own providers, and it
-    // carries what a listing endpoint would not disclose.
-    expect(models.map(model => model.id).sort())
-      .toEqual(getBuiltinModels('deepseek').map(model => model.id).sort())
+    // The installed catalog supplies capacities. Phoenix also exposes the
+    // canonical Flash ID for selection when upstream only lists the alias.
+    const catalogIds = new Set(getBuiltinModels('deepseek').map(model => model.id))
+    catalogIds.add('deepseek-flash')
+    expect(models.map(model => model.id).sort()).toEqual([...catalogIds].sort())
     expect(models.every(model => (model.contextWindow ?? 0) > 0 && (model.maxTokens ?? 0) > 0)).toBe(true)
     expect(server.paths).toEqual([])
   })

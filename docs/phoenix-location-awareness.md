@@ -1,5 +1,7 @@
 # PHOENIX Location Awareness
 
+English | [中文](phoenix-location-awareness.zh.md)
+
 Reality Context separates client location, configured location and physical Host location.
 
 - Browser permission must already be granted. Settings > General > Test location is the explicit consent/sensor test.

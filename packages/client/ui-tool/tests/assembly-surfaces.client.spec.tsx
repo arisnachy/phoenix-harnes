@@ -8,7 +8,8 @@ import type { PropsRenderSlots } from '@phoenix-ai/dsh-client-ui-slots'
 import { SlotTestRuntime, usePinnedBrowserLanguages, stubSettingsScope } from '@phoenix-ai/dsh-client-test-runtime'
 import { apply as applyConversation, inject as injectConversation } from '@phoenix-ai/dsh-client-ui-conversation/client'
 import { apply as applyTool, inject as injectTool } from '../src/client/apply.ts'
-import { toolChatSnapshot } from './tool-details-render.client.tsx'
+import { provideConversationRemote } from '../../ui-conversation/tests/conversation-remote-fixture.client.ts'
+import { openToolHistory, toolChatSnapshot } from './tool-details-render.client.tsx'
 
 // The service reads its initial locale from the browser; these specs assert
 // the shipped Chinese copy, so they state the browser they assume.
@@ -64,6 +65,7 @@ function AppRoot({ renderSlot }: AppRootProps) {
 const LAYOUT_CHILDREN = {
   'conversation': { kind: 'single', scope: 'session-maybe' },
   'details': { kind: 'single', scope: 'session' },
+  'space.specialized': { kind: 'single', scope: 'root' },
 } as const
 
 async function bench(nodes: ToolResultNode[]) {
@@ -74,9 +76,9 @@ async function bench(nodes: ToolResultNode[]) {
     hostDescription: { getSnapshot: () => undefined, subscribe: () => () => {} },
   })
   // ui-theme's Appearance row binds a durable scope through these two.
-  runtime.provide('remote', { $on: () => () => {} })
+  provideConversationRemote(runtime)
   runtime.provide('settingsScope', { bind: () => stubSettingsScope().scope } as never)
-  runtime.provide('layout', { openDetails: vi.fn(), closeDetails: vi.fn() })
+  runtime.provide('layout', { openDetails: vi.fn(), closeDetails: vi.fn(), setSidebarFocus: vi.fn() })
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.provide('locale', locale)
   runtime.slots.installLocale(locale)
@@ -101,6 +103,7 @@ describe('todo_write assembly (product registrations, no outlet twins)', () => {
     // The dock strip reads the host-computed 'todos' projection.
     runtime.sessions.behavior(SID).projections.set('todos', TODOS)
     const view = runtime.renderRoot()
+    openToolHistory(view.container)
 
     // Keyed toolview registration took the row (summary derived from args).
     const row = view.container.querySelector('[data-tool="todo_write"]')
@@ -136,6 +139,7 @@ describe('terminal card assembly', () => {
       bashResult(4, 'c-fallback', { call: { name: 'fx-bash', argsRaw: '{"command":"ls -la"}' } }),
     ])
     const view = runtime.renderRoot()
+    openToolHistory(view.container)
 
     // Keyed BashRow: collapsed by default, the whole summary row is the toggle.
     const keyedRow = view.container.querySelector('[data-sample="bash"]')

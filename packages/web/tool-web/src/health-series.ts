@@ -3,6 +3,7 @@
  * A missing observation remains null; metadata and provenance are not replaced by model inference.
  */
 import { defineTool, ToolArgsError, type JsonValue, type ToolDefinition } from '@phoenix-ai/dsh-tools'
+import { fetchBoundedProviderText } from './bounded-provider-text.ts'
 
 /** Published World Bank indicator codes and display units; no model-estimated values. */
 export const HEALTH_INDICATORS = {
@@ -35,6 +36,8 @@ type SeriesOutcome = {
   latestAvailableYear: number | null
   warnings: string[]
 }
+
+const MAX_SERIES_BODY_BYTES = 250_000
 
 /**
  * Retrieve a verified provider response, preserving sparse and unavailable years.
@@ -80,14 +83,7 @@ export async function fetchWorldBankHealthSeries(
     unit: HEALTH_INDICATORS[code].unit,
   }
   try {
-    const response = await request(url.href, {
-      headers: { Accept: 'application/json' },
-      signal: signal === undefined ? AbortSignal.timeout(20000)
-        : AbortSignal.any([signal, AbortSignal.timeout(20000)]),
-    })
-    if (!response.ok) throw new Error('HTTP ' + String(response.status))
-    const raw = await response.text()
-    if (raw.length > 250000) throw new Error('API response exceeded safe size')
+    const raw = await fetchBoundedProviderText(request, url.href, MAX_SERIES_BODY_BYTES, 'HTTP ', 'API response exceeded safe size', signal)
     const body: unknown = JSON.parse(raw)
     if (!Array.isArray(body) || !Array.isArray(body[1])) {
       throw new Error('The provider did not return an indicator series')

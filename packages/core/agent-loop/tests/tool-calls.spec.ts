@@ -3,7 +3,7 @@
  * ACP expected outputs own transcript-facing coverage.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@phoenix-ai/cordis'
 import { createUserMessage, CallId, StreamChunk  } from '@phoenix-ai/dsh-llm'
 import SessionStore, { SessionEvent, SessionId } from '@phoenix-ai/dsh-session'
@@ -503,35 +503,44 @@ describe('tool-call scheduler: ordered middleware and additional contexts', () =
     expect(post).toEqual([CallId('c1'), CallId('c2'), CallId('c3')].map(String))
   })
 
-  it('injects additional contexts in model call order, not settlement order', async () => {
-    const adapter = new MockAdapter([
-      multiCall([{ id: 'c1', name: 'p', args: { id: '1' } }, { id: 'c2', name: 'p', args: { id: '2' } }]),
-      textResponse('done'),
-    ])
-    const ctx = await harness(adapter, 2)
-    const gated = gatedParallelTool('p')
-    ctx.tools.register(gated.tool)
-    ctx.on('tools/post-execute', async (exec, _result): Promise<PostToolDecision> =>
-      ({ kind: 'accept', additionalContexts: [createUserMessage({
-        content: [{ type: 'text', text: `ctx-${exec.callId}` }], source: { kind: 'plugin', plugin: 'p' },
-      })] }))
-    const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
+  it.each([19_999, 20_000])('orders additional contexts with %i ms of silent tool work', async (elapsed) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    try {
+      const adapter = new MockAdapter([
+        multiCall([{ id: 'c1', name: 'p', args: { id: '1' } }, { id: 'c2', name: 'p', args: { id: '2' } }]),
+        textResponse('done'),
+      ])
+      const ctx = await harness(adapter, 2)
+      const gated = gatedParallelTool('p')
+      ctx.tools.register(gated.tool)
+      ctx.on('tools/post-execute', async (exec, _result): Promise<PostToolDecision> =>
+        ({ kind: 'accept', additionalContexts: [createUserMessage({
+          content: [{ type: 'text', text: `ctx-${exec.callId}` }], source: { kind: 'plugin', plugin: 'p' },
+        })] }))
+      const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
-    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
-    await until(() => gated.started.length === 2)
-    gated.release('2'); gated.release('1')
-    await waitForIdle(ctx, agent)
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await until(() => gated.started.length === 2)
+      clock.mockReturnValue(1_000 + elapsed)
+      gated.release('2'); gated.release('1')
+      await waitForIdle(ctx, agent)
 
-    const log = events(agent)
-    const contextTexts = log.filter(e => e.type === 'user/message' && e.data.source.kind === 'plugin')
-      .map(e => ((e.data as { content: { text: string }[] }).content[0]!).text)
-    expect(contextTexts.slice(0, 2)).toEqual(['ctx-c1', 'ctx-c2'])
-    expect(contextTexts.slice(2)).toEqual([
-      expect.stringContaining('Before calling more tools, send the user a brief progress update') as unknown,
-    ])
-    const lastResult = log.findLastIndex(e => e.type === 'tool/result')
-    const firstContext = log.findIndex(e => e.type === 'user/message' && e.data.source.kind === 'plugin')
-    expect(lastResult).toBeLessThan(firstContext)
+      const log = events(agent)
+      const contextTexts = log.flatMap(e => e.type === 'user/message' && e.data.source.kind === 'plugin'
+        && e.data.content[0]?.type === 'text' ? [e.data.content[0].text] : [])
+      expect(contextTexts.slice(0, 2)).toEqual(['ctx-c1', 'ctx-c2'])
+      const reminders = contextTexts.slice(2)
+      if (elapsed < 20_000) expect(reminders).toEqual([])
+      else {
+        expect(reminders).toHaveLength(1)
+        expect(reminders[0]).toContain('Long tool work has left the user without a visible update')
+      }
+      const lastResult = log.findLastIndex(e => e.type === 'tool/result')
+      const firstContext = log.findIndex(e => e.type === 'user/message' && e.data.source.kind === 'plugin')
+      expect(lastResult).toBeLessThan(firstContext)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('orders pre-execute denials and errors without dispatching them', async () => {
@@ -652,12 +661,17 @@ describe('tool-call scheduler: abort handling', () => {
     }))
     const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
-    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
-    await until(() => gated.started.length === 2)
-    agent.cancel({ kind: 'user' })
-    gated.release('1')
-    gated.release('2')
-    await waitForIdle(ctx, agent)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    try {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await until(() => gated.started.length === 2)
+      agent.cancel({ kind: 'user' })
+      gated.release('1')
+      gated.release('2')
+      await waitForIdle(ctx, agent)
+    } finally {
+      clock.mockRestore()
+    }
 
     expect(gated.started).toEqual(['1', '2'])
     expect(events(agent).filter(e => e.type === 'tool/call').map(e => e.data.callId))
@@ -689,7 +703,6 @@ describe('tool-call scheduler: abort handling', () => {
       .toEqual([
         { type: 'text', text: 'ctx-c1' },
         { type: 'text', text: 'ctx-c2' },
-        { type: 'text', text: expect.stringContaining('Before calling more tools, send the user a brief progress update') as unknown },
       ])
 
     const idle = waitForIdle(ctx, agent)
@@ -705,7 +718,6 @@ describe('tool-call scheduler: abort handling', () => {
       .toEqual([
         'ctx-c1',
         'ctx-c2',
-        expect.stringContaining('Before calling more tools, send the user a brief progress update') as unknown,
       ])
   })
 

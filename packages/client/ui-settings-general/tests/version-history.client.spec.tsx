@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { en } from '../src/client/locales.ts'
 import { VersionHistorySection } from '../src/client/VersionHistorySection.tsx'
 import { parsePhoenixVersionHistory } from '../src/client/version-history.ts'
@@ -119,12 +119,16 @@ describe('published PHOENIX versions', () => {
       previous: oldSha,
     })
     render(<VersionHistorySection {...kit} t={t} readUpdateState={readUpdateState} close={vi.fn()} />)
-    await waitFor(() => { expect(screen.getByTestId('installed-sha').textContent).toContain('aaaaaaaaaaaa') })
-    await waitFor(() => { expect(screen.getAllByText('bbbbbbbbbbbb').length).toBeGreaterThan(0) })
-    expect(screen.getByText('cccccccccccc')).toBeTruthy()
-    expect(await screen.findByText('feat(profile): coherencia del avatar y fotografía original')).toBeTruthy()
-    expect(screen.getByText(/Differs from verified local version/u)).toBeTruthy()
-    expect(screen.getByText('fix(profile): work in progress')).toBeTruthy()
+    const local = within(screen.getByRole('region', { name: en['version.installed'] }))
+    const history = within(screen.getByRole('region', { name: en['version.history'] }))
+    await waitFor(() => { expect(local.getByTestId('installed-sha').textContent).toBe('aaaaaaaaaaaa') })
+    expect(local.getByText(en['version.target']).parentElement?.textContent).toBe(en['version.target'] + 'bbbbbbbbbbbb')
+    expect(local.getByText(en['version.previous']).parentElement?.textContent).toBe(en['version.previous'] + 'cccccccccccc')
+    expect(await history.findByText('feat(profile): coherencia del avatar y fotografía original')).toBeTruthy()
+    const published = history.getByText('bbbbbbbbbbbb')
+    expect(published.parentElement?.textContent).toContain(en['version.published'])
+    expect(published.parentElement?.textContent).toContain(en['version.different'])
+    expect(history.getByText('fix(profile): work in progress')).toBeTruthy()
     expect(fetchMock).toHaveBeenCalledWith(
       'https://api.github.com/repos/arisnachy/phoenix-harnes/commits?sha=stable&per_page=100',
       { headers: { Accept: 'application/vnd.github+json' } },

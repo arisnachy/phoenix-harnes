@@ -75,7 +75,19 @@ export function teamUserLanguage(events: readonly SessionEvent[]): TeamUserLangu
  * @returns Model-facing instruction, with no private message content copied.
  */
 export function teamLanguageInstruction(events: readonly SessionEvent[]): string {
-  const language = teamUserLanguage(events)
+  return languageInstruction(teamUserLanguage(events))
+}
+
+/**
+ * Recognize an emitted language instruction without the original lead session.
+ * @param text - A trailing text block from a recorded teammate assignment.
+ * @returns Whether the block is one of the finite runtime-generated instructions.
+ */
+export function isTeamLanguageInstruction(text: string): boolean {
+  return (['es', 'en', 'auto'] as const).some(language => text === languageInstruction(language))
+}
+
+function languageInstruction(language: ReturnType<typeof teamUserLanguage>): string {
   const target = language === 'es' ? 'Spanish (es)'
     : language === 'en' ? 'English (en)' : 'the language of the latest genuine user message'
   if (language === 'es') {
