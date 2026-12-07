@@ -368,15 +368,18 @@ test('requires measured long-input coverage and normally completed answers for t
       const input = messages.at(-1).content
       if (!input.includes('Record 0001:')) return streamResponse()
       longInputs.push(input)
-      return streamResponse({text: longInputs.length < 3 ? 'PL-817 | MD-264 | FN-593' : 'PL-817 | MD-264',
+      const markers = [...input.matchAll(/ Code: ([A-Z]{2}-[0-9]{3})\./gu)].map(match => match[1])
+      return streamResponse({text: markers.slice(0, longInputs.length < 3 ? 3 : 2).join(' | '),
         promptTokens: counts[longInputs.length - 1]})
     },
   })
   assert.equal(result.longChat.recordCount, 3600)
   assert.equal(longInputs.length, 3)
-  assert.match(longInputs[0], /^Record 0001:.*PL-817/mu)
-  assert.match(longInputs[0], /^Record 1800:.*MD-264/mu)
-  assert.match(longInputs[0], /^Record 3600:.*FN-593/mu)
+  for (const input of longInputs) {
+    for (const ordinal of ['0001', '1800', '3600']) {
+      assert.match(input, new RegExp('^Record ' + ordinal + ':.* Code: [A-Z]{2}-[0-9]{3}\\.$', 'mu'))
+    }
+  }
   assert.deepEqual(result.longChat.measuredCoverage, {minimumPromptTokens: 49_152, passed: 1, attempted: 3})
 })
 
@@ -390,4 +393,28 @@ test('refuses the 64K window test when only the advertised ceiling reaches it', 
     },
   }), /verified operating window of at least 65536/u)
   assert.equal(posts, 0)
+})
+
+
+test('the 64K evidence test rejects a cached answer to an earlier sample', async () => {
+  let previousAnswer
+  const seenMarkers = new Set()
+  const result = await benchmarkLocal({
+    baseURL: 'http://127.0.0.1:17842/v1', model: 'phoenix-local',
+    verifyPhoenixContext: true, context64k: true, repeats: 2,
+    fetcher: async (_url, options) => {
+      if (options.method === 'GET') return jsonResponse({selectedModelId: 'ollama:qwen-test:latest', contextWindow: 65_536, maxTokens: 512})
+      const {messages, stream} = JSON.parse(options.body)
+      if (!stream) return jsonResponse({choices: []})
+      const input = messages.at(-1).content
+      if (!input.includes('Record 0001:')) return streamResponse()
+      const markers = [...input.matchAll(/ Code: ([A-Z]{2}-[0-9]{3})\./gu)].map(match => match[1])
+      assert.equal(markers.length, 3)
+      for (const marker of markers) seenMarkers.add(marker)
+      previousAnswer ??= markers.join(' | ')
+      return streamResponse({text: previousAnswer, promptTokens: 52_000})
+    },
+  })
+  assert.deepEqual(result.longChat.measuredCoverage, {minimumPromptTokens: 49_152, passed: 1, attempted: 2})
+  assert.equal(seenMarkers.size, 6)
 })

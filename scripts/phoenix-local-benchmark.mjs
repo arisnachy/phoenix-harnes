@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomInt } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { pathToFileURL } from 'node:url'
 
@@ -192,13 +193,27 @@ function longPrompt() {
     + observations.join('\n')
 }
 
-function extendedLongPrompt(count) {
+// Keep the 64K evidence independent across samples and runs. A runtime
+// replaying an earlier answer should not get credit for reading this input.
+function freshLongContextMarkers(used) {
+  return Array.from({length: 3}, () => {
+    let marker
+    do {
+      marker = String.fromCharCode(65 + randomInt(26), 65 + randomInt(26))
+        + '-' + String(randomInt(1000)).padStart(3, '0')
+    } while (used.has(marker))
+    used.add(marker)
+    return marker
+  })
+}
+
+function extendedLongPrompt(count, markers = LONG_CONTEXT_MARKERS) {
   const middle = Math.floor(count / 2)
   const format = index => String(index).padStart(String(count).length, '0')
   const records = Array.from({length: count}, (_, index) => {
     const ordinal = index + 1
-    const marker = ordinal === 1 ? LONG_CONTEXT_MARKERS[0]
-      : ordinal === middle ? LONG_CONTEXT_MARKERS[1] : ordinal === count ? LONG_CONTEXT_MARKERS[2] : undefined
+    const marker = ordinal === 1 ? markers[0]
+      : ordinal === middle ? markers[1] : ordinal === count ? markers[2] : undefined
     return 'Record ' + format(ordinal) + ': value ' + (index * 137 + 731) + ', reference ' + (index * 83 + 419) + '.'
       + (marker === undefined ? '' : ' Code: ' + marker + '.')
   })
@@ -207,9 +222,9 @@ function extendedLongPrompt(count) {
     + records.join('\n')
 }
 
-function hasLongContextEvidence(text) {
+function hasLongContextEvidence(text, markers) {
   const codes = text.match(/\b[A-Z]{2}-[0-9]{3}\b/gu) ?? []
-  return codes.length === LONG_CONTEXT_MARKERS.length && codes.every((code, index) => code === LONG_CONTEXT_MARKERS[index])
+  return codes.length === markers.length && codes.every((code, index) => code === markers[index])
 }
 
 async function readPhoenixContext(base, fetcher) {
@@ -263,7 +278,7 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
       'x-phoenix-local-context-window': String(before.contextWindow),
     })}
 
-  const request = async (messages, stream, extra = {}, includeResponse = false, checkContext = false) => {
+  const request = async (messages, stream, extra = {}, includeResponse = false, expectedMarkers = null) => {
     const started = performance.now()
     const requestStartedAtMs = Date.now()
     const response = await fetcher(base + '/chat/completions', {
@@ -281,7 +296,7 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
         ttftMs: completion.ttftMs === null ? null : Math.round(completion.ttftMs * 10) / 10,
         outputTokens: count,
         promptTokens: completion.promptTokens,
-        ...(checkContext ? {contextEvidence: completion.completedNormally && hasLongContextEvidence(completion.visibleText)} : {}),
+        ...(expectedMarkers === null ? {} : {contextEvidence: completion.completedNormally && hasLongContextEvidence(completion.visibleText, expectedMarkers)}),
         endToEndTokensPerSecond: count !== null && elapsedMs > 0 ? Math.round(count * 10_000 / elapsedMs) / 10 : null,
         decodeTokensPerSecond: completion.decodeTokensPerSecond
           ?? (backendMetric?.source === 'response-header' ? backendMetric.value : null),
@@ -343,17 +358,24 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
     }
   }
 
-  const runProfile = async (prompt, checkContext = false) => {
-    const messages = [{role: 'user', content: prompt}]
+  const runProfile = async (workload) => {
     const samples = []
-    for (let index = 0; index < repeats; index++) samples.push(await request(messages, true, {}, false, checkContext))
+    for (let index = 0; index < repeats; index++) {
+      const {prompt, markers} = workload()
+      samples.push(await request([{role: 'user', content: prompt}], true, {}, false, markers))
+    }
     return {samples, summary: summarize(samples)}
   }
 
   const shortPrompt = 'Write a concise paragraph explaining why the sky appears blue.'
-  const shortChat = await runProfile(shortPrompt)
+  const shortChat = await runProfile(() => ({prompt: shortPrompt}))
   const recordCount = context64k ? 3600 : extendedContext ? 280 : 64
-  const longChat = {...await runProfile(recordCount === 64 ? longPrompt() : extendedLongPrompt(recordCount), true), recordCount}
+  const usedMarkers = new Set(LONG_CONTEXT_MARKERS)
+  const staticPrompt = context64k ? null : recordCount === 64 ? longPrompt() : extendedLongPrompt(recordCount)
+  const longChat = {...await runProfile(() => {
+    const markers = context64k ? freshLongContextMarkers(usedMarkers) : LONG_CONTEXT_MARKERS
+    return {prompt: staticPrompt ?? extendedLongPrompt(recordCount, markers), markers}
+  }), recordCount}
 
   const tool = {type: 'function', function: {name: 'phoenix_probe', description: 'Return a synthetic test result', parameters: {type: 'object', properties: {value: {type: 'integer'}}, required: ['value'], additionalProperties: false}}}
   let toolRoundTrip = false
