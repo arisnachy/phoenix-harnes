@@ -1,5 +1,7 @@
 # PHOENIX ORÁCULO · Scientific prediction core
 
+English | [中文](README.zh.md)
+
 Model-facing, offline mathematical nucleus for bounded scientific forecasts and causal what-if scenarios. It **does not** claim to predict every possible future. Kira may invoke the tools after fetching evidence with existing research tools. The research and source-backed forecasting tools use the existing PHOENIX web provider. Source discovery/retrieval is not independent scientific authentication.
 
 ## Forecast and audit inputs
@@ -14,8 +16,7 @@ Model-facing, offline mathematical nucleus for bounded scientific forecasts and 
 
 ## Example
 
-Use oracle_scientific_forecast with inputJson:
-{"mode":"time-series","source":"User-supplied daily dataset, not independently verified","values":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24],"horizonSteps":2,"stepHours":24,"lastObservedAt":"2026-11-04T00:00:00Z","unit":"count"}
+Use oracle_scientific_forecast with inputJson: {"mode":"time-series","source":"User-supplied daily dataset, not independently verified","values":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24],"horizonSteps":2,"stepHours":24,"lastObservedAt":"2026-11-04T00:00:00Z","unit":"count"}
 
 ## Security and scientific limits
 
@@ -26,14 +27,15 @@ Model-supplied sources are **not verified**; do not pass personal health records
 node --experimental-strip-types --test packages/core/tool-oracle/tests/*.mjs
 
 
-## Investigación universal y porcentaje fundamentado
-- `oracle_research_forecast(question,targetAt)` usa el proveedor web real de PHOENIX para investigar cualquier pregunta sobre un acontecimiento futuro: aporta fuentes, fechas y tareas de verificación. No autentica fuentes ni inventa probabilidades.
-- `oracle_scientific_forecast` ahora admite `mode=binary-event`: evento falsable con `question`, `targetAt`, `currentSignal`, `source` y al menos 80 casos históricos (cada uno con `id`, `observedAt`, `signal`, `happened`). Entrenamiento cronológico 70 %, prueba futura 30 %, suavizado binomial, contraste contra tasa base y Brier; se abstiene si faltan subgrupos, hay fuga temporal o no supera la referencia.
-- El intervalo Wilson del 80 % mide incertidumbre de muestreo, no predicción perfecta. Todo porcentaje depende de los datos aportados, todavía **no autenticados por el motor**.
-- `oracle_audit_prediction` permite evaluar resultados binarios 0/1 después del horizonte y guarda Brier en registro local inmutable. Los resultados externos siguen sin verificar.
-- Tarjetas visuales nativas de GenerativeCanvas muestran porcentaje, horizonte, incertidumbre, Brier, fuentes y controles de reinvestigación. Solo resultados de herramientas oficiales generan tarjetas; no se ejecuta HTML de fuentes externas.
+## Universal research and evidence-based percentages
 
-**Límite actual:** la búsqueda es descubrimiento de fuentes, no un modelo universal entrenado de meteorología, salud, economía u otros campos. Se requieren datos primarios validados y predictores especializados antes de publicar porcentajes fiables sobre eventos del mundo real.
+- `oracle_research_forecast(question,targetAt)` uses PHOENIX's real web provider to research questions about a future event. It returns sources, dates and follow-up verification tasks. It does not authenticate sources or invent probabilities.
+- `oracle_scientific_forecast` also accepts `mode=binary-event`: a falsifiable event with `question`, `targetAt`, `currentSignal`, `source` and at least 80 historical cases (each with `id`, `observedAt`, `signal` and `happened`). It uses chronological 70% training and 30% holdout, binomial smoothing, and Brier scoring against the base rate. It abstains if subgroups are missing, if there is temporal leakage, or if it does not beat the baseline.
+- The 80% Wilson interval measures sampling uncertainty, not perfect prediction. Every percentage depends on supplied data that the engine **has not authenticated**.
+- `oracle_audit_prediction` can evaluate binary 0/1 outcomes after the horizon and stores Brier scores in the immutable local record. External outcomes remain unverified.
+- Native GenerativeCanvas cards show the percentage, horizon, uncertainty, Brier score, sources and controls to research again. Only official tool results generate cards; HTML from external sources is not executed.
+
+**Current limit:** search discovers sources; it is not a universal model trained on weather, health, economics, or other fields. Validated primary data and specialized predictors are needed before publishing reliable percentages for real-world events.
 
 ## Public CSV numerical forecast (live-source adapter)
 
@@ -92,5 +94,4 @@ Stable tool definitions may reuse a provider's cached prefix; new source observa
 
 ## Known Limitations and Deferred Work
 
-- Forecasts require independently validated, representative source data; without it, probabilities and outcomes remain unverified.
-Forecasts depend on the quality, timing, and representativeness of observed evidence. Historical error bands are not calibrated guarantees, and outcomes reported by users are not independently verified. External source availability, standardized domain-specific validation, automated outcome reconciliation, and scheduled monitoring remain outside this module's current guarantees. The system must abstain or show uncertainty when reliable inputs are missing.
+- Forecasts require independently validated, representative source data; without it, probabilities and outcomes remain unverified. Forecasts depend on the quality, timing, and representativeness of observed evidence. Historical error bands are not calibrated guarantees, and outcomes reported by users are not independently verified. External source availability, standardized domain-specific validation, automated outcome reconciliation, and scheduled monitoring remain outside this module's current guarantees. The system must abstain or show uncertainty when reliable inputs are missing.

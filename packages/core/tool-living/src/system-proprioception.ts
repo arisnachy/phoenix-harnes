@@ -99,7 +99,13 @@ export interface SystemSelfSnapshot {
   readonly source: 'current-host'
   readonly probe: 'completed' | 'unavailable'
   readonly reason: string | null
-  readonly os: { readonly platform: string; readonly arch: string; readonly release: string; readonly caption: string | null; readonly windowsBuild: number | null }
+  readonly os: {
+    readonly platform: string
+    readonly arch: string
+    readonly release: string
+    readonly caption: string | null
+    readonly windowsBuild: number | null
+  }
   readonly formFactor: 'desktop'|'laptop'|'tablet'|'other'|'unknown'
   readonly hardware: { readonly cpuModel: string | null; readonly logicalCores: number; readonly ramGiB: number; readonly freeRamGiB: number; readonly gpuNames: readonly string[]; readonly gpuInference: 'not-verified' }
   readonly host: { readonly nodeVersion: string; readonly processAlive: true; readonly hostHealth: 'self-report-only' }
@@ -119,9 +125,16 @@ export interface SystemSelfSnapshot {
 type ExecResult = { status: number | null; stdout?: string | Buffer; error?: unknown }
 type ProbeRunner = (command: string, args: readonly string[], options: Record<string,unknown>) => ExecResult
 type RawProbe = {
-  osCaption?: unknown; build?: unknown; systemType?: unknown; chassis?: unknown
-  batteryPresent?: unknown; memoryBytes?: unknown; gpuNames?: unknown
-  commands?: unknown; apps?: unknown; native?: unknown
+  osCaption?: unknown
+  build?: unknown
+  systemType?: unknown
+  chassis?: unknown
+  batteryPresent?: unknown
+  memoryBytes?: unknown
+  gpuNames?: unknown
+  commands?: unknown
+  apps?: unknown
+  native?: unknown
 }
 const safeName = (v: unknown): string | null =>
   typeof v === 'string' && v.length > 0
@@ -209,7 +222,7 @@ export function inspectSystemEnvironment(options: {
       id,command:reason !== null ? 'not-checked' : commands[id] === true ? 'detected' : 'not-detected',
       launchPermission:'requires-tool-authorization',
     })),
-    guiApps:GUI_APPS.map(({id}) => ({
+    guiApps:GUI_APPS.map(({ id }) => ({
       id,detection:reason !== null ? 'not-checked' : apps[id] === true ? 'detected' : 'not-detected',
       launchPermission:'requires-tool-authorization',
     })),
@@ -242,19 +255,25 @@ export function inspectSystemEnvironment(options: {
  * On-demand search for a USER-SPECIFIED application name in Windows StartApps.
  * Never enumerate the full installed-program catalog, paths, AppIDs or processes
  * in a model context. Presence is NOT permission or launch readiness.
+ * @param query User-specified name, 2–48 characters, using letters, digits, spaces, periods, underscores, or hyphens.
+ * @param options Optional platform and process runner overrides.
+ * @returns Matching display names or a status explaining why the lookup returned none.
  */
 export function searchLocalApps(query:string, options:{
-  platform?:string;runner?:ProbeRunner
+  platform?: string
+  runner?: ProbeRunner
 } = {}):{
-  schema:'phoenix.app-discovery.v1';query:string
+  schema: 'phoenix.app-discovery.v1'
+  query: string
   status:'matches'|'no-match'|'unavailable'|'invalid-query'
-  names:readonly string[];authorized:false
+  names: readonly string[]
+  authorized: false
 } {
-  if(typeof query!=='string'||!/^[\\p{L}\\p{N} ._-]{2,48}$/u.test(query)||query.trim()!==query) {
-    return {schema:'phoenix.app-discovery.v1',query:'',status:'invalid-query',names:[],authorized:false}
+  if(typeof query!=='string'||!/^[\p{L}\p{N} ._-]{2,48}$/u.test(query)||query.trim()!==query) {
+    return { schema:'phoenix.app-discovery.v1',query:'',status:'invalid-query',names:[],authorized:false }
   }
   if((options.platform??osPlatform())!=='win32') {
-    return {schema:'phoenix.app-discovery.v1',query,status:'unavailable',names:[],authorized:false}
+    return { schema:'phoenix.app-discovery.v1',query,status:'unavailable',names:[],authorized:false }
   }
   // No shell interpolation: the user query enters PowerShell only as UTF-8
   // base64 data inside a fixed, bounded script and never becomes code.
@@ -273,15 +292,15 @@ $found=@(Get-StartApps -ErrorAction SilentlyContinue |
     const output=run('powershell.exe',[
       '-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',
       Buffer.from(ps,'utf16le').toString('base64'),
-    ],{encoding:'utf8',windowsHide:true,timeout:6000,maxBuffer:16384})
+    ],{ encoding:'utf8',windowsHide:true,timeout:6000,maxBuffer:16384 })
     if(output.error||output.status!==0||typeof output.stdout!=='string'||output.stdout.length>16384)
       throw Error('unavailable')
     const raw:unknown=JSON.parse(output.stdout)
     if(!isRecord(raw)||!Array.isArray(raw.matches))throw Error('invalid')
     const names=raw.matches.map(safeName).filter((x):x is string=>x!==null).slice(0,16)
-    return {schema:'phoenix.app-discovery.v1',query,
-      status:names.length?'matches':'no-match',names,authorized:false}
+    return { schema:'phoenix.app-discovery.v1',query,
+      status:names.length?'matches':'no-match',names,authorized:false }
   } catch {
-    return {schema:'phoenix.app-discovery.v1',query,status:'unavailable',names:[],authorized:false}
+    return { schema:'phoenix.app-discovery.v1',query,status:'unavailable',names:[],authorized:false }
   }
 }

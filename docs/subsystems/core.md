@@ -165,6 +165,8 @@ interface AgentOptions {
   maxTokens?: number
   /** Explicit adapter reasoning level for this Agent's requests. */
   reasoningEffort?: ReasoningEffortId
+  /** Codex-only serving speed; other providers do not receive it. */
+  serviceTier?: 'default' | 'fast'
 }
 ```
 
@@ -921,11 +923,12 @@ Replace the frozen call configuration. `await next()` yields the config the mach
  * @param payload.agent - the agent making the model call.
  * @param payload.turn - the open turn number.
  * @param payload.step - the step whose request this is.
+ * @param payload.approximateInputTokens - size estimate of the projected request, not a billing measurement.
  * @param payload.signal - the current turn's explicit abort signal.
  * Scope-filtered dispatch (`@phoenix-ai/dsh-scope`): agent-scoped listeners receive only that agent.
  * @mode waterfall
 */
-'agent/request'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }, next: () => Promise<LlmCallConfig>): Promise<LlmCallConfig>
+'agent/request'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal; approximateInputTokens?: number }, next: () => Promise<LlmCallConfig>): Promise<LlmCallConfig>
 ```
 
 Types: [LlmCallConfig](llm-streaming.md) · [Scoped](scope.md)

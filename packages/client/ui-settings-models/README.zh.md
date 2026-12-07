@@ -2,6 +2,8 @@
 
 [English](README.md) | 中文
 
+设置 → 模型 → Phoenix Local 除了显示设备上已安装的模型，也提供可搜索的精选官方 Ollama 标签。每条结果都可使用宿主现有的 Ollama 拉取操作连接或下载，并显示进度，无需 shell 命令。完整且持续更新的 Ollama 目录仍位于 <https://ollama.com/library>；也可以通过旁边的手动输入栏安装任何经过验证的官方标签。在 Phoenix 中解除关联不会从 Ollama 删除模型，永久删除仍需另行确认。
+
 授权准备及配置提示保留在连接器目录上方的持久面板中，不受搜索筛选或账户刷新影响。Phoenix 仅为经过验证的服务商授权 URL 打开标签页；弹窗被阻止时保留手动链接。结果不会在计时器结束后消失，授权失败显示在页面顶部。
 
 连接器自动显示所有已注册的 pi-ai 模型授权流程，包括 DeepSeek 和新增服务商。重启后复用 Host 账户记录，不要求重复登录，保留断开操作，并重试临时授权列表读取失败。MCP 安装在有界授权注册窗口内等待，不因首次连接失败而提前退出。需要请求头或 URL 变量的注册表服务显示配置要求，不显示无法使用的安装操作。
@@ -37,6 +39,12 @@ pi-ai profile 的 `models` 列表就在卡片上编辑：一行一个模型，�
 
 Fénix Eclipse 提供两个模型及推理选项：Kira 协调器与子代理。选择器使用已连接 Codex 账号的目录，保留最新 GPT 代际及系列修订版本，以及账号可见的专用模型。推理选项来自各模型声明的能力。保存会清除旧规划器和专家覆盖；仅有规划器的偏好迁移为协调器。手动模式下未设置推理强度时使用提供方默认值；混合模式则根据任务调整未设置的推理强度。写入被拒绝时显示错误，不报告成功。
 
+## OpenAI API / ChatGPT Codex：经过验证的认证路由（2026 年 11 月）
+
+设置 → 模型把 `openai` API 路由和 `openai-codex` ChatGPT 订阅认证路由放在同一个连接方式步骤中。选择 API 会保留单独计费的 OpenAI API 路由和凭据；选择 AUTH 切换编辑器至 `openai-codex`，使用真正注册的 `subagent-codex/account` 登录流程。ChatGPT 账户令牌绝不会被当成 OpenAI API 密钥，保存前还可从 AUTH 切回 API。对话框标题及提供方下拉框明确标注当前路由，不再重复内部标题。
+
+其他提供方依赖真实能力检测，不做 OAuth 猜测：`llm-pi-ai/login.ts` 通过 pi-ai 内置目录公布每个提供方确实支持的登录方法。Anthropic 可以提供 OAuth 和 API 密钥登录；仅支持 API 的 DeepSeek 不显示 OAuth。模型设置只信任 `llm-pi-ai/<provider>` 和原生 `subagent-codex/account` 授权键，禁止同名 GitHub/MCP 连接器冒充模型账号。授权服务加载中或失败时显示真实状态和重试按钮。AUTH 徽标来自已经注册的授权流程或独立的原生 Codex 路由，而非推测。
+
 ## 模型体验
 
 无。该分区渲染浏览器配置 UI；这里没有任何内容进入模型请求。
@@ -60,9 +68,3 @@ Fénix Eclipse 提供两个模型及推理选项：Kira 协调器与子代理。
 Notion（包括使用生成服务器名称的注册表安装）在连接器卡片内准备 OAuth，仅打开提供方同意 URL。如果浏览器阻止该延迟窗口，卡片会保留直接授权链接，不会打开 PHOENIX 等待页面。
 
 2026 年 11 月：编辑、添加和自定义模型使用同一个响应式主题分步弹窗。只有 Host 真正注册 OAuth 的提供方才显示账号登录。Phoenix Local 显示已安装 Ollama 模型，支持显式下载，区分解绑与确认后删除，并从 Host 获取真实运行输入与输出限制。
-
-## OpenAI API / ChatGPT Codex：经过验证的认证路由（2026 年 11 月）
-
-设置 → 模型把 `openai` API 路由和 `openai-codex` ChatGPT 订阅认证路由放在同一个连接方式步骤中。选择 API 会保留单独计费的 OpenAI API 路由和凭据；选择 AUTH 切换编辑器至 `openai-codex`，使用真正注册的 `subagent-codex/account` 登录流程。ChatGPT 账户令牌绝不会被当成 OpenAI API 密钥，保存前还可从 AUTH 切回 API。对话框标题及提供方下拉框明确标注当前路由，不再重复内部标题。
-
-其他提供方依赖真实能力检测，不做 OAuth 猜测：`llm-pi-ai/login.ts` 通过 pi-ai 内置目录公布每个提供方确实支持的登录方法。Anthropic 可以提供 OAuth 和 API 密钥登录；仅支持 API 的 DeepSeek 不显示 OAuth。模型设置只信任 `llm-pi-ai/<provider>` 和原生 `subagent-codex/account` 授权键，禁止同名 GitHub/MCP 连接器冒充模型账号。授权服务加载中或失败时显示真实状态和重试按钮。AUTH 徽标来自已经注册的授权流程或独立的原生 Codex 路由，而非推测。

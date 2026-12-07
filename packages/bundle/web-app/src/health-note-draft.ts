@@ -11,6 +11,7 @@ export interface ClinicalNoteProposalInput {
   readonly assessment:unknown
   readonly plan:unknown
 }
+/** Local proposal constructed from recorded facts, never automatically signed or marked reviewed. */
 export interface ClinicalNoteProposal {
   readonly source:'local-recorded-facts'
   readonly reviewed:false
@@ -38,6 +39,11 @@ function safeText(input:unknown,max:number):string {
   if(typeof input!=='string'||input.length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(input))throw Error('CLINICAL_INVALID_SOURCE')
   return input.trim()
 }
+/**
+ * Build a bounded clinical note from recorded facts without adding unsupported findings.
+ * @param input - Untrusted clinical source fields and recorded answers.
+ * @returns Unreviewed note proposal and missing-information indicators.
+ */
 export function composeProtectedClinicalNote(input:ClinicalNoteProposalInput):ClinicalNoteProposal {
   if(!input||typeof input!=='object')throw Error('CLINICAL_INVALID_SOURCE')
   const complaint=safeText(input.complaint,2000)

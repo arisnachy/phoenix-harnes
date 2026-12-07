@@ -12,7 +12,12 @@ const idOk = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9]
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
 const supported = (v: unknown): boolean => v === 'fits' || v === 'may run slower'
 
-/** Both official catalog and actual installed configuration must agree. */
+/**
+ * Both official catalog and actual installed configuration must agree.
+ * @param catalog - Catalog response describing model families, variants, and fit.
+ * @param status - Runtime status with installed model configuration.
+ * @returns Installed, ready loopback variants whose catalog and configuration agree.
+ */
 export function parseInstalledStrata(catalog: unknown, status: unknown): StrataEntry[] {
   const installed = rows(obj(obj(status).installed).models)
   const result: StrataEntry[] = []
@@ -26,7 +31,7 @@ export function parseInstalledStrata(catalog: unknown, status: unknown): StrataE
       const estimatedRamBytes = typeof row.memory_gb === 'number' && Number.isFinite(row.memory_gb) && row.memory_gb > 0
         ? Math.round(row.memory_gb * 1e9) : 0
       result.push({ id: 'strata:' + row.id, backend:'strata', strataId:row.id, strataModelName:cfg.model_name,
-        displayName: (typeof family.title === 'string' ? family.title : 'Strata') + ' · ' + String(row.model ?? row.id),
+        displayName: (typeof family.title === 'string' ? family.title : 'Strata') + ' · ' + (typeof row.model === 'string' ? row.model : row.id),
         sizeBytes, estimatedRamBytes, contextWindow:cfg.context,
         maxTokens:Math.min(4096, Math.floor(cfg.context / 4)), recommended:false })
     }
@@ -36,7 +41,11 @@ export function parseInstalledStrata(catalog: unknown, status: unknown): StrataE
 
 let cache: { at:number; entries:StrataEntry[] } | undefined
 let pending: Promise<StrataEntry[]> | undefined
-/** No install side effects from the general model selector; a missing engine is harmless. */
+/**
+ * No install side effects from the general model selector; a missing engine is harmless.
+ * @param fresh - Bypass a cached list; an existing lookup can still be shared.
+ * @returns Compatible installed models, or an empty list if discovery fails.
+ */
 export async function listInstalledStrataModels(fresh = false): Promise<StrataEntry[]> {
   try { discoverStrata() } catch { cache = undefined; return [] }
   if (!fresh && cache && Date.now() - cache.at < 30_000) return cache.entries
@@ -52,11 +61,23 @@ export async function listInstalledStrataModels(fresh = false): Promise<StrataEn
   })().finally(() => { pending = undefined })
   return pending
 }
+/**
+ * Compare a health reply with the exact selected artifact and context window.
+ * @param value - Health payload to validate.
+ * @param model - Verified installed model configuration.
+ * @returns Whether the reported service, loaded identity, context, and no-key status match.
+ */
 export function strataHealthMatches(value: unknown, model: StrataEntry): boolean {
   const h = obj(value)
   return h.service === 'strata' && h.loaded === true && h.model === model.strataModelName
     && h.max_context === model.contextWindow && !h.api_key
 }
+/**
+ * Read only a loopback Strata health endpoint and require the selected model identity.
+ * @param baseUrl - Managed loopback base URL ending in /v1.
+ * @param model - Installed model whose identity and context must match the response.
+ * @returns Whether the bounded health request completed with an exact match.
+ */
 export async function checkStrataHealth(baseUrl: string, model: StrataEntry): Promise<boolean> {
   if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/u.test(baseUrl)) return false
   try {
@@ -265,7 +286,12 @@ export async function runStrataBenchmark(model: StrataEntry, port: number): Prom
     return { ...base, status: 'failed', error: { code: 'benchmark_failed' } }
   }
 }
-/** Start only the exact locally prepared variant. Never claim a foreign server or force-stop a model. */
+/**
+ * Start only the exact locally prepared variant. Never claim a foreign server or force-stop a model.
+ * @param model - Exact installed model selected for startup.
+ * @param port - Loopback port for the managed inference server.
+ * @returns Verified loopback URL, optional process ID, and a graceful stop handle for the managed instance.
+ */
 export async function startInstalledStrata(
   model: StrataEntry,
   port: number,
@@ -283,7 +309,7 @@ export async function startInstalledStrata(
     if (rows(status.running).length || status.loading || obj(status.install).running === true) {
       throw new Error('Another Strata process is running or being installed; no process was stopped')
     }
-    const baseUrl = 'http://127.0.0.1:' + port + '/v1'
+    const baseUrl = `http://127.0.0.1:${port}/v1`
     let owned = false
     try {
       const result = obj(await callStrataTool('strata_start', { model:model.strataId, port, wait_seconds:180 }, 200_000))
@@ -310,7 +336,11 @@ export async function startInstalledStrata(
   } finally { if (!handedOff) release() }
 }
 
-/** Download only an explicitly selected official variant, after its live setup plan passes. */
+/**
+ * Download only an explicitly selected official variant, after its live setup plan passes.
+ * @param modelId - Explicit official variant identifier with the strata: prefix.
+ * @returns Installed catalog entry after compatibility and readiness are confirmed.
+ */
 export async function installStrataArtifact(modelId: string): Promise<StrataEntry> {
   const id = modelId.startsWith('strata:') ? modelId.slice(7) : ''
   if (!idOk(id)) throw new Error('Invalid Strata variant')

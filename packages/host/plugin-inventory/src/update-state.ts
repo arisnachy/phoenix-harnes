@@ -56,23 +56,11 @@ function runtimeRoot(): string {
   return resolve(configured === undefined || configured.length === 0 ? process.cwd() : configured)
 }
 
-/** Resolve the repository Git directory without assuming `.git` is a directory. */
-function gitDirectory(root: string): string | undefined {
-  const result = spawnSync('git', ['rev-parse', '--git-dir'], {
-    cwd: root,
-    encoding: 'utf8',
-    windowsHide: true,
-    stdio: ['ignore', 'pipe', 'ignore'],
-  })
-  if (result.status !== 0 || typeof result.stdout !== 'string') return undefined
-  const value = result.stdout.trim()
-  if (value.length === 0) return undefined
-  return isAbsolute(value) ? value : resolve(root, value)
-}
+type GitDirectoryQuery = '--git-common-dir' | '--git-dir'
 
-/** Resolve the shared Git control directory used across linked PHOENIX worktrees. */
-function gitCommonDirectory(root: string): string | undefined {
-  const result = spawnSync('git', ['rev-parse', '--git-common-dir'], {
+/** Resolve an exact Git control-directory query for normal and linked worktrees. */
+function queryGitDirectory(root: string, query: GitDirectoryQuery): string | undefined {
+  const result = spawnSync('git', ['rev-parse', query], {
     cwd: root,
     encoding: 'utf8',
     windowsHide: true,
@@ -106,7 +94,7 @@ function controlDirectory(root: string): string | undefined {
   const cached = controlDirectoryCache.get(key)
   if (cached?.marker === marker) return cached.controlDir
 
-  const controlDir = gitCommonDirectory(key) ?? gitDirectory(key)
+  const controlDir = queryGitDirectory(key, '--git-common-dir') ?? queryGitDirectory(key, '--git-dir')
   controlDirectoryCache.set(key, { marker, controlDir })
   return controlDir
 }

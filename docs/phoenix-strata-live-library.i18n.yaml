@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/phoenix-strata-live-library.md
+phoenix-strata-live-library.md: 25f67d5d730e9818142dd1f05a808c496efa41e8
+phoenix-strata-live-library.zh.md: f7fbde528a01a6cb8cd86e4f4e39665c94ad5ac2

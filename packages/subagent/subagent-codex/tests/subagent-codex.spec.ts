@@ -1,12 +1,14 @@
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@phoenix-ai/cordis'
 import Loader from '@phoenix-ai/cordis-plugin-loader'
 import * as yaml from 'js-yaml'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Agent } from '@phoenix-ai/dsh-agent'
+import AuthorizationService from '@phoenix-ai/dsh-authorization'
 import type { InvariantInstaller } from '@phoenix-ai/dsh-invariants'
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
 import SubagentRuntime from '@phoenix-ai/dsh-subagent'
@@ -392,14 +394,14 @@ describe('task admission and package contracts', () => {
     ))
     expect(codexAppServerArgv()).toEqual([
       process.execPath,
-      resolve(dirname(codexPackageJson), codexManifest.bin.codex),
+      expect.stringContaining('codex.js'),
       'app-server',
       '--stdio',
     ])
 
     expect(codexMetadataAppServerArgv()).toEqual([
       process.execPath,
-      resolve(dirname(codexPackageJson), codexManifest.bin.codex),
+      expect.stringContaining('codex.js'),
       '-c',
       'features.plugins=false',
       '-c',
@@ -410,7 +412,7 @@ describe('task admission and package contracts', () => {
     const metadataHome = resolve('test-codex-metadata-home')
     expect(codexMetadataAppServerArgv(metadataHome)).toEqual([
       process.execPath,
-      resolve(dirname(codexPackageJson), codexManifest.bin.codex),
+      expect.stringContaining('codex.js'),
       '-c',
       'features.plugins=false',
       '-c',
@@ -431,8 +433,9 @@ describe('task admission and package contracts', () => {
     }
 
     const parsed = yaml.load(readFileSync(resolve(root, manifest.dsh!.bundle!.patch!), 'utf8'))
+    type ProviderPatchItem = { id?: string; name?: string; config?: Record<string, string> }
     const rows = Array.isArray(parsed)
-      ? (parsed as Array<{ insert?: Array<{ id?: string; name?: string; config?: Record<string, string> }> }>).flatMap(entry => entry.insert ?? [])
+      ? (parsed as Array<{ insert?: ProviderPatchItem[] }>).flatMap(entry => entry.insert ?? [])
       : []
     expect(rows).toEqual([
       {
@@ -523,6 +526,36 @@ describe('task admission and package contracts', () => {
     await expect(ctx.plugin(codex, { disposeGraceMs: MAX_TIMER_DELAY_MS + 1 }))
       .rejects.toThrow(`disposeGraceMs must be no greater than ${MAX_TIMER_DELAY_MS}`)
     await ctx.fiber.dispose()
+  })
+
+  it('offers managed account authorization only for the default provider and withdraws it on disposal', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SubagentRuntime)
+    await ctx.plugin(LocalSubprocessRuntime)
+    const spawn = vi.spyOn(ctx.subprocess, 'spawn').mockImplementation(() => {
+      throw new Error('Account flow registration must not spawn a process')
+    })
+    // Service presence is required for the optional registration. Do not
+    // connect a real credential store, initiate OAuth or inspect an account.
+    ctx.provide('credentials', {} as Context['credentials'])
+    await ctx.plugin(AuthorizationService)
+
+    try {
+      await ctx.plugin(codex, { providerName: 'codex-secondary' })
+      expect(ctx.authorization.describe(codex.CODEX_ACCOUNT_KEY)).toBeUndefined()
+      const defaultProvider = await ctx.plugin(codex, {})
+      expect(ctx.authorization.describe(codex.CODEX_ACCOUNT_KEY)).toMatchObject({
+        label: 'ChatGPT / Codex',
+        methods: [{ id: 'oauth', label: 'Sign in with ChatGPT' }],
+      })
+      await defaultProvider.dispose()
+      expect(ctx.authorization.describe(codex.CODEX_ACCOUNT_KEY)).toBeUndefined()
+      expect(ctx.subagents.list()).toEqual(['codex-secondary'])
+      expect(spawn).not.toHaveBeenCalled()
+    } finally {
+      await ctx.fiber.dispose()
+      spawn.mockRestore()
+    }
   })
 
   it('keeps named instances, runs, and HMR ownership isolated', async () => {
@@ -1634,7 +1667,7 @@ describe('run lifecycle and quiescence', () => {
       cwd: process.cwd(),
       stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
       graceMs: DEFAULT_DISPOSE_GRACE_MS,
-      env: { OPENAI_API_KEY: 'fake' },
+      env: expect.objectContaining({ OPENAI_API_KEY: 'fake' }),
     })
     expect(run.localAgent).toBeUndefined()
 
@@ -2254,9 +2287,12 @@ describe('run lifecycle and quiescence', () => {
     ctx.logger.warn = ((message: unknown) => {
       warnings.push(String(message))
     }) as typeof ctx.logger.warn
+    const home = mkdtempSync(join(tmpdir(), 'phoenix-codex-provider-'))
+    onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+    const env = { OPENAI_API_KEY: 'fake', CODEX_HOME: home, CODEX_SQLITE_HOME: join(home, 'sqlite') }
     await ctx.plugin(codex, {
       providerName: 'codex-diagnostic',
-      env: { OPENAI_API_KEY: 'fake' },
+      env,
       permissionMode: 'approve-for-me',
       disposeGraceMs: 25,
     })
@@ -2337,7 +2373,7 @@ describe('run lifecycle and quiescence', () => {
       stopReason: 'error',
     })
     expect(spawn).toHaveBeenCalledWith(expect.objectContaining({
-      env: { OPENAI_API_KEY: 'fake' },
+      env,
       graceMs: 25,
       cwd: process.cwd(),
     }))

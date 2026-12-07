@@ -15,8 +15,12 @@ describe('visual delivery browser evidence', () => {
     })
     if (!spec) throw new Error('Invalid fixture')
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    function Broken(): never { throw new Error('render failed') }
-    const result = render(<VisualDeliveryBoundary spec={spec}><Broken /></VisualDeliveryBoundary>)
+    let shouldThrow = true
+    function AdvancedSurface() {
+      if (shouldThrow) throw new Error('render failed')
+      return <p>Vista avanzada recuperada</p>
+    }
+    const result = render(<VisualDeliveryBoundary spec={spec}><AdvancedSurface /></VisualDeliveryBoundary>)
     expect(result.container.querySelector('[data-phoenix-visual-status="fallback"]')).not.toBeNull()
     expect(screen.getByRole('table')).toBeTruthy()
     expect(screen.getByText('12')).toBeTruthy()
@@ -24,6 +28,11 @@ describe('visual delivery browser evidence', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Buscar en los datos' }), { target: { value: 'Pediatría' } })
     expect(screen.queryByText('Medicina')).toBeNull()
     expect(screen.getByText('8')).toBeTruthy()
+
+    shouldThrow = false
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar vista avanzada' }))
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getByText('Vista avanzada recuperada')).toBeTruthy()
   })
 
   it('records a mounted node without inventing viewport or functional verification', () => {

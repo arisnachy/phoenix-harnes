@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-27-windows-online-staging-retention.zh.md)
+
 ## Problem
 
 Online storage cleanup could remove the updater staging worktree between an idle check and the next build. Git worktree removal on Windows could also leave a directory after losing its Git metadata. An unverified canonical directory and an older quarantine block further staging.

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   greetingForHour, heroAttentionDetail, heroAttentionPrompt, preferredNameForHero,
 } from '../src/client/skeleton/EmptyHero.tsx'
+import { adaptiveWelcome } from '../src/client/skeleton/adaptive-welcome.ts'
 
 describe('greetingForHour', () => {
   it('uses the morning greeting before noon', () => {
@@ -72,7 +73,7 @@ describe('universal Phoenix start', () => {
 describe('neutral, universal hero architecture', () => {
   it('does not embed permanent domain buttons or domain-specific callbacks', () => {
     const source = readFileSync(new URL('../src/client/skeleton/EmptyHero.tsx', import.meta.url), 'utf8')
-    expect(source).toContain('¿En qué podemos trabajar hoy?')
+    expect(adaptiveWelcome(13, []).subtitle).toBe('Me alegra verte. Podemos retomar tus tareas o comenzar algo nuevo.')
     expect(source).not.toContain('onResearchSelect')
     expect(source).not.toContain('onGameSelect')
     expect(source).not.toContain('Investigación APA 7')

@@ -101,7 +101,7 @@ function targetTokens(value: string): string[] {
     .replace(/[\u0300-\u036f]/g, '')
     .split(/[^a-z0-9]+/)
     .filter(token => token.length >= 2)
-    .map(token => CAPABILITY_ALIASES[token] ?? token)
+    .map(token => Object.hasOwn(CAPABILITY_ALIASES, token) ? CAPABILITY_ALIASES[token] ?? token : token)
 }
 
 function relevantToTarget(

@@ -1,5 +1,7 @@
 # PHOENIX ORIÓN — adaptive intelligence (Nexus-compatible runtime)
 
+English | [中文](nexus-adaptive-routing.zh.md)
+
 ORIÓN is the public name of PHOENIX's adaptive orchestration engine, evolved from ClickSec. It is an independent model-selection system, not a new foundation model or an automatic premium supervisor. The current initial modules live in `packages/llm/llm-pi-ai/src/nexus.ts` and the team provenance UI. The existing Eclipse runtime remains unchanged.
 
 The ORIÓN/Nexus foundation offers price classification, official OpenRouter catalog normalization, a measured quota forecaster, conservative model selection and quality calibration. Its opt-in `phoenix-nexus/nexus-auto` selector now resolves to a real provider/model before streaming; unverified pricing never qualifies for free routing, and local models remain excluded. Account quota telemetry is used for subscription-first Codex routing. Verified free routes are a last resort for suitable simple tasks. Transport receipts now persist in the private harness home. Provider-specific billing probes, broad semantic quality calibration and full live e2e checks are still incomplete, so the autonomous deployment has not passed acceptance.

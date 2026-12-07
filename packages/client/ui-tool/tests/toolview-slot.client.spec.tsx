@@ -13,12 +13,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup } from '@testing-library/react'
 import type { ISession, SessionId, ToolResultNode } from '@phoenix-ai/dsh-client-runtime/client'
 import type { PropsRenderSlots } from '@phoenix-ai/dsh-client-ui-slots'
-import { SlotTestRuntime, stubSettingsScope } from '@phoenix-ai/dsh-client-test-runtime'
+import { SlotTestRuntime, stubSettingsScope, usePinnedBrowserLanguages } from '@phoenix-ai/dsh-client-test-runtime'
 import { LocaleRuntime } from '@phoenix-ai/dsh-client-locale/client'
 import { apply as applyConversation, inject as injectConversation } from '@phoenix-ai/dsh-client-ui-conversation/client'
 import { apply as applyTool, inject as injectTool } from '@phoenix-ai/dsh-client-ui-tool/client'
 import type { ToolCallViewProps } from '@phoenix-ai/dsh-client-ui-tool/client'
-import { toolChatSnapshot } from './tool-details-render.client.tsx'
+import { provideConversationRemote } from '../../ui-conversation/tests/conversation-remote-fixture.client.ts'
+import { openToolHistory, toolChatSnapshot } from './tool-details-render.client.tsx'
+
+usePinnedBrowserLanguages('en-US')
 
 const SID = 's1' as SessionId
 
@@ -55,6 +58,7 @@ function AppRoot({ renderSlot }: AppRootProps) {
 const LAYOUT_CHILDREN = {
   'conversation': { kind: 'single', scope: 'session-maybe' },
   'details': { kind: 'single', scope: 'session' },
+  'space.specialized': { kind: 'single', scope: 'root' },
 } as const
 
 /**
@@ -70,9 +74,9 @@ async function bench(nodes: ToolResultNode[]) {
     hostDescription: { getSnapshot: () => undefined, subscribe: () => () => {} },
   })
   // ui-theme's Appearance row binds a durable scope through these two.
-  runtime.provide('remote', { $on: () => () => {} })
+  provideConversationRemote(runtime)
   runtime.provide('settingsScope', { bind: () => stubSettingsScope().scope } as never)
-  const layout = { openDetails: vi.fn(), closeDetails: vi.fn() }
+  const layout = { openDetails: vi.fn(), closeDetails: vi.fn(), setSidebarFocus: vi.fn() }
   runtime.provide('layout', layout)
   const locale = new LocaleRuntime(runtime.ctx)
   runtime.provide('locale', locale)
@@ -99,13 +103,14 @@ describe('keyed toolview hole through the real machinery', () => {
       toolResult(4, 'c2', 'mystery', '{"n":1}'),
     ])
     const view = b.runtime.renderRoot()
+    openToolHistory(view.container)
     // bash: the sample plugin's keyed registration took the row (root
     // session → global arm, decided inside the component off useSessions).
     expect(view.container.querySelector('[data-sample="bash"]')).not.toBeNull()
-    expect(view.getByText('Bash')).toBeTruthy()
+    expect(view.getByText('Ran')).toBeTruthy()
     expect(view.getByText('Build')).toBeTruthy()
     // mystery: no registration under that key → render-site fallback.
-    expect(view.getByText('Tool call')).toBeTruthy()
+    expect(view.getByText('mystery')).toBeTruthy()
     await b.runtime.dispose()
   })
 
@@ -117,6 +122,7 @@ describe('keyed toolview hole through the real machinery', () => {
       toolResult(6, 'cordis-4', 'cordis_undefine', '{"id":"dyn-2"}'),
     ])
     const view = b.runtime.renderRoot()
+    openToolHistory(view.container)
 
     // Every one of these rows is user-visible on each model define/run, so each
     // names its act and carries the package id rather than falling back to the
@@ -135,6 +141,7 @@ describe('keyed toolview hole through the real machinery', () => {
   it('file-path clicks travel owner openFile → chat inject → workspaces.openPath', async () => {
     const b = await bench([toolResult(3, 'c1', 'read', '{"path":"src/a.ts"}')])
     const view = b.runtime.renderRoot()
+    openToolHistory(view.container)
     view.getByText('src/a.ts').click()
     expect(b.layout.openDetails).not.toHaveBeenCalled()
     await vi.waitFor(() => {
@@ -146,6 +153,7 @@ describe('keyed toolview hole through the real machinery', () => {
   it('bash summary clicks do not open details or host paths', async () => {
     const b = await bench([toolResult(3, 'c1', 'bash')])
     const view = b.runtime.renderRoot()
+    openToolHistory(view.container)
     view.getByText('Build').click()
     expect(b.layout.openDetails).not.toHaveBeenCalled()
     expect(b.runtime.workspaces.calls.some(c => c.method === 'openPath')).toBe(false)
@@ -155,7 +163,8 @@ describe('keyed toolview hole through the real machinery', () => {
   it('a live keyed registration takes over its tool row and unload reverts to the fallback', async () => {
     const b = await bench([toolResult(3, 'c2', 'mystery', '{"n":1}')])
     const view = b.runtime.renderRoot()
-    expect(view.getByText('Tool call')).toBeTruthy()
+    openToolHistory(view.container)
+    expect(view.getByText('mystery')).toBeTruthy()
     let dispose = (): void => {}
     dispose = b.slots.register(
       { name: 'tool.call.toolview', key: 'mystery' },
@@ -163,11 +172,11 @@ describe('keyed toolview hole through the real machinery', () => {
     await b.runtime.flush()
     // Per-key version tick: the row flipped without a remount of the view.
     expect(view.getByTestId('mystery-row')).toBeTruthy()
-    expect(view.queryByText('Tool call')).toBeNull()
+    expect(view.queryByText('mystery')).toBeNull()
     dispose()
     await b.runtime.flush()
     expect(view.queryByTestId('mystery-row')).toBeNull()
-    expect(view.getByText('Tool call')).toBeTruthy()
+    expect(view.getByText('mystery')).toBeTruthy()
     await b.runtime.dispose()
   })
 
@@ -196,6 +205,7 @@ describe('keyed toolview hole through the real machinery', () => {
       <button data-testid="probe-row" onClick={poke}>{mark}</button>
     ))
     const view = b.runtime.renderRoot()
+    openToolHistory(view.container)
     const row = view.getByTestId('probe-row')
     expect(row.textContent).toBe(`for:${SID}`)
     row.click()
@@ -213,9 +223,9 @@ describe('registrant declaration injection', () => {
       hostDescription: { getSnapshot: () => undefined, subscribe: () => () => {} },
     })
     // ui-theme's Appearance row binds a durable scope through these two.
-    runtime.provide('remote', { $on: () => () => {} })
+    provideConversationRemote(runtime)
     runtime.provide('settingsScope', { bind: () => stubSettingsScope().scope } as never)
-    runtime.provide('layout', { openDetails: vi.fn(), closeDetails: vi.fn() })
+    runtime.provide('layout', { openDetails: vi.fn(), closeDetails: vi.fn(), setSidebarFocus: vi.fn() })
     const locale = new LocaleRuntime(runtime.ctx)
     runtime.provide('locale', locale)
     runtime.slots.installLocale(locale)

@@ -90,6 +90,11 @@ it('accounts for only full attention layers on known Qwen hybrid geometry', () =
   const info = { 'general.architecture': 'qwen35', 'qwen35.block_count': 24, 'qwen35.attention.head_count': 8,
     'qwen35.attention.head_count_kv': 2, 'qwen35.attention.key_length': 256, 'qwen35.attention.value_length': 256 }
   const hybrid = estimateLocalKvBytesPerToken({ ...info, 'qwen35.full_attention_interval': 4 })!
+  expect(estimateLocalKvBytesPerToken({ ...info, 'qwen35.full_attention_interval': 4,
+    'qwen35.attention.head_count': Array.from({ length: 24 }, () => 8),
+    'qwen35.attention.head_count_kv': Array.from({ length: 24 }, (_, index) => index % 4 === 3 ? 2 : 0),
+  })).toBe(hybrid)
+  expect(estimateLocalKvBytesPerToken({ ...info, 'qwen35.attention.head_count_kv': [] })).toBeUndefined()
   expect(hybrid).toBeLessThan(estimateLocalKvBytesPerToken(info)!)
   expect(resolveAdaptiveLocalContext(262144, 16e9, 2e9, hybrid)).toBeGreaterThanOrEqual(131072)
   expect(resolveAdaptiveLocalContext(262144, 32e9, 2e9, hybrid)).toBe(262144)

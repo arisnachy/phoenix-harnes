@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const runFile = promisify(execFile)
+/** Supported sports and their allowlisted keyless scraper markets. */
 export const keylessSports = {
   football:['1x2','double_chance','btts','over_under'],
   basketball:['moneyline','home_away','1x2','over_under'],
@@ -27,7 +28,9 @@ export const keylessSports = {
   cricket:['home_away'],
 } as const
 
+/** Sport identifier supported by the keyless odds adapter. */
 export type KeylessSport = keyof typeof keylessSports
+/** Normalized bookmaker quote with event identity, market, price, timestamp and source. */
 export type KeylessQuote = {
   eventId:string;bookmaker:string;market:string;selection:string;point:number|null
   price:number;home:string;away:string;time:string;updatedAt:string
@@ -79,7 +82,15 @@ const getLine=(key:string):number|null=>{
   const match=key.match(/^(?:over_under|over_under_games|over_under_sets|over_under_points)_(\d{1,4})_(\d)_market$/u)
   return match?Number(match[1])+Number(match[2])/10:null
 }
-/** Accept only bookmaker markets with an unambiguous score/selection interpretation. */
+/**
+ * Accept only bookmaker markets with an unambiguous score/selection interpretation.
+ * @param input - Untrusted scraper rows.
+ * @param sportKey - Canonical sport identifier for normalized quotes.
+ * @param now - Reference time in milliseconds since the Unix epoch.
+ * @param maxAgeMs - Maximum acceptable observation age for live quotes.
+ * @param historical - Whether rows are historical rather than live observations.
+ * @returns Validated normalized quotes.
+ */
 export function normalizeOddsHarvester(
   input:unknown,sportKey:string,now=Date.now(),maxAgeMs=3_600_000,
   historical=false,
@@ -149,8 +160,15 @@ export function normalizeOddsHarvester(
   return result
 }
 
-/** Safe v0.20.0 historical query. Results are dated past-match observations,
+/**
+ * Safe v0.20.0 historical query. Results are dated past-match observations,
  * never usable as a live ticket price.
+ * @param sport - Allowlisted sport.
+ * @param league - Validated league slug.
+ * @param season - Historical season identifier.
+ * @param market - Allowlisted market.
+ * @param file - Output file path.
+ * @returns Validated historical scraper argument vector.
  */
 export function oddsHarvesterHistoricArgs(
   sport:KeylessSport,league:string,season:string,market:string,file:string,
@@ -166,6 +184,17 @@ export function oddsHarvesterHistoricArgs(
     '--max-pages','2','--headless','--format','json',
     '--stream-ndjson','--output',file]
 }
+/**
+ * Retrieve archived odds for an allowlisted league, season and market without treating them as live prices.
+ * @param sport - Requested sport.
+ * @param league - League slug.
+ * @param season - Historical season.
+ * @param market - Requested market.
+ * @param env - Environment carrying the operator configuration.
+ * @param now - Reference time in milliseconds since the Unix epoch.
+ * @param runner - Optional injected retrieval implementation.
+ * @returns Historical source label and normalized archived quotes.
+ */
 export async function keylessHistoricOdds(
   sport:string,league:string,season:string,market:string,
   env:NodeJS.ProcessEnv=process.env,now=Date.now(),
@@ -207,6 +236,11 @@ export async function keylessHistoricOdds(
   const rows=normalizeOddsHarvester(raw,sport,now,3_600_000,true).slice(0,200)
   return{historical:true,source:'OddsHarvester/OddsPortal: archivo por liga y temporada',rows}
 }
+/**
+ * Check whether the operator explicitly enabled keyless odds scraping.
+ * @param env - Environment carrying the opt-in flag.
+ * @returns True only when the keyless odds feature flag equals 1.
+ */
 export const keylessEnabled=(env:NodeJS.ProcessEnv=process.env):boolean=>
   env.PHOENIX_SPORTS_KEYLESS_ODDS_ENABLED==='1'
 
@@ -218,9 +252,15 @@ const localDay=()=>new Intl.DateTimeFormat('en-CA',{
 const validDate=(day:string)=>/^\d{4}-\d{2}-\d{2}$/u.test(day)
   &&Number.isFinite(Date.parse(day+'T00:00:00Z'))
   &&new Date(day+'T00:00:00Z').toISOString().slice(0,10)===day
-/** OddsPortal has distinct period tabs: NHL full-including-OT winner is NOT the
+/**
+ * OddsPortal has distinct period tabs: NHL full-including-OT winner is NOT the
  * 3-way regulation 1X2 market. Request exactly the published period rather than
  * silently treating missing odds as a missing provider.
+ * @param sport - Allowlisted sport.
+ * @param market - Requested allowlisted market.
+ * @param day - Validated calendar date.
+ * @param file - Output file path.
+ * @returns Validated live scraper argument vector.
  */
 export function oddsHarvesterArgs(sport:KeylessSport,market:string,day:string,file:string):string[]{
   if(!sportOK(sport)||!marketOK(sport,market)||!validDate(day))throw Error('Petición no permitida')
@@ -238,6 +278,9 @@ export function oddsHarvesterArgs(sport:KeylessSport,market:string,day:string,fi
  * OddsHarvester v0.20 emits valid match records as NDJSON before batch completion.
  * Keep those rows if the CLI fails after scraping some matches. If neither
  * streaming stdout nor a finished batch file is valid, surface the real error.
+ * @param stdout - Scraper standard output, possibly containing NDJSON.
+ * @param output - Optional batch output content.
+ * @returns Recovered valid unique scraper rows.
  */
 export function recoverScraperRows(stdout:unknown,output:unknown):unknown[]{
   const rows:unknown[]=[]
@@ -292,6 +335,11 @@ export function classifyScraperFailure(error:unknown):
     return 'no-events'
   return 'scraper-exit-error'
 }
+/**
+ * Summarize a scraper failure while redacting credential-like content.
+ * @param error - Untrusted error object from the scraper.
+ * @returns Sanitized diagnostic message.
+ */
 export function describeScraperError(error:unknown):string{
   const record=error&&typeof error==='object'?error as Record<string,unknown>:{}
   const raw=typeof record.stderr==='string'?record.stderr:''
@@ -353,6 +401,13 @@ async function runScraper(sport:KeylessSport,market:string,day:string,env:NodeJS
 /**
  * Reuses one scrape across callers; short TTL avoids re-scraping the same sport/market.
  * No API key needed. A missing installation or blocked source must fail explicitly.
+ * @param sport - Requested sport.
+ * @param market - Requested market.
+ * @param date - Calendar date for the odds search.
+ * @param env - Environment carrying the feature flag and scraper configuration.
+ * @param now - Reference time in milliseconds since the Unix epoch.
+ * @param runner - Injected or default scraper execution function.
+ * @returns Normalized live bookmaker quotes, or an explicit retrieval failure.
  */
 export async function keylessOdds(
   sport:string,market:string,date=localDay(),env:NodeJS.ProcessEnv=process.env,

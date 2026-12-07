@@ -81,7 +81,9 @@ const configuredRuntimeDirectoryLimit = Number.parseInt(
 const MAX_RUNTIME_DIRECTORIES = Number.isFinite(configuredRuntimeDirectoryLimit)
   ? Math.max(3, Math.min(6, configuredRuntimeDirectoryLimit))
   : 4
-
+// Mirror the supervisor's global short-path cap. The watcher previously
+// enforced only its own identity quota and could stage a new multi-GiB
+// checkout even when other identities had exhausted the shared volume.
 const GLOBAL_RUNTIME_DIRECTORY_LIMIT = Math.max(6, MAX_RUNTIME_DIRECTORIES)
 
 // Count caps cannot protect a volume against 2-5 GiB runtime builds.

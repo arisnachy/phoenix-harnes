@@ -25,4 +25,4 @@ PHOENIX 仅用于研究的解剖模拟接口需要真实影像、专家准备的
 
 ## 平台与安全
 
-Windows 上运行当前 SimVascular 和 openCARP 需要 WSL2 或兼容容器。安装器只检测相关程序，不会自行提权或静默执行需要管理员权限的安装。模型和许可证依据模态、任务和用途而异。患者影像必须留在获授权的本地或机构存储中，不能进入普通对话或公共仓库。
+Windows 上运行当前版本的 SimVascular 和 openCARP 需要 WSL2 或受支持的容器。PHOENIX Settings > Plugins > Anatomical Connectors 中的 openCARP 卡片会在 Docker Desktop 已安装且运行时，明确安装官方 Docker 镜像（docker.opencarp.org/opencarp/opencarp:latest）。安装器会在容器内验证 openCARP -buildinfo，并记录不可变的 image ID；仅供研究的模拟适配器会在禁用网络、操作人员预先准备的输入目录只读的条件下运行已验证镜像。已有的、已验证的 WSL2/Linux 安装会被复用。PHOENIX 不会静默安装 Docker Desktop/WSL2、提升权限、把失败安装标记为就绪，也不会随模拟器安装 Meshalyzer。如果先决条件检查显示缺失，请先安装并启动 Docker Desktop。SimVascular 仍需在外部配置。模型与许可证因模态、任务及预期用途而异。患者原始影像只能保存在获批的本地或机构存储中；绝不可放入聊天历史或公开仓库。

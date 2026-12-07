@@ -47,7 +47,11 @@ const GROUP_DETAILS: Readonly<Partial<Record<AgentPresetSettingsKey, AgentPreset
   viewerOther: 'viewerOtherDetail',
 }
 
-/** Parse plugin-row headers only; never evaluate YAML or its !!js expressions. */
+/**
+ * Collect plugin-row headers without evaluating executable configuration.
+ * @param content - The source composition shown by the preset viewer.
+ * @returns Ordered groups of plugin descriptions.
+ */
 export function compositionGroups(content: string): Group[] {
   const groups: Group[] = []
   let current: Group = { key: 'viewerOther', items: [] }
@@ -60,9 +64,8 @@ export function compositionGroups(content: string): Group[] {
       current = { key: GROUPS[header[1]?.trim().toLowerCase() ?? ''] ?? 'viewerOther', items: [] }
       continue
     }
-    const match = /^\s*- id:\s*([a-z0-9-]+)\s*$/.exec(line)
-    if (match === null) continue
-    const id = match[1]!
+    const id = /^\s*- id:\s*([a-z0-9-]+)\s*$/.exec(line)?.[1]
+    if (id === undefined) continue
     const indent = line.search(/\S/)
     let plugin = ''
     let disabled = false
@@ -71,8 +74,8 @@ export function compositionGroups(content: string): Group[] {
       const next = lines[j] ?? ''
       if (next.trim() === '' || next.trim().startsWith('#')) continue
       if (next.search(/\S/) <= indent) break
-      const name = /^\s*name:\s*['"]?([^'"\r\n]+)['"]?\s*$/.exec(next)
-      if (name !== null && plugin === '') plugin = name[1]!.trim()
+      const name = /^\s*name:\s*['"]?([^'"\r\n]+)['"]?\s*$/.exec(next)?.[1]
+      if (name !== undefined && plugin === '') plugin = name.trim()
       if (/^\s*disabled:\s*(?:true|!!js\s+)/.test(next)) disabled = true
       if (/^\s*config:\s*/.test(next) || /^\s*group:\s*/.test(next)) break
     }
@@ -82,7 +85,11 @@ export function compositionGroups(content: string): Group[] {
   return groups
 }
 
-/** Read-only explanatory view in the locale selected in Phoenix settings. */
+/**
+ * Render the preset overview in the active settings locale.
+ * @param props - The source composition and settings translation function.
+ * @returns A read-only overview of the composition.
+ */
 export function CompositionOverview({ content, t }: { content: string; t: Translate }): ReactNode {
   const groups = compositionGroups(content)
   return (

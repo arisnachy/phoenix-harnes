@@ -1,99 +1,60 @@
 # PHOENIX Genesis · Document Intake v0.1
 
-Genesis puede leer **documentación institucional autorizada**, obtener
-hallazgos explícitos y someterlos a verificación humana, sin inventar
-departamentos ni sustituir los sistemas existentes.
+English | [中文](phoenix-genesis-document-intake.zh.md)
 
-## Qué admite hoy
+Genesis can read **authorized institutional documentation**, extract explicit findings, and submit them for human review without inventing departments or replacing existing systems.
 
-- Texto UTF-8 (\`.txt\`) y Markdown (\`.md\`).
-- DOCX (texto de \`word/document.xml\`, extraído localmente desde OpenXML).
-- PDF **con capa de texto**, cuando el ejecutable local \`pdftotext\` está
-  instalado. En Windows puede instalarse una distribución fiable de
-  Poppler y dejar \`pdftotext.exe\` accesible en PATH. Si no existe el
-  extractor, Genesis informa que no hay backend y **no finge haber leído
-  el PDF**. PDF escaneado/OCR, DWG, IFC y BIM requieren adaptadores
-  adicionales; la interpretación visual de planos **todavía no funciona**.
+## Supported formats
 
-El motor acepta documentos internos o públicos, previamente
-registrados en Evidencias con huella SHA-256 y estado validado.
-Rechaza una fuente modificada desde esa validación. **No admite** documentos
-clasificados como restringidos ni CV, nóminas, expedientes clínicos,
-credenciales, datos de pacientes u otros registros personales.
+- UTF-8 plain text (`.txt`) and Markdown (`.md`).
+- DOCX (text from `word/document.xml`, extracted locally from OpenXML).
+- PDF **with a text layer**, when the local `pdftotext` executable is installed. On Windows, install a trusted distribution of Poppler and make `pdftotext.exe` available on PATH. If the extractor is missing, Genesis reports that no backend is available and **does not pretend to have read the PDF**. Scanned PDF with OCR, DWG, IFC, and BIM require additional adapters. Visual interpretation of plans **does not work yet**.
 
-### Qué extrae
+The engine accepts internal or public documents already recorded in Evidence with a SHA-256 fingerprint and a validated status. It rejects any source changed since validation. It **does not accept** documents classified as restricted, résumés, payroll, clinical records, credentials, patient data, or other personal records.
 
-Encuentra declaraciones explícitas que comienzan con etiquetas como:
-\`Departamento:\`, \`Área:\`, \`Software:\`, \`Sistema:\`,
-\`Comité:\`, \`Procedimiento:\`, \`Informe:\`, \`Sede:\`,
-\`Edificio:\`, \`Camas:\`, \`Consultorios:\` y
-\`Servidores:\`. No se deducen estructuras de un párrafo ambiguo.
+### What it extracts
 
-Cada hallazgo lleva su identificador, categoría, valor, **número
-de línea** y estado de propuesta. La extracción no envía datos a modelos
-externos y **no guarda el texto completo** en Genesis SQLite, solo
-propuestas explícitas acotadas y la huella de su documento de origen.
+It finds explicit statements that begin with labels such as `Departamento:`, `Área:`, `Software:`, `Sistema:`, `Comité:`, `Procedimiento:`, `Informe:`, `Sede:`, `Edificio:`, `Camas:`, `Consultorios:`, and `Servidores:`. It does not infer organizational structures from an ambiguous paragraph.
 
-## Flujo de uso
+Each finding includes an identifier, category, value, **line number**, and proposal status. Extraction does not send data to external models and **does not store the full text** in Genesis SQLite. It stores only bounded explicit proposals and the source document's fingerprint.
 
-1. Registra un TXT, MD, DOCX o PDF autorizado en **Evidencias**.
-2. Valida el archivo y su clasificación según la institución.
-3. En la consola local, abre **Documentos 360°**.
-4. Especifica \`documentId\`, \`evidenceId\`, ruta absoluta y tipo.
-5. Selecciona **Analizar sin guardar** para una vista previa verificable.
-6. Tras aprobar la lectura, pulsa **Guardar propuestas para revisión**.
-7. Selecciona un hallazgo y decide aceptarlo o descartarlo.
-   Para un departamento, indica un ID, sede y función. Para software,
-   indica un ID de sistema. El alta requiere la aprobación administrativa.
-8. El nuevo sistema conserva estado \`pending-authorization\`; **no**
-   se considera conectado. Un área registrada sigue necesitando
-   responsables, procedimientos y recursos verificados antes de operar.
+## Workflow
 
-El motor evita crear unidades durante una previsualización. Un
-rechazo no altera el organigrama. Los cambios aprobados y la decisión
-quedan en el registro de auditoría de Genesis.
+1. Register an authorized TXT, MD, DOCX, or PDF in **Evidence**.
+2. Validate the file and its classification according to the institution's process.
+3. Open **Documentos 360°** in the local console.
+4. Specify `documentId`, `evidenceId`, the absolute path, and the file type.
+5. Select **Analizar sin guardar** to generate a verifiable preview.
+6. After approving the reading, select **Guardar propuestas para revisión**.
+7. Select a finding and accept or reject it. For a department, specify an ID, site, and function. For software, specify a system ID. Registration requires administrative approval.
+8. The new system remains in `pending-authorization` and is **not** considered connected. A registered department still needs verified owners, procedures, and resources before it can operate.
 
-### API local autenticada
+The engine does not create units during a preview. Rejecting a finding does not change the organizational chart. Approved changes and the decision are recorded in the Genesis audit log.
 
-- \`POST /v1/documents/preview\`: inspección sin escritura.
-- \`POST /v1/documents/inspect\`: registra propuestas con
-  \`approved: true\`.
-- \`GET /v1/documents/findings?organizationId=...&documentId=...\`:
-  consulta hallazgos por institución.
-- \`POST /v1/documents/decide\`: decisión explícita \`accept/reject\`,
-  con \`recordId\` y \`siteId\` para registrar una unidad cuando aplique.
+### Authenticated local API
 
-La API solo está accesible desde la consola en localhost,
-protegida por la clave de administrador de Genesis.
+- `POST /v1/documents/preview`: inspect without writing.
+- `POST /v1/documents/inspect`: record proposals with `approved: true`.
+- `GET /v1/documents/findings?organizationId=...&documentId=...`: look up findings by institution.
+- `POST /v1/documents/decide`: make an explicit `accept/reject` decision, with `recordId` and `siteId` to register a unit when applicable.
 
-## Limitaciones críticas
+The API is accessible only from the console on localhost and is protected by the Genesis administrator key.
 
-1. Reconocer encabezados explícitos no es comprender un documento por
-   completo. Las propuestas pueden estar desactualizadas o fuera de
-   contexto; todas requieren revisión.
-2. La detección de datos privados mediante patrones es **preventiva,
-   no exhaustiva**. Nunca cargues expedientes o documentos sensibles
-   en esta versión. Hace falta una bóveda cifrada por organización,
-   control de propósito y permisos para RR. HH. y salud.
-3. El PDF no incluye OCR sin un backend verificado. No se interpreta
-   la geometría de planos, objetos BIM, equipos en fotos ni diagramas.
-4. No inventa cargos, usuarios, licencias, tarifas, turnos o servidores.
-5. No crea ni envía reportes oficiales, órdenes clínicas ni transacciones
-   económicas a partir de hallazgos.
-6. El sistema de documentos requiere todavía un visor con referencias
-   por página y un proceso de extracción/asistencia IA con aislamiento.
+## Critical limitations
 
-## Pruebas
+1. Recognizing explicit headings is not the same as understanding an entire document. Proposals may be outdated or out of context; every proposal requires review.
+2. Pattern-based detection of private data is **preventive, not exhaustive**. Never upload records or sensitive documents to this version. A per-organization encrypted vault, purpose controls, and permissions for HR and health are still needed.
+3. PDF extraction does not include OCR without a verified backend. The engine does not interpret plan geometry, BIM objects, equipment in photos, or diagrams.
+4. It does not invent job titles, users, licenses, rates, shifts, or servers.
+5. It does not create or send official reports, clinical orders, or financial transactions based on findings.
+6. The document system still needs a viewer with page references and an isolated extraction and AI assistance process.
+
+## Tests
 
 ~~~powershell
 node --test scripts/phoenix-genesis-document-intake.test.mjs
 ~~~
 
-Incluyen documentos TXT y DOCX sintéticos, integridad SHA-256,
-aislamiento institucional, rechazo de contenido personal,
-idempotencia, auditoría, autorización administrativa, rollback
-y operaciones reales de la API HTTP local.
+Tests cover synthetic TXT and DOCX documents, SHA-256 integrity, institutional isolation, rejection of personal content, idempotence, auditing, administrative authorization, rollback, and real operations of the local HTTP API.
 
-Este módulo es una **fase comprobable** del Genesis universal; no es
-un hospital digital completo ni una garantía de extracción para
-todos los formatos.
+This module is a **testable phase** of universal Genesis. It is not a complete digital hospital or a guarantee of extraction for every format.

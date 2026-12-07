@@ -380,12 +380,14 @@ export function apply(ctx: Context): void {
         case 'capabilities': return JSON.stringify(await deviceAdapters.capabilities())
         case 'host-diagnose': return JSON.stringify(await deviceAdapters.host())
         case 'network': return JSON.stringify(await deviceAdapters.network())
-        case 'recovery': return JSON.stringify(deviceAdapters.recovery(args.vendor??''))
+        case 'recovery': return JSON.stringify(deviceAdapters.recovery(args.vendor ?? ''))
+        case 'diagnose':
+        case 'restart': break
+        default: return JSON.stringify({ status: 'denied', reason: 'UNSUPPORTED_OPERATION' })
       }
-      const target=args.target
-      if(!target||!/^[a-f0-9]{24}$/u.test(target))return JSON.stringify({status:'denied',reason:'CURRENT_TARGET_REQUIRED'})
-      if(args.operation==='diagnose')return JSON.stringify(await deviceAdapters.diagnose(target))
-      if(args.operation!=='restart')return JSON.stringify({status:'denied',reason:'UNSUPPORTED_OPERATION'})
+      const target = args.target
+      if (!target || !/^[a-f0-9]{24}$/u.test(target)) return JSON.stringify({ status: 'denied', reason: 'CURRENT_TARGET_REQUIRED' })
+      if (args.operation === 'diagnose') return JSON.stringify(await deviceAdapters.diagnose(target))
       let provider:AdaptiveApprovalService|undefined
       try{provider=(ctx as unknown as {get(name:string):unknown}).get('userQuestions') as AdaptiveApprovalService|undefined}
       catch{return JSON.stringify({status:'denied',reason:'HUMAN_APPROVAL_NOT_AVAILABLE'})}

@@ -1,6 +1,6 @@
 import { once } from 'node:events'
 import { PassThrough, Writable } from 'node:stream'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { JsonRpcLineTransport, JsonRpcResponseError } from '../src/index.ts'
 
 function transportPair() {
@@ -225,6 +225,93 @@ describe('JsonRpcLineTransport', () => {
     const transport = new JsonRpcLineTransport(new PassThrough(), output as never)
 
     await expect(transport.flush()).rejects.toThrow('flush failed')
+  })
+
+  it('turns asynchronous output failures into request errors instead of crashing the host', async () => {
+    const input = new PassThrough()
+    const failure = Object.assign(new Error('local pipe closed'), { code: 'EPIPE' })
+    const output = new Writable({
+      write(_chunk: Buffer, _encoding, callback) { queueMicrotask(() => { callback(failure) }) },
+    })
+    const transport = new JsonRpcLineTransport(input, output)
+    // The listener models other stream owners (host logging) and ensures the
+    // red test fails deterministically without an unhandled test-runner event.
+    const observed: Error[] = []
+    output.on('error', (error: Error) => { observed.push(error) })
+    transport.start()
+    const controller = new AbortController()
+    const pending = transport.request('initialize', {}, controller.signal)
+    const assertion = expect(pending).rejects.toBe(failure)
+    await new Promise<void>((resolve) => { output.once('close', resolve) })
+    controller.abort(new Error('Fallback timeout'))
+    await assertion
+    expect(observed).toEqual([failure])
+    transport.close()
+  })
+
+  it('owns a queued pipe failure through close and then detaches its output listener', async () => {
+    const failure = new Error('queued notification pipe failure')
+    const output = new Writable({
+      write(_chunk: Buffer, _encoding, callback) { queueMicrotask(() => { callback(failure) }) },
+    })
+    const transport = new JsonRpcLineTransport(new PassThrough(), output)
+    const settled = new Promise<void>((resolve) => { output.once('close', resolve) })
+    transport.start()
+    transport.notify('initialized')
+    transport.close()
+    await settled
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    expect(output.listenerCount('error')).toBe(0)
+    await expect(transport.request('after-close', {})).rejects.toThrow('queued notification pipe failure')
+  })
+
+  it('stops future writes after normal close and leaves caller streams open', async () => {
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const transport = new JsonRpcLineTransport(input, output)
+    transport.start()
+    transport.close()
+    transport.close()
+    transport.start()
+    await expect(transport.request('after-close', {})).rejects.toThrow('JSON-RPC transport closed')
+    expect(input.destroyed).toBe(false)
+    expect(output.destroyed).toBe(false)
+  })
+
+  it('handles a synchronous write failure on an already-started transport', async () => {
+    const output = new PassThrough()
+    vi.spyOn(output, 'write').mockImplementationOnce(() => { throw new Error('started write failed') })
+    const transport = new JsonRpcLineTransport(new PassThrough(), output)
+    transport.start()
+    await expect(transport.request('write-fails', {})).rejects.toThrow('started write failed')
+    transport.close()
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    expect(output.listenerCount('error')).toBe(0)
+  })
+
+  it.each(['resolve', 'reject'] as const)('does not send a late handler %s after close', async (outcome) => {
+    const { b, aToB, bToA } = transportPair()
+    const write = vi.spyOn(bToA, 'write')
+    const response = Promise.withResolvers<unknown>()
+    b.onRequest(() => response.promise)
+    b.start()
+    aToB.write('{"jsonrpc":"2.0","id":1,"method":"late"}\n')
+    b.close()
+    if (outcome === 'resolve') response.resolve('late')
+    else response.reject(new Error('late'))
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('does not start a new handler when the output has already failed', () => {
+    const { b, aToB, bToA } = transportPair()
+    const handler = vi.fn(async () => 'unused')
+    b.onRequest(handler)
+    b.start()
+    bToA.emit('error', new Error('writer no longer available'))
+    aToB.write('{"jsonrpc":"2.0","id":1,"method":"after-failure"}\n')
+    expect(handler).not.toHaveBeenCalled()
+    b.close()
   })
 
   it('rejects pending requests when the input closes', async () => {

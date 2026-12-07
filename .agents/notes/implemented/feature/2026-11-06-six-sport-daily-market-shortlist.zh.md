@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[English](2026-11-06-six-sport-daily-market-shortlist.md) | 中文
+
 ## Problem
 
 PHOENIX 的每日扫描通常只返回 12 场比赛，最多 20 场。带报价的彩票工具仅接受四个运动键，默认只查询胜负盘，无法系统性比较已核实赛程中的其他盘口。要求每日 4 到 6 组选项时，流程可能过早结束。

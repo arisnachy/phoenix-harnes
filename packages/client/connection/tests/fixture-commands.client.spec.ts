@@ -25,6 +25,24 @@ const sid = (id: string): SessionId => id as SessionId
 let reqCount = 0
 const req = <P>(payload: P): RpcRequest<P> => ({ rpcId: RpcId(`t-${reqCount++}`), payload })
 
+describe('fixture Cordis Remote contracts', () => {
+  it('serves an empty inventory and acknowledges the client inspect manifest', async () => {
+    const { rpc } = createFixtureFaces()
+    await expect(rpc.call('/api', 'dynamicCordisRunner/inventory', { args: {} }))
+      .resolves.toEqual({ ok: true, value: [] })
+    await expect(rpc.call('/api', 'dynamicCordisRunner/syncInspectManifest', { args: { providers: [] } }))
+      .resolves.toEqual({ ok: true, value: null })
+  })
+
+  it('does not simulate successful Cordis lifecycle or inspect execution', async () => {
+    const { rpc } = createFixtureFaces()
+    for (const endpoint of ['stopFromPanel', 'undefineFromPanel', 'resolveInspectQuery']) {
+      await expect(rpc.call('/api', `dynamicCordisRunner/${endpoint}`, { args: {} }))
+        .rejects.toThrow('is unavailable')
+    }
+  })
+})
+
 describe('createFixtureApi commands/skills', () => {
   it('serves the addressed session catalog', async () => {
     const { rpc } = createFixtureFaces()

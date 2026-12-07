@@ -1,3 +1,6 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): git blob hashes
-2026-11-07-clinical-image-specialist-routing.md: 013f935449643d8e12a51cea4c7c1e6a98589cd9
-2026-11-07-clinical-image-specialist-routing.zh.md: 031d8256cc863d22b940900b7d4d45b0f4732264
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-07-clinical-image-specialist-routing.md
+2026-11-07-clinical-image-specialist-routing.md: 6bddc9b43337c39f7d760a82162067ae3cc58636
+2026-11-07-clinical-image-specialist-routing.zh.md: 5da6df9dd766564ffdcb40547dad660df990e09a

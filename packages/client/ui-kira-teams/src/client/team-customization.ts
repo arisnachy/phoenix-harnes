@@ -3,11 +3,14 @@
  */
 import type { ModelAvatarKind } from './ModelActivityAvatar.tsx'
 
+/** Immutable team slots in the order used by the portrait atlas. */
 export const LIVING_TEAM_KINDS = [
   'kira','vortice','aurora','atlas','nova','lumen','helix','prisma','orion','vega',
   'eclipse','argo','solaria','nexo','astra','lyra','zenith','cobalto','quasar','senda','orbita',
 ] as const satisfies readonly ModelAvatarKind[]
+/** Stable slot identifier, independent of the name shown to users. */
 export type LivingTeamKind = typeof LIVING_TEAM_KINDS[number]
+/** Saved display-name overrides keyed by immutable slot. */
 export type TeamDisplayNames = Partial<Record<LivingTeamKind, string>>
 /** Canonical default labels, used only to guard against ambiguous @mentions. */
 export const DEFAULT_TEAM_NAMES: Readonly<Record<LivingTeamKind, string>> = {
@@ -28,6 +31,11 @@ const MAX_IMAGE = 8 * 1024 * 1024
 function validKind(value: string): asserts value is LivingTeamKind {
   if (!(LIVING_TEAM_KINDS as readonly string[]).includes(value)) throw new Error('Perfil del equipo desconocido.')
 }
+/**
+ * Collapse whitespace and reject unsupported characters or lengths.
+ * @param value - Proposed display name.
+ * @returns Normalized name suitable for profile storage.
+ */
 export function normalizeTeamName(value: string): string {
   const name = value.normalize('NFC').replace(/\s+/gu, ' ').trim()
   if (name.length < 2 || name.length > 48 || !/^[\p{L}\p{N}][\p{L}\p{N} ._'-]*$/u.test(name)) {
@@ -61,7 +69,10 @@ function complete(tx: IDBTransaction): Promise<void> {
 function notify(): void {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(EVENT))
 }
-/** Current names, keyed by immutable team slot. Names never become runtime ids. */
+/**
+ * Current names, keyed by immutable team slot. Names never become runtime ids.
+ * @returns Saved names only; uncustomized slots are omitted.
+ */
 export async function readTeamNames(): Promise<TeamDisplayNames> {
   const db = await openDatabase()
   try {
@@ -73,7 +84,10 @@ export async function readTeamNames(): Promise<TeamDisplayNames> {
     return Object.fromEntries(pairs.filter((pair): pair is readonly [LivingTeamKind, string] => pair[1] !== undefined))
   } finally { db.close() }
 }
-/** Save one or all names in a single transaction after strict validation. */
+/**
+ * Save one or all names in a single transaction after strict validation.
+ * @param changes - Slot-to-name updates to validate and save atomically.
+ */
 export async function saveTeamNames(changes: TeamDisplayNames): Promise<void> {
   const pairs = Object.entries(changes).map(([id, raw]) => {
     validKind(id)
@@ -98,11 +112,19 @@ export async function saveTeamNames(changes: TeamDisplayNames): Promise<void> {
   } finally { db.close() }
   notify()
 }
-/** Restore the public name, still checking collisions with other custom aliases. */
+/**
+ * Restore the public name, still checking collisions with other custom aliases.
+ * @param kind - Slot whose label should revert to its canonical name.
+ */
 export async function resetTeamName(kind: LivingTeamKind): Promise<void> {
   validKind(kind)
   await saveTeamNames({ [kind]: DEFAULT_TEAM_NAMES[kind] })
 }
+/**
+ * Read the personalized portrait from browser-local storage.
+ * @param kind - Slot owning the portrait.
+ * @returns The stored WebP or undefined if absent or incompatible.
+ */
 export async function readTeamPortrait(kind: LivingTeamKind): Promise<Blob | undefined> {
   validKind(kind)
   const db = await openDatabase()
@@ -111,6 +133,11 @@ export async function readTeamPortrait(kind: LivingTeamKind): Promise<Blob | und
     return value instanceof Blob && value.type === 'image/webp' ? value : undefined
   } finally { db.close() }
 }
+/**
+ * Save a validated portrait and notify the local profile listeners.
+ * @param kind - Slot receiving the portrait.
+ * @param portrait - Nonempty WebP no larger than eight mebibytes.
+ */
 export async function saveTeamPortrait(kind: LivingTeamKind, portrait: Blob): Promise<void> {
   validKind(kind)
   if (portrait.type !== 'image/webp' || portrait.size === 0 || portrait.size > MAX_IMAGE) throw new Error('Se necesita un retrato WebP validado.')
@@ -122,6 +149,10 @@ export async function saveTeamPortrait(kind: LivingTeamKind, portrait: Blob): Pr
   } finally { db.close() }
   notify()
 }
+/**
+ * Remove the personalized portrait without changing the name or comic variant.
+ * @param kind - Slot whose stored portrait should be removed.
+ */
 export async function resetTeamPortrait(kind: LivingTeamKind): Promise<void> {
   validKind(kind)
   const db = await openDatabase()
@@ -132,6 +163,11 @@ export async function resetTeamPortrait(kind: LivingTeamKind): Promise<void> {
   } finally { db.close() }
   notify()
 }
+/**
+ * Observe local profile changes and window focus.
+ * @param listener - Callback for checking the latest browser-local profiles.
+ * @returns A cleanup function that removes both listeners.
+ */
 export function subscribeTeamProfiles(listener: () => void): () => void {
   if (typeof window === 'undefined') return () => {}
   window.addEventListener(EVENT, listener)
@@ -141,7 +177,11 @@ export function subscribeTeamProfiles(listener: () => void): () => void {
     window.removeEventListener('focus', listener)
   }
 }
-/** Strict raster decode, bounded square crop and metadata-stripped WebP. */
+/**
+ * Strict raster decode, bounded square crop and metadata-stripped WebP.
+ * @param image - User-selected JPEG, PNG, or WebP input within the allowed size.
+ * @returns A centered 512-pixel square WebP.
+ */
 export async function normalizeTeamPortrait(image: Blob): Promise<Blob> {
   if (image.size === 0 || image.size > MAX_IMAGE ||
     !['image/jpeg','image/png','image/webp'].includes(image.type)) {
@@ -171,7 +211,11 @@ export async function normalizeTeamPortrait(image: Blob): Promise<Blob> {
   } finally { bitmap.close() }
 }
 
-/** Separate comic variants preserve all original and personalized portraits. */
+/**
+ * Separate comic variants preserve all original and personalized portraits.
+ * @param kind - Slot whose separate comic variant should be read.
+ * @returns The stored comic WebP, or undefined when not available.
+ */
 export async function readTeamComicPortrait(kind: LivingTeamKind): Promise<Blob | undefined> {
   validKind(kind)
   const db = await openDatabase()
@@ -180,7 +224,10 @@ export async function readTeamComicPortrait(kind: LivingTeamKind): Promise<Blob 
     return value instanceof Blob && value.type === 'image/webp' ? value : undefined
   } finally { db.close() }
 }
-/** Import the approved 7 × 3 square-cell portrait atlas locally, atomically. */
+/**
+ * Import the approved 7 × 3 square-cell portrait atlas locally, atomically.
+ * @param file - Raster sheet containing 21 square portrait cells in slot order.
+ */
 export async function importTeamComicAtlas(file: Blob): Promise<void> {
   if (file.size === 0 || file.size > MAX_IMAGE || !['image/png','image/webp','image/jpeg'].includes(file.type)) throw new Error('Selecciona la lámina de 21 avatares PNG, WebP o JPEG (máximo 8 MB).')
   const bitmap = await createImageBitmap(file)

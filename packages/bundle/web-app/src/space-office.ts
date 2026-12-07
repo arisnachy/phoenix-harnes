@@ -18,6 +18,11 @@ function crc32(bytes:Buffer):number {
   for(const b of bytes){n^=b;for(let j=0;j<8;j++)n=(n>>>1)^((n&1)?0xedb88320:0)}
   return (n^0xffffffff)>>>0
 }
+/**
+ * Build an uncompressed ZIP archive for Office XML parts, enforcing per-entry size bounds.
+ * @param entries - Named archive entries containing UTF-8 XML or text.
+ * @returns ZIP bytes with local headers and central directory.
+ */
 export function zipOffice(entries:readonly {name:string;data:string}[]):Buffer {
   const local:Buffer[]=[];const central:Buffer[]=[];let offset=0
   for(const item of entries){
@@ -60,6 +65,11 @@ function shape(id:number,title:string,x:number,y:number,w:number,h:number,size:n
 }
 const spTree='<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'+
   '<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>'
+/**
+ * Export validated native slide title and body data as an editable PowerPoint package.
+ * @param content - Serialized presentation with a bounded slides array.
+ * @returns PPTX package bytes.
+ */
 export function exportPptx(content:string):Buffer {
   let decoded:unknown
   try{decoded=JSON.parse(content)}catch{throw new Error('Presentación inválida')}
@@ -133,8 +143,11 @@ function wordParagraph(line:string):string{
   }).join('')
   return '<w:p><w:pPr><w:pStyle w:val="'+style+'"/></w:pPr>'+runs+'</w:p>'
 }
-/** Editable local Word export for native Markdown documents; advanced layouts
- * belong to dedicated document tools. No remote content or macros. */
+/**
+ * Export native Markdown to editable Word; advanced layouts belong to dedicated tools. No remote content or macros.
+ * @param content - Bounded Markdown document source.
+ * @returns DOCX package bytes.
+ */
 export function exportDocx(content:string):Buffer {
   if(Buffer.byteLength(content,'utf8')>750_000)throw Error('Documento demasiado grande')
   const styles=XML+'<w:styles xmlns:w="'+W+'">'+
@@ -166,6 +179,11 @@ function cellXml(value:string,r:number,c:number):string {
     return '<c r="'+addr+'"><v>'+xml(value)+'</v></c>'
   return '<c r="'+addr+'" t="inlineStr"><is><t xml:space="preserve">'+xml(value)+'</t></is></c>'
 }
+/**
+ * Export a bounded native table as an Excel workbook.
+ * @param content - Serialized table containing columns and rows.
+ * @returns XLSX package bytes.
+ */
 export function exportXlsx(content:string):Buffer {
   let decoded:unknown
   try{decoded=JSON.parse(content)}catch{throw new Error('Hoja inválida')}
@@ -199,8 +217,11 @@ export function exportXlsx(content:string):Buffer {
   ])
 }
 
-/** Package self-contained browser source in memory. No dependency download,
- * no execution during export and no claim that arbitrary external imports work. */
+/**
+ * Package self-contained browser source in memory without dependency downloads or execution.
+ * @param content - HTML source or serialized browser application bundle.
+ * @returns ZIP archive bytes; arbitrary external imports are not guaranteed to work.
+ */
 export function exportStaticSpaceApp(content:string):Buffer{
   if(Buffer.byteLength(content,'utf8')>750000)throw Error('Aplicación demasiado grande')
   let files:Record<string,unknown>,entry:string

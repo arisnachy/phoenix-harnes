@@ -1,6 +1,7 @@
 /** Curated public research catalog: metadata and access eligibility, not live API health. */
 import { defineTool, ToolArgsError, type JsonValue, type ToolDefinition } from '@phoenix-ai/dsh-tools'
 
+/** Describes a curated research source without asserting its current availability. */
 export interface ResearchCatalogEntry {
   readonly id: string
   readonly name: string
@@ -126,7 +127,11 @@ const ANONYMOUS_ACCESS = new Set(['none', 'none_limited'])
 
 /**
  * Explicitly keep key-only and conditional sources out of automatic anonymous dispatch.
+ * @param discipline - Optional accent-insensitive filter for the discipline, source name, or purpose.
+ * @param mode - Restrict to documented anonymous access, or include every access class.
+ * @param limit - Maximum number of returned sources, from 1 through 100.
  * @returns Catalog size, matching source count and the bounded list of source metadata.
+ * @throws ToolArgsError when the limit is not a supported integer.
  */
 export function listResearchCatalog(
   discipline = '', mode: 'anonymous' | 'all' = 'anonymous', limit = 25,
@@ -135,7 +140,7 @@ export function listResearchCatalog(
     throw new ToolArgsError(['limit must be an integer between 1 and 100'])
   }
   const topic = discipline.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').trim().toLowerCase()
-  const filtered = RESEARCH_API_CATALOG.filter(source => {
+  const filtered = RESEARCH_API_CATALOG.filter((source) => {
     if (mode === 'anonymous' && !ANONYMOUS_ACCESS.has(source.access)) return false
     const context = (source.discipline + ' ' + source.name + ' ' + source.purpose)
       .normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()

@@ -1,3 +1,6 @@
-# Bilingual-pair consistency record; reviewed corresponding structure and semantics.
-README.md: 77b8dfee23d7cc80462380b5e0644ca76e6d2dcb
-README.zh.md: 738a286df8f80a04ce8b8fbf7804cf8b298639b8
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/voice/tool-voice/README.md
+README.md: d7837d5b76d2ce4b114a5aad05d7499a06d2f354
+README.zh.md: d26b91ceec6eb27a6017df32b4800abfdfc727a6

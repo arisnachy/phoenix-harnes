@@ -45,7 +45,12 @@ async function body(req:IncomingMessage,maxBytes=2048):Promise<Record<string,unk
   return value as Record<string,unknown>
 }
 type Attempts={count:number;until:number}
-export function createPatientPortalHandler(store:HealthClinicStore) {
+/**
+ * Create the feature-gated patient portal route handler with per-instance failed-attempt tracking.
+ * @param store - Clinic storage service used for patient portal operations.
+ * @returns Async HTTP handler returning true for handled portal requests and false for unrelated routes.
+ */
+export function createPatientPortalHandler(store:HealthClinicStore): (req:IncomingMessage,res:ServerResponse)=>Promise<boolean> {
   const failures=new Map<string,Attempts>()
   return async function handle(req:IncomingMessage,res:ServerResponse):Promise<boolean> {
     const path=new URL(req.url??'/','http://127.0.0.1').pathname

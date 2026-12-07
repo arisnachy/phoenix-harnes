@@ -1,9 +1,6 @@
 # PHOENIX Genesis + Fabric — Plan maestro integral v4.0
 
-**Estado:** propuesta técnica y organizativa sustentada en referencias de OMS, SNS, MSP, DIGEPRES y DGCP; **no implementado** ni certificado como sistema hospitalario.  
-**Elaboración:** 4 de noviembre de 2026 (RD).  
-**Ámbito inicial:** hospital público, privado o mixto en República Dominicana; extrapolable a otros países y sectores.  
-**Principio de alcance:** la configuración, áreas aplicables, formularios y obligaciones dependen del tamaño, nivel de atención, naturaleza jurídica, habilitación, contratos y autoridades competentes. No declarar automáticamente que una obligación aplica a todas las instituciones.
+**Estado:** propuesta técnica y organizativa sustentada en referencias de OMS, SNS, MSP, DIGEPRES y DGCP; **no implementado** ni certificado como sistema hospitalario.<br />**Elaboración:** 4 de noviembre de 2026 (RD).<br />**Ámbito inicial:** hospital público, privado o mixto en República Dominicana; extrapolable a otros países y sectores.<br />**Principio de alcance:** la configuración, áreas aplicables, formularios y obligaciones dependen del tamaño, nivel de atención, naturaleza jurídica, habilitación, contratos y autoridades competentes. No declarar automáticamente que una obligación aplica a todas las instituciones.
 
 > **Misión:** Genesis entiende la institución como un sistema físico, humano, clínico, administrativo, financiero y normativo; crea su gemelo organizacional respaldado por evidencia, recomienda tecnología y talento; Fabric conecta sus instancias y acumula hechos verificables; la inteligencia institucional transforma esos hechos en decisiones, PEI, POA, procedimientos operativos estandarizados (POE), presupuesto, informes y rendición de cuentas.
 
@@ -570,9 +567,7 @@ El texto que sigue es la versión anterior. Sus numeraciones pertenecen a v3 y s
 
 # PHOENIX Genesis + Fabric — Plan maestro integral v3.0
 
-**Estado:** especificación propuesta para diseño y desarrollo; no equivale a software implementado, integrado, desplegado ni validado clínicamente.  
-**Primer sector:** hospital / HealthIA. **Alcance del núcleo:** cualquier organización.  
-**Fecha de elaboración:** noviembre de 2026.
+**Estado:** especificación propuesta para diseño y desarrollo; no equivale a software implementado, integrado, desplegado ni validado clínicamente.<br />**Primer sector:** hospital / HealthIA. **Alcance del núcleo:** cualquier organización.<br />**Fecha de elaboración:** noviembre de 2026.
 
 ## 0. Visión y principios
 
@@ -674,10 +669,7 @@ Reglas: no repetir respuestas válidas; no inventar ausencias; permitir `descono
 
 ## 6. Modalidades de adopción y PHOENIX Bridge
 
-**A. Capa sobre software existente:** conservar HIS/EHR y otros sistemas como fuente de verdad; PHOENIX lee, analiza y solicita acciones con permisos.  
-**B. Híbrido:** algunas áreas nativas y otras externas; políticas de sincronización, propiedad de datos y compensación.  
-**C. Integral:** PHOENIX gestiona interfaces, datos y procesos validados mediante servicios empresariales.  
-**D. Migración progresiva:** fases de lectura, coexistencia, reconciliación, corte revisable y reversión; sin sustitución prematura.
+**A. Capa sobre software existente:** conservar HIS/EHR y otros sistemas como fuente de verdad; PHOENIX lee, analiza y solicita acciones con permisos.<br />**B. Híbrido:** algunas áreas nativas y otras externas; políticas de sincronización, propiedad de datos y compensación.<br />**C. Integral:** PHOENIX gestiona interfaces, datos y procesos validados mediante servicios empresariales.<br />**D. Migración progresiva:** fases de lectura, coexistencia, reconciliación, corte revisable y reversión; sin sustitución prematura.
 
 **Orden de descubrimiento de conectores:** API oficial → estándares (FHIR, SMART, HL7, DICOMweb) → OpenAPI/SDK/conector compatible → eventos/webhooks → réplica o vistas de base autorizadas → archivos seguros → automatización de UI autorizada como última opción.
 

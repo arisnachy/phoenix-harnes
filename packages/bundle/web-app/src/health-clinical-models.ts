@@ -15,6 +15,7 @@ type BridgeChunk = {
   block?:{type:string;text?:string}
   reason?:{kind?:string}
 }
+/** Restricted host adapter contract for model discovery and text streaming without exposing credentials. */
 export type HostClinicalLlm = {
   listProviders():Array<{id:string;name:string}>
   listModels(provider:string):Promise<Array<{id:string;name:string;inputModalities?:readonly string[]}>>
@@ -24,12 +25,14 @@ export type HostClinicalLlm = {
     }>;system:string;maxTokens:number;signal:AbortSignal
   }):AsyncIterable<BridgeChunk>
 }
+/** Discovered or registered clinical text model route with explicit local or external location. */
 export type ClinicalModelRoute={
   id:string;provider:string;model:string;label:string
   origin:'ollama'|'phoenix'
   location:'local'|'external'
   availability:'detected'|'registered'
 }
+/** Model discovery result with local-only default selection and partial-provider failure indication. */
 export type ClinicalModelCatalog={
   models:ClinicalModelRoute[]
   defaultId:string|null
@@ -46,7 +49,12 @@ function localRoute(provider:string):boolean {
   // Never infer local privacy from a customizable API base URL or branding.
   return provider==='phoenix-local'
 }
-/** Discovery only reports registered/detected models; auth and execution are checked at call time. */
+/**
+ * Discover registered and detected text models; authorization and execution remain call-time checks.
+ * @param llm - Optional host adapter registry.
+ * @param ollama - Local model discovery implementation.
+ * @returns Catalog with local routes first, a local-only default and partial discovery status.
+ */
 export async function discoverClinicalModels(
   llm:HostClinicalLlm|undefined,
   ollama:typeof listProtectedLocalAiModels=listProtectedLocalAiModels,
@@ -91,11 +99,13 @@ export async function discoverClinicalModels(
   return {models,defaultId:models.find(x=>x.location==='local')?.id??null,
     available:models.length>0,partial}
 }
+/** Requested route and explicit consent for its local or external processing location. */
 export interface ClinicalModelRun {
   readonly requestedId:string
   readonly acknowledgeExternal:boolean
   readonly acknowledgeLocal:boolean
 }
+/** Unverified model-produced clinical narrative with route provenance and mandatory clinician review. */
 export interface ClinicalProviderSuggestion extends Omit<ClinicalNoteProposal,'source'> {
   readonly source:'phoenix-model-unverified'
   readonly provider:string
@@ -121,6 +131,15 @@ function fromModelText(source:ClinicalNoteProposal,text:string,route:ClinicalMod
     suggestedHistory:raw.history,numericWarnings:[...after].filter(x=>!prior.has(x)),
     requiresClinicianReview:true,reviewed:false,canAutoSign:false}
 }
+/**
+ * Refine recorded facts using an explicitly consented route; reject incomplete or invalid model output.
+ * @param source - Protected draft containing recorded facts.
+ * @param request - Requested model and processing-location acknowledgement.
+ * @param catalog - Discovered model routes.
+ * @param llm - Optional host model adapter.
+ * @param refineOllama - Protected local narrative refinement implementation.
+ * @returns Unverified narrative proposal requiring clinician review; never automatically signed.
+ */
 export async function runClinicalModel(
   source:ClinicalNoteProposal,
   request:ClinicalModelRun,
@@ -175,7 +194,14 @@ export async function runClinicalModel(
   }finally{clearTimeout(timer);controller.abort()}
 }
 
-/** Advisory review, separate from narrative polishing. No tool calls or record writes. */
+/**
+ * Request advisory review separate from narrative polishing, without tool calls or record writes.
+ * @param source - Documented context serialized as data, not instructions.
+ * @param request - Requested route and explicit processing consent.
+ * @param catalog - Discovered model routes.
+ * @param llm - Optional host adapter for non-Ollama routes.
+ * @returns Advisory text with provider, model and location metadata.
+ */
 export async function runClinicalContextReview(source:unknown,request:ClinicalModelRun,
   catalog:ClinicalModelCatalog,llm:HostClinicalLlm|undefined):Promise<{
   text:string;provider:string;model:string;location:'local'|'external';numericWarnings:string[]
