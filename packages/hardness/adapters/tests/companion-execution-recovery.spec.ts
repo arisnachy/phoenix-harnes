@@ -74,6 +74,34 @@ describe('Finix execution recovery', () => {
     expect(dispose).toHaveBeenCalledOnce()
     expect(await engine.get(task.id)).toMatchObject({ status: 'cancelled', history: [] })
   })
+  it.each(['startup', 'result'] as const)('keeps a raw local %s failure out of mission history', async stage => {
+    const parent = { session: { events: [] }, ctx: { tools: { schemas: () => [] } } }
+    const failure = new Error('No hay memoria libre suficiente. private-fixture-secret')
+    const dispose = vi.fn(async () => undefined)
+    const start = vi.fn(async () => {
+      if (stage === 'startup') throw failure
+      return { result: Promise.reject(failure), dispose }
+    })
+    const executor = createProactivityExecutor(
+      { get: () => parent, roots: () => [], list: () => [] } as never,
+      { getProvider: () => ({ capabilities: { toolFilter: true, persona: true } }), start } as never,
+      { pollMs: 15_000, privateWorkProvider: 'spawn', privateWorkResultChars: 2000 },
+    )
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), executor)
+    const task = await engine.create({
+      title: 'Prueba Finix', targetAgentId: 'session-fixture', instruction: 'Resume notas sintéticas.',
+      runAt: '2026-09-13T15:00:00.000Z', createdBy: 'user', delivery: 'work', executionPolicy: 'companion-local',
+    })
+    await engine.runDue(new Date('2026-09-13T16:00:00.000Z'))
+    const result = await engine.get(task.id)
+    expect(result?.history.at(-1)).toMatchObject({
+      status: 'failed', error: expect.stringContaining('[LOCAL_MEMORY]'),
+    })
+    expect(JSON.stringify(result)).not.toContain('private-fixture-secret')
+    expect(start).toHaveBeenCalledOnce()
+    expect(dispose).toHaveBeenCalledTimes(stage === 'startup' ? 0 : 1)
+  })
+
   it('records a fixed explanation when the local provider fence rejects a mission route', async () => {
     const parent = { session: { events: [] }, ctx: { tools: { schemas: () => [] } } }
     const dispose = vi.fn(async () => undefined)
