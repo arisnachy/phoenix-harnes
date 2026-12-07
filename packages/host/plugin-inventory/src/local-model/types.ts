@@ -37,6 +37,8 @@ interface LocalModelMetadata {
   recoveryContextWindow?: number
   /** Smallest window passing the versioned local functional benchmark. */
   minimumWorkingContext?: number
+  /** Peak host allocation measured for this artifact at the initial Ollama context. */
+  verifiedBootstrapBytes?: number
   /** Successful synthetic catalog size and measured schema size; not real-tool certification. */
   localToolCapacity?: { maxTools: number; maxSchemaChars: number }
   /** Native architecture limit, if independently known. */

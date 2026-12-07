@@ -5,7 +5,7 @@ import { homedir, freemem, totalmem, cpus } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
 import { runContextCalibration } from './context-calibration.js'
 import { runToolCalibration, scoreToolCalibration } from './tool-calibration.js'
-import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext } from './resource-plan.js'
+import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext, ollamaBootstrapRequiredBytes } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalModelCatalogEntry, LocalThinkingCapabilities } from './types.js'
@@ -397,17 +397,29 @@ async function warmOllamaContext(
   }
   const loadVerified = async (context: number): Promise<OllamaDiscoveredModel | undefined> => {
     deadline.throwIfAborted()
-    const load = await fetch('http://127.0.0.1:11434/api/chat', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: tag, messages: [], stream: false,
-        options: { num_ctx: context }, keep_alive: '2m' }),
-      redirect: 'error', signal: deadline,
-    })
-    if (!load.ok) {
-      await load.body?.cancel()
-      throw new LocalModelRuntimeFault('context-recovery-ollama-http', 'Ollama HTTP ' + String(load.status))
+    const pressure = new AbortController()
+    const monitor = setInterval(() => {
+      if (freemem() < Math.max(2 * GiB, totalmem() * 0.08)) {
+        pressure.abort(new LocalModelRuntimeFault('context-recovery-memory',
+          'La RAM libre cayó durante la carga del modelo local. El perfil guardado se mantiene.'))
+      }
+    }, 250)
+    monitor.unref()
+    try {
+      const load = await fetch('http://127.0.0.1:11434/api/chat', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: tag, messages: [], stream: false,
+          options: { num_ctx: context }, keep_alive: '2m' }),
+        redirect: 'error', signal: AbortSignal.any([deadline, pressure.signal]),
+      })
+      if (!load.ok) {
+        await load.body?.cancel()
+        throw new LocalModelRuntimeFault('context-recovery-ollama-http', 'Ollama HTTP ' + String(load.status))
+      }
+      await load.json()
+    } finally {
+      clearInterval(monitor)
     }
-    await load.json()
     deadline.throwIfAborted()
     const observed = await inspectSelectedOllamaModel(tag, model.sizeBytes)
     deadline.throwIfAborted()
@@ -419,7 +431,15 @@ async function warmOllamaContext(
     return observed
   }
   let admitted = await plan(model)
-  if (admitted < minimum && canBootstrapOllamaContext(model, freemem(), totalmem())) {
+  const cold = model.residentContextWindow === undefined && model.residentBytes === undefined
+  if (cold && admitted <= 4096 && !canBootstrapOllamaContext(model, freemem(), totalmem())) {
+    const free = freemem()
+    const needed = ollamaBootstrapRequiredBytes(model, free, totalmem())
+    const gap = (Math.max(0, needed - free) / GiB).toFixed(2)
+    throw new LocalModelRuntimeFault('context-recovery-memory',
+      `Phoenix Local necesita ${gap} GiB más de RAM libre para cargar ${model.displayName} con la reserva del sistema.`)
+  }
+  if (cold && (admitted <= 4096 || admitted < minimum) && canBootstrapOllamaContext(model, freemem(), totalmem())) {
     // Cold estimates may double-charge startup overhead. Verify a small
     // allocation first, then re-plan from actual resident memory and fresh RAM.
     // This is request recovery, not a repeated model benchmark.
@@ -440,6 +460,7 @@ async function warmOllamaContext(
     }
     const base = await loadVerified(4096)
     if (base === undefined) return undefined
+    if (target === 4096) return base
     const measured = { ...model, ...base }
     admitted = await plan(measured)
   }
@@ -448,8 +469,7 @@ async function warmOllamaContext(
     const total = totalmem()
     const bootstrap = canBootstrapOllamaContext(model, free, total)
     const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
-    const cold = model.residentContextWindow === undefined && model.residentBytes === undefined
-    const bootstrapRequiredBytes = Math.ceil(reserve + model.sizeBytes * 1.15 + 1_000_000_000)
+    const bootstrapRequiredBytes = ollamaBootstrapRequiredBytes(model, free, total)
     throw new LocalModelRuntimeFault('context-recovery-admission', JSON.stringify({
       admitted, minimum, target, freeRamBytes: free, totalRamBytes: total, modelBytes: model.sizeBytes,
       kvBytesPerToken: model.kvBytesPerToken ?? null, residentContext: model.residentContextWindow ?? 0,

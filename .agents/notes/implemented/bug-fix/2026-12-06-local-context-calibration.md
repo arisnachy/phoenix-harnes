@@ -12,6 +12,8 @@ The Host calibrates linked Ollama models in idle scans and lets a user rerun cal
 
 When the cold estimate cannot admit a larger step, the Host may verify a small bootstrap with physical RAM reserved for the model and the system. It checks the reserve while loading and retains previously measured windows if a larger step fails. A chat request can interrupt an idle benchmark before taking the inference lease. The chat picker loads the selected model's reasoning choices independently of the benchmark. Cloud routes fit against the selected provider capacity and can omit complete historical exchanges from the outgoing request. The newest human turn, system messages, and incomplete tool transactions stay available.
 
+Chat dispatch sizes its own fitted request and treats the synthetic floor as evidence for Settings. Before a cold Ollama turn, the Host uses verified allocation bytes for the exact model when available, including physical memory headroom. A documented standalone navigation request can use the browser directly.
+
 ## Alternatives considered
 
 Keeping only the latest context estimate loses evidence when available memory changes. A fixed context floor can reject a fitting request or reserve more memory than a small turn needs.
