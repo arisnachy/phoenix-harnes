@@ -70,6 +70,27 @@ describe('Strata local measurements',()=>{
     expect(await runStrataBenchmark(model,8123)).toMatchObject({ status:'busy' })
     expect(callStrataTool).toHaveBeenNthCalledWith(2,'strata_benchmark',{ port:8123,max_tokens:64 },120_000)
   })
+  it.each([{}, { output_tokens: 0, wall_s: 1 }, { output_tokens: 12, wall_s: 0 },
+    { output_tokens: 12.5, wall_s: 1 }, { output_tokens: 65, wall_s: 1 }])(
+    'does not report a completed benchmark without evidence of bounded generation (%j)', async result => {
+      vi.mocked(callStrataTool).mockResolvedValueOnce(status()).mockResolvedValueOnce(result).mockResolvedValueOnce(status())
+      const measured = await runStrataBenchmark(model, 8123)
+      expect(measured).toMatchObject({ status: 'failed', error: { code: 'benchmark_unverified' } })
+      expect(measured).not.toHaveProperty('benchmark')
+    },
+  )
+  it('honors cancellation while rechecking the engine after a failed benchmark RPC', async () => {
+    const controller = new AbortController()
+    const entered = Promise.withResolvers<void>()
+    const postflight = Promise.withResolvers<unknown>()
+    vi.mocked(callStrataTool).mockResolvedValueOnce(status()).mockRejectedValueOnce(new Error('Synthetic failure'))
+      .mockImplementationOnce(() => { entered.resolve(); return postflight.promise })
+    const pending = runStrataBenchmark(model, 8123, controller.signal)
+    await entered.promise
+    controller.abort()
+    postflight.resolve(status({ busy: true }))
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  })
   it('returns only the measured benchmark fields and revalidates the process',async()=>{
     vi.mocked(callStrataTool)
       .mockResolvedValueOnce(status())

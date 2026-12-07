@@ -253,16 +253,22 @@ export async function runStrataBenchmark(model: StrataEntry, port: number, signa
     if (!preflight.row) return { ...base, status: 'not-running' }
     if (!preflight.health) return { ...base, status: 'identity-mismatch' }
     if (preflight.row.busy === true || (queuedCount(preflight.row) ?? 0) > 0) return { ...base, status: 'busy' }
-    const result = obj(await callStrataTool('strata_benchmark', { port, max_tokens: 64 }, 120_000))
+    const maxTokens = 64
+    const result = obj(await callStrataTool('strata_benchmark', { port, max_tokens: maxTokens }, 120_000))
     // Keep the caller's admission lease until the in-flight RPC settles.
     signal?.throwIfAborted()
     const after = await readStrataStatus(model, port, false)
     signal?.throwIfAborted()
     if (!after.row) return { ...base, status: 'not-running' }
     if (!after.health) return { ...base, status: 'identity-mismatch' }
-    const promptTokens = finite(result.prompt_tokens)
-    const outputTokens = finite(result.output_tokens)
+    const outputTokens = result.output_tokens
     const wallSeconds = finite(result.wall_s)
+    // A successful tool transport is not evidence that the engine generated
+    // tokens. Do not show partial, empty, or out-of-budget metrics as a result.
+    if (!positive(outputTokens) || outputTokens > maxTokens || wallSeconds === undefined || wallSeconds === 0) {
+      return { ...base, status: 'failed', error: { code: 'benchmark_unverified' } }
+    }
+    const promptTokens = finite(result.prompt_tokens)
     const promptTokensPerSecond = finite(result.prompt_tok_s)
     const outputTokensPerSecond = finite(result.output_tok_s)
     const wallTokensPerSecond = finite(result.wall_tok_s)
@@ -270,10 +276,8 @@ export async function runStrataBenchmark(model: StrataEntry, port: number, signa
     return {
       ...base, status: 'completed',
       benchmark: {
-        maxTokens: 64,
+        maxTokens, outputTokens, wallSeconds,
         ...(promptTokens === undefined ? {} : { promptTokens }),
-        ...(outputTokens === undefined ? {} : { outputTokens }),
-        ...(wallSeconds === undefined ? {} : { wallSeconds }),
         ...(promptTokensPerSecond === undefined ? {} : { promptTokensPerSecond }),
         ...(outputTokensPerSecond === undefined ? {} : { outputTokensPerSecond }),
         ...(wallTokensPerSecond === undefined ? {} : { wallTokensPerSecond }),
@@ -286,10 +290,12 @@ export async function runStrataBenchmark(model: StrataEntry, port: number, signa
     // to distinguish that expected refusal from an unavailable benchmark.
     try {
       const current = await readStrataStatus(model, port, false)
+      signal?.throwIfAborted()
       if (!current.row) return { ...base, status: 'not-running' }
       if (!current.health) return { ...base, status: 'identity-mismatch' }
       if (current.row.busy === true || (queuedCount(current.row) ?? 0) > 0) return { ...base, status: 'busy' }
-    } catch { /* keep the sanitized failure below */ }
+    } catch { /* keep the sanitized failure below except cancellation */ }
+    signal?.throwIfAborted()
     return { ...base, status: 'failed', error: { code: 'benchmark_failed' } }
   }
 }
