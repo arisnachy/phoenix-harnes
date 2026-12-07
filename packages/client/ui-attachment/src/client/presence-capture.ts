@@ -1,28 +1,32 @@
-/** One explicitly selected screen frame, never a persistent screen feed.
- * The native chooser is mandatory; capture is a local draft, not a submission. */
+/**
+ * Captures one explicitly selected screen or camera frame, then stops the stream.
+ * The resulting file remains a local draft until the user submits it.
+ * @param signal - Cancels the request or discards the frame if capture is interrupted.
+ * @param source - The device or surface to capture; defaults to the screen chooser.
+ * @returns A JPEG file containing the single captured frame.
+ */
 export async function capturePresenceFrame(signal:AbortSignal,source:'screen'|'camera'='screen'):Promise<File>{
   if(signal.aborted)throw Error('CAPTURE_CANCELLED')
   const media=navigator.mediaDevices
   if(source==='screen'&&!media?.getDisplayMedia||source==='camera'&&!media?.getUserMedia)throw Error('CAPTURE_UNSUPPORTED')
-  const stream=source==='screen'?await media.getDisplayMedia({video:true,audio:false}):await media.getUserMedia({video:{width:{ideal:1280},height:{ideal:720}},audio:false})
+  const stream=source==='screen'?await media.getDisplayMedia({ video:true,audio:false }):await media.getUserMedia({ video:{ width:{ ideal:1280 },height:{ ideal:720 } },audio:false })
   let video:HTMLVideoElement|undefined
   try{
     if(signal.aborted)throw Error('CAPTURE_CANCELLED')
     video=document.createElement('video');video.muted=true;video.playsInline=true
     const element=video
     await new Promise<void>((resolve,reject)=>{
-      let timer:ReturnType<typeof setTimeout>|undefined
       const track=stream.getVideoTracks()[0]
-      const cleanup=()=>{if(timer!==undefined)clearTimeout(timer);element.removeEventListener('loadeddata',ready);element.removeEventListener('error',failed);signal.removeEventListener('abort',cancelled);track?.removeEventListener('ended',cancelled)}
+      if(!track||track.readyState==='ended'||signal.aborted){reject(Error('CAPTURE_CANCELLED'));return}
+      const cleanup=()=>{clearTimeout(timer);element.removeEventListener('loadeddata',ready);element.removeEventListener('error',failed);signal.removeEventListener('abort',cancelled);track?.removeEventListener('ended',cancelled)}
       const ready=()=>{cleanup();resolve()}
       const failed=()=>{cleanup();reject(Error('CAPTURE_FRAME_UNAVAILABLE'))}
       const cancelled=()=>{cleanup();reject(Error('CAPTURE_CANCELLED'))}
-      if(!track||track.readyState==='ended'||signal.aborted){cancelled();return}
-      element.addEventListener('loadeddata',ready,{once:true})
-      element.addEventListener('error',failed,{once:true})
-      track.addEventListener('ended',cancelled,{once:true})
-      signal.addEventListener('abort',cancelled,{once:true})
-      timer=setTimeout(failed,5000)
+      const timer=setTimeout(failed,5000)
+      element.addEventListener('loadeddata',ready,{ once:true })
+      element.addEventListener('error',failed,{ once:true })
+      track.addEventListener('ended',cancelled,{ once:true })
+      signal.addEventListener('abort',cancelled,{ once:true })
       element.srcObject=stream
       void element.play().catch(failed)
       if(element.readyState>=2)ready()
@@ -41,7 +45,7 @@ export async function capturePresenceFrame(signal:AbortSignal,source:'screen'|'c
     const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error('CAPTURE_FRAME_UNAVAILABLE')),'image/jpeg',0.82))
     if(signal.aborted)throw Error('CAPTURE_CANCELLED')
     if(blob.type!=='image/jpeg'||blob.size>4_000_000)throw Error('CAPTURE_FRAME_LIMIT')
-    return new File([blob],source==='screen'?'phoenix-screen.jpg':'phoenix-camera.jpg',{type:'image/jpeg'})
+    return new File([blob],source==='screen'?'phoenix-screen.jpg':'phoenix-camera.jpg',{ type:'image/jpeg' })
   }finally{
     for(const track of stream.getTracks())if(track.readyState!=='ended')track.stop()
     if(video){video.pause();video.srcObject=null}

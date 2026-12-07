@@ -1,3 +1,6 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): git blob hashes
-PHOENIX_UNIVERSAL_CONTEXTUAL_UI.md: f876b184d649a1aeeae3e858ea0975b5169c1037
-PHOENIX_UNIVERSAL_CONTEXTUAL_UI.zh.md: e099e5c12e0628d59366f9aaf8b94dcd1957b83c
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/product/PHOENIX_UNIVERSAL_CONTEXTUAL_UI.md
+PHOENIX_UNIVERSAL_CONTEXTUAL_UI.md: 221186294f03815f123ec16deff2fe244bad034c
+PHOENIX_UNIVERSAL_CONTEXTUAL_UI.zh.md: b465db74cae1087f9311173635bc1d2977907641

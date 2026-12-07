@@ -13,6 +13,8 @@ export interface FreeSearchProviderOptions {
   readonly fetcher?: FreeSearchFetcher
 }
 
+type SearchHit = WebSearchSource & { readonly title: string }
+
 const DEFAULT_ENGINES: readonly FreeSearchEngine[] = ['bing', 'duckduckgo', 'wikipedia']
 const PHOENIX_USER_AGENT = 'PHOENIX-ResearchBot/1.0 (+https://github.com/arisnachy/phoenix-harnes)'
 const DEFAULT_TIMEOUT_MS = 8_000
@@ -58,7 +60,7 @@ export class FreeSearchProvider implements WebSearchProvider {
         await response.body?.cancel().catch(() => {})
         continue
       }
-      let sources: WebSearchSource[]
+      let sources: SearchHit[]
       try {
         if (engine === 'wikipedia') sources = parseWikipedia(await response.json())
         else {
@@ -77,7 +79,7 @@ export class FreeSearchProvider implements WebSearchProvider {
       }
       const anchor = strongSearchAnchor(request.query)
       if (anchor !== undefined) {
-        sources = sources.filter(s => normalizeSearchText((s.title ?? '') + ' ' + (s.snippet ?? '') + ' ' + s.url).includes(anchor))
+        sources = sources.filter(s => normalizeSearchText(s.title + ' ' + (s.snippet ?? '') + ' ' + s.url).includes(anchor))
       }
       if (sources.length > 0) {
         const result = {
@@ -85,7 +87,12 @@ export class FreeSearchProvider implements WebSearchProvider {
           truncated: request.maxResults !== undefined && sources.length > request.maxResults,
         }
         this.queryCache.set(cacheKey, { expires: Date.now() + 30_000, result })
-        if (this.queryCache.size > 128) this.queryCache.delete(this.queryCache.keys().next().value ?? cacheKey)
+        if (this.queryCache.size > 128) {
+          for (const oldest of this.queryCache.keys()) {
+            this.queryCache.delete(oldest)
+            break
+          }
+        }
         return result
       }
     }
@@ -93,9 +100,11 @@ export class FreeSearchProvider implements WebSearchProvider {
   }
 
   private async fetchEngine(engine: FreeSearchEngine, query: string, signal?: AbortSignal): Promise<Response> {
-    const endpoint = engine === 'bing' ? 'https://www.bing.com/search'
-      : engine === 'duckduckgo' ? 'https://html.duckduckgo.com/html/'
-      : 'https://es.wikipedia.org/w/api.php'
+    const endpoint = engine === 'bing'
+      ? 'https://www.bing.com/search'
+      : engine === 'duckduckgo'
+        ? 'https://html.duckduckgo.com/html/'
+        : 'https://es.wikipedia.org/w/api.php'
     const url = engine === 'wikipedia'
       ? `${endpoint}?action=query&list=search&format=json&srsearch=${encodeURIComponent(query)}&srlimit=10`
       : `${endpoint}?q=${encodeURIComponent(query).replace(/%20/g, '+')}`
@@ -126,14 +135,15 @@ function strongSearchAnchor(query: string): string | undefined {
 
 function isChallengePage(html: string): boolean {
   const excerpt = html.slice(0, 16_000)
-  return /(?:<title[^>]*>\s*(?:just a moment|access denied|captcha|verify you are human)|cf-chl-|g-recaptcha|hcaptcha|data-sitekey=|verify (?:you are|that you) (?:a )?human|automated traffic|unusual traffic)/iu.test(excerpt)
+  const marker = /cf-chl-|g-recaptcha|hcaptcha|data-sitekey=|verify (?:you are|that you) (?:a )?human|automated traffic|unusual traffic/iu
+  return /<title[^>]*>\s*(?:just a moment|access denied|captcha|verify you are human)/iu.test(excerpt) || marker.test(excerpt)
 }
 
-function parseWikipedia(raw: unknown): WebSearchSource[] {
+function parseWikipedia(raw: unknown): SearchHit[] {
   if (typeof raw !== 'object' || raw === null || !('query' in raw)) return []
   const query = (raw as { query?: { search?: unknown } }).query
   if (!Array.isArray(query?.search)) return []
-  return query.search.flatMap((item: unknown): WebSearchSource[] => {
+  return query.search.flatMap((item: unknown): SearchHit[] => {
     if (typeof item !== 'object' || item === null || !('title' in item) || typeof item.title !== 'string') return []
     const entry = item as { title: string; snippet?: string }
     return [{
@@ -144,42 +154,45 @@ function parseWikipedia(raw: unknown): WebSearchSource[] {
   })
 }
 
-function parseBing(html: string): WebSearchSource[] {
-  const sources: WebSearchSource[] = []
+function parseBing(html: string): SearchHit[] {
+  const sources: SearchHit[] = []
   // Bing frequently changes snippet markup; an otherwise valid h2 link must
   // not disappear just because <p> is missing.
   const items = /<li\b[^>]*class=["'][^"']*\bb_algo\b[^"']*["'][^>]*>([\s\S]*?)<\/li>/giu
   for (const match of html.matchAll(items)) {
-    const chunk = match[1] ?? ''
+    const chunk = String(match[1])
     const link = /<h2[^>]*>[\s\S]*?<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/iu.exec(chunk)
     if (!link) continue
-    const url = normalizeBingUrl(decodeHtml(link[1] ?? ''))
+    const url = normalizeBingUrl(decodeHtml(String(link[1])))
     if (!isHttpUrl(url)) continue
     const snippet = /<p\b[^>]*>([\s\S]*?)<\/p>/iu.exec(chunk)?.[1]
     sources.push({
-      url, title: stripHtml(link[2] ?? ''),
+      url, title: stripHtml(String(link[2])),
       ...(snippet === undefined ? {} : { snippet: stripHtml(snippet) }),
     })
   }
   return sources
 }
-function parseDuckDuckGo(html: string): WebSearchSource[] {
-  const sources: WebSearchSource[] = []
-  const itemPattern = new RegExp(
-    '<a[^>]*class=["\\\'][^"\\\']*result__a[^"\\\']*["\\\'][^>]*'
-      + 'href=["\\\']([^"\\\']+)["\\\'][^>]*>([\\s\\S]*?)<\\/a>'
-      + '[\\s\\S]*?(?:<a[^>]*class=["\\\'][^"\\\']*result__snippet[^"\\\']*["\\\']'
-      + '[^>]*>([\\s\\S]*?)<\\/a>)?',
-    'gi',
-  )
-  for (const match of html.matchAll(itemPattern)) {
-    sources.push({
-      url: normalizeDuckDuckGoUrl(decodeHtml(match[1] ?? '')),
-      title: stripHtml(match[2] ?? ''),
-      ...(match[3] === undefined ? {} : { snippet: stripHtml(match[3]) }),
-    })
+function parseDuckDuckGo(html: string): SearchHit[] {
+  const results = /<a[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi
+  const snippetPattern = /<a[^>]*class=["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/a>/i
+  const sources: SearchHit[] = []
+  let current = results.exec(html)
+  while (current !== null) {
+    const afterLink = results.lastIndex
+    const next = results.exec(html)
+    // Limit each snippet lookup to its own result, even if the next result also has a snippet.
+    const snippet = snippetPattern.exec(html.slice(afterLink, next?.index))?.[1]
+    const url = normalizeDuckDuckGoUrl(decodeHtml(String(current[1])))
+    if (isHttpUrl(url)) {
+      sources.push({
+        url, title: stripHtml(String(current[2])),
+        ...(snippet === undefined ? {} : { snippet: stripHtml(snippet) }),
+      })
+    }
+    current = next
   }
-  return sources.filter(source => isHttpUrl(source.url))
+  return sources
 }
 
 /**
@@ -210,7 +223,7 @@ function normalizeBingUrl(url: string): string {
   return url
 }
 
-function capSources(sources: WebSearchSource[], maxResults: number | undefined): WebSearchSource[] {
+function capSources(sources: SearchHit[], maxResults: number | undefined): SearchHit[] {
   return maxResults === undefined ? sources : sources.slice(0, maxResults)
 }
 

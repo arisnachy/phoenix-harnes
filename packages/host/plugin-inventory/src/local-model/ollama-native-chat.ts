@@ -64,10 +64,9 @@ export class NativeOllamaChatError extends Error {
 // counters are kept; no conversation content or cross-model assumptions.
 const promptRatios = new Map<string, { ratio: number; at: number }>()
 
-/** Conservative estimate adjusted by recent model-reported prompt evaluations.
+/** Conservative token-to-character ratio adjusted by recent model-reported prompt evaluations.
  * @param model - Exact Ollama model tag.
- * @param chars - Serialized prompt and schema length.
- * @returns Estimated prompt tokens, excluding separately reserved framing.
+ * @returns Estimated tokens per serialized prompt character.
  */
 export function nativePromptTokensPerChar(model: string): number {
   const observed = promptRatios.get(model)
@@ -75,6 +74,11 @@ export function nativePromptTokensPerChar(model: string): number {
     ? Math.max(1 / 3.5, observed.ratio) : 1 / 3.5
 }
 
+/** Estimate native prompt size using the model-specific calibrated ratio.
+ * @param model - Exact Ollama model tag.
+ * @param chars - Serialized prompt and schema length.
+ * @returns Estimated prompt tokens, excluding separately reserved framing.
+ */
 export function estimateNativePromptTokens(model: string, chars: number): number {
   return Math.ceil(Math.max(0, chars) * nativePromptTokensPerChar(model))
 }
@@ -159,6 +163,7 @@ export function toNativeOllamaChat(
   model: LocalModelCatalogEntry,
   allowContinuation = false,
   thinking: LocalThinking = false,
+  harnessMinimum = 0,
 ): NativeBridgeRequest {
   if (raw === undefined || model.backend !== 'ollama') {
     throw new NativeOllamaChatError('Modelo local incompatible.', 400, 'invalid_model')
@@ -244,12 +249,11 @@ export function toNativeOllamaChat(
   const outputTokens = typeof requested === 'number' && Number.isFinite(requested) && requested > 0
     ? Math.min(model.maxTokens, Math.floor(requested))
     : model.maxTokens
-  // Allocate only the prompt size that is actually needed, rounded upward
-  // to 4K blocks. The pi-ai fitter retains authority over the maximum window.
-  // This prevents both a wasteful full 256K CPU KV cache and a silent 4K clip.
+  // Carry the fitted request minimum and the admitted model preference through to Ollama.
   const promptChars = JSON.stringify(messages).length + (nativeTools === undefined ? 0 : JSON.stringify(nativeTools).length)
   const framingReserve = Math.min(4_096, Math.floor(model.contextWindow / 8))
-  const requiredTokens = estimateNativePromptTokens(model.ollamaModel, promptChars) + outputTokens + framingReserve
+  const nativeMinimum = estimateNativePromptTokens(model.ollamaModel, promptChars) + outputTokens + framingReserve
+  const requiredTokens = Math.max(nativeMinimum, Number.isSafeInteger(harnessMinimum) && harnessMinimum > 0 ? harnessMinimum : 0)
   if (requiredTokens > model.contextWindow) {
     throw new NativeOllamaChatError(
       `El turno necesita aproximadamente ${requiredTokens} tokens pero ${model.ollamaModel} tiene ${model.contextWindow} asignados. Reduce historial/herramientas o selecciona un modelo con más contexto.`,
@@ -287,13 +291,20 @@ export function toNativeOllamaChat(
   }
 }
 
+/** Normalize an unambiguous scalar search query without changing its contents. */
+export function normalizeLocalToolArguments(name: string | undefined, raw: unknown): unknown {
+  const args = record(raw)
+  if (name !== 'web_search' || args === undefined || typeof args['queries'] !== 'string' || args['queries'].trim() === '') return raw
+  return { ...args, queries: [args['queries']] }
+}
+
 function openAiTools(calls: NativeToolCall[]): Array<Record<string, unknown>> {
   return calls.map((call, index) => ({
     id: `call_${randomUUID().replace(/-/g, '').slice(0, 24)}`,
     type: 'function',
     function: {
       name: call.function?.name ?? '',
-      arguments: JSON.stringify(call.function?.arguments ?? {}),
+      arguments: JSON.stringify(normalizeLocalToolArguments(call.function?.name, call.function?.arguments ?? {})),
     },
     index,
   }))
@@ -381,6 +392,35 @@ function continuationPayload(request: NativeBridgeRequest, visibleText: string):
   }
 }
 
+/** Recover one empty completed generation, before any visible output or call.
+ * Keep the exact model, admitted context, output cap, history and tool schemas.
+ * @param request - Original validated native request.
+ * @returns A transient native request with a direct visible-response instruction when it fits.
+ */
+function emptyRecoveryPayload(request: NativeBridgeRequest): Record<string, unknown> {
+  const payload = request.payload
+  const messages = payload['messages'] as Array<Record<string, unknown>>
+  const options = record(payload['options']) ?? {}
+  const directive = 'Return a visible answer to the current user request, or call an offered tool if needed. Do not return only internal thinking. Keep the original task and permissions.'
+  const first = messages[0]
+  const projected = first?.['role'] === 'system'
+    ? [{ ...first, content: textOf(first['content']) + '\n\n' + directive }, ...messages.slice(1)]
+    : [{ role: 'system', content: directive }, ...messages]
+  const window = options['num_ctx']
+  const output = options['num_predict']
+  const promptChars = JSON.stringify(projected).length + (payload['tools'] === undefined ? 0 : JSON.stringify(payload['tools']).length)
+    + (payload['format'] === undefined ? 0 : JSON.stringify(payload['format']).length)
+  const fits = typeof window === 'number' && typeof output === 'number'
+    && estimateNativePromptTokens(request.model, promptChars) + output + Math.min(4096, Math.floor(window / 8)) <= window
+  // Do not persist this temporary recovery choice or expose hidden reasoning.
+  return { ...payload, think: false, ...(fits ? { messages: projected } : {}) }
+}
+
+function hasNativeOutput(chunk: NativeChatChunk): boolean {
+  return (chunk.message?.content ?? '').trim().length > 0
+    || (chunk.message?.tool_calls ?? []).some(call => typeof call.function?.name === 'string' && call.function.name.length > 0)
+}
+
 function finishReason(chunk: NativeChatChunk, hasTools: boolean): string {
   if (hasTools) return 'tool_calls'
   return chunk.done_reason === 'length' ? 'length' : 'stop'
@@ -388,7 +428,7 @@ function finishReason(chunk: NativeChatChunk, hasTools: boolean): string {
 
 function emptyResult(): never {
   throw new NativeOllamaChatError(
-    'Ollama terminó sin texto visible ni llamadas a herramientas. Comprueba que el modelo admite think=false en /api/chat.',
+    'Ollama terminó sin texto visible ni llamadas a herramientas, incluso después de la recuperación local. Comprueba la plantilla y la compatibilidad de razonamiento del modelo.',
     502,
     'ollama_no_visible_output',
   )
@@ -462,6 +502,25 @@ export async function relayNativeOllamaChat(
     let initial = request.toolFallback === undefined
       ? await upstream.json() as NativeChatChunk
       : await readBoundedNativeJson(upstream, 128 * 1024)
+    let recovered = false
+    let initialUsage: { input: number; output: number } | undefined
+    if (initial.done === true && !hasNativeOutput(initial) && !downstream.destroyed) {
+      observeNativePromptTokens(request.model, request.promptChars, initial.prompt_eval_count)
+      observeNativeMetrics(request.model, initial)
+      initialUsage = { input: initial.prompt_eval_count ?? 0, output: initial.eval_count ?? 0 }
+      onUpstreamActivity?.()
+      const retry = await sendContinuation(emptyRecoveryPayload(request))
+      downstream.setHeader('x-phoenix-local-recovery', 'empty-output')
+      if (retry.ok) {
+        initial = request.toolFallback === undefined
+          ? await retry.json() as NativeChatChunk : await readBoundedNativeJson(retry, 128 * 1024)
+        recovered = true
+      } else {
+        await retry.body?.cancel()
+        emptyResult()
+      }
+      if (!hasNativeOutput(initial)) emptyResult()
+    }
     if (request.toolFallback !== undefined) {
       const decoded = parseOllamaToolFallback(initial.message?.content ?? '', request.toolFallback)
       if (decoded === undefined) {
@@ -471,10 +530,13 @@ export async function relayNativeOllamaChat(
         ? { ...initial, message: { role: 'assistant', content: decoded.text } }
         : { ...initial, message: { role: 'assistant', content: '', tool_calls: decoded.calls.map(call => ({ function: { name: call.name, arguments: call.arguments } })) } }
     }
-    observeNativePromptTokens(request.model, request.promptChars, initial.prompt_eval_count)
+    if (!recovered) observeNativePromptTokens(request.model, request.promptChars, initial.prompt_eval_count)
     observeNativeMetrics(request.model, initial)
-    let raw = initial
-    if (request.toolFallback === undefined && request.allowContinuation && initial.done_reason === 'length'
+    let raw = initialUsage === undefined ? initial : { ...initial,
+      prompt_eval_count: initialUsage.input + (initial.prompt_eval_count ?? 0),
+      eval_count: initialUsage.output + (initial.eval_count ?? 0),
+    }
+    if (!recovered && request.toolFallback === undefined && request.allowContinuation && initial.done_reason === 'length'
       && (initial.message?.content ?? '').trim()
       && (initial.message?.tool_calls?.length ?? 0) === 0) {
       try {
@@ -530,9 +592,12 @@ export async function relayNativeOllamaChat(
   }
   const emitChunk = (chunk: NativeChatChunk): void => {
     if (typeof chunk.message?.content === 'string' && chunk.message.content.length > 0) {
-      start()
+      const text = started ? chunk.message.content : visibleText + chunk.message.content
       visibleText += chunk.message.content
-      sendSse(downstream, frame({ content: chunk.message.content }, null))
+      if (started || text.trim().length > 0) {
+        start()
+        sendSse(downstream, frame({ content: text }, null))
+      }
     }
     for (const call of chunk.message?.tool_calls ?? []) {
       if (typeof call.function?.name !== 'string' || call.function.name.length === 0) continue
@@ -544,7 +609,10 @@ export async function relayNativeOllamaChat(
           index,
           id: `call_${randomUUID().replace(/-/g, '').slice(0, 24)}`,
           type: 'function',
-          function: { name: call.function.name, arguments: JSON.stringify(call.function.arguments ?? {}) },
+          function: {
+            name: call.function.name,
+            arguments: JSON.stringify(normalizeLocalToolArguments(call.function.name, call.function.arguments ?? {})),
+          },
         }],
       }, null))
     }
@@ -607,6 +675,21 @@ export async function relayNativeOllamaChat(
     }
     totalInput += terminal.prompt_eval_count ?? 0
     totalOutput += terminal.eval_count ?? 0
+    if (pass === 0 && !started && !visibleText.trim() && toolCalls.length === 0
+      && !fallbackText.trim() && !downstream.destroyed) {
+      onUpstreamActivity?.()
+      const retry = await sendContinuation(emptyRecoveryPayload(request))
+      downstream.setHeader('x-phoenix-local-recovery', 'empty-output')
+      if (retry.ok && retry.body !== null) {
+        visibleText = ''
+        fallbackText = ''
+        fallbackBytes = 0
+        nativeResponse = retry
+        continue
+      }
+      await retry.body?.cancel()
+      emptyResult()
+    }
     if (pass === 0 && request.toolFallback === undefined && request.allowContinuation && terminal.done_reason === 'length'
       && visibleText.trim().length > 0 && toolCalls.length === 0) {
       try {
@@ -626,6 +709,7 @@ export async function relayNativeOllamaChat(
     throw new NativeOllamaChatError('La transmisión de Ollama terminó sin evento final.', 502, 'ollama_truncated_stream')
   }
   if (request.toolFallback !== undefined) {
+    if (!fallbackText.trim()) emptyResult()
     const decoded = parseOllamaToolFallback(fallbackText, request.toolFallback)
     if (decoded === undefined) {
       throw new NativeOllamaChatError('El modelo local no devolvió el sobre estructurado de herramientas esperado.', 502, 'invalid_tool_fallback')

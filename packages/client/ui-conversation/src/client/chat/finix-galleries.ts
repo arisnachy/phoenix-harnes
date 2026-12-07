@@ -1,10 +1,14 @@
 import type { MascotPose, ThinkingGesture } from './LivingMascot.tsx'
 import type { TurnActivity } from './turn-progress.ts'
 
+/** Scene identifiers rendered on the computer stage of the Finix mascot. */
 export const SCREEN_SCENES = ['screen-page', 'screen-tabs', 'screen-search', 'screen-document', 'screen-image', 'screen-compare', 'screen-table', 'screen-chart', 'screen-code', 'screen-terminal', 'screen-canvas', 'screen-colors', 'screen-layers', 'screen-window', 'screen-folder', 'screen-cursor'] as const
+/** Identifier for a computer-stage scene in a gallery. */
 export type ScreenScene = typeof SCREEN_SCENES[number]
+/** Either a mascot gesture or a computer-stage scene. */
 export type GalleryScene = ThinkingGesture | ScreenScene
 
+/** Activity decks of allowed gestures and scenes used by the Finix stage. */
 export const FINIX_GALLERIES = {
   idle: ['ponder'],
   preparing: ['ponder', 'sort-notes', 'notes', 'revise-draft', 'sequence', 'connect-ideas', 'idea-board'],
@@ -22,6 +26,7 @@ export const FINIX_GALLERIES = {
   desktop: ['screen-window', 'screen-folder', 'screen-cursor', 'screen-tabs'],
   tools: ['ponder', 'gears', 'assemble-model', 'measure'],
 } as const satisfies Record<string, readonly GalleryScene[]>
+/** Selection key for one activity deck in the Finix gallery. */
 export type FinixGallery = keyof typeof FINIX_GALLERIES
 
 /** Select a scene deck from observed activity rather than user text.
@@ -52,7 +57,11 @@ export function galleryFor(pose: MascotPose, activity?: TurnActivity, toolName?:
   }
 }
 
-/** @param scene - Gallery scene. @returns Whether the scene uses the computer stage. */
+/**
+ * Distinguish computer-stage scenes from mascot gestures.
+ * @param scene - Candidate gallery scene.
+ * @returns Whether the scene identifier belongs to the computer stage.
+ */
 export function isScreenScene(scene: GalleryScene): scene is ScreenScene {
   return (SCREEN_SCENES as readonly string[]).includes(scene)
 }

@@ -2,6 +2,9 @@ import path from 'node:path'
 import { synchronizeStrataCatalog } from './catalog.js'
 import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact } from './strata-runtime.ts'
 import { managedRequiredMemory } from './context-plan.js'
+import { applyLocalContextPreference, isLocalContextPreference } from './context-preference.js'
+import { admitCalibratedContext, isContextCalibration, needsContextCalibration } from './context-calibration.js'
+import { attemptedToolCalibration, isToolCalibration } from './tool-calibration.js'
 import { availableParallelism } from 'node:os'
 import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, validOllamaTag, type OllamaDiscoveredModel } from './catalog.js'
 import {
@@ -18,6 +21,9 @@ import type {
   LocalModelRuntimeError,
   LocalModelRuntimeSnapshot,
   LocalThinking,
+  LocalContextPreference,
+  LocalContextCalibration,
+  LocalToolCalibration,
   LocalThinkingCapabilities,
 } from './types.js'
 
@@ -50,6 +56,13 @@ export interface LocalModelRuntimeManagerDependencies {
   /** Only the Host can enumerate, download or remove models at loopback Ollama. */
   listOllamaModels?(): Promise<OllamaDiscoveredModel[]>
   inspectOllamaModel?(modelTag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined>
+  warmOllamaContext?(model: LocalModelCatalogEntry, target: number, signal: AbortSignal,
+    minimum?: number): Promise<OllamaDiscoveredModel | undefined>
+  /** Enable the idle calibration scan in the production runtime. */
+  automaticContextCalibration?: boolean
+  contextCalibrationKey?(tag: string): Promise<string | undefined>
+  calibrateOllamaContext?(model: LocalModelCatalogEntry, key: string, signal: AbortSignal): Promise<LocalContextCalibration | undefined>
+  calibrateOllamaTools?(model: LocalModelCatalogEntry, profile: LocalContextCalibration, signal: AbortSignal): Promise<LocalToolCalibration>
   enableStrata?: boolean
   pullOllamaModel?(tag: string, onProgress: (progress: { receivedBytes: number; totalBytes?: number }) => void): Promise<void>
   deleteOllamaModel?(tag: string): Promise<void>
@@ -71,6 +84,18 @@ export interface LocalModelRuntimeManagerDependencies {
   availableCpuThreads?(): number
 }
 
+/** Sanitized outcome of a request-sized context negotiation, not a benchmark. */
+export interface LocalContextNegotiation {
+  status: 'confirmed' | 'blocked'
+  reason: string
+  requested: number
+  freeRamBytes: number
+  phase: LocalModelRuntimeSnapshot['phase']
+  mode: LocalModelMode
+  linked: boolean
+  detail?: string
+}
+
 /** Lifecycle API for installing, starting, stopping, and configuring Phoenix Local. */
 export interface LocalModelRuntimeManager {
   snapshot(): LocalModelRuntimeSnapshot
@@ -84,6 +109,8 @@ export interface LocalModelRuntimeManager {
   ensureRunning(): Promise<string>
   /** Hold a lease until the proxy finishes forwarding a request. */
   acquireInference?(modelId: string): () => void
+  /** Yield an idle benchmark to an incoming inference request. */
+  interruptAutomaticCalibration?(signal: AbortSignal): Promise<void>
   stop(): Promise<LocalModelRuntimeSnapshot>
   uninstall(modelId: string): Promise<LocalModelRuntimeSnapshot>
   setMode(mode: LocalModelMode): Promise<LocalModelRuntimeSnapshot>
@@ -92,8 +119,13 @@ export interface LocalModelRuntimeManager {
   refreshCatalog(): Promise<LocalModelRuntimeSnapshot>
   /** Refresh capacity for the selected Ollama model without starting it. */
   refreshSelectedOllamaContext(): Promise<void>
+  negotiateOllamaContext?(modelId: string, minimum: number, signal: AbortSignal): Promise<LocalContextNegotiation | void>
   deleteOllamaModel(modelId: string): Promise<LocalModelRuntimeSnapshot>
   setThinking(thinking: LocalThinking): Promise<LocalModelRuntimeSnapshot>
+  setContextPreference?(modelId: string, preference: LocalContextPreference): Promise<LocalModelRuntimeSnapshot>
+  refreshContextCalibration?(force?: boolean, modelId?: string): Promise<LocalModelRuntimeSnapshot>
+  /** Scan linked models and benchmark at most one due profile while idle. */
+  scanContextCalibrations?(): Promise<void>
   dispose(): Promise<void>
 }
 
@@ -134,9 +166,20 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private accelerationRetryAt = 0
   private contextPlan: { modelId: string; contextWindow: number } | undefined
   private ensureRunningPromise: Promise<string> | undefined
+  private startJob: Promise<LocalModelRuntimeSnapshot> | undefined
   private inferenceCount = 0
+  private readonly requestedContextByModel = new Map<string, number>()
+  private contextCalibrationController: AbortController | undefined
+  private automaticCalibrationDone: Promise<void> | undefined
+  private activeCalibration: { modelId: string; key: string } | undefined
+  private lastCalibrationIdentityCheck = 0
+  private calibrationScanTimer: ReturnType<typeof setInterval> | undefined
+  private calibrationScanRunning = false
+  private calibrationScanCursor = 0
+  private disposed = false
   private strataInstallPromise: Promise<void> | undefined
   private installJob: Promise<void> | undefined
+  private backgroundOllamaInstall = false
   private removalInProgress = false
   private selectedRemoval = false
   private lastOllamaCatalogRead = 0
@@ -151,11 +194,30 @@ class RuntimeManager implements LocalModelRuntimeManager {
       ...structuredClone(persistent),
       phase: persistent.installedModelIds.includes(persistent.selectedModelId) ? 'ready' : 'not-installed',
     }
+    if (dependencies.automaticContextCalibration === true) {
+      this.calibrationScanTimer = setInterval(() => { void this.scanContextCalibrations() }, 30_000)
+      this.calibrationScanTimer.unref()
+    }
   }
 
   snapshot(): LocalModelRuntimeSnapshot {
     const snapshot = cloneSnapshot(this.current)
-    return this.installJob !== undefined && snapshot.phase !== 'installing' && snapshot.phase !== 'starting' && snapshot.phase !== 'stopping'
+    if (this.inferenceCount > 0) snapshot.activeRequests = this.inferenceCount
+    const required = this.requestedContextByModel.get(snapshot.selectedModelId)
+    if (required !== undefined) snapshot.lastRequiredContext = required
+    const active = this.activeCalibration
+    const profile = active?.modelId === snapshot.selectedModelId
+      ? this.persistent.contextCalibrations?.[snapshot.selectedModelId]
+      : undefined
+    if (profile !== undefined && profile.key === active?.key) {
+      const { key: _key, ...publicProfile } = profile
+      snapshot.contextCalibration = publicProfile
+      const selected = this.selectedModelMetadata()
+      if (selected?.backend === 'ollama') snapshot.calibratedContextWindow = selected.contextWindow
+    }
+    snapshot.calibratingContext = this.contextCalibrationController !== undefined
+    return this.installJob !== undefined && !this.backgroundOllamaInstall
+      && snapshot.phase !== 'installing' && snapshot.phase !== 'starting' && snapshot.phase !== 'stopping'
       ? { ...snapshot, phase: 'installing' } : snapshot
   }
 
@@ -164,6 +226,26 @@ class RuntimeManager implements LocalModelRuntimeManager {
    */
   selectedModelMetadata(): LocalModelCatalogEntry | undefined {
     const model = getLocalModel(this.persistent.selectedModelId)
+    if (model?.backend === 'ollama') {
+      const active = this.activeCalibration
+      const profile = active?.modelId === model.id ? this.persistent.contextCalibrations?.[model.id] : undefined
+      const measured = profile?.key === active?.key && profile !== undefined
+        ? admitCalibratedContext(model, profile, this.dependencies.freeMemoryBytes()) : model
+      const tools = profile?.key === active?.key ? profile?.tools : undefined
+      const calibrated = tools?.status === 'completed' && tools.maxTools > 0
+        ? { ...measured, localToolCapacity: { maxTools: tools.maxTools, maxSchemaChars: tools.maxSchemaChars } } : measured
+      const preference = this.persistent.contextPreferences?.[model.id]
+      const effective = applyLocalContextPreference(calibrated, preference)
+      const native = model.nativeContextWindow
+      if (native === undefined) return effective
+      // A partial benchmark is not a hard limit: available RAM may have been
+      // lower during calibration. The native/user ceiling is only a candidate;
+      // the measured profile and fresh resource planner still gate allocation.
+      const recoveryContextWindow = Math.min(native, typeof preference === 'number' ? preference : native)
+      const probe = profile?.key === active?.key ? profile?.workingProbe : undefined
+      return { ...effective, recoveryContextWindow,
+        ...(probe?.status === 'passed' ? { minimumWorkingContext: probe.context } : {}) }
+    }
     if (model?.backend !== 'llama-server' || this.dependencies.resolveManagedContext === undefined) return model
     if (this.contextPlan?.modelId !== model.id) {
       const planned = this.dependencies.resolveManagedContext(model, this.dependencies.freeMemoryBytes())
@@ -188,6 +270,240 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== selectedId
       || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)) return
     registerOllamaCandidate(tag, observed)
+    // Cheap fingerprint checks never execute a calibration inside a chat turn.
+    if (this.persistent.contextCalibrations?.[selectedId] !== undefined && this.dependencies.contextCalibrationKey !== undefined
+      && (this.activeCalibration?.modelId !== selectedId || Date.now() - this.lastCalibrationIdentityCheck > 30_000)) {
+      const key = await this.dependencies.contextCalibrationKey(tag).catch(() => undefined)
+      if (this.persistent.selectedModelId === selectedId) {
+        this.activeCalibration = key === undefined ? undefined : { modelId: selectedId, key }
+        if (key !== undefined) this.lastCalibrationIdentityCheck = Date.now()
+      }
+    }
+  }
+
+  /** Inspect all linked models in rotation; never switch the user's selected model. */
+  async scanContextCalibrations(): Promise<void> {
+    if (this.disposed || this.calibrationScanRunning || this.persistent.mode === 'off'
+      || this.contextCalibrationController !== undefined || this.inferenceCount > 0
+      || this.installJob !== undefined || this.startJob !== undefined || this.ensureRunningPromise !== undefined
+      || this.removalInProgress || this.strataInstallPromise !== undefined) return
+    this.calibrationScanRunning = true
+    try {
+      await this.refreshCatalog()
+      const ids = this.persistent.installedModelIds.filter(id => getLocalModel(id)?.backend === 'ollama')
+      if (ids.length === 0) return
+      for (let offset = 0; offset < ids.length; offset++) {
+        const index = (this.calibrationScanCursor + offset) % ids.length
+        const id = ids[index]
+        if (id === undefined || this.disposed || this.inferenceCount > 0 || this.installJob !== undefined
+          || this.startJob !== undefined || this.ensureRunningPromise !== undefined
+          || this.contextCalibrationController !== undefined) return
+        const before = this.persistent.contextCalibrations?.[id]?.checkedAt
+        await this.refreshContextCalibration(false, id)
+        if (before !== this.persistent.contextCalibrations?.[id]?.checkedAt) {
+          this.calibrationScanCursor = (index + 1) % ids.length
+          return
+        }
+      }
+    } catch {
+      // Daemon or hardware discovery is temporarily unavailable. Retry next scan.
+    } finally {
+      this.calibrationScanRunning = false
+    }
+  }
+
+  /** Reuse one durable profile per exact model/hardware, or explicitly recalibrate.
+   * @param force - Explicit user request to rerun a completed calibration.
+   * @param modelId - Expected selected model, if supplied by Settings.
+   * @returns Current snapshot; busy/unsupported automatic requests do not probe.
+   */
+  async refreshContextCalibration(force = false, modelId = this.persistent.selectedModelId): Promise<LocalModelRuntimeSnapshot> {
+    const keyFor = this.dependencies.contextCalibrationKey
+    const calibrate = this.dependencies.calibrateOllamaContext
+    if (keyFor === undefined || calibrate === undefined || this.disposed
+      || (force && modelId !== this.persistent.selectedModelId)
+      || this.persistent.mode === 'off' || !this.persistent.installedModelIds.includes(modelId)) return this.snapshot()
+    const selectedId = this.persistent.selectedModelId
+    const selected = modelId === selectedId
+    const busy = (): boolean => this.disposed || this.persistent.selectedModelId !== selectedId || this.persistent.mode === 'off'
+      || this.contextCalibrationController !== undefined || this.inferenceCount > 0 || this.strataInstallPromise !== undefined
+      || this.installJob !== undefined || this.removalInProgress || this.ensureRunningPromise !== undefined
+      || ['installing', 'starting', 'stopping'].includes(this.current.phase)
+    const busyResult = (): LocalModelRuntimeSnapshot => {
+      if (force) throw new LocalModelRuntimeFault('local-model-busy', 'Espera a que termine la operación local.')
+      return this.snapshot()
+    }
+    if (busy()) return busyResult()
+    let model = getLocalModel(modelId)
+    if (model?.backend !== 'ollama') {
+      if (!selected) return this.snapshot()
+      await this.refreshSelectedOllamaContext()
+      model = getLocalModel(modelId)
+      if (model?.backend !== 'ollama') return this.snapshot()
+    }
+    // Read-only fingerprint checks do not fence ordinary inference. Recheck
+    // the selected model and ownership after the await before any allocation.
+    const key = await keyFor(model.ollamaModel).catch(() => undefined)
+    if (busy() || !this.persistent.installedModelIds.includes(modelId)) return busyResult()
+    if (key === undefined) {
+      if (selected) this.activeCalibration = undefined
+      if (force) throw new LocalModelRuntimeFault('context-calibration-unavailable', 'No se pudo identificar el modelo y el hardware.')
+      return this.snapshot()
+    }
+    if (selected) {
+      this.activeCalibration = { modelId, key }
+      this.lastCalibrationIdentityCheck = Date.now()
+    }
+    const saved = this.persistent.contextCalibrations?.[modelId]
+    const reclaim = model.residentVramBytes === 0 ? (model.residentBytes ?? 0) : 0
+    const available = this.dependencies.freeMemoryBytes() + reclaim
+    const due = needsContextCalibration(saved, key, model.nativeContextWindow, available, Date.now(),
+      this.dependencies.automaticContextCalibration === true)
+    const reuseContext = !force && !due
+    if (reuseContext && (saved?.tools !== undefined || saved?.safeContext === 0 || saved === undefined
+      || saved.stopReason === 'other-resident' || saved.stopReason === 'unverified' || saved.stopReason === 'budget'
+      || !selected || this.dependencies.calibrateOllamaTools === undefined)) return this.snapshot()
+    if (busy()) return busyResult()
+    const controller = new AbortController()
+    const settled = Promise.withResolvers<void>()
+    this.contextCalibrationController = controller
+    if (!force) this.automaticCalibrationDone = settled.promise
+    try {
+      this.publish(this.current)
+      if (selected) await this.refreshSelectedOllamaContext()
+      else {
+        const observed = await this.dependencies.inspectOllamaModel?.(model.ollamaModel, model.sizeBytes)
+        if (observed !== undefined && comparableOllamaTag(observed.tag) === comparableOllamaTag(model.ollamaModel)) {
+          registerOllamaCandidate(model.ollamaModel, observed)
+        }
+      }
+      const actual = getLocalModel(modelId)
+      if (actual?.backend === 'ollama' && actual.nativeContextWindow !== undefined && actual.nativeContextWindow > 0
+        && Number.isSafeInteger(actual.nativeContextWindow) && actual.sizeBytes > 0 && !controller.signal.aborted) {
+        // Persist an attempted profile before reserving memory. A Host crash or
+        // interruption is subject to the retry cooldown.
+        const previous = this.persistent.contextCalibrations?.[modelId]
+        if (previous?.key !== key) {
+          const attempted: LocalContextCalibration = { key, nativeContext: actual.nativeContextWindow,
+            maxAllocated: 0, safeContext: 0, samples: [], stopReason: 'unverified', checkedAt: new Date().toISOString(),
+            ...(this.dependencies.calibrateOllamaTools === undefined ? {} : { tools: attemptedToolCalibration() }) }
+          await this.savePersistent({
+            ...this.persistent,
+            contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted } })
+        }
+        const profile = controller.signal.aborted ? undefined : reuseContext ? saved : await calibrate(actual, key, controller.signal)
+        if (isContextCalibration(profile)
+          && !controller.signal.aborted
+          && this.persistent.selectedModelId === selectedId
+          && this.persistent.installedModelIds.includes(modelId)
+          && profile.key === key
+          && await keyFor(actual.ollamaModel) === key && !controller.signal.aborted) {
+          // Save context independently; older profiles migrate without re-probing allocation.
+          const toolProbe = selected && profile.safeContext > 0 && profile.stopReason !== 'other-resident'
+            ? this.dependencies.calibrateOllamaTools : undefined
+          // Temporary RAM pressure cannot erase a stronger verified profile.
+          // Live admission still checks the current free memory before reuse.
+          const stronger = saved?.key === key && saved.nativeContext === profile.nativeContext
+            && saved.maxAllocated >= profile.maxAllocated && saved.safeContext > profile.safeContext
+            ? { ...saved, stopReason: profile.stopReason, checkedAt: profile.checkedAt } : profile
+          // Keep the latest passing workload evidence independent of allocation.
+          const probe = profile.workingProbe?.status === 'passed' ? profile.workingProbe
+            : saved?.key === key && saved.workingProbe?.status === 'passed'
+              && saved.workingProbe.context <= stronger.safeContext ? saved.workingProbe : profile.workingProbe ?? stronger.workingProbe
+          const retained = probe === undefined ? stronger : { ...stronger, workingProbe: probe }
+          const attempted = toolProbe === undefined ? retained : { ...retained, tools: attemptedToolCalibration() }
+          await this.savePersistent({
+            ...this.persistent, contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: attempted },
+          })
+          if (selected) this.activeCalibration = { modelId, key }
+          if (toolProbe !== undefined && !controller.signal.aborted) {
+            const tools = await toolProbe(actual, profile, controller.signal)
+            if (isToolCalibration(tools)
+              && !controller.signal.aborted
+              && await keyFor(actual.ollamaModel) === key
+              && !controller.signal.aborted) {
+              await this.savePersistent({
+                ...this.persistent,
+                contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: { ...retained, tools } } })
+            }
+          }
+          if (selected) await this.refreshSelectedOllamaContext()
+        } else if (force && !controller.signal.aborted) {
+          throw new LocalModelRuntimeFault('context-calibration-unavailable', 'El motor no pudo comprobar el contexto en este momento.')
+        }
+      }
+    } catch (error) {
+      // A failed retry must not cause a new benchmark every inventory tick.
+      // Keep prior verified measurements and record the failure for backoff.
+      const last = this.persistent.contextCalibrations?.[modelId]
+      if (!controller.signal.aborted && last?.key === key && this.persistent.installedModelIds.includes(modelId)) {
+        await this.savePersistent({ ...this.persistent, contextCalibrations: {
+          ...this.persistent.contextCalibrations,
+          [modelId]: { ...last, stopReason: 'unverified', checkedAt: new Date().toISOString() },
+        } }).catch(() => undefined)
+      }
+      // Calibration is additive; never turn an otherwise usable installation into an error.
+      if (force && !controller.signal.aborted) throw fault(error, 'context-calibration-failed', 'No se pudo verificar el contexto. Se conserva el perfil anterior.')
+    } finally {
+      this.contextCalibrationController = undefined
+      this.automaticCalibrationDone = undefined
+      settled.resolve()
+      this.publish(this.current)
+    }
+    return this.snapshot()
+  }
+
+  /** Negotiate a request-sized context without changing model or user preference.
+   * @param modelId - Expected selected model identity.
+   * @param minimum - Required full context including output and framing.
+   * @param signal - Caller cancellation.
+   */
+  async negotiateOllamaContext(modelId: string, minimum: number, signal: AbortSignal): Promise<LocalContextNegotiation> {
+    signal.throwIfAborted()
+    const outcome = (reason: string, status: LocalContextNegotiation['status'] = 'blocked', detail?: string): LocalContextNegotiation => ({
+      status, reason, requested: minimum, freeRamBytes: this.dependencies.freeMemoryBytes(),
+      phase: this.current.phase, mode: this.persistent.mode,
+      linked: this.persistent.installedModelIds.includes(modelId),
+      ...(detail === undefined ? {} : { detail }),
+    })
+    if (this.persistent.selectedModelId !== modelId) return outcome('model-mismatch')
+    if (this.persistent.mode === 'off') return outcome('local-disabled')
+    if (!this.persistent.installedModelIds.includes(modelId)) return outcome('model-not-linked')
+    if (Number.isSafeInteger(minimum) && minimum >= 4096) this.requestedContextByModel.set(modelId, minimum)
+    await this.interruptAutomaticCalibration(signal)
+    if (this.contextCalibrationController !== undefined) return outcome('calibration-running')
+    if (this.inferenceCount > 0) return outcome('inference-running')
+    if ((this.installJob !== undefined && !this.backgroundOllamaInstall) || this.selectedRemoval
+      || ['installing', 'starting', 'stopping'].includes(this.current.phase)) return outcome('lifecycle-busy')
+    const release = this.acquireInference(modelId)
+    try {
+      await this.refreshSelectedOllamaContext()
+      signal.throwIfAborted()
+      const model = this.selectedModelMetadata()
+      if (model?.backend !== 'ollama' || model.id !== modelId) return outcome('not-ollama')
+      const ceiling = model.recoveryContextWindow ?? model.contextWindow
+      if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling) return outcome('outside-context-ceiling')
+      const preferredFloor = Math.min(65_536, ceiling)
+      const target = Math.min(ceiling, Math.max(preferredFloor, model.contextWindow, Math.ceil(minimum / 4096) * 4096))
+      if (model.contextWindow >= target && (model.residentContextWindow ?? 0) >= target) return outcome('already-resident', 'confirmed')
+      if (this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return outcome('metadata-unavailable')
+      const observed = await this.dependencies.warmOllamaContext(model, target, signal, minimum)
+      signal.throwIfAborted()
+      if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== modelId
+        || comparableOllamaTag(observed.tag) !== comparableOllamaTag(model.ollamaModel)
+        || (observed.residentContextWindow ?? 0) < minimum) return outcome('allocation-unverified')
+      registerOllamaCandidate(model.ollamaModel, observed)
+      this.publish(this.current)
+      return outcome('resident-verified', 'confirmed')
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof LocalModelRuntimeFault && error.code.startsWith('context-recovery-')) {
+        return outcome(error.code, 'blocked', error.message)
+      }
+      return outcome('negotiation-failed')
+    } finally {
+      release()
+    }
   }
 
   /** Rate-limited live inventory: avoid flooding the daemon during a model pull. */
@@ -248,6 +564,28 @@ class RuntimeManager implements LocalModelRuntimeManager {
     } catch {
       // Older Ollama installations remain usable without thinking metadata.
     }
+    return this.snapshot()
+  }
+
+  /** Persist a context target without bypassing live memory admission.
+   * @param modelId - Selected model identity from the settings snapshot.
+   * @param preference - Automatic, native maximum or explicit token count.
+   * @returns Updated local runtime snapshot.
+   */
+  async setContextPreference(modelId: string, preference: LocalContextPreference): Promise<LocalModelRuntimeSnapshot> {
+    this.assertNoRemoval()
+    if (this.inferenceCount > 0 || this.installJob !== undefined || ['installing', 'starting', 'stopping'].includes(this.current.phase)) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está ocupado.')
+    }
+    const model = getLocalModel(this.persistent.selectedModelId)
+    if (model?.id !== modelId || model.backend !== 'ollama' || !isLocalContextPreference(preference)
+      || (preference !== 'auto' && (model.nativeContextWindow === undefined
+        || (typeof preference === 'number' && preference > model.nativeContextWindow)))) {
+      throw new LocalModelRuntimeFault('invalid-context', 'Contexto no admitido para el modelo local seleccionado.')
+    }
+    await this.savePersistent({ ...this.persistent, contextPreferences: { ...this.persistent.contextPreferences, [modelId]: preference } })
+    await this.refreshSelectedOllamaContext()
+    this.publish(this.current)
     return this.snapshot()
   }
 
@@ -346,24 +684,83 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   beginInstall(modelId: string): LocalModelRuntimeSnapshot {
     this.assertNoRemoval()
-    if (this.installJob !== undefined || this.strataInstallPromise !== undefined || this.ensureRunningPromise !== undefined || this.inferenceCount > 0 || ['installing', 'starting', 'stopping'].includes(this.current.phase)) {
-      throw new LocalModelRuntimeFault('local-model-busy', 'Ya hay una instalación, cambio de motor o respuesta en curso.')
-    }
+    const selected = getLocalModel(this.persistent.selectedModelId)
+    const requested = getLocalModel(modelId)
+    const targetTag = requested?.backend === 'ollama' ? requested.ollamaModel
+      : modelId.startsWith('ollama:') ? modelId.slice('ollama:'.length) : undefined
+    // A pull of a different Ollama artifact is a disk/network operation, not
+    // permission to replace the selected model or its resident context.
+    const background = selected?.backend === 'ollama' && targetTag !== undefined && validOllamaTag(targetTag)
+      && comparableOllamaTag(targetTag) !== comparableOllamaTag(selected.ollamaModel)
+      && this.persistent.installedModelIds.includes(selected.id)
+      && (this.current.phase === 'running' || this.current.phase === 'ready')
+    const reason = this.installJob !== undefined || this.strataInstallPromise !== undefined
+      ? 'Hay una instalación de modelo en curso.'
+      : this.startJob !== undefined || this.ensureRunningPromise !== undefined || this.current.phase === 'starting'
+        ? 'El motor local se está iniciando. Reintenta cuando termine.'
+        : !background && this.inferenceCount > 0
+          ? `Hay ${String(this.inferenceCount)} solicitud(es) local(es) en curso. Espera a que finalicen o cancélalas desde el chat.`
+          : this.current.phase === 'stopping'
+            ? 'El motor local se está deteniendo. Reintenta cuando termine.'
+            : this.current.phase === 'installing'
+              ? 'El motor local está instalando un modelo.'
+              : undefined
+    if (reason !== undefined) throw new LocalModelRuntimeFault('local-model-busy', reason)
     const { error: _error, progress: _progress, ...clean } = this.current
     this.current = { ...clean, installation: { modelId, stage: 'preparing' } }
-    const job = this.install(modelId).then(() => {
+    this.backgroundOllamaInstall = background
+    const operation = background && targetTag !== undefined
+      ? this.installBackgroundOllama(targetTag) : this.install(modelId)
+    const job = operation.then(() => {
       if (!modelId.startsWith('strata:')) this.installStage(this.current.phase === 'error' ? 'failed' : 'complete')
     }, (error) => {
-      this.publishError(fault(error, 'install-failed', 'No se pudo instalar el modelo local.'))
+      const failure = fault(error, 'install-failed', 'No se pudo instalar el modelo local.')
+      if (background) this.publish({ ...this.current, error: { code: failure.code, message: failure.message } })
+      else this.publishError(failure)
       this.installStage('failed')
-    }).finally(() => { if (this.installJob === job) { this.installJob = undefined; this.publish(this.current) } })
+    }).finally(() => {
+      if (this.installJob === job) {
+        this.installJob = undefined
+        this.backgroundOllamaInstall = false
+        this.publish(this.current)
+      }
+    })
     this.installJob = job
+    this.publish(this.current)
+    return this.snapshot()
+  }
+
+  private async installBackgroundOllama(tag: string): Promise<LocalModelRuntimeSnapshot> {
+    try {
+      await this.dependencies.probeOllamaModel(tag)
+    } catch (error) {
+      if (!(error instanceof LocalModelRuntimeFault) || error.code !== 'ollama-model-missing'
+        || this.dependencies.pullOllamaModel === undefined) throw error
+      this.installStage('model-download')
+      await this.dependencies.pullOllamaModel(tag, (progress) => {
+        this.publish({ ...this.current, progress })
+      })
+      this.installStage('verifying')
+      await this.dependencies.probeOllamaModel(tag)
+    }
+    this.installStage('verifying')
+    this.lastOllamaCatalogRead = 0
+    await this.refreshCatalog()
+    const actual = getLocalModelCatalog().find(entry => entry.backend === 'ollama'
+      && comparableOllamaTag(entry.ollamaModel) === comparableOllamaTag(tag))
+      ?? registerOllamaCandidate(tag)
+    if (actual === undefined) throw new LocalModelRuntimeFault('unknown-model', 'No se pudo registrar el modelo descargado.')
+    await this.savePersistent({
+      ...this.persistent,
+      installedModelIds: [...new Set([...this.persistent.installedModelIds, actual.id])],
+    })
+    this.publish(this.current)
     return this.snapshot()
   }
 
   async install(modelId: string): Promise<LocalModelRuntimeSnapshot> {
     this.assertNoRemoval()
-    if (this.installJob !== undefined || this.inferenceCount > 0 || ['installing', 'starting', 'stopping'].includes(this.current.phase)) throw new LocalModelRuntimeFault('local-model-busy', 'El motor local está ocupado.')
+    if (this.installJob !== undefined || this.startJob !== undefined || this.ensureRunningPromise !== undefined || this.inferenceCount > 0 || ['installing', 'starting', 'stopping'].includes(this.current.phase)) throw new LocalModelRuntimeFault('local-model-busy', 'El motor local está ocupado.')
     if (this.strataInstallPromise) throw new LocalModelRuntimeFault('local-model-busy','Strata ya está preparando un modelo.')
     if (modelId.startsWith('strata:')) return this.installStrata(modelId)
     const requested = getLocalModel(modelId)
@@ -400,6 +797,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
         await this.savePersistent({ ...this.persistent, selectedModelId: modelId, installedModelIds })
         this.publishPhase('ready')
         await this.refreshThinking()
+        await this.refreshContextCalibration()
         if (this.current.mode === 'always-on') { this.installStage('activating'); await this.start() }
         return this.snapshot()
       } catch (error) {
@@ -495,12 +893,29 @@ class RuntimeManager implements LocalModelRuntimeManager {
     return this.snapshot()
   }
 
-  async start(): Promise<LocalModelRuntimeSnapshot> {
-    if (this.selectedRemoval) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
+  start(): Promise<LocalModelRuntimeSnapshot> {
+    if (this.startJob !== undefined) return this.startJob
+    const job = this.startInternal().catch((error: unknown) => {
+      if (this.current.phase === 'starting') {
+        this.publishError(fault(error, 'start-failed', 'Phoenix Local no pudo iniciar el motor.'))
+      }
+      throw error
+    }).finally(() => {
+      if (this.startJob === job) this.startJob = undefined
+    })
+    this.startJob = job
+    return job
+  }
+
+  private async startInternal(): Promise<LocalModelRuntimeSnapshot> {
+    if (this.contextCalibrationController !== undefined || this.selectedRemoval) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando o calibrando el modelo local seleccionado.')
     // Refresh even the pinned Ollama model before its first request so the
     // effective runtime window reflects the installed tag and host memory.
     const selected = getLocalModel(this.persistent.selectedModelId)
     if (selected === undefined || selected.backend === 'ollama' || selected.backend === 'strata') await this.refreshCatalog()
+    // Explicit startup can detect new hardware; an on-demand chat startup is
+    // already owned by ensureRunning and never performs a full calibration.
+    if (this.ensureRunningPromise === undefined) await this.refreshContextCalibration()
     if (this.current.phase === 'running' && (this.server !== undefined || getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama')) {
       if (selected?.backend !== 'strata') return this.snapshot()
       if (this.current.baseUrl && await checkStrataHealth(this.current.baseUrl, selected)) return this.snapshot()
@@ -696,7 +1111,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async ensureRunning(): Promise<string> {
-    if (this.selectedRemoval || (this.installJob !== undefined && this.current.phase !== 'ready' && this.current.phase !== 'running')) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
+    if (this.selectedRemoval || (this.installJob !== undefined && !this.backgroundOllamaInstall
+      && this.current.phase !== 'ready' && this.current.phase !== 'running')) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
+    }
     if (this.persistent.mode === 'off') {
       throw new LocalModelRuntimeFault('local-model-disabled', 'Phoenix Local está apagado en Settings.')
     }
@@ -727,6 +1145,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async stop(): Promise<LocalModelRuntimeSnapshot> {
+    this.contextCalibrationController?.abort()
     if (getLocalModel(this.persistent.selectedModelId)?.backend === 'strata' && this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy','Strata está respondiendo; no se detuvo el motor.')
     const handle = this.server
     if (handle === undefined) {
@@ -759,8 +1178,21 @@ class RuntimeManager implements LocalModelRuntimeManager {
     return this.snapshot()
   }
 
+  /** Release a background benchmark before the proxy takes an inference lease.
+   * @param signal - Caller cancellation.
+   */
+  async interruptAutomaticCalibration(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
+    const finished = this.automaticCalibrationDone
+    if (finished === undefined) return
+    this.contextCalibrationController?.abort()
+    await finished
+    signal.throwIfAborted()
+  }
+
   acquireInference(modelId: string): () => void {
-    if (this.installJob !== undefined || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
+    if (this.contextCalibrationController !== undefined || (this.installJob !== undefined && !this.backgroundOllamaInstall)
+      || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está cambiando. Reintenta la solicitud.')
     }
     this.inferenceCount++
@@ -769,7 +1201,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   private assertNoRemoval(): void {
-    if (this.removalInProgress) throw new LocalModelRuntimeFault('local-model-busy', 'Hay una eliminación de modelo en curso.')
+    if (this.contextCalibrationController !== undefined || this.removalInProgress || this.backgroundOllamaInstall) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Hay una calibración, instalación o eliminación de modelo en curso.')
+    }
   }
 
   /** Physical removal remains separate from a non-destructive unlink. */
@@ -898,6 +1332,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true
+    if (this.calibrationScanTimer !== undefined) clearInterval(this.calibrationScanTimer)
+    this.contextCalibrationController?.abort()
     await this.stop()
     this.listeners.clear()
   }

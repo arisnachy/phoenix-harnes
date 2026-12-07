@@ -78,11 +78,11 @@ describe('connectors settings section', () => {
 
   it('shows explicit Binance authentication controls instead of generic MCP registry discovery', async () => {
     const api = {
-      list: vi.fn(async () => ok({entries:[]})),
+      list: vi.fn(async () => ok({ entries:[] })),
       begin: vi.fn(), status: vi.fn(), answer: vi.fn(), cancel: vi.fn(),
     } as unknown as IApiClient['authorization']
     const mcpRegistry = {
-      state: vi.fn(async () => ({runtime:[],managed:[]})),
+      state: vi.fn(async () => ({ runtime:[],managed:[] })),
       install: vi.fn(), search: vi.fn(),
     }
     renderHub(api, { mcpRegistry: mcpRegistry as unknown as NonNullable<ConnectorsSettingsSectionProps['mcpRegistry']> })
@@ -128,8 +128,8 @@ describe('connectors settings section', () => {
   it('starts the registered Binance Agentic OAuth authorization instead of merely reinstalling MCP',async()=>{
     const fetcher=vi.fn(async(input: RequestInfo | URL)=>{
       const path=String(input)
-      if(path.endsWith('/testnet-status'))return new Response(JSON.stringify({configured:false,connected:false}))
-      if(path.endsWith('/real-status'))return new Response(JSON.stringify({configured:false,connected:false,canRead:false,tradingAuthorized:false}))
+      if(path.endsWith('/testnet-status'))return new Response(JSON.stringify({ configured:false,connected:false }))
+      if(path.endsWith('/real-status'))return new Response(JSON.stringify({ configured:false,connected:false,canRead:false,tradingAuthorized:false }))
       if(path.endsWith('/mcp-status'))return new Response(JSON.stringify({
         configured:true,connected:false,status:'auth-required',toolCount:0,
         accountVerified:false,tradeScopeVerified:false,
@@ -138,36 +138,36 @@ describe('connectors settings section', () => {
       throw new Error('Unexpected connector route')
     })
     vi.stubGlobal('fetch',fetcher)
-    const begin=vi.fn(async()=>ok({attemptId:'binance-oauth-auth'}))
+    const begin=vi.fn(async()=>ok({ attemptId:'binance-oauth-auth' }))
     const api={
-      list:vi.fn(async()=>ok({entries:[{
+      list:vi.fn(async()=>ok({ entries:[{
         key:'mcp-client/binance-agent-os',label:'MCP binance-agent-os',
-        methods:[{id:'credentials',label:'Configure API'},{id:'oauth',label:'Authorize Binance'}],inFlight:false,
-      }]})),
-      begin,status:vi.fn(async()=>ok({attemptId:'binance-oauth-auth',status:'pending',
-        nextSeq:0,notices:[]})),answer:vi.fn(),cancel:vi.fn(),
+        methods:[{ id:'credentials',label:'Configure API' },{ id:'oauth',label:'Authorize Binance' }],inFlight:false,
+      }] })),
+      begin,status:vi.fn(async()=>ok({ attemptId:'binance-oauth-auth',status:'pending',
+        nextSeq:0,notices:[] })),answer:vi.fn(),cancel:vi.fn(),
     } as unknown as IApiClient['authorization']
     const mcpRegistry={
-      state:vi.fn(async()=>({runtime:[{
+      state:vi.fn(async()=>({ runtime:[{
         serverName:'binance-agent-os',transport:'streamable-http' as const,
         status:'auth-required' as const,toolNames:[],
       }],managed:[{
         entryId:'managed-binance',serverName:'binance-agent-os',
         url:'https://agent.binance.com/mcp/agentic',
-      }]})),
+      }] })),
       install:vi.fn(),search:vi.fn(),
     }
-    renderHub(api,{mcpRegistry:mcpRegistry as unknown as NonNullable<ConnectorsSettingsSectionProps['mcpRegistry']>})
+    renderHub(api,{ mcpRegistry:mcpRegistry as unknown as NonNullable<ConnectorsSettingsSectionProps['mcpRegistry']> })
     await waitFor(()=>expect(document.querySelector('[data-connector-id="binance"]')).toBeTruthy())
-    fireEvent.click(screen.getByRole('button',{name:'Conectar / autenticar Binance'}))
+    fireEvent.click(screen.getByRole('button',{ name:'Conectar / autenticar Binance' }))
     await screen.findByText('Autorización PHOENIX no admitida por Binance · código 3346001')
-    expect(screen.queryByRole('button',{name:'Autorizar Binance OAuth'})).toBeNull()
+    expect(screen.queryByRole('button',{ name:'Autorizar Binance OAuth' })).toBeNull()
     // Only owners who have separately obtained Binance approval may retry.
     await waitFor(() => expect(
-      (screen.getByRole('button',{name:'Opciones avanzadas (solo si Binance aprueba PHOENIX)'}) as HTMLButtonElement).disabled,
+      (screen.getByRole('button',{ name:'Opciones avanzadas (solo si Binance aprueba PHOENIX)' }) as HTMLButtonElement).disabled,
     ).toBe(false))
-    fireEvent.click(screen.getByRole('button',{name:'Opciones avanzadas (solo si Binance aprueba PHOENIX)'}))
-    const button=await screen.findByRole('button',{name:'Autorizar Binance OAuth'})
+    fireEvent.click(screen.getByRole('button',{ name:'Opciones avanzadas (solo si Binance aprueba PHOENIX)' }))
+    const button=await screen.findByRole('button',{ name:'Autorizar Binance OAuth' })
     fireEvent.click(button)
     await waitFor(()=>expect(begin).toHaveBeenCalledWith({
       key:'mcp-client/binance-agent-os',method:'oauth',
@@ -640,9 +640,9 @@ describe('connectors settings section', () => {
       stored: { kind: 'grant' as const },
       methods: [{ id: 'credentials', label: 'Configure github token' }],
     }] })),
-      begin, status: vi.fn(async () => ok({
-        attemptId: 'github-pat', status: 'pending', nextSeq: 0, notices: [],
-      })), answer: vi.fn(), cancel: vi.fn(), disconnect: vi.fn(),
+    begin, status: vi.fn(async () => ok({
+      attemptId: 'github-pat', status: 'pending', nextSeq: 0, notices: [],
+    })), answer: vi.fn(), cancel: vi.fn(), disconnect: vi.fn(),
     } as unknown as IApiClient['authorization']
     renderHub(api, { mcpRegistry: {
       state: vi.fn(async () => ({ managed: [{ entryId: 'git-1',
@@ -723,9 +723,9 @@ describe('connectors settings section', () => {
       key: 'llm-pi-ai/github-copilot', label: 'GitHub Copilot',
       methods: [{ id: 'oauth', label: 'Authorize Copilot' }], inFlight: false,
     }] })),
-      begin, status: vi.fn(async () => ok({
-        attemptId: 'github-mcp-auth', status: 'pending', nextSeq: 0, notices: [],
-      })), answer: vi.fn(), cancel: vi.fn(), disconnect: vi.fn(),
+    begin, status: vi.fn(async () => ok({
+      attemptId: 'github-mcp-auth', status: 'pending', nextSeq: 0, notices: [],
+    })), answer: vi.fn(), cancel: vi.fn(), disconnect: vi.fn(),
     } as unknown as IApiClient['authorization']
     renderHub(api, { mcpRegistry: {
       state: vi.fn(async () => ({
@@ -786,7 +786,7 @@ describe('connectors settings section', () => {
 
     const githubCard = document.querySelector('[data-connector-id="github"]')
     expect(githubCard).toBeTruthy()
-    expect(githubCard?.textContent).toContain('Instalar MCP GitHub')
+    expect(githubCard?.textContent).toContain('Find official / install')
     expect(githubCard?.textContent).not.toContain('Authorize')
     expect(api.begin).not.toHaveBeenCalled()
   })
@@ -849,7 +849,7 @@ describe('connectors settings section', () => {
 
     renderHub(api, { mcpRegistry })
     expect(screen.getByRole('heading', { name: 'MCP connectors' })).toBeTruthy()
-    expect(screen.getByText('Phoenix knows which MCPs you already have')).toBeTruthy()
+    expect(screen.getAllByText('Phoenix knows which MCPs you already have').length).toBeGreaterThan(0)
     expect(screen.queryByText('Capability presets')).toBeNull()
     expect(screen.getByText('Devpost Hackathons')).toBeTruthy()
     expect(screen.getByText('Microsoft Teams · canales')).toBeTruthy()
@@ -888,24 +888,24 @@ describe('connectors settings section', () => {
 
   it('shows the actual Blender preflight and reconnects an already configured MCP', async () => {
     const api={
-      list:vi.fn(async()=>ok({entries:[]})),
+      list:vi.fn(async()=>ok({ entries:[] })),
       begin:vi.fn(),status:vi.fn(),answer:vi.fn(),cancel:vi.fn(),
     } as unknown as IApiClient['authorization']
-    const reconnect=vi.fn(async()=>({accepted:true}))
+    const reconnect=vi.fn(async()=>({ accepted:true }))
     const blenderState=vi.fn(async()=>({
       blenderDetected:true,uvxDetected:true,addonBridgeListening:false,
     }))
     const managed=[{
       entryId:'blender-entry',serverName:'blender',url:'stdio://blender',
-      source:{kind:'curated' as const,connectorId:'blender'},
+      source:{ kind:'curated' as const,connectorId:'blender' },
     }]
-    renderHub(api,{mcpRegistry:{
-      state:vi.fn(async()=>({managed,runtime:[{
+    renderHub(api,{ mcpRegistry:{
+      state:vi.fn(async()=>({ managed,runtime:[{
         serverName:'blender',transport:'stdio' as const,status:'failed' as const,
         toolNames:[],reasonCode:'connection-failed' as const,
-      }]})),
+      }] })),
       blenderState,reconnect,search:vi.fn(),install:vi.fn(),
-    }})
+    } })
     const card=document.querySelector('[data-connector-id="blender"]')
     expect(card).toBeTruthy()
     await waitFor(()=>expect(blenderState).toHaveBeenCalled())
@@ -917,7 +917,7 @@ describe('connectors settings section', () => {
       .find(button => /Reconnect|Reconectar/iu.test(button.textContent??''))
     expect(reconnectButton).toBeDefined()
     fireEvent.click(reconnectButton!)
-    await waitFor(()=>expect(reconnect).toHaveBeenCalledWith({serverName:'blender'}))
+    await waitFor(()=>expect(reconnect).toHaveBeenCalledWith({ serverName:'blender' }))
   })
 
   it('installs the Host-curated Devpost Hackathons MCP without registry discovery', async () => {
@@ -1664,7 +1664,11 @@ describe('connectors settings section', () => {
 
   it('keeps Authorize visible while an auth-required MCP flow is still registering', async () => {
     const reconnect = vi.fn(async () => ({ accepted: true }))
-    const begin = vi.fn()
+    const attemptId = 'de305d54-75b4-431b-adb2-eb6b9e546117'
+    const begin = vi.fn(async () => ok({ attemptId, status: 'pending' as const }))
+    const status = vi.fn(async () => ok({
+      attemptId, status: 'pending' as const, nextSeq: 0, notices: [],
+    }))
     const list = vi.fn()
       .mockResolvedValueOnce(ok({ entries: [] }))
       .mockResolvedValue(ok({ entries: [{
@@ -1675,7 +1679,7 @@ describe('connectors settings section', () => {
       }] }))
     const api = {
       list,
-      begin, status: vi.fn(), answer: vi.fn(), cancel: vi.fn(), disconnect: vi.fn(),
+      begin, status, answer: vi.fn(), cancel: vi.fn(), disconnect: vi.fn(),
     } as unknown as IApiClient['authorization']
     const authRequired = {
       managed: [{

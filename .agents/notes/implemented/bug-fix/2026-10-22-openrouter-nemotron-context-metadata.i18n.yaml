@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-10-22-openrouter-nemotron-context-metadata.md
+2026-10-22-openrouter-nemotron-context-metadata.md: fc9da0eba5389a99eb974146907ec2fac87c93c7
+2026-10-22-openrouter-nemotron-context-metadata.zh.md: 534743a5139b4e4682778e04d8b8c1f1e6afdccd

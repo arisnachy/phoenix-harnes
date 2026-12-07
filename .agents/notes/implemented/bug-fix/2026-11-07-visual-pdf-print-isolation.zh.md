@@ -2,6 +2,8 @@
 
 Status: implemented
 
+[English](2026-11-07-visual-pdf-print-isolation.md) | 中文
+
 ## Problem
 
 PHOENIX Visual Intelligence 的“Imprimir / PDF”原来在整个浏览器页面上调用 `window.print()`。用户在 2026-11-07 的截图显示打印预览包含应用侧栏、会话、输入框及无关控件，而不是单独的专业报告。其他智能界面主要依赖窗口大小，但聊天气泡即使在宽屏中也可能很窄。

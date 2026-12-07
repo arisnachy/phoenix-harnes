@@ -453,6 +453,10 @@ interface LoadCodeAssistPayload {
 /**
  * Discover the Cloud Code Assist companion project for an authenticated Google
  * account, falling back to `DEFAULT_ANTIGRAVITY_PROJECT_ID` when needed.
+ * @param fetchImpl - HTTP transport used for the companion project request.
+ * @param accessToken - OAuth access token for the signed-in account.
+ * @param signal - Optional cancellation signal for discovery requests.
+ * @returns The discovered project ID, or the configured fallback.
  */
 export async function discoverAntigravityProject(
   fetchImpl: typeof fetch,
@@ -502,6 +506,8 @@ export async function discoverAntigravityProject(
 /**
  * Parse `options.apiKey` into `{ token, projectId }`. Supports both JSON
  * credentials produced by `toAuth()` and a raw bearer token string.
+ * @param apiKey - Serialized OAuth credentials or a raw bearer token.
+ * @returns Parsed bearer token and project ID, using the default ID when missing.
  */
 export function parseAntigravityAuth(apiKey: string | undefined): { token: string; projectId: string } {
   if (apiKey === undefined || apiKey.trim() === '') {
@@ -567,7 +573,14 @@ function mapReasoningToBudget(
   }
 }
 
-/** Build the Cloud Code Assist `v1internal:streamGenerateContent` request body. */
+/**
+ * Build the Cloud Code Assist `v1internal:streamGenerateContent` request body.
+ * @param model - Target model descriptor for reasoning and message conversion.
+ * @param context - Conversation content and tool definitions to serialize.
+ * @param projectId - Cloud Code Assist project associated with the request.
+ * @param options - Optional generation settings such as token limit and reasoning level.
+ * @returns Provider request body containing the project and generation configuration.
+ */
 export function buildAntigravityRequestBody(
   model: Model<Api>,
   context: PiContext,
@@ -665,6 +678,11 @@ interface CloudCodeChunk {
 /**
  * Stream a completion from Google Antigravity's Cloud Code Assist SSE endpoint,
  * translating Gemini/Claude parts and thought signatures into pi-ai events.
+ * @param model - Model that receives the streaming request.
+ * @param context - Input conversation and tools for this completion.
+ * @param options - Optional credentials, headers, cancellation, and generation settings.
+ * @param fetchImpl - HTTP transport for the streaming endpoint; defaults to the platform fetch.
+ * @returns A pi-ai event stream that terminates with a completed or failed message.
  */
 export function streamGoogleAntigravity(
   model: Model<Api>,
@@ -893,6 +911,8 @@ export function streamGoogleAntigravity(
 /**
  * Create the Google Antigravity `Provider` with OAuth 2.0 PKCE login, silent
  * token refresh, and Cloud Code Assist streaming.
+ * @param deps - Optional transport and authentication dependencies.
+ * @returns Provider registration with OAuth and completion streaming support.
  */
 export function googleAntigravityProvider(deps: GoogleAntigravityDeps = {}): Provider<'google-generative-ai'> {
   const fetchImpl = deps.fetch ?? fetch

@@ -1,9 +1,6 @@
 # PHOENIX Soccer Intelligence — Plan maestro mundial de investigación
 
-**Fecha de diseño:** 2026-11-02  
-**Estado:** PLAN OPERATIVO, no predictor implementado, no apuestas garantizadas.  
-**Disciplina:** fútbol asociación (soccer), masculino, femenino, clubes, selecciones, juveniles y copas.  
-**Principio vinculante:** investigar como un analista humano experimentado, desde los hechos del partido hasta el mercado. Kira razona con fuentes, contradicciones, contexto y escenarios; no impone una fórmula universal ni inventa probabilidades.
+**Fecha de diseño:** 2026-11-02<br />**Estado:** PLAN OPERATIVO, no predictor implementado, no apuestas garantizadas.<br />**Disciplina:** fútbol asociación (soccer), masculino, femenino, clubes, selecciones, juveniles y copas.<br />**Principio vinculante:** investigar como un analista humano experimentado, desde los hechos del partido hasta el mercado. Kira razona con fuentes, contradicciones, contexto y escenarios; no impone una fórmula universal ni inventa probabilidades.
 
 ## 0. Objetivo y límites fundamentales
 
@@ -32,8 +29,7 @@ El registro parte de País → confederación → competición → temporada →
 - A: resultados + plantillas + alineaciones + eventos, estadísticas de partido, jugador, xG/calidad de ocasiones documentada, árbitros, bajas y cuotas;
 - B: partidos + equipos + plantillas/jugadores + alguna estadística + cuotas o lesiones incompletas;
 - C: calendario, resultados, forma, clasificación y datos parciales; **solo investigación descriptiva**, sin forzar picks individuales;
-- D: identidad/fecha/no confirmados; **no apto para ticket**.
-La etiqueta A/B/C/D es de **cobertura**, no probabilidad de éxito; calcular por partido, no por nombre de liga.
+- D: identidad/fecha/no confirmados; **no apto para ticket**. La etiqueta A/B/C/D es de **cobertura**, no probabilidad de éxito; calcular por partido, no por nombre de liga.
 
 ## 2. Proveedores, verificación, licencias y auditoría de fuentes
 
@@ -87,8 +83,7 @@ Matriz comparable a «bateador vs pitcher», pero en soccer:
 - delantero centro vs centrales y guardameta;
 - mediapunta vs pivote defensivo;
 - mediocentro creador vs presión y bloque del rival;
-- atacante de balón parado vs defensores/receptor de remates.
-Cruzar perfil, pie, velocidad, altura, juego aéreo, progresiones, duelos, tackles, regates, disciplina, cambios de posición y minutos. Añadir quién podría sustituir a quién. No afirmar que habrá enfrentamiento directo continuo: los roles cambian por esquema.
+- atacante de balón parado vs defensores/receptor de remates. Cruzar perfil, pie, velocidad, altura, juego aéreo, progresiones, duelos, tackles, regates, disciplina, cambios de posición y minutos. Añadir quién podría sustituir a quién. No afirmar que habrá enfrentamiento directo continuo: los roles cambian por esquema.
 
 ### 11. Alineaciones y esquemas tácticos
 4-3-3, 4-2-3-1, 3-5-2, etc.; cómo ataca y defiende cada club, pressing, profundidad, posesión vs transición, posesión estéril, defensa a balón parado, repliegue, control del mediocampo. Comparar sistema A vs B y plan B tras sustituciones. Confirmar si el sistema viene cambiando con entrenador reciente.
@@ -129,8 +124,7 @@ Buscar e identificar casa, mercado, selección, línea, período, cuota, hora ob
 - **goles por mitad**, primer gol, gol en cada tiempo, resultado al descanso/final, marcador exacto (solo con evidencia suficiente);
 - **córners y tarjetas** totales, por equipo, 1T/FT, expulsión, penaltis, faltas según proveedor;
 - **props jugadores** goleador, asistente, tiros, tiros a puerta, faltas, tarjetas, paradas del portero, pases, tackles cuando son cotizables.
-- **extra time y penales**: mercados de clasificarse o levantar título se liquidan distinto al resultado de 90 minutos; respetar reglamento específico.
-La lista es inventario de mercados *posibles*, NO afirma disponibilidad real ni autorización para cualquier tipo de apuesta.
+- **extra time y penales**: mercados de clasificarse o levantar título se liquidan distinto al resultado de 90 minutos; respetar reglamento específico. La lista es inventario de mercados *posibles*, NO afirma disponibilidad real ni autorización para cualquier tipo de apuesta.
 
 ### 22. Cruzar hipótesis contra línea de la casa
 Ejemplo ilustrativo: una investigación apunta hacia escenario de dos o más goles y la casa cotiza **más de 1.5**; estudiar 0–1 frente a 2+ y comprobar cuota, alineaciones, contrapruebas y posibilidad de que el partido sea cerrado. Si cotiza **más de 2.0** (asiático), exactamente 2 normalmente supone devolución; **más de 2.25** supone media pérdida ante exactamente 2, según regla. No basta decir «creo que habrá 3» para declarar edge. La comparación requiere incertidumbre, precio comercial real y prueba histórica de confiabilidad si se afirma EV.

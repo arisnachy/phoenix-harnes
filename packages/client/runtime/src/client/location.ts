@@ -51,7 +51,7 @@ function samplePosition(highAccuracy: boolean, timeout: number, signal?: AbortSi
       resolve(value)
     }
     const onAbort = (): void => { finish(undefined) }
-    const watchdog = setTimeout(() => finish(undefined), timeout + 100)
+    const watchdog = setTimeout(() => { finish(undefined) }, timeout + 100)
     signal?.addEventListener('abort', onAbort, { once: true })
     try {
       navigator.geolocation.getCurrentPosition(

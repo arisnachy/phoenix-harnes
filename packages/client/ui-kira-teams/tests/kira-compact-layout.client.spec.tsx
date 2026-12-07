@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
 
-import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
+import { cleanup, render } from '@testing-library/react'
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { ModelActivityAvatar, portraitSrcForKind } from '../src/client/ModelActivityAvatar.tsx'
+
+afterEach(cleanup)
 
 const packageRoot = join(process.cwd(), 'packages/client/ui-kira-teams')
 const dockCss = readFileSync(join(packageRoot, 'src/client/KiraTeamsDock.module.css'), 'utf8')
+const companionCss = readFileSync(join(packageRoot, '../ui-conversation/src/client/skeleton/CompanionDock.module.css'), 'utf8')
 const avatarCss = readFileSync(join(packageRoot, 'src/client/ModelActivityAvatar.module.css'), 'utf8')
 const teamChatCss = readFileSync(join(packageRoot, 'src/client/TeamChatMessage.module.css'), 'utf8')
 const frameCss = readFileSync(join(packageRoot, '../ui-layout/src/client/AppFrame.module.css'), 'utf8')
@@ -22,20 +25,23 @@ const chatCss = readFileSync(
 )
 
 describe('KIRA mission-control layout regression', () => {
-  it('keeps only the narrow independent presence rail', () => {
-    expect(dockCss).toMatch(/\.root\s*{[^}]*position:\s*absolute/s)
-    expect(dockCss).not.toMatch(/\.root\s*{[^}]*position:\s*fixed/s)
-    expect(dockCss).toMatch(/\.root\s*{[^}]*width:\s*48px/s)
+  it('keeps the narrow Kira rail within the shared responsive activity seat', () => {
+    expect(dockCss).toMatch(/\.root\s*{[^}]*min-width:\s*0;[^}]*width:\s*100%/s)
+    expect(dockCss).not.toMatch(/\.root\s*{[^}]*position:\s*(?:fixed|absolute)/s)
     expect(dockCss).not.toMatch(/\.strip\s*{/s)
     expect(dockCss).not.toMatch(/\.detailsPanel\s*{/s)
     expect(dockCss).not.toMatch(/\.focusActivity\s*{/s)
-    expect(dockCss).toMatch(/\.rail\s*{[^}]*width:\s*48px/s)
+    expect(dockCss).toMatch(/\.rail\s*{[^}]*width:\s*100%/s)
     expect(dockCss).toMatch(/\.railAgents\s*{[^}]*overflow-y:\s*auto/s)
     expect(dockCss).not.toMatch(/grid-template-columns:\s*repeat\(2,/s)
     expect(avatarCss).toMatch(/\.avatar\s*{[^}]*width:\s*42px;[^}]*height:\s*42px/s)
+    expect(companionCss).toMatch(/\.dock\s*{[^}]*position:\s*relative;[^}]*flex:\s*0 0 58px/s)
+    const narrow = companionCss.split('@container finix-workspace (max-width: 849px)')[1]
+    expect(narrow).toMatch(/\.dock\s*{[^}]*order:\s*-1/s)
+    expect(narrow).not.toMatch(/position:\s*(?:fixed|absolute)/)
   })
 
-  it('lets chat use the full center column because KIRA remains an overlay', () => {
+  it('keeps the chat and composer centered, including legacy overlay integrations', () => {
     expect(frameCss).not.toMatch(/--dsh-kira-chat-clearance/)
     expect(frameCss).not.toMatch(/--dsh-kira-chat-content-width/)
     expect(frameCss).not.toMatch(/--dsh-kira-composer-max-width/)
@@ -55,20 +61,17 @@ describe('KIRA mission-control layout regression', () => {
   })
 
   it('renders each persona from bundled portrait pixels while keeping phase data for animation', () => {
-    const avatar: ReactElement<Record<string, unknown> & { children?: ReactNode }> = ModelActivityAvatar({
-      kind: 'cobalto',
-      activity: { model: 'gpt-5.6-luna', phase: 'verifying' },
-      running: true,
-      pending: false,
-    })
-    const children = Children.toArray(avatar.props.children).filter(isValidElement<Record<string, unknown>>)
-    const portrait = children.find((child: { props?: Record<string, unknown> }) =>
-      child?.props?.['data-agent-portrait-image'] === true)
-
-    expect(portrait?.type).toBe('img')
-    expect(portrait?.props?.src).toBe(portraitSrcForKind('cobalto'))
-    expect(portraitSrcForKind('cobalto')).toMatch(/^data:image\/webp;base64,/)
-    expect(avatar.props['data-phase']).toBe('verifying')
-    expect(avatar.props['data-state']).toBe('running')
+    const { container } = render(<ModelActivityAvatar
+      kind="cobalto"
+      activity={{ model: 'gpt-5.6-luna', phase: 'verifying' }}
+      running
+      pending={false}
+    />)
+    const avatar = container.querySelector<HTMLElement>('[data-avatar="cobalto"]')
+    const portrait = avatar?.querySelector('img[data-agent-portrait-image]')
+    expect(portrait?.getAttribute('src')).toBe(portraitSrcForKind('cobalto'))
+    expect(portrait?.getAttribute('src')).toMatch(/^data:image\/webp;base64,/)
+    expect(avatar?.dataset.phase).toBe('verifying')
+    expect(avatar?.dataset.state).toBe('running')
   })
 })

@@ -145,7 +145,11 @@ describe('chat row web body', () => {
     const view = render(<WebRow {...rowProps(settledSearch(), 'web_search')} />)
     // Collapsed: the summary row alone, no card in the DOM.
     expect(view.getByText('Search')).toBeTruthy()
-    expect(view.container.querySelector('svg')?.outerHTML).toBe(globe)
+    const icon = view.container.querySelector<HTMLImageElement>('[data-source-favicon="example.com"]')
+    expect(icon?.getAttribute('src')).toBe('https://example.com/favicon.ico')
+    fireEvent.error(icon!)
+    fireEvent.error(view.container.querySelector('[data-source-favicon="example.com"]')!)
+    expect(Array.from(view.container.querySelectorAll('svg'), svg => svg.outerHTML)).toContain(globe)
     expect(view.queryByText('Titled')).toBeNull()
     expect(view.container.querySelector('[data-web]')).toBeNull()
     toggleRow(view)

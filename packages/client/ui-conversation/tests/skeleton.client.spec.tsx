@@ -4,7 +4,7 @@
 // owned draft, and the hero workspace picker (switching = retargetWorkspace).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { bindSnapshotSelector } from '@phoenix-ai/dsh-client-test-runtime'
 import {
   createSnapshotStore, EMPTY_CHAT_SNAPSHOT, EMPTY_CONVERSATION_VIEWS,
@@ -310,6 +310,33 @@ describe('Hero chrome', () => {
 })
 
 describe('Approved welcome chrome', () => {
+  it('launches App Studio and asks for capability inspection only after toolbar clicks', () => {
+    const b = mount(conversationSnapshot())
+    const intents: unknown[] = []
+    const onMission = (event: Event) => { intents.push((event as CustomEvent<unknown>).detail) }
+    const onInspect = vi.fn()
+    window.addEventListener('phoenix:adaptive-app-mission', onMission)
+    window.addEventListener('phoenix:adaptive-self-inspect-request', onInspect)
+    try {
+      expect(intents).toEqual([])
+      expect(onInspect).not.toHaveBeenCalled()
+      const launch = b.view.getByRole('button', { name: 'Aplicaciones PHOENIX' })
+      fireEvent.click(launch)
+      const dialog = () => b.view.getByRole('dialog', { name: 'Espacios de trabajo PHOENIX' })
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Crear aplicación con Kira' }))
+      expect(intents).toEqual([{ intent: 'new-app' }])
+      expect(b.view.queryByRole('dialog', { name: 'Espacios de trabajo PHOENIX' })).toBeNull()
+      expect(b.view.queryByRole('textbox', { name: 'Nombre de nueva aplicación' })).toBeNull()
+      expect(b.view.getByRole('textbox')).toBeTruthy()
+      fireEvent.click(launch)
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Inspeccionar capacidades con Kira' }))
+      expect(onInspect).toHaveBeenCalledOnce()
+    } finally {
+      window.removeEventListener('phoenix:adaptive-app-mission', onMission)
+      window.removeEventListener('phoenix:adaptive-self-inspect-request', onInspect)
+    }
+  })
+
   it('keeps global tools without duplicating the composer model selector', () => {
     const b = mount(conversationSnapshot({ composerPhase: 'blank', blank: true }))
     expect(b.view.getByRole('button', { name: 'Buscar sesiones' })).toBeTruthy()
@@ -323,7 +350,10 @@ describe('Approved welcome chrome', () => {
     window.addEventListener('phoenix:open-settings-section', onSettings)
     try {
       fireEvent.click(b.view.getByRole('button', { name: 'Abrir perfil' }))
-      fireEvent.click(b.view.getByRole('button', { name: 'Descubrir herramientas' }))
+      fireEvent.click(b.view.getByRole('button', { name: 'Aplicaciones PHOENIX' }))
+      const applications = b.view.getByRole('dialog', { name: 'Espacios de trabajo PHOENIX' })
+      fireEvent.click(within(applications).getByRole('button', { name: 'Conectores y extensiones' }))
+      expect(b.view.queryByRole('dialog', { name: 'Espacios de trabajo PHOENIX' })).toBeNull()
       expect(sections).toEqual(['profile', 'plugins'])
     } finally {
       window.removeEventListener('phoenix:open-settings-section', onSettings)
@@ -483,6 +513,7 @@ describe('ConversationRoot resident composer', () => {
         { ...workspace('one'), sessionIds: [SID] },
         { ...workspace('second'), title: 'Selected Folder' },
       ],
+      undefined, { summaryBlank: true },
     )
     // Hero chrome present, view ring absent; scroll host already wraps the
     // resident composer so the blank → active flip does not remount it.

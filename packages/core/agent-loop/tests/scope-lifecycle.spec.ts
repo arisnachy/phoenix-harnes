@@ -1112,6 +1112,30 @@ describe('local capability prompt hydration', () => {
     await loopFiber.dispose()
   })
 
+  it('retains scoped discovery on greetings and exposes memory on the next local request', async () => {
+    const adapter = new MockAdapter([textResponse('Hola, Aris.'), textResponse('Voy a consultar la memoria.')])
+    const { ctx, loopFiber } = await harnessWithLoop()
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    for (const name of ['memory_search', 'session_search', 'system_runtime_inspect']) {
+      ctx.tools.register(defineContentToolFixture({
+        name, description: name, parameters: {}, execute: async () => text('ok'),
+      }))
+    }
+    const agent = ctx.agentLoop.create(SessionId('local-memory-discovery'), { provider: 'phoenix-local', model: 'phoenix-local' })
+    for (const prompt of ['hola', 'Busca en mi memoria las decisiones anteriores']) {
+      agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
+      await waitForIdle(ctx, agent)
+    }
+    expect(adapter.requests).toHaveLength(2)
+    for (const request of adapter.requests) {
+      expect(request.tools?.map(tool => tool.name)).toContain('tool_search')
+      expect(request.system).toContain('memory_search')
+      expect(request.system).not.toContain('You have no tool, file, browser')
+    }
+    expect(adapter.requests[1]?.tools?.map(tool => tool.name)).toContain('memory_search')
+    await loopFiber.dispose()
+  })
+
   it('allows only passive attributed observations with an exact local greeting', () => {
     const greeting = createUserMessage({ content: text('hola'), source: { kind: 'user' } })
     const observation = createUserMessage({ content: text('Current time'), source: {
@@ -1240,9 +1264,8 @@ describe('local capability prompt hydration', () => {
     const wideAssembly = { ...assembly, sections: [{ name: 'custom:policy', text: 'Preserve approval.' }, { name: 'tools:sdk', text: 'full SDK '.repeat(500) }] }
     const wide = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 204_800, 2048, 'realiza una investigación', false)
     expect(wide).toContain('Preserve approval.')
-    expect(wide).toContain('tool_search')
-    expect(wide).not.toContain('full SDK '.repeat(500))
+    expect(wide).toContain('full SDK '.repeat(500))
     expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 8_192, 2048, 'realiza una investigación', false)).not.toContain('full SDK '.repeat(500))
-    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).not.toContain('full SDK '.repeat(500))
+    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).toContain('full SDK '.repeat(500))
   })
 })

@@ -24,7 +24,11 @@ const CONSENT_FIELDS = [
   ['moments', 'consentMoments'],
 ] as const
 
-/** Render Phoenix identity, learned preference provenance, and private context controls. */
+/**
+ * Render Phoenix identity, learned preference provenance, and private context controls.
+ * @param props - Localized profile data, avatar capability, and actions supplied by Settings.
+ * @returns The profile settings section, or nothing before the settings are available.
+ */
 export function UserProfileRow(props: UserProfileRowProps) {
   const state = props.useUserProfile(snapshot => snapshot)
   const t = props.t
@@ -160,7 +164,7 @@ export function UserProfileRow(props: UserProfileRowProps) {
         <button type="button" className={css.secondary} disabled={!state.dirty || disabled} onClick={props.discard}>{t('discard')}</button>
         <button type="button" className={css.primary} disabled={!state.dirty || state.invalid || disabled} onClick={props.save}>{t(state.saving ? 'saving' : 'save')}</button>
         {state.saved ? <span className={css.saved} role="status" aria-live="polite">✓ {t('saved')}</span> : null}
-        <button type="button" className={css.danger} disabled={disabled} onClick={() => { props.clear(); void deleteAvatar().catch(() => {}) }}>{t('clear')}</button>
+        <button type="button" className={css.danger} disabled={disabled} onClick={() => { props.clear(deleteAvatar) }}>{t('clear')}</button>
       </div>
     </section>
   )

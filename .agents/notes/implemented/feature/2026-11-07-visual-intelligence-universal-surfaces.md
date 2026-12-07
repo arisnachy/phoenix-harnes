@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-07-visual-intelligence-universal-surfaces.zh.md)
+
 ## Problem
 
 PHOENIX had separate generic canvases, spreadsheet widgets, clinical forms and maps, but no unified bounded contract for deciding between views, exploring larger datasets, editable drafts, multimedia, cited evidence, authenticated same-origin live metrics or safe local sharing. A static result often forced the user to ask the model again for a basic search, sort or visualization change.

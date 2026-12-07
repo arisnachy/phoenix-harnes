@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-30-portable-adaptive-visual-studio.zh.md)
+
 ## Problem
 
 The existing visual studio edits layout metadata but cannot preview narrow layouts deliberately or export a standalone prototype.

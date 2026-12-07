@@ -7,6 +7,7 @@ import type { WebRuntime } from '@phoenix-ai/dsh-web'
 import { forecastOracle, type OracleResult } from './engine.ts'
 import { ensembleForecast, type EnsembleForecast } from './forecast-ensemble.ts'
 
+/** Column mapping and forecast horizon for an evenly spaced public time series. */
 export interface PublicCsvRequest {
   url: string
   dateColumn: string
@@ -16,6 +17,7 @@ export interface PublicCsvRequest {
   horizonSteps: number
 }
 
+/** Model output with source and content fingerprint; retrieval does not authenticate the observations. */
 export interface CsvForecast {
   result: OracleResult
   analytics?: EnsembleForecast
@@ -41,7 +43,11 @@ function isoDate(raw: string): number {
   return time
 }
 
-/** Parse RFC 4180 quoted fields including escaped quotes and embedded newlines. */
+/**
+ * Parse bounded CSV rows with escaped quotes and embedded newlines.
+ * @param input - CSV text, optionally starting with a UTF-8 byte order mark.
+ * @returns Nonblank rows in source order, with field values kept as strings.
+ */
 export function csvRows(input:string):string[][] {
   if(input.length>500_000)throw new Error('CSV demasiado grande.')
   const body=input.replace(/^\uFEFF/,'')
@@ -84,6 +90,13 @@ function urlCheck(text:string):string {
   return url.toString()
 }
 
+/**
+ * Retrieve and validate a complete CSV before fitting a chronological forecast.
+ * @param web - Fetch service used to retrieve the source.
+ * @param input - URL, date and value columns, cadence, horizon, and observation unit.
+ * @param signal - Optional cancellation signal passed to retrieval.
+ * @returns Forecast, ensemble diagnostics, and a receipt for the retrieved data.
+ */
 export async function forecastPublicCsv(
   web:Pick<WebRuntime,'fetch'>,
   input:PublicCsvRequest,
@@ -178,7 +191,13 @@ function binary(value:string, column:string):boolean {
   throw new Error(column+': se requiere 1/0 o true/false, sin resultados ausentes.')
 }
 
-/** Retrieve dated, already-resolved real observations; never construct synthetic historical cases. */
+/**
+ * Retrieve dated, already-resolved observations without constructing historical cases.
+ * @param web - Fetch service used to retrieve the source.
+ * @param input - Column mapping, present signal value, and event being evaluated.
+ * @param signal - Optional cancellation signal passed to retrieval.
+ * @returns Conditional estimate or abstention, with a receipt for the retrieved data.
+ */
 export async function forecastPublicBinaryCsv(
   web:Pick<WebRuntime,'fetch'>,
   input:PublicBinaryCsvRequest,

@@ -11,6 +11,7 @@ import { readFieldAiConfig,saveFieldAiConfig,type FieldSkill } from './AdaptiveI
 import { readVisualBoard, parseVisualCommand, preflightVisualCommand, applyVisualCommand, isVisualOperation,
   type VisualOperation, type VisualKind, type VisualSpan, type VisualCommand } from './AdaptiveVisualKit.ts'
 
+/** Allowlisted accent, tint and ink combinations for app-local theming. */
 export const ADAPTIVE_PALETTES = {
   pearl: { accent: '#bc471c', tint: '#fff1e8', ink: '#532312' },
   ocean: { accent: '#16658a', tint: '#e6f4fb', ink: '#123d59' },
@@ -18,9 +19,12 @@ export const ADAPTIVE_PALETTES = {
   iris: { accent: '#6941a3', tint: '#f1ecfb', ink: '#412665' },
   amber: { accent: '#89510d', tint: '#fff4dc', ink: '#55340e' },
 } as const
+/** Identifier of a supported predefined palette. */
 export type AdaptivePalette = keyof typeof ADAPTIVE_PALETTES
+/** Allowlisted metadata discovery and workspace configuration operations. */
 export type AdaptiveControlOperation =
   'open' | 'find' | 'add-section' | 'rename-section' | 'remove-section' | 'palette' | 'rename-field' | 'remove-field' | 'set-binding' | 'set-field-kind' | 'set-required' | 'set-field-ai' | 'restore-form' | VisualOperation
+/** Untrusted chat-proposed operation envelope; must pass parsing and preflight before use. */
 export interface AdaptiveControlCommand {
   readonly appId: string
   readonly operation: AdaptiveControlOperation
@@ -59,7 +63,11 @@ function storeOrUndefined(): StorageLike | undefined {
   try { return typeof localStorage === 'undefined' ? undefined : localStorage } catch { return undefined }
 }
 
-/** Parse every possible operation separately; ignore extra/unknown fields. */
+/**
+ * Parse every possible operation separately; ignore extra/unknown fields.
+ * @param value - Untrusted command payload.
+ * @returns Validated operation-specific command or null for unsupported input.
+ */
 export function parseAdaptiveControl(value: unknown): AdaptiveControlCommand | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const v = value as Record<string, unknown>
@@ -110,6 +118,7 @@ export function parseAdaptiveControl(value: unknown): AdaptiveControlCommand | n
   return v as unknown as AdaptiveControlCommand
 }
 
+/** Bounded discovery result describing a known app, section, field or widget. */
 export interface AdaptiveDiscovery {
   readonly kind: 'app' | 'section' | 'field' | 'widget'
   readonly appId: string
@@ -119,7 +128,13 @@ export interface AdaptiveDiscovery {
   readonly label: string
 }
 
-/** Never indexes patient values, private records, credentials or general chat. */
+/**
+ * Never indexes patient values, private records, credentials or general chat.
+ * @param query - Metadata search term.
+ * @param apps - Declared app blueprints to inspect.
+ * @param formReader - Reader for scoped form configuration.
+ * @returns Matching metadata entries, without stored form values.
+ */
 export function findAdaptiveMetadata(query: string, apps: readonly AdaptiveAppBlueprint[] = readAdaptiveApps(),
   formReader: typeof readAdaptiveForm = readAdaptiveForm): readonly AdaptiveDiscovery[] {
   if (!validLabel(query)) return []
@@ -158,10 +173,23 @@ function themes(raw: string | null): Record<string, AdaptivePalette> {
     return values
   } catch { return {} }
 }
+/**
+ * Read an app-local palette preference with a safe default.
+ * @param id - Application identifier.
+ * @param store - Optional preference storage implementation.
+ * @returns Saved palette or pearl if unavailable or invalid.
+ */
 export function readAdaptivePalette(id: string, store: StorageLike | undefined = storeOrUndefined()): AdaptivePalette {
   if (!store || !APP.test(id)) return 'pearl'
   try { return themes(store.getItem(PREFS_KEY))[id] ?? 'pearl' } catch { return 'pearl' }
 }
+/**
+ * Persist an allowlisted palette for a validated app identifier.
+ * @param id - Application identifier.
+ * @param palette - Selected predefined palette.
+ * @param store - Preference storage implementation.
+ * @returns Confirmed palette.
+ */
 export function saveAdaptivePalette(id: string, palette: AdaptivePalette, store: StorageLike | undefined = storeOrUndefined()): AdaptivePalette {
   if (!store || !APP.test(id) || !Object.hasOwn(ADAPTIVE_PALETTES,palette)) throw new Error('ADAPTIVE_THEME_DENIED')
   const saved = themes(store.getItem(PREFS_KEY))
@@ -174,6 +202,10 @@ export function saveAdaptivePalette(id: string, palette: AdaptivePalette, store:
 /**
  * Preflight: resolves exact installed targets, validates form revision and
  * previews an exact change WITHOUT mutating anything. Only local app UI.
+ * @param command - Parsed proposed workspace operation.
+ * @param apps - Declared application blueprints.
+ * @param formReader - Reader for scoped form configuration.
+ * @returns Admission decision and explicit reason without applying the operation.
  */
 export function preflightAdaptiveControl(command: AdaptiveControlCommand, apps: readonly AdaptiveAppBlueprint[] = readAdaptiveApps(),
   formReader: typeof readAdaptiveForm = readAdaptiveForm): { readonly valid: boolean; readonly reason: string } {
@@ -237,6 +269,12 @@ export function preflightAdaptiveControl(command: AdaptiveControlCommand, apps: 
   return {valid:true,reason:'FORM_SCHEMA_CHANGE'}
 }
 
+/**
+ * Apply an admitted metadata edit to a versioned form without submitting field values.
+ * @param command - Proposed field edit revalidated at the layout boundary.
+ * @param store - Optional storage implementation for local configuration.
+ * @returns Persisted form configuration with the next revision.
+ */
 export function applyAdaptiveFieldEdit(command: AdaptiveControlCommand, store: StorageLike | undefined = storeOrUndefined()): AdaptiveFormDraft {
   const state = preflightAdaptiveControl(command, readAdaptiveApps(store),
     (app, section) => readAdaptiveForm(app, section, store))
@@ -256,14 +294,22 @@ export function applyAdaptiveFieldEdit(command: AdaptiveControlCommand, store: S
   return saveAdaptiveForm(next,store)
 }
 
-/** Apply only a metadata-only widget edit, after the same two-stage chat gate. */
-export function applyAdaptiveVisualEdit(command: AdaptiveControlCommand) {
+/**
+ * Apply only a metadata-only widget edit, after the same two-stage chat gate.
+ * @param command - Proposed visual widget edit.
+ * @returns Updated visual board after validated configuration change.
+ */
+export function applyAdaptiveVisualEdit(command: AdaptiveControlCommand): ReturnType<typeof applyVisualCommand> {
   if (!isVisualOperation(command.operation)) throw new Error('VISUAL_INVALID_OPERATION')
   return applyVisualCommand(command as VisualCommand)
 }
 
-/** Chat-controlled instructions are bounded metadata, never model execution grants. */
-export function applyAdaptiveAiFieldEdit(command:AdaptiveControlCommand) {
+/**
+ * Chat-controlled instructions are bounded metadata, never model execution grants.
+ * @param command - Proposed field AI configuration edit.
+ * @returns Persisted field AI configuration with its updated revision.
+ */
+export function applyAdaptiveAiFieldEdit(command:AdaptiveControlCommand): ReturnType<typeof saveFieldAiConfig> {
   if(command.operation!=='set-field-ai')throw Error('FIELD_AI_INVALID_OPERATION')
   const gate=preflightAdaptiveControl(command)
   if(!gate.valid)throw Error('FIELD_AI_PREFLIGHT_'+gate.reason)
@@ -272,7 +318,12 @@ export function applyAdaptiveAiFieldEdit(command:AdaptiveControlCommand) {
     enabled:command.enabled!,skill:command.skill!,instruction:command.instruction!})
 }
 
-export function applyAdaptiveFormRestore(command:AdaptiveControlCommand){
+/**
+ * Restore a retained safe form configuration as a new revision.
+ * @param command - Proposed form restoration with the expected revision.
+ * @returns Persisted restored form configuration.
+ */
+export function applyAdaptiveFormRestore(command:AdaptiveControlCommand): ReturnType<typeof restoreAdaptiveFormRevision> {
   if(command.operation!=='restore-form'||!preflightAdaptiveControl(command).valid)throw Error('ADAPTIVE_FORM_ROLLBACK_DENIED')
   return restoreAdaptiveFormRevision(command.appId,command.sectionId!,command.expectedRevision!)
 }

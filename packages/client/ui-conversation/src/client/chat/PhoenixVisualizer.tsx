@@ -1,11 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { display, isRecord, type JsonRecord } from './visual-value.ts'
 import css from './PhoenixVisualizer.module.css'
 import {
   auditRenderedVisual, emitVisualQaReport, populatedVisualTableRows, preflightVisualSpec,
   projectVisualTable, repairVisualSpec,
 } from './visual-quality-gate.ts'
-
-type JsonRecord = Readonly<Record<string, unknown>>
 
 export interface PhoenixVisualizerProps {
   readonly spec: JsonRecord
@@ -79,24 +78,8 @@ interface StandingRow {
 
 const VISUAL_TYPES = new Set(['chart', 'table', 'metrics', 'timeline', 'cards', 'progress', 'sports', 'scoreboard', 'standings', 'visual'])
 
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function nonEmpty(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
-}
-
-function display(value: unknown): string {
-  if (value === null) return 'null'
-  if (value === undefined) return ''
-  if (typeof value === 'string') return value
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  try {
-    return JSON.stringify(value)
-  } catch {
-    return '[unprintable value]'
-  }
 }
 
 function number(value: unknown): number | undefined {
@@ -351,8 +334,8 @@ function color(index: number): string {
     'var(--phoenix-visual-series-6, #ef4444)',
     'var(--phoenix-visual-series-7, #ec4899)',
     'var(--phoenix-visual-series-8, #64748b)',
-  ]
-  return palette[index % palette.length]!
+  ] as const
+  return palette[index % palette.length] ?? palette[0]
 }
 
 function Legend({ series }: { readonly series: readonly VisualSeries[] }) {
@@ -432,7 +415,7 @@ function CartesianChart({ chart }: { readonly chart: ParsedChart }) {
                 rx="3"
                 fill={color(seriesIndex)}
               >
-                <title>{datum.label + ' · ' + chart.series[seriesIndex]!.label + ': ' + formatNumber(value)}</title>
+                <title>{datum.label + ' · ' + (chart.series[seriesIndex]?.label ?? 'Series') + ': ' + formatNumber(value)}</title>
               </rect>
             )
           }),
@@ -497,7 +480,8 @@ function PolarChart({ chart }: { readonly chart: ParsedChart }) {
     <div className={css.polarWrap}>
       <svg className={css.polar} viewBox="0 0 200 200" role="img" aria-label={chart.type + ' chart'}>
         <g transform="rotate(-90 100 100)">
-          {values.map((value, index) => {
+          {chart.data.map((datum, index) => {
+            const value = Math.max(0, datum.values[0] ?? 0)
             const length = value / total * circumference
             const dashOffset = -offset
             offset += length
@@ -514,7 +498,7 @@ function PolarChart({ chart }: { readonly chart: ParsedChart }) {
                 strokeDasharray={length + ' ' + (circumference - length)}
                 strokeDashoffset={dashOffset}
               >
-                <title>{chart.data[index]!.label + ': ' + formatNumber(value)}</title>
+                <title>{datum.label + ': ' + formatNumber(value)}</title>
               </circle>
             )
           })}
@@ -610,7 +594,9 @@ function MetricsView({ spec }: { readonly spec: JsonRecord }) {
                 {display(metric.delta ?? metric.change)}
               </em>
             )}
-            {(nonEmpty(metric.detail) ?? nonEmpty(metric.hint)) !== undefined && <small>{nonEmpty(metric.detail) ?? nonEmpty(metric.hint)}</small>}
+            {(nonEmpty(metric.detail) ?? nonEmpty(metric.hint)) !== undefined && (
+              <small>{nonEmpty(metric.detail) ?? nonEmpty(metric.hint)}</small>
+            )}
           </article>
         ))}
       </div>
@@ -619,7 +605,9 @@ function MetricsView({ spec }: { readonly spec: JsonRecord }) {
 }
 
 function TimelineView({ spec }: { readonly spec: JsonRecord }) {
-  const source = Array.isArray(spec.timeline) ? spec.timeline : Array.isArray(spec.items) ? spec.items : Array.isArray(spec.data) ? spec.data : []
+  const source = Array.isArray(spec.timeline)
+    ? spec.timeline
+    : Array.isArray(spec.items) ? spec.items : Array.isArray(spec.data) ? spec.data : []
   const items = source.filter(isRecord).slice(0, 80)
   if (items.length === 0) return <Fallback spec={spec} />
   return (
@@ -655,9 +643,13 @@ function CardsView({ spec }: { readonly spec: JsonRecord }) {
       <div className={css.cards}>
         {items.map((item, index) => (
           <article className={css.infoCard} key={index}>
-            {(nonEmpty(item.eyebrow) ?? nonEmpty(item.category)) !== undefined && <span>{nonEmpty(item.eyebrow) ?? nonEmpty(item.category)}</span>}
+            {(nonEmpty(item.eyebrow) ?? nonEmpty(item.category)) !== undefined && (
+              <span>{nonEmpty(item.eyebrow) ?? nonEmpty(item.category)}</span>
+            )}
             <strong>{nonEmpty(item.title) ?? nonEmpty(item.label) ?? 'Item'}</strong>
-            {(nonEmpty(item.description) ?? nonEmpty(item.text)) !== undefined && <p>{nonEmpty(item.description) ?? nonEmpty(item.text)}</p>}
+            {(nonEmpty(item.description) ?? nonEmpty(item.text)) !== undefined && (
+              <p>{nonEmpty(item.description) ?? nonEmpty(item.text)}</p>
+            )}
             {item.value !== undefined && <b>{display(item.value)}</b>}
           </article>
         ))}
@@ -830,7 +822,10 @@ function StandingsView({ spec }: { readonly spec: JsonRecord }) {
                 <td>
                   <span className={css.standingTeam}>
                     <TeamMark team={row.team} />
-                    <span><strong>{row.team.name}</strong>{row.team.abbreviation !== undefined && <small>{row.team.abbreviation}</small>}</span>
+                    <span>
+                      <strong>{row.team.name}</strong>
+                      {row.team.abbreviation !== undefined && <small>{row.team.abbreviation}</small>}
+                    </span>
                   </span>
                 </td>
                 <td>{row.record ?? '—'}</td>
@@ -848,7 +843,9 @@ function StandingsView({ spec }: { readonly spec: JsonRecord }) {
 }
 
 function ProgressView({ spec }: { readonly spec: JsonRecord }) {
-  const source = Array.isArray(spec.progress) ? spec.progress : Array.isArray(spec.items) ? spec.items : Array.isArray(spec.data) ? spec.data : []
+  const source = Array.isArray(spec.progress)
+    ? spec.progress
+    : Array.isArray(spec.items) ? spec.items : Array.isArray(spec.data) ? spec.data : []
   const items = source.filter(isRecord).slice(0, 40)
   if (items.length === 0) return <Fallback spec={spec} />
   return (

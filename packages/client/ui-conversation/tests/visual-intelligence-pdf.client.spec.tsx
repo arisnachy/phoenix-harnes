@@ -14,7 +14,7 @@ function demo(rows=15){
       view:'comparison',
       columns:['Opción','Tiempo estimado','Esfuerzo','Ventaja'],
       rows:Array.from({ length:rows },(_,i)=>[
-        'Alternativa '+(i+1),i+2+' días','Medio',
+        `Alternativa ${i + 1}`,`${i + 2} días`,'Medio',
         i===rows-1?'Este es el último dato de la tabla y no debe faltar en el PDF':'Menos tareas repetitivas',
       ]),
       metrics:[{ label:'Alternativas',value:String(rows),status:'neutral' }],

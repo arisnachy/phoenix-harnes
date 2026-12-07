@@ -49,6 +49,7 @@ export function apply(ctx: ClientContext): void {
   }, 'ui-kira-teams: session avatar mode')
   const selectedReplies = new Map<SessionId, TeamReplyChoice>()
   const pendingRequests = new Map<string, { fingerprint: string; request: TeamChatReplyRequest }>()
+  const reconnectRetries = new Map<string, boolean>()
   const replyListeners = new Map<SessionId, Set<() => void>>()
   const publishReply = (id: SessionId) => { for (const listener of replyListeners.get(id) ?? []) listener() }
   ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
@@ -72,7 +73,12 @@ export function apply(ctx: ClientContext): void {
       },
     }),
   }, TeamMentionDock))
-  ctx.effect(() => () => { selectedReplies.clear(); pendingRequests.clear(); replyListeners.clear() }, 'ui-kira-teams: replies')
+  ctx.effect(() => () => {
+    selectedReplies.clear()
+    pendingRequests.clear()
+    reconnectRetries.clear()
+    replyListeners.clear()
+  }, 'ui-kira-teams: replies')
   const reactionInject = (sessionId: SessionId) => ({
     async react(messageId: string, emoji: string, active: boolean) {
       const result = await ctx.remote.agentTeams.chatReact({ sessionId, messageId, emoji, active })
@@ -109,7 +115,7 @@ export function apply(ctx: ClientContext): void {
         const names = [...request.text.matchAll(/@(?:"([^"]{1,128})"|([\p{L}\p{N}_-]+))/gu)]
           .map(match => finixNameKey(match[1] ?? match[2] ?? ''))
         const participants = new Map<string, string>()
-        const customNames = await readTeamNames().catch(() => ({} as Partial<Record<LivingTeamKind, string>>))
+        const customNames = await readTeamNames().catch<Partial<Record<LivingTeamKind, string>>>(() => ({}))
         for (const person of read.value.participants) {
           participants.set(finixNameKey(person.name), person.id)
           const canonical = teamIdentityOf(person.name, person.id)
@@ -117,11 +123,15 @@ export function apply(ctx: ClientContext): void {
           const alias = customNames[canonical.kind as LivingTeamKind]
           if (alias !== undefined) participants.set(finixNameKey(alias), person.id)
         }
+        // Restored conversations can resolve an older sender but cannot shadow the live roster.
+        const historicalSenders = new Map<string, string>()
         for (const message of read.value.messages) {
-          if (message.senderKind === 'agent') participants.set(finixNameKey(teamIdentityOf(message.senderName, message.senderId).name), message.senderId)
+          if (message.senderKind !== 'agent') continue
+          const name = finixNameKey(teamIdentityOf(message.senderName, message.senderId).name)
+          historicalSenders.set(name, message.senderId)
         }
         const targets = [...new Set(names.flatMap((name) => {
-          const id = name === undefined ? undefined : participants.get(name)
+          const id = participants.get(name) ?? historicalSenders.get(name)
           return id === undefined ? [] : [id]
         }))]
         if (selected !== undefined && !targets.includes(selected.authorId)) targets.unshift(selected.authorId)
@@ -134,8 +144,9 @@ export function apply(ctx: ClientContext): void {
         const requestId = pending?.fingerprint === fingerprint ? pending.request.requestId : crypto.randomUUID()
         const submission = { requestId, sessionId: request.sessionId, targetId, targetIds: targets,
           text: request.text, ...(selected === undefined ? {} : { replyTo: selected.messageId }) }
-        pendingRequests.set(requestId, { fingerprint, request: submission })
+        // Only retain requests eligible for dispatch; reconnect replays this map.
         request.signal.throwIfAborted()
+        pendingRequests.set(requestId, { fingerprint, request: submission })
         const result = await ctx.remote.agentTeams.chatReply(submission)
         if (!result.ok) return { kind: 'error' as const, text: result.error.message }
         if (!result.value.queued) pendingRequests.delete(requestId)
@@ -147,12 +158,30 @@ export function apply(ctx: ClientContext): void {
       } catch (error) { return { kind: 'error' as const, text: error instanceof Error ? error.message : 'Error' } }
     })()
   })
-  ctx.on('connection/reset', () => {
-    for (const [id, pending] of pendingRequests) {
-      void ctx.remote.agentTeams.chatReply(pending.request).then((result) => {
-        if (result.ok && !result.value.queued && pendingRequests.get(id) === pending) pendingRequests.delete(id)
-      }, () => {})
+  const retryOnReconnect = (id: string) => {
+    const pending = pendingRequests.get(id)
+    if (pending === undefined) return
+    if (reconnectRetries.has(id)) {
+      reconnectRetries.set(id, true)
+      return
     }
+    reconnectRetries.set(id, false)
+    void (async () => {
+      let failed = true
+      try {
+        const result = await ctx.remote.agentTeams.chatReply(pending.request)
+        failed = !result.ok
+        if (result.ok && !result.value.queued && pendingRequests.get(id) === pending) pendingRequests.delete(id)
+      } finally {
+        const rerun = reconnectRetries.get(id) === true
+        reconnectRetries.delete(id)
+        // A reconnect during a failed attempt can salvage the same queued reply.
+        if (failed && rerun && pendingRequests.get(id) === pending) retryOnReconnect(id)
+      }
+    })().catch(() => {})
+  }
+  ctx.on('connection/reset', () => {
+    for (const id of pendingRequests.keys()) retryOnReconnect(id)
     const sessionId = sessions.list.getSnapshot().current
     if (sessionId !== undefined) void ctx.remote.agentTeams.chatMessages({ sessionId }).catch(() => {})
   })

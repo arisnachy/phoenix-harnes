@@ -7,6 +7,7 @@
  */
 import {DIAGNOSTIC_INPUTS,diagnosticPolicyFor}
   from './health-diagnostic-catalog.ts'
+/** Read-only modality registry with native source requirements and interpretation limits. */
 export const STUDY_MODALITIES:Readonly<Record<string,{
   label:string;native:string;limited:string;family:string;nativeFormat:string}>>=
  Object.freeze(Object.fromEntries(Object.values(DIAGNOSTIC_INPUTS).map(entry=>{
@@ -15,7 +16,9 @@ export const STUDY_MODALITIES:Readonly<Record<string,{
    return [entry.id,{label:entry.label,native:policy.source,limited:policy.avoid,
      family:entry.family,nativeFormat:policy.nativeFormat}]
  })))
+/** Diagnostic modality identifier validated against the registry at runtime. */
 export type StudyModality=string
+/** Evidence review state; a preliminary clinician observation is not a validated diagnosis. */
 export type StudyEvidenceState = 'UNEXAMINED_SOURCE'|'SOURCE_REVIEWED_NO_OBSERVATIONS'|'CLINICIAN_PRELIMINARY'
 const ALLOWED_MIME = new Set(['image/png','image/jpeg','image/webp','application/pdf'])
 const ORIGINAL_REQUIRED=new Set<StudyModality>(Object.keys(STUDY_MODALITIES)
@@ -31,6 +34,7 @@ const clean=(x:unknown,field:string,max:number,required=false)=>{
   if(required&&!x.trim())throw new Error(field+' obligatorio')
   return x.trim()
 }
+/** Untrusted study evidence fields submitted by the clinician; validated before use. */
 export interface StudyEvidenceInput {
   modality:unknown
   sourceMime:unknown
@@ -41,7 +45,36 @@ export interface StudyEvidenceInput {
   studyContext?:unknown
   customModality?:unknown
 }
-export function evaluateStudyEvidence(input:StudyEvidenceInput) {
+/**
+ * Validate clinician-supplied evidence and return explicit limitations without invoking AI or diagnosing.
+ * @param input - Study modality, original-source review status and optional observations.
+ * @returns Sanitized evidence receipt with provenance, review state and non-validation flags.
+ */
+export function evaluateStudyEvidence(input:StudyEvidenceInput): {
+  modality: StudyModality
+  modalityLabel: string
+  sourceMime: string
+  customModality: string | null
+  family: string
+  nativeSourceFormat: string
+  sourceRequirement: string
+  sourceModalityRecognized: boolean
+  nativeStudyDataParsed: boolean
+  sourceFileMayBeIncomplete: boolean
+  sourceReviewedByClinician: boolean
+  evidenceState: StudyEvidenceState
+  observations: string
+  preliminaryInterpretation: string
+  studyContext: string
+  criticalConcern: string
+  aiImageInterpreted: boolean
+  aiModelId: null
+  automatedDiagnosis: boolean
+  diagnosticValidation: 'NOT_VALIDATED'
+  originalSeriesVerified: boolean
+  limitations: string[]
+  notice: string
+} {
   const modality=String(input.modality) as StudyModality
   if(!Object.hasOwn(STUDY_MODALITIES,modality))throw new Error('Modalidad diagnóstica no admitida')
   const sourceMime=String(input.sourceMime)

@@ -323,8 +323,12 @@ export async function executeResearch(
   maxResults: number,
   signal: AbortSignal,
 ): Promise<ResearchOutcome> {
-  const outcomes = await Promise.allSettled(plan.queries.map(query => ctx.web.search({ query, maxResults }, signal)))
-  if (signal.aborted) throw signal.reason ?? new Error('research cancelled')
+  signal.throwIfAborted()
+  const outcomes = await Promise.allSettled(plan.queries.map(async (query) => {
+    signal.throwIfAborted()
+    return ctx.web.search({ query, maxResults }, signal)
+  }))
+  signal.throwIfAborted()
   const failedQueries: string[] = []
   const successful: WebSearchResult[] = []
   for (let index = 0; index < outcomes.length; index++) {

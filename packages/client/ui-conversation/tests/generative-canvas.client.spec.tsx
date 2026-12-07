@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { AssistantMarkdown } from '../src/client/chat/AssistantMarkdown.tsx'
-import type { ChatViewSlotProps } from '../src/client/contract/slots.ts'
 import { GenerativeCanvas, parseCanvasSpec } from '../src/client/chat/GenerativeCanvas.tsx'
 import { GenerativeUi, parseGenerativeUiBlock, splitGenerativeUiText } from '../src/client/chat/GenerativeUi.tsx'
 
@@ -120,7 +119,7 @@ describe('Phoenix intelligent UI canvas', () => {
     const spec = parseCanvasSpec(sample())
     if (spec === null) throw new Error('fixture is invalid')
     render(<GenerativeCanvas spec={spec} />)
-    expect((screen.getByRole('button', { name: 'Enviar a Kira' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Enviar a Kira' }).hasAttribute('disabled')).toBe(true)
   })
 
   it('keeps surrounding assistant prose and hides unfinished fences while streaming', () => {
@@ -140,7 +139,7 @@ describe('Phoenix intelligent UI canvas', () => {
       blocks={[{ kind: 'text', text: blockText }]}
       streaming={false}
       renderMessageImages={() => null}
-      t={((key: string) => key) as ChatViewSlotProps['t']}
+      t={((key: string) => key)}
       onUiAction={handle}
     />)
     expect(screen.getByText('He revisado el estado.')).not.toBeNull()
@@ -223,6 +222,30 @@ describe('Phoenix intelligent UI canvas', () => {
     expect(container.querySelectorAll('tbody tr')).toHaveLength(1)
     expect(screen.getByText('notion')).not.toBeNull()
     expect(onAction).not.toHaveBeenCalled()
+  })
+
+  it('keeps similarly named statuses separate when filtering a local table', () => {
+    const data = sample()
+    const spec = parseCanvasSpec({ ...data, props: { ...data.props, children: [
+      { type: 'select', id: 'status', label: 'Estado', value: 'Todos', options: ['Todos', 'Activo', 'Inactivo'] },
+      { type: 'table', columns: ['Servidor', 'Estado'], rows: [
+        ['editor', 'Activo'],
+        ['archivero', 'Inactivo'],
+        ['inventario', 'Áctivo · En buen estado'],
+      ] },
+    ] } })
+    if (spec === null) throw new Error('inventory rejected')
+    const { container } = render(<GenerativeCanvas spec={spec} />)
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(3)
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Estado' }), { target: { value: 'Activo' } })
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(2)
+    expect(screen.queryByText('archivero')).toBeNull()
+    expect(screen.getByText('inventario')).not.toBeNull()
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Estado' }), { target: { value: 'Inactivo' } })
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(1)
+    expect(screen.getByText('archivero')).not.toBeNull()
   })
 
   it('uses real upstream predesigned components for metrics, data tables, progress, alerts and timeline', () => {
@@ -328,15 +351,15 @@ describe('semantic Lucide canvas palette', () => {
 describe('automatic icon placement in compact intelligent cards', () => {
   it('renders contextual colors on KPI labels and smart-card titles', () => {
     const metric = parseGenerativeUiBlock({
-      component:'metric_card',version:1,props:{title:'Indicadores del consultorio',
+      component:'metric_card',version:1,props:{ title:'Indicadores del consultorio',
         items:[
-          {label:'Pacientes atendidos',value:'12'},
-          {label:'Presupuesto mensual',value:'RD$ 200,000'},
-        ]},
+          { label:'Pacientes atendidos',value:'12' },
+          { label:'Presupuesto mensual',value:'RD$ 200,000' },
+        ] },
     })
     const smart = parseGenerativeUiBlock({
-      component:'smart_card',version:1,props:{title:'Investigación científica',
-        fields:[{label:'Fuente',value:'Revista indexada'}]},
+      component:'smart_card',version:1,props:{ title:'Investigación científica',
+        fields:[{ label:'Fuente',value:'Revista indexada' }] },
     })
     if (!metric || !smart) throw new Error('intelligent card validation failed')
     const { container } = render(<><GenerativeUi block={metric}/><GenerativeUi block={smart}/></>)

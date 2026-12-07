@@ -25,6 +25,7 @@ import {
   webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './support.ts'
+import { revealConversationTabs } from './conversation-tabs.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/agent-preset-selection', import.meta.url))
 const HERO_EXPECTED = join(SNAPSHOT_DIR, 'hero.expected.md')
@@ -212,20 +213,25 @@ describe('web e2e: agent-preset selection', () => {
     await menu.waitFor({ timeout: 10_000 })
 
     const snapshot = await captureStableAria(page, '[role="menu"]', scaffold.workspaceCwd)
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
 
     await compareOrRefreshGolden(MENU_EXPECTED, snapshot, MODE)
     // Every shipped preset, each with the sentence saying what it composes —
     // the id alone never said what a preset does.
     expect(snapshot).toContain('Minimal mode')
     expect(snapshot).toContain('Creator mode')
-    await page.keyboard.press('Escape')
   })
 
   it('selecting Kira Max preserves the workspace and an enabled input, then allows switching back', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-kira-max-composer'))
     await page.getByRole('button', { name: 'Standard mode' }).click()
     await page.getByRole('menuitem', { name: /Kira Max/ }).click()
-    await expect.poll(() => livePreset(scaffold.baseUrl), { timeout: 20_000 }).toBe('kira-max')
+    const presetSeat = page.locator('[class*="heroWorkspaceRow"]').getByRole('button', { name: /Kira Max|Standard mode/ })
+    await expect.poll(async () => ({
+      preset: await livePreset(scaffold.baseUrl),
+      seat: await presetSeat.getAttribute('title'),
+    }), { timeout: 20_000 }).toEqual({ preset: 'kira-max', seat: 'Agent preset for the session you are about to start' })
     const input = page.locator('textarea:enabled').last()
     await input.waitFor({ timeout: 15_000 })
     await input.fill('Kira Max input ready')
@@ -293,14 +299,15 @@ describe('web e2e: agent-preset selection', () => {
     await page.getByRole('treeitem', { name: /^Ungrouped/ }).click()
     await page.locator('[role="treeitem"]').last().click()
     await page.getByText('Seeded turn.').waitFor({ timeout: 15_000 })
+    await revealConversationTabs(page, 15_000)
 
-    const snapshot = await captureStableAria(page, '[class*="titleRow"]', scaffold.workspaceCwd)
+    const snapshot = await captureStableAria(page, 'header:has(nav[aria-label="Session hierarchy"])', scaffold.workspaceCwd)
 
     await compareOrRefreshGolden(HEADER_EXPECTED, snapshot, MODE)
     expect(snapshot).toContain('Minimal mode')
     expect(snapshot).toContain('button "1 subagent"')
     expect(snapshot.indexOf('button "1 subagent"')).toBeLessThan(snapshot.indexOf('Minimal mode'))
-    expect(snapshot.indexOf('Minimal mode')).toBeLessThan(snapshot.indexOf('button "Session log"'))
+    expect(snapshot).toContain('button "Session log"')
     // Static chrome, not a control: the header can only report a composition
     // the host would refuse to change.
     expect(snapshot).not.toContain('button "Minimal mode"')

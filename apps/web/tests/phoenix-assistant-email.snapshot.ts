@@ -12,9 +12,57 @@ import { connectFreshWorkspace, newEnglishPage } from './support.ts'
 
 const mailSockets: MailSocket[] = []
 class MailSocket extends EventTarget {
-  constructor(_url: string) { super(); mailSockets.push(this); queueMicrotask(() => { this.dispatchEvent(new Event('open')) }) }
-  send(_data: string): void {}
-  close(): void {}
+  inboxId: string | undefined
+  constructor(_url: string) {
+    super()
+    mailSockets.push(this)
+    queueMicrotask(() => { this.dispatchEvent(new Event('open')) })
+  }
+
+  private frame(payload: unknown): void {
+    this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(payload) }))
+  }
+
+  send(data: string): void {
+    const request = JSON.parse(data) as { type?: string; inbox_ids?: string[]; event_types?: string[] }
+    const inboxId = request.inbox_ids?.[0]
+    if (request.type !== 'subscribe' || request.inbox_ids?.length !== 1 || inboxId === undefined
+      || request.event_types?.length !== 1 || request.event_types[0] !== 'message.received') {
+      throw new Error('Unexpected synthetic mail subscription')
+    }
+    queueMicrotask(() => {
+      this.inboxId = inboxId
+      this.frame({ type: 'subscribed', inbox_ids: [inboxId] })
+    })
+  }
+
+  receive(): void {
+    if (this.inboxId === undefined) throw new Error('Synthetic mail inbox was not subscribed')
+    this.frame({
+      type: 'message_received',
+      event_type: 'message.received',
+      message: { inbox_id: this.inboxId },
+    })
+  }
+
+  close(): void {
+    this.inboxId = undefined
+    this.dispatchEvent(new Event('close'))
+  }
+}
+
+async function activeMailSocket(): Promise<MailSocket> {
+  await expect.poll(() => mailSockets.at(-1)?.inboxId).toBe('kira-keyless@agentmail.to')
+  const socket = mailSockets.at(-1)
+  if (socket === undefined) throw new Error('Synthetic mail socket is unavailable')
+  return socket
+}
+
+async function openMailSettings(page: Page) {
+  await page.getByRole('button', { name: /^Settings/u }).click({ timeout: 10_000 })
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Intelligent mail', exact: true }).click()
+  await dialog.locator('[data-phoenix-settings-page="mail"]').waitFor({ state: 'visible' })
 }
 
 describe('Phoenix local email assistant', () => {
@@ -92,10 +140,8 @@ describe('Phoenix local email assistant', () => {
     await scaffold?.close()
     vi.unstubAllGlobals()
   })
-  it('enrolls through Integrations, works without the browser and shows one acknowledged result after reload', async () => {
-    await page.getByRole('button', { name: /^Settings/u }).click({ timeout: 10_000 })
-    const dialog = page.getByRole('dialog')
-    await dialog.getByRole('button', { name: 'Connectors', exact: true }).click()
+  it('enrolls through Intelligent mail, works without the browser and shows one acknowledged result after reload', async () => {
+    await openMailSettings(page)
     await page.getByLabel('Tu correo para recibir el código de verificación').fill('owner@example.com')
     await page.getByRole('button', { name: 'Configurar correo de Kira' }).click({ timeout: 10_000 })
     await page.getByRole('button', { name: 'Recuperar y continuar' }).click({ timeout: 10_000 })
@@ -104,10 +150,10 @@ describe('Phoenix local email assistant', () => {
     await page.getByLabel('Código de verificación').fill('123456')
     await page.getByRole('button', { name: 'Verificar y activar' }).click()
     await page.getByText(/Correo verificado/u).waitFor()
-    await expect.poll(() => mailSockets.length).toBeGreaterThan(0)
+    const socket = await activeMailSocket()
     await page.close()
     incoming = true
-    mailSockets.at(-1)!.dispatchEvent(new Event('message'))
+    socket.receive()
     const connection = { rpc: { call: async (_channel: string,
       method: string,
       payload: unknown): Promise<{ ok: boolean
@@ -152,21 +198,28 @@ describe('Phoenix local email assistant', () => {
     const result = page.getByRole('button', { name: /Encargo local.*El encargo fue revisado/u })
     await result.waitFor()
     await result.click()
+    const composer = page.locator('textarea').first()
+    await expect.poll(() => composer.inputValue()).toContain('Encargo local. El encargo fue revisado.')
+    // Opening a result drafts a prompt; only explicit dismissal acknowledges it.
+    expect(await result.count()).toBe(1)
+    await page.getByRole('button', { name: 'Descartar Encargo local', exact: true }).click()
     await expect.poll(() => result.count()).toBe(0)
     await page.reload()
     await page.waitForSelector('[class*="frame"]')
-    expect(await result.count()).toBe(0)
     expect(await page.getByRole('textbox').count()).toBeGreaterThan(0)
     requestId = 'request-2'
-    mailSockets.at(-1)!.dispatchEvent(new Event('message'))
+    const nextSocket = await activeMailSocket()
+    nextSocket.receive()
     await expect.poll(() => replies.size, { timeout: 15_000 }).toBe(2)
     await page.reload()
     const fresh = page.getByRole('button', { name: /Encargo nuevo.*Segundo encargo revisado/u })
     await fresh.waitFor()
+    expect(await result.count()).toBe(0)
     await page.setViewportSize({ width: 390, height: 844 })
-    const bounds = await fresh.boundingBox()
-    expect(bounds).not.toBeNull()
-    expect(bounds?.width).toBeGreaterThan(40)
+    // The frame applies ResizeObserver measurements on the next animation frame.
+    // Measure the actual narrow layout, not a mobile viewport with desktop tracks.
+    await page.locator('[data-sidebar-collapsed="true"][data-details-collapsed]').waitFor()
+    await expect.poll(async () => (await fresh.boundingBox())?.width ?? 0).toBeGreaterThan(40)
     expect(await page.locator('[aria-label="Atención proactiva de Phoenix"]').locator('[class*="attentionEntry"]').count()).toBeLessThanOrEqual(3)
     await page.getByRole('button', { name: 'Descartar Encargo nuevo' }).click()
     await expect.poll(() => fresh.count()).toBe(0)
@@ -190,8 +243,7 @@ describe('Phoenix local email assistant', () => {
   }, 30_000)
   it('creates another verified-account inbox through Settings while retaining the owner and workspace', async () => {
     await page.setViewportSize({ width: 1680, height: 1000 })
-    await page.getByRole('button', { name: /^Settings/u }).click({ timeout: 10_000 })
-    await page.getByRole('dialog').getByRole('button', { name: 'Connectors', exact: true }).click()
+    await openMailSettings(page)
     await page.getByRole('button', { name: 'Crear otro buzón', exact: true }).click()
     await expect.poll(() => inboxCreations).toBe(1)
     await expect.poll(() => page.locator('[class*="addressRow"] strong').textContent()).toMatch(/^kira-[a-f0-9]{8}@agentmail\.to$/u)

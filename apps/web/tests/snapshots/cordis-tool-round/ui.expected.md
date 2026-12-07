@@ -1,26 +1,17 @@
-- banner:
-  - navigation "Session hierarchy":
-    - button "Use only Cordis tools. First" [disabled]
+- button "Expandir barra superior"
+- button "Buscar sesiones":
   - img
-  - text: Standard mode
-  - button "Tasks":
-    - text: Tasks
-    - img
-  - button "Session log":
-    - text: Session log
-    - img
-  - tablist:
-    - tab "Chat" [selected]
-    - tab "Trajectory"
+- button "Aplicaciones PHOENIX"
+- button "Abrir perfil": PX
 - paragraph: "Use only Cordis tools. First call cordis_inspect_self with no arguments. Then call cordis_define with plugin kind \"new\", idPrefix \"snap\", name \"snapshot noop\", purpose \"does nothing, for the snapshot\", code.host exactly \"return { name: \"snapshot-noop\", apply(ctx) {} }\" and code.client exactly \"return { inject: [\"slots\"], apply(ctx) { ctx.slots.register({ name: \"shell.overlay\", id: \"snapshot-probe\" }, () => React.createElement(\"div\", { \"data-snapshot-probe\": \"loaded\" })) } }\". Read its returned pluginId and packageId, then call cordis_run with those exact IDs and mode \"run\". After the run request returns, reply exactly CORDIS_UI_READY and stop."
 - text: {{clock}}
 - button "Copy":
   - img
 - button "Add reaction"
 - strong: Kira
-- text: Coordination / orchestration
+- text: ϟ deepseek-v4-flash ·For you
 - paragraph: CORDIS_UI_READY
-- button "Tools" [expanded]
+- button "Tools" [expanded]: "3 operations recorded · latest: command execution"
 - button "Context injection System internal":
   - img
   - img
@@ -37,10 +28,6 @@
   - img
   - img
   - text: "cordis_inspect_self {}"
-- button "Context injection agent-loop":
-  - img
-  - img
-  - text: Context injection agent-loop
 - button "Reasoning Internal reasoning hidden":
   - img
   - img
@@ -57,10 +44,6 @@
   - code: "return { name: \"snapshot-noop\", apply(ctx) {} }"
 - text: Result Defined snap-1/pkg-1 (snapshot noop); it is not running yet. Use cordis_run to activate this Package. Run controls live in the Cordis panel above Settings
 - button "Inspect"
-- button "Context injection agent-loop":
-  - img
-  - img
-  - text: Context injection agent-loop
 - button "Reasoning Internal reasoning hidden":
   - img
   - img
@@ -68,28 +51,13 @@
 - img
 - text: Run Cordis Plugin snap-1 · pkg-1 Ready
 - button "Inspect"
-- text: snap-1/pkg-1 is awaiting user approval (run-1).
-- button "Context injection agent-loop":
-  - img
-  - img
-  - text: Context injection agent-loop
+- text: snap-1/pkg-1 is starting asynchronously (run-1).
 - button "Reasoning Internal reasoning hidden":
   - img
   - img
   - text: Reasoning Internal reasoning hidden
-- button "Copy":
-  - img
-- button "Add reaction"
-- button "Good response":
-  - img
-- button "Bad response":
-  - img
-- button "Read answer aloud"
-- button "Branch into a new conversation":
-  - img
-- text: {{clock}} Ran for {{duration}}
 - strong: Kira
-- text: Coordination / orchestration
+- text: ϟ deepseek-v4-flash ·For you
 - paragraph: The Cordis Plugin is running.
 - button "Tools" [expanded]
 - button "Context injection cordis-host-runner":
@@ -113,17 +81,13 @@
   - img
 - button "Add reaction"
 - strong: Kira
-- text: Coordination / orchestration
+- text: ϟ deepseek-v4-flash ·For you
 - paragraph: CORDIS_UI_DONE
-- button "Tools" [expanded]
+- button "Tools" [expanded]: "1 operation recorded · latest: tool use"
 - img
 - text: Stop Cordis Plugin snap-1
 - button "Inspect"
 - text: Dynamic Plugin snap-1 is stopped; its definition and versions remain.
-- button "Context injection agent-loop":
-  - img
-  - img
-  - text: Context injection agent-loop
 - button "Copy":
   - img
 - button "Add reaction"
@@ -140,11 +104,15 @@
   - img
 - button "Add files":
   - img
+- button "Capture screen"
+- button "Camera photo"
 - 'button "Access mode, current: Workspace Write"': Workspace Write
-- button "Select model, current DeepSeek V4 Flash":
-  - text: DeepSeek V4 Flash
+- button "Select model":
+  - text: Select model
   - img
 - button "0% of context used"
 - button "Start voice assistant"
 - button "Send message" [disabled]
-- text: 3 turns · 7 steps LLM {{duration}} · Tool call {{duration}} Cache hit 77% Input 66.5K tok · Output 321 tok
+- button "2 turns · 7 steps LLM {{duration}} Tool call {{duration}} Cache hit 77% Input 66.5K tok Output 321 tok"
+- complementary "Centro de actividad de Finix y Kira":
+  - button "Abrir Finix"

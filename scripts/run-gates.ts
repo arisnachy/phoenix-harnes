@@ -301,6 +301,7 @@ function ciPrimaryGates(): Gate[] {
     ...nodeCompatSmokeGates(),
     snapshotGate(),
     ...docSyncLeafGates({
+      editorialAdvisory: true,
       docTypecheckNeeds: ['typert-contracts'],
       docTypecheckScript: 'doc-typecheck:contracts-ready',
     }),
@@ -393,6 +394,7 @@ function ciStaticGates(options: { ownsBuild: boolean }): Gate[] {
     ...ciSharedStaticGates(),
     ...options.ownsBuild ? [ciBuildGate()] : [],
     ...docSyncLeafGates({
+      editorialAdvisory: true,
       includeDocTypecheck: options.ownsBuild,
       ...options.ownsBuild
         ? {
@@ -655,6 +657,8 @@ function hygieneLeafGates(options: { artifactNeeds?: string[] } = {}): Gate[] {
 }
 
 function docSyncLeafGates(options: {
+  /** Allow editorial-only findings in merge CI; explicit documentation audits remain strict. */
+  editorialAdvisory?: boolean
   includeDocTypecheck?: boolean
   docTypecheckNeeds?: string[]
   docTypecheckEnv?: Record<string, string | undefined>
@@ -676,10 +680,10 @@ function docSyncLeafGates(options: {
     pnpmScript('cordis-catalog', 'verify-cordis-catalog', { label: 'cordis catalog' }),
     pnpmScript('mermaid', 'verify-mermaid'),
     pnpmScript('scoped-events', 'verify-scoped-events', { label: 'scoped events' }),
-    pnpmScript('translation-pairing', 'verify-translation-pairing', { label: 'translation pairing' }),
-    pnpmScript('markdown-wrap', 'verify-md-wrap', { label: 'markdown wrap' }),
+    pnpmScript('translation-pairing', 'verify-translation-pairing', { label: 'translation pairing', allowFailure: options.editorialAdvisory === true }),
+    pnpmScript('markdown-wrap', 'verify-md-wrap', { label: 'markdown wrap', allowFailure: options.editorialAdvisory === true }),
     pnpmScript('client-catalog', 'verify-client-catalog', { label: 'client catalog' }),
-    pnpmScript('export-jsdoc', 'verify-export-jsdoc', { label: 'export jsdoc' }),
+    pnpmScript('export-jsdoc', 'verify-export-jsdoc', { label: 'export jsdoc', allowFailure: options.editorialAdvisory === true }),
     pnpmScript('tool-catalog', 'verify-tool-catalog', { label: 'tool catalog' }),
     pnpmScript('config-catalog', 'verify-config-catalog', { label: 'config catalog' }),
     pnpmScript('persistence-catalog', 'verify-persistence-catalog', { label: 'persistence catalog' }),

@@ -1,5 +1,7 @@
-import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
-import { describe, expect, it } from 'vitest'
+// @vitest-environment jsdom
+import { cleanup, render } from '@testing-library/react'
+import type { ComponentProps } from 'react'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   ModelActivityAvatar,
   ModelEngineBadge,
@@ -11,6 +13,15 @@ import {
 } from '../src/client/ModelActivityAvatar.tsx'
 import { KIRA_MODERN_STILL_PORTRAITS } from '../src/client/KiraModernStillPortraits.ts'
 import { engineProviderMark } from '../src/client/model-provider-mark.ts'
+
+afterEach(cleanup)
+
+function renderAvatar(props: ComponentProps<typeof ModelActivityAvatar>): HTMLElement {
+  const { container } = render(<ModelActivityAvatar {...props} />)
+  const avatar = container.querySelector<HTMLElement>('[data-avatar]')
+  if (avatar === null) throw new Error('Expected a rendered avatar')
+  return avatar
+}
 
 describe('modelAvatarKind', () => {
   it.each([
@@ -31,6 +42,7 @@ describe('model engine glyphs', () => {
     expect(modelEngineMark('gpt-6-luna-max')).toBe('☾')
     expect(modelEngineMark('gpt-6-astra')).toBe('★')
     expect(modelEngineMark('deepseek-v4', 'deepseek')).toBe('ϟ')
+    expect(modelEngineMark('nexus-auto', 'phoenix-nexus')).toBe('✦')
     expect(modelEngineMark('some-other-model')).toBeUndefined()
     expect(modelEngineFamily('gpt-6-luna', 'openai-codex')).toBe('luna')
     expect(modelEngineFamily('gpt-6-astra', 'openai-codex')).toBe('astra')
@@ -39,22 +51,32 @@ describe('model engine glyphs', () => {
   })
 
   it('shows a lunar symbol beside a real worker portrait only when its model is known', () => {
-    const luna = ModelActivityAvatar({ kind: 'atlas', model: 'gpt-6-luna',
+    const luna = renderAvatar({ kind: 'atlas', model: 'gpt-6-luna',
       modelProvider: 'openai-codex', activity: undefined, running: true, pending: false })
-    const markers = Children.toArray(luna.props.children)
-      .filter(isValidElement<Record<string, unknown> & { children?: ReactNode }>)
-    expect(markers.find(child => child.props['data-engine-model'] === 'gpt-6-luna')?.props).toMatchObject({
-      'data-engine-mark': '☾', 'data-engine-family': 'luna',
-    })
-    const badge = markers.find(child => child.props['data-engine-model'] === 'gpt-6-luna')
-    const badgeContents = Children.toArray(badge?.props.children).filter(isValidElement<Record<string, unknown>>)
-    expect(badgeContents.some(child => child.type === 'svg')).toBe(true)
-    expect(badgeContents.some(child => child.type === 'span')).toBe(true)
+    const badge = luna.querySelector('[data-engine-model="gpt-6-luna"]')
+    expect(badge?.getAttribute('data-engine-mark')).toBe('☾')
+    expect(badge?.getAttribute('data-engine-family')).toBe('luna')
+    expect(badge?.parentElement).toBe(luna.querySelector('img')?.parentElement)
+    expect(badge?.querySelector('svg')).not.toBeNull()
+    expect(badge?.querySelector('span')).not.toBeNull()
 
-    const unknown = ModelActivityAvatar({ kind: 'atlas', activity: undefined, running: true, pending: false })
-    expect(Children.toArray(unknown.props.children).filter(isValidElement<Record<string, unknown>>)
-      .some(child => child.props['data-engine-mark'] !== undefined)).toBe(false)
+    const unknown = renderAvatar({ kind: 'atlas', activity: undefined, running: true, pending: false })
+    expect(unknown.querySelector('[data-engine-mark]')).toBeNull()
   })
+})
+
+it('marks only the ORIÓN synthetic engine with the belt and keeps real providers honest', () => {
+  const orion = ModelEngineBadge({ model: 'nexus-auto', provider: 'phoenix-nexus', placement: 'header' })
+  expect(orion?.props['data-provider-mark']).toBe('orion')
+  expect(orion?.props['data-engine-mark']).toBe('✦')
+  expect(orion?.props['aria-label']).toContain('ORIÓN')
+
+  const real = ModelEngineBadge({ model: 'gpt-6-luna', provider: 'openai-codex', placement: 'header' })
+  expect(real?.props['data-provider-mark']).not.toBe('orion')
+  expect(real?.props['data-engine-mark']).toBe('☾')
+  const unknown = ModelEngineBadge({ model: 'other-llm', provider: 'unrecognized-provider' })
+  expect(unknown?.props['data-provider-mark']).toBeUndefined()
+  expect(unknown?.props['aria-label']).not.toContain('ORIÓN')
 })
 
 describe('agentAvatarKind', () => {
@@ -76,24 +98,14 @@ describe('portraitSrcForKind', () => {
 
 describe('ModelActivityAvatar', () => {
   it('renders a real standalone portrait img instead of a shared sprite wrapper', () => {
-    const element: ReactElement<Record<string, unknown> & { children?: ReactNode }> = ModelActivityAvatar({
-      agentId: 'c1',
-      activity: { model: 'gpt-5.6-luna', phase: 'running-tools' },
-      running: true,
-      pending: false,
+    const element = renderAvatar({
+      agentId: 'c1', activity: { model: 'gpt-5.6-luna', phase: 'running-tools' }, running: true, pending: false,
     })
-    const children = Children.toArray(element.props.children).filter(isValidElement<Record<string, unknown>>)
-    const image = children.find((child: { props?: Record<string, unknown> }) =>
-      child?.props?.['data-agent-portrait-image'] === true)
-    const vectorPortrait = children.find((child: { props?: Record<string, unknown> }) =>
-      child?.props?.['data-agent-portrait'] === true)
-
-    expect(element.props['data-avatar']).toBe('vega')
-    expect(image).toBeDefined()
-    expect(image?.type).toBe('img')
-    expect(image?.props.src).toBe(portraitSrcForKind('vega'))
-    expect(image?.props.src).toMatch(/^data:image\/webp;base64,/)
-    expect(vectorPortrait).toBeUndefined()
+    const image = element.querySelector('img[data-agent-portrait-image]')
+    expect(element.dataset.avatar).toBe('vega')
+    expect(image?.getAttribute('src')).toBe(portraitSrcForKind('vega'))
+    expect(image?.getAttribute('src')).toMatch(/^data:image\/webp;base64,/)
+    expect(element.querySelector('[data-agent-portrait]')).toBeNull()
   })
 
   it.each([
@@ -104,55 +116,37 @@ describe('ModelActivityAvatar', () => {
   ] as const)(
     'exposes %s as work-status metadata without animating the portrait',
     (inputPhase, expectedPhase, expectedState) => {
-      const element: ReactElement<Record<string, unknown> & { children?: ReactNode }> = ModelActivityAvatar({
-        agentId: 'c2',
-        activity: { model: 'gpt-5.6-luna', phase: inputPhase },
-        running: true,
-        pending: false,
+      const element = renderAvatar({
+        agentId: 'c2', activity: { model: 'gpt-5.6-luna', phase: inputPhase }, running: true, pending: false,
       })
-      expect(element.props).toMatchObject({
-        'data-avatar': 'eclipse',
-        'data-phase': expectedPhase,
-        'data-state': expectedState,
-      })
+      expect(element.dataset).toMatchObject({ avatar: 'eclipse', phase: expectedPhase, state: expectedState })
     },
   )
 
   it('renders a fixed sharp Kira image even when legacy callers request a pose', () => {
-    const element = ModelActivityAvatar({ kind: 'kira', activity: undefined,
+    const element = renderAvatar({ kind: 'kira', activity: undefined,
       running: false, pending: false, ready: true, pose: 'up', speaking: true })
-    const children = Children.toArray(element.props.children).filter(isValidElement<Record<string, unknown>>)
-    const portraits = children.filter(child => child.props['data-agent-portrait-image'] === true)
-    expect(element.props['data-avatar']).toBe('kira')
-    expect(element.props['data-avatar-pose']).toBeUndefined()
+    const portraits = element.querySelectorAll('img[data-agent-portrait-image]')
+    expect(element.dataset.avatar).toBe('kira')
+    expect(element.dataset.avatarPose).toBeUndefined()
     expect(portraits).toHaveLength(1)
-    expect(portraits[0]?.props.src).toBe(portraitSrcForKind('kira'))
-    expect(children).toHaveLength(3) // static border, single portrait, small status dot
-    expect(children.every(child => typeof child.type === 'string')).toBe(true)
+    expect(portraits[0]?.getAttribute('src')).toBe(portraitSrcForKind('kira'))
+    expect(Array.from(element.children, child => child.tagName)).toEqual(['SPAN', 'IMG', 'SPAN'])
   })
 
   it('keeps ready, pending and completed avatars alive without losing identity', () => {
-    const ready: ReactElement<Record<string, unknown> & { children?: ReactNode }> = ModelActivityAvatar({
-      kind: 'argo', activity: undefined, running: false, pending: false, ready: true,
+    const ready = renderAvatar({ kind: 'argo', activity: undefined, running: false, pending: false, ready: true })
+    const done = renderAvatar({
+      agentId: 'c1', activity: { model: 'gpt-5.6-sol', phase: 'verifying' }, running: false, pending: false,
     })
-    const done = ModelActivityAvatar({
-      agentId: 'c1',
-      activity: { model: 'gpt-5.6-sol', phase: 'verifying' },
-      running: false,
-      pending: false,
+    const pending = renderAvatar({
+      agentId: 'c2', activity: { model: 'gpt-5.6-terra', phase: 'running-tools' }, running: true, pending: true,
     })
-    const pending = ModelActivityAvatar({
-      agentId: 'c2',
-      activity: { model: 'gpt-5.6-terra', phase: 'running-tools' },
-      running: true,
-      pending: true,
-    })
-    const fallback = ModelActivityAvatar({ activity: undefined, running: true, pending: false })
-
-    expect(ready.props).toMatchObject({ 'data-avatar': 'argo', 'data-phase': 'idle', 'data-state': 'ready' })
-    expect(done.props).toMatchObject({ 'data-avatar': 'vega', 'data-phase': 'idle', 'data-state': 'done' })
-    expect(pending.props).toMatchObject({ 'data-avatar': 'eclipse', 'data-phase': 'running-tools', 'data-state': 'pending' })
-    expect(fallback.props).toMatchObject({ 'data-avatar': 'generic', 'data-phase': 'preparing' })
+    const fallback = renderAvatar({ activity: undefined, running: true, pending: false })
+    expect(ready.dataset).toMatchObject({ avatar: 'argo', phase: 'idle', state: 'ready' })
+    expect(done.dataset).toMatchObject({ avatar: 'vega', phase: 'idle', state: 'done' })
+    expect(pending.dataset).toMatchObject({ avatar: 'eclipse', phase: 'running-tools', state: 'pending' })
+    expect(fallback.dataset).toMatchObject({ avatar: 'generic', phase: 'preparing' })
   })
 })
 

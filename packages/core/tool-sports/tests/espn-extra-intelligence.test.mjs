@@ -28,6 +28,13 @@ test('rejects fabricated ID, missing competition ID, injection and unbounded par
     {...base,mode:'athlete_stats',athleteId:'https://example.com/'},
   ])assert.throws(()=>extendedEspnUrl(example),/inválido|desconocido/u)
 })
+test('rejects non-scalar identifiers before normalizing them', () => {
+  let converted = false
+  const teamId = { toString() { converted = true; return '14' } }
+  assert.throws(() => extendedEspnUrl({ ...base, mode: 'team_roster', teamId }), /inválido/u)
+  assert.equal(converted, false)
+  assert.throws(() => extendedEspnUrl({ ...base, mode: 'unsupported' }), /desconocido/u)
+})
 test('reports empty/unavailable endpoints without guessed players or stats',async()=>{
   const input={...base,mode:'athlete_eventlog'}
   const empty=await readExtendedEspn(input,async()=>({items:[],count:0}))

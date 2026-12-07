@@ -440,6 +440,19 @@ describe('BashRow terminal card', () => {
     expect(view.getByText(/"command": "ls -la"/)).toBeTruthy()
     expect(view.container.querySelector('[data-error]')?.textContent).toBe('Error: command aborted')
   })
+
+  it('expands saved Bash output when the recording has no terminal result view', () => {
+    const block = settled({
+      content: [{ type: 'text', text: 'first saved line\nsecond saved line' }],
+      resultView: null,
+    })
+    const view = render(<BashRow {...rowProps(block)} />)
+    const row = view.getByRole('button', { name: /List files/ })
+    expect(row.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(row)
+    expect(view.getByText('OUT')).toBeTruthy()
+    expect(view.getByText(/second saved line/)).toBeTruthy()
+  })
 })
 
 describe('DetailsPanel Output section', () => {

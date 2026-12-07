@@ -217,6 +217,14 @@ function encode(pages:readonly string[]):Uint8Array<ArrayBuffer>{
   for(let i=0;i<output.length;i++)binary[i]=output.charCodeAt(i)&255
   return binary
 }
+/**
+ * Render an overview and a source-detail page for visible map geometry.
+ * @param layers - Map layers to render; at least one layer must contain a feature.
+ * @param title - Title shown in the report.
+ * @param source - Source attribution printed on the detail page.
+ * @param metric - Optional metric shown with the map details.
+ * @returns A PDF blob containing the two pages.
+ */
 export function generateGeoPdf(layers:readonly GeoLayer[],title:string,source:string,metric?:string):Blob{
   if(!layers.some(l=>l.features.length))throw Error('No hay geometrías para exportar')
   return new Blob([encode([firstPage(layers,title),

@@ -13,22 +13,26 @@ import type { AvatarArtStyle } from './avatar-codex.ts'
 export function UserAvatar({ size = 36, className }: { size?: number; className?: string }) {
   const [url, setUrl] = useState<string>()
   useEffect(() => {
-    let alive = true
+    let revision = 0
     let current: string | undefined
+    const replace = (next: string | undefined) => {
+      if (current !== undefined) URL.revokeObjectURL(current)
+      current = next
+      setUrl(next)
+    }
     const reload = () => {
+      const request = ++revision
       void readAvatar().then((snapshot) => {
-        if (!alive) return
+        // A newer notification may already have replaced or deleted this photo.
+        if (request !== revision) return
         const photo = snapshot.mode === 'styled' ? snapshot.styled : snapshot.original
-        const next = photo === undefined ? undefined : URL.createObjectURL(photo)
-        setUrl(next)
-        if (current !== undefined) URL.revokeObjectURL(current)
-        current = next
-      }).catch(() => { if (alive) setUrl(undefined) })
+        replace(photo === undefined ? undefined : URL.createObjectURL(photo))
+      }).catch(() => { if (request === revision) replace(undefined) })
     }
     reload()
     const unsubscribe = subscribeAvatar(reload)
     return () => {
-      alive = false
+      revision++
       unsubscribe()
       if (current !== undefined) URL.revokeObjectURL(current)
     }
@@ -64,9 +68,11 @@ export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob
   const [offsetY, setOffsetY] = useState(0)
   const [suggested, setSuggested] = useState<Blob>()
   const [suggestedUrl, setSuggestedUrl] = useState<string>()
-  const [faceCrop, setFaceCrop] = useState<Blob>()
+  const [crop, setFaceCrop] = useState<{ source: Blob; zoom: number; image: Blob }>()
   const [faceCropUrl, setFaceCropUrl] = useState<string>()
   const [faceZoom, setFaceZoom] = useState(1)
+  // Only the crop derived from the current portrait and zoom is saveable.
+  const faceCrop = crop !== undefined && crop.source === suggested && crop.zoom === faceZoom ? crop.image : undefined
   const refresh = async () => { setStored(await readAvatar()) }
   useEffect(() => {
     void refresh().catch(() => { setError('No se pudo abrir el almacenamiento local de fotos.') })
@@ -88,7 +94,7 @@ export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob
     if (suggested === undefined) { setFaceCrop(undefined); return }
     let active = true
     void createFaceAvatar(suggested, faceZoom).then((cropped) => {
-      if (active) setFaceCrop(cropped)
+      if (active) setFaceCrop({ source: suggested, zoom: faceZoom, image: cropped })
     }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : 'No se pudo recortar la cara.')
     })
@@ -254,12 +260,13 @@ export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob
         <div className={css.transform}>
           <h4>Convertir foto al estilo Kira</h4>
           <p className={css.hint}>
-            Codex toma tu fotografía original como referencia. Elige un avatar de cómic cute o un retrato cinematográfico, siempre con el rostro y los hombros como protagonistas.
+            Codex toma tu fotografía original como referencia. Elige un avatar de cómic cute o un retrato cinematográfico,
+            siempre con el rostro y los hombros como protagonistas.
             No necesitas configurar un servidor local ni una clave API adicional.
             La foto original siempre se conserva.
           </p>
           <div className={css.actions}>
-            <label className={css.stylePicker}>Estilo <select aria-label="Estilo del avatar" value={artStyle} disabled={busy} onChange={event => { setArtStyle(event.currentTarget.value === 'comic' ? 'comic' : 'cinematic'); setSuggested(undefined); setFaceCrop(undefined) }}><option value="comic">Kira Team Comic</option><option value="cinematic">Cinematográfico clásico</option></select></label>
+            <label className={css.stylePicker}>Estilo <select aria-label="Estilo del avatar" value={artStyle} disabled={busy} onChange={(event) => { setArtStyle(event.currentTarget.value === 'comic' ? 'comic' : 'cinematic'); setSuggested(undefined); setFaceCrop(undefined) }}><option value="comic">Kira Team Comic</option><option value="cinematic">Cinematográfico clásico</option></select></label>
             <button type="button" className={css.primary} disabled={busy} onClick={transform}>
               {busy ? 'Generando retrato…' : artStyle === 'comic' ? 'Generar cómic' : 'Generar retrato'}
             </button>
@@ -274,7 +281,7 @@ export function AvatarPanel({ transformAvatar }: { transformAvatar: (photo: Blob
                   <span>Nuevo retrato</span>
                 </div>
                 <div className={css.previewFace}>
-                  {faceCropUrl !== undefined && <img src={faceCropUrl} alt="Recorte facial del avatar" />}
+                  {faceCrop !== undefined && faceCropUrl !== undefined && <img src={faceCropUrl} alt="Recorte facial del avatar" />}
                   <span>Avatar: solo rostro</span>
                 </div>
               </div>

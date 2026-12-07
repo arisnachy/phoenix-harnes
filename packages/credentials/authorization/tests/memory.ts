@@ -10,29 +10,36 @@ import type {
 } from '@phoenix-ai/dsh-credentials'
 
 /**
- * In-memory credentials provider for the authorization suite. Only the record
- * half is exercised — the seam's whole interest in this service is whether a
- * flow left a record behind — so the reference half answers "nothing stored".
+ * In-memory credentials provider for the authorization suite. Both reference
+ * values and opaque account records round-trip through the credential seam.
  */
 // TODO: near-duplicate of the record half of
 // packages/credentials/credentials/tests/memory.ts; fold both into a shared
 // test-support double when a third suite needs one.
 export class MemoryCredentials extends CredentialProvider {
+  private readonly values = new Map<CredentialRef, string>()
   private readonly records = new Map<CredentialKey, CredentialRecord>()
 
-  override resolve(_ref: CredentialRef): Promise<ResolvedCredential | undefined> {
-    return Promise.resolve(undefined)
+  override resolve(ref: CredentialRef): Promise<ResolvedCredential | undefined> {
+    const value = this.values.get(ref)
+    return Promise.resolve(value === undefined ? undefined : { value, source: 'file' })
   }
 
-  override describe(_ref: CredentialRef): Promise<CredentialInfo> {
-    return Promise.resolve({ configured: false, writable: true })
+  override describe(ref: CredentialRef): Promise<CredentialInfo> {
+    return Promise.resolve(this.values.has(ref)
+      ? { configured: true, source: 'file', writable: true }
+      : { configured: false, writable: true })
   }
 
-  override set(_ref: CredentialRef, _value: string): Promise<void> {
+  override set(ref: CredentialRef, value: string): Promise<void> {
+    if (value.length === 0) return Promise.reject(new Error('empty credential; use unset'))
+    this.values.set(ref, value)
+    this.ctx.emit('credentials/reference-updated', ref)
     return Promise.resolve()
   }
 
-  override unset(_ref: CredentialRef): Promise<void> {
+  override unset(ref: CredentialRef): Promise<void> {
+    if (this.values.delete(ref)) this.ctx.emit('credentials/reference-updated', ref)
     return Promise.resolve()
   }
 

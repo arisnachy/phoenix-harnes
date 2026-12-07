@@ -1,5 +1,7 @@
 # PHOENIX — community launch kit
 
+English | [中文](launch-kit.zh.md)
+
 Official repository: https://github.com/arisnachy/phoenix-harnes
 
 ## Short description

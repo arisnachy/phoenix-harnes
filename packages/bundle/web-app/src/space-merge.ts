@@ -10,6 +10,14 @@ function sheet(raw:string):Sheet|null{
     return x
   }catch{return null}
 }
+/**
+ * Three-way merge of draft fields; spreadsheets may merge independent cell changes with identical dimensions.
+ * @param base - Common draft before either edit.
+ * @param current - Latest stored draft.
+ * @param proposed - Incoming edited draft.
+ * @param kind - Artifact kind controlling whether cell-wise merging is allowed.
+ * @returns Merged draft; throws CONFLICT when changes cannot be reconciled unambiguously.
+ */
 export function mergeLibraryDraft(base:MergeDraft,current:MergeDraft,proposed:MergeDraft,kind:string):MergeDraft{
   const pick=(before:string,now:string,next:string):string=>{
     if(now===next||next===before)return now

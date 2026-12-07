@@ -79,13 +79,13 @@ packages/typert/protocol/src/*.d.ts
 packages/typert/protocol/src/*.d.ts.map
 
 # PHOENIX public distribution: local-only auth bridge state and account files
-packages/phoenix-auth-bridge/.venv/
-packages/phoenix-auth-bridge/**/__pycache__/
-packages/phoenix-auth-bridge/**/*.pyc
-packages/phoenix-auth-bridge/**/.env
-packages/phoenix-auth-bridge/**/.env.*.local
-packages/phoenix-auth-bridge/**/settings.json
-packages/phoenix-auth-bridge/**/state.db*
-packages/phoenix-auth-bridge/**/state_snapshot.json
-packages/phoenix-auth-bridge/**/state.json
-packages/phoenix-auth-bridge/**/*.bak.*
+tools/phoenix-auth-bridge/.venv/
+tools/phoenix-auth-bridge/**/__pycache__/
+tools/phoenix-auth-bridge/**/*.pyc
+tools/phoenix-auth-bridge/**/.env
+tools/phoenix-auth-bridge/**/.env.*.local
+tools/phoenix-auth-bridge/**/settings.json
+tools/phoenix-auth-bridge/**/state.db*
+tools/phoenix-auth-bridge/**/state_snapshot.json
+tools/phoenix-auth-bridge/**/state.json
+tools/phoenix-auth-bridge/**/*.bak.*

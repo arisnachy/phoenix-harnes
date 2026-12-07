@@ -1,3 +1,6 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): git blob hashes
-2026-10-24-autonomous-sports-source-intelligence.md: a193c40da29ad1972d07eec862a70889a69e544c
-2026-10-24-autonomous-sports-source-intelligence.zh.md: facc85590945b83edd475dd34ef3657ed0385a49
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-10-24-autonomous-sports-source-intelligence.md
+2026-10-24-autonomous-sports-source-intelligence.md: de7c9ed9e0d8372414012c2c033ee93ba07aa3a9
+2026-10-24-autonomous-sports-source-intelligence.zh.md: 12430d2dd86bec95738e3df3defcb5ddfcbd117a

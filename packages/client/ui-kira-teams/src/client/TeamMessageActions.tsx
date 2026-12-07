@@ -94,19 +94,26 @@ export function TeamMessageActions({
   const [open, setOpen] = useState(false)
   const [full, setFull] = useState(false)
   const [pending, setPending] = useState(false)
+  const sending = useRef(false)
   const [error, setError] = useState('')
   const historical = originMissionId !== undefined && originMissionId !== sessionId
   const groups = new Map<string, typeof reactions>()
   for (const reaction of reactions) groups.set(reaction.emoji, [...(groups.get(reaction.emoji) ?? []), reaction])
   const toggle = async (emoji: string) => {
-    if (pending) return
+    // The lazy picker's click callback can outlive this render. A ref also
+    // blocks a second click before React has committed the disabled state.
+    if (sending.current) return
+    sending.current = true
     setPending(true)
     setError('')
     try {
       await react(messageId, emoji, !reactions.some(item => item.reactorKind === 'user' && item.emoji === emoji))
       setOpen(false)
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Error') }
-    finally { setPending(false) }
+    finally {
+      sending.current = false
+      setPending(false)
+    }
   }
   if (authorKind === 'kira' && originMissionId === undefined && placement !== 'assistant-toolbar') return null
   const rootClass = placement === 'assistant-toolbar'

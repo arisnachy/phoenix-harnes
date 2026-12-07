@@ -127,7 +127,9 @@ type PluginInventoryMcpRegistryRemote = {
   searchMcpRegistry(request: { query: string; limit?: number }): Promise<PluginInventoryRemoteResult<McpRegistrySearchSnapshot>>
   mcpConnectorHubState(): Promise<PluginInventoryRemoteResult<McpConnectorHubSnapshot>>
   blenderLocalState(): Promise<PluginInventoryRemoteResult<{
-    blenderDetected: boolean; uvxDetected: boolean; addonBridgeListening: boolean
+    blenderDetected: boolean
+    uvxDetected: boolean
+    addonBridgeListening: boolean
   }>>
   xMcpState(): Promise<PluginInventoryRemoteResult<{
     clientIdConfigured: boolean
@@ -226,7 +228,7 @@ function theOddsApiClient(ctx: ClientContext): TheOddsApiClient {
   return {
     state: async () => unwrapPluginInventory('theOddsApiState', await remote().theOddsApiState()),
     configure: async apiKey => unwrapPluginInventory(
-      'configureTheOddsApi', await remote().configureTheOddsApi({apiKey}),
+      'configureTheOddsApi', await remote().configureTheOddsApi({ apiKey }),
     ),
     disconnect: async () => unwrapPluginInventory(
       'disconnectTheOddsApi', await remote().disconnectTheOddsApi(),
@@ -273,6 +275,9 @@ type PluginInventoryLocalRemote = {
   setLocalModelMode(request: { mode: PhoenixLocalModelMode }): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
   setDefaultLocalModel(request: { modelId: string }): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
   setLocalModelThinking(request: { thinking: boolean | string | null }): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
+  recalibrateLocalModelContext(request: { modelId: string }): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
+  setLocalModelContext(request: { modelId: string
+    preference: 'auto' | 'max' | number }): Promise<PluginInventoryRemoteResult<PhoenixLocalModelSnapshot>>
 }
 
 function unwrapPluginInventory<T>(operation: string, result: PluginInventoryRemoteResult<T>): T {
@@ -403,6 +408,8 @@ function localModelClient(ctx: ClientContext): PhoenixLocalModelClient {
     ),
     setMode: async mode => unwrapPluginInventory('setLocalModelMode', await remote().setLocalModelMode({ mode })),
     setThinking: async thinking => unwrapPluginInventory('setLocalModelThinking', await remote().setLocalModelThinking({ thinking })),
+    recalibrateContext: async modelId => unwrapPluginInventory('recalibrateLocalModelContext', await remote().recalibrateLocalModelContext({ modelId })),
+    setContextPreference: async (modelId, preference) => unwrapPluginInventory('setLocalModelContext', await remote().setLocalModelContext({ modelId, preference })),
     setDefaultModel: async modelId => unwrapPluginInventory(
       'setDefaultLocalModel',
       await remote().setDefaultLocalModel({ modelId }),

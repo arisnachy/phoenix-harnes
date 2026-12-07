@@ -2,6 +2,7 @@ import type { MascotPose } from '../chat/LivingMascot.tsx'
 import type { ProactivityAttentionItem } from '../contract/slots.ts'
 import type { Celebration } from './celebrations.ts'
 
+/** Mascot pose and user-facing subtitle selected for the shell welcome. */
 export interface WelcomeScene {
   readonly pose: MascotPose
   readonly subtitle: string
@@ -13,7 +14,14 @@ function titleOf(item: ProactivityAttentionItem): string {
   return title.length > 100 ? title.slice(0, 99) + '…' : title
 }
 
-/** An event-driven assistant welcome. No random scene selection, no invented work. */
+/**
+ * Select the welcome from observed events, optional celebrations, and local time.
+ * @param hour - Hour of day in the user's local time.
+ * @param attention - Reported failures, results, and upcoming work.
+ * @param celebration - Optional calendar occasion and its tone.
+ * @param blocked - Whether an outstanding condition prevents continuing.
+ * @returns The mascot pose and subtitle to display.
+ */
 export function adaptiveWelcome(hour: number, attention: readonly ProactivityAttentionItem[], celebration?: Celebration, blocked = false): WelcomeScene {
   if (blocked) return { pose: 'ready', subtitle: 'Hay una condición que revisar antes de que podamos continuar.' }
   const failure = attention.find(item => item.kind === 'failure')

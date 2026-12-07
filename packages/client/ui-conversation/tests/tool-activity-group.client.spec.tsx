@@ -202,6 +202,9 @@ function renderChat(
     const node = (owner as ChatNodeOwnerProps & { node: { kind: string } }).node
     return <div data-testid={`node-${node.kind}`}>{node.kind}</div>
   }) as unknown as ChatViewSlotProps['renderSlot']
+  const inputActions = {
+    setDraft: vi.fn(), addImages: () => true, removeImage: () => {}, pruneImages: () => {}, submit: vi.fn(),
+  }
   const props = {
     sessionId: SID,
     useSession: bindSnapshotSelector(source),
@@ -209,7 +212,7 @@ function renderChat(
     useWorkspaces: emptyWorkspaces(),
     useProjection: (() => undefined),
     useInput: bindSnapshotSelector(input),
-    inputActions: { setDraft: () => {}, addImages: () => true, removeImage: () => {}, pruneImages: () => {}, submit: () => {} },
+    inputActions,
     useStore: bindSnapshotSelector(chat),
     actions: chat.actions,
     renderSlot,
@@ -224,7 +227,7 @@ function renderChat(
     fileMentions: () => undefined,
     t,
   } as unknown as ChatViewSlotProps
-  return { ...render(<ChatView {...props} />), source }
+  return { ...render(<ChatView {...props} />), source, inputActions }
 }
 
 function expectBefore(first: HTMLElement, second: HTMLElement): void {
@@ -237,27 +240,27 @@ beforeEach(() => { localStorage.clear() })
 describe('trading and sports isolation', () => {
   const dashboard={
     mode:'paper',phase:'running',enabled:true,
-    settings:{symbols:['BTCUSDT'],interval:'15m',pollMs:60_000},
-    account:{equityUsdt:13,cashUsdt:13,totalPnlUsdt:0,totalReturnPct:0,
-      maxDrawdownPct:0,tradeCount:0,positions:[]},
+    settings:{ symbols:['BTCUSDT'],interval:'15m',pollMs:60_000 },
+    account:{ equityUsdt:13,cashUsdt:13,totalPnlUsdt:0,totalReturnPct:0,
+      maxDrawdownPct:0,tradeCount:0,positions:[] },
     signals:[],recentTrades:[],lastDecision:'hold',rationale:'No entry',
   }
   const nestedBinance=():ToolResultNode=>({
     ...settledTool('sports-code'),
     seq:3,time:3000,
-    call:{name:'Code',argsRaw:'{}'},
-    subCalls:[{...settledTool('binance-paper'),call:{name:'binance_paper_dashboard',argsRaw:'{}'},
-      content:[{type:'text',text:JSON.stringify({uiBlock:{
-        component:'trading_dashboard',version:1,props:dashboard}})}]}],
+    call:{ name:'Code',argsRaw:'{}' },
+    subCalls:[{ ...settledTool('binance-paper'),call:{ name:'binance_paper_dashboard',argsRaw:'{}' },
+      content:[{ type:'text',text:JSON.stringify({ uiBlock:{
+        component:'trading_dashboard',version:1,props:dashboard } }) }] }],
   })
   it('does not insert Binance PAPER card from incidental sports research',()=>{
     renderChat([user(1,'Investiga cuotas de la NBA y predice el ganador'),nestedBinance()])
-    expect(screen.queryByRole('region',{name:'Visor de trading Binance PAPER'})).toBeNull()
+    expect(screen.queryByRole('region',{ name:'Visor de trading Binance PAPER' })).toBeNull()
     expect(screen.queryByText('PHOENIX / TRADING INTELLIGENCE')).toBeNull()
   })
   it('retains the dashboard for a specifically requested Binance PAPER session',()=>{
     renderChat([user(1,'Muestra el panel de trading Binance PAPER'),nestedBinance()])
-    expect(screen.getByRole('region',{name:'Visor de trading Binance PAPER'})).toBeTruthy()
+    expect(screen.getByRole('region',{ name:'Visor de trading Binance PAPER' })).toBeTruthy()
   })
 })
 
@@ -453,8 +456,8 @@ describe('chat tool activity grouping', () => {
   })
 
   it('shows a compact clickable connector receipt from the tool identity alone', () => {
-    renderChat([context(1,'system'),{...settledTool(),call:{name:'mcp__magnific__show_creations',argsRaw:'{"secret":"private"}'}}])
-    const disclosure=screen.getByRole('button',{name:'Tools'})
+    renderChat([context(1,'system'),{ ...settledTool(),call:{ name:'mcp__magnific__show_creations',argsRaw:'{"secret":"private"}' } }])
+    const disclosure=screen.getByRole('button',{ name:'Tools' })
     const receipt=screen.getByTestId('tool-activity-receipt')
     expect(disclosure.contains(receipt)).toBe(true)
     expect(receipt.textContent).toBe('Magnific · show creations')
@@ -470,94 +473,95 @@ describe('chat tool activity grouping', () => {
   })
 
   it('automatically shows a game next to settled Kira prose when the model omits generative-ui',()=>{
-    const card={component:'sports_game_card',version:1,props:{
+    const card={ component:'sports_game_card',version:1,props:{
       title:'Rays @ Brewers',when:'8:00 p. m. Santo Domingo',venue:'Estadio confirmado',
-      home:{label:'Brewers'},away:{label:'Rays'},source:'ESPN Site API',
-    }}
-    const tool={...settledTool('sports-1'),seq:3,time:3000,
-      call:{name:'sports_chat_games',argsRaw:'{"sport":"baseball","league":"mlb"}'},
-      content:[{type:'text' as const,text:JSON.stringify({uiBlocks:[card]})}]}
+      home:{ label:'Brewers' },away:{ label:'Rays' },source:'ESPN Site API',
+    } }
+    const tool={ ...settledTool('sports-1'),seq:3,time:3000,
+      call:{ name:'sports_chat_games',argsRaw:'{"sport":"baseball","league":"mlb"}' },
+      content:[{ type:'text' as const,text:JSON.stringify({ uiBlocks:[card] }) }] }
     renderChat([user(1,'Kira, muestra los juegos de hoy'),tool,assistantWithReasoning(4)])
-    const sports=screen.getByRole('region',{name:'Panel deportivo de Kira'})
+    const sports=screen.getByRole('region',{ name:'Panel deportivo de Kira' })
+    expect(sports.getAttribute('data-chat-flow-kind')).toBe('sports-evidence')
     expect(sports.querySelector('[data-generative-ui="sports_game_card"]')).toBeTruthy()
     expect(sports.textContent).toContain('Rays @ Brewers')
-    expect(screen.getAllByRole('button',{name:'Tools'})).toHaveLength(1)
+    expect(screen.getAllByRole('button',{ name:'Tools' })).toHaveLength(1)
   })
   it.each([5,6])('shows the actual %i-leg researched ticket even when Kira only says it is in a card',(count)=>{
-    const ticket={component:'sports_ticket_card',version:1,props:{
+    const ticket={ component:'sports_ticket_card',version:1,props:{
       title:'PHOENIX · Ticket deportivo',source:'ESPN Site API',
       requestedLegs:count,combinedOdds:'No disponible',
-      legs:Array.from({length:count},(_,i)=>({
-        event:'Visitante '+i+' vs Local '+i,selection:'Local '+i,
+      legs:Array.from({ length:count },(_,i)=>({
+        event:`Visitante ${i} vs Local ${i}`,selection:`Local ${i}`,
         bookmaker:'Sin casa confirmada',price:'Por verificar',
-        homeTeam:'Local '+i,awayTeam:'Visitante '+i,
-        homeLogo:'https://a.espncdn.com/home'+i+'.png',
-        rationale:'Tres enfrentamientos históricos distintos verificados '+i,
+        homeTeam:`Local ${i}`,awayTeam:`Visitante ${i}`,
+        homeLogo:`https://a.espncdn.com/home${i}.png`,
+        rationale:`Tres enfrentamientos históricos distintos verificados ${i}`,
       })),
       note:'No hay cuotas reales verificadas ni garantías de resultados.',
-    }}
-    const node={...settledTool('ticket-auto-'+count),seq:3,time:3000,
-      call:{name:'sports_chat_ticket_research_auto',argsRaw:JSON.stringify({count})},
-      content:[{type:'text' as const,text:JSON.stringify({uiBlock:ticket})}]}
-    const gameCards=Array.from({length:13},(_,i)=>({component:'sports_game_card',version:1,props:{
-      title:'Cruce '+i,when:'8:00 p. m.',home:{label:'Local '+i},
-      away:{label:'Visitante '+i},source:'ESPN Site API',
-    }}))
-    const lookup={...settledTool('ticket-follow-up-'+count),seq:4,time:4000,
-      call:{name:'sports_chat_games',argsRaw:'{}'},
-      content:[{type:'text' as const,text:JSON.stringify({uiBlocks:gameCards})}]}
-    const nodes:ConversationNode[]=[user(1,'Dame un ticket de '+count+' pronósticos'),node,lookup]
+    } }
+    const node={ ...settledTool(`ticket-auto-${count}`),seq:3,time:3000,
+      call:{ name:'sports_chat_ticket_research_auto',argsRaw:JSON.stringify({ count }) },
+      content:[{ type:'text' as const,text:JSON.stringify({ uiBlock:ticket }) }] }
+    const gameCards=Array.from({ length:13 },(_,i)=>({ component:'sports_game_card',version:1,props:{
+      title:`Cruce ${i}`,when:'8:00 p. m.',home:{ label:`Local ${i}` },
+      away:{ label:`Visitante ${i}` },source:'ESPN Site API',
+    } }))
+    const lookup={ ...settledTool(`ticket-follow-up-${count}`),seq:4,time:4000,
+      call:{ name:'sports_chat_games',argsRaw:'{}' },
+      content:[{ type:'text' as const,text:JSON.stringify({ uiBlocks:gameCards }) }] }
+    const nodes:ConversationNode[]=[user(1,`Dame un ticket de ${count} pronósticos`),node,lookup]
     if(count===5)nodes.push(assistantWithReasoning(5))
     renderChat(nodes)
-    const sports=screen.getByRole('region',{name:'Panel deportivo de Kira'})
+    const sports=screen.getByRole('region',{ name:'Panel deportivo de Kira' })
     expect(sports.querySelector('[data-generative-ui="sports_ticket_card"]')).toBeTruthy()
-    expect(sports.textContent).toContain(count+' / '+count)
-    expect(sports.textContent).toContain('Visitante '+(count-1))
+    expect(sports.textContent).toContain(`${count} / ${count}`)
+    expect(sports.textContent).toContain(`Visitante ${count - 1}`)
     expect(sports.querySelectorAll('[data-generative-ui="sports_ticket_card"] article')).toHaveLength(count)
     expect(sports.querySelectorAll('img').length).toBeGreaterThanOrEqual(count)
     expect(screen.getAllByText('Ver fundamento')).toHaveLength(count)
-    expect(screen.getByRole('button',{name:'Tools'}).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('button',{ name:'Tools' }).getAttribute('aria-expanded')).toBe('false')
   })
   it('keeps only the final investigated matchup card after exploring two candidates',()=>{
-    const card=(title:string)=>({component:'sports_espn_dashboard',version:1,props:{
+    const card=(title:string)=>({ component:'sports_espn_dashboard',version:1,props:{
       view:'event',title,subtitle:'NHL · Investigación',source:'ESPN',
       checkedAt:'2026-11-02T16:01:00Z',note:'Datos verificados',
-      sections:[{heading:'Forma reciente',kind:'metrics',items:[{label:'Local',value:'5V · 5D'}]}],
-    }})
-    const first={...settledTool('research-1'),seq:2,time:2000,
-      call:{name:'sports_chat_matchup_factors',argsRaw:'{}'},
-      content:[{type:'text' as const,text:JSON.stringify({uiBlock:card('Candidato NBA')})}]}
-    const second={...settledTool('research-2'),seq:4,time:4000,
-      call:{name:'sports_chat_predict',argsRaw:'{}'},
-      content:[{type:'text' as const,text:JSON.stringify({uiBlock:card('Final NHL')})}]}
+      sections:[{ heading:'Forma reciente',kind:'metrics',items:[{ label:'Local',value:'5V · 5D' }] }],
+    } })
+    const first={ ...settledTool('research-1'),seq:2,time:2000,
+      call:{ name:'sports_chat_matchup_factors',argsRaw:'{}' },
+      content:[{ type:'text' as const,text:JSON.stringify({ uiBlock:card('Candidato NBA') }) }] }
+    const second={ ...settledTool('research-2'),seq:4,time:4000,
+      call:{ name:'sports_chat_predict',argsRaw:'{}' },
+      content:[{ type:'text' as const,text:JSON.stringify({ uiBlock:card('Final NHL') }) }] }
     renderChat([user(1,'Investiga y dame una sola ficha deportiva final'),
       first,assistantWithReasoning(3),second,assistantWithReasoning(5)])
-    const panel=screen.getByRole('region',{name:'Panel deportivo de Kira'})
+    const panel=screen.getByRole('region',{ name:'Panel deportivo de Kira' })
     expect(panel.textContent).toContain('Final NHL')
     expect(panel.textContent).not.toContain('Candidato NBA')
   })
   it('does not replace a requested research ticket with automatic NO BET when bookmaker prices are missing',()=>{
-    const tool={...settledTool('odds-1'),seq:3,time:3000,
-      call:{name:'sports_chat_odds',argsRaw:'{"sportKey":"baseball_mlb"}'},
-      content:[{type:'text' as const,text:JSON.stringify({total:0,outcomes:[]})}]}
+    const tool={ ...settledTool('odds-1'),seq:3,time:3000,
+      call:{ name:'sports_chat_odds',argsRaw:'{"sportKey":"baseball_mlb"}' },
+      content:[{ type:'text' as const,text:JSON.stringify({ total:0,outcomes:[] }) }] }
     renderChat([user(1,'Kira, arma un ticket con cuotas reales'),tool,assistantWithReasoning(4)])
-    expect(screen.queryByRole('region',{name:'Panel deportivo de Kira'})).toBeNull()
+    expect(screen.queryByRole('region',{ name:'Panel deportivo de Kira' })).toBeNull()
   })
   it('shows research ticket following an empty odds lookup in the regular chat flow',()=>{
-    const odds={...settledTool('odds-1'),seq:2,time:2000,
-      call:{name:'sports_chat_odds',argsRaw:'{"sportKey":"soccer_mexico_ligamx"}'},
-      content:[{type:'text' as const,text:JSON.stringify({total:0,outcomes:[]})}]}
-    const ticket={component:'sports_ticket_card',version:1,props:{
+    const odds={ ...settledTool('odds-1'),seq:2,time:2000,
+      call:{ name:'sports_chat_odds',argsRaw:'{"sportKey":"soccer_mexico_ligamx"}' },
+      content:[{ type:'text' as const,text:JSON.stringify({ total:0,outcomes:[] }) }] }
+    const ticket={ component:'sports_ticket_card',version:1,props:{
       title:'PHOENIX · Ticket de pronósticos',source:'ESPN Site API',combinedOdds:'No disponible',
-      legs:[{event:'Puebla vs Atlas',selection:'Atlas',price:'Por verificar',bookmaker:'Sin casa confirmada',
-        sport:'Fútbol',league:'Liga MX',market:'1X2 · Pronóstico',rationale:'Hipótesis basada en análisis'}],
+      legs:[{ event:'Puebla vs Atlas',selection:'Atlas',price:'Por verificar',bookmaker:'Sin casa confirmada',
+        sport:'Fútbol',league:'Liga MX',market:'1X2 · Pronóstico',rationale:'Hipótesis basada en análisis' }],
       note:'SIN APUESTA REAL. No son cuotas de una casa verificada.',
-    }}
-    const researched={...settledTool('ticket-1'),seq:3,time:3000,
-      call:{name:'sports_chat_ticket_research',argsRaw:'{}'},
-      content:[{type:'text' as const,text:JSON.stringify({uiBlock:ticket})}]}
+    } }
+    const researched={ ...settledTool('ticket-1'),seq:3,time:3000,
+      call:{ name:'sports_chat_ticket_research',argsRaw:'{}' },
+      content:[{ type:'text' as const,text:JSON.stringify({ uiBlock:ticket }) }] }
     renderChat([user(1,'Kira, arma ticket de soccer'),odds,researched,assistantWithReasoning(4)])
-    const sports=screen.getByRole('region',{name:'Panel deportivo de Kira'})
+    const sports=screen.getByRole('region',{ name:'Panel deportivo de Kira' })
     expect(sports.querySelector('[data-generative-ui="sports_ticket_card"]')).toBeTruthy()
     expect(sports.textContent).toContain('Puebla vs Atlas')
     expect(sports.textContent).not.toContain('NO BET')
@@ -568,48 +572,48 @@ describe('chat tool activity grouping', () => {
     'sports_chat_nhl_investigate','sports_chat_nfl_investigate',
     'sports_chat_tennis_investigate','sports_chat_ncaa_investigate'])
   ('keeps %s rich UI visible outside collapsed Tools when Kira says the card is live',(name)=>{
-    const uiBlock={component:'sports_espn_dashboard',version:1,props:{
+    const uiBlock={ component:'sports_espn_dashboard',version:1,props:{
       view:'event',title:'EN VIVO · Encuentro comprobado',
       subtitle:'ESPN · ficha de investigación',source:'ESPN Site',
       checkedAt:'2026-11-02T19:00:00Z',
       note:'Evidencias observadas; cuotas y resultados se verifican por separado.',
-      sections:Array.from({length:10},(_,i)=>({
-        heading:'Área de investigación '+(i+1),kind:'list',
-        items:[{label:'Dato de la fuente '+i,value:'Verificado '+i}]})),
-    }}
-    const toolNode={...settledTool('sports-card-'+name),seq:3,time:3000,
-      call:{name,argsRaw:'{}'},
-      content:[{type:'text' as const,text:JSON.stringify({uiBlock})}]}
-    const assistant={...assistantWithReasoning(4),
-      blocks:[{kind:'text' as const,
-        text:'Te dejé la tarjeta en vivo en el chat; ESPN la irá actualizando.'}]}
+      sections:Array.from({ length:10 },(_,i)=>({
+        heading:`Área de investigación ${i + 1}`,kind:'list',
+        items:[{ label:`Dato de la fuente ${i}`,value:`Verificado ${i}` }] })),
+    } }
+    const toolNode={ ...settledTool('sports-card-'+name),seq:3,time:3000,
+      call:{ name,argsRaw:'{}' },
+      content:[{ type:'text' as const,text:JSON.stringify({ uiBlock }) }] }
+    const assistant={ ...assistantWithReasoning(4),
+      blocks:[{ kind:'text' as const,
+        text:'Te dejé la tarjeta en vivo en el chat; ESPN la irá actualizando.' }] }
     renderChat([user(1,'Kira, muéstrame la tarjeta deportiva en vivo'),toolNode,assistant])
-    const panel=screen.getByRole('region',{name:'Panel deportivo de Kira'})
+    const panel=screen.getByRole('region',{ name:'Panel deportivo de Kira' })
     expect(panel.querySelector('[data-generative-ui="sports_espn_dashboard"]')).toBeTruthy()
     expect(panel.textContent).toContain('EN VIVO · Encuentro comprobado')
-    expect(screen.getByRole('button',{name:'Tools'}).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('button',{ name:'Tools' }).getAttribute('aria-expanded')).toBe('false')
   })
 
 
   it('renders a fresh sports card beside each user turn instead of teleporting to an older turn',()=>{
     const make=(title:string,seq:number)=>({
-      ...settledTool('sport-'+seq),seq,time:seq*1000,
-      call:{name:'sports_chat_nfl_investigate',argsRaw:'{}'},
-      content:[{type:'text' as const,text:JSON.stringify({
-        uiBlock:{component:'sports_espn_dashboard',version:1,props:{
+      ...settledTool(`sport-${seq}`),seq,time:seq*1000,
+      call:{ name:'sports_chat_nfl_investigate',argsRaw:'{}' },
+      content:[{ type:'text' as const,text:JSON.stringify({
+        uiBlock:{ component:'sports_espn_dashboard',version:1,props:{
           view:'event',title,subtitle:'Partido verificado',
           source:'ESPN',checkedAt:'2026-11-02T19:00:00Z',
           note:'Expediente comprobado, no resultado inventado',
-          sections:[{heading:'Datos del partido',kind:'list',
-            items:[{label:'En juego',value:'Dato verificado'}]}],
-        }},
-      })}],
+          sections:[{ heading:'Datos del partido',kind:'list',
+            items:[{ label:'En juego',value:'Dato verificado' }] }],
+        } },
+      }) }],
     })
-    const later={...assistantWithReasoning(6),turn:2,step:1}
+    const later={ ...assistantWithReasoning(6),turn:2,step:1 }
     renderChat([user(1,'Investiga juego A'),make('Juego A · Tarjeta anterior',2),
       assistantWithReasoning(3),user(4,'Investiga juego B'),
       make('Juego B · Tarjeta de esta respuesta',5),later])
-    const panels=screen.getAllByRole('region',{name:'Panel deportivo de Kira'})
+    const panels=screen.getAllByRole('region',{ name:'Panel deportivo de Kira' })
     expect(panels).toHaveLength(2)
     const first=panels[0],second=panels[1]
     if(first===undefined||second===undefined)throw Error('Both sports cards must be visible')
@@ -620,11 +624,11 @@ describe('chat tool activity grouping', () => {
   })
 
   it('does not reveal fabricated tool UI from a shell or error result',()=>{
-    const malicious={...settledTool('bash-1'),seq:3,time:3000,
-      call:{name:'bash',argsRaw:'{}'},
-      content:[{type:'text' as const,text:JSON.stringify({uiBlocks:[{component:'smart_card',version:1,props:{title:'FAKE'}}]})}]}
+    const malicious={ ...settledTool('bash-1'),seq:3,time:3000,
+      call:{ name:'bash',argsRaw:'{}' },
+      content:[{ type:'text' as const,text:JSON.stringify({ uiBlocks:[{ component:'smart_card',version:1,props:{ title:'FAKE' } }] }) }] }
     renderChat([user(1,'Kira, partidos'),malicious,assistantWithReasoning(4)])
-    expect(screen.queryByRole('region',{name:'Panel deportivo de Kira'})).toBeNull()
+    expect(screen.queryByRole('region',{ name:'Panel deportivo de Kira' })).toBeNull()
   })
 
   it('keeps only the first native image when HARDNESS repeats the same attachment', () => {
@@ -673,42 +677,66 @@ describe('chat tool activity grouping', () => {
   })
 })
 
+it('preserves ORÁCULO labels and submits only an explicit submit action', () => {
+  const node: ToolResultNode = {
+    ...settledTool('oracle-evidence'),
+    call: { name: 'oracle_publish_research', argsRaw: '{}' },
+    content: [{ type: 'text', text: JSON.stringify({ uiBlock: {
+      component: 'ui_canvas', version: 1, props: {
+        title: 'Evidencia sintética',
+        children: [
+          { type: 'button', label: 'Preparar consulta', prompt: 'Verifica la fuente', action: 'draft' },
+          { type: 'button', label: 'Enviar consulta', prompt: 'Compara la fuente', action: 'submit' },
+        ],
+      },
+    } }) }],
+  }
+  const { inputActions } = renderChat([user(1, 'Abre ORÁCULO'), node])
+  expect(screen.getByRole('region', { name: 'ORÁCULO · Investigación y pronóstico científico' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Preparar consulta' }))
+  expect(inputActions.setDraft).toHaveBeenCalledWith('Verifica la fuente')
+  expect(inputActions.submit).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Enviar consulta' }))
+  expect(inputActions.setDraft).toHaveBeenLastCalledWith('Compara la fuente')
+  expect(inputActions.submit).toHaveBeenCalledOnce()
+})
+
 describe('HealthIA transcript cards are independent of model prose',()=>{
   it('displays an explicitly requested patient workspace as an interactive clinical surface',()=>{
     const node={
       ...settledTool('healthia-workspace-1'),
-      call:{name:'health_patient_workspace',argsRaw:'{}'},
-      content:[{type:'text' as const,text:JSON.stringify({
+      call:{ name:'health_patient_workspace',argsRaw:'{}' },
+      content:[{ type:'text' as const,text:JSON.stringify({
         workspace:'patient_management',patients:[],
-      })}],
+      }) }],
     }
     renderChat([user(1,'Abre gestión de pacientes de HealthIA'),node])
     expect(screen.getByText('HealthIA · Pacientes')).toBeTruthy()
-    expect(screen.getByRole('region',{name:'Tarjeta clínica de HealthIA'})).toBeTruthy()
-    expect(screen.getByRole('button',{name:'Preparar registro'})).toBeTruthy()
+    expect(screen.getByRole('region',{ name:'Tarjeta clínica de HealthIA' })).toBeTruthy()
+    expect(screen.getByRole('button',{ name:'Preparar registro' })).toBeTruthy()
     // A collapsed technical disclosure does not conceal the native card.
-    expect(screen.getByRole('button',{name:'Tools'}).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByRole('button',{ name:'Tools' }).getAttribute('aria-expanded')).toBe('false')
   })
   it('does not turn background HealthIA activation into a patient management card',()=>{
     renderChat([user(1,'Activa HealthIA para una prueba'),{
       ...settledTool('healthia-activation-1'),
-      call:{name:'healthia_activate',argsRaw:'{}'},
-      content:[{type:'text' as const,text:JSON.stringify({
+      call:{ name:'healthia_activate',argsRaw:'{}' },
+      content:[{ type:'text' as const,text:JSON.stringify({
         active:true,alreadyActive:false,patients:[],
-      })}],
+      }) }],
     }])
     expect(screen.queryByText('HealthIA · Pacientes')).toBeNull()
-    expect(screen.queryByRole('region',{name:'Tarjeta clínica de HealthIA'})).toBeNull()
+    expect(screen.queryByRole('region',{ name:'Tarjeta clínica de HealthIA' })).toBeNull()
   })
 
   it('does not manufacture a saved patient card from an unverified assistant claim',()=>{
     renderChat([user(1,'Crear paciente'),{
       ...settledTool('healthia-failed'),
-      call:{name:'health_patient_create',argsRaw:'{}'},
+      call:{ name:'health_patient_create',argsRaw:'{}' },
       isError:true,
-      content:[{type:'text',text:JSON.stringify({
-        patient:{id:'patient_7cd697bd-2bcd-4f20-a739-51a71eb95f8b',displayName:'Falso'},
-      })}],
+      content:[{ type:'text',text:JSON.stringify({
+        patient:{ id:'patient_7cd697bd-2bcd-4f20-a739-51a71eb95f8b',displayName:'Falso' },
+      }) }],
     }])
     expect(screen.queryByText('HealthIA · Perfil creado')).toBeNull()
   })

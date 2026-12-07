@@ -193,7 +193,7 @@ switch (invocation.mode) {
       patches.push(managedMcpPatch)
     }
 
-    await runProfile({
+    const { shutdown } = await runProfile({
       environment: loadLayeredEnv('dsh'),
       profile: invocation.profile,
       patchFiles: patches,
@@ -204,7 +204,7 @@ switch (invocation.mode) {
     // Phoenix Web host only: starting it for one-shot/headless profiles can
     // outlive the app and keep inherited stdout/stderr pipes open after the
     // CLI result is already complete.
-    if (invocation.profile === 'web') startPhoenixUpdateWatcher()
+    if (invocation.profile === 'web') shutdown.startBackgroundWork(startPhoenixUpdateWatcher)
     break
   }
   case 'plugin': {
