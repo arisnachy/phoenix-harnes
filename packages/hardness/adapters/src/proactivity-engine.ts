@@ -77,6 +77,8 @@ export interface ProactivityTask {
   readonly finixRequestText?: string
   /** Retry identity for a single direct Finix submission, scoped to its session. */
   readonly finixAttemptId?: string
+  /** Durable provenance from the trusted Finix delegation entry point. */
+  readonly finixHandoff?: true
   /** Distinguishes recurring Kira handoffs from direct Finix missions after restart. */
   readonly finixDelegatedInterval?: true
   /** Original interval submission receipt, independent from later mission edits. */
@@ -441,6 +443,14 @@ function parseTask(raw: unknown): ProactivityTask {
     }
     finixMissionAttempt = { id: missionReceipt.id, fingerprint: missionReceipt.fingerprint }
   }
+  const finixHandoff = raw.finixHandoff
+  if (finixHandoff !== undefined && (finixHandoff !== true
+    || (recurrence.kind !== 'once' && recurrence.kind !== 'interval')
+    || raw.createdBy !== 'user' || raw.visibility !== 'visible'
+    || raw.executionPolicy !== 'companion-local' || raw.delivery !== 'work'
+    || typeof raw.targetAgentId !== 'string' || finixRequestText !== undefined || finixMissionAttempt !== undefined)) {
+    throw new Error('invalid Finix handoff provenance')
+  }
   const finixDelegatedInterval = raw.finixDelegatedInterval
   if (finixDelegatedInterval !== undefined && (finixDelegatedInterval !== true
     || recurrence.kind !== 'interval' || raw.createdBy !== 'user' || raw.visibility !== 'visible'
@@ -497,6 +507,7 @@ function parseTask(raw: unknown): ProactivityTask {
     ...(finixRequestText === undefined ? {} : { finixRequestText: boundedNonEmpty(finixRequestText, 'Finix request text', 6000) }),
     ...(finixAttemptId === undefined ? {} : { finixAttemptId }),
     ...(finixMissionAttempt === undefined ? {} : { finixMissionAttempt }),
+    ...(finixHandoff === true ? { finixHandoff } : {}),
     ...(finixDelegatedInterval === true ? { finixDelegatedInterval } : {}),
     status: raw.status,
     history: parseHistory(raw.history),
@@ -756,6 +767,7 @@ export class ProactivityEngine {
         ...(finixRequestText === undefined ? {} : { finixRequestText }),
         ...(!direct || finixAttemptId === undefined ? {} : { finixAttemptId }),
         ...(finixMissionAttempt === undefined ? {} : { finixMissionAttempt }),
+        ...(finixHandoff ? { finixHandoff: true } : {}),
         ...(finixDelegatedInterval ? { finixDelegatedInterval: true } : {}),
         status: 'scheduled',
         history: [],
@@ -769,7 +781,11 @@ export class ProactivityEngine {
           && candidate.finixRequestText === undefined
           && candidate.title === task.title && candidate.instruction === task.instruction
           && (task.recurrence.kind === 'once'
-            ? candidate.recurrence.kind === 'once'
+            ? candidate.recurrence.kind === 'once' && (candidate.finixHandoff === true
+              // Old one-shot receipts carried this signature, not a marker.
+              // Reuse on retry, but do not assert provenance on an old row.
+              || (candidate.senderIdentity === 'auto' && candidate.attentionMode === 'result'
+                && candidate.preparationInstruction === undefined))
             : task.recurrence.kind === 'interval' && candidate.finixDelegatedInterval === true
               && candidate.recurrence.kind === 'interval' && candidate.recurrence.everyMs === task.recurrence.everyMs)
           && (candidate.status === 'scheduled' || candidate.status === 'running'

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -16,6 +16,7 @@ describe('Finix direct chat admission', () => {
   it('rejects attempts to supply a provider, external delivery, or an empty message', () => {
     expect(() => parseFinixChat({ sessionId:'session-1',instruction:'Hola',provider:'remote' })).toThrow()
     expect(() => parseFinixChat({ sessionId:'session-1',instruction:'Hola',delivery:'email' })).toThrow()
+    expect(() => parseFinixChat({ sessionId: 'session-1', instruction: 'Hola', finixHandoff: true })).toThrow()
     expect(() => parseFinixChat({ sessionId:'../x',instruction:'Hola' })).toThrow()
     expect(() => parseFinixChat({ sessionId:'session-1',instruction:' ' })).toThrow()
     expect(() => parseFinixChat({ sessionId: 'session-1', instruction: 'Hola', attemptId: '123' })).toThrow()
@@ -763,5 +764,53 @@ it('keeps private-space tasks out of the old Finix feed and does not accept a re
     expect(await engine.list()).toHaveLength(2)
   } finally {
     stop()
+  }
+})
+
+it('does not acknowledge an ordinary scheduled task as a one-time Kira handoff', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'finix-origin-receipt-'))
+  try {
+    const path = join(root, 'tasks.json')
+    const open = () => new ProactivityEngine(new JsonProactivityStore(path), { execute: async () => ({}) })
+    const engine = open()
+    const targetAgentId = 'kira-exact'
+    const args = { title: 'Revisar evidencia sintética', instruction: 'Lee la nota sintética' }
+    const ordinary = await engine.create({
+      ...args, runAt: new Date(Date.now() + 3600_000).toISOString(), createdBy: 'user',
+      targetAgentId, delivery: 'work', executionPolicy: 'companion-local', senderIdentity: 'harness',
+    }, { browserAdmission: 'create' })
+    const context = { agent: { id: targetAgentId }, signal: new AbortController().signal } as never
+    const handoff = await createFinixDelegateTool(engine).execute(args, context) as { id: string }
+    expect(handoff.id).not.toBe(ordinary.id)
+    const restarted = open()
+    expect(await restarted.get(ordinary.id)).not.toHaveProperty('finixHandoff')
+    expect(await restarted.get(handoff.id)).toMatchObject({
+      finixHandoff: true, targetAgentId, status: 'scheduled', recurrence: { kind: 'once' },
+    })
+    expect(await createFinixDelegateTool(restarted).execute(args, context)).toEqual(handoff)
+    expect(await restarted.list()).toHaveLength(2)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+
+it('still recognizes a retry of a legacy Kira one-shot without asserting its provenance', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'finix-legacy-origin-'))
+  try {
+    const path = join(root, 'tasks.json')
+    const open = () => new ProactivityEngine(new JsonProactivityStore(path), { execute: async () => ({}) })
+    const context = { agent: { id: 'legacy-kira' }, signal: new AbortController().signal } as never
+    const args = { title: 'Revisión', instruction: 'Revisa el dato sintético' }
+    const saved = await createFinixDelegateTool(open()).execute(args, context) as { id: string }
+    const ledger = await readFile(path, 'utf8')
+    expect(ledger).toMatch(/"finixHandoff":\s*true/u)
+    await writeFile(path, ledger.replace(/"finixHandoff":\s*true,?/u, ''), 'utf8')
+    const restarted = open()
+    expect(await createFinixDelegateTool(restarted).execute(args, context)).toEqual(saved)
+    expect(await restarted.get(saved.id)).not.toHaveProperty('finixHandoff')
+    expect(await restarted.list()).toHaveLength(1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
