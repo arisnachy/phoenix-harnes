@@ -62,6 +62,8 @@ export function parsePrivateFinixFeed(value: unknown): FinixFeed {
 export class FinixPendingSendError extends Error {}
 
 interface FinixChannel {
+  voiceAvailable?(workspaceId: string, signal: AbortSignal): Promise<boolean>
+  play?(workspaceId: string, messageId: string, signal: AbortSignal): Promise<boolean>
   available(workspaceId: string, signal: AbortSignal): Promise<boolean>
   feed(workspaceId: string, signal: AbortSignal): Promise<FinixFeed>
   send(workspaceId: string, text: string, attempt: string, signal: AbortSignal): Promise<string>
@@ -73,8 +75,8 @@ interface FinixChannel {
  */
 export function connectPrivateFinix(connection: () => Pick<ConnectionHandle, 'rpc'> | undefined): FinixChannel {
   const request = async (
-    endpoint: 'availability' | 'feed' | 'send', workspaceId: string, signal: AbortSignal,
-    message?: { readonly text: string; readonly attempt: string },
+    endpoint: 'availability' | 'feed' | 'send' | 'voice-availability' | 'speak', workspaceId: string, signal: AbortSignal,
+    message?: { readonly text: string; readonly attempt: string } | { readonly messageId: string },
   ): Promise<unknown> => {
     signal.throwIfAborted()
     if (!uuid.test(workspaceId)) throw new Error('Elige un espacio para Finix.')
@@ -93,6 +95,19 @@ export function connectPrivateFinix(connection: () => Pick<ConnectionHandle, 'rp
   }
 
   return {
+    async voiceAvailable(workspaceId, signal) {
+      try {
+        const value = await request('voice-availability', workspaceId, signal)
+        return record(value) && Object.keys(value).length === 1 && value.available === true
+      } catch {
+        return false
+      }
+    },
+    async play(workspaceId, messageId, signal) {
+      if (!textWithin(messageId, 128)) return false
+      const value = await request('speak', workspaceId, signal, { messageId })
+      return record(value) && Object.keys(value).length === 1 && value.played === true
+    },
     async available(workspaceId, signal) {
       try {
         const value = await request('availability', workspaceId, signal)

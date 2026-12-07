@@ -10,7 +10,10 @@ import { createFinixPrivateChat } from '../src/finix-private-chat.ts'
 const workspaceId = WorkspaceId('13db67e1-bccf-4adb-9125-c87c8ba34832')
 const attempt = '3'.repeat(32)
 
-async function fixture() {
+async function fixture(voice?: {
+  available: () => Promise<boolean>
+  play: (answer: string, signal: AbortSignal, allows: () => boolean) => Promise<boolean>
+}) {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   const session = ctx.sessions.create(SessionId('synthetic-finix-composition'), { meta: { cwd: '/synthetic' } })
@@ -23,7 +26,7 @@ async function fixture() {
   const open = vi.fn(async (_id: typeof workspaceId) => agent)
   const flush = vi.fn(async (_session: Session) => {})
   ctx.on('session/flush', flush)
-  const chat = createFinixPrivateChat(ctx, { open })
+  const chat = createFinixPrivateChat(ctx, { open }, voice)
   return { ctx, session, agent, chat, open, followup, flush, queued, signal: new AbortController().signal }
 }
 
@@ -126,6 +129,41 @@ it('checks availability without opening a session or queuing work', async () => 
     expect(f.open).not.toHaveBeenCalled()
     expect(f.followup).not.toHaveBeenCalled()
     expect(f.flush).not.toHaveBeenCalled()
+  } finally {
+    await f.ctx.fiber.dispose()
+  }
+})
+
+
+it('plays only an authorized, completed private reply selected by its receipt ID', async () => {
+  const available = vi.fn(async () => true)
+  const play = vi.fn(async (_answer: string, _signal: AbortSignal, allowed: () => boolean) => allowed())
+  const f = await fixture({ available, play })
+  try {
+    const allow = (id: typeof workspaceId) => id === workspaceId
+    expect(await f.chat('voice-availability', { workspaceId }, f.signal, allow))
+      .toEqual({ ok: true, value: { available: true } })
+    expect(f.open).not.toHaveBeenCalled()
+    const submit = await f.chat('send', { workspaceId, text: 'No leas mi solicitud', attempt }, f.signal, allow)
+    expect(submit.ok).toBe(true)
+    const [message] = f.queued.splice(0)
+    if (message === undefined) throw new Error('Synthetic prompt was not admitted')
+    const selected = { workspaceId, messageId: message.id }
+    await expect(f.chat('speak', { ...selected, text: 'Texto ajeno' }, f.signal, allow))
+      .resolves.toMatchObject({ ok: false, error: { code: 'bad-request' } })
+    await expect(f.chat('speak', selected, f.signal, () => false))
+      .resolves.toMatchObject({ ok: false, error: { code: 'workspace-not-found' } })
+    f.session.append('turn/start', { turn: 1 })
+    f.session.append('user/message', message, { surfaceOp: 'append' })
+    f.session.append('assistant/message', {
+      turn: 1, step: 1,
+      message: createAssistantMessage({ content: [{ type: 'text', text: 'Resultado privado confirmado.' }], source: { provider: 'phoenix-local', model: 'synthetic' } }),
+    }, { surfaceOp: 'append' })
+    expect(await f.chat('speak', selected, f.signal, allow)).toMatchObject({ ok: true, value: { played: false } })
+    expect(play).not.toHaveBeenCalled()
+    f.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    expect(await f.chat('speak', selected, f.signal, allow)).toEqual({ ok: true, value: { played: true } })
+    expect(play).toHaveBeenCalledExactlyOnceWith('Resultado privado confirmado.', f.signal, expect.any(Function))
   } finally {
     await f.ctx.fiber.dispose()
   }

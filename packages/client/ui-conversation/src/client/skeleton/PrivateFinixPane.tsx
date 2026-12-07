@@ -1,6 +1,7 @@
 /** Independent Finix text pane. The regular conversation and mission pane stay separate. */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { FinixPendingSendError, type connectPrivateFinix } from '../input/finix-private-channel.ts'
+import { getVoiceAssistantSnapshot } from '../voice.ts'
 import css from './PrivateFinixPane.module.css'
 
 type Channel = ReturnType<typeof connectPrivateFinix>
@@ -27,6 +28,47 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
   const [receipt, setReceipt] = useState<{ readonly id?: string; readonly failed?: true; readonly busy?: true }>()
   const pending = useRef<{ readonly text: string; readonly id: string }>()
   const activeSend = useRef<AbortController>()
+  const [voiceAvailable, setVoiceAvailable] = useState(false)
+  const [audio, setAudio] = useState<{ id: string; playing: boolean }>()
+  const activeAudio = useRef<AbortController>()
+  const canPlay = visible && open && available && !feedFailed
+  useLayoutEffect(() => {
+    setAudio(undefined)
+    setVoiceAvailable(false)
+    return () => {
+      const playing = activeAudio.current
+      activeAudio.current = undefined
+      playing?.abort()
+    }
+  }, [channel, workspaceId, canPlay])
+  useEffect(() => {
+    if (!canPlay || channel.voiceAvailable === undefined || channel.play === undefined) return
+    const controller = new AbortController()
+    void channel.voiceAvailable(workspaceId, controller.signal).then(supported => {
+      if (!controller.signal.aborted) setVoiceAvailable(supported)
+    }, () => {})
+    return () => controller.abort()
+  }, [canPlay, channel, workspaceId])
+  const playReply = async (id: string): Promise<void> => {
+    if (!canPlay || !voiceAvailable || channel.play === undefined || activeAudio.current !== undefined) return
+    const controller = new AbortController()
+    activeAudio.current = controller
+    setAudio({ id, playing: true })
+    try {
+      const played = !getVoiceAssistantSnapshot().active && await channel.play(workspaceId, id, controller.signal)
+      if (!controller.signal.aborted) setAudio(played ? undefined : { id, playing: false })
+    } catch {
+      if (!controller.signal.aborted) setAudio({ id, playing: false })
+    } finally {
+      if (activeAudio.current === controller) activeAudio.current = undefined
+    }
+  }
+  const stopAudio = (): void => {
+    activeAudio.current?.abort()
+    activeAudio.current = undefined
+    setAudio(undefined)
+  }
+
 
   useEffect(() => {
     if (!visible) return
@@ -110,6 +152,15 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
         <p>{row.text}</p>
         {row.answer !== undefined && <p>{row.answer}</p>}
         <small>{statusText[row.status]}</small>
+        {voiceAvailable && row.status === 'completed' && row.answer !== undefined && (
+          audio?.id === row.id && audio.playing
+            ? <button type="button" onClick={stopAudio}>Detener voz de Finix</button>
+            : <button type="button" disabled={audio?.playing === true} onClick={() => { void playReply(row.id) }}>
+                Escuchar respuesta con Kokoro
+              </button>
+        )}
+        {audio?.id === row.id && !audio.playing && <p role="status">Kokoro no pudo reproducir esta respuesta.</p>}
+
       </article>)}
     </div>
     <form onSubmit={event => { event.preventDefault(); void send() }}>
