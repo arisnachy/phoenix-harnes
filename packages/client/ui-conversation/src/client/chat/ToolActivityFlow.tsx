@@ -146,8 +146,10 @@ function isActionableConnectorRecovery(node: OrderedChatNode): boolean {
     .map(block => block.type === 'text' ? block.text : '')
     .join('')
   try {
-    const parsed = JSON.parse(text) as { kind?: unknown; connectors?: unknown }
-    if (parsed.kind !== 'connector_list' || !Array.isArray(parsed.connectors)) return false
+    const parsed = JSON.parse(text) as { kind?: unknown; requested_target?: unknown; connectors?: unknown }
+    if (parsed.kind !== 'connector_list' || typeof parsed.requested_target !== 'string'
+      || parsed.requested_target.trim().toLowerCase() === 'mcp' || !Array.isArray(parsed.connectors)) return false
+    if (parsed.connectors.some(value => value?.relevant === true && value?.recommended_action === 'use')) return false
     return parsed.connectors.some((value) => {
       if (typeof value !== 'object' || value === null) return false
       const candidate = value as { recommended_action?: unknown; relevant?: unknown }

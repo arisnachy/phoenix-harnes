@@ -17,7 +17,7 @@
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js'
-import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
+import { CallToolResultSchema, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
 import type { Context } from '@phoenix-ai/cordis'
 import { MAX_TIMER_DELAY_MS } from '@phoenix-ai/dsh-timeout'
 import { createTransport, type TransportOptions } from './transport.ts'
@@ -150,6 +150,8 @@ export interface ConnectionHandle {
    * whether a failed startup is fatal via `failOnStartupError`.
    */
   ready: Promise<ConnectionOutcome>
+  /** Call a Host-owned Microsoft device authorization operation on the live child. */
+  microsoftAuth(name: 'microsoft_status' | 'microsoft_login_start' | 'microsoft_login_complete' | 'microsoft_profile' | 'microsoft_disconnect', args?: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>
   /**
    * Stop reconnection, close the live client, wait for the in-flight attempt
    * and queued tool syncs to quiesce, then unregister every tool this server
@@ -464,6 +466,16 @@ export function startConnection(
   return {
     reconnect,
     ready,
+    async microsoftAuth(name, args = {}, signal) {
+      if (client === undefined) throw new Error('Microsoft connector is not running. Retry authorization.')
+      const result = await client.request({ method: 'tools/call', params: { name, arguments: args } }, CallToolResultSchema,
+        { timeout: 30_000, ...(signal === undefined ? {} : { signal }) })
+      const content = result.content[0]
+      if (result.isError || content?.type !== 'text') throw new Error(content?.type === 'text' ? content.text : 'Microsoft authorization failed')
+      const data: unknown = JSON.parse(content.text)
+      if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid Microsoft authorization response')
+      return data as Record<string, unknown>
+    },
     async dispose(): Promise<void> {
       disposed = true
       if (reconnectTimer !== undefined) {
