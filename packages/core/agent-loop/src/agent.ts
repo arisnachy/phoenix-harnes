@@ -1118,7 +1118,8 @@ export class ReactLoopAgent implements Agent {
       const capacity = localContext?.localToolCapacity
       // Only the freshly prepared route may authorize eager presentation. Keep
       // the ordinary deferred assembly if no calibrated profile is available.
-      if (!capabilityOverview && capacity !== undefined && localContext !== undefined && tools.some(tool => tool.name === 'tool_search')) {
+      let admittedEagerCatalog = false
+      if (capacity !== undefined && localContext !== undefined && tools.some(tool => tool.name === 'tool_search')) {
         const inventory = tokenInputInventory(system, [], boundaryMessages)
         const window = localContext.contextWindow
         const output = Math.min(config.maxTokens ?? 2048, Math.max(1, Math.floor(window / 4)))
@@ -1135,9 +1136,10 @@ export class ReactLoopAgent implements Agent {
           })
           signal.throwIfAborted()
           tools = assembly.tools
+          admittedEagerCatalog = tools.some(tool => tool.name !== 'tool_search' && tool.name !== 'system_runtime_inspect')
         }
       }
-      if (tools.some(tool => tool.name === 'tool_search') && capabilityOverview) {
+      if (tools.some(tool => tool.name === 'tool_search') && capabilityOverview && !admittedEagerCatalog) {
         tools = tools.filter(tool => tool.name === 'tool_search' || tool.name === 'system_runtime_inspect')
         assembly = { ...assembly, tools }
       }
