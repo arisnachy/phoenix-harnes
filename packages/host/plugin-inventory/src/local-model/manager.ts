@@ -198,7 +198,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
     // Coalesce only pending inspections. A subsequent turn must be able to
     // observe changed allocation, and an old selection must not replace it.
     const epoch = ++this.ollamaObservationEpoch
-    const installedDigest = this.ollamaInstalledDigests.get(comparableOllamaTag(tag))
+    const installedDigest = this.current.ollamaInstalledModelIds?.includes(selectedId) === true
+      ? this.ollamaInstalledDigests.get(comparableOllamaTag(tag)) : undefined
     const observedModel = async () => installedDigest === undefined
       ? inspect.call(this.dependencies, tag, selected?.sizeBytes ?? 0)
       : inspect.call(this.dependencies, tag, selected?.sizeBytes ?? 0, installedDigest)
@@ -290,14 +291,22 @@ class RuntimeManager implements LocalModelRuntimeManager {
       // Duplicate aliases without one consistent digest aren't evidence.
       observed.set(key, !observed.has(key) || observed.get(key) === current ? current : undefined)
     }
-    for (const key of this.ollamaInstalledDigests.keys()) {
-      if (!observed.has(key)) this.ollamaInstalledDigests.delete(key)
-    }
+    // Inventory is bounded and can omit a tag. Keep the last known digest
+    // for later comparison, not as evidence that a missing model is installed.
     for (const [key, digest] of observed) {
       if (digest === undefined) continue
       const previous = this.ollamaInstalledDigests.get(key)
       if (previous !== undefined && previous !== digest) forgetNativePromptCalibration(key)
+      this.ollamaInstalledDigests.delete(key)
       this.ollamaInstalledDigests.set(key, digest)
+    }
+    while (this.ollamaInstalledDigests.size > 128) {
+      const oldest = this.ollamaInstalledDigests.keys().next().value
+      if (oldest === undefined) break
+      this.ollamaInstalledDigests.delete(oldest)
+      // Calibration without its digest baseline cannot survive a future
+      // replacement of this tag safely.
+      forgetNativePromptCalibration(oldest)
     }
   }
 

@@ -661,6 +661,35 @@ describe('LocalModelRuntimeManager', () => {
     }
   })
 
+  it('checks replacement digests even after an incomplete inventory omits the tag', async () => {
+    const tag = 'synthetic-catalog-gap:latest'
+    const id = `ollama:${tag}`
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const row = { tag, sizeBytes: 1_000, estimatedRamBytes: 2_000, contextWindow: 4_096, maxTokens: 256 }
+    let digest: string | undefined = 'a'.repeat(64)
+    dependencies.listOllamaModels = vi.fn(async () => digest === undefined ? [] : [{ ...row, installedDigest: digest }])
+    dependencies.inspectOllamaModel = vi.fn(async () => undefined)
+    let now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      const manager = await createLocalModelRuntimeManager(dependencies)
+      await manager.refreshCatalog()
+      observeNativePromptTokens(tag, 3_500, 2_000)
+      digest = undefined
+      now += 16_000
+      await manager.refreshCatalog()
+      expect(estimateNativePromptTokens(tag, 3_500)).toBeGreaterThan(1_000)
+      await manager.refreshSelectedOllamaContext()
+      expect(dependencies.inspectOllamaModel).toHaveBeenCalledExactlyOnceWith(tag, expect.any(Number))
+      digest = 'b'.repeat(64)
+      now += 16_000
+      await manager.refreshCatalog()
+      expect(estimateNativePromptTokens(tag, 3_500)).toBe(1_000)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('only permanently deletes Ollama files through the separate method', async () => {
     const tag = 'gemma4:e2b'
     const id = `ollama:${tag}`
