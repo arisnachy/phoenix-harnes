@@ -1237,10 +1237,24 @@ describe('local capability prompt hydration', () => {
     expect(goalActive).not.toContain(team.text)
     const codeOnly = renderLocalHarnessPrompt({ ...assembly, tools: [{ name: 'run_code', description: 'Code', parameters: {} }] })
     expect(codeOnly).toContain(sdk)
-    const wideAssembly = { ...assembly, sections: [{ name: 'custom:policy', text: 'Preserve approval.' }, { name: 'tools:sdk', text: 'full SDK '.repeat(500) }] }
+    const fullReality = '<phoenix_reality_operating_protocol>\nDistinguish present facts from historical observations.\n'
+      + 'Never reuse a prior turn’s date as today. Verify the date and weekday together.\n</phoenix_reality_operating_protocol>'
+    const wideAssembly = { ...assembly, sections: [
+      { name: 'custom:policy', text: 'Preserve approval.' },
+      { name: 'hardness:reality-operating-protocol', text: fullReality },
+      { name: 'tools:sdk', text: 'full SDK '.repeat(500) },
+    ] }
     const wide = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 204_800, 2048, 'realiza una investigación', false)
     expect(wide).toContain('Preserve approval.')
     expect(wide).toContain('tool_search')
+    expect(wide).toContain(fullReality)
+    const longHistory = [createUserMessage({
+      content: [{ type: 'text', text: 'synthetic history '.repeat(9_000) }], source: { kind: 'user' },
+    })]
+    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, longHistory, 32_768, 2048, 'continúa el informe', false))
+      .not.toContain(fullReality)
+    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 65_536, 2048, 'qué herramientas tienes', false))
+      .toContain('Registration alone does not prove account access')
     expect(wide).not.toContain('full SDK '.repeat(500))
     expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 8_192, 2048, 'realiza una investigación', false)).not.toContain('full SDK '.repeat(500))
     expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).not.toContain('full SDK '.repeat(500))
