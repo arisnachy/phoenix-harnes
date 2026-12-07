@@ -483,7 +483,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (model?.backend !== 'ollama' || model.id !== modelId) return outcome('not-ollama')
       const ceiling = model.recoveryContextWindow ?? model.contextWindow
       if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling) return outcome('outside-context-ceiling')
-      const preferredFloor = Math.min(32_768, ceiling)
+      const preferredFloor = Math.min(65_536, ceiling)
       const target = Math.min(ceiling, Math.max(preferredFloor, model.contextWindow, Math.ceil(minimum / 4096) * 4096))
       if (model.contextWindow >= target && (model.residentContextWindow ?? 0) >= target) return outcome('already-resident', 'confirmed')
       if (this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return outcome('metadata-unavailable')
