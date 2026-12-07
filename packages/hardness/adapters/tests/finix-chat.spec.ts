@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { JsonProactivityStore, MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
 import { createFinixDelegateTool } from '../src/proactivity-tools.ts'
 import { parseFinixChat } from '../src/proactivity-rpc-input.ts'
-import { installProactivityRuntime } from '../src/proactivity-runtime.ts'
+import { finixConversationContext, installProactivityRuntime } from '../src/proactivity-runtime.ts'
 describe('Finix direct chat admission', () => {
   it('targets the actual conversation, using the host clock and local route', () => {
     expect(parseFinixChat({ sessionId:'session-1',instruction:'Hola' },0)).toMatchObject({
@@ -22,6 +22,30 @@ describe('Finix direct chat admission', () => {
     expect(parseFinixChat({ sessionId: 'session-1', instruction: 'misión: revisar', attemptId: 'a'.repeat(32) }))
       .toHaveProperty('finixAttemptId', 'a'.repeat(32))
   })
+})
+
+it('keeps completed Kira handoffs and same-clock later turns out of Finix chat context', async () => {
+  const now = new Date('2026-09-13T15:00:00.000Z')
+  const engine = new ProactivityEngine(new MemoryProactivityStore(), {
+    execute: async ({ instruction }) => ({ summary: 'Synthetic result: ' + instruction }),
+  }, { now: () => now })
+  const sessionId = 'local-finix-context'
+  const direct = (instruction: string, session = sessionId) => engine.create(
+    parseFinixChat({ sessionId: session, instruction }, now.getTime()), { browserAdmission: 'finix-chat' },
+  )
+  await direct('Earlier direct message')
+  const handoff = await engine.create(
+    parseFinixChat({ sessionId, instruction: 'Kira synthetic handoff' }, now.getTime()),
+    { reuseActiveFinixHandoff: true },
+  )
+  await direct('Different session message', 'other-finix-context')
+  const current = await direct('Current message')
+  await direct('Later direct message')
+  await engine.runDue(now)
+  const context = finixConversationContext(engine.peek({ now }), current)
+  expect(context).toContain('Synthetic result: Earlier direct message')
+  expect(context).not.toMatch(/Kira synthetic|Different session|Current message|Later direct/)
+  expect(finixConversationContext(engine.peek({ now }), handoff)).toBe('')
 })
 
 it('creates an explicit persistent local mission without widening permissions', () => {
