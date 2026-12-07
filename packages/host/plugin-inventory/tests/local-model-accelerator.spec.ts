@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { allNvidiaDevicesHot, localAcceleratorOrder, probeLocalAccelerators, windowsAcceleratorProbePaths } from '../src/local-model/accelerator.js'
+import { allNvidiaDevicesHot, localAcceleratorOrder, probeLocalAccelerators, windowsAcceleratorProbePaths, measureWindowsCudaFreeBytes } from '../src/local-model/accelerator.js'
 
+import { createLocalModelPaths } from '../src/local-model/paths.js'
 describe('local accelerator policy', () => {
   it('prioritizes CUDA only when device telemetry is present', () => {
     expect(localAcceleratorOrder('NVIDIA GeForce RTX 3060', true)).toEqual(['cuda', 'vulkan'])
@@ -59,4 +60,31 @@ it('looks only in absolute local Windows system locations for probe executables'
     ],
   })
   expect(windowsAcceleratorProbePaths('D:Windows', '\\\\remote\\share')).toEqual({ powershell: undefined, nvidia: [] })
+})
+
+describe('dedicated VRAM launch admission', () => {
+  const paths = createLocalModelPaths('C:/Phoenix/local', 'win32')
+  const cuda = 'C:/Phoenix/local/runtimes/b10964-cuda/llama-server.exe'
+
+  it('only gives memory credit to the exact managed CUDA executable', async () => {
+    const query = vi.fn(async () => '8192')
+    await expect(measureWindowsCudaFreeBytes(paths, 'C:/Other/runtimes/b10964-cuda/llama-server.exe', query)).resolves.toBeUndefined()
+    await expect(measureWindowsCudaFreeBytes(paths, 'C:/Phoenix/local/runtimes/b10964-vulkan/llama-server.exe', query)).resolves.toBeUndefined()
+    await expect(measureWindowsCudaFreeBytes(paths, 'b10964-cuda/llama-server.exe', query)).resolves.toBeUndefined()
+    expect(query).not.toHaveBeenCalled()
+    await expect(measureWindowsCudaFreeBytes(paths, cuda, query)).resolves.toBe(8 * 1024 ** 3)
+    expect(query).toHaveBeenCalledExactlyOnceWith('memory.free')
+  })
+
+  it.each(['8192\n4096', 'N/A', '8192 MiB', '0', '9007199254740992', ''])(
+    'does not use ambiguous or invalid free VRAM data (%j)',
+    async value => {
+      await expect(measureWindowsCudaFreeBytes(paths, cuda, async () => value)).resolves.toBeUndefined()
+    },
+  )
+
+  it('keeps the RAM gate if the trusted NVIDIA query fails', async () => {
+    const query = async (): Promise<string> => { throw new Error('telemetry unavailable') }
+    await expect(measureWindowsCudaFreeBytes(paths, cuda, query)).resolves.toBeUndefined()
+  })
 })

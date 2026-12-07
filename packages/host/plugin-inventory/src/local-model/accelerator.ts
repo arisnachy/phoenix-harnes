@@ -124,6 +124,47 @@ export function windowsAcceleratorProbePaths(systemRoot?: string, programFiles?:
   }
 }
 
+type NvidiaMetric = 'temperature.gpu' | 'memory.free'
+
+function installedWindowsProbes(): ReturnType<typeof windowsAcceleratorProbePaths> {
+  return windowsAcceleratorProbePaths(process.env['SystemRoot'], process.env['ProgramW6432'] ?? process.env['ProgramFiles'])
+}
+
+async function readInstalledNvidiaMetric(metric: NvidiaMetric): Promise<string> {
+  for (const executable of installedWindowsProbes().nvidia) {
+    if (!await exists(executable)) continue
+    try {
+      return (await run(executable, ['--query-gpu=' + metric, '--format=csv,noheader,nounits'],
+        { windowsHide: true, timeout: 5000, maxBuffer: 32768 })).stdout
+    } catch { /* try the other system-installed location */ }
+  }
+  return ''
+}
+
+/**
+ * Credit only measured dedicated memory for the pinned managed CUDA executable.
+ * @param paths - Phoenix-managed runtime paths.
+ * @param executable - Candidate that the launch admission is evaluating.
+ * @param query - System-installed NVIDIA telemetry reader.
+ * @returns Free bytes when one dedicated device is measured unambiguously.
+ */
+export async function measureWindowsCudaFreeBytes(
+  paths: LocalModelPaths, executable: string, query = readInstalledNvidiaMetric,
+): Promise<number | undefined> {
+  const win = path.win32
+  if (paths.platform !== 'win32' || !win.isAbsolute(executable)) return undefined
+  const expected = win.join(paths.runtimesDir, 'b10964-cuda', 'llama-server.exe')
+  if (win.normalize(executable).toLowerCase() !== expected.toLowerCase()) return undefined
+  let output: string
+  try { output = await query('memory.free') } catch { return undefined }
+  const freeMiB = output.trim()
+  // Any second device, unavailable metric, or non-numeric output is
+  // ambiguous: do not add its memory to the host RAM budget.
+  if (!/^\d+$/u.test(freeMiB)) return undefined
+  const bytes = Number(freeMiB) * 1024 ** 2
+  return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined
+}
+
 /** Prepare an isolated, pinned GPU runtime without changing the CPU installation.
  * @param paths - Phoenix-managed storage paths.
  * @returns A device-probed executable or undefined for CPU fallback.
@@ -133,21 +174,12 @@ export async function prepareWindowsVulkan(paths: LocalModelPaths): Promise<stri
   if (process.platform !== 'win32' || process.arch !== 'x64' || preference === 'cpu') return undefined
   // Do not resolve these executables from the project working directory or
   // PATH. The probe must not execute binaries supplied by a workspace.
-  const probes = windowsAcceleratorProbePaths(process.env['SystemRoot'], process.env['ProgramW6432'] ?? process.env['ProgramFiles'])
+  const probes = installedWindowsProbes()
   const candidates = await probeLocalAccelerators(
     async () => probes.powershell === undefined ? '' : (await run(probes.powershell,
       ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name'],
       { windowsHide: true, timeout: 8000, maxBuffer: 32768 })).stdout,
-    async () => {
-      for (const executable of probes.nvidia) {
-        if (!await exists(executable)) continue
-        try {
-          return (await run(executable, ['--query-gpu=temperature.gpu', '--format=csv,noheader,nounits'],
-            { windowsHide: true, timeout: 5000, maxBuffer: 32768 })).stdout
-        } catch { /* try the other system-installed location */ }
-      }
-      return ''
-    },
+    () => readInstalledNvidiaMetric('temperature.gpu'),
     preference,
   )
   for (const backend of candidates) {
