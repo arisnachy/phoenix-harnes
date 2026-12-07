@@ -383,6 +383,11 @@ export function createProactivityExecutor(
       if (companion && (!subagents?.getProvider('spawn')?.capabilities.toolFilter || !subagents.getProvider('spawn')?.capabilities.persona)) throw new ProactivityDeferredError('local companion requires tool filtering and persona support')
       const lease = await acquireExecutionAgent(agents, input.task.targetAgentId, config, input.signal)
       const parent = lease.agent
+      const yieldBackgroundCompanion = (): void => {
+        if (companion && input.task.finixRequestText === undefined && parent.status === 'running') {
+          throw new ProactivityDeferredError('Finix background work is waiting for its originating session to be idle')
+        }
+      }
       const missionStillActive = (): boolean => input.task.missionScope === undefined
         || scheduledMissionScopeActive(parent.session, input.task.missionScope)
       const skipped = (): ProactivityExecutionResult => ({
@@ -449,6 +454,7 @@ export function createProactivityExecutor(
           throw new ProactivityDeferredError(`private-work provider is not available: ${config.privateWorkProvider}`)
         }
         if (!missionStillActive()) return skipped()
+        yieldBackgroundCompanion()
         const planningStarted = performance.now()
         const cognitivePlan = companion ? companionCognitivePlan(input.instruction, input.task.recurrence.kind !== 'once', input.task.history.at(-1)?.status === 'failed') : undefined
         const planningElapsed = Math.round(performance.now() - planningStarted)
@@ -468,6 +474,7 @@ export function createProactivityExecutor(
         }
         input.signal?.throwIfAborted()
         if (!missionStillActive()) return skipped()
+        yieldBackgroundCompanion()
         const runSignal = input.signal ?? new AbortController().signal
         // A provider can reject before returning a run or reject its result
         // promise before producing a structured turn/end. Neither error is safe

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { companionGreeting, companionFailure } from '../src/companion-local-policy.ts'
 import { acquireExecutionAgent, createProactivityExecutor } from '../src/proactivity-runtime.ts'
+import { parseFinixChat } from '../src/proactivity-rpc-input.ts'
 import { MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
 describe('Finix execution recovery', () => {
   it('forwards cancellation into persisted session restoration and releases a late handle', async () => {
@@ -74,6 +75,40 @@ describe('Finix execution recovery', () => {
     expect(dispose).toHaveBeenCalledOnce()
     expect(await engine.get(task.id)).toMatchObject({ status: 'cancelled', history: [] })
   })
+  it.each([true, false])('yields to the originating Kira turn only for background work: %s', async background => {
+    const parent = { status: 'running', session: { events: [] }, ctx: { tools: { schemas: () => [] } } }
+    const start = vi.fn(async () => ({
+      result: Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'Resultado sintético' }] }),
+      dispose: async () => undefined,
+    }))
+    const executor = createProactivityExecutor(
+      { get: () => parent, roots: () => [parent], list: () => [parent] } as never,
+      { getProvider: () => ({ capabilities: { toolFilter: true, persona: true } }), start } as never,
+      { pollMs: 15_000, privateWorkProvider: 'spawn', privateWorkResultChars: 2000 },
+    )
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), executor)
+    const instruction = 'Resume notas sintéticas.'
+    const runAt = '2026-09-13T15:00:00.000Z'
+    const task = background
+      ? await engine.create({
+        title: 'Prueba Finix', targetAgentId: 'session-fixture', instruction,
+        runAt, createdBy: 'user', delivery: 'work', executionPolicy: 'companion-local',
+      })
+      : await engine.create(parseFinixChat({ sessionId: 'session-fixture', instruction }, Date.parse(runAt)), {
+        browserAdmission: 'finix-chat',
+      })
+    const now = new Date('2026-09-13T16:00:00.000Z')
+    await engine.runDue(now)
+    if (background) {
+      expect(start).not.toHaveBeenCalled()
+      expect(await engine.get(task.id)).toMatchObject({ status: 'scheduled', history: [], nextRunAt: task.nextRunAt })
+      parent.status = 'idle'
+      await engine.runDue(now)
+    }
+    expect(start).toHaveBeenCalledOnce()
+    expect(await engine.get(task.id)).toMatchObject({ status: 'completed', history: [{ status: 'completed' }] })
+  })
+
   it.each(['startup', 'result'] as const)('keeps a raw local %s failure out of mission history', async stage => {
     const parent = { session: { events: [] }, ctx: { tools: { schemas: () => [] } } }
     const failure = new Error('No hay memoria libre suficiente. private-fixture-secret')
