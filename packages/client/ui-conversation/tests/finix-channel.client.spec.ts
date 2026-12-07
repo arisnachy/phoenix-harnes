@@ -42,7 +42,9 @@ it('does not issue unsolicited notices for routine healthy monitoring', () => {
 })
 
 it('uses the same resident RPC without switching the selected main recipient', async () => {
-  const call = vi.fn(async () => ({ ok: true, value: null }))
+  const call = vi.fn(async () => ({ ok: true, value: {
+    id: 'accepted-task', executionPolicy: 'companion-local', status: 'scheduled',
+  } }))
   const connection = { rpc: { call } } as unknown as Parameters<typeof sendFinixMessage>[0]
   const signal = new AbortController().signal
   setFinixRecipient('direct-dock', false)
@@ -86,10 +88,24 @@ it('requests only the active Finix conversation or unbound home feed', async () 
 })
 
 it('reports a cancelled admission receipt without claiming it was accepted again', async () => {
-  const call = vi.fn(async () => ({ ok: true, value: { id: 'existing', status: 'cancelled' } }))
+  const call = vi.fn(async () => ({ ok: true, value: { id: 'existing', executionPolicy: 'companion-local', status: 'cancelled' } }))
   const connection = { rpc: { call } } as unknown as Parameters<typeof sendFinixMessage>[0]
   await expect(sendFinixMessage(connection, 'dock', 'Revisar', new AbortController().signal, 'c'.repeat(32)))
     .resolves.toBe('cancelled')
+  expect(call).toHaveBeenCalledOnce()
+})
+
+it.each([
+  null,
+  { status: 'scheduled', executionPolicy: 'companion-local' },
+  { id: 'task', status: 'unexpected', executionPolicy: 'companion-local' },
+  { id: 'task', status: 'scheduled', executionPolicy: 'companion-resident' },
+])('keeps an unconfirmed Finix submission retryable: %j', async value => {
+  const call = vi.fn(async () => ({ ok: true, value }))
+  const connection = { rpc: { call } } as unknown as Parameters<typeof sendFinixMessage>[0]
+  const attemptId = 'd'.repeat(32)
+  await expect(sendFinixMessage(connection, 'dock', 'Revisar', new AbortController().signal, attemptId))
+    .rejects.toThrow('El Host no confirmó la solicitud')
   expect(call).toHaveBeenCalledOnce()
 })
 

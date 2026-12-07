@@ -162,6 +162,8 @@ export function resolveFinixMessage(text: string, sessionId: string): string | u
   return isFinixRecipient(sessionId) ? text.trim() : undefined
 }
 
+const finixAdmissionStatuses = new Set(['scheduled', 'running', 'completed', 'failed', 'paused', 'cancelled'])
+
 /** Submit through the same resident Host channel, without changing the main composer recipient.
  * @param connection - Current Host connection.
  * @param sessionId - Actual conversation identity.
@@ -169,6 +171,7 @@ export function resolveFinixMessage(text: string, sessionId: string): string | u
  * @param signal - Cancellation signal for admission.
  * @param attemptId - Stable identity for retries of a single direct submission.
  * @returns Cancelled when the Host returns a previously cancelled task; otherwise no value.
+ * @throws When the Host does not confirm the admission with a valid task receipt.
  */
 export async function sendFinixMessage(
   connection: ConnectionHandle | undefined, sessionId: string, instruction: string, signal: AbortSignal, attemptId?: string,
@@ -182,5 +185,11 @@ export async function sendFinixMessage(
     sessionId, instruction: message, ...(attemptId === undefined ? {} : { attemptId }),
   }, signal)
   if (!result.ok) throw new Error(result.error.message)
-  if (record(result.value) && result.value.status === 'cancelled') return 'cancelled'
+  const receipt: unknown = result.value
+  if (!record(receipt) || receipt.executionPolicy !== 'companion-local'
+    || typeof receipt.id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/u.test(receipt.id)
+    || typeof receipt.status !== 'string' || !finixAdmissionStatuses.has(receipt.status)) {
+    throw new Error('El Host no confirmó la solicitud. Tu borrador se conserva; puedes reintentar.')
+  }
+  if (receipt.status === 'cancelled') return 'cancelled'
 }
