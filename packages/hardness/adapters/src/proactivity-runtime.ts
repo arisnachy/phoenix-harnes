@@ -546,6 +546,11 @@ function taskView(task: ProactivityTask): ProactivityTaskView {
   }
 }
 
+// A successful preparation is input for delivery, not a user-facing result.
+function finixResultView(task: ProactivityTask): ProactivityTaskView {
+  return taskView({ ...task, history: task.history.filter(row => row.phase === 'deliver' || row.status === 'failed') })
+}
+
 const ATTENTION_RESULT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 const ATTENTION_UPCOMING_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 const MAX_ATTENTION_ITEMS = 8
@@ -688,16 +693,14 @@ function installProactivityRpc(connection: HostConnectionHandle,
       if (endpoint === 'list') return { ok: true, value: tasks.map(taskView) }
       if (endpoint === 'finix-missions') {
         return { ok: true, value: tasks.filter(task => task.executionPolicy === 'companion-local'
-          && task.finixRequestText === undefined).map(taskView) }
+          && task.finixRequestText === undefined).map(finixResultView) }
       }
       if (endpoint === 'finix-output') {
         const sessionId = parseFinixFeedScope(input)
         const scoped = tasks.filter(task => task.executionPolicy === 'companion-resident'
           || (sessionId !== undefined && task.executionPolicy === 'companion-local' && task.targetAgentId === sessionId))
         return { ok: true, value: scoped.map(task => ({
-          // A prepared draft is input for delivery, not a chat reply. Keep
-          // real failures visible without replacing a result with a draft.
-          ...taskView({ ...task, history: task.history.filter(row => row.phase === 'deliver' || row.status === 'failed') }),
+          ...finixResultView(task),
           ...(sessionId === undefined || task.targetAgentId !== sessionId || task.finixRequestText === undefined
             ? {} : { requestText: task.finixRequestText }),
         })) }

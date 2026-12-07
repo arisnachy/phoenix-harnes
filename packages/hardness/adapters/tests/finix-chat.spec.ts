@@ -596,14 +596,15 @@ it('keeps the delivered Finix result visible while preparing the next occurrence
     logger: { warn: () => {} },
   } as never
   const stop = installProactivityRuntime(ctx, engine, 3_600_000)
-  const read = () => dispatch('finix-output', { sessionId: 'finix-recurring-evidence' })
+  const readers = [() => dispatch('finix-output', { sessionId: 'finix-recurring-evidence' }),
+    () => dispatch('finix-missions', {})]
   try {
-    expect(await read()).toMatchObject({
+    for (const read of readers) expect(await read()).toMatchObject({
       ok: true, value: [{ id: task.id, status: 'scheduled', nextRunAt: nextAt,
         recentHistory: [{ phase: 'deliver', summary: 'Entrega sintética ' + firstAt }] }],
     })
     await engine.runDue(new Date(next))
-    expect(await read()).toMatchObject({
+    for (const read of readers) expect(await read()).toMatchObject({
       ok: true, value: [{ id: task.id, recentHistory: [
         { phase: 'deliver', summary: 'Entrega sintética ' + firstAt },
         { phase: 'deliver', summary: 'Entrega sintética ' + nextAt },
@@ -611,7 +612,7 @@ it('keeps the delivered Finix result visible while preparing the next occurrence
     })
     failPreparation = true
     await engine.runDue(new Date(next + 120_000 - 15_000))
-    expect(await read()).toMatchObject({
+    for (const read of readers) expect(await read()).toMatchObject({
       ok: true, value: [{ id: task.id, status: 'failed', recentHistory: [
         { phase: 'deliver', summary: 'Entrega sintética ' + firstAt },
         { phase: 'deliver', summary: 'Entrega sintética ' + nextAt },
