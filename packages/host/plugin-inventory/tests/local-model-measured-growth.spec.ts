@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { admitMeasuredCpuGrowth, canBootstrapOllamaContext } from '../src/local-model/resource-plan.js'
+import { admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -26,5 +26,27 @@ describe('bounded cold-start negotiation', () => {
     expect(canBootstrapOllamaContext(exact, 3 * GiB, 16 * GiB)).toBe(false)
     expect(canBootstrapOllamaContext(model, 8 * GiB, 16 * GiB)).toBe(false)
     expect(canBootstrapOllamaContext({ ...exact, sizeBytes: 6 * GiB }, 5.1 * GiB, 16 * GiB)).toBe(false)
+  })
+})
+
+describe('guarded mapped-weight recovery', () => {
+  it('allows a small probe only with independently verified commit and physical headroom', () => {
+    const { residentContextWindow: _context, residentBytes: _bytes, residentVramBytes: _vram, ...cold } = model
+    const exact = { ...cold, sizeBytes: 5_780_090_581 }
+    expect(canBootstrapOllamaContext(exact, 7.24 * GiB, 16 * GiB)).toBe(false)
+    expect(canTryMappedOllamaBootstrap(exact, 7.24 * GiB, 16 * GiB, 12 * GiB)).toBe(true)
+    expect(canTryMappedOllamaBootstrap(exact, 2.5 * GiB, 16 * GiB, 12 * GiB)).toBe(false)
+    expect(canTryMappedOllamaBootstrap(exact, 7.24 * GiB, 16 * GiB, 4 * GiB)).toBe(false)
+    expect(canTryMappedOllamaBootstrap(exact, 7.24 * GiB, 16 * GiB, NaN)).toBe(false)
+    expect(canTryMappedOllamaBootstrap(model, 7.24 * GiB, 16 * GiB, 12 * GiB)).toBe(false)
+  })
+
+  it('does not apply mapped runner options to another model', () => {
+    const tag = 'fixture:mapped-probe'
+    expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+    expect(mappedOllamaRunnerOptions(tag, true)).toEqual({ use_mmap: true, num_batch: 64 })
+    retainMappedOllamaRunner(tag)
+    expect(mappedOllamaRunnerOptions(tag)).toEqual({ use_mmap: true, num_batch: 64 })
+    expect(mappedOllamaRunnerOptions('fixture:other')).toEqual({})
   })
 })
