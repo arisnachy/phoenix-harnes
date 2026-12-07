@@ -585,10 +585,10 @@ export class PiAiAdapter extends LlmAdapter {
 
     try {
       const localCompletions = options.provider === 'phoenix-local' && wireModel.api === 'openai-completions'
-      const desiredMaxOutput = localCompletions
+      let desiredMaxOutput = localCompletions
         ? Math.min(options.maxTokens ?? model.maxTokens, model.maxTokens)
         : options.maxTokens ?? model.maxTokens
-      const fitted = localCompletions
+      let fitted = localCompletions
         ? fitPhoenixLocalTextTurn(options, model.contextWindow, desiredMaxOutput, localModel?.promptTokensPerChar)
         : fitGenerateOptionsToContext(options, model.contextWindow, desiredMaxOutput)
       if (options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT === '1') {
@@ -621,7 +621,7 @@ export class PiAiAdapter extends LlmAdapter {
         ? resolvePhoenixLocalMaxOutput(model.contextWindow, desiredMaxOutput) : desiredMaxOutput
       const estimatedMinimum = localCompletions
         ? minimumPhoenixLocalWorkingContext(fitted.estimatedTokens, workingOutput) : undefined
-      const workingMinimum = estimatedMinimum === undefined ? undefined
+      let workingMinimum = estimatedMinimum === undefined ? undefined
         : fitted.estimatedTokens <= fitted.inputBudgetTokens
           ? Math.min(estimatedMinimum, model.contextWindow) : estimatedMinimum
       if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
@@ -652,6 +652,28 @@ export class PiAiAdapter extends LlmAdapter {
           yield* this.streamWithSnapshot(options, snapshot, liveReasoning, recoveredSchema, recoveredModel, negotiated, true)
           return
         }
+      }
+      // A blocked optional expansion must not starve an otherwise fitting
+      // local turn. If the exact model is still usable, trade reply headroom
+      // for input before rejecting the request, without replacing its policy.
+      if (localCompletions && fitted.estimatedTokens > fitted.inputBudgetTokens
+        && localNegotiation?.reason !== 'context-recovery-memory-pressure') {
+        for (const cap of [256, 128]) {
+          if (cap >= desiredMaxOutput) continue
+          const candidate = fitPhoenixLocalTextTurn(options, model.contextWindow, cap, localModel?.promptTokensPerChar)
+          if (candidate.estimatedTokens > candidate.inputBudgetTokens) continue
+          fitted = candidate
+          desiredMaxOutput = cap
+          workingMinimum = Math.min(model.contextWindow,
+            minimumPhoenixLocalWorkingContext(candidate.estimatedTokens, cap) ?? model.contextWindow)
+          break
+        }
+      }
+      if (localCompletions && localNegotiation?.reason === 'context-recovery-memory-pressure') {
+        const freeGiB = (localNegotiation.freeRamBytes / 1024 ** 3).toFixed(2)
+        throw new LlmError('Phoenix Local: memoria insuficiente para cargar o ampliar el modelo seleccionado de forma segura. '
+          + 'RAM libre: ' + freeGiB + ' GiB. Libera memoria o selecciona un modelo local más pequeño. '
+          + 'No se cambió de modelo ni se redujo el objetivo lógico de 65.536 tokens.', 'LOCAL_MEMORY_PRESSURE')
       }
       // Cloud token estimates are advisory, not a provider rejection.
       // Retain request fitting and the actual provider's context error/recovery
@@ -850,6 +872,7 @@ export class PiAiAdapter extends LlmAdapter {
       if (options.signal?.aborted) {
         throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
       }
+      if (error instanceof LlmError && error.code === 'LOCAL_MEMORY_PRESSURE') throw error
       const detail = errorChain(error)
       // Some SDKs throw transport errors instead of emitting terminal error
       // events. Treat a bare NVIDIA 410 the same way: one safe replacement
