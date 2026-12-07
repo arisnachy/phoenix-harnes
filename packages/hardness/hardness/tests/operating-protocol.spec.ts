@@ -168,6 +168,9 @@ describe('adaptive independent design review guidance', () => {
       expect(protocol).toContain('fork')
       expect(protocol).toContain('HARDNESS')
       expect(protocol).toContain('plan mode')
+      expect(protocol).not.toMatch(/\bORI[OÓ]N\b/iu)
+      expect(protocol).toContain(locale === 'en' ? 'actual provider admission' : 'admisión real del proveedor')
+      expect(protocol).toContain(locale === 'en' ? 'bounded sequential review' : 'revisión secuencial acotada')
     })
   }
 })
