@@ -127,6 +127,19 @@ export function admitMeasuredCpuGrowth(model: LocalModelCatalogEntry, free: numb
   return Math.min(native, resident + growth)
 }
 
+/** Physical RAM required to load the selected artifact at its initial context.
+ * @param model - Exact installed model and any verified CPU allocation.
+ * @param free - Available physical host memory in bytes.
+ * @param total - Total physical host memory in bytes.
+ * @returns The startup allocation and headroom in bytes.
+ */
+export function ollamaBootstrapRequiredBytes(model: LocalModelCatalogEntry, free: number, total: number): number {
+  if (model.verifiedBootstrapBytes !== undefined) {
+    return Math.ceil(Math.max(2 * GiB, total * 0.08) + model.verifiedBootstrapBytes + 128 * 1024 ** 2)
+  }
+  return Math.ceil(Math.max(2 * GiB, total * 0.08, free * 0.25) + model.sizeBytes * 1.15 + 1_000_000_000)
+}
+
 /** Allow one small cold-start probe only if estimated weights, startup margin
  * and the existing host reserve all fit. A probe is not a large-context grant.
  * @param model - Exact installed model metadata.
@@ -139,6 +152,5 @@ export function canBootstrapOllamaContext(model: LocalModelCatalogEntry, free: n
     || model.residentContextWindow !== undefined || model.residentBytes !== undefined
     || !Number.isFinite(model.sizeBytes) || model.sizeBytes <= 0
     || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0 || free > total) return false
-  const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
-  return free >= reserve + Math.ceil(model.sizeBytes * 1.15) + 1_000_000_000
+  return free >= ollamaBootstrapRequiredBytes(model, free, total)
 }

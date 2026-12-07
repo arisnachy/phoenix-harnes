@@ -144,6 +144,56 @@ describe('PiAiAdapter provider routing', () => {
     })
   }, 20_000)
 
+  it('dispatches a fitting greeting without enforcing the synthetic calibration floor', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const negotiate = vi.fn(async () => undefined)
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ 'phoenix-local': {
+        api: 'openai-completions', baseURL: server.url,
+        headers: { Authorization: 'Bearer phoenix-local' },
+        models: [{ id: 'phoenix-local', contextWindow: 4096, maxTokens: 512 }],
+      } }),
+      resolveApiKey: () => Promise.resolve(undefined),
+      resolveLocalModel: async () => ({
+        selectedModelId: 'qwen-9b', contextWindow: 4096, maxTokens: 512, minimumWorkingContext: 12288,
+      }),
+      negotiateLocalContext: negotiate, auth: memoryAuth(),
+    })
+    const request = markAgentLoopRequest({ provider: 'phoenix-local', model: 'phoenix-local',
+      system: 'Kira. Preserve approval policy.',
+      messages: [createUserMessage({ content: [{ type: 'text', text: 'hola' }], source: { kind: 'user' } })],
+      tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } }],
+    })
+    const chunks = []
+    for await (const chunk of adapter.stream(request)) chunks.push(chunk)
+    expect(negotiate).not.toHaveBeenCalled()
+    expect(server.paths).toEqual(['/chat/completions'])
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'hello' } }))
+  }, 20_000)
+
+  it('surfaces cold-load memory pressure without sending the turn or reporting a context overflow', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const model = { selectedModelId: 'qwen-9b', contextWindow: 4096, maxTokens: 512, ollamaResidentContext: 0 }
+    const negotiate = vi.fn(async () => ({ ...model, contextNegotiation: {
+      status: 'blocked' as const, reason: 'context-recovery-memory', requested: 4096, freeRamBytes: 6_557_237_248,
+    } }))
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ 'phoenix-local': {
+        api: 'openai-completions', baseURL: server.url, headers: { Authorization: 'Bearer phoenix-local' },
+        models: [{ id: 'phoenix-local', contextWindow: 4096, maxTokens: 512 }],
+      } }),
+      resolveApiKey: () => Promise.resolve(undefined), resolveLocalModel: async () => model,
+      negotiateLocalContext: negotiate, auth: memoryAuth(),
+    })
+    const request = markAgentLoopRequest({ provider: 'phoenix-local', model: 'phoenix-local',
+      messages: [createUserMessage({ content: [{ type: 'text', text: 'hola' }], source: { kind: 'user' } })],
+    })
+    const consume = async () => { for await (const _chunk of adapter.stream(request)) { /* Drain any response. */ } }
+    await expect(consume()).rejects.toMatchObject({ code: 'LOCAL_MEMORY_PRESSURE' })
+    expect(negotiate).toHaveBeenCalledWith(expect.anything(), 'qwen-9b', 4096, undefined)
+    expect(server.paths).toEqual([])
+  })
+
   it('negotiates a larger local window before emitting a context failure and retains discovery tools', async () => {
     const server = await mockServer([{ events: textEvents }])
     const initial = { selectedModelId: 'qwen-2b', contextWindow: 4096, maxTokens: 512 }

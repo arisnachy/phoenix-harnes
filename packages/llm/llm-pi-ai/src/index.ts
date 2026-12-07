@@ -188,6 +188,8 @@ async function resolvePhoenixLocalModel(
       contextWindow: metadata.contextWindow,
       maxTokens: metadata.maxTokens,
       ...(contextNegotiation === undefined ? {} : { contextNegotiation }),
+      ...(typeof metadata.ollamaResidentContext === 'number' && Number.isSafeInteger(metadata.ollamaResidentContext)
+        && metadata.ollamaResidentContext >= 0 ? { ollamaResidentContext: metadata.ollamaResidentContext } : {}),
       ...(typeof metadata.minimumWorkingContext === 'number' && Number.isSafeInteger(metadata.minimumWorkingContext)
         && metadata.minimumWorkingContext >= 4096 ? { minimumWorkingContext: metadata.minimumWorkingContext } : {}),
       ...(typeof metadata.recoveryContextWindow === 'number' && Number.isSafeInteger(metadata.recoveryContextWindow)
