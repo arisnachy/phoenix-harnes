@@ -336,15 +336,23 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       headers: { authorization: 'Bearer phoenix-local' },
     })
     expect(metadata.status).toBe(200)
-    expect(await metadata.json()).toMatchObject({
-      lastNativePass: {
-        inputTokens: 18, outputTokens: 5, cachedPromptTokens: 12,
-        loadMs: 10, prefillMs: 40, decodeMs: 200, totalMs: 250,
-        decodeTokensPerSecond: 25,
-        firstGeneratedMs: expect.any(Number),
-        firstDeliveredMs: expect.any(Number),
-      },
+    const report = await metadata.json() as { lastNativePass: Record<string, number> }
+    const pass = report.lastNativePass
+    expect(pass).toMatchObject({
+      inputTokens: 18, outputTokens: 5, cachedPromptTokens: 12,
+      loadMs: 10, prefillMs: 40, decodeMs: 200, totalMs: 250, decodeTokensPerSecond: 25,
     })
+    const { gatewayQueueMs, gatewayRuntimeWaitMs, gatewayBeforeDispatchMs, firstDeliveredFromQueueMs,
+      firstGeneratedMs, firstDeliveredMs } = pass
+    if (gatewayQueueMs === undefined || gatewayRuntimeWaitMs === undefined || gatewayBeforeDispatchMs === undefined
+      || firstDeliveredFromQueueMs === undefined || firstGeneratedMs === undefined || firstDeliveredMs === undefined) {
+      throw new Error('Missing measured local timing phases')
+    }
+    expect(gatewayQueueMs).toBeGreaterThanOrEqual(0)
+    expect(gatewayRuntimeWaitMs).toBeGreaterThanOrEqual(0)
+    expect(gatewayBeforeDispatchMs).toBeGreaterThanOrEqual(gatewayQueueMs + gatewayRuntimeWaitMs)
+    expect(firstDeliveredMs).toBeGreaterThanOrEqual(firstGeneratedMs)
+    expect(firstDeliveredFromQueueMs).toBeCloseTo(gatewayBeforeDispatchMs + firstDeliveredMs, 6)
   })
 
   it('rejects an oversized ordinary Ollama reply before its nonstreaming body finishes', async () => {
@@ -888,7 +896,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(requests[1]).not.toHaveProperty('tools')
   })
 
-  it.each([false, true])('closes a rejected optional Ollama pass and retains the answer prefix (stream: %s)', async stream => {
+  it.each([false, true])('closes a rejected optional Ollama pass and retains the answer prefix (stream: %s)', async (stream) => {
     const rejectedClosed = vi.fn()
     let calls = 0
     const ollama = await serve(async (request, response) => {

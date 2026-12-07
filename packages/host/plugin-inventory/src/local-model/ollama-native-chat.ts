@@ -391,15 +391,27 @@ export function getNativeLocalMetrics(model: string): Record<string, number> | u
   return metrics === undefined ? undefined : { ...metrics }
 }
 
+interface GatewayTimings {
+  readonly gatewayQueueMs: number
+  readonly gatewayRuntimeWaitMs: number
+  readonly gatewayBeforeDispatchMs: number
+}
+
 function observeNativeMetrics(
   model: string,
   chunk: NativeChatChunk,
   firstGeneratedMs?: number,
   firstDeliveredMs?: number,
+  gateway?: GatewayTimings,
 ): void {
   const metrics: Record<string, number> = { observedAtMs: Date.now() }
   const fields = [
     ['firstGeneratedMs', firstGeneratedMs], ['firstDeliveredMs', firstDeliveredMs],
+    ['gatewayQueueMs', gateway?.gatewayQueueMs],
+    ['gatewayRuntimeWaitMs', gateway?.gatewayRuntimeWaitMs],
+    ['gatewayBeforeDispatchMs', gateway?.gatewayBeforeDispatchMs],
+    ['firstDeliveredFromQueueMs', gateway === undefined || firstDeliveredMs === undefined
+      ? undefined : gateway.gatewayBeforeDispatchMs + firstDeliveredMs],
     ['inputTokens', chunk.prompt_eval_count], ['outputTokens', chunk.eval_count],
     ['cachedPromptTokens', chunk.prompt_eval_cached_count],
     ['loadMs', chunk.load_duration === undefined ? undefined : chunk.load_duration / 1e6],
@@ -588,6 +600,7 @@ function sendSse(response: ServerResponse, payload: unknown): void {
  * @param signal - Lifetime of the client and upstream request, including cancellation while draining.
  * @param onDownstreamPause - Pause or resume model idle accounting while the client is backed up.
  * @param upstreamStartedAt - Monotonic timestamp at Ollama dispatch, excluding queue and startup.
+ * @param gatewayTimings - Optional monotonic gateway intervals before dispatch; contains no request content.
  * @returns Once the complete translated response has been sent.
  */
 export async function relayNativeOllamaChat(
@@ -599,6 +612,7 @@ export async function relayNativeOllamaChat(
   signal?: AbortSignal,
   onDownstreamPause?: (paused: boolean) => void,
   upstreamStartedAt = performance.now(),
+  gatewayTimings?: GatewayTimings,
 ): Promise<void> {
   // Diagnostic marker: distinguish a freshly updated native bridge from an
   // old Phoenix runtime still forwarding to Ollama's /v1 endpoint.
@@ -653,7 +667,7 @@ export async function relayNativeOllamaChat(
     }
     const result = nativeOllamaCompletion(raw, request.model, offered)
     signal?.throwIfAborted()
-    observeNativeMetrics(request.model, initial)
+    observeNativeMetrics(request.model, initial, undefined, undefined, gatewayTimings)
     downstream.statusCode = 200
     downstream.setHeader('content-type', 'application/json; charset=utf-8')
     downstream.end(JSON.stringify(result))
@@ -871,6 +885,6 @@ export async function relayNativeOllamaChat(
   })
   signal?.throwIfAborted()
   // Publish only an accepted response. These are bridge timings, not browser rendering time.
-  if (firstPass !== undefined) observeNativeMetrics(request.model, firstPass, firstGeneratedMs, firstDeliveredMs)
+  if (firstPass !== undefined) observeNativeMetrics(request.model, firstPass, firstGeneratedMs, firstDeliveredMs, gatewayTimings)
   downstream.end('data: [DONE]\n\n')
 }

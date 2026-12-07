@@ -349,6 +349,7 @@ async function forward(
     backendName = isOllama ? 'Ollama' : isStrata ? 'Strata' : 'llama-server'
     // A cold startup consumes the same budget as queueing and inference. The
     // deadline releases this request's slot, not the manager's shared launch.
+    const queuedAt = performance.now()
     const deadline = AbortSignal.timeout(options.requestDeadlineMs ?? LOCAL_REQUEST_MAX_MS)
     const requestSignal = AbortSignal.any([clientClosed.signal, deadline])
     if (request.method === 'POST' && (route === '/chat/completions' || route === '/responses')) {
@@ -363,6 +364,7 @@ async function forward(
       }
     }
     requestSignal.throwIfAborted()
+    const admittedAt = performance.now()
     const admittedRuntime = manager.snapshot()
     const admittedModelId = admittedRuntime.selectedModelId
     if (admittedModelId !== selected.id) {
@@ -394,7 +396,9 @@ async function forward(
     // the active-stream lease until that recovery has succeeded; the global
     // admission slot still serializes chat and benchmark work during startup.
     if (!isStrata) releaseInference = manager.acquireInference?.(runtime.selectedModelId)
+    const startupAt = performance.now()
     const backendBaseUrl = await waitForRuntimeStartup(manager, requestSignal)
+    const gatewayRuntimeWaitMs = performance.now() - startupAt
     requestSignal.throwIfAborted()
     if (response.destroyed) return
     // Starting a managed backend can await a download/process health check.
@@ -513,7 +517,11 @@ async function forward(
           body: JSON.stringify(payload),
           signal,
         },
-      ), markActivity, signal, setDownstreamPaused, started)
+      ), markActivity, signal, setDownstreamPaused, started, {
+        gatewayQueueMs: admittedAt - queuedAt,
+        gatewayRuntimeWaitMs,
+        gatewayBeforeDispatchMs: started - queuedAt,
+      })
       return
     }
     response.statusCode = upstream.status
