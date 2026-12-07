@@ -693,6 +693,8 @@ export function selectVisualAnalysisRoute(models: readonly LlmResolvedModelInfo[
  * Do not fall back to Terra for a provisional medical interpretation.
  *
  * This is ROUTING policy, not a claim that a model has diagnostic validation.
+ * @param models - Registered model metadata including image support and available reasoning efforts.
+ * @returns An eligible Codex Sol route, or undefined when none advertises the required capability.
  */
 export function selectClinicalVisualAnalysisRoute(models: readonly LlmResolvedModelInfo[]): ModelSelection | undefined {
   const eligible=models.filter(model=>
@@ -712,6 +714,8 @@ export function selectClinicalVisualAnalysisRoute(models: readonly LlmResolvedMo
 
 /** Clinical intent must cover terse region/lesion descriptions, not merely
  * literal "ECG" or "CT". A blank image-only message is conservatively clinical.
+ * @param text - User text accompanying a visual input.
+ * @returns Whether a blank or clinically worded request should be treated as clinical routing intent.
  */
 export function isClinicalVisualTurn(text:string):boolean {
   const request=text.trim()
@@ -722,6 +726,8 @@ export function isClinicalVisualTurn(text:string):boolean {
 /** Terse uploads like "¿qué ves?" might be medical: choose Sol for any
  * ambiguous raster unless the request is plainly a nonmedical design task.
  * No LLM classifier or invented attachment modality.
+ * @param text - User text accompanying the raster image.
+ * @returns Whether clinical or ambiguous intent warrants the Sol-first route.
  */
 export function needsSolFirstImageReading(text:string):boolean {
   return isClinicalVisualTurn(text)
@@ -1073,6 +1079,8 @@ const AUTO_LARGE_INTENT = /^[¡!¿?\s]*(?:(?:kira|f[eé]nix)[,\s]+)?(?:quiero|ne
  * This fast lane requires an artifact, a verification method and written
  * acceptance criteria; external deployments and risky changes still use Sol.
  * It is deliberately conservative and runs without a classifier model call.
+ * @param text - Proposed coding task from the current user request.
+ * @returns Whether the request is bounded, testable, and eligible for the implementation fast lane.
  */
 export function isPhoenixAutoBoundedImplementation(text: string): boolean {
   const request = text.trim()
@@ -1093,6 +1101,11 @@ export function isPhoenixAutoBoundedImplementation(text: string): boolean {
     && criteria.test(request) && !consequential.test(request) && !systemScope.test(request)
 }
 
+/**
+ * Recognize short conversational turns and single bounded actions for the automatic quick route.
+ * @param text - Current user turn, before whitespace normalization.
+ * @returns Whether the turn fits the conservative quick-route rules.
+ */
 export function isPhoenixAutoQuickTurn(text: string): boolean {
   const candidate = text.trim()
   if (candidate.length === 0 || candidate.length > 180 || candidate.includes('\n')) return false

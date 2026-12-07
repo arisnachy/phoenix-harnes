@@ -1,6 +1,6 @@
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { LocalModelRuntimeManager } from './manager.js'
+import type { LocalContextNegotiation, LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
 import { LocalInferenceAdmissionError, localInferenceAdmission, type InferenceAdmissionLease } from './inference-admission.js'
 import { getStrataRuntimeStatus, runStrataBenchmark } from './strata-runtime.ts'
@@ -58,6 +58,7 @@ function requestHeaders(request: IncomingMessage): Headers {
     if (value === undefined) continue
     if (name.toLowerCase() === 'host' || name.toLowerCase() === 'content-length'
       || name.toLowerCase() === 'x-phoenix-local-auto-continue'
+      || name.toLowerCase() === 'x-phoenix-local-required-context'
       || name.toLowerCase() === PHOENIX_LOCAL_MODEL_HEADER) continue
     if (Array.isArray(value)) value.forEach((item) =>{  headers.append(name, item) })
     else headers.set(name, value)
@@ -174,14 +175,30 @@ async function forward(
     // The adapter asks for metadata before fitting a request. Keep this path
     // independent from the backend lifecycle so a stopped model remains
     // inspectable and a context switch cannot wake the wrong process.
-    if (request.method === 'GET' && suffix.split('?')[0] === PHOENIX_LOCAL_METADATA_PATH) {
+    if ((request.method === 'GET' || request.method === 'POST') && suffix.split('?')[0] === PHOENIX_LOCAL_METADATA_PATH) {
       if (request.headers.authorization !== PHOENIX_LOCAL_PROXY_AUTHORIZATION) {
         jsonResponse(response, 401, {
           error: { message: 'Phoenix Local metadata requires the loopback provider authorization.', type: 'phoenix_local_unauthorized' },
         })
         return
       }
-      await manager.refreshSelectedOllamaContext()
+      let contextNegotiation: LocalContextNegotiation | void = undefined
+      if (request.method === 'POST') {
+        const required = Number(new URL(incomingPath, 'http://127.0.0.1').searchParams.get('required_context'))
+        const expected = request.headers[PHOENIX_LOCAL_MODEL_HEADER]
+        if (!Number.isSafeInteger(required) || required < 4096 || typeof expected !== 'string') {
+          jsonResponse(response, 400, { error: { type: 'phoenix_local_invalid_context_request' } })
+          return
+        }
+        if (expected !== manager.snapshot().selectedModelId) {
+          jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
+          return
+        }
+        admission = await localInferenceAdmission.acquire({ profile: { key: expected, reservationBytes: 0 }, signal: clientClosed.signal })
+        contextNegotiation = await manager.negotiateOllamaContext?.(expected, required, clientClosed.signal)
+      } else {
+        await manager.refreshSelectedOllamaContext()
+      }
       const selected = manager.selectedModelMetadata?.() ?? getLocalModel(manager.snapshot().selectedModelId)
       if (selected === undefined) {
         jsonResponse(response, 409, { error: { message: 'Phoenix Local no reconoce el modelo seleccionado.' } })
@@ -191,6 +208,7 @@ async function forward(
         selectedModelId: selected.id,
         contextWindow: selected.contextWindow,
         maxTokens: selected.maxTokens,
+        ...(selected.localToolCapacity === undefined ? {} : { localToolCapacity: selected.localToolCapacity }),
         ...(selected.backend === 'ollama' ? {
           promptTokensPerChar: nativePromptTokensPerChar(selected.ollamaModel),
           ...(selected.residentBytes === undefined ? {} : { residentBytes: selected.residentBytes }),
@@ -199,6 +217,17 @@ async function forward(
           lastNativePass: getNativeLocalMetrics(selected.ollamaModel),
         } : {}),
         nativeContextWindow: selected.nativeContextWindow,
+        ...(selected.recoveryContextWindow === undefined ? {} : { recoveryContextWindow: selected.recoveryContextWindow }),
+        ...(selected.minimumWorkingContext === undefined ? {} : { minimumWorkingContext: selected.minimumWorkingContext }),
+        ...(contextNegotiation === undefined ? {} : { contextNegotiation }),
+        ...(selected.backend !== 'ollama' ? {} : { modelBytes: selected.sizeBytes,
+          kvBytesPerToken: selected.kvBytesPerToken ?? null,
+          contextCalibration: manager.snapshot().contextCalibration === undefined ? null : {
+            maxAllocated: manager.snapshot().contextCalibration?.maxAllocated,
+            safeContext: manager.snapshot().contextCalibration?.safeContext,
+            stopReason: manager.snapshot().contextCalibration?.stopReason,
+          },
+        }),
       })
       return
     }
@@ -273,6 +302,7 @@ async function forward(
       })
     }
     clientClosed.signal.throwIfAborted()
+    if (admission !== undefined) await manager.interruptAutomaticCalibration?.(clientClosed.signal)
     const admittedModelId = manager.snapshot().selectedModelId
     if (admittedModelId !== selected.id) {
       jsonResponse(response, 409, {
@@ -312,7 +342,8 @@ async function forward(
     // reasoning tokens with an empty visible answer on some Ollama versions.
     const nativeChat = request.method === 'POST' && suffix.split('?')[0] === '/chat/completions'
       && selected.backend === 'ollama'
-      ? toNativeOllamaChat(body, selected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking)
+      ? toNativeOllamaChat(body, selected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
+        Number(request.headers['x-phoenix-local-required-context'] ?? 0))
       : undefined
     const forwardedBody = nativeChat === undefined
       ? request.method === 'POST' ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking) : body

@@ -24,4 +24,4 @@ PHOENIX 已能接受浏览器原生听写，但不能朗读已完成的智能体
 
 ## 测试
 
-`packages/client/ui-conversation/tests/speech-output.client.spec.ts` 验证能力检测、文本裁剪、语言选择、取消、生命周期隔离和错误恢复。`packages/client/ui-conversation/tests/speech-output.client.spec.tsx` 验证渲染的朗读和停止控件。聚焦的 conversation 套件通过了 4 个文件、125 个测试，ui-conversation TypeScript 程序通过。
+`packages/client/ui-conversation/tests/speech-output.client.spec.ts` 验证能力检测、文本裁剪、语言选择、取消、生命周期隔离和错误恢复。`packages/client/ui-conversation/tests/speech-output-actions.client.spec.tsx` 验证渲染的朗读和停止控件。聚焦的 conversation 套件通过了 4 个文件、125 个测试，ui-conversation TypeScript 程序通过。

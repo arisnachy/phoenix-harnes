@@ -1,11 +1,8 @@
 # PHOENIX · Auditoría real y completa de endpoints deportivos
-**Corte:** 10 de noviembre de 2026, hora de ejecución en GitHub Actions (UTC).
-**Ejecución reproducible:** [GitHub Actions #42808292764](https://github.com/arisnachy/phoenix-harnes/actions/runs/42808292764).
-**Método:** peticiones HTTP reales sin autenticación, cada URL registrada con código HTTP, forma de JSON, conteo y metadatos; no se inventan partidas, cuotas ni lesiones.
+**Corte:** 10 de noviembre de 2026, hora de ejecución en GitHub Actions (UTC). **Ejecución reproducible:** [GitHub Actions #42808292764](https://github.com/arisnachy/phoenix-harnes/actions/runs/42808292764). **Método:** peticiones HTTP reales sin autenticación, cada URL registrada con código HTTP, forma de JSON, conteo y metadatos; no se inventan partidas, cuotas ni lesiones.
 
 ## Resumen
-Se realizaron **119 verificaciones HTTP**. Las respuestas vacías en una liga sin actividad NO significan error de endpoint. Las respuestas 200 cuyo formato no coincidía con el esquema simplificado del *auditor* se inspeccionaron de nuevo: varias sí tienen datos en `results`, `depthchart`, `events` o `splitCategories`.
-**Hallazgos:** 5 feeds completos de lesiones por liga (NBA/WNBA/NFL/MLB/NHL); ESPN Core odds colecciones y detalles de DraftKings con moneylines actuales publicados pero sin `lastUpdated`; respuestas vacías de `/teams/{id}/injuries` (usar feed de liga); NBA CDN HTTP 403; ESPN página HTML odds HTTP 202 sin contenido; estadísticas de equipo JSON bajo `results`.
+Se realizaron **119 verificaciones HTTP**. Las respuestas vacías en una liga sin actividad NO significan error de endpoint. Las respuestas 200 cuyo formato no coincidía con el esquema simplificado del *auditor* se inspeccionaron de nuevo: varias sí tienen datos en `results`, `depthchart`, `events` o `splitCategories`. **Hallazgos:** 5 feeds completos de lesiones por liga (NBA/WNBA/NFL/MLB/NHL); ESPN Core odds colecciones y detalles de DraftKings con moneylines actuales publicados pero sin `lastUpdated`; respuestas vacías de `/teams/{id}/injuries` (usar feed de liga); NBA CDN HTTP 403; ESPN página HTML odds HTTP 202 sin contenido; estadísticas de equipo JSON bajo `results`.
 
 ## Criterios de confianza
 - `Datos encontrados`: respuesta con forma y contenido verificables, no implica que sean prepartido, actuales o publicados por la casa elegida.

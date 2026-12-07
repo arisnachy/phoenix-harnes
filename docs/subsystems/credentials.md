@@ -98,6 +98,12 @@ describe(key: CredentialKey): AuthorizationEntry | undefined
  */
 inspect(key: CredentialKey, signal?: AbortSignal): Promise<AuthorizationTelemetry | undefined>
 
+/** Share bounded executable inspection, without starting login or installation.
+ * @param key - registered flow.
+ * @returns runtime evidence or undefined for unsupported flows.
+ */
+inspectCliRuntime(key: CredentialKey): Promise<'installed' | 'missing' | 'unknown' | undefined>
+
 /**
  * Ask the owning flow to revoke/logout its provider session, then verify the
  * corresponding credential marker is gone. A flow that exposes no teardown

@@ -2,9 +2,13 @@
 
 The Phoenix Local loopback proxy uses an eight-minute resettable Ollama stream idle limit rather than cutting off slow CPU inference after ninety seconds. Its ten-minute overall request limit and client cancellation remain in force. The pi-ai adapter separately defaults `phoenix-local` to a nine-minute idle budget; explicitly configured provider timeouts still take precedence. Installed Ollama tags are enumerated only through local `/api/tags` and inspected via `/api/show`. Pull and deletion remain explicit Host-only operations.
 
+The chat model picker reads Ollama thinking controls independently of idle context calibration. The selector offers the exact named or Boolean choices confirmed for the selected model.
+
+A chat request takes priority over background context calibration. Allocation probes stop when physical memory reaches the system reserve. A small bootstrap can supply measured resident memory when the cold estimate is too conservative.
+
 English | [中文](README.zh.md)
 
-Phoenix Local refreshes Ollama’s measured context before request fitting. For an already loaded model, the current allocation remains usable and additional context is budgeted against free physical RAM and the model’s estimated KV cache cost, up to its native window. The proxy requests enough context for the turn and reuses an existing allocation when it fits.
+Phoenix Local calibrates linked Ollama models during idle periods and on manual request. It stores allocation and short-inference evidence per model digest, runtime version, and hardware fingerprint. Settings reports the native limit, highest observed allocation, current usable window, and the separate synthetic workload result. The default requests the largest measured allocation that fits current physical memory. Adaptive mode sizes the window for the current turn, and a custom limit caps it. Temporary memory pressure can lower the live window while the durable evidence remains available.
 
 Host diagnostics service for the current Cordis Loader tree and PHOENIX stable-update lifecycle. `PluginInventoryGateway` registers the `pluginInventory` Remote namespace. `pluginInventory/list` remains a read-only point-in-time projection of non-group Loader entries; `pluginInventory/updateState` exposes a sanitized snapshot of the repository-local updater state; `pluginInventory/refreshForUpdate` durably wakes the detached watcher for an immediate stable-channel check; `pluginInventory/restartForUpdate` accepts a restart only when that trusted state is exactly `ready` with a valid prepared target.
 

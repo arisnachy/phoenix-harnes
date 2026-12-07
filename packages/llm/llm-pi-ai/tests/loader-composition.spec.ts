@@ -22,9 +22,9 @@ import LocalCredentialProvider from '@phoenix-ai/dsh-credentials-local'
 import FileSettingsProvider from '@phoenix-ai/dsh-settings-file'
 import * as LlmPiAi from '@phoenix-ai/dsh-llm-pi-ai'
 import { assemble } from './assemble.ts'
+import { BUILTIN_PROVIDER_IDS } from './builtin-provider-fixture.ts'
 import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
 
-const BUILTIN_PROVIDER_IDS = ['opencode-free', 'phoenix-local'] as const
 const CONFIGURED_PROVIDER_IDS = ['deepseek', ...BUILTIN_PROVIDER_IDS].sort()
 
 function providerIds(ctx: Context): string[] {
@@ -153,6 +153,7 @@ describe('llm-pi-ai real dormant composition', () => {
       provider: 'deepseek',
       model: 'deepseek-v4-flash',
       messages: [],
+      maxTokens: 4,
     })
     expect(truncated.finish).toEqual({ kind: 'max-tokens' })
     expect(truncated.message.content).toEqual([{ type: 'text', text: 'partial' }])

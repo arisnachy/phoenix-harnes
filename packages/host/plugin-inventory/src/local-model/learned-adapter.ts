@@ -24,11 +24,20 @@ async function matches(path: string, raw: unknown): Promise<boolean> {
 }
 async function digest(path: string): Promise<string> {
   const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  for await (const chunk of createReadStream(path)) {
+    const bytes: unknown = chunk
+    if (!Buffer.isBuffer(bytes)) throw new Error('Expected binary adapter file contents')
+    hash.update(bytes)
+  }
   return hash.digest('hex')
 }
 
-/** An absent, stale or incompatible receipt simply leaves the base model selected. */
+/**
+ * Resolves only an enabled adapter bound to the current base model and verified on disk.
+ * @param id - Managed local model ID used to look up the promotion receipt.
+ * @param modelPath - Path to the base artifact selected for inference.
+ * @returns The verified adapter path, or undefined to run the base model alone.
+ */
 export async function resolveLearnedAdapter(id: string, modelPath: string): Promise<string | undefined> {
   const file = pointer(id)
   if (file === undefined) return undefined
@@ -58,7 +67,11 @@ export async function resolveLearnedAdapter(id: string, modelPath: string): Prom
   } catch { return undefined }
 }
 
-/** Disable only the same candidate; never overwrite a newly promoted different path. */
+/**
+ * Disables the current adapter only when its receipt still matches the rejected candidate.
+ * @param id - Managed local model ID holding the receipt.
+ * @param adapter - Exact adapter path that failed.
+ */
 export async function rejectLearnedAdapter(id: string, adapter: string): Promise<void> {
   const file = pointer(id)
   if (file === undefined) return
@@ -69,7 +82,13 @@ export async function rejectLearnedAdapter(id: string, adapter: string): Promise
   } catch { /* The base fallback must not depend on persistence. */ }
 }
 
-/** Read a measured, non-regressing CPU configuration for this exact base. */
+/**
+ * Reads an enabled CPU configuration backed by repeatable performance measurements.
+ * @param id - Managed local model whose tuning receipt to inspect.
+ * @param modelPath - Current base artifact, checked against the receipt fingerprint.
+ * @param logicalCpus - Observed logical CPU count for matching the measured host configuration.
+ * @returns The validated worker thread count, or undefined to keep the ordinary setting.
+ */
 export async function resolveLearnedThreads(id: string, modelPath: string, logicalCpus: number): Promise<number | undefined> {
   if (!/^[A-Za-z0-9_.-]{1,100}$/u.test(id)) return undefined
   try {

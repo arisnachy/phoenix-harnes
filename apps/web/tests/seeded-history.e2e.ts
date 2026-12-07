@@ -285,7 +285,11 @@ describe('web e2e: seeded history renders through cold resume', () => {
     expect(await page.getByText('Context compacted', { exact: true }).count()).toBe(0)
     // Tool cards render from logged tool/call + tool/result alone (views are
     // host-recomputed per page; the generic card is the documented default).
-    const toolRows = page.locator('[data-variant], [data-sample]')
+    const operations = page.getByRole('button', { name: 'Tools', exact: true })
+      .filter({ hasText: '2 operations recorded' })
+    expect(await operations.getAttribute('aria-expanded')).toBe('false')
+    await operations.click()
+    const toolRows = page.locator('[data-chat-flow-kind="tool-activity"] [data-chat-call-id]')
     await expect.poll(() => toolRows.count(), { timeout: 10_000 }).toBeGreaterThanOrEqual(2)
     expect(await page.getByText('a.txt', { exact: false }).count()).toBeGreaterThan(0)
     // The pinned hazard: compaction shadows the surface on the model side
@@ -315,9 +319,11 @@ describe('web e2e: seeded history renders through cold resume', () => {
         }],
       },
     }), { surfaceOp: 'append' })
-    // The header names the producer the durable source records, so the
-    // reconciled instruction file is readable without expanding the row.
-    await page.getByRole('button', { name: 'Context injection AGENTS.md', exact: true })
+    // Context activity is grouped. Its disclosure still identifies the source file.
+    const instructionActivity = page.getByRole('button', { name: 'Tools', exact: true })
+      .filter({ hasText: /^Tools$/ })
+    await instructionActivity.click()
+    await page.getByRole('button', { name: /^Context injection AGENTS\.md\b/ })
       .waitFor({ timeout: 10_000 })
   }, 60_000)
 

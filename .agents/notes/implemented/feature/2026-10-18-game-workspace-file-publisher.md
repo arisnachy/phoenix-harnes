@@ -14,6 +14,10 @@ Add an optional `file_path` alternative to the existing `phoenix_game` tool. It 
 
 The original inline `html` parameter remains available for tiny single-file games. Game Studio's skill descriptions instruct Kira to author and validate the requested new game in the workspace and publish through `file_path` without user-facing technical details, rather than copying tens of thousands of source characters into a tool call.
 
+## Alternatives considered
+
+Requiring Kira to retransmit the complete game HTML in the tool argument was rejected because large programs and bundled assets make the call expensive even after the source is already in the workspace. Replacing the existing inline input entirely was rejected because small games still fit it.
+
 ## Tests and evidence
 
 Game-tool integration tests cover a workspace-authored file, snapshot immutability after a file changes, proper executable MIME presentation, the shipped one-level brawler, and rejection of outside, missing, oversized or conflicting sources. CI results should be evaluated separately from claimed browser gameplay.

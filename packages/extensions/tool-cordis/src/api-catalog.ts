@@ -593,6 +593,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'sanitized telemetry from the flow, or undefined when it exposes none.',
       },
       {
+        signature: 'inspectCliRuntime(key: CredentialKey): Promise<\'installed\' | \'missing\' | \'unknown\' | undefined>',
+        description: 'Share bounded executable inspection, without starting login or installation.',
+        parameters: [{ name: 'key', description: 'registered flow.' }],
+        returns: 'runtime evidence or undefined for unsupported flows.',
+      },
+      {
         signature: 'async disconnect(key: CredentialKey, signal?: AbortSignal): Promise<void>',
         description: 'Ask the owning flow to revoke/logout its provider session, then verify the corresponding credential marker is gone. A flow that exposes no teardown cannot be disconnected by deleting storage behind its back.',
         parameters: [{ name: 'key', description: 'credential record whose provider session should be disconnected.' }, { name: 'signal', description: 'optional cancellation signal for provider teardown.' }],
@@ -1278,6 +1284,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Search cognitive memory with project, temporal, entity, and layer filters.',
         parameters: [{ name: 'query', description: 'Words to match against normalized memory content.' }, { name: 'limit', description: 'Maximum number of ranked hits.' }, { name: 'filters', description: 'Optional metadata and lifecycle filters.' }],
         returns: 'Ranked cognitive memory hits with explainable reasons.',
+      },
+      {
+        signature: 'searchCognitiveForSession(sessionId: string, query: string, limit: number = 20): CognitiveMemoryHit[]',
+        description: 'Search only the explicit owning session, without the globally current project fallback.',
+        parameters: [{ name: 'sessionId', description: 'Owning session identifier.' }, { name: 'query', description: 'Text to match against cognitive memory.' }, { name: 'limit', description: 'Maximum number of ranked hits.' }],
+        returns: 'Ranked active cognitive memory hits scoped to that session.',
       },
       {
         signature: 'recallCognitive(query: Omit<CognitiveMemoryQuery, \'limit\'> & { limit?: number } = {}): CognitiveMemoryHit[]',
@@ -2794,6 +2806,30 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Accepted negotiation with answer SDP, or a classified rejection.',
       },
       {
+        signature: 'agentRealtimeControl(key: string, action: VoiceAgentRealtimeAction, text?: string): VoiceAgentRealtimeResult',
+        description: 'Request speaker-only control from the actual calling conversation, never a raw thread id.',
+        parameters: [{ name: 'key', description: 'Owning conversation control key.' }, { name: 'action', description: 'Requested voice or interface control action.' }, { name: 'text', description: 'Optional speech text or interface revision token, depending on the action.' }],
+        returns: 'The admission receipt or the exact rejection reason.',
+      },
+      {
+        signature: 'agentRealtimeControlStatus(key: string, family?: \'ui\' | \'voice\'): VoiceAgentRealtimeResult',
+        description: 'Read only the most recent control receipt, distinguishing admission from playback.',
+        parameters: [{ name: 'key', description: 'Owning conversation control key.' }, { name: 'family', description: 'Optional filter for voice or interface commands.' }],
+        returns: 'The latest matching receipt, or a failure receipt when unavailable.',
+      },
+      {
+        signature: '@Remote(\'conversationAgentRealtimePoll\') conversationAgentRealtimePoll(key: string): VoiceAgentRealtimeCommand | null',
+        description: 'Poll from the active conversation surface. Claim once; old clients cannot replay a command.',
+        parameters: [{ name: 'key', description: 'Active conversation control key.' }],
+        returns: 'The newly claimed command, or null if none is available.',
+      },
+      {
+        signature: '@Remote(\'conversationAgentRealtimeComplete\') conversationAgentRealtimeComplete(receipt: VoiceAgentRealtimeCompletion): boolean',
+        description: 'Acknowledge the claimed command from its owning client, not from another conversation.',
+        parameters: [{ name: 'receipt', description: 'Completion receipt containing the owning key and command identifier.' }],
+        returns: 'Whether the claimed command accepted the completion receipt.',
+      },
+      {
         signature: '@Remote(\'conversationRealtimeSpeak\') async conversationRealtimeSpeak( request: VoiceConversationRealtimeSpeakRequest, ): Promise<VoiceConversationRealtimeSpeakReceipt>',
         description: 'Hand Phoenix-authorized answer text to Codex native V3 speech. This only accepts an already-active browser-owned call; it does not create a new thread, spawn a model, or switch to another voice provider.',
         parameters: [{ name: 'request', description: 'Active browser call key and completed result or stable conversational sentence.' }],
@@ -3091,7 +3127,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'agent/request',
     mode: 'waterfall',
-    signature: '\'agent/request\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }, next: () => Promise<LlmCallConfig>): Promise<LlmCallConfig>',
+    signature: '\'agent/request\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal; approximateInputTokens?: number }, next: () => Promise<LlmCallConfig>): Promise<LlmCallConfig>',
     summary: 'Replace the frozen call configuration.',
     description: 'Replace the frozen call configuration. `await next()` yields the config the machine would use (agent options on the first request, the logged header afterwards); return a replacement to switch. Model-visible content must use logged channels; this waterfall cannot mutate messages.',
     parameters: [{ name: 'payload', description: '.signal - the current turn\'s explicit abort signal. Scope-filtered dispatch (`@phoenix-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
@@ -3602,7 +3638,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AgentOptions',
-    declaration: 'export interface AgentOptions {\n    provider?: string;\n    model?: string;\n    maxTokens?: number;\n    reasoningEffort?: ReasoningEffortId;\n}',
+    declaration: 'export interface AgentOptions {\n    provider?: string;\n    model?: string;\n    maxTokens?: number;\n    reasoningEffort?: ReasoningEffortId;\n    serviceTier?: \'default\' | \'fast\';\n}',
   },
   {
     name: 'AgentPreset',
@@ -3670,7 +3706,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AssembleContext',
-    declaration: 'export interface AssembleContext {\n    scope?: ScopeKey;\n    signal?: AbortSignal;\n    omitTools?: boolean;\n    omitRuntimeContext?: boolean;\n}',
+    declaration: 'export interface AssembleContext {\n    requestProvider?: string;\n    scope?: ScopeKey;\n    signal?: AbortSignal;\n    omitTools?: boolean;\n    omitRuntimeContext?: boolean;\n}',
   },
   {
     name: 'AssembledContext',
@@ -3710,7 +3746,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AuthorizationAccountTelemetry',
-    declaration: 'export interface AuthorizationAccountTelemetry {\n    kind: \'account\';\n    provider: string;\n    accountType?: string;\n    email?: string;\n    plan?: string;\n    primaryLimit?: AuthorizationRateLimitWindow;\n    secondaryLimit?: AuthorizationRateLimitWindow;\n    credits?: AuthorizationCreditsTelemetry;\n    usage?: AuthorizationUsageTelemetry;\n    connectors?: readonly AuthorizationConnectorTelemetry[];\n}',
+    declaration: 'export interface AuthorizationAccountTelemetry {\n    kind: \'account\';\n    provider: string;\n    accountType?: string;\n    email?: string;\n    plan?: string;\n    primaryLimit?: AuthorizationRateLimitWindow;\n    secondaryLimit?: AuthorizationRateLimitWindow;\n    quotaGroups?: Array<{\n        name: string;\n        buckets: Array<{\n            id: string;\n            observedAt: number;\n            durationMinutes?: number;\n            remainingPercent?: number;\n            resetsAt?: number;\n            disabled?: boolean;\n        }>;\n    }>;\n    credits?: AuthorizationCreditsTelemetry;\n    usage?: AuthorizationUsageTelemetry;\n    connectors?: readonly AuthorizationConnectorTelemetry[];\n}',
   },
   {
     name: 'AuthorizationConnectorTelemetry',
@@ -3726,7 +3762,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AuthorizationFlow',
-    declaration: 'export interface AuthorizationFlow {\n    readonly key: CredentialKey;\n    readonly label: string;\n    readonly methods: readonly [\n        AuthorizationMethod,\n        ...AuthorizationMethod[]\n    ];\n    readonly connectors?: readonly AuthorizationConnectorTelemetry[];\n    inspect?(signal?: AbortSignal): Promise<AuthorizationTelemetry | undefined>;\n    disconnect?(signal?: AbortSignal): Promise<void>;\n    run(session: AuthorizationSession): Promise<void>;\n}',
+    declaration: 'export interface AuthorizationFlow {\n    readonly key: CredentialKey;\n    readonly label: string;\n    readonly methods: readonly [\n        AuthorizationMethod,\n        ...AuthorizationMethod[]\n    ];\n    readonly connectors?: readonly AuthorizationConnectorTelemetry[];\n    inspect?(signal?: AbortSignal): Promise<AuthorizationTelemetry | undefined>;\n    inspectCliRuntime?(signal: AbortSignal): Promise<\'installed\' | \'missing\' | \'unknown\'>;\n    disconnect?(signal?: AbortSignal): Promise<void>;\n    run(session: AuthorizationSession): Promise<void>;\n}',
   },
   {
     name: 'AuthorizationInteraction',
@@ -3754,7 +3790,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AuthorizationRateLimitWindow',
-    declaration: 'export interface AuthorizationRateLimitWindow {\n    usedPercent: number;\n    windowDurationMins?: number;\n    resetsAt?: number;\n}',
+    declaration: 'export interface AuthorizationRateLimitWindow {\n    usedPercent: number;\n    windowDurationMins?: number;\n    resetsAt?: number;\n    observedAt?: number;\n}',
   },
   {
     name: 'AuthorizationRequest',
@@ -4310,7 +4346,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GenerateOptions',
-    declaration: 'export interface GenerateOptions {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: Message[];\n    system?: string;\n    tools?: ToolSchema[];\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: \'compaction\' | \'session-title\';\n}',
+    declaration: 'export interface GenerateOptions {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    serviceTier?: \'default\' | \'fast\';\n    messages: Message[];\n    system?: string;\n    tools?: ToolSchema[];\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: \'compaction\' | \'session-title\';\n}',
   },
   {
     name: 'GenericCallView',
@@ -4618,7 +4654,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmCallConfig',
-    declaration: 'export interface LlmCallConfig {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n}',
+    declaration: 'export interface LlmCallConfig {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    serviceTier?: \'default\' | \'fast\';\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n}',
   },
   {
     name: 'LlmCallConfigAdapterDefaults',
@@ -5782,7 +5818,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubprocessSpawnSpec',
-    declaration: 'export interface SubprocessSpawnSpec {\n    argv: readonly string[];\n    cwd: string;\n    stdio: SubprocessStdio;\n    graceMs: number;\n    signal?: AbortSignal | undefined;\n    env?: NodeJS.ProcessEnv | undefined;\n}',
+    declaration: 'export interface SubprocessSpawnSpec {\n    argv: readonly string[];\n    windowsVerbatimArguments?: boolean;\n    cwd: string;\n    stdio: SubprocessStdio;\n    graceMs: number;\n    signal?: AbortSignal | undefined;\n    env?: NodeJS.ProcessEnv | undefined;\n}',
   },
   {
     name: 'SubprocessStdinMode',
@@ -6233,6 +6269,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface UserQuestionProvider {\n    ask(request: AskUserQuestionRequest): Promise<AskUserQuestionAnswer>;\n}',
   },
   {
+    name: 'VoiceAgentRealtimeAction',
+    declaration: 'export type VoiceAgentRealtimeAction = \'open\' | \'close\' | \'speak\' | \'authorize\' | \'ui-inspect\' | \'ui-compact\' | \'ui-expand\' | \'ui-highlight-sidebar\' | \'ui-highlight-composer\' | \'ui-highlight-details\' | \'ui-clear-highlight\' | \'ui-open-details\' | \'ui-close-details\' | \'ui-focus-chat\' | \'ui-expand-panels\';',
+  },
+  {
+    name: 'VoiceAgentRealtimeCommand',
+    declaration: 'export interface VoiceAgentRealtimeCommand {\n    readonly id: string;\n    readonly action: VoiceAgentRealtimeAction;\n    readonly gender: \'feminine\' | \'masculine\' | \'neutral\';\n    readonly expiresAt: number;\n    readonly text?: string;\n}',
+  },
+  {
+    name: 'VoiceAgentRealtimeCompletion',
+    declaration: 'export interface VoiceAgentRealtimeCompletion {\n    readonly key: string;\n    readonly id: string;\n    readonly accepted: boolean;\n    readonly reason?: string;\n    readonly provider?: string;\n}',
+  },
+  {
+    name: 'VoiceAgentRealtimeResult',
+    declaration: 'export interface VoiceAgentRealtimeResult {\n    readonly state: \'queued\' | \'claimed\' | \'completed\' | \'failed\';\n    readonly id?: string;\n    readonly reason?: string;\n    readonly provider?: string;\n}',
+  },
+  {
     name: 'VoiceAnnouncementId',
     declaration: 'export type VoiceAnnouncementId = string & {\n    readonly __voiceAnnouncementId: unique symbol;\n};',
   },
@@ -6258,11 +6310,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'VoiceConversationRealtimeStartReceipt',
-    declaration: 'export interface VoiceConversationRealtimeStartReceipt {\n    readonly accepted: boolean;\n    readonly threadId?: string;\n    readonly answerSdp?: string;\n    readonly reason?: \'disabled\' | \'invalid\' | \'codex-unavailable\' | \'codex-login-required\' | \'experimental-unavailable\' | \'negotiation-failed\';\n    readonly detail?: string;\n}',
+    declaration: 'export interface VoiceConversationRealtimeStartReceipt {\n    readonly accepted: boolean;\n    readonly threadId?: string;\n    readonly answerSdp?: string;\n    readonly voiceGender?: \'feminine\' | \'masculine\' | \'neutral\';\n    readonly reason?: \'disabled\' | \'invalid\' | \'codex-unavailable\' | \'codex-login-required\' | \'experimental-unavailable\' | \'negotiation-failed\';\n    readonly detail?: string;\n}',
   },
   {
     name: 'VoiceConversationRealtimeStartRequest',
-    declaration: 'export interface VoiceConversationRealtimeStartRequest {\n    readonly key: string;\n    readonly offerSdp: string;\n    readonly model?: string;\n}',
+    declaration: 'export interface VoiceConversationRealtimeStartRequest {\n    readonly key: string;\n    readonly offerSdp: string;\n    readonly outputOnly?: boolean;\n    readonly model?: string;\n}',
   },
   {
     name: 'VoiceConversationRealtimeStatus',

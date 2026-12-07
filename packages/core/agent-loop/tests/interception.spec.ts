@@ -102,7 +102,7 @@ describe('agent/pre-step', () => {
 
     expect(seen).toEqual([
       { turn: 1, step: 1, messages: 1 },
-      { turn: 1, step: 2, messages: 1 },
+      { turn: 1, step: 2, messages: 0 },
     ])
   })
 

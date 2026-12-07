@@ -1,10 +1,19 @@
 /** Secret-free account quota projection. Native percentages are not token balances. */
 import { createHash } from 'node:crypto'
+/** Provider-reported utilization for one window, with optional duration and timestamps. */
 export interface NativeQuotaWindow {usedPercent:number;windowDurationMins?:number;resetsAt?:number;observedAt?:number}
+/** Native quota windows and account classification from provider telemetry. */
 export interface NativeQuotaTelemetry {kind:string;provider:string;accountType?:string;primaryLimit?:NativeQuotaWindow;secondaryLimit?:NativeQuotaWindow}
 const MINUTE=60000
 
-/** A forecast describes percentage-point consumption, never exact tokens or guaranteed availability. */
+/**
+ * A forecast describes percentage-point consumption, never exact tokens or guaranteed availability.
+ * @param current - Latest provider sample for the required quota window.
+ * @param previous - Earlier sample, usable only when it belongs to the same window.
+ * @param minutes - Required quota window duration in minutes.
+ * @param now - Evaluation time in epoch milliseconds.
+ * @returns Conservative percentage forecasts and remaining-hour estimates, or unknown values.
+ */
 export function forecastQuotaWindow(current:NativeQuotaWindow|undefined,previous:NativeQuotaWindow|undefined,minutes:number,now:number){
   const unknown={basis:'unknown' as const,observedPercentPerHour:null,windowAveragePercentPerHour:null,planningPercentPerHour:null,estimatedHoursToReserve:null,estimatedHoursToExhaustion:null,reserveAtRisk:null}
   if(!current||!Number.isFinite(now)||current.windowDurationMins!==minutes)return unknown
@@ -39,6 +48,13 @@ export function forecastQuotaWindow(current:NativeQuotaWindow|undefined,previous
     reserveAtRisk:reserveHours===null?null:reserveHours<remainingHours,
   }
 }
+/**
+ * Project native account percentages into five-hour and seven-day planning signals.
+ * @param telemetry - Current account telemetry, if available.
+ * @param now - Evaluation time in epoch milliseconds.
+ * @param previous - Prior native sample used for same-window rate comparisons.
+ * @returns Quota projection without exact token balances or routing authorization.
+ */
 export function projectCodexQuota(telemetry:NativeQuotaTelemetry|undefined,now=Date.now(),previous?:NativeQuotaTelemetry){
   const isCodex=telemetry?.kind==='account'&&telemetry.provider.toLowerCase()==='codex'&&telemetry.accountType?.toLowerCase()==='chatgpt'
   const windows=isCodex?[telemetry?.primaryLimit,telemetry?.secondaryLimit]:[]
@@ -75,6 +91,12 @@ interface QuotaAuthorization {
 // No account identity, prompts, or history are returned or written to disk.
 const observations=new WeakMap<QuotaAuthorization,{identity:string;baseline:NativeQuotaTelemetry;latest:NativeQuotaTelemetry}>()
 function sampleTime(t:NativeQuotaTelemetry){return Math.max(t.primaryLimit?.observedAt??-1,t.secondaryLimit?.observedAt??-1)}
+/**
+ * Inspect the registered native Codex account without exposing account identity.
+ * @param auth - Optional account authorization service for native telemetry.
+ * @param signal - Optional caller cancellation combined with the local deadline.
+ * @returns Secret-free quota projection, with unknown status on failure or timeout.
+ */
 export async function inspectCodexQuota(auth:QuotaAuthorization|undefined,signal?:AbortSignal){
   try{
     const entry=auth?.list().find(x=>x.key==='subagent-codex/account')

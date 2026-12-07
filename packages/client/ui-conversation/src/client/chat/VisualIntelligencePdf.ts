@@ -19,7 +19,11 @@ const COLORS = ['#17639a','#087e87','#a35d24','#7857a5','#4d8370','#ba5b69'] as 
 
 type Page = { commands: string; y: number }
 type Report = { pages: Page[]; title: string; time: Date }
-export type VisualPdfSnapshot = { readonly metrics?: ReadonlyArray<{label:string;value:string;detail?:string}>; readonly observedAt?: string }
+/** Optional observed metrics to reproduce in the PDF as supplied by the interface. */
+export type VisualPdfSnapshot = {
+  readonly metrics?: ReadonlyArray<{ label: string; value: string; detail?: string }>
+  readonly observedAt?: string
+}
 
 function safeText(value: unknown): string {
   const text = String(value ?? '').normalize('NFC')
@@ -78,7 +82,7 @@ function wrap(value:unknown,maxWidth:number,size:number):string[]{
   return lines.length?lines:['']
 }
 function begin(report:Report):Page{
-  const page:Page={commands:'',y:696}
+  const page:Page={ commands:'',y:696 }
   report.pages.push(page)
   page.commands+=rectangle(0,HEIGHT-74,WIDTH,74,DARK)
   page.commands+=rectangle(0,HEIGHT-78,WIDTH,4,TEAL)
@@ -88,6 +92,11 @@ function begin(report:Report):Page{
   page.commands+=rule(MARGIN,58,WIDTH-MARGIN,58,BORDER)
   page.commands+=textAt('Documento generado desde datos estructurados - no es una captura de pantalla',MARGIN,42,8,false,MUTED)
   page.commands+=textAt('Página '+report.pages.length,WIDTH-MARGIN-50,42,8,false,MUTED)
+  return page
+}
+function activePage(report: Report): Page {
+  const page = report.pages.at(-1)
+  if (!page) throw new Error('The PDF report has no active page')
   return page
 }
 function ensure(report:Report,required:number):Page{
@@ -102,7 +111,7 @@ function heading(report:Report,label:string):void{
   p.commands+=textAt(label.toUpperCase(),MARGIN+13,p.y,11,true,DARK)
   p.y-=31
 }
-function para(report:Report,value:unknown,options?:{size?:number;bold?:boolean;color?:string;indent?:number}):void{
+function para(report:Report,value:unknown,options?:{ size?:number;bold?:boolean;color?:string;indent?:number }):void{
   const size=options?.size??9.5
   const indent=options?.indent??0
   const lines=wrap(value,CONTENT_WIDTH-indent-8,size)
@@ -111,7 +120,7 @@ function para(report:Report,value:unknown,options?:{size?:number;bold?:boolean;c
     p.commands+=textAt(ln,MARGIN+indent,p.y,size,options?.bold??false,options?.color??INK)
     p.y-=size+5
   }
-  report.pages[report.pages.length-1]!.y-=5
+  activePage(report).y-=5
 }
 function keyValue(report:Report,key:string,value:string):void{
   const available=CONTENT_WIDTH*.65
@@ -123,7 +132,7 @@ function keyValue(report:Report,key:string,value:string):void{
   wrapped.forEach((line,index)=>{p.commands+=textAt(line,MARGIN+CONTENT_WIDTH*.34,p.y-3-index*13,9,false,INK)})
   p.y-=height+3
 }
-function cards(report:Report,metrics:readonly {label:string;value:string;detail?:string}[]):void{
+function cards(report:Report,metrics:readonly { label:string;value:string;detail?:string }[]):void{
   if(!metrics.length)return
   heading(report,'Indicadores principales')
   const W=(CONTENT_WIDTH-18)/3
@@ -147,7 +156,7 @@ function cards(report:Report,metrics:readonly {label:string;value:string;detail?
       // Long cards have a compact summary; print their complete contents below.
       if(wrap(m.label,W-20,8.8).length>2 || wrap(m.value,W-18,14).length>2
         || (m.detail && wrap(m.detail,W-18,7.5).length>1)){
-        para(report,m.label+': '+m.value+(m.detail?' | '+m.detail:''),{size:8.5})
+        para(report,m.label+': '+m.value+(m.detail?' | '+m.detail:''),{ size:8.5 })
       }
     }
   }
@@ -156,10 +165,11 @@ function table(report:Report,columns:readonly string[],rows:readonly (readonly V
   if(!rows.length||!columns.length)return
   heading(report,'Registro de datos ('+rows.length+' filas)')
   const widths=columns.length<=5
-    ? Array.from({length:columns.length},()=>CONTENT_WIDTH/columns.length)
+    ? Array.from({ length:columns.length },()=>CONTENT_WIDTH/columns.length)
     : []
-  if(!widths.length){
-    para(report,'La tabla contiene '+columns.length+' columnas. Se presenta como fichas para evitar cortar datos en papel.',{color:MUTED})
+  const columnWidth = widths[0]
+  if (columnWidth === undefined) {
+    para(report,'La tabla contiene '+columns.length+' columnas. Se presenta como fichas para evitar cortar datos en papel.',{ color:MUTED })
     rows.forEach((row,index)=>{
       heading(report,'Registro '+(index+1))
       columns.forEach((key,i)=>keyValue(report,key,safeText(row[i]??'—')))
@@ -171,8 +181,8 @@ function table(report:Report,columns:readonly string[],rows:readonly (readonly V
     const page=ensure(report,35)
     page.commands+=rectangle(MARGIN,page.y-25,CONTENT_WIDTH,29,DARK)
     columns.forEach((key,i)=>{
-      const x=MARGIN+i*widths[i]!+7
-      wrap(key,widths[i]!-13,8).slice(0,2).forEach((line,j)=>{
+      const x=MARGIN+i*columnWidth+7
+      wrap(key,columnWidth-13,8).slice(0,2).forEach((line,j)=>{
         page.commands+=textAt(line,x,page.y-7-j*10,8,true,WHITE)
       })
     })
@@ -181,15 +191,15 @@ function table(report:Report,columns:readonly string[],rows:readonly (readonly V
   }
   header()
   rows.forEach((cells,index)=>{
-    const split=cells.map((cell,i)=>wrap(cell===null?'—':cell,widths[i]!-14,8.3))
+    const split=cells.slice(0, columns.length).map(cell=>wrap(cell===null?'—':cell,columnWidth-14,8.3))
     const height=Math.max(27,...split.map(s=>s.length*11+9))
     // Tall cells are split into continuation subrows, preserving every line.
     const lineCount=Math.max(...split.map(s=>s.length))
     let start=0
     while(start<lineCount){
-      const page=report.pages[report.pages.length-1]!
+      const page=activePage(report)
       if(page.y<111){begin(report);continued=true;header()}
-      const p=report.pages[report.pages.length-1]!
+      const p=activePage(report)
       const allowed=Math.max(1,Math.floor((p.y-86-9)/11))
       const count=Math.min(allowed,lineCount-start)
       const actualHeight=Math.min(height,count*11+9)
@@ -206,9 +216,9 @@ function table(report:Report,columns:readonly string[],rows:readonly (readonly V
       start+=count
     }
   })
-  if(continued)para(report,'Continuación de registros completa.',{size:8,color:MUTED})
+  if(continued)para(report,'Continuación de registros completa.',{ size:8,color:MUTED })
 }
-function plot(report:Report,labels:readonly string[],series:readonly {label:string;values:readonly number[]}[]):void{
+function plot(report:Report,labels:readonly string[],series:readonly { label:string;values:readonly number[] }[]):void{
   if(!labels.length||!series.length)return
   heading(report,'Evolución y análisis')
   const p=ensure(report,230)
@@ -221,14 +231,14 @@ function plot(report:Report,labels:readonly string[],series:readonly {label:stri
   for(let k=0;k<=4;k++){
     const y=y0+(y1-y0)*k/4
     p.commands+=rule(x0,y,x1,y,BORDER,.6)
-    p.commands+=textAt((min+span*k/4).toLocaleString('es-DO',{maximumFractionDigits:1}),
+    p.commands+=textAt((min+span*k/4).toLocaleString('es-DO',{ maximumFractionDigits:1 }),
       MARGIN+4,y-2,7.5,false,MUTED)
   }
   const xFor=(i:number)=>x0+(x1-x0)*i/Math.max(1,labels.length-1)
   const yFor=(v:number)=>y0+(v-min)/span*(y1-y0)
   series.forEach((s,k)=>{
     if(!s.values.length)return
-    p.commands+=rgb(COLORS[k%COLORS.length]!)+' RG 1.7 w '
+    p.commands+=rgb(COLORS[k%COLORS.length] ?? COLORS[0])+' RG 1.7 w '
       +s.values.map((v,i)=>xFor(i).toFixed(2)+' '+yFor(v).toFixed(2)+(i===0?' m':' l')).join(' ')+' S\n'
     p.commands+=textAt(s.label.slice(0,35),MARGIN+8+(k%3)*170,p.y-195-Math.floor(k/3)*12,
       8,true,COLORS[k%COLORS.length])
@@ -236,19 +246,19 @@ function plot(report:Report,labels:readonly string[],series:readonly {label:stri
   const labelIndices=[0,Math.floor((labels.length-1)/2),labels.length-1]
   for(const i of new Set(labelIndices))p.commands+=textAt(labels[i]?.slice(0,16)??'',xFor(i)-9,y0-13,7.5,false,MUTED)
   p.y-=235
-  para(report,'Gráfico vectorial del conjunto completo de datos aportados. Las cifras proceden del bloque de origen.',{size:8,color:MUTED})
+  para(report,'Gráfico vectorial del conjunto completo de datos aportados. Las cifras proceden del bloque de origen.',{ size:8,color:MUTED })
 }
 function document(report:Report,title:string,body:string):void{
   heading(report,title)
   for(const block of body.split(/\n\n+/u))para(report,block)
 }
-function printMedia(report:Report,items:readonly {title:string;kind:string;url:string;caption?:string}[]):void{
+function printMedia(report:Report,items:readonly { title:string;kind:string;url:string;caption?:string }[]):void{
   if(!items.length)return
   heading(report,'Recursos y referencias multimedia')
-  para(report,'Los enlaces se listan como referencias. No se incrustan imágenes remotas ni se garantiza su vigencia.',{size:8,color:MUTED})
-  items.forEach((m,i)=>{para(report,(i+1)+'. '+m.title+' ('+m.kind+')',{bold:true})
-    if(m.caption)para(report,m.caption,{size:8.7})
-    para(report,m.url,{size:8,color:MUTED,indent:10})})
+  para(report,'Los enlaces se listan como referencias. No se incrustan imágenes remotas ni se garantiza su vigencia.',{ size:8,color:MUTED })
+  items.forEach((m,i)=>{para(report,(i+1)+'. '+m.title+' ('+m.kind+')',{ bold:true })
+    if(m.caption)para(report,m.caption,{ size:8.7 })
+    para(report,m.url,{ size:8,color:MUTED,indent:10 })})
 }
 function pdf(report:Report):Uint8Array<ArrayBuffer>{
   const objects:string[]=[]
@@ -272,37 +282,43 @@ function pdf(report:Report):Uint8Array<ArrayBuffer>{
   objects.forEach((object,i)=>{offsets.push(bytes.length);bytes+=(i+1)+' 0 obj\n'+object+'\nendobj\n'})
   const pointer=bytes.length
   bytes+='xref\n0 '+(objects.length+1)+'\n0000000000 65535 f \n'
-  offsets.slice(1).forEach(n=>{bytes+=String(n).padStart(10,'0')+' 00000 n \n'})
+  offsets.slice(1).forEach((n)=>{bytes+=String(n).padStart(10,'0')+' 00000 n \n'})
   bytes+='trailer\n<< /Root '+catalog+' 0 R /Size '+(objects.length+1)+' >>\nstartxref\n'
     +pointer+'\n%%EOF\n'
   const result=new Uint8Array(bytes.length)
   for(let i=0;i<bytes.length;i++)result[i]=bytes.charCodeAt(i)&255
   return result
 }
-/** Full-report PDF; no DOM screenshot, editor chrome, menus, or page-shell. */
+/**
+ * Generate a full report PDF without capturing the surrounding interface.
+ * @param spec - Report sections, visuals and source labels supplied by the caller.
+ * @param options - Optional report timestamp and observed metric snapshot.
+ * @returns PDF bytes; report claims and supplied metrics are not independently verified.
+ */
 export function buildVisualIntelligencePdf(
   spec:VisualIntelligenceSpec,
-  options?:{timestamp?:Date;snapshot?:VisualPdfSnapshot},
+  options?:{ timestamp?:Date;snapshot?:VisualPdfSnapshot },
 ):Uint8Array<ArrayBuffer>{
-  const report:Report={pages:[],title:spec.props.title,time:options?.timestamp??new Date()}
+  const report:Report={ pages:[],title:spec.props.title,time:options?.timestamp??new Date() }
   begin(report)
   heading(report,'Reporte ejecutivo')
-  para(report,spec.props.title,{size:18,bold:true,color:DARK})
-  if(spec.props.subtitle)para(report,spec.props.subtitle,{size:10,color:MUTED})
-  para(report,'Referencia: '+spec.props.id+'  |  Fecha: '+report.time.toLocaleString('es-DO'),{size:8,color:MUTED})
+  para(report,spec.props.title,{ size:18,bold:true,color:DARK })
+  if(spec.props.subtitle)para(report,spec.props.subtitle,{ size:10,color:MUTED })
+  para(report,'Referencia: '+spec.props.id+'  |  Fecha: '+report.time.toLocaleString('es-DO'),{ size:8,color:MUTED })
   if(spec.props.metrics?.length)cards(report,spec.props.metrics)
   if(options?.snapshot?.metrics?.length){
     heading(report,'Indicadores consultados en vivo')
-    para(report,'Actualización confirmada: '+(options.snapshot.observedAt??'fecha no suministrada'),{size:8,color:MUTED})
+    para(report,'Actualización confirmada: '+(options.snapshot.observedAt??'fecha no suministrada'),{ size:8,color:MUTED })
     cards(report,options.snapshot.metrics)
   }else if(spec.props.live){
-    para(report,'Datos en vivo: no se incluyen porque no existe una lectura confirmada en la exportación.',{size:8,color:MUTED})
+    para(report,'Datos en vivo: no se incluyen porque no existe una lectura confirmada en la exportación.',{ size:8,color:MUTED })
   }
-  if(spec.props.labels?.length && spec.props.series?.length){
-    plot(report,spec.props.labels,spec.props.series)
+  const { labels, series } = spec.props
+  if (labels?.length && series?.length) {
+    plot(report, labels, series)
     heading(report,'Valores originales por período')
-    const cols=['Período',...spec.props.series.map(s=>s.label)]
-    const rows=spec.props.labels.map((label,i)=>[label,...spec.props.series!.map(s=>s.values[i]??null)] as VisualCell[])
+    const cols=['Período',...series.map(s=>s.label)]
+    const rows=labels.map((label,i)=>[label,...series.map(s=>s.values[i]??null)] as VisualCell[])
     table(report,cols,rows)
   }
   if(spec.props.columns?.length&&spec.props.rows?.length)table(report,spec.props.columns,spec.props.rows)
@@ -310,26 +326,32 @@ export function buildVisualIntelligencePdf(
   if(spec.props.places?.length){
     heading(report,'Lugares cartográficos')
     table(report,['Lugar','Latitud','Longitud'],spec.props.places.map(p=>[p.label,p.lat,p.lng]))
-    para(report,'La tabla recoge coordenadas declaradas. El PDF no confirma rutas ni datos de tráfico.',{size:8,color:MUTED})
+    para(report,'La tabla recoge coordenadas declaradas. El PDF no confirma rutas ni datos de tráfico.',{ size:8,color:MUTED })
   }
   if(spec.props.media?.length)printMedia(report,spec.props.media)
   if(spec.props.form){
     heading(report,'Definición del instrumento o formulario')
-    para(report,spec.props.form.props.title,{bold:true})
-    para(report,'Este anexo contiene el formulario definido, no respuestas ni diagnósticos de un paciente.',{size:8,color:MUTED})
+    para(report,spec.props.form.props.title,{ bold:true })
+    para(report,'Este anexo contiene el formulario definido, no respuestas ni diagnósticos de un paciente.',{ size:8,color:MUTED })
     for(const field of spec.props.form.props.fields)para(report,field.label+' ['+field.type+']')
   }
   heading(report,'Evidencia y procedencia')
-  if(!spec.props.sources?.length)para(report,'No se adjuntaron fuentes externas verificables. Comprobar la procedencia antes de utilizar los resultados.',{color:MUTED})
+  if(!spec.props.sources?.length)para(report,'No se adjuntaron fuentes externas verificables. Comprobar la procedencia antes de utilizar los resultados.',{ color:MUTED })
   for(const s of spec.props.sources??[]){
-    para(report,s.title,{bold:true})
-    para(report,s.url,{size:8,color:MUTED})
-    para(report,'Estado declarado: '+(s.quality??'sin verificar')+' | Fecha declarada: '+(s.checkedAt??'sin fecha'),{size:8,color:MUTED})
-    if(s.note)para(report,s.note,{size:8})
+    para(report,s.title,{ bold:true })
+    para(report,s.url,{ size:8,color:MUTED })
+    para(report,'Estado declarado: '+(s.quality??'sin verificar')+' | Fecha declarada: '+(s.checkedAt??'sin fecha'),{ size:8,color:MUTED })
+    if(s.note)para(report,s.note,{ size:8 })
   }
-  para(report,'Fuentes y cifras reflejan lo suministrado por la interfaz. La generación del PDF no verifica las afirmaciones ni constituye dictamen clínico.',{size:8,color:MUTED})
+  para(report,'Fuentes y cifras reflejan lo suministrado por la interfaz. La generación del PDF no verifica las afirmaciones ni constituye dictamen clínico.',{ size:8,color:MUTED })
   return pdf(report)
 }
-export function visualIntelligencePdfBlob(spec:VisualIntelligenceSpec,options?:{timestamp?:Date;snapshot?:VisualPdfSnapshot}):Blob{
-  return new Blob([buildVisualIntelligencePdf(spec,options)],{type:'application/pdf'})
+/**
+ * Wrap report bytes as a local browser download.
+ * @param spec - Report content to render.
+ * @param options - Optional report timestamp and observed metric snapshot.
+ * @returns A PDF blob ready to download without a server request.
+ */
+export function visualIntelligencePdfBlob(spec:VisualIntelligenceSpec,options?:{ timestamp?:Date;snapshot?:VisualPdfSnapshot }):Blob{
+  return new Blob([buildVisualIntelligencePdf(spec,options)],{ type:'application/pdf' })
 }

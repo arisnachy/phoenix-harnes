@@ -8,11 +8,9 @@
 - Kira can propose an adaptive_control v1 operation set-field-ai with appId, sectionId, fieldId, expectedRevision, enabled, skill and instruction. The revision belongs to the per-field AI policy. The existing two-phase preflight and approval gate applies.
 - Form values remain in React memory. Only field AI configuration metadata is stored in a scoped, versioned browser snapshot with backup and rollback. This path must not receive PHI, passwords or other secrets.
 
-Example configuration command:
-    {"component":"adaptive_control","version":1,"props":{"appId":"app-inventario","sectionId":"inicio","fieldId":"field-1","operation":"set-field-ai","expectedRevision":0,"enabled":true,"skill":"polish","instruction":"Conservar cantidades y unidades."}}
+Example configuration command: {"component":"adaptive_control","version":1,"props":{"appId":"app-inventario","sectionId":"inicio","fieldId":"field-1","operation":"set-field-ai","expectedRevision":0,"enabled":true,"skill":"polish","instruction":"Conservar cantidades y unidades."}}
 
-Example response (the exact requestId and form revision must match a request created on screen):
-    {"component":"adaptive_field_result","version":1,"props":{"appId":"app-inventario","sectionId":"inicio","fieldId":"field-1","requestId":"field-1234567890000","expectedRevision":1,"text":"Texto propuesto","missingInformation":[]}}
+Example response (the exact requestId and form revision must match a request created on screen): {"component":"adaptive_field_result","version":1,"props":{"appId":"app-inventario","sectionId":"inicio","fieldId":"field-1","requestId":"field-1234567890000","expectedRevision":1,"text":"Texto propuesto","missingInformation":[]}}
 
 ## Healthia (authenticated clinical console)
 

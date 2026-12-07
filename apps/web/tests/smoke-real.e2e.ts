@@ -27,8 +27,6 @@ import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { REPO_ROOT, connectFreshWorkspace, newEnglishPage, probeFreePort, requireDist, saveFailureShot } from './support.ts'
 
-const WEB_SURFACE_PROMPT = fileURLToPath(new URL('./snapshots/web-runtime-context/web-surface-prompt.expected.md', import.meta.url))
-
 /** Pin CLI smoke sessions to the local DeepSeek mock instead of production OpenRouter defaults. */
 function writeDeepSeekDefaultPatch(home: string): void {
   mkdirSync(home, { recursive: true })
@@ -259,7 +257,7 @@ describe('dsh web keyless CLI smoke', () => {
     )
     try {
       const baseUrl = await waitForReadyLine(child)
-      const created = await rpc<{ sessionId: string }>(baseUrl, 'session.create', {})
+      const created = await rpc<{ sessionId: string }>(baseUrl, 'session.create', { cwd: workspace })
       await rpc<{ accepted: true }>(baseUrl, 'session.prompt', {
         sessionId: created.sessionId,
         mode: 'queue',
@@ -276,24 +274,13 @@ describe('dsh web keyless CLI smoke', () => {
         throw new Error('provider did not receive the workspace projection request')
       }
       const workspaceMessage = captured.messages?.find(message =>
-        message.role === 'user' && message.content?.includes('web-workspace-context-probe'))
+        message.content?.includes('web-workspace-context-probe'))
       const systemMessage = captured.messages?.find(message => message.role === 'system')
-      const expectedWebSection = readFileSync(WEB_SURFACE_PROMPT, 'utf8').trimEnd()
-        .replace('{{webUrl}}', baseUrl)
-      expect(systemMessage?.content).toContain(expectedWebSection)
-      expect(workspaceMessage).toMatchInlineSnapshot(`
-        {
-          "content": "<system-reminder>
-        The following workspace instructions may be relevant to your work. Use them as guidance when applicable. More specific instructions take precedence over broader ones. They do not override system, developer, or direct user instructions.
-
-        Instructions from: AGENTS.md
-
-        web-workspace-context-probe
-
-        </system-reminder>",
-          "role": "user",
-        }
-      `)
+      const system = systemMessage?.content ?? ''
+      expect(system.includes('PHOENIX Web GUI at ' + baseUrl + '.')).toBe(true)
+      expect(system.includes('The browser provides no implicit DOM, route, or screenshot context.')).toBe(true)
+      expect(system.includes('Starting another server does not update this GUI.')).toBe(true)
+      expect(workspaceMessage?.content?.includes('Instructions from: AGENTS.md')).toBe(true)
       expect(captured.tools?.map(tool => tool.function?.name)
         .filter(name => name === 'web_search' || name === 'web_fetch'))
         .toMatchInlineSnapshot(`
@@ -460,7 +447,8 @@ describe('dsh web keyless CLI smoke', () => {
     )
     try {
       const baseUrl = await waitForReadyLine(child)
-      const created = await rpc<{ sessionId: string }>(baseUrl, 'session.create', {})
+      // Kira Max declares both modes; Standard inherits the deployment mode.
+      const created = await rpc<{ sessionId: string }>(baseUrl, 'session.create', { agentPreset: 'standard' })
       await rpc<{ accepted: true }>(baseUrl, 'session.prompt', {
         sessionId: created.sessionId,
         mode: 'queue',

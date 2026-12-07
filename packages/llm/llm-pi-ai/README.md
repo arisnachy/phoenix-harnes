@@ -87,55 +87,23 @@ The dict shape makes duplicate routes unrepresentable, and the pre-release array
 
 ## Automatic NVIDIA Build catalog
 
-For the standard `nvidia` provider pointing to `https://integrate.api.nvidia.com/v1`,
-PHOENIX refreshes the public `GET /v1/models` catalog every five minutes
-while the Host runs. It also refreshes on first use and when the model picker
-requests an updated list. New chat-capable IDs become available without a
-release or a manual Settings edit; missing IDs disappear from the picker.
-Embedding, parsing, scoring, and guard/safety endpoints are not presented
-as chat-completions models.
+For the standard `nvidia` provider pointing to `https://integrate.api.nvidia.com/v1`, PHOENIX refreshes the public `GET /v1/models` catalog every five minutes while the Host runs. It also refreshes on first use and when the model picker requests an updated list. New chat-capable IDs become available without a release or a manual Settings edit; missing IDs disappear from the picker. Embedding, parsing, scoring, and guard/safety endpoints are not presented as chat-completions models.
 
-A failed, invalid, or empty listing **does not** erase the last working list.
-Requests already selecting a retired model keep the historical descriptor for
-session compatibility; if a replacement from the same publisher is available,
-the adapter automatically routes the next turn to it. NVIDIA HTTP 410 errors
-quarantine the rejected ID for an hour, trigger an immediate refresh, and
-allow **one** pre-output fallback attempt to a different model. It never
-replays a turn after any content or tool-call chunk has been emitted. No
-successful inference or account-level access is inferred merely from the
-public catalog: a key without Public API Endpoints permission can still fail.
+A failed, invalid, or empty listing **does not** erase the last working list. Requests already selecting a retired model keep the historical descriptor for session compatibility; if a replacement from the same publisher is available, the adapter automatically routes the next turn to it. NVIDIA HTTP 410 errors quarantine the rejected ID for an hour, trigger an immediate refresh, and allow **one** pre-output fallback attempt to a different model. It never replays a turn after any content or tool-call chunk has been emitted. No successful inference or account-level access is inferred merely from the public catalog: a key without Public API Endpoints permission can still fail.
 
-This automatic hosted discovery never changes custom `nvidia.baseURL`
-deployments (including self-hosted NIM). Those use their own `GET /v1/models`
-for explicit Settings discovery. Saved credentials and pinned model
-preferences are not overwritten.
+This automatic hosted discovery never changes custom `nvidia.baseURL` deployments (including self-hosted NIM). Those use their own `GET /v1/models` for explicit Settings discovery. Saved credentials and pinned model preferences are not overwritten.
 
 ## Generic non-Codex provider error recovery
 
-For a pi-ai request that returns an otherwise unclassified `PI_AI_ERROR`,
-non-Codex routes expose the distinct `PI_AI_TRANSIENT_ERROR` retry code.
-The installed `llm-retry` plugin retries it with normal, bounded backoff
-(two retries by default), keeping the same verified session and tool-error
-context. The native `openai`, `openai-codex`, and `chatgpt-web` routes, as
-well as OpenAI/Codex model IDs behind OpenRouter, retain their existing error
-behavior. Known invalid requests, authentication, and quota failures are
-never reclassified as transient. An explicitly configured `retryPolicy`
-overrides the retry-code defaults, including opting out with `maxRetries: 0`.
-Retry exhaustion remains an honest failure, not a fabricated completed task.
+For a pi-ai request that returns an otherwise unclassified `PI_AI_ERROR`, non-Codex routes expose the distinct `PI_AI_TRANSIENT_ERROR` retry code. The installed `llm-retry` plugin retries it with normal, bounded backoff (two retries by default), keeping the same verified session and tool-error context. The native `openai`, `openai-codex`, and `chatgpt-web` routes, as well as OpenAI/Codex model IDs behind OpenRouter, retain their existing error behavior. Known invalid requests, authentication, and quota failures are never reclassified as transient. An explicitly configured `retryPolicy` overrides the retry-code defaults, including opting out with `maxRetries: 0`. Retry exhaustion remains an honest failure, not a fabricated completed task.
 
-Research publication continues to require real `report.references` with
-HTTPS URLs and citation keys. Invalid `phoenix_research_publish` arguments
-are a tool validation error, not a reason to bypass the publication gate;
-the model receives guidance to research sources before trying again.
+Research publication continues to require real `report.references` with HTTPS URLs and citation keys. Invalid `phoenix_research_publish` arguments are a tool validation error, not a reason to bypass the publication gate; the model receives guidance to research sources before trying again.
 
 ## OpenRouter output-limit recovery
 
-An OpenRouter `length` stop is treated as an output-limit finish instead
-of inferring context overflow merely because the provider returned fewer tokens
-than the model's declared maximum. Actual context-window overflows remain
-errors. When the agent-loop's Phoenix Auto-Continue policy selects this route,
-it can then resume safely with preserved text and a bounded number of calls.
-This does not change OpenAI Codex's native route.
+An OpenRouter `length` stop is treated as an output-limit finish instead of inferring context overflow merely because the provider returned fewer tokens than the model's declared maximum. Actual context-window overflows remain errors. When the agent-loop's Phoenix Auto-Continue policy selects this route, it can then resume safely with preserved text and a bounded number of calls. This does not change OpenAI Codex's native route.
+
+Cloud routes use the selected model capacity. If completed exchanges would push a request beyond its input budget, the adapter omits the oldest complete exchanges from the wire. The active turn and instruction messages stay in the request, and the session retains its full transcript.
 
 ## Catalog resolution
 

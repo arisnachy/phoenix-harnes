@@ -30,6 +30,9 @@ export function parsePublicNavigation(text: string): PublicNavigationRequest | u
   if (/^(?:(?:el|la|the) )?(?:(?:periodico|pagina web|sitio web|website) )?listin [dg]iario$/u.test(label)) {
     return { url: 'https://listindiario.com/', language }
   }
+  if (/^(?:(?:el|la|the) )?(?:(?:periodico|pagina web|sitio web|website) )?diario libre$/u.test(label)) {
+    return { url: 'https://www.diariolibre.com/', language }
+  }
   const question = spanishModal.test(request) || englishModal.test(request) || text.trimStart().startsWith('¿')
   const address = question ? target.replace(/\?$/u, '') : target
   if (/^(?:https?:\/\/\S+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#]\S*)?)$/iu.test(address)) {
@@ -44,4 +47,36 @@ export function parsePublicNavigation(text: string): PublicNavigationRequest | u
     return { language }
   }
   return undefined
+}
+
+/**
+ * Recognize a narrow read-only summary of a known public website. Keep this
+ * separate from standalone navigation: a navigation receipt is not a summary.
+ * @param text - Current human message.
+ * @returns Exact known target, or undefined for ambiguous or mixed actions.
+ */
+export function parsePublicReading(text: string): (PublicNavigationRequest & { readonly url: string }) | undefined {
+  if (text.length > 500) return undefined
+  const normalized = text.trim().replace(/\s+/gu, ' ')
+  const match = /^(.*?)\s+(?:y|and)\s+(.+)$/iu.exec(normalized)
+  const opening = match?.[1]
+  const task = match?.[2]
+  if (opening === undefined || task === undefined) return undefined
+  const goal = task.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[.!?]+$/u, '').trim()
+  const spanish = new RegExp(
+    String.raw`^(?:(?:dime|muestrame|dame|presentame)\s+las noticias(?: mas relevantes| principales| de hoy| actuales|` +
+    String.raw` recientes)?(?: con un (?:pequeno |breve )?resumen)?|(?:resume|resumeme|` +
+    String.raw`hazme un resumen de)\s+(?:las noticias(?: mas relevantes| principales| de hoy| actuales| recientes)?|` +
+    String.raw`la pagina|el contenido))$`,
+    'u',
+  )
+  const english = new RegExp(
+    String.raw`^(?:(?:summarize|summarise)\s+(?:the (?:latest |top |main |current )?news|the page|the content)|` +
+    String.raw`(?:tell me|show me)\s+the (?:latest |top |main |current )?news(?: with a (?:brief |short )?summary)?)$`,
+    'u',
+  )
+  if (!spanish.test(goal) && !english.test(goal)) return undefined
+  const navigation = parsePublicNavigation(opening.replace(/^(entr(?:a|ar)|ingres(?:a|ar))\s+en\s+/iu, '$1 a '))
+  if (navigation?.url === undefined) return undefined
+  return { ...navigation, url: navigation.url }
 }

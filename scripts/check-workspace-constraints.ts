@@ -64,7 +64,7 @@ const appPackageFiles: Readonly<Record<string, readonly string[]>> = {
   // The Web build emits sourcemaps for browser debugging; publishing them is
   // what the payload policy forbids, so the bundle ships without them.
   '@phoenix-ai/dsh-web-frontend': ['dist', '!dist/**/*.map'],
-  '@phoenix-ai/dsh-vscode': ['extension.cjs', 'README.md', 'CHANGELOG.md', 'LICENSE'],
+  '@phoenix-ai/dsh-vscode': ['extension.cjs', 'local-completion.cjs', 'README.md', 'CHANGELOG.md', 'LICENSE'],
 }
 
 /** The subset of package.json fields this constraint check cares about. */

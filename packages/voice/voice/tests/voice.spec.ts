@@ -984,6 +984,7 @@ describe('Codex realtime optional session context', () => {
       model: 'gpt-6-luna',
     })).resolves.toEqual({
       accepted: true,
+      voiceGender: 'feminine',
       threadId: 'thread-native-voice',
       answerSdp: 'v=0\\r\\nanswer',
     })

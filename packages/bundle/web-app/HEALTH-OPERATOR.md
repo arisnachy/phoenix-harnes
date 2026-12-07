@@ -104,18 +104,9 @@ Todo documento aportado queda **pendiente de revisión médica**; no se interpre
 
 ## Continuidad clínica longitudinal (piloto)
 
-**Mi consulta** muestra el contexto por paciente autorizado: antecedentes, consultas
-firmadas, plan anterior, órdenes y resultados pendientes, medicamentos, seguimiento,
-cifras numéricas y archivos clínicos. La proyección es local a la clínica y no envía
-PHI a Kira/chat general. Las cifras transcritas deben conservar procedencia y documento
-de origen; empiezan **sin verificar** y solo el médico puede verificarlas. Las fotos y
-los PDF pueden marcarse como **revisados**, lo cual no valida sus conclusiones.
-Los valores solo se comparan cuando coinciden nombre de variable y unidad, sin
-inferir normalidad o realizar conversión de unidades. El portal de pacientes y la
-interpretación automatizada de documentos siguen pendientes.
+**Mi consulta** muestra el contexto por paciente autorizado: antecedentes, consultas firmadas, plan anterior, órdenes y resultados pendientes, medicamentos, seguimiento, cifras numéricas y archivos clínicos. La proyección es local a la clínica y no envía PHI a Kira/chat general. Las cifras transcritas deben conservar procedencia y documento de origen; empiezan **sin verificar** y solo el médico puede verificarlas. Las fotos y los PDF pueden marcarse como **revisados**, lo cual no valida sus conclusiones. Los valores solo se comparan cuando coinciden nombre de variable y unidad, sin inferir normalidad o realizar conversión de unidades. El portal de pacientes y la interpretación automatizada de documentos siguen pendientes.
 
-El servicio `ctx.healthia` y `/health` siguen siendo repositorios distintos: no
-crear una segunda copia de paciente ni sincronizar nombres como identidades.
+El servicio `ctx.healthia` y `/health` siguen siendo repositorios distintos: no crear una segunda copia de paciente ni sincronizar nombres como identidades.
 
 ## Modelos anatómicos 3D vinculados al expediente (investigación)
 

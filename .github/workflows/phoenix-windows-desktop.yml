@@ -45,6 +45,7 @@ on:
       - 'update-phoenix.ps1'
       - 'package.json'
       - 'scripts/windows-installer.spec.ts'
+      - 'scripts/phoenix-windows-installer-smoke.ps1'
       - 'scripts/phoenix-windows-shortcut.mjs'
       - 'scripts/phoenix-windows-shortcut.d.mts'
       - 'scripts/phoenix-windows-icon.ico.b64'
@@ -74,6 +75,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -444,10 +448,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path dist/installer/Phoenix-Windows-Setup.exe)) { throw 'Installer artifact missing' }
 
+      - name: Smoke test the native installer and same-version reinstall
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 7
+        shell: pwsh
+        env:
+          EXPECTED_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          PHOENIX_AUTO_UPDATE: '0'
+        run: |
+          & ./scripts/phoenix-windows-installer-smoke.ps1
+
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
-          name: Phoenix-Windows-Desktop-${{ github.sha }}
+          name: Phoenix-Windows-Desktop-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             dist/installer/Phoenix-Windows-Setup.exe
             dist/phoenix-desktop/Phoenix.exe

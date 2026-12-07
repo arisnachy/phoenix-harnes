@@ -72,6 +72,7 @@ function fakeAuthorization() {
 describe('authorization API domain', () => {
   it('acknowledges the initial RPC before running potentially slow provider startup', async () => {
     const ctx = new Context()
+    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const { service, key } = fakeAuthorization()
     let started = false
     ctx.provide('authorization', {
@@ -94,6 +95,7 @@ describe('authorization API domain', () => {
 
   it('cancels an attempt before provider startup without leaving the key busy', async () => {
     const ctx = new Context()
+    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const { service, key } = fakeAuthorization()
     ctx.provide('authorization', service)
     const api = createApiProxy(ctx, DEFAULTS)
@@ -112,6 +114,7 @@ describe('authorization API domain', () => {
     ['MCP_OAUTH_NO_CONSENT_URL', 'sin una URL de autorización'],
   ])('shows a safe actionable MCP OAuth failure for %s', async (code, hint) => {
     const ctx = new Context()
+    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const { service, key } = fakeAuthorization()
     ctx.provide('authorization', {
       ...service,
@@ -136,9 +139,9 @@ describe('authorization API domain', () => {
 
   it('keeps OAuth notices/prompt state in a background attempt and never returns the answer', async () => {
     const ctx = new Context()
+    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const { service, key } = fakeAuthorization()
     ctx.provide('authorization', service)
-    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const api = createApiProxy(ctx, DEFAULTS)
 
     const entries = ok(await api.authorization.list(request({})))
@@ -164,9 +167,9 @@ describe('authorization API domain', () => {
 
   it('keeps a background OAuth attempt alive after the begin request signal is aborted', async () => {
     const ctx = new Context()
+    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const { service, key } = fakeAuthorization()
     ctx.provide('authorization', service)
-    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const api = createApiProxy(ctx, DEFAULTS)
     const carrier = new AbortController()
 
@@ -187,9 +190,9 @@ describe('authorization API domain', () => {
 
   it('rejects a second attempt for the same key and keeps the answer method loopback-gated by connection policy', async () => {
     const ctx = new Context()
+    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const { service, key } = fakeAuthorization()
     ctx.provide('authorization', service)
-    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const api = createApiProxy(ctx, DEFAULTS)
     const first = ok(await api.authorization.begin(request({ key: String(key) })))
     const second = await api.authorization.begin(request({ key: String(key) }))
@@ -200,9 +203,9 @@ describe('authorization API domain', () => {
 
   it('reports the stored record behind a flow so cards can show connected state', async () => {
     const ctx = new Context()
+    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const { service } = fakeAuthorization()
     ctx.provide('authorization', service)
-    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     ctx.provide('credentials', {
       describeRecord: async () => ({ configured: true, kind: 'grant', writable: true }),
     } as never)
@@ -214,9 +217,9 @@ describe('authorization API domain', () => {
 
   it('omits stored state when the seam cannot answer or stores nothing for the key', async () => {
     const ctx = new Context()
+    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const { service } = fakeAuthorization()
     ctx.provide('authorization', service)
-    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     ctx.provide('credentials', {
       describeRecord: async () => ({ configured: false, writable: true }),
     } as never)
@@ -228,6 +231,7 @@ describe('authorization API domain', () => {
 
   it('does not block the authorization catalog behind slow provider telemetry', async () => {
     const ctx = new Context()
+    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const { service } = fakeAuthorization()
     const slow = service as unknown as {
       inspect: (key: AuthorizationEntry['key'], signal?: AbortSignal) => Promise<undefined>
@@ -240,7 +244,6 @@ describe('authorization API domain', () => {
       signal?.addEventListener('abort', () => { resolve(undefined) }, { once: true })
     })
     ctx.provide('authorization', service)
-    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const api = createApiProxy(ctx, DEFAULTS)
 
     const startedAt = Date.now()
@@ -252,6 +255,7 @@ describe('authorization API domain', () => {
 
   it('starts OAuth promptly even when every catalog inspection ignores abort', async () => {
     const ctx = new Context()
+    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const { service, key } = fakeAuthorization()
     const hung = service as unknown as {
       inspect: () => Promise<undefined>
@@ -280,9 +284,9 @@ describe('authorization API domain', () => {
 
   it('projects live connector telemetry and forwards provider-owned disconnect', async () => {
     const ctx = new Context()
+    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const { service, key, wasDisconnected } = fakeAuthorization()
     ctx.provide('authorization', service)
-    ctx.provide('userQuestions', { registerProvider: () => () => {} } as never)
     const api = createApiProxy(ctx, DEFAULTS)
 
     const entries = ok(await api.authorization.list(request({})))

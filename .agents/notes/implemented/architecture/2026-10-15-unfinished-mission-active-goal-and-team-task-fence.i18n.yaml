@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-10-15-unfinished-mission-active-goal-and-team-task-fence.md
+2026-10-15-unfinished-mission-active-goal-and-team-task-fence.md: b55e35a6b176dfec05644cfe0b4b33873a2b2a5b
+2026-10-15-unfinished-mission-active-goal-and-team-task-fence.zh.md: e044838827dd9859a2b2a385e9fbf9fb40ebca64

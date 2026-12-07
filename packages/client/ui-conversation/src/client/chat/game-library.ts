@@ -44,10 +44,21 @@ function transact<T>(mode: IDBTransactionMode, createRequest: (store: IDBObjectS
   }))
 }
 
+/**
+ * Derive the local library key from a title.
+ * @param title - Game title as shown to the user.
+ * @returns The normalized, case-insensitive identifier used by the library.
+ */
 export function libraryGameId(title: string): string {
   return title.trim().normalize('NFKC').toLocaleLowerCase()
 }
 
+/**
+ * Store or replace the game in the local browser library.
+ * @param title - Visible game title and source of its local key.
+ * @param html - Self-contained game document to store without executing it.
+ * @returns A promise that resolves after saving locally and attempting the optional Space copy.
+ */
 export async function saveLibraryGame(title: string, html: string): Promise<void> {
   const game: LibraryGame = { id: libraryGameId(title), title, html, updatedAt: Date.now() }
   await transact('readwrite', store => store.put(game))
@@ -66,11 +77,20 @@ export async function saveLibraryGame(title: string, html: string): Promise<void
   } catch { /* No dependency on Space for local Game Studio recovery. */ }
 }
 
+/**
+ * Read all saved games from the local browser library.
+ * @returns Stored games, newest update first.
+ */
 export async function listLibraryGames(): Promise<LibraryGame[]> {
   const games = await transact('readonly', store => store.getAll()) as LibraryGame[]
   return games.sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
+/**
+ * Remove a game from the local browser library.
+ * @param id - Normalized key of the game to remove.
+ * @returns A promise that resolves once the local deletion completes.
+ */
 export async function removeLibraryGame(id: string): Promise<void> {
   await transact('readwrite', store => store.delete(id))
 }
@@ -86,6 +106,8 @@ function escapeHtmlText(value: string): string {
 /**
  * Open a game through an unprivileged sandboxed iframe inside its own window.
  * Never open untrusted game HTML directly as a blob document with Phoenix's origin.
+ * @param title - Human-readable window and iframe title.
+ * @param sandboxedHtml - Game markup to embed in the sandboxed iframe.
  */
 export function openGameInWindow(title: string, sandboxedHtml: string): void {
   const wrapper = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtmlText(title)}</title><style>html,body{margin:0;width:100%;height:100%;background:#101018}iframe{display:block;width:100%;height:100%;border:0}</style></head><body><iframe title="${escapeHtmlAttribute(title)}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHtmlAttribute(sandboxedHtml)}"></iframe></body></html>`

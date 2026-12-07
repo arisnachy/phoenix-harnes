@@ -52,7 +52,7 @@ describe('automatic live repair of paused runtime storage', () => {
     const end = supervisor.indexOf('\n/**', start)
     expect(start).toBeGreaterThan(0)
     expect(end).toBeGreaterThan(start)
-    const paths = new Set(['active', 'old'])
+    const paths = new Set(['active', 'rollback', 'old'])
     let lease = true
     let census: Set<string> | undefined = new Set(['old'])
     let revokeOnCensus = false
@@ -64,14 +64,15 @@ describe('automatic live repair of paused runtime storage', () => {
         liveStorageMigrationAllowed: () => lease,
         runtimeRoot: 'active', root: 'source', supervisorSourceRoot: 'active',
         runtimePathKey: (path: string) => path,
-        readActiveRuntimeRecord: () => ({ path: 'active' }),
+        readActiveRuntimeRecord: () => ({ path: 'active', previousHealthyPath: 'rollback' }),
         process: { platform: 'win32', env: {} },
         registeredWorktreePaths: () => new Set(paths),
         runtimeDirectoriesForCleanup: () => [...paths],
         existsSync: () => false, join,
         runtimeProtectedByOwningCheckout: (path: string) => protectedOld && path === 'old',
         managedDirectoryMtimeMs: () => 0,
-        MAX_RUNTIME_DIRECTORIES: 2,
+        MAX_RUNTIME_DIRECTORIES: 3,
+        MAX_INACTIVE_RUNTIME_BACKUPS: 1,
         windowsProcessReferences: () => {
           if (revokeOnCensus) lease = false
           return census
@@ -99,7 +100,7 @@ describe('automatic live repair of paused runtime storage', () => {
     repair()
     expect(remove).toHaveBeenCalledTimes(1)
     expect(remove.mock.calls[0]?.[0]).toBe('old')
-    expect([...paths]).toEqual(['active'])
+    expect([...paths]).toEqual(['active', 'rollback'])
   })
 })
 
@@ -174,6 +175,7 @@ describe('failed isolated runtime storage reclamation', () => {
     let candidate = 'failed-runtime'
     let active = { path: 'live-marker' }
     let protectedByCheckout = false
+    let references: Set<string> | undefined = new Set()
     const { cleanupFailedPreparedRuntime } = runInNewContext(
       supervisor.slice(start, end) + '\n({ cleanupFailedPreparedRuntime })',
       {
@@ -181,8 +183,12 @@ describe('failed isolated runtime storage reclamation', () => {
         runtimePathKey: (path: string) => path.toLowerCase(),
         runtimeRoot: 'running-host',
         root: 'checkout',
+        supervisorSourceRoot: 'supervisor-runtime',
+        process: { platform: 'win32' },
+        windowsProcessReferences: () => references,
+        join,
         readActiveRuntimeRecord: () => active,
-        existsSync: () => true,
+        existsSync: (path: string) => path === candidate && !path.endsWith('.phoenix-keep'),
         runtimeProtectedByOwningCheckout: () => protectedByCheckout,
         registeredWorktreePaths: () => registered,
         removeManagedWorktree: remove,
@@ -193,7 +199,7 @@ describe('failed isolated runtime storage reclamation', () => {
     expect(remove).toHaveBeenCalledTimes(1)
     expect(remove).toHaveBeenCalledWith('failed-runtime', registered, true)
 
-    for (const protectedPath of ['running-host', 'checkout', 'live-marker']) {
+    for (const protectedPath of ['running-host', 'checkout', 'supervisor-runtime', 'live-marker']) {
       candidate = protectedPath
       cleanupFailedPreparedRuntime('sha')
     }
@@ -205,6 +211,12 @@ describe('failed isolated runtime storage reclamation', () => {
     expect(remove).toHaveBeenCalledTimes(1)
     protectedByCheckout = false
     active = { path: 'another-live-host' }
+    references = undefined
+    cleanupFailedPreparedRuntime('sha')
+    references = new Set([candidate])
+    cleanupFailedPreparedRuntime('sha')
+    expect(remove).toHaveBeenCalledTimes(1)
+    references = new Set()
     cleanupFailedPreparedRuntime('sha')
     expect(remove).toHaveBeenCalledTimes(2)
     expect(remove).toHaveBeenLastCalledWith('owned-by-other-checkout', registered, true)
@@ -216,15 +228,10 @@ describe('optional live update helper fallback', () => {
   const end = supervisor.indexOf('\nfunction runPnpm(cwd, args, label) {', start)
   const runner = supervisor.slice(start, end) + '\n({ runChecked })'
 
-  it('prewarms an isolated replacement with the native Git command when the old helper is absent', () => {
-    const spawn = vi.fn(() => ({ status: 0, stdout: null, stderr: null }))
-    const steps = vi.fn()
-    const errors = vi.fn()
-    const { runChecked } = runInNewContext(runner, {
-      restartRequestTarget: () => 'a'.repeat(40),
-      readUpdateState: () => ({ target: 'a'.repeat(40) }),
+  function commandRunner(overrides: Record<string, unknown>) {
+    return runInNewContext(runner, {
+      readUpdateState: () => undefined,
       updateStatePath: () => 'state.json',
-      supervisorSourceRoot: 'old-runtime',
       pinPhoenixUpdateLiveHelper: () => undefined,
       validPinnedPhoenixUpdateLiveHelper: () => false,
       pinnedLiveHelper: undefined,
@@ -233,10 +240,24 @@ describe('optional live update helper fallback', () => {
       process: { execPath: 'node.exe', env: {} },
       hideRuntimeWindows: true,
       missingLiveHelperReported: false,
+      reportSupervisorStep: vi.fn(),
+      console: { error: vi.fn() },
+      ...overrides,
+    }) as { runChecked: (cwd: string, bin: string, args: string[], label: string) => void }
+  }
+
+  it('prewarms an isolated replacement with the native Git command when the old helper is absent', () => {
+    const spawn = vi.fn(() => ({ status: 0, stdout: null, stderr: null }))
+    const steps = vi.fn()
+    const errors = vi.fn()
+    const { runChecked } = commandRunner({
+      restartRequestTarget: () => 'a'.repeat(40),
+      readUpdateState: () => ({ target: 'a'.repeat(40) }),
+      supervisorSourceRoot: 'old-runtime',
       spawnSync: spawn,
       reportSupervisorStep: steps,
       console: { error: errors },
-    }) as { runChecked: (cwd: string, bin: string, args: string[], label: string) => void }
+    })
 
     runChecked('checkout', 'git', ['worktree', 'add', '--detach', 'replacement', 'target'],
       'create isolated runtime worktree')
@@ -253,7 +274,7 @@ describe('optional live update helper fallback', () => {
     const helper = join('durable-git', 'checked-pair', 'phoenix-update-live-command.mjs')
     const attempted: string[] = []
     const spawn = vi.fn(() => ({ status: 0, stdout: null, stderr: null }))
-    const { runChecked } = runInNewContext(runner, {
+    const { runChecked } = commandRunner({
       root: 'durable-checkout',
       supervisorSourceRoot: 'old-runtime-without-command-helper',
       officialPhoenixRemote: () => true,
@@ -262,19 +283,11 @@ describe('optional live update helper fallback', () => {
         return source === 'durable-checkout' ? helper : undefined
       },
       validPinnedPhoenixUpdateLiveHelper: (path: string) => path === helper,
-      pinnedLiveHelper: undefined,
       restartRequestTarget: () => 'f'.repeat(40),
-      readUpdateState: () => undefined,
       updateStatePath: () => 'durable-git/state.json',
       existsSync: () => true,
-      join,
-      process: { execPath: 'node.exe', env: {} },
-      hideRuntimeWindows: true,
-      missingLiveHelperReported: false,
       spawnSync: spawn,
-      reportSupervisorStep: vi.fn(),
-      console: { error: vi.fn() },
-    }) as { runChecked: (cwd: string, bin: string, args: string[], label: string) => void }
+    })
 
     runChecked('durable-checkout', 'git', ['status'], 'create isolated runtime worktree')
     expect(attempted).toEqual(['old-runtime-without-command-helper', 'durable-checkout'])
@@ -288,7 +301,7 @@ describe('optional live update helper fallback', () => {
   it('never reads helper scripts from a different untrusted checkout', () => {
     const pins: string[] = []
     const spawn = vi.fn(() => ({ status: 0, stdout: null, stderr: null }))
-    const { runChecked } = runInNewContext(runner, {
+    const { runChecked } = commandRunner({
       root: 'untrusted-checkout',
       supervisorSourceRoot: 'old-runtime',
       officialPhoenixRemote: () => false,
@@ -296,20 +309,9 @@ describe('optional live update helper fallback', () => {
         pins.push(source)
         return undefined
       },
-      validPinnedPhoenixUpdateLiveHelper: () => false,
-      pinnedLiveHelper: undefined,
       restartRequestTarget: () => 'a'.repeat(40),
-      readUpdateState: () => undefined,
-      updateStatePath: () => 'state.json',
-      existsSync: () => false,
-      join,
-      process: { execPath: 'node.exe', env: {} },
-      hideRuntimeWindows: true,
-      missingLiveHelperReported: false,
       spawnSync: spawn,
-      reportSupervisorStep: vi.fn(),
-      console: { error: vi.fn() },
-    }) as { runChecked: (cwd: string, bin: string, args: string[], label: string) => void }
+    })
 
     runChecked('untrusted-checkout', 'git', ['status'], 'create isolated runtime worktree')
     expect(pins).toEqual(['old-runtime'])
@@ -320,23 +322,12 @@ describe('optional live update helper fallback', () => {
   it('reports a real failing native command rather than a missing Node module error', () => {
     const spawn = vi.fn(() => ({ status: 31, stdout: null, stderr: null }))
     const steps = vi.fn()
-    const { runChecked } = runInNewContext(runner, {
+    const { runChecked } = commandRunner({
       restartRequestTarget: () => 'b'.repeat(40),
-      readUpdateState: () => undefined,
-      updateStatePath: () => 'state.json',
       supervisorSourceRoot: 'old-runtime',
-      pinPhoenixUpdateLiveHelper: () => undefined,
-      validPinnedPhoenixUpdateLiveHelper: () => false,
-      pinnedLiveHelper: undefined,
-      existsSync: () => false,
-      join,
-      process: { execPath: 'node.exe', env: {} },
-      hideRuntimeWindows: true,
-      missingLiveHelperReported: false,
       spawnSync: spawn,
       reportSupervisorStep: steps,
-      console: { error: vi.fn() },
-    }) as { runChecked: (cwd: string, bin: string, args: string[], label: string) => void }
+    })
 
     expect(() => {
       runChecked('checkout', 'git', ['worktree', 'add'], 'create isolated runtime worktree')
@@ -348,23 +339,14 @@ describe('optional live update helper fallback', () => {
 
   it('streams rich journal output from a pinned helper outside the disposable runtime', () => {
     const spawn = vi.fn(() => ({ status: 0, stdout: null, stderr: null }))
-    const { runChecked } = runInNewContext(runner, {
+    const { runChecked } = commandRunner({
       restartRequestTarget: () => 'c'.repeat(40),
-      readUpdateState: () => undefined,
-      updateStatePath: () => 'state.json',
       supervisorSourceRoot: 'runtime',
       pinPhoenixUpdateLiveHelper: () => join('durable-git', 'verified-pair', 'phoenix-update-live-command.mjs'),
       validPinnedPhoenixUpdateLiveHelper: () => true,
-      pinnedLiveHelper: undefined,
       existsSync: () => true,
-      join,
-      process: { execPath: 'node.exe', env: {} },
-      hideRuntimeWindows: true,
-      missingLiveHelperReported: false,
       spawnSync: spawn,
-      reportSupervisorStep: vi.fn(),
-      console: { error: vi.fn() },
-    }) as { runChecked: (cwd: string, bin: string, args: string[], label: string) => void }
+    })
 
     runChecked('checkout', 'git', ['status'], 'create isolated runtime worktree')
     expect(spawn).toHaveBeenCalledWith('node.exe', [
@@ -680,7 +662,7 @@ describe('PHOENIX supervised updater runtime isolation', () => {
   })
 
   it('skips old runtimes when their owning checkout is running or process verification fails', () => {
-    const start = supervisor.indexOf('function cleanupDetachedLegacyStorage(keep, reportBusy = false) {')
+    const start = supervisor.indexOf('function cleanupDetachedLegacyStorage(')
     const end = supervisor.indexOf('\nfunction cleanupObsoleteRuntimes(', start)
     const owner = 'old-phoenix-root'
     const candidate = 'old-phoenix-runtime'
@@ -776,7 +758,7 @@ describe('PHOENIX supervised updater runtime isolation', () => {
       join,
       existsSync: () => false,
       runtimePathKey: (path: string) => path.toLowerCase(),
-      readActiveRuntime: () => ({ path: active }),
+      readActiveRuntime: () => ({ path: active, previousHealthyPath: backup, healthyAt: '2026-12-03T00:00:00Z' }),
       updaterRegisteredWorktrees: () => new Set(paths),
       updaterRuntimeDirectories: () => [...paths],
       allUpdaterRuntimeDirectories: () => [...paths],
@@ -805,6 +787,8 @@ describe('PHOENIX supervised updater runtime isolation', () => {
     paths.add(join(base, 'locked-extra'))
     expect(updaterRuntimeStorageHasCapacity('checkout', 'b'.repeat(40))).toBe(false)
     expect(paths.has(backup)).toBe(true)
+    expect(attempts).not.toContain(backup)
+    expect(paths).toHaveProperty('size', 4)
   })
 
   it('preserves one recovery copy while reclaiming older eligible runtimes', () => {
@@ -921,12 +905,64 @@ describe('PHOENIX supervised updater runtime isolation', () => {
     expect(updater).toContain('function projectPnpmSpecifier(root)')
     expect(updater).toContain('[projectPnpmSpecifier(root), ...args.slice(1)]')
     expect(managedUpdater).toContain('const pnpmSpecifier = projectPnpmSpecifier(root)')
-    expect(managedUpdater).toContain('command(corepackBin, [pnpmSpecifier, ...args]')
+    expect(managedUpdater).toContain("packageManagerCommand('corepack', [pnpmSpecifier, ...args]")
     expect(build).toContain('function projectPnpmSpecifier(root: string)')
     expect(build).toContain("'corepack.cmd', pnpmSpecifier")
     expect(build).toContain('args: [pnpmSpecifier, ...args]')
     expect(build).not.toContain('environment.npm_execpath')
     expect(build).not.toContain('pnpmInvocation(args, environment)')
+  })
+
+  const managedPackageManager = (platform: string, pin: string, corepackAvailable: boolean) => {
+    const start = managedUpdater.indexOf('function projectPnpmSpecifier(root)')
+    const end = managedUpdater.indexOf('function repositoryRoot()', start)
+    const command = vi.fn((_bin: string, args: string[]) => ({
+      ok: !args.includes('--version') || corepackAvailable,
+    }))
+    const pnpm = runInNewContext(managedUpdater.slice(start, end) + '\npnpm', {
+      process: { platform, env: { ComSpec: 'C:/Windows/System32/cmd.exe' } },
+      join,
+      readFileSync: () => JSON.stringify({ packageManager: pin }),
+      command,
+    }) as (root: string, args: string[], options?: { inherit: boolean }) => void
+    return { command, pnpm }
+  }
+
+  it('runs the locked updater build through the Windows command interpreter', () => {
+    const { command, pnpm } = managedPackageManager('win32', 'pnpm@11.7.0', true)
+    const root = 'C:/Users/Test User/PHOENIX'
+    pnpm(root, ['run', 'build'], { inherit: true })
+    expect(command.mock.calls).toEqual([
+      ['C:/Windows/System32/cmd.exe', ['/d', '/s', '/c', 'corepack.cmd', '--version'], {
+        cwd: root, allowFailure: true,
+      }],
+      ['C:/Windows/System32/cmd.exe', ['/d', '/s', '/c', 'corepack.cmd', 'pnpm@11.7.0', 'run', 'build'], {
+        cwd: root, inherit: true,
+      }],
+    ])
+  })
+
+  it('uses the pinned npm fallback on Windows if Corepack is unavailable', () => {
+    const { command, pnpm } = managedPackageManager('win32', 'pnpm@11.7.0', false)
+    const root = 'C:/Users/Test User/PHOENIX'
+    pnpm(root, ['install', '--frozen-lockfile'])
+    expect(command).toHaveBeenLastCalledWith('C:/Windows/System32/cmd.exe', [
+      '/d', '/s', '/c', 'npm.cmd', 'exec', '--yes', 'pnpm@11.7.0', '--', 'install', '--frozen-lockfile',
+    ], { cwd: root })
+  })
+
+  it('rejects a package-manager pin containing Windows command metacharacters', () => {
+    const { command, pnpm } = managedPackageManager('win32', 'pnpm@11.7.0&invalid', true)
+    expect(() => { pnpm('sandbox', ['run', 'build']) }).toThrow(/packageManager/u)
+    expect(command).not.toHaveBeenCalled()
+  })
+
+  it('continues launching Corepack directly outside Windows', () => {
+    const { command, pnpm } = managedPackageManager('linux', 'pnpm@11.7.0', true)
+    pnpm('/tmp/phoenix test', ['run', 'build'])
+    expect(command).toHaveBeenLastCalledWith('corepack', ['pnpm@11.7.0', 'run', 'build'], {
+      cwd: '/tmp/phoenix test',
+    })
   })
 
   it('fails desktop startup closed after a newer stable target is known but cannot be activated', () => {
@@ -943,6 +979,81 @@ describe('PHOENIX supervised updater runtime isolation', () => {
     expect(desktop).toContain('La versión vieja no se iniciará')
   })
 
+})
+
+describe('managed updater activation and rollback', () => {
+  const previous = 'a'.repeat(40)
+  const target = 'b'.repeat(40)
+  const root = 'synthetic checkout'
+  const manifest = { publishedAt: '2026-12-05T00:00:00.000Z' }
+
+  function bench(failure?: 'live' | 'recovery') {
+    const start = managedUpdater.indexOf('function blockStaleStartup(reason)')
+    const stop = managedUpdater.indexOf('function normalizeMode(value)', start)
+    const recovery = managedUpdater.indexOf('function restorePrevious(root')
+    const main = managedUpdater.indexOf('async function main()', recovery)
+    const process = { exitCode: 0 }
+    const git = vi.fn()
+    const writeState = vi.fn()
+    const stageCandidate = vi.fn()
+    const cleanWorktree = vi.fn(() => true)
+    const buildAndSmoke = vi.fn((_root: string, phase: string) => {
+      if ((failure !== undefined && phase.startsWith('live stable')) ||
+          (failure === 'recovery' && phase.startsWith('recovery'))) throw new Error('Build failed')
+    })
+    const { applyStable } = runInNewContext(
+      managedUpdater.slice(start, stop) + managedUpdater.slice(recovery, main) + '\n({ applyStable })',
+      {
+        cleanWorktree, stageCandidate, git, writeState, buildAndSmoke, process,
+        STARTUP_CHECK: true, UPDATE_MODE: 'auto', console: { error: () => {} },
+      },
+    ) as { applyStable: (root: string, previous: string, next: string, metadata: typeof manifest, state: string) => void }
+    const apply = () => { applyStable(root, previous, target, manifest, 'upgrade') }
+    return { apply, git, process, writeState, stageCandidate, buildAndSmoke, cleanWorktree }
+  }
+
+  it('records the candidate as healthy only after the live build and smoke pass', () => {
+    const run = bench()
+    run.apply()
+    expect(run.stageCandidate).toHaveBeenCalledExactlyOnceWith(root, target)
+    expect(run.git).toHaveBeenNthCalledWith(3, root, ['merge', '--ff-only', target], { inherit: true })
+    expect(run.git).toHaveBeenLastCalledWith(root, ['update-ref', 'refs/phoenix/recovery/last-good', target])
+    expect(run.buildAndSmoke).toHaveBeenCalledExactlyOnceWith(root, 'live stable bbbbbbbbbbbb')
+    expect(run.writeState).toHaveBeenCalledExactlyOnceWith(root, expect.objectContaining({
+      status: 'updated', previous, current: target,
+    }))
+    expect(run.process.exitCode).toBe(0)
+  })
+
+  it('restores the exact previous revision when activation fails and blocks stale startup', () => {
+    const run = bench('live')
+    run.apply()
+    expect(run.git).toHaveBeenLastCalledWith(root, ['reset', '--hard', previous], { inherit: true })
+    expect(run.buildAndSmoke).toHaveBeenLastCalledWith(root, 'recovery aaaaaaaaaaaa')
+    expect(run.writeState).toHaveBeenCalledExactlyOnceWith(root, expect.objectContaining({
+      status: 'rolled-back', previous, failedTarget: target,
+    }))
+    expect(run.process.exitCode).toBe(13)
+  })
+
+  it('reports an unrecoverable rollback instead of claiming a healthy runtime', () => {
+    const run = bench('recovery')
+    run.apply()
+    expect(run.writeState).toHaveBeenCalledExactlyOnceWith(root, expect.objectContaining({
+      status: 'rollback-failed', previous, failedTarget: target,
+    }))
+    expect(run.process.exitCode).toBe(12)
+  })
+
+  it('refuses live writes if the checkout becomes dirty during preflight', () => {
+    const run = bench()
+    run.cleanWorktree.mockReturnValueOnce(true).mockReturnValueOnce(false)
+    expect(run.apply).toThrow(/worktree changed/u)
+    expect(run.stageCandidate).toHaveBeenCalledExactlyOnceWith(root, target)
+    expect(run.git).toHaveBeenCalledExactlyOnceWith(root, ['diff', '--check', previous, target])
+    expect(run.buildAndSmoke).not.toHaveBeenCalled()
+    expect(run.writeState).not.toHaveBeenCalled()
+  })
 })
 
 describe('PHOENIX runtime garbage collector health and quota regression', () => {

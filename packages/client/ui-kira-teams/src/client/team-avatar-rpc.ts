@@ -3,6 +3,7 @@
  */
 import { LIVING_TEAM_KINDS, type LivingTeamKind, type TeamDisplayNames } from './team-customization.ts'
 
+/** Browser-facing transport for explicit team name and portrait requests. */
 export interface LivingTeamRpc {
   call(channel: string, endpoint: string, payload: unknown): Promise<
     { ok: true; value: unknown } | { ok: false; error: { message: string } }
@@ -40,7 +41,12 @@ function decodeImage(result: unknown): Blob {
   if (!valid) throw new Error('Los píxeles generados no son un archivo raster válido.')
   return new Blob([data], { type: mediaType })
 }
-/** One explicit paid-or-session-backed Codex image task, selected by the user. */
+/**
+ * One explicit paid-or-session-backed Codex image task, selected by the user.
+ * @param rpc - Same-origin transport to the avatar endpoints.
+ * @param request - Target slot, visual direction, and optional validated original portrait.
+ * @returns Verified generated raster image; it is not saved by this call.
+ */
 export async function createTeamPortrait(rpc: LivingTeamRpc, request: {
   kind: LivingTeamKind; name: string; specialty: string; style?: string; original?: Blob
 }): Promise<Blob> {
@@ -53,7 +59,13 @@ export async function createTeamPortrait(rpc: LivingTeamRpc, request: {
   if (!response.ok) throw new Error(response.error.message)
   return decodeImage(response.value)
 }
-/** AI proposals are previews; a separate explicit UI action saves them. */
+/**
+ * AI proposals are previews; a separate explicit UI action saves them.
+ * @param rpc - Same-origin transport to the avatar endpoints.
+ * @param members - Slots and specialties for which names are requested.
+ * @param direction - Optional style guidance, truncated to 180 characters.
+ * @returns Proposed names keyed by slot, with no profile changes applied.
+ */
 export async function suggestTeamNames(rpc: LivingTeamRpc, members: readonly {
   kind: LivingTeamKind; name: string; specialty: string
 }[], direction: string): Promise<TeamDisplayNames> {

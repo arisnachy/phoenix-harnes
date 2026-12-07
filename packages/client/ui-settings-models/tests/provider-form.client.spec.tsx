@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** Model-list editing, endpoint interrogation, and hand-declared provider creation. */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Schema from '@phoenix-ai/schemastery'
 import { bindSnapshotSelector } from '@phoenix-ai/dsh-client-test-runtime'
@@ -180,9 +180,10 @@ async function mountSection(options: Parameters<typeof scriptedFace>[0] = {}) {
 
 /** Open the editor of one configured row and expand its customized fold. */
 function openEditor(provider: string): void {
-  const row = screen.getByText(provider === 'openai-codex' ? 'OpenAI Codex' : provider).closest('li')
-  if (row === null) throw new Error(`no row for ${provider}`)
-  fireEvent.click(within_(row, en.edit))
+  const name = providerCopy(en.editProvider, { provider, displayName: provider })
+  fireEvent.click(screen.getByRole('button', { name }))
+  const next = screen.queryByRole('button', { name: en.wizardNext })
+  if (next !== null) fireEvent.click(next)
   const summary = document.querySelector('summary')
   if (summary === null) throw new Error('no customized fold')
   fireEvent.click(summary)
@@ -639,7 +640,7 @@ describe('endpoint interrogation', () => {
     openEditor('openai')
 
     fireEvent.click(screen.getByText(en.fetchModels))
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('dialog', { name: en.fetchTitle })
     const boxes = [...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
     expect(boxes.map(box => box.checked)).toEqual([true, true, true])
 
@@ -689,7 +690,8 @@ describe('provider rows', () => {
     })
 
     const rowOf = (provider: string): HTMLElement => {
-      const row = screen.getByText(provider === 'openai-codex' ? 'OpenAI Codex' : provider).closest('li')
+      const name = providerCopy(en.editProvider, { provider, displayName: provider })
+      const row = screen.getByRole('button', { name }).closest('li')
       if (row === null) throw new Error(`no row for ${provider}`)
       return row
     }
@@ -789,7 +791,7 @@ describe('hand-declared providers', () => {
     // control could only be set to a value some of them reject — which would
     // take the whole provider out of the picker. The composer's model picker
     // owns the choice, and a switch there records provider+model+effort together.
-    const fields = () => [...document.querySelectorAll('input,select')]
+    const fields = (scope: ParentNode = document) => [...scope.querySelectorAll('input,select')]
       .map(el => el.getAttribute('aria-label')).filter(Boolean)
 
     mountCard()
@@ -802,7 +804,7 @@ describe('hand-declared providers', () => {
     await mountSection({ providers: { openai: { apiKeyEnv: 'OPENAI_API_KEY' } } })
     openEditor('openai')
     fireEvent.click(screen.getByText(en.customized))
-    expect(fields()).toEqual([en.keyInput, en.baseUrl])
+    expect(fields(screen.getByRole('dialog'))).toEqual([en.keyInput, en.baseUrl])
     cleanup()
 
     // A hand-declared route named its own protocol at creation, so editing it
@@ -812,7 +814,7 @@ describe('hand-declared providers', () => {
       declaredRoutes: ['acme-gateway'],
     })
     openEditor('acme-gateway')
-    expect(fields()).toEqual([en.keyInput, en.customDisplayName, en.baseUrl, en.customApi])
+    expect(fields(screen.getByRole('dialog'))).toEqual([en.keyInput, en.customDisplayName, en.baseUrl, en.customApi])
   })
 
   it('renames a declared route and falls back to its id when the name is cleared', async () => {
@@ -879,11 +881,11 @@ describe('hand-declared providers', () => {
     fireEvent.change(screen.getByLabelText(en.customDisplayName), { target: { value: 'Acme 网关' } })
     fireEvent.click(screen.getByText(en.apply))
 
-    const notice = await screen.findByRole('status')
-    expect(notice.textContent).toBe(providerCopy(en.savedProvider, {
+    const notice = await screen.findByText(providerCopy(en.savedProvider, {
       provider: 'acme-gateway',
       displayName: 'Acme 网关',
     }))
+    expect(notice.getAttribute('role')).toBe('status')
   })
 
   it('drops the stored name rather than storing an empty one the adapter refuses', async () => {
@@ -1253,22 +1255,22 @@ describe('hand-declared providers', () => {
     await mountSection({ providers: { openai: { baseURL: 'https://proxy.example/v1' } } })
 
     fireEvent.click(screen.getByRole('button', { name: en.customAdd }))
-    expect(screen.getByText(en.customTitle)).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: en.customTitle })).toBeTruthy()
 
     // Two cards at once would each be closable by the other: whichever one is
     // dismissed clears the shared state and discards the other's draft.
     openEditor('openai')
-    expect(screen.queryByText(en.customTitle)).toBeNull()
+    expect(screen.queryByRole('dialog', { name: en.customTitle })).toBeNull()
   })
 
   it('reaches the card from the section and returns to the button on cancel', async () => {
     await mountSection()
 
     fireEvent.click(screen.getByRole('button', { name: en.customAdd }))
-    expect(screen.getByText(en.customTitle)).toBeTruthy()
+    const dialog = screen.getByRole('dialog', { name: en.customTitle })
 
-    fireEvent.click(screen.getByText(en.cancel))
-    await waitFor(() => { expect(screen.queryByText(en.customTitle)).toBeNull() })
+    fireEvent.click(within(dialog).getByRole('button', { name: en.cancel }))
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: en.customTitle })).toBeNull() })
     expect(screen.getByRole('button', { name: en.customAdd })).toBeTruthy()
   })
 
@@ -1352,9 +1354,8 @@ describe('API key field', () => {
     openEditor('chatgpt-web')
 
     expect(screen.queryByLabelText(en.keyInput)).toBeNull()
-    expect(screen.getByRole('status').textContent).toBe(
-      en.chatgptWebTunnelHint.replace('{url}', 'http://127.0.0.1:17841/v1'),
-    )
+    const hint = screen.getByText(en.chatgptWebTunnelHint.replace('{url}', 'http://127.0.0.1:17841/v1'))
+    expect(hint.getAttribute('role')).toBe('status')
 
     fireEvent.click(screen.getByText(en.apply))
     await Promise.resolve()
@@ -1477,11 +1478,14 @@ describe('API key field', () => {
     const load = vi.spyOn(controller, 'load')
 
     fireEvent.click(screen.getByRole('button', { name: en.customAdd }))
-    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme' } })
-    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
-    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
-    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'm' } })
-    fireEvent.click(screen.getByText(en.create))
+    const dialog = within(screen.getByRole('dialog', { name: en.customTitle }))
+    fireEvent.change(dialog.getByLabelText(en.customRoute), { target: { value: 'acme' } })
+    fireEvent.click(dialog.getByRole('button', { name: en.wizardNext }))
+    fireEvent.change(dialog.getByLabelText(en.baseUrl), { target: { value: 'https://acme.test/v1' } })
+    fireEvent.click(dialog.getByRole('button', { name: en.addModel }))
+    fireEvent.change(dialog.getByLabelText(`${en.modelId} 1`), { target: { value: 'm' } })
+    fireEvent.click(dialog.getByRole('button', { name: en.wizardNext }))
+    fireEvent.click(dialog.getByRole('button', { name: en.create }))
 
     await waitFor(() => { expect(mutate).toHaveBeenCalledOnce() })
     await waitFor(() => { expect(load).toHaveBeenCalledOnce() })
@@ -1519,10 +1523,8 @@ describe('provider account sign-in', () => {
     expect(screen.queryByLabelText(en.keyInput)).toBeNull()
     expect(screen.getAllByText(en.accountSignedIn).length).toBeGreaterThan(0)
 
-    const edit = screen.getByRole('button', { name: en.editProvider.replace('{provider}', 'openai-codex') })
-    const row = edit.closest('li')
-    if (row === null) throw new Error('no row for openai-codex')
-    fireEvent.click(within_(row, `${en.signInWith} ChatGPT / Codex`))
+    const dialog = within(screen.getByRole('dialog', { name: en.wizardOpenAiAuth }))
+    fireEvent.click(dialog.getByRole('button', { name: `${en.signInWith} ChatGPT / Codex` }))
 
     await waitFor(() => {
       expect(begin).toHaveBeenCalledWith({ key: 'subagent-codex/account', method: 'oauth' })
@@ -1542,12 +1544,8 @@ describe('provider account sign-in', () => {
     // The stored grant is visible as state, never as a value.
     expect(screen.getAllByText(en.accountSignedIn).length).toBeGreaterThan(0)
 
-    // The row name repeats in the editor header, so address the row by its
-    // Edit action instead of its text.
-    const edit = screen.getByRole('button', { name: en.editProvider.replace('{provider}', 'openai-codex') })
-    const row = edit.closest('li')
-    if (row === null) throw new Error('no row for openai-codex')
-    fireEvent.click(within_(row, `${en.signInWith} ChatGPT (Codex)`))
+    const dialog = within(screen.getByRole('dialog', { name: en.wizardOpenAiAuth }))
+    fireEvent.click(dialog.getByRole('button', { name: `${en.signInWith} ChatGPT (Codex)` }))
 
     await waitFor(() => { expect(begin).toHaveBeenCalledWith({ key: 'llm-pi-ai/openai-codex', method: 'oauth' }) })
     expect(screen.getAllByText(en.signingIn).length).toBeGreaterThan(0)
@@ -1589,5 +1587,6 @@ it('keeps Codex account-only when its authorization flow is unavailable', async 
   await mountSection({ providers: { 'openai-codex': { apiKeyEnv: 'STALE_CODEX_API_KEY' } } })
   openEditor('openai-codex')
   expect(screen.queryByLabelText(en.keyInput)).toBeNull()
-  expect(screen.getByRole('status').textContent).toMatch(/account.*unavailable/i)
+  const notice = screen.getByText(en.accountUnavailable)
+  expect(notice.getAttribute('role')).toBe('status')
 })

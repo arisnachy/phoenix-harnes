@@ -9,6 +9,7 @@ export interface EnsemblePoint {
   lower?:number
   upper?:number
 }
+/** Projection or abstention with chronological diagnostics and empirical, non-guaranteed intervals. */
 export interface EnsembleForecast {
   status:'projected'|'insufficient'
   method:'chronological-ensemble-v1'
@@ -50,6 +51,11 @@ function predict(values:readonly number[],origin:number,steps:number,name:string
   const slope=denominator>0?numerator/denominator:0
   return last+slope*steps
 }
+/**
+ * Compare the ensemble with persistence before evaluating the selected method on a later holdout.
+ * @param input - Chronological samples, sampling interval, target horizon, unit, and optional season length.
+ * @returns Projection with holdout diagnostics, or an explanation of insufficient evidence.
+ */
 export function ensembleForecast(input:{
   values:number[]
   horizonSteps:number

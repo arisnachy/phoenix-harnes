@@ -480,6 +480,11 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     // temp workspace depend on optional host browser tooling.
     { id: 'phoenix-browser', disabled: true },
     { id: 'chrome-browser-primary', disabled: true },
+    // The real local image MCP expects an installed runtime and a worker in
+    // the PHOENIX checkout, neither of which belongs to this temporary workspace.
+    // Image-engine integration has separate tests; keep replay independent of
+    // optional machine software rather than spawning a missing worker repeatedly.
+    { id: 'mcp-fastsd-images', disabled: true },
     {
       id: 'webserver',
       config: { host: '127.0.0.1', port: 0 },

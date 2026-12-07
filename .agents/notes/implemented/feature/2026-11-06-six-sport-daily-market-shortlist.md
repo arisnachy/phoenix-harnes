@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-11-06-six-sport-daily-market-shortlist.zh.md)
+
 ## Problem
 
 PHOENIX's daily research surface scanned at most 20 fixtures and normally returned 12. Its priced-ticket tool accepted only four sports keys, defaulted to moneyline and did not reconcile quoted alternatives against a broad verified slate. For a user requesting four to six daily legs, the engine often stopped early or treated the lowest-priced winner as the only candidate.
