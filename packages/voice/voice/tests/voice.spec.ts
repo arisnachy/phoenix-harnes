@@ -1476,3 +1476,19 @@ describe('Codex Live recovery from stale updater state', () => {
     }
   })
 })
+
+it('uses only Kokoro for a Finix preview and never falls back when it fails', async () => {
+  const { voice } = await mountVoice({ language: 'en-US' })
+  const other = vi.fn(() => Promise.resolve())
+  const kokoro = vi.fn<(text: string) => Promise<void>>()
+    .mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Synthetic Kokoro failure'))
+  voice.registerTextToSpeechProvider(provider('phoenix-natural', other, 300))
+  voice.registerTextToSpeechProvider(provider('system', other, 10))
+  voice.registerTextToSpeechProvider(provider('kokoro', kokoro, 100))
+  const request = { key: 'phoenix:finix-kokoro:fixture', sequence: 1, text: 'A local test result.', final: true }
+  await expect(voice.conversationSpeak(request)).resolves.toMatchObject({ accepted: true, provider: 'kokoro' })
+  await expect(voice.conversationSpeak({ ...request, sequence: 2 }))
+    .resolves.toMatchObject({ accepted: false, reason: 'natural-unavailable' })
+  expect(kokoro).toHaveBeenCalledTimes(2)
+  expect(other).not.toHaveBeenCalled()
+})

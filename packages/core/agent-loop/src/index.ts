@@ -571,7 +571,7 @@ export class AgentLoop extends Service implements AgentFactory {
         // to drop the agent, so nothing should still hold it.
         if (machine === undefined) await machineReady.promise
         if (machine !== undefined) {
-          machine.cancel({ kind: 'disposed' })
+          machine.cancel({ kind: 'disposed' }, { keepInbox: machine.options.preserveFollowupOnDispose === true })
           await machine.whenIdle()
           await machine.scope.dispose()
         }

@@ -517,6 +517,18 @@ describe('catalog-addressed navigation', () => {
 })
 
 describe('create', () => {
+  it('forwards the requested preset at creation without changing the selected session', async () => {
+    const b = bench()
+    await feedList(b, [{ id: 'kira', blank: false, agentPreset: 'standard' }])
+    b.svc.open(sid('kira'))
+    b.api.onCreate = () => Promise.resolve(ok({ sessionId: sid('new-space'), agentPreset: 'minimal' }))
+    const request = { workspaceId: 'ws' as never, sessionId: sid('new-space'), agentPreset: 'minimal' }
+    await expect(b.svc.create(request)).resolves.toBe('new-space')
+    expect(b.api.callsOf('session.create')).toEqual([{ workspaceId: 'ws', sessionId: 'new-space', agentPreset: 'minimal' }])
+    expect(b.svc.list.getSnapshot().byId[sid('new-space')]).toMatchObject({ agentPreset: 'minimal', blank: true })
+    expect(b.svc.list.getSnapshot().current).toBe('kira')
+  })
+
   it('passes a preallocated id and preserves it on ordinary failure', async () => {
     const b = bench()
     b.api.onCreate = () => Promise.resolve(ok({ sessionId: sid('fresh') }))

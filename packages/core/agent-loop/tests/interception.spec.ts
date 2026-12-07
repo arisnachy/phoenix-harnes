@@ -58,6 +58,25 @@ function events(agent: Agent): SessionEvent[] {
   return [...agent.session.events]
 }
 
+describe('provider restrictions', () => {
+  it('blocks a substituted provider before calling an adapter for a restricted agent', async () => {
+    const local = new MockAdapter([textResponse('local result')])
+    const other = new MockAdapter([textResponse('unexpected route')])
+    const ctx = await harness(local)
+    ctx.llm.registerAdapter(['other-mock'], other)
+    ctx.on('agent/request', async (_request, next) => ({ ...await next(), provider: 'other-mock' }))
+    const agent = ctx.agentLoop.create(SessionId('provider-restricted'), {
+      provider: 'mock', model: 'mock', requiredProvider: 'mock',
+    })
+    send(agent, 'hello')
+    await waitForIdle(ctx, agent)
+    expect(other.requests).toHaveLength(0)
+    expect(local.requests).toHaveLength(0)
+    const end = events(agent).findLast(event => event.type === 'turn/end')
+    expect(end?.data.reason).toMatchObject({ kind: 'error', error: { code: 'PROVIDER_RESTRICTED' } })
+  })
+})
+
 describe('agent/pre-step', () => {
   it('enter (default via next) records the user/message unchanged', async () => {
     const adapter = new MockAdapter([textResponse('ok')])

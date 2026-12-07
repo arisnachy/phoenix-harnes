@@ -19,10 +19,13 @@ export function finixInstruction(text: string, name = readCompanionName()): stri
 export interface FinixOutput {
   readonly id: string
   readonly title: string
+  readonly requestText?: string
   readonly status: string
   readonly resident?: boolean
   readonly recurring?: boolean
+  readonly nextRunAt?: string
   readonly revision?: string
+  readonly legacyRevision?: string
   readonly initiative?: string
   readonly recentHistory: readonly { status: string; summary?: string; error?: string }[]
 }
@@ -57,32 +60,72 @@ function residentInitiative(summary: string): string | undefined {
 /** Parse the host task view without exposing unrelated tasks.
  * @param value - Host response.
  * @returns Validated companion output rows.
+ * @throws If a companion row or run history is incomplete.
  */
 export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
   if (!Array.isArray(value)) throw new Error('Respuesta de Finix inválida')
-  return value.filter(record).filter(row => row.executionPolicy === 'companion-local' || row.executionPolicy === 'companion-resident').flatMap(row => {
-    if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.status !== 'string' || !Array.isArray(row.recentHistory)) return []
+  return value.filter(record).filter(row => row.executionPolicy === 'companion-local' || row.executionPolicy === 'companion-resident').map((row) => {
+    if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.status !== 'string' || !Array.isArray(row.recentHistory)) {
+      throw new Error('Respuesta de Finix inválida')
+    }
     const resident = row.executionPolicy === 'companion-resident'
-    const history = row.recentHistory.filter(record)
+    // A partial read must not replace the last known feed or promote an older run.
+    const history = row.recentHistory.map((item: unknown) => {
+      if (!record(item) || typeof item.status !== 'string') throw new Error('Respuesta de Finix inválida')
+      return { status: item.status, summary: item.summary, error: item.error, finishedAt: item.finishedAt,
+        scheduledFor: item.scheduledFor, phase: item.phase }
+    })
     const latest = history.at(-1)
     const initiative = resident && latest?.status === 'completed' && typeof latest.summary === 'string' ? residentInitiative(latest.summary) : undefined
     const recurring = !resident && record(row.recurrence) && row.recurrence.kind !== 'once'
-    const revision = typeof latest?.finishedAt === 'string' ? latest.finishedAt : undefined
-    return [{ id: row.id, title: row.title, status: row.status, ...(recurring ? { recurring: true } : {}), ...(revision === undefined ? {} : { revision }), ...(resident ? { resident: true } : {}), ...(initiative === undefined ? {} : { initiative }), recentHistory: (resident ? history.slice(-1) : history).flatMap(item => {
-      if (typeof item.status !== 'string') return []
-      const summary = typeof item.summary === 'string' ? (resident ? residentSummary(item.summary) : item.summary) : undefined
-      return [{ status: item.status, ...(summary === undefined ? {} : { summary }), ...(typeof item.error === 'string' ? { error: item.error } : {}) }]
-    }) }]
+    const scheduledAt = row.next_run_at
+    const timestamp = typeof scheduledAt === 'string' && scheduledAt.length === 24 ? Date.parse(scheduledAt) : NaN
+    const nextRunAt = recurring && row.status === 'scheduled' && Number.isFinite(timestamp)
+      && new Date(timestamp).toISOString() === scheduledAt ? scheduledAt : undefined
+    const requestText = !resident && !recurring && typeof row.requestText === 'string'
+      && row.requestText.length <= 6000 && row.requestText.trim().length > 0 ? row.requestText : undefined
+    const finishedAt = typeof latest?.finishedAt === 'string' ? latest.finishedAt : undefined
+    // Recurring catch-up receipts can finish in the same clock tick.
+    const occurrence = recurring && finishedAt !== undefined && typeof latest?.scheduledFor === 'string'
+      && (latest.phase === 'deliver' || latest.phase === 'prepare')
+      ? JSON.stringify([latest.scheduledFor, latest.phase, finishedAt]) : undefined
+    // Keep old clears when the timestamp unambiguously identifies the receipt.
+    const legacyRevision = occurrence !== undefined && !history.slice(0, -1).some(item => item.finishedAt === finishedAt)
+      ? finishedAt : undefined
+    const revision = occurrence ?? finishedAt
+    return {
+      id: row.id,
+      title: row.title,
+      ...(requestText === undefined ? {} : { requestText }),
+      status: row.status,
+      ...(recurring ? { recurring: true } : {}),
+      ...(nextRunAt === undefined ? {} : { nextRunAt }),
+      ...(revision === undefined ? {} : { revision }),
+      ...(legacyRevision === undefined ? {} : { legacyRevision }),
+      ...(resident ? { resident: true } : {}),
+      ...(initiative === undefined ? {} : { initiative }),
+      recentHistory: (resident ? history.slice(-1) : history).map((item) => {
+        const summary = typeof item.summary === 'string' ? (resident ? residentSummary(item.summary) : item.summary) : undefined
+        return {
+          status: item.status,
+          ...(summary === undefined ? {} : { summary }),
+          ...(typeof item.error === 'string' ? { error: item.error } : {}),
+        }
+      }),
+    }
   }).reverse()
 }
 /** Fetch the companion feed.
  * @param connection - Host connection.
  * @param signal - Cancellation signal.
+ * @param sessionId - Active conversation; unbound on the home screen.
  * @returns Validated companion rows.
  */
-export async function loadFinixOutput(connection: ConnectionHandle | undefined, signal: AbortSignal): Promise<readonly FinixOutput[]> {
+export async function loadFinixOutput(
+  connection: ConnectionHandle | undefined, signal: AbortSignal, sessionId?: string,
+): Promise<readonly FinixOutput[]> {
   if (!connection?.rpc) throw new Error('Host de PHOENIX desconectado')
-  const result = await connection.rpc.call('/phoenix-tasks', 'list', {}, signal)
+  const result = await connection.rpc.call('/phoenix-tasks', 'finix-output', sessionId === undefined ? {} : { sessionId }, signal)
   if (!result.ok) throw new Error(result.error.message)
   return parseFinixOutput(result.value)
 }
@@ -119,18 +162,34 @@ export function resolveFinixMessage(text: string, sessionId: string): string | u
   return isFinixRecipient(sessionId) ? text.trim() : undefined
 }
 
+const finixAdmissionStatuses = new Set(['scheduled', 'running', 'completed', 'failed', 'paused', 'cancelled'])
+
 /** Submit through the same resident Host channel, without changing the main composer recipient.
  * @param connection - Current Host connection.
  * @param sessionId - Actual conversation identity.
  * @param instruction - Direct companion instruction.
  * @param signal - Cancellation signal for admission.
+ * @param attemptId - Stable identity for retries of a single direct submission.
+ * @returns Cancelled when the Host returns a previously cancelled task; otherwise no value.
+ * @throws When the Host does not confirm the admission with a valid task receipt.
  */
-export async function sendFinixMessage(connection: ConnectionHandle | undefined, sessionId: string, instruction: string, signal: AbortSignal): Promise<void> {
+export async function sendFinixMessage(
+  connection: ConnectionHandle | undefined, sessionId: string, instruction: string, signal: AbortSignal, attemptId?: string,
+): Promise<void | 'cancelled'> {
   const message = instruction.trim()
   if (message.length === 0) throw new Error('Escribe un mensaje para Finix.')
   if (message.length > 6000) throw new Error('El mensaje de Finix admite hasta 6000 caracteres.')
   signal.throwIfAborted()
   if (!connection?.rpc) throw new Error('Finix: Host desconectado.')
-  const result = await connection.rpc.call('/phoenix-tasks', 'finix-chat', { sessionId, instruction: message }, signal)
+  const result = await connection.rpc.call('/phoenix-tasks', 'finix-chat', {
+    sessionId, instruction: message, ...(attemptId === undefined ? {} : { attemptId }),
+  }, signal)
   if (!result.ok) throw new Error(result.error.message)
+  const receipt: unknown = result.value
+  if (!record(receipt) || receipt.executionPolicy !== 'companion-local'
+    || typeof receipt.id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/u.test(receipt.id)
+    || typeof receipt.status !== 'string' || !finixAdmissionStatuses.has(receipt.status)) {
+    throw new Error('El Host no confirmó la solicitud. Tu borrador se conserva; puedes reintentar.')
+  }
+  if (receipt.status === 'cancelled') return 'cancelled'
 }

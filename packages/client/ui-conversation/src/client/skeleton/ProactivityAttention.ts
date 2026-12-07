@@ -30,6 +30,7 @@ export function parseProactivityAttention(value: unknown): readonly ProactivityA
       taskId: raw.taskId,
       kind: raw.kind,
       title: raw.title.trim(),
+      ...(raw.speech === undefined ? {} : { speech: 'silent' as const }),
       ...(raw.detail === undefined || raw.detail.trim().length === 0 ? {} : { detail: raw.detail.trim() }),
       at: new Date(raw.at).toISOString(),
       score: raw.score,
@@ -51,6 +52,7 @@ function sameAttention(
       && item.kind === candidate.kind
       && item.title === candidate.title
       && item.detail === candidate.detail
+      && item.speech === candidate.speech
       && item.at === candidate.at
       && item.score === candidate.score
   })

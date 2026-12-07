@@ -9,7 +9,7 @@
 // reaches a model or the network.
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { act, cleanup } from '@testing-library/react'
 import { afterEach, beforeEach, vi } from 'vitest'
@@ -64,7 +64,12 @@ const appBoot = await import(pathToFileURL(webBundleResolver.resolve('@phoenix-a
 function resolvePackageManifest(specifier: string): string | undefined {
   for (const require of bundleResolvers) {
     try {
-      return require.resolve(`${specifier}/package.json`)
+      const candidate = require.resolve(`${specifier}/package.json`)
+      const fromRoot = relative(REPO_ROOT, candidate)
+      // A shared pnpm store can expose sibling checkout links through NODE_PATH.
+      // Keep searching the local layers rather than replaying another tree.
+      if (isAbsolute(fromRoot) || fromRoot === '..' || fromRoot.startsWith(`..${sep}`)) continue
+      return candidate
     } catch {
       continue
     }

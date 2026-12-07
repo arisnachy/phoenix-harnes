@@ -176,10 +176,11 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
       return
     }
     try {
-      const response = await connection.rpc.call('/phoenix-tasks', 'list', {}, signal)
+      const response = await connection.rpc.call('/phoenix-tasks', companion ? 'finix-missions' : 'list', {}, signal)
       if (!response.ok) throw new Error(response.error.message)
       if (signal?.aborted === true) return
-      setTasks(decodeTasks(response.value))
+      const received = decodeTasks(response.value)
+      setTasks(companion ? received.filter(task => task.executionPolicy === 'companion-local') : received)
       setError('')
     } catch (cause: unknown) {
       if (signal?.aborted === true) return
@@ -187,7 +188,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
     } finally {
       if (signal?.aborted !== true) setLoading(false)
     }
-  }, [connection])
+  }, [companion, connection])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -423,7 +424,8 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
             </div>}
             {loading ? <p className={css.empty}>Cargando tareas…</p>
               : ordered.length === 0 ? <p className={css.empty}>
-                Aún no hay tareas. Puedes crear una aquí o pedirle a Kira que programe alguna por ti.
+                {companion ? 'Todavía no hay misiones de Finix. Crea una aquí o pídele a Kira que le delegue un encargo.'
+                  : 'Aún no hay tareas. Puedes crear una aquí o pedirle a Kira que programe alguna por ti.'}
               </p>
                 : visible.length === 0 ? <p className={css.empty}>No hay tareas que coincidan con el filtro.</p> : <ul className={css.list}>
                   {visible.map((task) => {

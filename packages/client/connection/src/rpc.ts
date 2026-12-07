@@ -3,11 +3,11 @@
 import type { RpcResult } from '@phoenix-ai/dsh-host-apiproxy/api'
 
 /** Trust fence applied before a Host RPC channel reaches its handler. */
-export type ConnectionRpcAuthority = 'trusted-host' | 'loopback'
+export type ConnectionRpcAuthority = 'trusted-host' | 'loopback' | 'local-owner'
 
 /** Registration policy for one logical RPC channel. */
 export interface ConnectionRpcHandlerOptions {
-  /** Browser authority accepted by every endpoint in this channel. */
+  /** The local-owner policy additionally requires a direct loopback socket and a loopback-only server. */
   readonly authority: ConnectionRpcAuthority
 }
 

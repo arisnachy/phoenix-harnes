@@ -16,7 +16,7 @@
  */
 import type { Context, Fiber } from '@phoenix-ai/cordis'
 import type {
-  IApiClient, RpcError, RpcResult, SessionId, SubagentAddress, WorkspaceId,
+  IApiClient, RpcError, RpcResult, SessionId, SubagentAddress,
 } from '@phoenix-ai/dsh-api-remotes/client'
 // Value import from the inline-safe wire layer (not the connection plugin):
 // plugin-to-plugin value imports are a bundle purity error.
@@ -30,7 +30,7 @@ import type { SessionFace } from '../contract/session.ts'
 import type { AgentContext, ISessions, SessionListState, SessionSummary } from '../contract/sessions.ts'
 import { createScope, scopeOf as scopeTagOf } from '../scope.ts'
 import type { ConversationRuntime } from './conversation-assembler.ts'
-import { SessionManager } from './manager.ts'
+import { SessionManager, type SessionCreateOptions } from './manager.ts'
 import type { SessionRemotes } from './remotes.ts'
 import type { SessionSearchResultItem } from './manager.ts'
 import { SessionProvideChannel } from './provide.ts'
@@ -441,11 +441,11 @@ export class SessionRuntime implements ISessions {
    * draft hand-off) may address the scope synchronously, without waiting a
    * notifier flush. The synchronous projection below makes this structural
    * rather than an accident of microtask ordering.
-   * @param opts - target workspace or directory and an optional preallocated id.
+   * @param opts - target workspace or directory, optional preallocated id and Host-validated preset.
    * @returns the new session id.
    * @throws {SessionCreateError} with the requested id.
    */
-  async create(opts: { workspaceId?: WorkspaceId; cwd?: string; sessionId?: SessionId } = {}): Promise<SessionId> {
+  async create(opts: SessionCreateOptions = {}): Promise<SessionId> {
     const result = await this.manager.create(opts)
     if (!result.ok) throw new SessionCreateError(result.error, opts.sessionId)
     this.projectList()

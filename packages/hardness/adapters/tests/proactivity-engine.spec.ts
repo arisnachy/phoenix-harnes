@@ -12,6 +12,37 @@ function fixedIds(...ids: string[]) {
 }
 
 describe('HARDNESS ProactivityEngine', () => {
+  it.each([false, true])('cancels active Finix work and ignores its late outcome (rejected: %s)', async rejected => {
+    const store = new MemoryProactivityStore()
+    const started = Promise.withResolvers<ProactivityExecution>()
+    const stopped = Promise.withResolvers<void>()
+    const execute = vi.fn(async (input: ProactivityExecution) => {
+      started.resolve(input)
+      await stopped.promise
+      if (rejected) throw new Error('Synthetic cancelled provider')
+      return { summary: 'Late synthetic result' }
+    })
+    const engine = new ProactivityEngine(store, { execute }, { id: fixedIds('cancel-active') })
+    const task = await engine.create({
+      title: 'Finix local', instruction: 'Revisar datos sintéticos', runAt: '2026-09-13T15:00:00.000Z',
+      createdBy: 'user', executionPolicy: 'companion-local', delivery: 'work',
+    })
+    const now = new Date('2026-09-13T16:00:00.000Z')
+    const pending = engine.runDue(now)
+    try {
+      const execution = await started.promise
+      expect(await engine.cancel(task.id)).toMatchObject({ status: 'cancelled' })
+      expect(execution.signal?.aborted).toBe(true)
+    } finally {
+      stopped.resolve()
+      await pending
+    }
+    expect(await engine.get(task.id)).toMatchObject({ status: 'cancelled', history: [] })
+    const restored = new ProactivityEngine(store, { execute })
+    await restored.runDue(now)
+    expect(execute).toHaveBeenCalledOnce()
+  })
+
   it('edits a durable ordinary task and queues its next occurrence without duplicating its identity', async () => {
     const store = new MemoryProactivityStore()
     const execute = vi.fn(async () => ({ summary: 'done' }))
@@ -187,6 +218,141 @@ describe('HARDNESS ProactivityEngine', () => {
     expect(skipSeen).toEqual([])
     const [skipped] = await skip.list({ includeHidden: true, now: new Date('2026-09-13T13:00:00.000Z') })
     expect(skipped?.nextRunAt).toBe('2026-09-14T12:00:00.000Z')
+  })
+
+  it.each(['time', 'policy'])('does not overwrite a Finix %s edit with an older skip decision', async (edit) => {
+    const store = new MemoryProactivityStore()
+    const first = '2026-09-10T12:00:00.000Z'
+    const replacement = '2030-01-15T17:00:00.000Z'
+    const now = new Date('2026-09-10T13:30:00.000Z')
+    const execute = vi.fn(() => Promise.resolve({ summary: 'Synthetic result' }))
+    const engine = new ProactivityEngine(store, { execute }, { id: fixedIds('skip-edit-finix') })
+    const task = await engine.create({
+      title: 'Finix scheduled review', instruction: 'Review a fixture.', runAt: first, createdBy: 'user',
+      recurrence: { kind: 'interval', everyMs: 3_600_000 }, catchUp: 'skip', executionPolicy: 'companion-local', delivery: 'work',
+    })
+    const read = engine.get.bind(engine)
+    vi.spyOn(engine, 'get').mockImplementationOnce(async (id) => {
+      const stale = await read(id)
+      await engine.pause(id)
+      await engine.update(id, edit === 'time' ? { runAt: replacement } : { catchUp: 'all' })
+      await engine.resume(id)
+      return stale
+    })
+    await engine.runDue(now)
+    expect(execute).not.toHaveBeenCalled()
+    expect(await engine.get(task.id)).toMatchObject({
+      nextRunAt: edit === 'time' ? replacement : first, catchUp: edit === 'time' ? 'skip' : 'all', history: [],
+    })
+    const restarted = new ProactivityEngine(store, { execute })
+    await restarted.runDue(edit === 'time' ? new Date(replacement) : now)
+    expect(execute).toHaveBeenCalledTimes(edit === 'time' ? 1 : 2)
+  })
+
+  it('retries deferred Finix catch-up in order without blocking other tasks', async () => {
+    const store = new MemoryProactivityStore()
+    const first = '2026-09-10T12:00:00.000Z'
+    const second = '2026-09-10T13:00:00.000Z'
+    const now = new Date('2026-09-10T13:30:00.000Z')
+    const seen: string[] = []
+    let temporarilyBusy = true
+    const executor = {
+      execute: async (input: ProactivityExecution) => {
+        seen.push(input.task.id + ':' + input.scheduledFor)
+        if (input.task.id === 'finix' && input.scheduledFor === first && temporarilyBusy) {
+          throw new ProactivityDeferredError('Synthetic local resource pressure')
+        }
+        return { summary: 'Verified fixture' }
+      },
+    }
+    const engine = new ProactivityEngine(store, executor, { id: fixedIds('finix', 'other') })
+    const finix = await engine.create({
+      title: 'Finix backlog', instruction: 'Review local fixture.', runAt: first, createdBy: 'user',
+      recurrence: { kind: 'interval', everyMs: 3_600_000 }, catchUp: 'all', executionPolicy: 'companion-local', delivery: 'work',
+    })
+    const other = await engine.create({ title: 'Independent work', instruction: 'Run.', runAt: second, createdBy: 'user' })
+    await engine.runDue(now)
+    expect(seen).toEqual(['finix:' + first, 'other:' + second])
+    expect(await engine.get(finix.id)).toMatchObject({ status: 'scheduled', nextRunAt: first, history: [] })
+    expect(await engine.get(other.id)).toMatchObject({ status: 'completed' })
+
+    temporarilyBusy = false
+    const restarted = new ProactivityEngine(store, executor)
+    await restarted.runDue(now)
+    expect(seen.slice(2)).toEqual(['finix:' + first, 'finix:' + second])
+    const saved = await restarted.get(finix.id)
+    expect(saved?.history.map(run => run.scheduledFor)).toEqual([first, second])
+    expect(saved?.nextRunAt).toBe('2026-09-10T14:00:00.000Z')
+  })
+
+  it.each(['completed', 'terminal', 'failed'])('preserves a Finix reschedule after an older %s catch-up run', async (outcome) => {
+    const store = new MemoryProactivityStore()
+    const first = '2026-09-10T12:00:00.000Z'
+    const replacement = '2030-01-15T17:00:00.000Z'
+    const seen: string[] = []
+    const executor = {
+      execute: async (input: ProactivityExecution) => {
+        seen.push(input.scheduledFor)
+        if (input.scheduledFor === first) {
+          await engine.pause(input.task.id)
+          await engine.update(input.task.id, { runAt: replacement })
+          await engine.resume(input.task.id)
+          if (outcome === 'failed') throw new Error('Synthetic older run failure')
+          if (outcome === 'terminal') return { summary: 'Synthetic final result', terminal: true }
+        }
+        return { summary: 'Synthetic result' }
+      },
+    }
+    const engine = new ProactivityEngine(store, executor, { id: fixedIds('rescheduled-finix') })
+    const task = await engine.create({
+      title: 'Finix backlog', instruction: 'Review a fixture.', runAt: first, createdBy: 'user',
+      recurrence: { kind: 'interval', everyMs: 3_600_000 }, catchUp: 'all', executionPolicy: 'companion-local', delivery: 'work',
+    })
+    await engine.runDue(new Date('2026-09-10T13:30:00.000Z'))
+    expect(seen).toEqual([first])
+    expect(await engine.get(task.id)).toMatchObject({ status: 'scheduled', nextRunAt: replacement })
+    const restarted = new ProactivityEngine(store, executor)
+    await restarted.runDue(new Date(replacement))
+    expect(seen).toEqual([first, replacement])
+    expect((await restarted.get(task.id))?.history.map(run => [run.scheduledFor, run.status])).toEqual([
+      [first, outcome === 'failed' ? 'failed' : 'completed'], [replacement, 'completed'],
+    ])
+  })
+
+  it('waits for deferred Finix preparation and reuses its saved result across restart', async () => {
+    const store = new MemoryProactivityStore()
+    const now = new Date('2026-09-10T12:00:00.000Z')
+    let blocked: ProactivityExecution['phase'] | undefined = 'prepare'
+    const execute = vi.fn(async (input: ProactivityExecution) => {
+      if (input.phase === blocked) throw new ProactivityDeferredError('Synthetic local resource pressure')
+      return { summary: input.phase === 'prepare' ? 'Prepared fixture' : 'Delivered fixture' }
+    })
+    const engine = new ProactivityEngine(store, { execute }, { id: fixedIds('finix') })
+    const task = await engine.create({
+      title: 'Finix prepared report', instruction: 'Deliver prepared fixture.', runAt: now.toISOString(),
+      createdBy: 'user', executionPolicy: 'companion-local', delivery: 'work',
+      preparationInstruction: 'Prepare local fixture.', prepareLeadMs: 60_000,
+    })
+    await engine.runDue(now)
+    expect(execute.mock.calls.map(([input]) => input.phase)).toEqual(['prepare'])
+    expect(await engine.get(task.id)).toMatchObject({ status: 'scheduled', history: [] })
+
+    blocked = 'deliver'
+    const restarted = new ProactivityEngine(store, { execute })
+    await restarted.runDue(now)
+    expect(execute.mock.calls.map(([input]) => input.phase)).toEqual(['prepare', 'prepare', 'deliver'])
+    expect(await restarted.get(task.id)).toMatchObject({
+      status: 'scheduled', history: [{ phase: 'prepare', status: 'completed', summary: 'Prepared fixture' }],
+    })
+
+    blocked = undefined
+    const recovered = new ProactivityEngine(store, { execute })
+    await recovered.runDue(now)
+    expect(execute.mock.calls.map(([input]) => input.phase)).toEqual(['prepare', 'prepare', 'deliver', 'deliver'])
+    expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({ preparationResult: 'Prepared fixture' }))
+    expect(await recovered.get(task.id)).toMatchObject({
+      status: 'completed', history: [{ phase: 'prepare', status: 'completed' }, { phase: 'deliver', status: 'completed' }],
+    })
   })
 
   it('keeps surprise details out of ordinary listings until reveal time', async () => {

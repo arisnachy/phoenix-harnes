@@ -119,6 +119,30 @@ describe('reference submission', () => {
     expect(serializeReference).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps a Finix receipt tied to an untouched retry without changing the ordinary sink', async () => {
+    const seen: string[] = []
+    const defaultSink = vi.fn()
+    const shell = new SessionInputShell({
+      actx: {} as ClientContext,
+      defaultSink,
+      commandImages,
+      submitWithFinixAttempt: (text, _imageIds, _mode, _signal, attempt) => {
+        seen.push(attempt(text))
+        return Promise.resolve(seen.length === 1 ? { kind: 'error', text: 'lost acknowledgement' } : { kind: 'success' })
+      },
+    })
+    shell.setDraft('@finix synthetic')
+    shell.submit()
+    await vi.waitFor(() => expect(shell.snapshot.draft).toBe('@finix synthetic'))
+    shell.submit()
+    await vi.waitFor(() => expect(shell.snapshot.phase).toBe('plain'))
+    expect(seen).toHaveLength(2)
+    expect(seen[0]).toMatch(/^[a-f0-9]{32}$/u)
+    expect(seen[1]).toBe(seen[0])
+    expect(defaultSink).not.toHaveBeenCalled()
+    expect(shell.snapshot.draft).toBe('')
+  })
+
   it('blocks submission and retains the chip when its owner cannot serialize it', async () => {
     const sink = vi.fn()
     const inputTriggers = {

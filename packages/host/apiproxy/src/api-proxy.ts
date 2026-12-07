@@ -1443,6 +1443,15 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     }
   }
 
+  const isDedicatedSession = (id: SessionId): boolean => ctx.get('workspaceRegistry')?.isFinixSessionReserved(id) === true
+  const dedicatedSessionNotFound = (sessionId: SessionId) => ({
+    code: 'session-not-found' as const, message: `session "${sessionId}" not found`, details: { sessionId },
+  })
+  const assertOrdinarySession = (id: SessionId): void => {
+    if (isDedicatedSession(id)) throw new SessionNotFound(dedicatedSessionNotFound(id).message)
+  }
+  const ordinaryAttachedSessions = (): Session[] => ctx.sessions.list().filter(session => !isDedicatedSession(session.id))
+
   const hasSubagentOwner = (
     session: Pick<Session, 'header'>,
     agent: Agent | undefined,
@@ -1466,10 +1475,12 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       (await composeAgent(resolveSessionPreset({ header: meta, events }))).setup,
     onOwnedHandle: rememberSessionOwner,
     isDeletingSession: id => deletingSessions.has(id),
+    isDedicatedSession,
   })
 
   /** Send one transient frame to every connected mux consumer. */
   function broadcast(payload: MuxFrame): void {
+    if ('sessionId' in payload && isDedicatedSession(payload.sessionId)) return
     const envelope = frame(payload)
     for (const queue of muxQueues) queue.push(envelope)
   }
@@ -1580,6 +1591,10 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         return Promise.reject(new UserQuestionError(
           'web user interaction requires an agent-owned session', 'ASK_MISSING_AGENT'))
       }
+      if (isDedicatedSession(sessionId)) {
+        return Promise.reject(new UserQuestionError(
+          'this session does not use the ordinary chat question channel', 'ASK_CHANNEL_UNAVAILABLE'))
+      }
       return new Promise<AskUserQuestionAnswer>((resolve, reject) => {
         const rpcId = RpcId(randomUUID())
         const pending: PendingQuestion = {
@@ -1642,7 +1657,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       // abort landing in that window would register the abort listener AFTER
       // the signal fired — never invoked, entry pending forever, zombie frame
       // on every mux replay. Settle synchronously instead of publishing.
-      if (req.signal?.aborted === true) return Promise.resolve<ApprovalOutcome>('cancelled')
+      if (isDedicatedSession(req.agent.id) || req.signal?.aborted === true) return Promise.resolve<ApprovalOutcome>('cancelled')
       // The audit pair `approval/asked` is already appended by the service
       // before dispatch, but dispatch rides a microtask: parallel tool calls
       // can append several asked events before any answerer runs. THIS
@@ -1717,6 +1732,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
   /** Read one stable session prefix without acquiring an Agent owner. */
   async function readSessionState(sessionId: SessionId): Promise<SessionReadState> {
+    assertOrdinarySession(sessionId)
     const attached = ctx.sessions.get(sessionId)
     if (attached !== undefined) {
       return {
@@ -1752,6 +1768,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
    * @throws {@link ApiRemoteSessionNotFound} when no project-backed session has that identity.
    */
   async function historySourceFor(sessionId: SessionId): Promise<HistorySource> {
+    assertOrdinarySession(sessionId)
     const attached = ctx.sessions.get(sessionId)
     if (attached !== undefined) return { kind: 'attached', session: attached }
     const inspected = await inspectServable(sessionId)
@@ -1842,6 +1859,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     checkPersistedIdentity: boolean,
     presetId?: string,
   ): Promise<Agent> {
+    assertOrdinarySession(sessionId)
     if (deletingSessions.has(sessionId)) throw new Error(`session "${sessionId}" is being deleted`)
     let creation = sessionCreations.get(sessionId)
     if (creation === undefined) {
@@ -1960,13 +1978,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         ...projections === undefined ? {} : { projections },
       }
     }
-    const items = ctx.sessions.list().map(summarizeAttached)
+    const items = ordinaryAttachedSessions().map(summarizeAttached)
     signal?.throwIfAborted()
     const attached = new Set(items.map(item => item.sessionId))
     const persistence = ctx.get('sessionPersistence')
     if (persistence !== undefined) {
       const cold = (await persistence.list(signal))
-        .filter(meta => !attached.has(meta.id) && meta.cwd !== undefined)
+        .filter(meta => !attached.has(meta.id) && meta.cwd !== undefined && !isDedicatedSession(meta.id))
       signal?.throwIfAborted()
       for (let offset = 0; offset < cold.length; offset += COLD_SUMMARY_BATCH_SIZE) {
         signal?.throwIfAborted()
@@ -2037,13 +2055,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
    */
   async function listVisibleSessionIds(signal?: AbortSignal): Promise<Set<SessionId>> {
     signal?.throwIfAborted()
-    const ids = new Set(ctx.sessions.list().map(session => session.id))
+    const ids = new Set(ordinaryAttachedSessions().map(session => session.id))
     const persistence = ctx.get('sessionPersistence')
     if (persistence === undefined) return ids
     const cold = await persistence.list(signal)
     signal?.throwIfAborted()
     for (const meta of cold) {
-      if (meta.cwd !== undefined) ids.add(meta.id)
+      if (meta.cwd !== undefined && !isDedicatedSession(meta.id)) ids.add(meta.id)
     }
     signal?.throwIfAborted()
     return ids
@@ -2609,6 +2627,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         try {
           await ensureSession(sessionId, cwd, request.payload.sessionId !== undefined, requestedPreset)
         } catch (error: unknown) {
+          if (error instanceof SessionNotFound) return err(request, dedicatedSessionNotFound(sessionId))
           if (error instanceof AgentPresetConflict) {
             return err(request, {
               code: 'agent-preset-conflict',
@@ -2846,6 +2865,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
       async delete(request) {
         const { sessionId } = request.payload
+        if (isDedicatedSession(sessionId)) return err(request, dedicatedSessionNotFound(sessionId))
         const persistence = ctx.get('sessionPersistence')
         if (persistence === undefined) {
           return err(request, {
@@ -3152,6 +3172,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
       updateQueue(request) {
         const { sessionId, itemId, action } = request.payload
+        if (isDedicatedSession(sessionId)) return Promise.resolve(err(request, dedicatedSessionNotFound(sessionId)))
         if (action.kind === 'edit' && action.content.some(block => block.type !== 'text')) {
           return Promise.resolve(err(request, {
             code: 'attachment-error',
@@ -3202,6 +3223,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
       cancel(request) {
         const { sessionId } = request.payload
+        if (isDedicatedSession(sessionId)) return Promise.resolve(err(request, dedicatedSessionNotFound(sessionId)))
         const agent = ctx.agents.get(sessionId)
         if (agent === undefined) {
           return Promise.resolve(err(request, {
@@ -3220,16 +3242,20 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
     subagents: {
       async list(request, signal) {
+        const { parentSessionId } = request.payload
+        if (isDedicatedSession(parentSessionId)) return err(request, dedicatedSessionNotFound(parentSessionId))
         try {
-          const entries = await ctx.subagents.listChildren(request.payload.parentSessionId, signal)
+          const entries = await ctx.subagents.listChildren(parentSessionId, signal)
+          if (isDedicatedSession(parentSessionId)) return err(request, dedicatedSessionNotFound(parentSessionId))
           return ok(request, {
-            entries: entries.map(entry => entry.kind === 'child'
+            entries: entries.filter(entry => entry.kind !== 'child' || !isDedicatedSession(entry.id))
+              .map(entry => entry.kind === 'child'
               ? {
                 ...entry,
                 activity: ctx.agents.get(entry.id)?.status === 'running' ? 'running' : 'inactive',
               }
               : entry),
-            parentAvailable: ctx.agents.get(request.payload.parentSessionId) !== undefined,
+            parentAvailable: ctx.agents.get(parentSessionId) !== undefined,
           })
         } catch (error: unknown) {
           if (signal?.aborted || (error instanceof SubagentError && error.code === 'CANCELLED')) {
@@ -3254,9 +3280,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const {
           parentSessionId, childSessionId, mode, beforeSeq, maxMessages,
         } = request.payload
+        const reserved = [parentSessionId, childSessionId].find(isDedicatedSession)
+        if (reserved !== undefined) return err(request, dedicatedSessionNotFound(reserved))
         const verified = await catalogChild(ctx, {
           parentSessionId, childSessionId, mode,
         }, signal)
+        const newlyReserved = [parentSessionId, childSessionId].find(isDedicatedSession)
+        if (newlyReserved !== undefined) return err(request, dedicatedSessionNotFound(newlyReserved))
         if (verified.error !== undefined) return err(request, verified.error)
         // The generic-history data plane: an attached child serves its
         // in-memory snapshot and the registry's live watermark projections; a
@@ -3308,6 +3338,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             details: {},
           })
         }
+        const nowReserved = [parentSessionId, childSessionId].find(isDedicatedSession)
+        if (nowReserved !== undefined) return err(request, dedicatedSessionNotFound(nowReserved))
         if (header.parentSession !== parentSessionId) {
           return err(request, {
             code: 'subagent-unauthorized',
@@ -3321,6 +3353,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
       async prompt(request, signal) {
         const { parentSessionId, childSessionId, content, clientTimeZone, clientLocation } = request.payload
+        const reserved = [parentSessionId, childSessionId].find(isDedicatedSession)
+        if (reserved !== undefined) return err(request, dedicatedSessionNotFound(reserved))
         const canonicalTimeZone = clientTimeZone === undefined
           ? undefined
           : canonicalClientTimeZone(clientTimeZone)
@@ -3342,6 +3376,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const verified = await catalogChild(ctx, {
           parentSessionId, childSessionId, mode: 'continuable',
         }, signal)
+        const newlyReserved = [parentSessionId, childSessionId].find(isDedicatedSession)
+        if (newlyReserved !== undefined) return err(request, dedicatedSessionNotFound(newlyReserved))
         if (verified.error !== undefined) return err(request, verified.error)
         if (clientLocation !== undefined) ctx.get('clientReality')?.observeLocation(childSessionId, clientLocation)
         try {
@@ -3365,6 +3401,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       // its parent Agent is offline. Absent targets are accepted no-ops there.
       interrupt(request) {
         const { parentSessionId, childSessionId } = request.payload
+        const reserved = [parentSessionId, childSessionId].find(isDedicatedSession)
+        if (reserved !== undefined) return Promise.resolve(err(request, dedicatedSessionNotFound(reserved)))
         try {
           ctx.subagents.interrupt(childSessionId, { kind: 'user', parentSessionId })
         } catch (error: unknown) {
@@ -3490,6 +3528,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
       async archiveSession(request) {
         const { sessionId } = request.payload
+        if (isDedicatedSession(sessionId)) return err(request, dedicatedSessionNotFound(sessionId))
         try {
           await ctx.workspaceRegistry.archiveSession(sessionId)
         } catch (error: unknown) {
@@ -3797,6 +3836,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       // the view scope is the live agent or the preset's standing key.
       async list(request) {
         const { sessionId } = request.payload
+        if (isDedicatedSession(sessionId)) return err(request, dedicatedSessionNotFound(sessionId))
         const session = ctx.sessions.get(sessionId)
         if (session === undefined) {
           return err(request, {
@@ -4213,10 +4253,11 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       mux(_request, signal) {
         const queue = new FrameQueue<RpcRequest<MuxFrame>>()
         muxQueues.add(queue)
-        for (const session of ctx.sessions.list()) {
+        for (const session of ordinaryAttachedSessions()) {
           subscribeSession(queue, session)
         }
         for (const pending of pendingQuestions.values()) {
+          if (isDedicatedSession(pending.sessionId)) continue
           queue.push({
             rpcId: pending.rpcId,
             payload: {
@@ -4228,11 +4269,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         }
         // Refresh recovery: still-pending approval questions replay with their
         // stable rpcId so a reconnecting client can still answer them.
-        for (const pending of pendingApprovals.values()) queue.push(requestedFrame(pending))
+        for (const pending of pendingApprovals.values()) {
+          if (!isDedicatedSession(pending.sessionId)) queue.push(requestedFrame(pending))
+        }
         // Queue snapshot baseline (pendingQuestions precedent): frames replayed
         // in arrival order per session; a reconnecting client rebuilds its
         // queue view from these alone.
-        for (const session of ctx.sessions.list()) {
+        for (const session of ordinaryAttachedSessions()) {
           const agent = ctx.agents.get(session.id)
           if (agent?.session === session && agent.inbox.hasPending) {
             queue.push(frame({ type: 'session/queue', sessionId: session.id, items: queueItems(agent) }))
@@ -4244,7 +4287,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         // set sends nothing — absence is how the client reads "no tasks".
         const jobs = ctx.get('jobs')
         if (jobs !== undefined) {
-          for (const session of ctx.sessions.list()) {
+          for (const session of ordinaryAttachedSessions()) {
             const views = jobViews(jobs.list(ctx.agents.get(session.id)))
             if (views.length > 0) {
               queue.push(frame({ type: 'session/jobs', sessionId: session.id, jobs: views }))
@@ -4257,6 +4300,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const openCalls = new Map<SessionId, Map<string, { name: string; args: unknown }>>()
         const disposers = [
           ctx.on('session/event', (session: Session, event: SessionEvent) => {
+            if (isDedicatedSession(session.id)) return
             if (event.type === 'tool/call') {
               const data = event.data as ToolCallData
               try {
@@ -4277,6 +4321,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             queue.push(frame({ type: 'session/event', sessionId: session.id, event, ...view === undefined ? {} : { view } }))
           }),
           ctx.on('session/created', (session: Session) => {
+            if (isDedicatedSession(session.id)) return
             subscribeSession(queue, session)
             // The subscribe frame clears the client's task mirror, and a
             // session born after the stream opened missed the baseline loop.
@@ -4295,12 +4340,13 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               // The exact owner instance the fence compares against, so the
               // push stays correct even while that Agent's scope is tearing
               // down and a lookup by id would already miss.
+              if (isDedicatedSession(owner.id)) return
               queue.push(frame({ type: 'session/jobs', sessionId: owner.id, jobs: jobViews(jobs.list(owner)) }))
               return
             }
             // An unowned task is visible to every caller, so every subscribed
             // session's set changed with it.
-            for (const session of ctx.sessions.list()) {
+            for (const session of ordinaryAttachedSessions()) {
               queue.push(frame({
                 type: 'session/jobs',
                 sessionId: session.id,
@@ -4328,6 +4374,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         let archivedSessionIds = ctx.workspaceRegistry.archivedSessionIds
         const disposers = [
           ctx.on('session/created', (session: Session) => {
+            if (isDedicatedSession(session.id)) return
             queue.push(frame({
               type: 'host/session-added',
               sessionId: session.id,
@@ -4339,12 +4386,15 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             }))
           }),
           ctx.on('session/disposed', (session: Session) => {
+            if (isDedicatedSession(session.id)) return
             queue.push(frame({ type: 'host/session-removed', sessionId: session.id }))
           }),
           ctx.on('agent/status', ({ agent, status }: { agent: Agent; status: AgentStatus }) => {
+            if (isDedicatedSession(agent.id)) return
             queue.push(frame({ type: 'host/session-status', sessionId: agent.id, running: status === 'running' }))
           }),
           ctx.on('agent/error', ({ agent, error }: { agent: Agent; error: unknown }) => {
+            if (isDedicatedSession(agent.id)) return
             queue.push(frame({ type: 'host/agent-error', sessionId: agent.id, message: errorChain(error) }))
           }),
           ctx.on('domain/changed', (change) => {
@@ -4400,7 +4450,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           }),
           // Allowlisted host events ride one verbatim wrapper frame each. The
           // allowlist is api-remotes', and `ctx.remote.$on` is the consumer
-          // face; nothing here projects, redacts, or renames.
+          // face. Do not forward selection events for the private session.
           ...API_REMOTE_FORWARDED_EVENTS.map(name => ctx.on(
             name,
             // The allowlist's shape assertion proves each name is a real,
@@ -4408,6 +4458,8 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             // satisfies every member of the union `on` accepts here;
             // assertJsonArgs proves the payload is JSON-safe before it queues.
             ((...args: unknown[]) => {
+              if (name === 'agent-preset/selected' && typeof args[0] === 'string'
+                && isDedicatedSession(args[0] as SessionId)) return
               queue.push(frame({
                 type: 'host/remote-event',
                 event: name,
@@ -4422,6 +4474,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
 
     downloads: {
       async sessionLog(request, signal) {
+        if (isDedicatedSession(request.sessionId)) return new Response('session not found', { status: 404 })
         // Clean error path first: missing services answer 500 and a missing
         // root artifact 404 before any zip byte is produced. The root content
         // read here is reused as the first zip entry, so nothing is read twice.
@@ -4443,6 +4496,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           sessionPersistence: deps.sessionPersistence,
           attachments: deps.attachments,
           sessions: deps.sessions,
+          excludesSession: isDedicatedSession,
         }
         let root: SessionRawArtifact | undefined
         try {
