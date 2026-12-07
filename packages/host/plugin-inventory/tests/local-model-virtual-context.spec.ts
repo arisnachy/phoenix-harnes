@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeLocalContextPolicy, planContextPages } from '../src/local-model/virtual-context.js'
+import { describeLocalContextPolicy, executeVirtualContext, planContextPages } from '../src/local-model/virtual-context.js'
 
 describe('local virtual context policy', () => {
   it('distinguishes 64K logical target from a small physical admission', () => {
@@ -51,5 +51,50 @@ describe('lossless context page planning', () => {
     expect(() => planContextPages('a', 1, () => 2)).toThrow(RangeError)
     expect(() => planContextPages('a', 1, () => NaN)).toThrow(RangeError)
     expect(() => planContextPages('a', 0, s => s.length)).toThrow(RangeError)
+  })
+})
+
+describe('virtual context execution', () => {
+  const count = (text: string): number => text.length
+  it('processes every page sequentially and checkpoints original ranges', async () => {
+    const original = 'abcdefghijklmnopqrstuvwxyz'
+    const visited: string[] = []
+    const saved: number[] = []
+    const result = await executeVirtualContext(original, {
+      pageBudget: 5, evidenceBudget: 16, countPageTokens: count, countEvidenceTokens: count,
+      readPage: async (page, text) => { visited.push(text); return String(page.start) },
+      reduceEvidence: async () => 'x',
+      onPage: async page => { saved.push(page.end) },
+    })
+    expect(visited.join('')).toBe(original)
+    expect(saved).toEqual(result.receipts.map(page => page.end))
+    expect(result.coveredCodeUnits).toBe(original.length)
+    expect(result.evidence.length).toBeLessThanOrEqual(16)
+  })
+  it('does not report completion if one model page fails', async () => {
+    let calls = 0
+    await expect(executeVirtualContext('abcdefghij', {
+      pageBudget: 3, evidenceBudget: 12, countPageTokens: count, countEvidenceTokens: count,
+      readPage: async () => { calls++; if (calls === 2) throw new Error('inference failed'); return 'ok' },
+      reduceEvidence: async () => 'ok',
+    })).rejects.toThrow('inference failed')
+    expect(calls).toBe(2)
+  })
+  it('rejects a non-shrinking synthesis rather than discarding evidence', async () => {
+    await expect(executeVirtualContext('abcdef', {
+      pageBudget: 3, evidenceBudget: 4, countPageTokens: count, countEvidenceTokens: count,
+      readPage: async () => 'abcd', reduceEvidence: async text => text,
+    })).rejects.toThrow('did not meet the evidence budget')
+  })
+  it('honors cancellation before starting a subsequent page', async () => {
+    const controller = new AbortController()
+    let calls = 0
+    await expect(executeVirtualContext('abcdef', {
+      pageBudget: 3, evidenceBudget: 12, countPageTokens: count, countEvidenceTokens: count,
+      signal: controller.signal,
+      readPage: async () => { calls++; controller.abort(new Error('cancelled')); return 'ok' },
+      reduceEvidence: async () => 'ok',
+    })).rejects.toThrow('cancelled')
+    expect(calls).toBe(1)
   })
 })
