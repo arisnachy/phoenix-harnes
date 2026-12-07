@@ -67,6 +67,9 @@ export function projectFileContent(
 /** Maximum one-page UTF-8 read size; callers may choose smaller pages. */
 export const MAX_TEXT_ATTACHMENT_PAGE_BYTES = 16_384
 
+/** Maximum file size supported by the scoped local attachment paging tool. */
+export const MAX_LOCAL_PAGED_FILE_BYTES = 8 * 1024 * 1024
+
 /** Exact half-open byte range read from an already authorized text attachment. */
 export interface TextAttachmentPage {
   readonly text: string

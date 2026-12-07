@@ -16,7 +16,7 @@ import type {
   StoredFileAttachment,
 } from '@phoenix-ai/dsh-attachment'
 import {
-  isTextFile, MAX_TEXT_ATTACHMENT_PAGE_BYTES, projectFileContent, readTextAttachmentPage,
+  isTextFile, MAX_LOCAL_PAGED_FILE_BYTES, MAX_TEXT_ATTACHMENT_PAGE_BYTES, projectFileContent, readTextAttachmentPage,
 } from '@phoenix-ai/dsh-attachment'
 import type { Context as PiContext, ImageContent, Message as PiMessage, TextContent, Tool as PiTool } from '@earendil-works/pi-ai'
 import { toPiAssistant } from './replay.ts'
@@ -73,6 +73,8 @@ function estimateToolsChars(tools: NonNullable<GenerateOptions['tools']>): numbe
   for (const tool of tools) chars += safeJsonCharLength(tool) + 1
   return chars
 }
+
+const READ_ATTACHMENT_PAGE = 'read_attachment_page'
 
 const CONTENT_BLOCKS_CHAR_CACHE = new WeakMap<object, number>()
 const CAPPED_CONTENT_BLOCKS_CHAR_CACHE = new WeakMap<object, { cap: number; chars: number }>()
@@ -135,6 +137,22 @@ function estimateContentBlocksChars(blocks: readonly ContentBlock[], maxInlineFi
 export function estimateGenerateOptionsTokens(options: GenerateOptions, maxInlineFileBytes?: number): number {
   let chars = options.system?.length ?? 0
   for (const message of options.messages) chars += estimateContentBlocksChars(message.content, maxInlineFileBytes)
+  if (maxInlineFileBytes !== undefined && options.provider === 'phoenix-local') {
+    const active = options.messages.findLast(isLocalObjective)
+    if (active?.role === 'user' && active.source.kind === 'user') {
+      let fileIndex = 0
+      for (const block of active.content) {
+        if (block.type !== 'file') continue
+        fileIndex++
+        const ref = block.attachment
+        // Admission may drop the tool menu before projection; reserve a
+        // cursor only on uploads that could actually get one this turn.
+        if (ref.bytes <= MAX_LOCAL_PAGED_FILE_BYTES && usesBoundedTextPage(ref, maxInlineFileBytes)) {
+          chars += filePageHint(fileIndex, maxInlineFileBytes).length
+        }
+      }
+    }
+  }
   if (options.tools !== undefined && options.tools.length > 0) {
     chars += estimateToolsChars(options.tools)
   }
@@ -962,8 +980,10 @@ async function userContent(
   requestImages: ReadonlyMap<AttachmentId, RequestImageAttachment>,
   requestFiles: ReadonlyMap<AttachmentId, StoredFileAttachment>,
   maxInlineFileBytes: number,
+  localPaging = false,
 ): Promise<string | (TextContent | ImageContent)[]> {
   const content: (TextContent | ImageContent)[] = []
+  let fileIndex = 0
   for (const block of blocks) {
     switch (block.type) {
       case 'text':
@@ -980,6 +1000,7 @@ async function userContent(
         break
       }
       case 'file': {
+        fileIndex++
         const stored = requestFiles.get(block.attachment.attachmentId)
         if (stored === undefined
           || stored.ref.attachmentId !== block.attachment.attachmentId
@@ -993,6 +1014,7 @@ async function userContent(
         const name = safeFileName(block.attachment)
         let projection
         let previewRange: string | undefined
+        let pageHint = ''
         try {
           const page = usesBoundedTextPage(block.attachment, maxInlineFileBytes)
             ? readTextAttachmentPage(block.attachment, stored.data, 0, maxInlineFileBytes)
@@ -1000,7 +1022,12 @@ async function userContent(
           projection = page === undefined
             ? projectFileContent(block.attachment, stored.data, maxInlineFileBytes)
             : { text: page.text.replace(/^\uFEFF/u, ''), truncated: page.nextByte !== null }
-          if (page !== undefined) previewRange = filePreviewRange(page.endByte, page.totalBytes)
+          if (page !== undefined) {
+            previewRange = filePreviewRange(page.endByte, page.totalBytes)
+            if (localPaging && page.nextByte !== null && page.totalBytes <= MAX_LOCAL_PAGED_FILE_BYTES) {
+              pageHint = filePageHint(fileIndex, page.nextByte)
+            }
+          }
         } catch (error: unknown) {
           throw new LlmError(
             `pi-ai request file "${name}" is not valid UTF-8 text.`,
@@ -1018,7 +1045,7 @@ async function userContent(
         content.push({
           type: 'text',
           text: filePreviewHeading(block.attachment)
-            + `${projection.text}${projection.truncated ? `\n[file preview: ${previewRange ?? `truncated at ${maxInlineFileBytes}-byte limit`}]` : ''}\n`,
+            + `${projection.text}${projection.truncated ? `\n[file preview: ${previewRange ?? `truncated at ${maxInlineFileBytes}-byte limit`}]` : ''}\n${pageHint}`,
         })
         break
       }
@@ -1051,6 +1078,10 @@ function safeFileName(ref: FileAttachmentRef): string {
 
 function filePreviewHeading(ref: FileAttachmentRef): string {
   return `Attached file "${safeFileName(ref)}" (${ref.mediaType}, ${ref.bytes} bytes):\n`
+}
+
+function filePageHint(fileIndex: number, offset: number): string {
+  return `[For the rest of this upload, call ${READ_ATTACHMENT_PAGE}(${JSON.stringify({ fileIndex, offset })}); count only the ranges actually returned.]\n`
 }
 
 function filePreviewRange(endByte: number, totalBytes: number): string {
@@ -1270,6 +1301,10 @@ async function toPiContextWithImages(
   const toolNames = new Map<CallId, string>()
   const messages: PiMessage[] = []
 
+  const latestObjective = exactMessages.findLast(isLocalObjective)
+  const offersLocalPaging = options.provider === 'phoenix-local'
+    && options.tools?.some(tool => tool.name === READ_ATTACHMENT_PAGE) === true
+
   for (const message of exactMessages) {
     if (message.role === 'system') {
       // pi-ai has a single systemPrompt slot; in-history system messages are
@@ -1288,7 +1323,8 @@ async function toPiContextWithImages(
     }
     // user role: text + tool results (each result becomes its own message).
     const regular = message.content.filter(block => block.type !== 'tool-result')
-    const content = await userContent(regular, requestImages, requestFiles, maxInlineFileBytes)
+    const content = await userContent(regular, requestImages, requestFiles, maxInlineFileBytes,
+      offersLocalPaging && message === latestObjective && message.source.kind === 'user')
     const results = message.content.filter((block): block is Extract<ContentBlock, { type: 'tool-result' }> => (
       block.type === 'tool-result'
     ))

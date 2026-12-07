@@ -566,7 +566,12 @@ export class PiAiAdapter extends LlmAdapter {
 
     try {
       const localCompletions = options.provider === 'phoenix-local' && wireModel.api === 'openai-completions'
-      const localPreviewCap = localCompletions ? profile.maxInlineFileBytes : undefined
+      // The default profile permits full inline files for cloud. Local
+      // completions instead preserve headroom before the first model call,
+      // even when the paging tool has not been discovered yet.
+      const localPreviewCap = localCompletions
+        ? Math.min(profile.maxInlineFileBytes, 4_096, Math.max(4, Math.floor(model.contextWindow / 8)))
+        : undefined
       const desiredMaxOutput = localCompletions
         ? Math.min(options.maxTokens ?? model.maxTokens, model.maxTokens)
         : options.maxTokens ?? model.maxTokens
@@ -642,7 +647,7 @@ export class PiAiAdapter extends LlmAdapter {
         : await toPiContext({ ...requestOptions, signal: watchdog.signal }, attachments, onReplayDegrade, profile.maxRequestImageBytes, {
           maxPixels: profile.requestImagePixelBudget,
           maxBytes: profile.requestImageMaxBytes,
-        }, profile.maxInlineFileBytes)
+        }, localPreviewCap ?? profile.maxInlineFileBytes)
       // Defense before pi-ai performs any provider-side validation or tool
       // transformation. onPayload below remains the final wire defense.
       const providerContext = requiresFunctionSchemaProjection

@@ -568,6 +568,37 @@ describe('pi-ai request context conversion', () => {
     expect(JSON.stringify(context.messages)).not.toContain('resto importante')
   })
 
+  it('gives local attachment paging an exact cursor and current upload index only when offered', async () => {
+    const data = new TextEncoder().encode('Café 🐦 resto importante')
+    const older = fileRef({ bytes: data.byteLength, name: 'old.txt', attachmentId: AttachmentId('sha256:' + 'e'.repeat(64)) })
+    const binary = fileRef({ bytes: 3, name: 'cover.bin', mediaType: 'application/octet-stream', attachmentId: AttachmentId('sha256:' + 'd'.repeat(64)) })
+    const latest = fileRef({ bytes: data.byteLength })
+    const human = (content: ContentBlock[]) => createUserMessage({ content, source: { kind: 'user' } })
+    const input = request([human([{ type: 'file', attachment: older }]), human([
+      { type: 'file', attachment: binary }, { type: 'file', attachment: latest },
+      { type: 'text', text: 'Lee completos los apuntes y cita dónde lo encontraste.' },
+    ])])
+    const store = fileStore(async ref => ({ ref, data: ref.attachmentId === binary.attachmentId ? Uint8Array.of(0, 1, 2) : data }))
+    const paging = { name: 'read_attachment_page', description: 'Get page', parameters: { type: 'object' } }
+    const run = (provider: string, enabled: boolean) => toPiContext({
+      ...input, provider, tools: enabled ? [paging] : [],
+    }, store, undefined, undefined, undefined, 8)
+    const local = await run('phoenix-local', true)
+    expect(local.messages[0]?.content).not.toContain('read_attachment_page')
+    expect(local.messages[1]?.content).toContain('read_attachment_page({"fileIndex":2,"offset":6})')
+    expect(local.messages[1]?.content).not.toContain('resto importante')
+    expect(JSON.stringify((await run('phoenix-local', false)).messages)).not.toContain('read_attachment_page')
+    expect(JSON.stringify((await run('openai', true)).messages)).not.toContain('read_attachment_page')
+  })
+
+  it('reserves cursor space for the active local upload without inflating historical or cloud requests', () => {
+    const attach = createUserMessage({ content: [{ type: 'file', attachment: fileRef({ bytes: 200 }) }], source: { kind: 'user' } })
+    const followup = createUserMessage({ content: [{ type: 'text', text: 'New objective' }], source: { kind: 'user' } })
+    const estimate = (provider: string, messages: Message[]) => estimateGenerateOptionsTokens({ ...request(messages), provider }, 64)
+    expect(estimate('phoenix-local', [attach])).toBeGreaterThan(estimate('openai', [attach]))
+    expect(estimate('phoenix-local', [attach, followup])).toBe(estimate('openai', [attach, followup]))
+  })
+
   it('keeps binary attachments visible without trying to decode their bytes', async () => {
     const ref = fileRef({ mediaType: 'application/pdf', name: 'report.pdf', bytes: 3 })
     const context = await toPiContext(request([user([

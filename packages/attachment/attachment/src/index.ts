@@ -20,7 +20,7 @@ export { AttachmentError, isImageAdmissionError } from './error.ts'
 export { isFileAdmissionError } from './error.ts'
 export type { AttachmentErrorCode, FileAdmissionErrorCode, ImageAdmissionErrorCode } from './error.ts'
 export { admitEncodedFiles, admitEncodedImages } from './admission.ts'
-export { isTextFile, MAX_TEXT_ATTACHMENT_PAGE_BYTES, projectFileContent, readTextAttachmentPage } from './file-content.ts'
+export { isTextFile, MAX_LOCAL_PAGED_FILE_BYTES, MAX_TEXT_ATTACHMENT_PAGE_BYTES, projectFileContent, readTextAttachmentPage } from './file-content.ts'
 export type { FileContentFormat, FileContentProjection, TextAttachmentPage } from './file-content.ts'
 export type {
   AttachmentId as AttachmentIdType,

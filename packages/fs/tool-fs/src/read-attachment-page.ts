@@ -1,13 +1,12 @@
 /** Bounded, conversation-scoped paging of a human's text attachment. */
 
 import type { Context } from '@phoenix-ai/cordis'
-import { isTextFile, readTextAttachmentPage } from '@phoenix-ai/dsh-attachment'
+import { isTextFile, MAX_LOCAL_PAGED_FILE_BYTES, readTextAttachmentPage } from '@phoenix-ai/dsh-attachment'
 import type { AttachmentStore, FileAttachmentRef, TextAttachmentPage } from '@phoenix-ai/dsh-attachment'
 import { defineTool } from '@phoenix-ai/dsh-tools'
 import type { ToolRunContext } from '@phoenix-ai/dsh-tools'
 
 const TOOL_NAME = 'read_attachment_page'
-const MAX_FILE_BYTES = 8 * 1024 * 1024
 const MAX_PAGE_BYTES = 4_096
 
 type PageArgs = { fileIndex: number; offset?: number; maxBytes?: number }
@@ -36,7 +35,7 @@ function currentFile(exec: ToolRunContext, fileIndex: number): FileAttachmentRef
   if (selected === undefined || !isTextFile(selected.attachment)) {
     throw new Error('No text file at that index in this turn’s latest human message')
   }
-  if (selected.attachment.bytes > MAX_FILE_BYTES) throw new Error('Attachment paging supports text files up to 8 MiB')
+  if (selected.attachment.bytes > MAX_LOCAL_PAGED_FILE_BYTES) throw new Error('Attachment paging supports text files up to 8 MiB')
   return selected.attachment
 }
 

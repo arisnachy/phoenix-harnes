@@ -315,13 +315,26 @@ it.each([true, false])('uses local attachment pages only through the normal tool
   try {
     const store = new LocalAttachmentStore(new Context(), config)
     const secretTail = 'fixture-evidence-7C'
-    const data = new TextEncoder().encode('a'.repeat(128) + secretTail)
+    // A 64-byte preview ends inside a four-byte code point; it must resume at 62.
+    const data = new TextEncoder().encode('a'.repeat(62) + '🐦' + 'b'.repeat(48) + secretTail)
+    const cover = await store.saveFile({ name: 'cover.bin', mediaType: 'application/octet-stream', data: Uint8Array.of(0, 1, 2) })
     const ref = await store.saveFile({ name: 'fixture.txt', mediaType: 'text/plain', data })
     const name = 'read_attachment_page'
     const blocked = 'fixture attachment permission denied'
     const { ctx, requestBodies, paths } = await loopback('native', (body, step) => {
       if (step === 1) return { call: { name: 'tool_search', arguments: { query: name } } }
-      if (step === 2) return { call: { name, arguments: { fileIndex: 1, offset: 128, maxBytes: 64 } } }
+      if (step === 2) {
+        // Follow only a cursor actually present on the model wire. Do not
+        // hardcode the range in the simulated local model's tool call.
+        const messages = (body as { messages: { role: string; content: unknown }[] }).messages
+        const projection = messages.filter(message => message.role === 'user').map(message =>
+          typeof message.content === 'string' ? message.content
+            : (message.content as { type: string; text?: string }[]).map(block => block.text ?? '').join('\n'),
+        ).join('\n')
+        const cursor = /read_attachment_page\(\{"fileIndex":(\d+),"offset":(\d+)\}\)/u.exec(projection)
+        if (!cursor) return { text: 'No usable cursor' }
+        return { call: { name, arguments: { fileIndex: Number(cursor[1]), offset: Number(cursor[2]), maxBytes: 128 } } }
+      }
       const prompt = JSON.stringify(body)
       return { text: prompt.includes(secretTail) ? 'Page received' : prompt.includes(blocked) ? 'Page denied' : 'No page result' }
     }, { store, cap: 64 })
@@ -337,13 +350,15 @@ it.each([true, false])('uses local attachment pages only through the normal tool
       execution.name === name && !allow ? { kind: 'deny', reason: blocked } : next())
     const agent = ctx.agentLoop.create(SessionId('attachment-page-' + String(allow)), { provider, model: provider, maxTokens: 384 })
     agent.followup(createUserMessage({
-      content: [{ type: 'file', attachment: ref }, { type: 'text', text: 'Read the last page of the file.' }],
+      content: [{ type: 'file', attachment: cover }, { type: 'file', attachment: ref }, { type: 'text', text: 'Read the last page of the file.' }],
       source: { kind: 'user' },
     }))
     await agent.whenIdle()
     expect(paths).toEqual(['/api/chat', '/api/chat', '/api/chat'])
     expect(JSON.stringify(requestBodies.slice(0, 2))).not.toContain(secretTail)
     expect(JSON.stringify(requestBodies[2])).toContain(allow ? secretTail : blocked)
+    const call = agent.session.events.find(event => event.type === 'tool/call' && event.data.name === name)
+    expect(JSON.parse(call?.data.arguments ?? 'null')).toEqual({ fileIndex: 2, offset: 62, maxBytes: 128 })
     expect(read).toHaveBeenCalledTimes(allow ? 1 : 0)
     const final = agent.session.events.findLast(event => event.type === 'assistant/message')
     expect(final?.data.message.content).toEqual([{ type: 'text', text: allow ? 'Page received' : 'Page denied' }])

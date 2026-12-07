@@ -1,0 +1,21 @@
+# Agent Note: Resume local attachment previews at an exact byte cursor
+
+Status: implemented
+
+English | [中文](2026-12-07-local-attachment-preview-cursor.zh.md)
+
+## Problem
+
+A local request can show a short file preview but omit the continuation arguments. A byte limit can cut through a UTF-8 character, and the displayed text can be the second file even if the first file is binary. Guessing the offset or ordinal can skip evidence or read the wrong upload.
+
+## Decision
+
+The Pi adapter projects a continuation using the reader's actual next byte and the one-based ordinal among all files in the active human message. Local completions cap each inline text preview at one eighth of the active context window in bytes, at most 4 KiB, while honoring any smaller configured cap. The adapter adds the cursor only for a bounded, truncated UTF-8 preview when the local request offers the existing paging tool and the file is within that tool's limits. The tool still verifies the active local step and the permissions pipeline still decides whether to execute the call.
+
+## Alternatives considered
+
+Sending the entire original in the first prompt can overflow the local context. Advancing by the preview limit instead of by the returned cursor can skip bytes. Adding a filesystem path or attachment ID would broaden the reader's scope unnecessarily.
+
+## Consequences
+
+The model can resume from the preview without guessing or gaining authority over another file. The request budget reserves the continuation only for qualifying active local uploads. The assembled headless example verifies the cursor and tool result using a synthetic transport with no network. This does not guarantee exhaustive review, increase the physical context window, change cloud routing, or remove the need for measured validation with a real model.

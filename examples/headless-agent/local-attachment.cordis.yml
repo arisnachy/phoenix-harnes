@@ -1,0 +1,25 @@
+# Runnable headless composition for a bounded Phoenix Local text attachment.
+- id: spine
+  name: '@phoenix-ai/dsh-agent-spine-demo'
+  config:
+    agents:
+      - id: main
+        provider: phoenix-local
+        model: phoenix-local
+        cwd: !!js process.cwd()
+    workspaceContext: false
+    skills:
+      enabled: false
+    persona: 'Use only returned attachment evidence.'
+
+- id: local-provider
+  name: '@phoenix-ai/dsh-llm-pi-ai'
+
+- id: attachments
+  name: '@phoenix-ai/dsh-attachment-local'
+
+- id: filesystem
+  name: '@phoenix-ai/dsh-fs-local'
+
+- id: filesystem-tools
+  name: '@phoenix-ai/dsh-tool-fs'
