@@ -3,7 +3,7 @@ import type { Context } from '@phoenix-ai/cordis'
 import { WorkspaceId } from '@phoenix-ai/dsh-workspace'
 import { z } from 'zod'
 import type { RpcResult } from './api/rpc.ts'
-import { admitFinixText } from './finix-chat-admission.ts'
+import { admitFinixText, FinixPendingTurnError } from './finix-chat-admission.ts'
 import { projectFinixChatFeed } from './finix-chat-feed.ts'
 import { createFinixSessionOwner } from './finix-session-owner.ts'
 
@@ -59,10 +59,13 @@ export function createFinixPrivateChat(ctx: Context, owner = createFinixSessionO
       // extra item still lets the feed signal truncation.
       const queue = [...agent.inbox.nextTurn.slice(-41), ...agent.inbox.nextStep.slice(-41)]
       return { ok: true, value: projectFinixChatFeed(agent.session, queue) }
-    } catch {
+    } catch (error: unknown) {
       if (signal.aborted) {
         return { ok: false, error: { code: 'cancelled', message: 'Solicitud de Finix cancelada.', details: {} } }
       }
+      if (error instanceof FinixPendingTurnError) return { ok: false, error: {
+        code: 'agent-busy', message: 'Finix tiene un mensaje pendiente.', details: { reason: 'finix-pending-turn' },
+      } }
       return { ok: false, error: { code: 'internal', message: 'No se pudo confirmar la operación de Finix.', details: {} } }
     }
   }

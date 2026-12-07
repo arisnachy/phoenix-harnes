@@ -57,6 +57,28 @@ it('composes receipt, queue and local answer for the authorized workspace', asyn
   }
 })
 
+it('keeps distinct drafts out of the same pending turn and still acknowledges a replay', async () => {
+  const f = await fixture()
+  try {
+    const allows = (id: typeof workspaceId) => id === workspaceId
+    const first = { workspaceId, text: 'Primera nota sintética', attempt }
+    const next = { workspaceId, text: 'Segunda nota sintética', attempt: '4'.repeat(32) }
+    const firstReceipt = await f.chat('send', first, f.signal, allows)
+    const busy = await f.chat('send', next, f.signal, allows)
+    expect(busy).toMatchObject({ ok: false, error: { code: 'agent-busy', details: { reason: 'finix-pending-turn' } } })
+    expect(await f.chat('send', first, f.signal, allows)).toEqual(firstReceipt)
+    expect(f.followup).toHaveBeenCalledOnce()
+    expect(f.queued).toHaveLength(1)
+    // The running turn has claimed its input; another distinct prompt can queue.
+    f.queued.shift()
+    expect(await f.chat('send', next, f.signal, allows)).toMatchObject({ ok: true, value: { accepted: true } })
+    expect(f.followup).toHaveBeenCalledTimes(2)
+    expect(f.queued).toHaveLength(1)
+  } finally {
+    await f.ctx.fiber.dispose()
+  }
+})
+
 it('fails closed before opening, and never sends after workspace access is revoked', async () => {
   const f = await fixture()
   try {

@@ -58,6 +58,9 @@ export function parsePrivateFinixFeed(value: unknown): FinixFeed {
   return { rows, truncated: value.truncated }
 }
 
+/** The Host explicitly refused this draft before committing it. */
+export class FinixPendingSendError extends Error {}
+
 interface FinixChannel {
   available(workspaceId: string, signal: AbortSignal): Promise<boolean>
   feed(workspaceId: string, signal: AbortSignal): Promise<FinixFeed>
@@ -79,7 +82,13 @@ export function connectPrivateFinix(connection: () => Pick<ConnectionHandle, 'rp
     if (rpc === undefined) throw new Error('El espacio local de Finix no está disponible.')
     const response = await rpc.call('/finix', endpoint, { workspaceId, ...message }, signal)
     signal.throwIfAborted()
-    if (!response.ok) throw new Error('Finix no confirmó la operación.')
+    if (!response.ok) {
+      if (endpoint === 'send' && response.error.code === 'agent-busy'
+        && response.error.details.reason === 'finix-pending-turn') {
+        throw new FinixPendingSendError('Finix tiene un mensaje pendiente.')
+      }
+      throw new Error('Finix no confirmó la operación.')
+    }
     return response.value
   }
 

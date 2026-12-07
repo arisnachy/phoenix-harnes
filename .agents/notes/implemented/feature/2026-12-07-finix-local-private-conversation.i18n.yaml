@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-07-finix-local-private-conversation.md
-2026-12-07-finix-local-private-conversation.md: 90c3ab49ca055751ac9457835a35a29975e491ea
-2026-12-07-finix-local-private-conversation.zh.md: 602312268783d2741f04ddd2374ffe957a4b975c
+2026-12-07-finix-local-private-conversation.md: ee25a5799f7aaefc8d5e859e22e2b8eb95f6aa96
+2026-12-07-finix-local-private-conversation.zh.md: b01b41914f0c3861d65761322a06b9a51ca68a42

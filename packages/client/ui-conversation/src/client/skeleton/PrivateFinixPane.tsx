@@ -1,6 +1,6 @@
 /** Independent Finix text pane. The regular conversation and mission pane stay separate. */
 import { useEffect, useRef, useState } from 'react'
-import type { connectPrivateFinix } from '../input/finix-private-channel.ts'
+import { FinixPendingSendError, type connectPrivateFinix } from '../input/finix-private-channel.ts'
 import css from './PrivateFinixPane.module.css'
 
 type Channel = ReturnType<typeof connectPrivateFinix>
@@ -24,7 +24,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
   const [refresh, setRefresh] = useState(0)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
-  const [receipt, setReceipt] = useState<{ readonly id?: string; readonly failed?: true }>()
+  const [receipt, setReceipt] = useState<{ readonly id?: string; readonly failed?: true; readonly busy?: true }>()
   const pending = useRef<{ readonly text: string; readonly id: string }>()
   const activeSend = useRef<AbortController>()
 
@@ -81,8 +81,14 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
       setDraft('')
       setReceipt({ id })
       setRefresh(value => value + 1)
-    } catch {
-      if (!controller.signal.aborted) setReceipt({ failed: true })
+    } catch (error: unknown) {
+      if (controller.signal.aborted) return
+      if (error instanceof FinixPendingSendError) {
+        pending.current = undefined
+        setReceipt({ busy: true })
+      } else {
+        setReceipt({ failed: true })
+      }
     } finally {
       if (activeSend.current === controller) activeSend.current = undefined
       if (!controller.signal.aborted) setSending(false)
@@ -108,6 +114,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     </div>
     <form onSubmit={event => { event.preventDefault(); void send() }}>
       {receipt?.failed && <p role="alert">Finix no confirmó el envío. Conservé tu borrador; puedes reintentar.</p>}
+      {receipt?.busy && <p role="status">Finix tiene un mensaje en cola. Tu borrador no se envió; puedes editarlo y reintentar.</p>}
       {receipt?.id !== undefined && !inFeed && <p role="status">Mensaje recibido. Esperando respuesta.</p>}
       <textarea aria-label="Mensaje privado para Finix" maxLength={6000} rows={2} disabled={sending} readOnly={receipt?.failed === true}
         value={draft} onChange={event => setDraft(event.currentTarget.value)} />

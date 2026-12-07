@@ -21,3 +21,5 @@ Reusing Kira's ordinary composer risks sending private text to the wrong recipie
 ## Consequences
 
 Closing the dock preserves the draft while that workspace stays selected; changing workspace does not carry private text to the next space. An accepted message is not reported as a completed answer. This route does not replace the existing Kira mission handoff, nor does it promise voice, remote access, or compatibility with every local engine.
+
+Finix admits at most one distinct unclaimed prompt at a time so the shared loop cannot batch two private drafts into an unattributable answer. An already-recorded attempt still returns its original receipt. When the queue is full, the Host explicitly declines the new draft: it remains editable and can be resent manually after the previous prompt is claimed.

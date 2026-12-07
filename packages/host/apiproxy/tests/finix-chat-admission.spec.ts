@@ -17,7 +17,7 @@ async function fixture(seed: readonly SessionEvent[] = []) {
   const followup = vi.fn((message: UserMessage) => {
     session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
   })
-  const agent = { id, session, followup } as unknown as Agent
+  const agent = { id, session, followup, inbox: { nextTurn: [], nextStep: [] } } as unknown as Agent
   return { ctx, agent, session, commit, followup, close: () => ctx.fiber.dispose() }
 }
 

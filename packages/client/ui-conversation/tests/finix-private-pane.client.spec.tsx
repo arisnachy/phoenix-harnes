@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { connectPrivateFinix } from '../src/client/input/finix-private-channel.ts'
 import { PrivateFinixPane } from '../src/client/skeleton/PrivateFinixPane.tsx'
 
 afterEach(cleanup)
@@ -41,4 +42,35 @@ it('retries an uncertain receipt with the same attempt and never shares a draft 
   expect(view.queryByRole('textbox')).toBeNull()
   fireEvent.click(await view.findByRole('button', { name: openName }))
   expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('')
+})
+
+it('keeps a definitively rejected draft editable while the Host already has a pending message', async () => {
+  const busy = { ok: false, error: { code: 'agent-busy', message: 'Synthetic busy', details: { reason: 'finix-pending-turn' } } } as const
+  const accepted = { ok: true, value: { accepted: true, messageId: 'message-2' } } as const
+  const send = vi.fn(async (_body: unknown): Promise<typeof busy | typeof accepted> => accepted).mockResolvedValueOnce(busy)
+  const call = vi.fn(async (_channel: string, endpoint: string, body: unknown) => {
+    if (endpoint === 'availability') return { ok: true, value: { available: true } } as const
+    if (endpoint === 'feed') return { ok: true, value: empty } as const
+    return send(body)
+  })
+  const channel = connectPrivateFinix(() => ({ rpc: { call } }))
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  fireEvent.click(await view.findByRole('button', { name: openName }))
+  const input = view.getByRole('textbox') as HTMLTextAreaElement
+  fireEvent.change(input, { target: { value: 'Original sintético' } })
+  fireEvent.click(view.getByRole('button', { name: confirmName }))
+  expect(await view.findByText(/tu borrador no se envió/iu)).toBeTruthy()
+  expect(input.value).toBe('Original sintético')
+  expect(input.readOnly).toBe(false)
+  fireEvent.change(input, { target: { value: 'Borrador editado' } })
+  fireEvent.click(view.getByRole('button', { name: confirmName }))
+  expect(await view.findByText('Mensaje recibido. Esperando respuesta.')).toBeTruthy()
+  const [firstCall, secondCall] = send.mock.calls
+  expect(firstCall?.[0]).toMatchObject({ workspaceId: first, text: 'Original sintético' })
+  expect(secondCall?.[0]).toMatchObject({ workspaceId: first, text: 'Borrador editado' })
+  const attemptOf = (value: unknown): unknown =>
+    typeof value === 'object' && value !== null && 'attempt' in value ? value.attempt : undefined
+  expect(attemptOf(firstCall?.[0])).toMatch(/^[a-f0-9]{32}$/u)
+  expect(attemptOf(secondCall?.[0])).toMatch(/^[a-f0-9]{32}$/u)
+  expect(attemptOf(firstCall?.[0])).not.toBe(attemptOf(secondCall?.[0]))
 })

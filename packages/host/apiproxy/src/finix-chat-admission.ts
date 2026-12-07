@@ -4,6 +4,9 @@ import { createUserMessage, type MessageId } from '@phoenix-ai/dsh-llm'
 import type { Session, UserMessage } from '@phoenix-ai/dsh-session'
 import { RpcId } from './api/rpc.ts'
 
+/** A distinct draft was not admitted because the next turn already has input. */
+export class FinixPendingTurnError extends Error {}
+
 function recordedAttempt(session: Session, rpcId: RpcId): UserMessage | undefined {
   const matches = (message: UserMessage): boolean => message.source.kind === 'user' && 'rpcId' in message.source && message.source.rpcId === rpcId
   for (let i = session.events.length - 1; i >= 0; i--) {
@@ -46,6 +49,12 @@ export async function admitFinixText(
     }
     messageId = prior.id
   } else {
+    // The shared loop claims an entire inbox lane per step. Do not batch
+    // distinct private drafts into one answer the feed cannot attribute.
+    // A retry for a recorded attempt above still returns its original receipt.
+    if (agent.inbox.nextTurn.length !== 0 || agent.inbox.nextStep.length !== 0) {
+      throw new FinixPendingTurnError('Finix already has a pending turn')
+    }
     const message = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user', rpcId } })
     // No await between observing the log and appending to this Agent's inbox.
     agent.followup(message)
