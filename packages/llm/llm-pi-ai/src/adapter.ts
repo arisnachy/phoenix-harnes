@@ -629,10 +629,10 @@ export class PiAiAdapter extends LlmAdapter {
       const workingMinimum = estimatedMinimum === undefined ? empiricalMinimum
         : Math.max(estimatedMinimum, empiricalMinimum ?? 0)
       if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
-        const ceiling = localModel.recoveryContextWindow ?? 32768
-        // 32K is the preferred local operating floor, not an invented
+        const ceiling = localModel.recoveryContextWindow ?? 65_536
+        // 64K is the preferred local operating floor, not an invented
         // allocation. The Host may admit a smaller verified request-sized window.
-        const preferredFloor = Math.min(32_768, ceiling)
+        const preferredFloor = Math.min(65_536, ceiling)
         const required = workingMinimum !== undefined && workingMinimum <= ceiling
           && (workingMinimum > model.contextWindow
             || (localModel.recoveryContextWindow !== undefined && model.contextWindow < preferredFloor))
