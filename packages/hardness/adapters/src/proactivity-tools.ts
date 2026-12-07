@@ -347,10 +347,11 @@ export function createFinixStatusTool(engine: ProactivityEngine): ToolDefinition
 export function createFinixDelegateTool(engine: ProactivityEngine): ToolDefinition {
   return defineTool({
     name: 'phoenix_finix_delegate',
-    description: 'Queue one bounded read-only task for Finix using its isolated local companion policy. Use when the user addresses @Finix or explicitly requests Finix work. A queued receipt is not a completed answer. Results appear in the companion/task feed. No external writes, shell, or remote model fallback.',
+    description: 'Queue a bounded read-only task for Finix using its isolated local companion policy. Use when the user addresses @Finix or explicitly requests Finix work. Only set everyHours when the user explicitly requests the recurring cadence; otherwise run once. A queued receipt is not a completed answer. Results appear in the companion/task feed. No external writes, shell, or remote model fallback.',
     parameters: {
       title: { type: 'string', required: true },
       instruction: { type: 'string', required: true },
+      everyHours: { type: 'number', description: 'Explicit user-requested interval, whole hours 1–168. Omit for one run.' },
     },
     output: {
       schema: { type: 'object', additionalProperties: true },
@@ -363,8 +364,13 @@ export function createFinixDelegateTool(engine: ProactivityEngine): ToolDefiniti
       if (id === undefined || title.length === 0 || title.length > 120 || instruction.length === 0 || instruction.length > 6000) {
         throw new ToolArgsError(['Finix requires a current session and a bounded title and instruction'])
       }
+      const everyHours = args.everyHours
+      if (everyHours !== undefined && (!Number.isSafeInteger(everyHours) || everyHours < 1 || everyHours > 168)) {
+        throw new ToolArgsError(['Finix mission interval must be 1–168 whole hours'])
+      }
       return taskView(await engine.create({
         title, instruction, createdBy: 'user', runAt: new Date().toISOString(),
+        ...(everyHours === undefined ? {} : { recurrence: { kind: 'interval' as const, everyMs: everyHours * 3_600_000 } }),
         targetAgentId: id, delivery: 'work', executionPolicy: 'companion-local', attentionMode: 'result',
       }, { reuseActiveFinixHandoff: true, admissionSignal: exec.signal }))
     },

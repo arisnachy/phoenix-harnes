@@ -94,6 +94,39 @@ it('persists a one-time Kira handoff separately from an identical recurring Fini
   }
 })
 
+it('lets Kira hand off an explicitly recurring local mission without reusing a direct mission', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'finix-recurring-handoff-'))
+  try {
+    const path = join(root, 'tasks.json')
+    const execute = vi.fn(async () => ({ summary: 'Resultado sintético comprobado' }))
+    const open = () => new ProactivityEngine(new JsonProactivityStore(path), { execute })
+    const engine = open()
+    const id = 'recurring-kira'
+    const instruction = 'Revisar el estado sintético'
+    const direct = await engine.create(parseFinixChat({
+      sessionId: id, instruction: 'misión cada 2 horas: ' + instruction,
+    }, Date.now() + 86_400_000), { browserAdmission: 'finix-chat' })
+    const args = { title: instruction, instruction, everyHours: 2 }
+    const context = { agent: { id }, signal: new AbortController().signal } as never
+    const handoff = await createFinixDelegateTool(engine).execute(args, context) as { id: string }
+    expect(handoff).toMatchObject({ recurrence: { kind: 'interval', every_ms: 7_200_000 }, execution_policy: 'companion-local' })
+    expect(handoff.id).not.toBe(direct.id)
+    const restarted = open()
+    expect(await createFinixDelegateTool(restarted).execute(args, context)).toEqual(handoff)
+    expect(await restarted.list()).toHaveLength(2)
+    const legacyRetry = await restarted.create(parseFinixChat({
+      sessionId: id, instruction: 'misión cada 2 horas: ' + instruction,
+    }), { browserAdmission: 'finix-chat' })
+    expect(legacyRetry.id).toBe(direct.id)
+    await restarted.runDue(new Date())
+    expect(execute).toHaveBeenCalledOnce()
+    expect(await open().get(handoff.id)).toMatchObject({ status: 'scheduled', history: [{ status: 'completed' }] })
+    await expect(createFinixDelegateTool(restarted).execute({ ...args, everyHours: 0.5 }, context)).rejects.toThrow(/1.*168/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it.each([false, true])('keeps direct chat and an identical Kira handoff separate (Kira first: %s)', async (kiraFirst) => {
   const store = new MemoryProactivityStore()
   const engine = new ProactivityEngine(store, { execute: async () => ({}) })

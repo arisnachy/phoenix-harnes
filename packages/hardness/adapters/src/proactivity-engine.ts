@@ -77,6 +77,8 @@ export interface ProactivityTask {
   readonly finixRequestText?: string
   /** Retry identity for a single direct Finix submission, scoped to its session. */
   readonly finixAttemptId?: string
+  /** Distinguishes recurring Kira handoffs from direct Finix missions after restart. */
+  readonly finixDelegatedInterval?: true
   /** Original interval submission receipt, independent from later mission edits. */
   readonly finixMissionAttempt?: { readonly id: string; readonly fingerprint: string }
   readonly status: ProactivityTaskStatus
@@ -439,6 +441,13 @@ function parseTask(raw: unknown): ProactivityTask {
     }
     finixMissionAttempt = { id: missionReceipt.id, fingerprint: missionReceipt.fingerprint }
   }
+  const finixDelegatedInterval = raw.finixDelegatedInterval
+  if (finixDelegatedInterval !== undefined && (finixDelegatedInterval !== true
+    || recurrence.kind !== 'interval' || raw.createdBy !== 'user' || raw.visibility !== 'visible'
+    || raw.executionPolicy !== 'companion-local' || raw.delivery !== 'work'
+    || typeof raw.targetAgentId !== 'string' || finixMissionAttempt !== undefined)) {
+    throw new Error('invalid recurring Finix handoff')
+  }
   if (raw.revealAt !== undefined && typeof raw.revealAt !== 'string') throw new Error('invalid revealAt')
   if (raw.preparationInstruction !== undefined && typeof raw.preparationInstruction !== 'string') throw new Error('invalid preparationInstruction')
   if (raw.prepareLeadMs !== undefined && typeof raw.prepareLeadMs !== 'number') throw new Error('invalid prepareLeadMs')
@@ -488,6 +497,7 @@ function parseTask(raw: unknown): ProactivityTask {
     ...(finixRequestText === undefined ? {} : { finixRequestText: boundedNonEmpty(finixRequestText, 'Finix request text', 6000) }),
     ...(finixAttemptId === undefined ? {} : { finixAttemptId }),
     ...(finixMissionAttempt === undefined ? {} : { finixMissionAttempt }),
+    ...(finixDelegatedInterval === true ? { finixDelegatedInterval } : {}),
     status: raw.status,
     history: parseHistory(raw.history),
   }
@@ -599,7 +609,7 @@ export class ProactivityEngine {
   }
 
   /**
-   * Observe newly committed one-time Kira handoffs, not retries.
+   * Observe newly committed Kira handoffs, not retries.
    * @param listener - Host scheduler wake callback.
    * @returns Listener disposer.
    */
@@ -708,6 +718,11 @@ export class ProactivityEngine {
           return cloneTask(previous)
         }
       }
+      const finixHandoff = options.reuseActiveFinixHandoff === true && input.executionPolicy === 'companion-local'
+        && input.createdBy === 'user' && input.delivery === 'work' && options.browserAdmission === undefined
+        && (normalizedRecurrence.kind === 'once' || normalizedRecurrence.kind === 'interval')
+        && (input.visibility ?? 'visible') === 'visible' && input.targetAgentId !== undefined
+      const finixDelegatedInterval = finixHandoff && normalizedRecurrence.kind === 'interval'
       const task: ProactivityTask = {
         id: nonEmpty(this.id(), 'id'),
         title: nonEmpty(input.title, 'title'),
@@ -741,13 +756,11 @@ export class ProactivityEngine {
         ...(finixRequestText === undefined ? {} : { finixRequestText }),
         ...(!direct || finixAttemptId === undefined ? {} : { finixAttemptId }),
         ...(finixMissionAttempt === undefined ? {} : { finixMissionAttempt }),
+        ...(finixDelegatedInterval ? { finixDelegatedInterval: true } : {}),
         status: 'scheduled',
         history: [],
       }
       // Handoff retries must match and persist under the same scheduler lock.
-      const finixHandoff = options.reuseActiveFinixHandoff === true && task.executionPolicy === 'companion-local'
-        && task.recurrence.kind === 'once' && task.createdBy === 'user'
-        && task.visibility === 'visible' && task.targetAgentId !== undefined
       if (finixHandoff) {
         const active = snapshot.tasks.find(candidate => candidate.executionPolicy === 'companion-local'
           && candidate.createdBy === 'user' && candidate.visibility === 'visible'
@@ -755,7 +768,12 @@ export class ProactivityEngine {
           // Direct chat keeps its original user message, even if the text happens to match a handoff.
           && candidate.finixRequestText === undefined
           && candidate.title === task.title && candidate.instruction === task.instruction
-          && candidate.recurrence.kind === 'once' && (candidate.status === 'scheduled' || candidate.status === 'running'))
+          && (task.recurrence.kind === 'once'
+            ? candidate.recurrence.kind === 'once'
+            : task.recurrence.kind === 'interval' && candidate.finixDelegatedInterval === true
+              && candidate.recurrence.kind === 'interval' && candidate.recurrence.everyMs === task.recurrence.everyMs)
+          && (candidate.status === 'scheduled' || candidate.status === 'running'
+            || (finixDelegatedInterval && candidate.status === 'paused')))
         if (active !== undefined) return cloneTask(active)
       }
       if (options.browserAdmission !== undefined) {
@@ -765,6 +783,7 @@ export class ProactivityEngine {
         if (options.browserAdmission === 'finix-chat' && finixAttemptId === undefined) {
           const active = visible.find(candidate => candidate.executionPolicy === 'companion-local'
             && candidate.targetAgentId === task.targetAgentId && candidate.instruction === task.instruction
+            && candidate.finixDelegatedInterval !== true
             && (!direct || candidate.finixRequestText !== undefined)
             && (candidate.status === 'scheduled' || candidate.status === 'running'
               || (task.recurrence.kind === 'interval' && candidate.status === 'paused'))
