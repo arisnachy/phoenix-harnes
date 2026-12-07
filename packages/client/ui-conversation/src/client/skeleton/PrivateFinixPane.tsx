@@ -45,14 +45,18 @@ function HandoffResult({ read, workspaceId, id, finishedAt }: {
       if (pending.current === controller) pending.current = undefined
     }
   }
-  if (view !== undefined && typeof view !== 'string') return <>
-    <p><strong>Último resultado verificado:</strong> {view.text}</p>
-    {view.truncated && <small>Resultado abreviado.</small>}
-    <button type="button" onClick={() => setView(undefined)}>Ocultar resultado</button>
-  </>
+  const result = typeof view === 'string' ? undefined : view
   return <>
-    <button type="button" onClick={() => { void open() }} disabled={view === 'loading'}>
-      Ver último resultado verificado
+    {result !== undefined && <>
+      <p><strong>Último resultado verificado:</strong> {result.text}</p>
+      {result.truncated && <small>Resultado abreviado.</small>}
+    </>}
+    <button type="button" aria-expanded={result !== undefined}
+      aria-disabled={view === 'loading'} onClick={() => {
+        if (result !== undefined) setView(undefined)
+        else void open()
+      }}>
+      {result !== undefined ? 'Ocultar resultado' : 'Ver último resultado verificado'}
     </button>
     {view === 'unavailable' && <small role="status">No se pudo verificar el resultado de este encargo.</small>}
   </>
