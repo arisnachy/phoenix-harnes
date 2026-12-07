@@ -1,8 +1,21 @@
 import { describe, expect, it, vi } from 'vitest'
 import { companionGreeting, companionFailure } from '../src/companion-local-policy.ts'
-import { createProactivityExecutor } from '../src/proactivity-runtime.ts'
+import { acquireExecutionAgent, createProactivityExecutor } from '../src/proactivity-runtime.ts'
 import { MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
 describe('Finix execution recovery', () => {
+  it('defers when a persisted mission resumes a different workspace', async () => {
+    const dispose = vi.fn(async () => {})
+    const resume = vi.fn(async () => ({ agent: { id: 'unrelated-session' }, dispose }))
+    const roots = vi.fn(() => [{ id: 'kira-session' }])
+    const registry = { get: () => undefined, resume, roots, list: roots }
+    await expect(acquireExecutionAgent(registry as never, 'finix-session', {
+      pollMs: 15_000, privateWorkProvider: 'spawn', privateWorkResultChars: 2_000,
+    })).rejects.toThrow('resumed agent did not match the requested session')
+    expect(resume).toHaveBeenCalledExactlyOnceWith({ resumeSessionId: 'finix-session' })
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(roots).not.toHaveBeenCalled()
+  })
+
   it('handles exact greetings without an agent, model or tool provider', async () => {
     const get = vi.fn(() => undefined)
     const executor = createProactivityExecutor({ get, roots: () => [], list: () => [] }, undefined, { pollMs: 15000, privateWorkProvider: 'spawn', privateWorkResultChars: 2000 })

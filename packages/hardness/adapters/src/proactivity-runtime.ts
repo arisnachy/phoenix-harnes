@@ -142,6 +142,12 @@ export async function acquireExecutionAgent(
         resumeSessionId: targetAgentId as never,
         ...(config.composeResumedAgent === undefined ? {} : { setup: config.composeResumedAgent }),
       })
+      if (handle.agent.id !== targetAgentId) {
+        // Never hand a persisted mission to a different workspace, even if
+        // the resume factory returned a usable agent handle.
+        await handle.dispose()
+        throw new Error('resumed agent did not match the requested session')
+      }
       let released = false
       return {
         agent: handle.agent,
