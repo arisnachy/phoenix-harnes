@@ -459,6 +459,38 @@ describe('LocalModelRuntimeManager', () => {
     await manager.dispose()
   })
 
+  it('defers unselected model calibration while RAM is needed by the selected model', async () => {
+    const first = 'fixture:selected-9b-memory'
+    const second = 'fixture:unselected-2b-memory'
+    const id1 = 'ollama:' + first
+    const id2 = 'ollama:' + second
+    const { dependencies } = harness({ selectedModelId: id1, installedModelIds: [id1, id2] })
+    const description = (tag: string) => ({
+      tag, sizeBytes: tag === first ? 5_780_090_581 : 1_600_000_000,
+      estimatedRamBytes: tag === first ? 7_000_000_000 : 2_000_000_000,
+      contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512,
+    })
+    dependencies.listOllamaModels = async () => [description(first), description(second)]
+    dependencies.inspectOllamaModel = async tag => description(tag)
+    dependencies.contextCalibrationKey = async () => 'd'.repeat(64)
+    const calibrate = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['calibrateOllamaContext']>>(
+      async () => undefined)
+    dependencies.calibrateOllamaContext = calibrate
+    vi.mocked(dependencies.freeMemoryBytes).mockReturnValue(3_713_892_352)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    try {
+      await manager.refreshCatalog()
+      await manager.refreshContextCalibration?.(false, id2)
+      expect(calibrate).not.toHaveBeenCalled()
+      vi.mocked(dependencies.freeMemoryBytes).mockReturnValue(16_000_000_000)
+      await manager.refreshContextCalibration?.(false, id2)
+      expect(calibrate).toHaveBeenCalledOnce()
+      expect(manager.snapshot().selectedModelId).toBe(id1)
+    } finally {
+      await manager.dispose()
+    }
+  })
+
   it('does not automatically retry an interrupted or unverified calibration on restart', async () => {
     const tag = 'fixture:calibration-interrupted'
     const id = 'ollama:' + tag
