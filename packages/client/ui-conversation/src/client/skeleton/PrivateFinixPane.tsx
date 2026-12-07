@@ -62,6 +62,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
   const [feed, setFeed] = useState<Feed>()
   const [feedFailed, setFeedFailed] = useState(false)
   const [handoffs, setHandoffs] = useState<HandoffRows>()
+  const [handoffsFailed, setHandoffsFailed] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const [connectionEpoch, setConnectionEpoch] = useState(0)
   const latestEpoch = useRef(0)
@@ -90,6 +91,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
       setAvailable(false)
       setFeed(undefined)
       setHandoffs(undefined)
+      setHandoffsFailed(false)
       setFeedFailed(false)
       setConnectionEpoch(++latestEpoch.current)
     }
@@ -103,6 +105,16 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
       activeSend.current?.abort()
     }
   }, [channel])
+  useLayoutEffect(() => {
+    if (!visible) setAvailable(false)
+    if (visible && open) return
+    // A hidden panel may be reopened after its previous access went stale.
+    // Keep drafts and receipts, but do not reuse previously projected content.
+    setFeed(undefined)
+    setFeedFailed(false)
+    setHandoffs(undefined)
+    setHandoffsFailed(false)
+  }, [visible, open])
   const canPlay = visible && open && available && !feedFailed
   useLayoutEffect(() => {
     setAudio(undefined)
@@ -116,13 +128,14 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
   useEffect(() => {
     if (!canPlay || channel.voiceAvailable === undefined || channel.play === undefined) return
     const controller = new AbortController()
-    void channel.voiceAvailable(workspaceId, controller.signal).then(supported => {
+    void channel.voiceAvailable(workspaceId, controller.signal).then((supported) => {
       if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setVoiceAvailable(supported)
     }, () => {})
     return () => controller.abort()
   }, [canPlay, channel, connectionEpoch, workspaceId])
   const playReply = async (id: string): Promise<void> => {
-    if (latestEpoch.current !== connectionEpoch || !canPlay || !voiceAvailable || channel.play === undefined || activeAudio.current !== undefined) return
+    if (latestEpoch.current !== connectionEpoch || !canPlay || !voiceAvailable
+      || channel.play === undefined || activeAudio.current !== undefined) return
     const controller = new AbortController()
     activeAudio.current = controller
     setAudio({ id, playing: true })
@@ -141,7 +154,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     setAudio(undefined)
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!visible) return
     const controller = new AbortController()
     void channel.available(workspaceId, controller.signal).then((granted) => {
@@ -152,7 +165,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     return () => controller.abort()
   }, [channel, connectionEpoch, visible, workspaceId])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!visible || !available || !open) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -176,7 +189,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     return () => { controller.abort(); clearTimeout(timer) }
   }, [available, channel, connectionEpoch, open, refresh, visible, workspaceId])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!visible || !available || !open || channel.handoffs === undefined) return
     const load = channel.handoffs
     const controller = new AbortController()
@@ -186,10 +199,16 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
       if (!current()) return
       try {
         const rows = await load(workspaceId, controller.signal)
-        if (current()) setHandoffs(rows)
+        if (current()) {
+          setHandoffs(rows)
+          setHandoffsFailed(false)
+        }
       } catch {
         // Do not display potentially revoked handoffs on an uncertain read.
-        if (current()) setHandoffs(undefined)
+        if (current()) {
+          setHandoffs(undefined)
+          setHandoffsFailed(true)
+        }
       } finally {
         if (current()) timer = setTimeout(() => { void poll() }, 6000)
       }
@@ -245,6 +264,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
             read={channel.handoffResult} workspaceId={workspaceId} id={row.id} finishedAt={row.resultAt} />}
         </li>)}</ul>
       </details>}
+      {handoffsFailed && <p role="status">No se pudieron verificar los encargos de Kira.</p>}
       {feedFailed && <p role="status">No se pudo actualizar el historial. Los mensajes visibles pueden estar desactualizados.</p>}
       {!feedFailed && feed === undefined && <p>Consultando historial…</p>}
       {feed?.rows.length === 0 && !feedFailed && <p>Aún no hay mensajes privados.</p>}
@@ -257,13 +277,13 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
           audio?.id === row.id && audio.playing
             ? <button type="button" onClick={stopAudio}>Detener voz de Finix</button>
             : <button type="button" disabled={audio?.playing === true} onClick={() => { void playReply(row.id) }}>
-                Escuchar respuesta con Kokoro
-              </button>
+              Escuchar respuesta con Kokoro
+            </button>
         )}
         {audio?.id === row.id && !audio.playing && <p role="status">Kokoro no pudo reproducir esta respuesta.</p>}
       </article>)}
     </div>
-    <form onSubmit={event => { event.preventDefault(); void send() }}>
+    <form onSubmit={(event) => { event.preventDefault(); void send() }}>
       {receipt?.failed && <p role="alert">Finix no confirmó el envío. Conservé tu borrador; puedes reintentar.</p>}
       {receipt?.busy && <p role="status">Finix tiene un mensaje en cola. Tu borrador no se envió; puedes editarlo y reintentar.</p>}
       {receipt?.id !== undefined && !inFeed && <p role="status">Mensaje recibido. Esperando respuesta.</p>}

@@ -84,7 +84,7 @@ it('plays only on click and sends the private receipt ID, never the answer, to t
   const play = vi.fn(async (_body: unknown, signal?: AbortSignal) => {
     if (signal === undefined) throw new Error('Expected cancellation signal')
     began.resolve(signal)
-    await new Promise<void>(resolve => { signal.addEventListener('abort', () => resolve(), { once: true }) })
+    await new Promise<void>((resolve) => { signal.addEventListener('abort', () => resolve(), { once: true }) })
     return { ok: true, value: { played: false } } as const
   })
   const call = vi.fn(async (_channel: string, endpoint: string, body: unknown, signal?: AbortSignal) => {
@@ -176,7 +176,7 @@ it('discards a feed from the previous connection, even if it resolves at reset',
     return call(_path, endpoint)
   })
   let current = oldCall as typeof oldCall | typeof call
-  const channel = connectPrivateFinix(() => ({ rpc: { call: current } }), listener => {
+  const channel = connectPrivateFinix(() => ({ rpc: { call: current } }), (listener) => {
     reset = listener
     return () => { reset = undefined }
   })
@@ -224,4 +224,40 @@ it('shows verified Kira status only after the private pane opens and clears it o
   view.rerender(<PrivateFinixPane channel={channel} workspaceId={second} visible />)
   expect(view.queryByText('Revisar notas sintéticas: Trabajando')).toBeNull()
   expect(view.queryByText('Entrega sintética')).toBeNull()
+})
+
+it.each(['close', 'hide'] as const)('does not show unverified cached messages or handoffs after %s', async (action) => {
+  const oldFeed = { rows: [{ id: 'old', text: 'Mensaje anterior', status: 'queued' as const }], truncated: false }
+  const oldHandoffs = [{
+    id: 'handoff', title: 'Encargo anterior', status: 'scheduled' as const, nextRunAt: '2026-12-08T00:00:00.000Z',
+  }]
+  const nextFeed = Promise.withResolvers<typeof oldFeed>()
+  const nextHandoffs = Promise.withResolvers<typeof oldHandoffs>()
+  const channel = {
+    available: vi.fn(async () => true),
+    feed: vi.fn(() => nextFeed.promise).mockResolvedValueOnce(oldFeed),
+    handoffs: vi.fn(() => nextHandoffs.promise).mockResolvedValueOnce(oldHandoffs),
+    send: vi.fn(),
+  }
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  fireEvent.click(await view.findByRole('button', { name: openName }))
+  expect(await view.findByText('Mensaje anterior')).toBeTruthy()
+  expect(await view.findByText('Encargo anterior: En cola')).toBeTruthy()
+  if (action === 'close') {
+    fireEvent.click(view.getByRole('button', { name: 'Cerrar chat privado' }))
+    fireEvent.click(view.getByRole('button', { name: openName }))
+  } else {
+    view.rerender(<PrivateFinixPane channel={channel} workspaceId={first} visible={false} />)
+    view.rerender(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  }
+  await waitFor(() => expect(channel.handoffs).toHaveBeenCalledTimes(2))
+  expect(view.queryByText('Mensaje anterior')).toBeNull()
+  expect(view.queryByText('Encargo anterior: En cola')).toBeNull()
+  await act(async () => {
+    nextFeed.resolve(empty)
+    nextHandoffs.reject(new Error('Private scheduler diagnostics'))
+  })
+  expect(await view.findByText('No se pudieron verificar los encargos de Kira.')).toBeTruthy()
+  expect(await view.findByText('Aún no hay mensajes privados.')).toBeTruthy()
+  expect(view.queryByText('Private scheduler diagnostics')).toBeNull()
 })
