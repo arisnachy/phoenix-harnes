@@ -192,15 +192,19 @@ function longPrompt() {
     + observations.join('\n')
 }
 
-function extendedLongPrompt() {
-  const records = Array.from({length: 280}, (_, index) => {
-    const number = String(index + 1).padStart(3, '0')
-    const marker = index === 0 ? LONG_CONTEXT_MARKERS[0]
-      : index === 139 ? LONG_CONTEXT_MARKERS[1] : index === 279 ? LONG_CONTEXT_MARKERS[2] : undefined
-    return 'Record ' + number + ': value ' + (index * 137 + 731) + ', reference ' + (index * 83 + 419) + '.'
+function extendedLongPrompt(count) {
+  const middle = Math.floor(count / 2)
+  const format = index => String(index).padStart(String(count).length, '0')
+  const records = Array.from({length: count}, (_, index) => {
+    const ordinal = index + 1
+    const marker = ordinal === 1 ? LONG_CONTEXT_MARKERS[0]
+      : ordinal === middle ? LONG_CONTEXT_MARKERS[1] : ordinal === count ? LONG_CONTEXT_MARKERS[2] : undefined
+    return 'Record ' + format(ordinal) + ': value ' + (index * 137 + 731) + ', reference ' + (index * 83 + 419) + '.'
       + (marker === undefined ? '' : ' Code: ' + marker + '.')
   })
-  return 'Read all observations. Only return the codes in records 001, 140, and 280, separated by vertical bars.\n' + records.join('\n')
+  return 'Read all observations. Only return the codes in records '
+    + format(1) + ', ' + format(middle) + ', and ' + format(count) + ', separated by vertical bars.\n'
+    + records.join('\n')
 }
 
 function hasLongContextEvidence(text) {
@@ -234,7 +238,7 @@ async function readPhoenixContext(base, fetcher) {
   }
 }
 
-export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, repeats = DEFAULT_REPEATS, profile = false, verifyPhoenixContext = false, extendedContext = false}) {
+export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, repeats = DEFAULT_REPEATS, profile = false, verifyPhoenixContext = false, extendedContext = false, context64k = false}) {
   const base = localEndpoint(baseURL)
   if (typeof model !== 'string' || !model.trim()) throw new Error('An exact installed model ID is required')
   if (!Number.isSafeInteger(repeats) || repeats < 2 || repeats > MAX_REPEATS) {
@@ -243,11 +247,13 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
   if (verifyPhoenixContext && (model !== 'phoenix-local' || profile)) {
     throw new Error('Phoenix context verification requires the phoenix-local model and a full benchmark')
   }
-  if (extendedContext && !verifyPhoenixContext) throw new Error('The extended workload requires --verify-phoenix-context')
+  if (extendedContext && context64k) throw new Error('Select only one extended context workload')
+  if ((extendedContext || context64k) && !verifyPhoenixContext) throw new Error('The extended workload requires --verify-phoenix-context')
   const before = verifyPhoenixContext ? await readPhoenixContext(base, fetcher) : null
-  // This floor is for the 280-record fixture only; never configure the model here.
-  if (extendedContext && (before?.contextWindow ?? 0) < 8192) {
-    throw new Error('The extended workload needs a verified operating window of at least 8192 tokens')
+  // Workload admission only: the benchmark never changes the operating window.
+  const minimumWindow = context64k ? 65_536 : extendedContext ? 8192 : 0
+  if ((before?.contextWindow ?? 0) < minimumWindow) {
+    throw new Error('The extended workload needs a verified operating window of at least ' + minimumWindow + ' tokens')
   }
   const headers = {'content-type': 'application/json', ...(before === null
     ? (apiKey ? {authorization: 'Bearer ' + apiKey} : {})
@@ -346,8 +352,8 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
 
   const shortPrompt = 'Write a concise paragraph explaining why the sky appears blue.'
   const shortChat = await runProfile(shortPrompt)
-  const longChat = {...await runProfile(extendedContext ? extendedLongPrompt() : longPrompt(), true),
-    recordCount: extendedContext ? 280 : 64}
+  const recordCount = context64k ? 3600 : extendedContext ? 280 : 64
+  const longChat = {...await runProfile(recordCount === 64 ? longPrompt() : extendedLongPrompt(recordCount), true), recordCount}
 
   const tool = {type: 'function', function: {name: 'phoenix_probe', description: 'Return a synthetic test result', parameters: {type: 'object', properties: {value: {type: 'integer'}}, required: ['value'], additionalProperties: false}}}
   let toolRoundTrip = false
@@ -372,6 +378,16 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
   if (before !== null && after !== null && before.selectedModelId !== after.selectedModelId) {
     throw new Error('Phoenix changed the selected model during the benchmark; measurements were discarded')
   }
+  // A marker match can be much smaller than the prompt on some runtimes.
+  // Require reported input volume, a normal completion, and a stable window.
+  const minimumPromptTokens = 49_152
+  const measuredCoverage = context64k ? {
+    minimumPromptTokens, attempted: longChat.samples.length,
+    passed: before?.contextWindow !== after?.contextWindow ? 0 : longChat.samples.filter(sample =>
+      sample.contextEvidence && Number.isSafeInteger(sample.promptTokens)
+      && sample.promptTokens >= minimumPromptTokens && sample.promptTokens < before.contextWindow,
+    ).length,
+  } : null
   return {
     model,
     endpoint: base,
@@ -386,7 +402,7 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
     toolRoundTrip,
     metricNote: 'TTFT is the first visible SSE text delta. Per-response decode timing is separate from Phoenix’s timestamped latest native pass, which may belong to a concurrent client. Prompt tokens are reported by the engine. Long-context evidence checks synthetic references, not a certified maximum.',
     shortChat,
-    longChat,
+    longChat: measuredCoverage === null ? longChat : {...longChat, measuredCoverage},
   }
 }
 
@@ -447,11 +463,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [baseURL, model] = process.argv.slice(2)
   try {
     const extendedContext = process.argv.includes('--long-context-280')
+    const context64k = process.argv.includes('--long-context-64k')
     const options = {baseURL, model, apiKey: process.env.PHOENIX_LOCAL_BENCHMARK_KEY,
-      extendedContext, ...(extendedContext ? {repeats: 2} : {}),
+      extendedContext, context64k, ...(extendedContext || context64k ? {repeats: 2} : {}),
       verifyPhoenixContext: process.argv.includes('--verify-phoenix-context')}
     const capabilities = process.argv.includes('--capabilities')
-    if (capabilities && (options.verifyPhoenixContext || extendedContext)) throw new Error('Run Phoenix context verification separately from capability probes')
+    if (capabilities && (options.verifyPhoenixContext || extendedContext || context64k)) throw new Error('Run Phoenix context verification separately from capability probes')
     const report = capabilities ? await profileLocalCapabilities(options) : await benchmarkLocal(options)
     console.log(JSON.stringify(report, null, 2))
   } catch (error) {

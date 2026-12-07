@@ -353,3 +353,41 @@ test('the extended workload refuses to send inference below the verified operati
     assert.equal(posts, 0)
   }
 })
+
+test('requires measured long-input coverage and normally completed answers for the opt-in 64K window test', async () => {
+  const longInputs = []
+  const counts = [52_001, 8_192, 52_001]
+  const result = await benchmarkLocal({
+    baseURL: 'http://127.0.0.1:17842/v1', model: 'phoenix-local',
+    verifyPhoenixContext: true, context64k: true, repeats: 3,
+    fetcher: async (_url, options) => {
+      if (options.method === 'GET') return jsonResponse({selectedModelId: 'ollama:qwen-test:latest', contextWindow: 65_536, maxTokens: 512})
+      const {messages, stream} = JSON.parse(options.body)
+      assert.equal(options.headers['x-phoenix-local-context-window'], '65536')
+      if (!stream) return jsonResponse({choices: []})
+      const input = messages.at(-1).content
+      if (!input.includes('Record 0001:')) return streamResponse()
+      longInputs.push(input)
+      return streamResponse({text: longInputs.length < 3 ? 'PL-817 | MD-264 | FN-593' : 'PL-817 | MD-264',
+        promptTokens: counts[longInputs.length - 1]})
+    },
+  })
+  assert.equal(result.longChat.recordCount, 3600)
+  assert.equal(longInputs.length, 3)
+  assert.match(longInputs[0], /^Record 0001:.*PL-817/mu)
+  assert.match(longInputs[0], /^Record 1800:.*MD-264/mu)
+  assert.match(longInputs[0], /^Record 3600:.*FN-593/mu)
+  assert.deepEqual(result.longChat.measuredCoverage, {minimumPromptTokens: 49_152, passed: 1, attempted: 3})
+})
+
+test('refuses the 64K window test when only the advertised ceiling reaches it', async () => {
+  let posts = 0
+  await assert.rejects(benchmarkLocal({
+    baseURL: 'http://127.0.0.1:17842/v1', model: 'phoenix-local', verifyPhoenixContext: true, context64k: true,
+    fetcher: async (_url, options) => {
+      if (options.method === 'POST') posts++
+      return jsonResponse({selectedModelId: 'ollama:qwen-test:latest', contextWindow: 32_768, nativeContextWindow: 262_144, maxTokens: 512})
+    },
+  }), /verified operating window of at least 65536/u)
+  assert.equal(posts, 0)
+})
