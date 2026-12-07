@@ -215,6 +215,21 @@ export async function runContextCalibration(
   let upperBound = native
   let nextProbeCap = native
   let stopReason: LocalContextCalibration['stopReason'] = 'budget'
+  const memoryPressure = new Error('Calibration memory reserve reached')
+  const load = async (context: number): Promise<boolean> => {
+    const pressure = new AbortController()
+    const sample = setInterval(() => {
+      if (io.freeMemory() < reserve) pressure.abort(memoryPressure)
+    }, 250)
+    sample.unref()
+    try {
+      const result = await io.load(model.ollamaModel, context, AbortSignal.any([deadline, pressure.signal]))
+      pressure.signal.throwIfAborted()
+      return result
+    } finally {
+      clearInterval(sample)
+    }
+  }
   try {
     let residents = await io.residency(deadline)
     if ([...residents.keys()].some(name => name !== tag)) {
@@ -234,7 +249,7 @@ export async function runContextCalibration(
           // Residency alone does not prove a usable allocation. Verify it with
           // the same short generation probe used for newly allocated contexts.
           if (free < reserve || vram < 0 || vram > bytes) { stopReason = 'memory'; break }
-          if (!await io.load(model.ollamaModel, existing, deadline)) { stopReason = 'unverified'; break }
+          if (!await load(existing)) { stopReason = 'unverified'; break }
           residents = await io.residency(deadline)
           if ([...residents.keys()].some(name => name !== tag)) { stopReason = 'other-resident'; break }
           resident = residents.get(tag)
@@ -262,7 +277,9 @@ export async function runContextCalibration(
         const perToken = positive(model.kvBytesPerToken) ? model.kvBytesPerToken * 1.5 : 512 * 1024
         const available = free - reserve - Math.ceil(model.sizeBytes * 1.15) - GiB - 256 * 1024 ** 2
         target = Math.min(upperBound, highestAffordableContext(native, 0, available, perToken))
-        admitted = target >= Math.min(native, 4096)
+        const bootstrap = Math.min(native, 4096)
+        if (target < bootstrap && free - reserve >= model.sizeBytes + GiB) target = bootstrap
+        admitted = target >= bootstrap
       }
       if (first !== undefined && last !== undefined && last.context > first.context && last.bytes >= first.bytes && vram === 0) {
         const observed = (last.bytes - first.bytes) / (last.context - first.context)
@@ -298,7 +315,7 @@ export async function runContextCalibration(
         || (bytes === 0 && model.sizeBytes + GiB > free - reserve)) {
         stopReason = 'memory'; break
       }
-      if (!await io.load(model.ollamaModel, target, deadline)) {
+      if (!await load(target)) {
         // Do not retry an unsafe allocation. A failed engine request can leave a
         // different resident context, so refresh evidence before a smaller probe.
         upperBound = Math.floor((target - 1) / 4096) * 4096
@@ -334,9 +351,9 @@ export async function runContextCalibration(
       nextProbeCap = upperBound
       target = Math.min(upperBound, actual * 2)
     }
-  } catch {
+  } catch (error) {
     if (signal.aborted) return undefined
-    stopReason = deadline.aborted ? 'budget' : 'unverified'
+    stopReason = error === memoryPressure || io.freeMemory() < reserve ? 'memory' : deadline.aborted ? 'budget' : 'unverified'
   }
   // Persist the result; the scheduler decides when evidence justifies another attempt.
   const profile: LocalContextCalibration = { key, nativeContext: native, maxAllocated, safeContext, samples,

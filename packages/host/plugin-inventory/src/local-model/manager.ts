@@ -109,6 +109,8 @@ export interface LocalModelRuntimeManager {
   ensureRunning(): Promise<string>
   /** Hold a lease until the proxy finishes forwarding a request. */
   acquireInference?(modelId: string): () => void
+  /** Yield an idle benchmark to an incoming inference request. */
+  interruptAutomaticCalibration?(signal: AbortSignal): Promise<void>
   stop(): Promise<LocalModelRuntimeSnapshot>
   uninstall(modelId: string): Promise<LocalModelRuntimeSnapshot>
   setMode(mode: LocalModelMode): Promise<LocalModelRuntimeSnapshot>
@@ -168,6 +170,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private inferenceCount = 0
   private readonly requestedContextByModel = new Map<string, number>()
   private contextCalibrationController: AbortController | undefined
+  private automaticCalibrationDone: Promise<void> | undefined
   private activeCalibration: { modelId: string; key: string } | undefined
   private lastCalibrationIdentityCheck = 0
   private calibrationScanTimer: ReturnType<typeof setInterval> | undefined
@@ -362,9 +365,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
       || !selected || this.dependencies.calibrateOllamaTools === undefined)) return this.snapshot()
     if (busy()) return busyResult()
     const controller = new AbortController()
+    const settled = Promise.withResolvers<void>()
     this.contextCalibrationController = controller
-    this.publish(this.current)
+    if (!force) this.automaticCalibrationDone = settled.promise
     try {
+      this.publish(this.current)
       if (selected) await this.refreshSelectedOllamaContext()
       else {
         const observed = await this.dependencies.inspectOllamaModel?.(model.ollamaModel, model.sizeBytes)
@@ -441,6 +446,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (force && !controller.signal.aborted) throw fault(error, 'context-calibration-failed', 'No se pudo verificar el contexto. Se conserva el perfil anterior.')
     } finally {
       this.contextCalibrationController = undefined
+      this.automaticCalibrationDone = undefined
+      settled.resolve()
       this.publish(this.current)
     }
     return this.snapshot()
@@ -463,6 +470,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (this.persistent.mode === 'off') return outcome('local-disabled')
     if (!this.persistent.installedModelIds.includes(modelId)) return outcome('model-not-linked')
     if (Number.isSafeInteger(minimum) && minimum >= 4096) this.requestedContextByModel.set(modelId, minimum)
+    await this.interruptAutomaticCalibration(signal)
     if (this.contextCalibrationController !== undefined) return outcome('calibration-running')
     if (this.inferenceCount > 0) return outcome('inference-running')
     if ((this.installJob !== undefined && !this.backgroundOllamaInstall) || this.selectedRemoval
@@ -1167,6 +1175,18 @@ class RuntimeManager implements LocalModelRuntimeManager {
       }
     }
     return this.snapshot()
+  }
+
+  /** Release a background benchmark before the proxy takes an inference lease.
+   * @param signal - Caller cancellation.
+   */
+  async interruptAutomaticCalibration(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
+    const finished = this.automaticCalibrationDone
+    if (finished === undefined) return
+    this.contextCalibrationController?.abort()
+    await finished
+    signal.throwIfAborted()
   }
 
   acquireInference(modelId: string): () => void {

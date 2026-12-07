@@ -397,6 +397,29 @@ describe('LocalModelRuntimeManager', () => {
     }
   })
 
+  it('lets a local context negotiation interrupt an idle calibration', async () => {
+    const id = 'qwen3.5-2b-ollama-q4-k-m'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.contextCalibrationKey = async () => 'b'.repeat(64)
+    const entered = Promise.withResolvers<AbortSignal>()
+    dependencies.calibrateOllamaContext = async (_model, _key, signal) => {
+      entered.resolve(signal)
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => { resolve() }, { once: true }))
+      return undefined
+    }
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const calibration = manager.refreshContextCalibration?.()
+    try {
+      const signal = await entered.promise
+      const outcome = await manager.negotiateOllamaContext?.(id, 8192, new AbortController().signal)
+      expect(signal.aborted).toBe(true)
+      expect(outcome?.reason).toBe('metadata-unavailable')
+    } finally {
+      await manager.dispose()
+      await calibration
+    }
+  })
+
   it('scans separate model profiles without changing selection or context preferences', async () => {
     const first = 'fixture:scan-first'
     const second = 'fixture:scan-second'

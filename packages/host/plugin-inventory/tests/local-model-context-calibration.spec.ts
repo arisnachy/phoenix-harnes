@@ -90,6 +90,24 @@ describe('measured local context calibration', () => {
     expect(io.load.mock.calls.length).toBeLessThanOrEqual(11)
   })
 
+  it('starts with a measured bootstrap when the cold estimate rejects a model with available RAM', async () => {
+    const heavy = { ...model, sizeBytes: 5_780_000_000, kvBytesPerToken: 65536, contextWindow: 4096 }
+    let context = 0
+    const bytes = () => heavy.sizeBytes + context * 65536
+    const load = vi.fn(async (_tag: string, target: number) => {
+      context = target
+      return true
+    })
+    const calibration = await runContextCalibration(heavy, 'a'.repeat(64), new AbortController().signal, {
+      load, totalMemory: () => 16 * GiB, freeMemory: () => 9_900_000_000 - (context === 0 ? 0 : bytes()),
+      residency: async () => new Map(context === 0 ? [] : [[model.ollamaModel, {
+        residentContextWindow: context, residentBytes: bytes(), residentVramBytes: 0,
+      }]]),
+    })
+    expect(load.mock.calls[0]?.[1]).toBe(4096)
+    expect(calibration?.safeContext).toBeGreaterThan(4096)
+  })
+
   it('does not certify a resident context when its generation probe fails', async () => {
     const load = vi.fn(async () => false)
     const result = await runContextCalibration(model, 'a'.repeat(64), new AbortController().signal, {

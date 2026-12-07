@@ -302,6 +302,7 @@ async function forward(
       })
     }
     clientClosed.signal.throwIfAborted()
+    if (admission !== undefined) await manager.interruptAutomaticCalibration?.(clientClosed.signal)
     const admittedModelId = manager.snapshot().selectedModelId
     if (admittedModelId !== selected.id) {
       jsonResponse(response, 409, {
