@@ -1,6 +1,7 @@
 import { applyLocalContextPreference } from './local-model/context-preference.js'
 /** Read-only Loader inventory plus trusted PHOENIX update and local-model controls. */
 
+import { join } from 'node:path'
 import type { Context, FiberState } from '@phoenix-ai/cordis'
 import { credentialRef, type CredentialRef } from '@phoenix-ai/dsh-credentials'
 import type {} from '@phoenix-ai/cordis-plugin-loader'
@@ -21,6 +22,7 @@ import {
   type LocalModelRuntimeSnapshot,
 } from './local-model/index.ts'
 import { searchLocalLibrary } from './local-model/library.ts'
+import { resolvePhoenixHome } from './local-model/node-runtime.ts'
 import type { StrataOperation, StrataJob } from './types.ts'
 import { startStrataOperation, strataJobState } from './local-model/strata-manager.ts'
 import { searchOfficialMcpRegistry } from './mcp-registry.ts'
@@ -285,7 +287,9 @@ export class PluginInventoryGateway extends TypertRemoteService {
     // 17842 occupied or a llama-server child detached from the Host lifecycle.
     void ctx.effect(async () => {
       try {
-        const server = await startPhoenixLocalProxy(this.localModel)
+        const server = await startPhoenixLocalProxy(this.localModel, {
+          virtualCheckpointRoot: join(resolvePhoenixHome(), 'local-models', 'virtual-checkpoints'),
+        })
         return async () => {
           server.closeAllConnections()
           await new Promise<void>((resolve) => {

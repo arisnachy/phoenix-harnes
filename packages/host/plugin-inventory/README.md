@@ -52,6 +52,8 @@ Local Ollama management: the Host inventories loopback /api/tags and /api/show, 
 
 The chat model selector may call `setDefaultLocalModel` with `installedOnly: true`. This path verifies an existing Ollama tag before linking it, rejects missing managed models, and never pulls weights. The local runtime selection remains Host-wide.
 
+`POST /v1/phoenix-local/virtual-context` accepts `{ document, question }` as UTF-8 JSON from a local client using the built-in provider authorization and exact selected `x-phoenix-local-model-id`. The selected model must be linked through Ollama. The Host uses the shared inference queue and returns the answer, SHA-256 of the original UTF-8 document, half-open UTF-16 ranges processed, and total input and output tokens observed by Ollama. Coverage describes completed source ranges. Exact recall is measured separately by the [synthetic benchmark](../../../docs/phoenix-local-adaptive-acceleration.md).
+
 ## Model Experience
 
 None, as this Host-only diagnostics and update-control service registers no prompt, tool, message, or provider request.
