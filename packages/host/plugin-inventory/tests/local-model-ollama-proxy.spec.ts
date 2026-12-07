@@ -114,3 +114,13 @@ it('calibrates native admission per exact tag using only real numeric usage', ()
   observeNativePromptTokens(tag, 10, 1)
   expect(estimateNativePromptTokens(tag, 3500)).toBeGreaterThanOrEqual(2300)
 })
+
+it('preserves native prompt sizing when the inventory normalizes the default tag', () => {
+  const tag = 'synthetic-alias-calibration'
+  const explicitLatest = `${tag}:latest`
+  observeNativePromptTokens(tag, 3_500, 2_100)
+  expect(estimateNativePromptTokens(explicitLatest, 3_500)).toBe(estimateNativePromptTokens(tag, 3_500))
+  expect(estimateNativePromptTokens(`${tag}:q4`, 3_500)).toBe(1_000)
+  observeNativePromptTokens(explicitLatest, 3_500, 2_800)
+  expect(estimateNativePromptTokens(tag, 3_500)).toBeGreaterThanOrEqual(3_080)
+})

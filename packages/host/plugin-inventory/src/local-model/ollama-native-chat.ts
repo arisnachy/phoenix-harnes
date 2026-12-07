@@ -71,10 +71,7 @@ const promptRatios = new Map<string, { ratio: number; at: number }>()
  * @param model - Deleted Ollama tag; equivalent spelling aliases are cleared too.
  */
 export function forgetNativePromptCalibration(model: string): void {
-  const identity = comparableOllamaTag(model)
-  for (const tag of promptRatios.keys()) {
-    if (comparableOllamaTag(tag) === identity) promptRatios.delete(tag)
-  }
+  promptRatios.delete(comparableOllamaTag(model))
 }
 
 /** Conservative token-to-character ratio adjusted by recent model-reported prompt evaluations.
@@ -82,7 +79,7 @@ export function forgetNativePromptCalibration(model: string): void {
  * @returns Estimated tokens per serialized prompt character.
  */
 export function nativePromptTokensPerChar(model: string): number {
-  const observed = promptRatios.get(model)
+  const observed = promptRatios.get(comparableOllamaTag(model))
   return observed !== undefined && Date.now() - observed.at < 24 * 60 * 60_000
     ? Math.max(1 / 3.5, observed.ratio) : 1 / 3.5
 }
@@ -104,11 +101,13 @@ export function estimateNativePromptTokens(model: string, chars: number): number
 export function observeNativePromptTokens(model: string, chars: number, tokens: number | undefined): void {
   if (!Number.isSafeInteger(chars) || chars < 512 || tokens === undefined
     || !Number.isSafeInteger(tokens) || tokens <= 0 || tokens > chars * 4) return
-  const previous = promptRatios.get(model)
+  // Share the catalog's Ollama identity, not arbitrary display spellings.
+  const key = comparableOllamaTag(model)
+  const previous = promptRatios.get(key)
   const ratio = Math.min(2, Math.max(1 / 3.5, tokens / chars * 1.1,
     previous !== undefined && Date.now() - previous.at < 24 * 60 * 60_000 ? previous.ratio * 0.98 : 0))
-  promptRatios.delete(model)
-  promptRatios.set(model, { ratio, at: Date.now() })
+  promptRatios.delete(key)
+  promptRatios.set(key, { ratio, at: Date.now() })
   if (promptRatios.size > 128) {
     const oldest = promptRatios.keys().next().value
     if (oldest !== undefined) promptRatios.delete(oldest)
