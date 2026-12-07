@@ -4,9 +4,9 @@ import { admitCalibratedContext, highestAffordableContext, isContextCalibration,
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
-const model: LocalModelCatalogEntry = { id: 'ollama:calibration:test', displayName: 'Fixture', backend: 'ollama',
+const model = { id: 'ollama:calibration:test', displayName: 'Fixture', backend: 'ollama',
   ollamaModel: 'calibration:test', contextWindow: 16384, nativeContextWindow: 262144, maxTokens: 512,
-  sizeBytes: GiB, estimatedRamBytes: 2 * GiB, kvBytesPerToken: 16384, recommended: false }
+  sizeBytes: GiB, estimatedRamBytes: 2 * GiB, kvBytesPerToken: 16384, recommended: false } satisfies LocalModelCatalogEntry
 
 describe('measured local context calibration', () => {
   it('measures a working floor from actual probe receipts rather than the maximum allocation', async () => {

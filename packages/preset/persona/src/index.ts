@@ -64,7 +64,8 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.systemPrompt.section({
     name: PERSONA_SECTION,
     order: PERSONA_ORDER,
-    text: ({ requestProvider }) => requestProvider === 'phoenix-local' ? config.localText ?? config.text : config.text,
+    text: ({ requestProvider, preferFullLocalPersona }) => requestProvider === 'phoenix-local' && preferFullLocalPersona !== true
+      ? config.localText ?? config.text : config.text,
     ...(config.complete ? { complete: true } : {}),
   }), 'persona.section()')
   if (!(config.includeRuntimeContext ?? true)) ctx.systemPrompt.suppressRuntimeContext()
