@@ -162,7 +162,17 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
   return renderCacheFriendlyPrompt({ ...assembly, sections })
 }
 
-/** Compact native discovery before considering the reported local context window.
+function fullLocalHarnessFits(
+  assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined, maxTokens: number | undefined,
+): boolean {
+  if (hasFocusedPublicNavigation(assembly) || contextWindow === undefined || !Number.isFinite(contextWindow) || contextWindow < 4096) return false
+  const full = renderCacheFriendlyPrompt(assembly)
+  const estimate = Math.ceil(tokenInputInventory(full, assembly.tools, messages).approximateInputTokens * 4 / 3.5)
+  const output = Math.min(maxTokens ?? 2_048, Math.floor(contextWindow / 4))
+  return estimate + output + 4_608 <= Math.floor(contextWindow * 0.9)
+}
+
+/** Prefer the complete scoped prompt whenever the verified physical window can fit it.
  * @param assembly - Scoped prompt and tools.
  * @param messages - Model-visible history.
  * @param contextWindow - Prepared effective context.
@@ -175,15 +185,7 @@ export function renderAdaptiveLocalHarnessPrompt(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined,
   maxTokens: number | undefined, userText: string, fastConversation: boolean,
 ): string {
-  // Discovery and conversational classification are not evidence of memory pressure.
-  // Prefer the exact same full assembled instructions used by cloud when they fit.
-  if (!hasFocusedPublicNavigation(assembly)
-    && contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow >= 4096) {
-    const full = renderCacheFriendlyPrompt(assembly)
-    const estimate = Math.ceil(tokenInputInventory(full, assembly.tools, messages).approximateInputTokens * 4 / 3.5)
-    const output = Math.min(maxTokens ?? 2_048, Math.floor(contextWindow / 4))
-    if (estimate + output + 4_608 <= Math.floor(contextWindow * 0.9)) return full
-  }
+  if (fullLocalHarnessFits(assembly, messages, contextWindow, maxTokens)) return renderCacheFriendlyPrompt(assembly)
   return renderLocalHarnessPrompt(assembly, userText, fastConversation)
 }
 
@@ -1116,9 +1118,9 @@ export class ReactLoopAgent implements Agent {
       const capabilityOverview = isLocalCapabilityOverview(incomingUserText.normalize('NFD').replace(/\p{Diacritic}/gu, ''))
       const localContext = preparedCall?.context
       const capacity = localContext?.localToolCapacity
+      let localToolBudget: { maxTools: number; maxSchemaChars: number } | undefined
       // Only the freshly prepared route may authorize eager presentation. Keep
       // the ordinary deferred assembly if no calibrated profile is available.
-      let admittedEagerCatalog = false
       if (capacity !== undefined && localContext !== undefined && tools.some(tool => tool.name === 'tool_search')) {
         const inventory = tokenInputInventory(system, [], boundaryMessages)
         const window = localContext.contextWindow
@@ -1129,17 +1131,38 @@ export class ReactLoopAgent implements Agent {
         const schemaBudget = Math.max(0, Math.min(capacity.maxSchemaChars,
           Math.floor((window - reserve) * 1.6 - inventory.systemChars - inventory.historyChars - 2048)))
         if (schemaBudget > tokenInputInventory('', tools, []).schemaChars && capacity.maxTools >= tools.length) {
+          localToolBudget = { maxTools: capacity.maxTools, maxSchemaChars: schemaBudget }
           assembly = await this.loopCtx.systemPrompt.assemble({
             ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
-            localToolBudget: { maxTools: capacity.maxTools, maxSchemaChars: schemaBudget },
+            localToolBudget,
             ...(incomingUserText === '' ? {} : { incomingUserText }),
           })
           signal.throwIfAborted()
           tools = assembly.tools
-          admittedEagerCatalog = tools.some(tool => tool.name !== 'tool_search' && tool.name !== 'system_runtime_inspect')
         }
       }
-      if (tools.some(tool => tool.name === 'tool_search') && capabilityOverview && !admittedEagerCatalog) {
+      // The same authored persona as cloud is preferred when a complete
+      // local assembly fits. Scoped tool registration/permissions never change.
+      if (fullLocalHarnessFits(assembly, boundaryMessages, localContext?.contextWindow, config.maxTokens)) {
+        const input = {
+          ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
+          ...(localToolBudget === undefined ? {} : { localToolBudget }),
+          ...(incomingUserText === '' ? {} : { incomingUserText }),
+        }
+        const full = await this.loopCtx.systemPrompt.assemble({ ...input, preferFullLocalPersona: true })
+        signal.throwIfAborted()
+        if (fullLocalHarnessFits(full, boundaryMessages, localContext?.contextWindow, config.maxTokens)) {
+          assembly = full
+        } else {
+          // Re-establish the original scoped presentation after the full
+          // candidate, including any registry-owned discovery state.
+          assembly = await this.loopCtx.systemPrompt.assemble(input)
+          signal.throwIfAborted()
+        }
+        tools = assembly.tools
+      }
+      if (tools.some(tool => tool.name === 'tool_search') && capabilityOverview
+        && !fullLocalHarnessFits(assembly, boundaryMessages, localContext?.contextWindow, config.maxTokens)) {
         tools = tools.filter(tool => tool.name === 'tool_search' || tool.name === 'system_runtime_inspect')
         assembly = { ...assembly, tools }
       }

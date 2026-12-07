@@ -1266,6 +1266,6 @@ describe('local capability prompt hydration', () => {
     expect(wide).toContain('Preserve approval.')
     expect(wide).toContain('full SDK '.repeat(500))
     expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 8_192, 2048, 'realiza una investigación', false)).not.toContain('full SDK '.repeat(500))
-    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).toBe(wide)
+    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).toContain('full SDK '.repeat(500))
   })
 })

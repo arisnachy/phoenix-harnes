@@ -676,9 +676,12 @@ export function fitPhoenixLocalTextTurn(
   const fitHeadroom = (request: GenerateOptions, window: number, output: number, compacted: boolean): ContextBudgetFit =>
     fitPhoenixLocalHeadroom(request, window, output, compacted, tokensPerChar)
   const schemaBudget = (tokens: number): number => Math.max(1, Math.floor(tokens / (tokensPerChar * ESTIMATED_CHARS_PER_TOKEN)))
-  // Preserve the original request at every capacity when it actually fits.
-  const intact = fitHeadroom(options, contextWindow, desiredMaxOutput, false)
-  if (intact.estimatedTokens <= intact.inputBudgetTokens) return intact
+  // Preserve the complete request on every local model when it actually fits.
+  // Apply pressure projection only when the measured window requires it.
+  if (contextWindow > 0 && Number.isFinite(contextWindow)) {
+    const intact = fitHeadroom(options, contextWindow, desiredMaxOutput, false)
+    if (intact.estimatedTokens <= intact.inputBudgetTokens) return intact
+  }
   // Budget against the actual local reserve before selecting schemas. The generic
   // fitter uses a different safety margin and can discard the gateway too early.
   const gateway = options.tools?.find(tool => tool.name === 'tool_search')
