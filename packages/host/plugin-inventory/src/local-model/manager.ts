@@ -491,10 +491,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
       signal.throwIfAborted()
       if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== modelId
         || comparableOllamaTag(observed.tag) !== comparableOllamaTag(model.ollamaModel)
-        || (observed.residentContextWindow ?? 0) < minimum) return outcome('allocation-unverified')
-      registerOllamaCandidate(model.ollamaModel, observed)
+        || (observed.residentContextWindow ?? 0) < 4096) return outcome('allocation-unverified')
+      // A smaller real allocation is valuable even when it cannot satisfy the
+      // original request. Publish it so the adapter can refit without fiction.
+      const resident = observed.residentContextWindow ?? 0
+      registerOllamaCandidate(model.ollamaModel, resident < minimum
+        ? { ...observed, contextWindow: resident, maxTokens: Math.min(observed.maxTokens, Math.max(1, Math.floor(resident / 8))) }
+        : observed)
       this.publish(this.current)
-      return outcome('resident-verified', 'confirmed')
+      return resident < minimum ? outcome('resident-below-request') : outcome('resident-verified', 'confirmed')
     } catch (error) {
       signal.throwIfAborted()
       if (error instanceof LocalModelRuntimeFault && error.code.startsWith('context-recovery-')) {
