@@ -216,7 +216,7 @@ it('shows verified Kira status only after the private pane opens and clears it o
   expect(await view.findByText('Revisar notas sintéticas: Trabajando')).toBeTruthy()
   expect(call.mock.calls.find(([, endpoint]) => endpoint === 'handoffs')?.[2]).toEqual({ workspaceId: first })
   expect(call.mock.calls.some(([, endpoint]) => endpoint === 'handoff-result')).toBe(false)
-  fireEvent.click(view.getByRole('button', { name: 'Ver resultado' }))
+  fireEvent.click(view.getByRole('button', { name: 'Ver último resultado verificado' }))
   expect(await view.findByText('Entrega sintética')).toBeTruthy()
   expect(call.mock.calls.find(([, endpoint]) => endpoint === 'handoff-result')?.[2]).toEqual({
     workspaceId: first, taskId: 'synthetic-1', finishedAt,

@@ -46,12 +46,14 @@ function HandoffResult({ read, workspaceId, id, finishedAt }: {
     }
   }
   if (view !== undefined && typeof view !== 'string') return <>
-    <p>{view.text}</p>
+    <p><strong>Último resultado verificado:</strong> {view.text}</p>
     {view.truncated && <small>Resultado abreviado.</small>}
     <button type="button" onClick={() => setView(undefined)}>Ocultar resultado</button>
   </>
   return <>
-    <button type="button" onClick={() => { void open() }} disabled={view === 'loading'}>Ver resultado</button>
+    <button type="button" onClick={() => { void open() }} disabled={view === 'loading'}>
+      Ver último resultado verificado
+    </button>
     {view === 'unavailable' && <small role="status">No se pudo verificar el resultado de este encargo.</small>}
   </>
 }

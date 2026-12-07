@@ -4,12 +4,15 @@ import type { ScheduledMissionScope } from './mission-scope.ts'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
-// Preparation, diagnostics and quiet no-change receipts are never deliveries.
+// A failed or quiet occurrence does not invalidate an earlier useful delivery.
 function latestFinixDelivery(task: ProactivityTask): { finishedAt: string; text: string } | undefined {
-  const recorded = task.history.findLast(row => row.phase === 'deliver')
-  const text = recorded?.summary?.trim()
-  return recorded?.status === 'completed' && text && !/^NO_MATERIAL_UPDATE[.!]?$/iu.test(text)
-    ? { finishedAt: recorded.finishedAt, text } : undefined
+  for (let i = task.history.length - 1; i >= 0; i--) {
+    const recorded = task.history[i]
+    if (recorded?.phase !== 'deliver' || recorded.status !== 'completed') continue
+    const text = recorded.summary?.trim()
+    if (text && !/^NO_MATERIAL_UPDATE[.!]?$/iu.test(text)) return { finishedAt: recorded.finishedAt, text }
+  }
+  return undefined
 }
 
 /** Durable lifecycle states for a proactive task. */
