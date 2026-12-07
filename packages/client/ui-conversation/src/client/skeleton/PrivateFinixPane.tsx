@@ -58,6 +58,22 @@ function HandoffResult({ read, workspaceId, id, finishedAt }: {
   </>
 }
 
+function HandoffDisclosure({ rows, read, workspaceId }: {
+  readonly rows: NonNullable<HandoffRows>
+  readonly read: Channel['handoffResult']
+  readonly workspaceId: string
+}) {
+  const [expanded, setExpanded] = useState(false)
+  return <details className={css.handoffs} onToggle={(event) => { setExpanded(event.currentTarget.open) }}>
+    <summary>Encargos de Kira ({rows.length})</summary>
+    {expanded && <ul aria-label="Encargos de Kira">{rows.map(row => <li key={row.id}>
+      {row.title}: {handoffStatusText[row.status]}
+      {read !== undefined && row.resultAt !== undefined && <HandoffResult key={row.resultAt}
+        read={read} workspaceId={workspaceId} id={row.id} finishedAt={row.resultAt} />}
+    </li>)}</ul>}
+  </details>
+}
+
 function WorkspacePane({ channel, workspaceId, visible }: Props) {
   const [available, setAvailable] = useState(false)
   const [open, setOpen] = useState(false)
@@ -258,14 +274,8 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     <header><strong>Chat privado de Finix</strong><button type="button" onClick={() => setOpen(false)}>Cerrar chat privado</button></header>
     <p>Solo modelo local. Este chat no cambia el destinatario de Kira.</p>
     <div className={css.feed} role="log" aria-label="Mensajes privados de Finix">
-      {handoffs !== undefined && handoffs.length > 0 && <details className={css.handoffs}>
-        <summary>Encargos de Kira ({handoffs.length})</summary>
-        <ul aria-label="Encargos de Kira">{handoffs.map(row => <li key={row.id}>
-          {row.title}: {handoffStatusText[row.status]}
-          {channel.handoffResult !== undefined && row.resultAt !== undefined && <HandoffResult key={row.resultAt}
-            read={channel.handoffResult} workspaceId={workspaceId} id={row.id} finishedAt={row.resultAt} />}
-        </li>)}</ul>
-      </details>}
+      {handoffs !== undefined && handoffs.length > 0
+        && <HandoffDisclosure rows={handoffs} read={channel.handoffResult} workspaceId={workspaceId} />}
       {handoffsFailed && <p role="status">No se pudieron verificar los encargos de Kira.</p>}
       {feedFailed && <p role="status">No se pudo actualizar el historial. Los mensajes visibles pueden estar desactualizados.</p>}
       {!feedFailed && feed === undefined && <p>Consultando historial…</p>}
