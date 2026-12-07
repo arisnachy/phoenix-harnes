@@ -1,6 +1,9 @@
 /** Triangulated ring oriented in the XZ plane (Y is the torus axis).
  * Built in local unit coordinates; scene node size and rotation shape the object.
  * The same triangles must be used for the interactive preview and glTF export.
+ * @param segments - Number of subdivisions around the main ring.
+ * @param sides - Number of subdivisions around the tube cross section.
+ * @returns Flat xyz coordinates; each group of nine numbers forms one triangle.
  */
 export function torusTriangles(segments = 32, sides = 12): number[] {
   const vertices: number[] = []
@@ -24,6 +27,9 @@ export function torusTriangles(segments = 32, sides = 12): number[] {
 
 /** Closed UV sphere at unit scale, outward winding and without zero-area pole faces.
  * Preview and GLB use the same geometry so exported assets look like the interactive model.
+ * @param segments - Number of longitude subdivisions.
+ * @param rings - Number of latitude subdivisions from the lower pole to the upper pole.
+ * @returns Flat xyz coordinates; each group of nine numbers forms one triangle.
  */
 export function sphereTriangles(segments = 32, rings = 20): number[] {
   const triangles: number[] = []

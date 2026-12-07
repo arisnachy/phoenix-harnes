@@ -2,24 +2,70 @@
  * Catalog presence does NOT imply fixture or statistical coverage.
  */
 import {discoverEspnLeagues,getFeed,hasSportsPermission,sportsCatalog} from './sports.ts'
+/** Retrieval receipt for a soccer data source, including observed, empty or failed results. */
 export type SoccerSource={url:string;observedAt:string;status:'observed'|'empty'|'error';records:number;error?:string}
+/** Normalized soccer fixture with competition, kickoff, state, team identities and venue. */
 export type SoccerFixture={
   eventId:string;league:string;scheduledAt:string;status:string;state:string;
   home:{id:string;name:string};away:{id:string;name:string};
   venue:string;neutral:boolean|null
 }
 type Row=Record<string,unknown>
+/**
+ * Coerce an unknown input to a record without accepting arrays.
+ * @param x - Untrusted input.
+ * @returns Input record or an empty record.
+ */
 export const row=(x:unknown):Row=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Row:{}
+/**
+ * Accept arrays without coercing other values.
+ * @param x - Untrusted input.
+ * @returns Input array or an empty array.
+ */
 export const array=(x:unknown):unknown[]=>Array.isArray(x)?x:[]
+/**
+ * Sanitize scalar display text and enforce a length bound.
+ * @param x - Candidate string or number.
+ * @param n - Maximum output length.
+ * @returns Trimmed display text without control characters.
+ */
 export const clean=(x:unknown,n=120):string=>typeof x==='string'||typeof x==='number'
   ?String(x).replace(/[\u0000-\u001f]/gu,' ').trim().slice(0,n):''
+/**
+ * Accept only a bounded decimal identifier.
+ * @param x - Candidate identifier.
+ * @returns Decimal identifier or an empty string.
+ */
 export const digits=(x:unknown):string=>/^\d{1,18}$/u.test(String(x??''))?String(x):''
+/**
+ * Validate a competition slug before constructing an endpoint.
+ * @param x - Candidate league slug.
+ * @returns Whether the slug has the allowed format.
+ */
 export const soccerSlug=(x:string):boolean=>/^[a-z0-9][a-z0-9._-]{0,79}$/u.test(x)
+/**
+ * Validate an exact calendar date and reject rollover.
+ * @param x - Candidate date.
+ * @returns Whether the date is valid and canonical.
+ */
 export const soccerDate=(x:string):boolean=>/^\d{4}-\d{2}-\d{2}$/u.test(x)&&
   Number.isFinite(Date.parse(x+'T00:00:00Z'))&&
   new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x
+/**
+ * Normalize team comparison text without accents or punctuation.
+ * @param x - Text to normalize.
+ * @returns Lowercase ASCII comparison key.
+ */
 export const normalize=(x:string)=>x.normalize('NFD').replace(/[\u0300-\u036f]/gu,'')
   .toLowerCase().replace(/[^a-z0-9]/gu,'')
+/**
+ * Read a source while recording its retrieval outcome and provenance.
+ * @param url - Source endpoint.
+ * @param fetcher - Injected or default HTTP fetch implementation.
+ * @param sources - Mutable receipt collection.
+ * @param now - Observation time in milliseconds since the Unix epoch.
+ * @returns Retrieved data or null on failure or absence.
+ */
 export async function sourceRead<T>(url:string,fetcher:typeof fetch,
   sources:SoccerSource[],now:number):Promise<T|null>{
   try{
@@ -33,6 +79,12 @@ export async function sourceRead<T>(url:string,fetcher:typeof fetch,
     return null
   }
 }
+/**
+ * Validate and normalize an ESPN event for a specific competition.
+ * @param raw - Untrusted event payload.
+ * @param league - Competition slug.
+ * @returns Normalized fixture or null if identity is incomplete.
+ */
 export function soccerFixture(raw:unknown,league:string):SoccerFixture|null{
   const v=row(raw),eventId=digits(v.id),c=row(array(v.competitions)[0])
   const teams=array(c.competitors).map(row)
@@ -51,6 +103,13 @@ export function soccerFixture(raw:unknown,league:string):SoccerFixture|null{
     venue:clean(venue.fullName??venue.name,120)||'Estadio no verificado',
     neutral:typeof c.neutralSite==='boolean'?c.neutralSite:null}
 }
+/**
+ * Discover a bounded catalog of ESPN soccer competitions without claiming global completeness.
+ * @param fetcher - Injected or default HTTP fetch implementation.
+ * @param now - Observation time in milliseconds since the Unix epoch.
+ * @param env - Environment carrying operator sports permissions.
+ * @returns Observed competition slugs and provenance.
+ */
 export async function soccerLeagueCatalog(fetcher:typeof fetch=fetch,now=Date.now(),
   env:NodeJS.ProcessEnv=process.env):Promise<{leagues:string[];observedAt:string;source:string;
   worldwideComplete:false;note:string}>{
@@ -61,7 +120,15 @@ export async function soccerLeagueCatalog(fetcher:typeof fetch=fetch,now=Date.no
     worldwideComplete:false,
     note:'Catálogo mundial parcial de proveedor: no garantiza cartelera, xG, lesiones ni cuotas.'}
 }
-/** Up to 12 verified competitions per batch; caller paginates the catalog. */
+/**
+ * Up to 12 verified competitions per batch; caller paginates the catalog.
+ * @param date - Requested calendar date in YYYY-MM-DD format.
+ * @param leagues - Verified competition slugs for this batch.
+ * @param fetcher - Injected or default HTTP fetch implementation.
+ * @param now - Observation time in milliseconds since the Unix epoch.
+ * @param env - Environment carrying operator sports permissions.
+ * @returns Date-scoped fixtures and source receipts with explicit incomplete worldwide coverage.
+ */
 export async function soccerDailySlate(date:string,leagues:string[],
   fetcher:typeof fetch=fetch,now=Date.now(),env:NodeJS.ProcessEnv=process.env)
   :Promise<{date:string;leagues:string[];games:SoccerFixture[];sources:SoccerSource[];
@@ -99,6 +166,13 @@ export async function soccerDailySlate(date:string,leagues:string[],
 /**
  * A single bounded page of a worldwide daily scan. Only provider-discovered
  * competitions are included; a page is never represented as exhaustive.
+ * @param date - Requested calendar date in YYYY-MM-DD format.
+ * @param offset - Starting index in the competition catalog.
+ * @param limit - Requested bounded page size.
+ * @param fetcher - Injected or default HTTP fetch implementation.
+ * @param now - Observation time in milliseconds since the Unix epoch.
+ * @param env - Environment carrying operator sports permissions.
+ * @returns Partial worldwide scan with fixtures, provenance and continuation offset.
  */
 export async function soccerWorldPage(date:string,offset=0,limit=24,
   fetcher:typeof fetch=fetch,now=Date.now(),env:NodeJS.ProcessEnv=process.env)

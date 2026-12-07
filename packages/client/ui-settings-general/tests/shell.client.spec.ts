@@ -23,6 +23,7 @@ async function bench() {
     isLoopback: false,
   } as never)
   ctx.provide('remote', { $on: () => () => {} } as never)
+  ctx.provide('remote.pluginInventory', {})
   await ctx.plugin({ inject: [...settingsInject], apply: settingsApply }).await()
   return { ctx, slots: ctx.get('slots') as SlotRegistry }
 }
@@ -42,6 +43,7 @@ function injectedOf(slots: SlotRegistry): SettingsRootInjected {
 /** The shell's child declarations (chrome, actions, sections, and onboarding overlays). */
 const CHILD_SPECS = {
   'settings.trigger': { kind: 'single', scope: 'root' },
+  'settings.trigger.trailing': { kind: 'single', scope: 'session-maybe' },
   'settings.header': { kind: 'single', scope: 'root' },
   'settings.action': { kind: 'list', scope: 'root' },
   'settings.close': { kind: 'single', scope: 'root' },
@@ -50,8 +52,8 @@ const CHILD_SPECS = {
 } as const
 
 describe('ui-settings apply', () => {
-  it('declares only the slot registry (a pure composition face, no locale)', () => {
-    expect(inject).toEqual(['slots', 'locale', 'connection', 'settingsScope'])
+  it('declares the shell and host bridge dependencies', () => {
+    expect(inject).toEqual(['slots', 'locale', 'connection', 'settingsScope', 'remote', 'remote.pluginInventory'])
   })
 
   it('registers the shell and declares every child slot, before or after the declaration', async () => {
@@ -78,10 +80,13 @@ describe('ui-settings apply', () => {
     declare(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const { sections } = injectedOf(b.slots).hooks
-    // This package registers the General section itself; every other section
-    // arrives from a feature registrant.
     const GENERAL = { id: 'general', order: 0, label: 'general.nav' }
-    expect(sections.getSnapshot()).toEqual([GENERAL])
+    const OWNED = [
+      { id: 'tasks', order: 48, label: 'Tareas y automatizaciones' },
+      { id: 'versions', order: 55, label: 'version.nav' },
+      { id: 'telemetry', order: 65, label: 'telemetry.nav' },
+    ]
+    expect(sections.getSnapshot()).toEqual([GENERAL, ...OWNED])
     b.slots.register({ name: 'settings.section', id: 'z', order: 20, label: 'Z' } as never, () => null)
     // No order and no label: both projection defaults apply.
     b.slots.register({ name: 'settings.section', id: 'a' } as never, () => null)
@@ -90,6 +95,7 @@ describe('ui-settings apply', () => {
       GENERAL,
       { id: 'a', order: 0, label: '' },
       { id: 'z', order: 20, label: 'Z' },
+      ...OWNED,
     ])
     // Snapshot identity is stable until the ledger moves (uSES contract).
     expect(sections.getSnapshot()).toBe(rows)

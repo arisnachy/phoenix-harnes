@@ -1,3 +1,6 @@
-# Bilingual-pair consistency record (docs/i18n/README.md): git blob hashes
-2026-11-30-portable-adaptive-visual-studio.md: ddff0d6258dd243d9567f00151fa872050901fe5
-2026-11-30-portable-adaptive-visual-studio.zh.md: 94e2ef0d5d63ed8ff90201ad928b8e5b60d099fb
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-30-portable-adaptive-visual-studio.md
+2026-11-30-portable-adaptive-visual-studio.md: 67873c0ec5e517f7ed39ba9c0dbd6bb8e611e0c1
+2026-11-30-portable-adaptive-visual-studio.zh.md: ad65d6c06b2d2494d2780f1581dd440053ade49e

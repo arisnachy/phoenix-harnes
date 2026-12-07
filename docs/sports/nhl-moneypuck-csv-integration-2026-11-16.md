@@ -9,12 +9,9 @@ El investigador pregame ya integra opcionalmente MoneyPuck sin scraping HTML:
 Se usa el **año inicial**, p. ej. temporada NHL 20262027 ⇒ MoneyPuck \`2026/regular\`. No confundir team xGoalsFor/Against con goalie xGoals/goals. Los CSV son de temporada, no pronósticos ni estadísticas históricas punto-en-el-tiempo; el sello global es condición necesaria, no prueba completa del cierre exacto por partido.
 
 ## Activación responsable
-MoneyPuck publica estos archivos para **uso no comercial con atribución**. Para explotación comercial: obtener autorización de su titular. No usar navegación automatizada para eludir protecciones ni extraer páginas fuera de las descargas aprobadas. El adaptador es **opt-in**:
-\`\`\`powershell
-$env:PHOENIX_MONEYPUCK_NONCOMMERCIAL = '1'
+MoneyPuck publica estos archivos para **uso no comercial con atribución**. Para explotación comercial: obtener autorización de su titular. No usar navegación automatizada para eludir protecciones ni extraer páginas fuera de las descargas aprobadas. El adaptador es **opt-in**: \`\`\`powershell $env:PHOENIX_MONEYPUCK_NONCOMMERCIAL = '1'
 # Reiniciar PHOENIX en el mismo entorno de proceso
-\`\`\`
-El valor se lee en Node al construir el expediente, sin introducir clave de API. Por defecto queda deshabilitado para no presumir una licencia. Este mecanismo no es todavía un ajuste visual persistente.
+\`\`\` El valor se lee en Node al construir el expediente, sin introducir clave de API. Por defecto queda deshabilitado para no presumir una licencia. Este mecanismo no es todavía un ajuste visual persistente.
 
 ## Rendimiento y seguridad de evidencia
 * **3 GET máximos** por descarga (sello y dos CSV, los CSV en paralelo) con timeout individual de 4 segundos; límite 350 KB/archivo; caché por temporada de 15 minutos.

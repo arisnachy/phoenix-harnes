@@ -3,15 +3,25 @@ import { parseSmartForm, type SmartFormSpec } from './SmartFormEngine.ts'
 /** Declarative visual data only. No JS, HTML, arbitrary commands or private remote URLs. */
 export type VisualMode = 'auto' | 'table' | 'chart' | 'gallery' | 'bento'
   | 'comparison' | 'dashboard' | 'document' | 'form' | 'map'
+/** Declared evidence quality; not independent verification. */
 export type VisualQuality = 'verified' | 'estimated' | 'unverified'
+/** Allowed scalar values for a visual data table. */
 export type VisualCell = string | number | boolean | null
+/** Labeled display metric with optional contextual detail and status. */
 export type VisualMetric = { label: string; value: string; detail?: string; status?: 'positive' | 'warning' | 'negative' | 'info' | 'neutral' }
+/** Source attribution and optional verification metadata. */
 export type VisualSource = { title: string; url: string; checkedAt?: string; quality?: VisualQuality; note?: string }
+/** Media reference with presentation metadata and a guarded URL. */
 export type VisualMedium = { title: string; kind: 'image' | 'video' | 'document' | 'product'; url: string; caption?: string; source?: string }
+/** Geographic data point with coordinates and optional value. */
 export type VisualPlace = { label: string; lat: number; lng: number; value?: number }
+/** Labeled numeric series aligned with the chart labels. */
 export type VisualSeries = { label: string; values: number[] }
+/** User-facing prompt action that drafts or submits through chat. */
 export type VisualAction = { label: string; prompt: string; mode?: 'draft' | 'submit' }
+/** Relative live-data endpoint and optional refresh interval. */
 export type VisualLive = { endpoint: string; intervalSeconds?: number }
+/** Versioned declarative visual surface contract; rendering requires schema validation. */
 export interface VisualIntelligenceSpec {
   readonly component: 'visual_intelligence'
   readonly version: 1
@@ -48,7 +58,11 @@ const quality = (v: unknown): boolean =>
 const cell = (v: unknown): v is VisualCell =>
   v === null || (typeof v === 'string' && v.length <= 800)
     || (typeof v === 'boolean') || (finite(v) && Math.abs(v) <= 1e12)
-/** Only HTTPS destinations without embedded credentials, fragments or nonstandard ports. */
+/**
+ * Only HTTPS destinations without embedded credentials, fragments or nonstandard ports.
+ * @param v - Untrusted value checked before use.
+ * @returns Whether the value is an allowed HTTPS URL.
+ */
 export function safeVisualUrl(v: unknown): v is string {
   if (!string(v, 1600)) return false
   try {
@@ -61,11 +75,20 @@ const safeImageHosts = new Set([
   'a.espncdn.com', 'cdn.nba.com', 'upload.wikimedia.org', 'images.unsplash.com',
   'images.pexels.com', 'images.nasa.gov', 'cdn.pixabay.com',
 ])
-/** Untrusted model-authored media never triggers a request to an arbitrary origin. */
+/**
+ * Untrusted model-authored media never triggers a request to an arbitrary origin.
+ * @param v - Untrusted value checked before use.
+ * @returns Whether the URL is safe and its image origin is allowlisted.
+ */
 export function isVisualImageUrl(v: unknown): v is string {
   if (!safeVisualUrl(v)) return false
   return safeImageHosts.has(new URL(v).hostname.toLowerCase())
 }
+/**
+ * Check that live data uses a bounded relative API endpoint.
+ * @param v - Untrusted value checked before use.
+ * @returns Whether the endpoint passes the path restrictions.
+ */
 export function isVisualLiveEndpoint(v: unknown): v is string {
   return typeof v === 'string' && v.length <= 280
     && /^\/api\/[a-z0-9][a-z0-9/_?=.&-]*$/i.test(v)
@@ -93,9 +116,12 @@ function validateChart(p: Record<string, unknown>): boolean {
 const allowedModes: readonly VisualMode[] = [
   'auto','table','chart','gallery','bento','comparison','dashboard','document','form','map',
 ]
-/** Repair only known, lossless model shorthand before strict schema validation.
+/**
+ * Repair only known, lossless model shorthand before strict schema validation.
  * Never strip unknown keys, untrusted URLs, tool instructions or unsupported fields.
  * The same validated contract remains the final authorization boundary.
+ * @param value - Untrusted value checked before use.
+ * @returns Normalized candidate when supported, otherwise the original value.
  */
 export function normalizeVisualIntelligence(value: unknown): unknown {
   if (!object(value) || value.component !== 'visual_intelligence' || value.version !== 1 || !object(value.props)) return value
@@ -154,7 +180,11 @@ export function normalizeVisualIntelligence(value: unknown): unknown {
     ...(identity === undefined ? {} : { id: identity }),
   } }
 }
-/** Strict schema with bounds, provenance, guarded URLs and data-shape checks. */
+/**
+ * Strict schema with bounds, provenance, guarded URLs and data-shape checks.
+ * @param input - Untrusted value checked before use.
+ * @returns Validated visual specification or null.
+ */
 export function parseVisualIntelligence(input: unknown): VisualIntelligenceSpec | null {
   const v = normalizeVisualIntelligence(input)
   if (!object(v) || !only(v, ['component', 'version', 'props'])
@@ -202,7 +232,11 @@ export function parseVisualIntelligence(input: unknown): VisualIntelligenceSpec 
   if (![p.rows,p.series,p.metrics,p.media,p.sources,p.document,p.places,p.form,p.live].some(x => x !== undefined)) return null
   return v as unknown as VisualIntelligenceSpec
 }
-/** Deterministic, inspectable UI choice. A user may override this from the view switcher. */
+/**
+ * Deterministic, inspectable UI choice. A user may override this from the view switcher.
+ * @param p - Validated visual specification properties.
+ * @returns Concrete view selected from content and intent.
+ */
 export function chooseVisualView(p: VisualIntelligenceSpec['props']): Exclude<VisualMode,'auto'> {
   const intent = (p.title + ' ' + (p.subtitle ?? '')).normalize('NFD')
     .replace(/[\u0300-\u036f]/g,'').toLowerCase()
@@ -223,7 +257,11 @@ export function chooseVisualView(p: VisualIntelligenceSpec['props']): Exclude<Vi
   if (p.rows?.length) return p.rows.length > 10 ? 'table' : 'comparison'
   return 'dashboard'
 }
-/** Users should see why a generated surface is not actionable. */
+/**
+ * Users should see why a generated surface is not actionable.
+ * @param spec - Validated visual specification.
+ * @returns Human-readable limitations and missing evidence warnings.
+ */
 export function auditVisualIntelligence(spec: VisualIntelligenceSpec): string[] {
   const p = spec.props, issues: string[] = []
   if (p.series && p.series.length !== 0 && !p.sources?.length) issues.push('La gráfica no incluye fuentes verificables.')
@@ -239,11 +277,23 @@ function exportCell(value: VisualCell): string {
   const raw = value === null ? '' : String(value)
   return /^[\s]*[=+@-]/.test(raw) && typeof value === 'string' ? "'" + raw : raw
 }
+/**
+ * Serialize tabular visual data as escaped UTF-8 CSV.
+ * @param columns - Column labels.
+ * @param rows - Scalar cell rows.
+ * @returns CSV text including BOM and CRLF row separators.
+ */
 export function visualCsv(columns: readonly string[], rows: readonly (readonly VisualCell[])[]): string {
   const esc = (v: string): string => '"' + v.replace(/"/g, '""') + '"'
   return '\uFEFF' + [columns.map(esc).join(','), ...rows.map(row =>
     row.map(c => esc(exportCell(c))).join(','))].join('\r\n')
 }
+/**
+ * Serialize visual table cells into escaped Excel-compatible XML.
+ * @param columns - Column labels.
+ * @param rows - Scalar cell rows.
+ * @returns Spreadsheet XML text.
+ */
 export function visualExcelXml(columns: readonly string[], rows: readonly (readonly VisualCell[])[]): string {
   const x = (s: string): string => s.replace(/&/g,'&amp;').replace(/</g,'&lt;')
     .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;')

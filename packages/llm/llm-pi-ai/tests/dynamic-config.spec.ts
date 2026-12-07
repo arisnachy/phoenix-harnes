@@ -11,9 +11,15 @@ import { FileSettingsProvider } from '@phoenix-ai/dsh-settings-file'
 import * as LlmPiAi from '@phoenix-ai/dsh-llm-pi-ai'
 import AuthorizationService from '@phoenix-ai/dsh-authorization'
 import { assemble } from './assemble.ts'
+import { BUILTIN_PROVIDER_IDS } from './builtin-provider-fixture.ts'
 import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
 
 const NS = settingsNamespace('llm-pi-ai')
+
+function expectRoutes(ctx: Context, ...configured: string[]): void {
+  expect(ctx.llm.listProviders().map(provider => provider.id).sort())
+    .toEqual([...BUILTIN_PROVIDER_IDS, ...configured].sort())
+}
 
 /** Minimal foreign adapter: only needs to own a route the pi-ai plugin then wants. */
 class StubAdapter extends LlmAdapter {
@@ -56,13 +62,15 @@ async function boot(
 }
 
 describe('login flows in a real composition', () => {
-  it('offers a sign-in for a provider no route names, once the seam is mounted', async () => {
+  it('offers a generic sign-in before configuration and leaves Codex authentication to its native owner', async () => {
     const ctx = await boot(await home(), {}, { authorization: true })
 
     // Zero routes configured: signing in is what makes a route worth adding,
     // so the offer cannot wait for a profile to name the provider.
     const codex = ctx.authorization.describe(LlmPiAi.recordKeyFor('openai-codex'))
-    expect(codex?.methods.map(method => method.id)).toEqual(['oauth'])
+    expect(codex).toBeUndefined()
+    expect(ctx.authorization.describe(LlmPiAi.recordKeyFor('anthropic'))?.methods.map(method => method.id))
+      .toContain('oauth')
   })
 
   it('mounts without the seam, and simply offers no sign-in', async () => {
@@ -76,7 +84,7 @@ describe('login flows in a real composition', () => {
 })
 
 describe('request-level dynamic profiles', () => {
-  it('mounts bare and dormant, then registers routes the moment settings supply providers', async () => {
+  it('mounts with built-in routes and registers configured providers when settings supply them', async () => {
     vi.stubEnv('PI_DYNAMIC_KEY', '')
     const dir = await home()
     await writeFile(
@@ -88,14 +96,13 @@ describe('request-level dynamic profiles', () => {
     // The exact product posture: `- id: llm-pi-ai` with no config at all.
     const ctx = await boot(dir, {})
 
-    expect(ctx.llm.listProviders()).toEqual([])
-    // Dormant ≠ invisible: every installed catalog provider is configurable
-    // before any route exists, each addressed inside the providers dict.
+    expectRoutes(ctx)
+    // Installed catalog providers are configurable before they have a route.
     const directory = ctx.llm.listConfigurableProviders()
     expect(directory.length).toBeGreaterThan(30)
     expect(directory).toContainEqual({
       provider: 'openai',
-      displayName: 'openai',
+      displayName: 'OpenAI',
       settingsNs: 'llm-pi-ai',
       settingsPath: ['providers', 'openai'],
       declared: false,
@@ -103,16 +110,16 @@ describe('request-level dynamic profiles', () => {
     await ctx.settings.update(NS, {
       providers: { deepseek: { apiKeyEnv: 'PI_DYNAMIC_KEY', baseURL: server.url } },
     })
-    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['deepseek'])
+    expectRoutes(ctx, 'deepseek')
     await expect(ctx.llm.listModels('deepseek')).resolves.not.toHaveLength(0)
 
     const result = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-flash', messages: [] })
     expect(result.message.content).toEqual([{ type: 'text', text: 'hello' }])
     expect(server.headers[0]?.authorization).toBe('Bearer pk-from-settings')
 
-    // Emptying the user layer returns the adapter to its dormant state.
+    // Emptying the user layer restores the built-in inventory.
     await ctx.settings.replace(NS, {})
-    expect(ctx.llm.listProviders()).toEqual([])
+    expectRoutes(ctx)
   })
 
   it('adds a provider route from settings and drops it when the user layer resets', async () => {
@@ -127,11 +134,11 @@ describe('request-level dynamic profiles', () => {
       providers: { openai: { apiKeyEnv: 'PI_DYNAMIC_KEY', baseURL: 'http://127.0.0.1:1/v1' } },
     })
 
-    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai'])
+    expectRoutes(ctx, 'openai')
     await ctx.settings.update(NS, {
       providers: { deepseek: { apiKeyEnv: 'PI_LIVE_KEY', baseURL: server.url } },
     })
-    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai', 'deepseek'])
+    expectRoutes(ctx, 'openai', 'deepseek')
 
     const result = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-flash', messages: [] })
     expect(result.message.content).toEqual([{ type: 'text', text: 'hello' }])
@@ -140,7 +147,7 @@ describe('request-level dynamic profiles', () => {
     // Reset the user layer: the settings-born route unregisters, the
     // composition route stays.
     await ctx.settings.replace(NS, {})
-    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai'])
+    expectRoutes(ctx, 'openai')
     const removed = await assemble(ctx, { provider: 'deepseek', model: 'deepseek-v4-flash', messages: [] })
     expect(removed.finish).toMatchObject({ kind: 'error', failure: { code: 'NO_ADAPTER' } })
   })
@@ -179,7 +186,7 @@ describe('request-level dynamic profiles', () => {
       maxDelayMs: 100,
       jitterRatio: 0.2,
     })
-    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai'])
+    expectRoutes(ctx, 'openai')
   })
 
   it('refuses a settings write this adapter could not serve, leaving its routes alone', async () => {
@@ -192,7 +199,7 @@ describe('request-level dynamic profiles', () => {
     // and then quietly disabling every route in the namespace.
     await expect(ctx.settings.update(NS, { providers: { 'not-a-real-provider': {} } }))
       .rejects.toThrow(/resolves no models/)
-    expect(ctx.llm.listProviders().map(provider => provider.id)).toEqual(['openai'])
+    expectRoutes(ctx, 'openai')
   })
 
   it('keeps serving its routes when a settings-born route collides with another adapter', async () => {
@@ -217,7 +224,7 @@ describe('request-level dynamic profiles', () => {
     // The conflicting swap was refused whole: the previous route set still
     // owns openai (an eager dispose would have dropped it), and anthropic
     // still belongs to its original adapter.
-    expect(ctx.llm.listProviders().map(provider => provider.id).sort()).toEqual(['anthropic', 'openai'])
+    expectRoutes(ctx, 'anthropic', 'openai')
     const result = await assemble(ctx, { provider: 'openai', model: 'gpt-4.1', messages: [] })
     expect(result.finish.kind).toBe('error')
     expect(server.paths).toEqual(['/v1/responses'])
@@ -225,7 +232,7 @@ describe('request-level dynamic profiles', () => {
     // Reverting to the working configuration re-applies, even though its
     // facts equal the ones the registry already holds.
     await ctx.settings.replace(NS, {})
-    expect(ctx.llm.listProviders().map(provider => provider.id).sort()).toEqual(['anthropic', 'openai'])
+    expectRoutes(ctx, 'anthropic', 'openai')
     await assemble(ctx, { provider: 'openai', model: 'gpt-4.1', messages: [] })
     expect(server.paths).toEqual(['/v1/responses', '/v1/responses'])
   })

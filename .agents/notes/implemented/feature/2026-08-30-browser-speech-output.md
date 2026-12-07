@@ -24,4 +24,4 @@ Supported browsers get free local response playback with a retryable failure pat
 
 ## Testing
 
-`packages/client/ui-conversation/tests/speech-output.client.spec.ts` verifies capability detection, trimming, locale selection, cancellation, lifecycle isolation, and error recovery. `packages/client/ui-conversation/tests/speech-output.client.spec.tsx` verifies the rendered read-aloud and stop controls. The focused conversation suite passes 4 files and 125 tests, and the ui-conversation TypeScript program passes.
+`packages/client/ui-conversation/tests/speech-output.client.spec.ts` verifies capability detection, trimming, locale selection, cancellation, lifecycle isolation, and error recovery. `packages/client/ui-conversation/tests/speech-output-actions.client.spec.tsx` verifies the rendered read-aloud and stop controls. The focused conversation suite passes 4 files and 125 tests, and the ui-conversation TypeScript program passes.

@@ -210,6 +210,8 @@ flowchart LR
   cfg --> plugin_dsh_base_tool_web
   plugin_dsh_base_mcp_connector_registry["mcp-connector-registry<br/>@phoenix-ai/dsh-mcp-connector-registry"]
   cfg --> plugin_dsh_base_mcp_connector_registry
+  plugin_dsh_base_mcp_fastsd_images["mcp-fastsd-images<br/>@phoenix-ai/dsh-mcp-client"]
+  cfg --> plugin_dsh_base_mcp_fastsd_images
   plugin_dsh_base_mcp_blender_game_dev["mcp-blender-game-dev<br/>@phoenix-ai/dsh-mcp-client"]
   cfg --> plugin_dsh_base_mcp_blender_game_dev
   plugin_dsh_base_mcp_unity_game_dev["mcp-unity-game-dev<br/>@phoenix-ai/dsh-mcp-client"]
@@ -341,6 +343,7 @@ flowchart LR
 | `web-fetch-http` | `@phoenix-ai/dsh-web-fetch-http` |
 | `tool-web` | `@phoenix-ai/dsh-tool-web` |
 | `mcp-connector-registry` | `@phoenix-ai/dsh-mcp-connector-registry` |
+| `mcp-fastsd-images` | `@phoenix-ai/dsh-mcp-client` |
 | `mcp-blender-game-dev` | `@phoenix-ai/dsh-mcp-client` |
 | `mcp-unity-game-dev` | `@phoenix-ai/dsh-mcp-client` |
 | `mcp-unreal-game-dev` | `@phoenix-ai/dsh-mcp-client` |

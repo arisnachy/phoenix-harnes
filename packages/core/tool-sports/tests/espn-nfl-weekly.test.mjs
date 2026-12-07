@@ -22,3 +22,25 @@ test('does not query NBA weeks',async()=>{
     async uri=>{calls.push(uri);return{events:[]}})
   assert.equal(calls.length,1)
 })
+
+test('wraps a non-Error daily rejection without attempting NBA weekly fallback', async () => {
+  const cause = { status: 503 }
+  let calls = 0
+  await assert.rejects(fetchEspnScoreboardWithFallback('basketball', 'nba', '20261110', async () => {
+    calls++
+    return Promise.reject(cause)
+  }), error => error instanceof Error && error.cause === cause)
+  assert.equal(calls, 1)
+})
+
+test('preserves the daily Error if all bounded NFL weeks fail to recover', async () => {
+  const cause = new Error('daily fixture unavailable')
+  let calls = 0
+  await assert.rejects(fetchEspnScoreboardWithFallback('football', 'nfl', '20261110', async (uri) => {
+    calls++
+    if (uri.includes('dates=')) throw cause
+    return { events: [] }
+  }), error => error === cause)
+  assert.ok(calls > 1)
+  assert.ok(calls <= 6)
+})

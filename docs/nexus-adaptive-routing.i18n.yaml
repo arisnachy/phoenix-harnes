@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/nexus-adaptive-routing.md
+nexus-adaptive-routing.md: 7e46936c7372a6c0872f3ae2b60f9943a299575e
+nexus-adaptive-routing.zh.md: 81d3ba888179dba8d10da5be0e1da184fcf2b1e9

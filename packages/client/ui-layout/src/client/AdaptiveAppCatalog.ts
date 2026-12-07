@@ -7,11 +7,17 @@
  */
 /** String ID allows safe, user-defined draft blueprints without modifying the harness. */
 export type AdaptiveAppId = string
+/** Distinguish a usable interface shell from a preview-only application. */
 export type AdaptiveAppReadiness = 'shell-ready' | 'preview-only'
+/** Declared capability readiness, including authentication and connection limitations. */
 export type AdaptiveCapabilityState = 'ui-ready' | 'requires-authentication' | 'not-connected' | 'disabled'
+/** Allowed declarative input field kinds. */
 export type AdaptiveInputKind = 'text' | 'number' | 'date' | 'select' | 'textarea'
+/** Declared data destination; does not itself authorize an external operation. */
 export type AdaptiveDestination = 'local' | 'api' | 'chat' | 'ai'
+/** Supported presentation destination for field output. */
 export type AdaptiveOutput = 'inline' | 'table' | 'document' | 'chat'
+/** Inspectable capability descriptor with readiness, explanation and sensitivity metadata. */
 export interface AdaptiveCapability {
   readonly id: string
   readonly label: string
@@ -19,6 +25,7 @@ export interface AdaptiveCapability {
   readonly explanation: string
   readonly sensitive: boolean
 }
+/** Declared app shell, supported roles, surfaces and capabilities. */
 export interface AdaptiveAppPreset {
   readonly id: AdaptiveAppId
   readonly label: string
@@ -27,11 +34,13 @@ export interface AdaptiveAppPreset {
   readonly surfaces: readonly string[]
   readonly capabilities: readonly AdaptiveCapability[]
 }
+/** Declarative destination and output binding with optional capability identity. */
 export interface AdaptiveFieldBinding {
   readonly destination: AdaptiveDestination
   readonly output: AdaptiveOutput
   readonly capabilityId?: string
 }
+/** Form field definition with stable identity, validation metadata and binding. */
 export interface AdaptiveFormField {
   readonly id: string
   readonly label: string
@@ -41,6 +50,7 @@ export interface AdaptiveFormField {
   readonly protected: boolean
   readonly binding: AdaptiveFieldBinding
 }
+/** Versioned local form configuration, not submitted form values. */
 export interface AdaptiveFormDraft {
   readonly version: 1
   readonly appId: AdaptiveAppId
@@ -58,6 +68,7 @@ const HEALTHIA_CAPABILITIES: readonly AdaptiveCapability[] = [
   { id: 'healthia.api-actions', label: 'Acciones clínicas y conectores', state: 'requires-authentication', explanation: 'Paciente, consulta y nota nativa utilizan únicamente el Host clínico con rol, relación asistencial, CSRF y control de versiones. El chat no recibe estos permisos ni datos.', sensitive: true },
   { id: 'healthia.phoenix-exchange', label: 'Intercambio PHOENIX a PHOENIX', state: 'disabled', explanation: 'Contrato de intenciones solamente; no existe transmisión de expedientes.', sensitive: true },
 ]
+/** Static app descriptors for discovery; declaration does not prove runtime connection. */
 export const ADAPTIVE_APP_PRESETS: readonly AdaptiveAppPreset[] = [
   {
     id: 'general', label: 'PHOENIX · General', readiness: 'shell-ready',
@@ -76,12 +87,21 @@ export const ADAPTIVE_APP_PRESETS: readonly AdaptiveAppPreset[] = [
   },
 ]
 
-/** Read-only capability discovery: never returns keys, patient data or machine details. */
+/**
+ * Read-only capability discovery: never returns keys, patient data or machine details.
+ * @param id - Requested application identifier.
+ * @returns Matching declared app preset or undefined.
+ */
 export function describeAdaptiveApp(id: string): AdaptiveAppPreset | undefined {
   return ADAPTIVE_APP_PRESETS.find(preset => preset.id === id)
 }
 
-/** No dynamic execution: a binding is metadata until an authorized adapter exists. */
+/**
+ * No dynamic execution: a binding is metadata until an authorized adapter exists.
+ * @param binding - Declarative field binding.
+ * @param capabilities - Known capability descriptors.
+ * @returns Whether this binding is locally ready without a sensitive or external adapter.
+ */
 export function isBindingConnected(binding: AdaptiveFieldBinding, capabilities: readonly AdaptiveCapability[]): boolean {
   return binding.destination === 'local' && (
     binding.capabilityId === undefined
@@ -116,6 +136,11 @@ function validField(field: unknown): field is AdaptiveFormField {
     && (['inline', 'table', 'document', 'chat'] as unknown[]).includes(b.output)
     && (b.capabilityId === undefined || validId(b.capabilityId))
 }
+/**
+ * Validate the bounded form configuration schema without executing any binding.
+ * @param value - Untrusted candidate form draft.
+ * @returns Whether the candidate conforms to the local draft contract.
+ */
 export function validateAdaptiveDraft(value: unknown): value is AdaptiveFormDraft {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const d = value as Partial<AdaptiveFormDraft>
@@ -125,7 +150,13 @@ export function validateAdaptiveDraft(value: unknown): value is AdaptiveFormDraf
   return new Set(d.fields.map(field => field.id)).size === d.fields.length
 }
 
-/** Configuration, not patient values. No scripts, URLs or executable callbacks accepted. */
+/**
+ * Configuration, not patient values. No scripts, URLs or executable callbacks accepted.
+ * @param draft - Current validated form configuration.
+ * @param input - Requested field label, kind, destination and output.
+ * @param expectedRevision - Expected current draft revision.
+ * @returns New draft containing the added field and incremented revision.
+ */
 export function addAdaptiveField(
   draft: AdaptiveFormDraft, input: { label: string; kind: AdaptiveInputKind; destination: AdaptiveDestination; output: AdaptiveOutput },
   expectedRevision = draft.revision,
@@ -149,6 +180,13 @@ export function addAdaptiveField(
   if (!validateAdaptiveDraft(next)) throw new Error('ADAPTIVE_INVALID_RESULT')
   return next
 }
+/**
+ * Remove an unprotected field with optimistic revision checking.
+ * @param draft - Current form configuration.
+ * @param id - Field identifier to remove.
+ * @param expectedRevision - Expected current draft revision.
+ * @returns New form draft without the selected field.
+ */
 export function removeAdaptiveField(draft: AdaptiveFormDraft, id: string, expectedRevision = draft.revision): AdaptiveFormDraft {
   if (!validateAdaptiveDraft(draft)) throw new Error('ADAPTIVE_INVALID_DRAFT')
   if (expectedRevision !== draft.revision) throw new Error('ADAPTIVE_REVISION_CONFLICT')
@@ -156,7 +194,12 @@ export function removeAdaptiveField(draft: AdaptiveFormDraft, id: string, expect
   if (!field || field.protected) throw new Error('ADAPTIVE_PROTECTED_OR_MISSING_FIELD')
   return { ...draft, revision: draft.revision + 1, fields: draft.fields.filter(item => item.id !== id) }
 }
-/** Deterministic fallback to previous validated configuration if a proposal is malformed. */
+/**
+ * Deterministic fallback to previous validated configuration if a proposal is malformed.
+ * @param previous - Previous validated configuration.
+ * @param proposed - Untrusted replacement configuration.
+ * @returns Accepted next revision or the previous safe draft.
+ */
 export function recoverAdaptiveDraft(previous: AdaptiveFormDraft, proposed: unknown): AdaptiveFormDraft {
   if (!validateAdaptiveDraft(previous)) throw new Error('ADAPTIVE_NO_SAFE_SNAPSHOT')
   if (!validateAdaptiveDraft(proposed) || proposed.appId !== previous.appId
@@ -186,6 +229,12 @@ export interface AdaptiveAppBlueprint {
   readonly status: 'preview-only'
   readonly sections: readonly { readonly id: string; readonly label: string }[]
 }
+/**
+ * Construct a bounded declarative app blueprint from user-selected labels.
+ * @param title - Application display title.
+ * @param sections - Requested section labels.
+ * @returns Generated local app blueprint.
+ */
 export function createAdaptiveAppBlueprint(title: string, sections: readonly string[]): AdaptiveAppBlueprint {
   if (!validLabel(title) || !Array.isArray(sections) || sections.length < 1 || sections.length > 12
     || sections.some(label => !validLabel(label))) throw new Error('ADAPTIVE_INVALID_APP')

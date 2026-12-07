@@ -7,7 +7,14 @@ import { reviewCognition } from './cognitive-review.ts'
 const LIMIT = 256
 type Review = ReturnType<typeof reviewCognition>
 
-/** Consolidate current active evidence for one owning conversation. */
+/**
+ * Consolidate current active evidence for one owning conversation.
+ * @param records - Canonical memory snapshot to sample.
+ * @param owner - Session ID that must own sampled records.
+ * @param projectId - Exact project scope, or undefined for unscoped records.
+ * @param now - Observation timestamp used to exclude expired records.
+ * @returns Bounded evidence counts and suggested review categories, with no external actions.
+ */
 export function consolidateScope(records: readonly CognitiveMemoryRecord[], owner: string, projectId: string | undefined, now: number) {
   const active = records.filter(record => record.sessionId === owner && record.projectId === projectId
     && record.status === 'active' && (record.validUntil === undefined || record.validUntil > now))
@@ -42,6 +49,11 @@ export class ResidentConsolidation {
 
   constructor(private readonly read: () => readonly CognitiveMemoryRecord[]) {}
 
+  /**
+   * Remember a scope for the next local cycle, evicting the oldest after the limit.
+   * @param owner - Session ID that owns the scope.
+   * @param projectId - Exact project scope, or undefined for unscoped records.
+   */
   observe(owner: string, projectId: string | undefined): void {
     const key = JSON.stringify([owner, projectId ?? null])
     this.scopes.delete(key)
@@ -52,7 +64,10 @@ export class ResidentConsolidation {
     }
   }
 
-  /** One cheap local cycle; no network, tool execution or model inference. */
+  /**
+   * One cheap local cycle; no network, tool execution or model inference.
+   * @param now - Timestamp applied to every observed scope in this cycle.
+   */
   cycle(now = Date.now()): void {
     if (this.scopes.size === 0) return
     const records = this.read()
@@ -62,17 +77,30 @@ export class ResidentConsolidation {
     this.completedCycles += 1
   }
 
-  /** Expose scoped fresh evidence and whether a resident cycle actually ran. */
+  /**
+   * Expose scoped fresh evidence and whether a resident cycle actually ran.
+   * @param owner - Session ID that must own the inspected records.
+   * @param projectId - Exact project scope used to select records.
+   * @param now - Timestamp used to re-evaluate expiration before returning evidence.
+   * @returns Fresh counts and the timestamp and count of completed resident cycles.
+   */
   inspect(owner: string, projectId: string | undefined, now = Date.now()) {
     const key = JSON.stringify([owner, projectId ?? null])
     const lastCycleAt = this.snapshots.get(key)?.observedAt ?? null
     return { ...consolidateScope(this.read(), owner, projectId, now), lastCycleAt, completedCycles: this.completedCycles }
   }
 
+  /**
+   * Forget observed scopes and cached snapshots, and reset the cycle counter.
+   */
   clear(): void { this.scopes.clear(); this.snapshots.clear(); this.completedCycles = 0 }
 }
 
-/** Adapt interaction to explicit current instructions; never infer private mental states. */
+/**
+ * Adapt interaction to explicit current instructions; never infer private mental states.
+ * @param text - Current user text, inspected only within its leading 2,048 characters.
+ * @returns Flags for explicit correction, action, and frustration without an inferred emotion.
+ */
 export function explicitInteractionSignals(text: string) {
   const source = text.slice(0, 2048).normalize('NFKD').replace(/\p{Diacritic}/gu, '').toLowerCase()
   const correction = /^(?:eso (?:esta mal|es incorrecto)|corrijo\b|te dije que no\b|that is wrong\b|correction\b)/u.test(source.trim())
@@ -81,6 +109,11 @@ export function explicitInteractionSignals(text: string) {
   return { correction, action, explicitFrustration: feeling, inferredEmotion: false } as const
 }
 
+/**
+ * Compose guidance only for explicit interaction signals present in the current text.
+ * @param text - Current user text to inspect.
+ * @returns Space-separated guidance for matching signals, or an empty string.
+ */
 export function interactionGuidance(text: string): string {
   const signals = explicitInteractionSignals(text)
   return [

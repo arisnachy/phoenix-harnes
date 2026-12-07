@@ -12,6 +12,8 @@ Status: implemented
 
 一个 preset 是**每进程**一份组装，而不是每会话一份。roster 在一个合成常驻 scope 下挂载它一次；每个 agent 通过把自己的 scope key 绑定到挂载的 key（`bindScopeParent(agentKey, standingKey)`）加入。两条 `dsh-scope` 机制承载了一切：注册视图沿父链解析（`agent → preset → global`，近者遮蔽远者），带作用域的分发对标签为载体键祖先的监听器放行——只向上，兄弟 preset 的监听器保持失聪。
 
+Agent Teams 只为属于其常驻预设的会话注册逐 agent 工具。空白会话提交预设切换时，新预设的实例接管并释放旧注册。切换到没有 Team 工具的预设会移除旧的提示与工具。
+
 ## 后果
 
 常驻挂载修的是这一类问题而非其中的个例：读取方需要的注册在进程生命周期内始终存在，按 preset id 索引，不需要任何 agent。让它便宜的原因：

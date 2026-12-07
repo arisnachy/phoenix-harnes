@@ -19,6 +19,15 @@ function decode(body: Uint8Array<ArrayBuffer> | undefined): Record<string, unkno
 }
 
 describe('Phoenix Local Ollama proxy', () => {
+  it('does not shrink the native context below the admitted harness minimum', () => {
+    if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
+    const model = { ...qwen, contextWindow: 32768, maxTokens: 2048, residentContextWindow: 8192 }
+    const request = encode({ model: 'phoenix-local', messages: [{ role: 'user', content: 'hola' }] })
+    const result = toNativeOllamaChat(request, model, false, false, 8192)
+    expect((result.payload.options as { num_ctx: number }).num_ctx).toBeGreaterThanOrEqual(8192)
+    expect(() => toNativeOllamaChat(request, { ...model, contextWindow: 4096 }, false, false, 8192)).toThrow(/tokens/)
+  })
+
   it('honors native off, enabled, model-defined levels and Ollama default', () => {
     if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
     const request = encode({ model: 'phoenix-local', messages: [{ role: 'user', content: 'hola' }] })

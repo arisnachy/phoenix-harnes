@@ -628,7 +628,11 @@ describe('ChatView', () => {
       nodes: [user(1, 'do the thing'), assistant(2, 'running tools'), toolResult(3, 'a'), toolResult(4, 'b')],
     })
     const view = render(<h.ChatView {...h.props} />)
+    const firstToolAnchor = '[data-chat-anchor-key="fixture:tool:a"]'
+    expect(view.container.querySelector(firstToolAnchor)?.getAttribute('data-chat-flow-kind')).toBe('tool-activity')
     expandTools(view)
+    expect(view.container.querySelectorAll(firstToolAnchor)).toHaveLength(1)
+    expect(view.container.querySelector(firstToolAnchor)?.getAttribute('data-chat-flow-kind')).toBe('tool-call')
     expect(view.getByText('do the thing')).toBeTruthy()
     expect(view.getByText('running tools')).toBeTruthy()
     expect(view.getByTestId('tool-seat-a').textContent).toBe('bash:a')
@@ -647,7 +651,7 @@ describe('ChatView', () => {
     expect([...view.container.querySelectorAll('[data-chat-anchor-key]')].map(row => row.getAttribute('data-chat-anchor-key')))
       .toEqual([
         'fixture:user:1', 'fixture:assistant:2',
-        'fixture:tool:a', 'fixture:tool:a', 'call:a', 'fixture:tool:b', 'call:b',
+        'fixture:tool:a', 'call:a', 'fixture:tool:b', 'call:b',
       ])
   })
 

@@ -1,5 +1,6 @@
 /** Independent adversarial verification executed before the final completion judge. */
 
+import { awaitAbortable } from './await-abortable.ts'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { ContentBlock, LlmRuntime } from '@phoenix-ai/dsh-llm'
 import type { SubagentRuntime } from '@phoenix-ai/dsh-subagent'
@@ -441,20 +442,6 @@ function reviewProvider(runtime: CompletionRuntime, requested: string, parent: A
 interface StructuredRunOutcome {
   readonly structured?: unknown
   readonly incident?: string
-}
-
-async function awaitAbortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
-  signal.throwIfAborted()
-  let onAbort: (() => void) | undefined
-  const aborted = new Promise<never>((_resolve, reject) => {
-    onAbort = () =>{  reject(signal.reason ?? new Error('operation aborted')) }
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
-  try {
-    return await Promise.race([operation, aborted])
-  } finally {
-    if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
-  }
 }
 
 async function runStructured(

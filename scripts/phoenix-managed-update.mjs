@@ -90,13 +90,24 @@ function projectPnpmSpecifier(root) {
   return configured
 }
 
+function packageManagerCommand(bin, args, options) {
+  if (process.platform !== 'win32') return command(bin, args, options)
+  // Windows cannot execute npm/Corepack batch shims directly. Only pass
+  // fixed updater arguments and a validated package-manager pin to cmd.exe.
+  if (args.some(arg => !/^[a-zA-Z0-9@.+_-]+$/u.test(arg))) {
+    throw new Error('Unsafe Windows packageManager invocation')
+  }
+  return command(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `${bin}.cmd`, ...args], options)
+}
+
 function pnpm(root, args, options = {}) {
   const pnpmSpecifier = projectPnpmSpecifier(root)
-  const corepackBin = process.platform === 'win32' ? 'corepack.cmd' : 'corepack'
-  const probe = command(corepackBin, ['--version'], { cwd: root, allowFailure: true })
-  if (probe.ok) return command(corepackBin, [pnpmSpecifier, ...args], { cwd: root, ...options })
-  const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-  return command(npmBin, ['exec', '--yes', pnpmSpecifier, '--', ...args], { cwd: root, ...options })
+  if (process.platform === 'win32' && !/^pnpm@[a-zA-Z0-9.+_-]+$/u.test(pnpmSpecifier)) {
+    throw new Error('package.json contains an unsupported Windows packageManager pin')
+  }
+  const probe = packageManagerCommand('corepack', ['--version'], { cwd: root, allowFailure: true })
+  if (probe.ok) return packageManagerCommand('corepack', [pnpmSpecifier, ...args], { cwd: root, ...options })
+  return packageManagerCommand('npm', ['exec', '--yes', pnpmSpecifier, '--', ...args], { cwd: root, ...options })
 }
 
 function repositoryRoot() {

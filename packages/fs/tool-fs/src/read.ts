@@ -171,7 +171,12 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
       const pageCaps = resolveReadToolCaps(caps, route?.provider ?? exec.agent?.options?.provider, route?.contextWindow)
       const window = await buildWindow(
         chunks,
-        { offset: input.offset, limit: Math.min(input.limit, pageCaps.limit), maxLineLength: pageCaps.maxLineLength, maxBytes: pageCaps.maxBytes },
+        {
+          offset: input.offset,
+          limit: Math.min(input.limit, pageCaps.limit),
+          maxLineLength: pageCaps.maxLineLength,
+          maxBytes: pageCaps.maxBytes,
+        },
         target.displayPath,
       )
 

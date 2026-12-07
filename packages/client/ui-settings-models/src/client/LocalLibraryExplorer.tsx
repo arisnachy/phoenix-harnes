@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PhoenixLocalKey } from './phoenix-local-locales.ts'
 import styles from './PhoenixLocalPanel.module.css'
@@ -59,23 +59,26 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
   const confirmRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (choice !== undefined) {
-      confirmRef.current?.scrollIntoView?.({ block: 'nearest' })
-      confirmRef.current?.focus()
+      const dialog = confirmRef.current
+      if (dialog === null) return
+      if (typeof dialog.scrollIntoView === 'function') dialog.scrollIntoView({ block: 'nearest' })
+      dialog.focus()
     }
   }, [choice])
   const [quant, setQuant] = useState('')
+  const quantHintId = useId()
   const [job, setJob] = useState<MaintenanceState>({ phase: 'idle' })
   useEffect(() => {
     if (source !== 'strata' || !maintenanceState) return
     let active = true
-    const refresh = (): void => { void maintenanceState().then(value => { if (active) setJob(value) }).catch(() => undefined) }
+    const refresh = (): void => { void maintenanceState().then((value) => { if (active) setJob(value) }).catch(() => undefined) }
     refresh(); const timer = setInterval(refresh, 2500)
     return () => { active = false; clearInterval(timer) }
   }, [source, maintenanceState])
   const maintain = (action: 'bootstrap' | 'check' | 'update'): void => {
     if (!maintenance || job.phase === 'running') return
     setJob({ phase: 'running' })
-    void maintenance(action).then(setJob).catch(() => setJob({ phase: 'error' }))
+    void maintenance(action).then(setJob).catch(() => { setJob({ phase: 'error' }) })
   }
   const generation = useRef(0)
   useEffect(() => () => { generation.current += 1 }, [])
@@ -102,27 +105,27 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
       <button type="button" aria-pressed={source === 'strata'} onClick={() => { if (source !== 'strata') { reset(); setSource('strata'); void lookup(undefined,'strata') } }}>Strata</button>
     </div>
     {source === 'strata' && maintenance && <div className={styles['actions']}>
-      <button type="button" className={styles['secondary']} disabled={disabled || job.phase === 'running'} onClick={() => maintain('bootstrap')}>Install Strata Terminal</button>
-      <button type="button" className={styles['secondary']} disabled={disabled || job.phase === 'running'} onClick={() => maintain('check')}>Check updates</button>
-      <button type="button" className={styles['secondary']} disabled={disabled || job.phase === 'running'} onClick={() => maintain('update')}>Update Strata</button>
+      <button type="button" className={styles['secondary']} disabled={disabled || job.phase === 'running'} onClick={() => { maintain('bootstrap') }}>Install Strata Terminal</button>
+      <button type="button" className={styles['secondary']} disabled={disabled || job.phase === 'running'} onClick={() => { maintain('check') }}>Check updates</button>
+      <button type="button" className={styles['secondary']} disabled={disabled || job.phase === 'running'} onClick={() => { maintain('update') }}>Update Strata</button>
       <span role="status">{job.phase === 'idle' ? '' : job.phase}{job.message ? ' · ' + job.message : ''}</span>
     </div>}
-    <form className={styles['studioSearch']} onSubmit={event => { event.preventDefault(); void lookup() }}>
-      <label className={styles['field']}><span className={styles['label']}>{t('studioSearch')}</span><input type="search" maxLength={100} value={query} placeholder="Qwen, Gemma, Llama…" onChange={event => setQuery(event.currentTarget.value)} /></label>
-      {source === 'huggingface' && <label className={styles['field']}><span className={styles['label']}>{t('studioSort')}</span><select value={sort} onChange={event => setSort(event.currentTarget.value as 'popular' | 'recent')}><option value="popular">{t('studioPopular')}</option><option value="recent">{t('studioRecent')}</option></select></label>}
+    <form className={styles['studioSearch']} onSubmit={(event) => { event.preventDefault(); void lookup() }}>
+      <label className={styles['field']}><span className={styles['label']}>{t('studioSearch')}</span><input type="search" maxLength={100} value={query} placeholder="Qwen, Gemma, Llama…" onChange={(event) => { setQuery(event.currentTarget.value) }} /></label>
+      {source === 'huggingface' && <label className={styles['field']}><span className={styles['label']}>{t('studioSort')}</span><select value={sort} onChange={(event) => { setSort(event.currentTarget.value as 'popular' | 'recent') }}><option value="popular">{t('studioPopular')}</option><option value="recent">{t('studioRecent')}</option></select></label>}
       <button type="submit" className={styles['primary']} disabled={pending}>{t('studioSearchAction')}</button>
     </form>
     {family !== undefined && <button type="button" className={styles['secondary']} disabled={pending} onClick={() => { void lookup() }}>← {t('studioFamilies')} · {family}</button>}
     {pending && <p role="status" className={styles['muted']}>{t('studioSearching')}</p>}
     {error && <p role="alert" className={styles['muted']}>{t('studioSearchError')}</p>}
-    {choice !== undefined && <div ref={confirmRef} tabIndex={-1} role="alertdialog" aria-label={t('studioConfirm')} className={styles['confirm']}><strong>{t('studioConfirm')} · {choice.name}</strong><p>{source === 'strata' ? 'Strata will verify this exact variant, prepare it if needed and activate it. ' + (choice.downloadGb === undefined ? '' : 'Download: up to ' + choice.downloadGb + ' GB.') : t('studioConfirmHint')}</p>
-      {source === 'huggingface' && <label className={styles['field']}><span className={styles['label']}>{t('studioQuant')}</span><input maxLength={40} value={quant} placeholder="Q4_K_M" onChange={event => setQuant(event.currentTarget.value)} /><span className={styles['muted']}>{t('studioQuantHint')}</span></label>}
-      <div className={styles['actions']}><button type="button" className={styles['secondary']} onClick={() => setChoice(undefined)}>{t('cancel')}</button><button type="button" className={styles['primary']} disabled={disabled || (quant !== '' && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/u.test(quant))} onClick={installChoice}>{t('studioConfirm')}</button></div></div>}
+    {choice !== undefined && <div ref={confirmRef} tabIndex={-1} role="alertdialog" aria-label={t('studioConfirm')} className={styles['confirm']}><strong>{t('studioConfirm')} · {choice.name}</strong><p>{source === 'strata' ? 'Strata will verify this exact variant, prepare it if needed and activate it. ' + (choice.downloadGb === undefined ? '' : `Download: up to ${choice.downloadGb} GB.`) : t('studioConfirmHint')}</p>
+      {source === 'huggingface' && <label className={styles['field']}><span className={styles['label']}>{t('studioQuant')}</span><input aria-label={t('studioQuant')} aria-describedby={quantHintId} maxLength={40} value={quant} placeholder="Q4_K_M" onChange={(event) => { setQuant(event.currentTarget.value) }} /><span id={quantHintId} className={styles['muted']}>{t('studioQuantHint')}</span></label>}
+      <div className={styles['actions']}><button type="button" className={styles['secondary']} onClick={() => { setChoice(undefined) }}>{t('cancel')}</button><button type="button" className={styles['primary']} disabled={disabled || (quant !== '' && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/u.test(quant))} onClick={installChoice}>{t('studioConfirm')}</button></div></div>}
     {result !== undefined && <><div className={styles['directoryMeta']}><span>{result.entries.length} · {t('studioResults')}{result.stale ? ' · Offline / stale' : ''}</span><time dateTime={result.fetchedAt}>{new Date(result.fetchedAt).toLocaleString()}</time></div>
       {result.entries.length === 0 && <p className={styles['muted']}>{t('studioEmpty')}</p>}
       <div className={styles['directoryRows']}>{result.entries.map(entry => <div className={styles['directoryRow']} key={entry.strataId ?? entry.name}>
         <div className={styles['modelGlyph']} aria-hidden="true">{entry.name.split('/').at(-1)?.slice(0,1).toUpperCase()}</div>
-        <div className={styles['directoryIdentity']}><strong>{entry.name}</strong><span>{source === 'strata' ? 'Strata' : source === 'ollama' ? 'Ollama' : 'Hugging Face · GGUF'}{entry.downloads === undefined ? '' : ' · ↓ ' + entry.downloads.toLocaleString()}{entry.strataInstalled ? ' · Installed' : ''}{entry.strataUpdate ? ' · Update available' : ''}{entry.strataOffered === false ? ' · Retired' : ''}{entry.downloadGb === undefined ? '' : ' · ' + entry.downloadGb + ' GB'}{entry.fit ? ' · ' + entry.fit : ''}</span><a href={entry.url} target="_blank" rel="noopener noreferrer">{t('studioDetails')}</a></div>
+        <div className={styles['directoryIdentity']}><strong>{entry.name}</strong><span>{source === 'strata' ? 'Strata' : source === 'ollama' ? 'Ollama' : 'Hugging Face · GGUF'}{entry.downloads === undefined ? '' : ' · ↓ ' + entry.downloads.toLocaleString()}{entry.strataInstalled ? ' · Installed' : ''}{entry.strataUpdate ? ' · Update available' : ''}{entry.strataOffered === false ? ' · Retired' : ''}{entry.downloadGb === undefined ? '' : ` · ${entry.downloadGb} GB`}{entry.fit ? ' · ' + entry.fit : ''}</span><a href={entry.url} target="_blank" rel="noopener noreferrer">{t('studioDetails')}</a></div>
         {entry.family !== undefined ? <button type="button" className={styles['secondary']} disabled={pending} onClick={() => { void lookup(entry.family) }}>{t('studioVariants')} ›</button>
           : entry.installId !== undefined && <button type="button" className={styles['secondary']} disabled={disabled || (source === 'strata' && result.stale === true)} onClick={() => { setChoice(entry); setQuant('') }}>{source === 'strata' && entry.strataInstalled ? 'Activate' : installedIds.includes(entry.installId) ? t('connectOllama') : t('install')}</button>}
       </div>)}</div></>}

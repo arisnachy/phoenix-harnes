@@ -695,6 +695,14 @@ recall(limit: number = 20): MemoryRecord[]
  */
 searchCognitive(query: string = '', limit: number = 50, filters: Omit<CognitiveMemoryQuery, 'query' | 'limit'> = {}): CognitiveMemoryHit[]
 
+/** Search only the explicit owning session, without the globally current project fallback.
+ * @param sessionId - Owning session identifier.
+ * @param query - Text to match against cognitive memory.
+ * @param limit - Maximum number of ranked hits.
+ * @returns Ranked active cognitive memory hits scoped to that session.
+ */
+searchCognitiveForSession(sessionId: string, query: string, limit: number = 20): CognitiveMemoryHit[]
+
 /**
  * Read bounded, project-scoped cognitive context for automatic recall.
  * @param query - Optional query and filter set.

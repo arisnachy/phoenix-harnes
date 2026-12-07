@@ -106,7 +106,7 @@ describe('PhoenixLocalPanel', () => {
   it('selects an actually installed model and switches the real studio views', async () => {
     const local = client(snapshot({ installedModelIds: ['qwen3.5-4b-q4-k-m'], phase: 'ready' }))
     render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
-    const installed = await screen.findByRole('button', { name: /^Qwen3\.5-4B Q4_K_M(?:\s|$)/ })
+    const installed = await screen.findByRole('button', { name: 'Select and configure Qwen3.5-4B Q4_K_M' })
     fireEvent.click(installed)
     await waitFor(() => { expect(local.calls.setDefaultModel).toHaveBeenCalledWith('qwen3.5-4b-q4-k-m') })
     const runtime = screen.getByRole('button', { name: localEn.studioTabRuntime })
@@ -147,12 +147,34 @@ describe('PhoenixLocalPanel', () => {
       }],
     }))
     render(<PhoenixLocalPanel client={local} t={t} />)
-    expect(await screen.findByText(localEn.ollamaExisting)).toBeTruthy()
+    expect((await screen.findAllByText(localEn.ollamaExisting)).length).toBeGreaterThan(0)
     expect(screen.getByText(localEn.ollamaLiteMode)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: localEn.connectOllama }))
     await waitFor(() =>{  expect(local.calls.install).toHaveBeenCalledWith(qwenId) })
     fireEvent.click(await screen.findByRole('button', { name: localEn.disconnectOllama }))
     expect(screen.getByText(localEn.disconnectOllamaQuestion)).toBeTruthy()
+  })
+
+  it('offers native maximum and explicit context sizes for the selected Ollama model', async () => {
+    const id = 'ollama:example'
+    const initial = snapshot({ selectedModelId: id, installedModelIds: [id], phase: 'ready',
+      catalog: [{ id, backend: 'ollama', displayName: 'Example', sizeBytes: 2000, estimatedRamBytes: 5000,
+        contextWindow: 8192, nativeContextWindow: 32768, maxTokens: 1024, recommended: true }] })
+    const local = client(initial)
+    const change = vi.fn(async (modelId: string, preference: 'auto' | 'max' | number) => snapshot({
+      ...initial, contextPreferences: { [modelId]: preference },
+    }))
+    local.setContextPreference = change
+    render(<PhoenixLocalPanel client={local} t={t} />)
+    const select = await screen.findByLabelText<HTMLSelectElement>(localEn.contextPreference)
+    expect(select.value).toBe('max')
+    expect(select.querySelector('option[value="65536"]')).toBeNull()
+    expect(select.querySelector('option[value="32768"]')).toBeTruthy()
+    fireEvent.change(select, { target: { value: 'max' } })
+    await waitFor(() => { expect(change).toHaveBeenCalledWith(id, 'max') })
+    expect(screen.getByLabelText<HTMLSelectElement>(localEn.contextPreference).value).toBe('max')
+    fireEvent.change(screen.getByLabelText(localEn.contextPreference), { target: { value: '16384' } })
+    await waitFor(() => { expect(change).toHaveBeenCalledWith(id, 16384) })
   })
 
   it('shows only Ollama-supported thinking controls and persists the selection', async () => {
@@ -259,36 +281,36 @@ describe('PhoenixLocalPanel', () => {
 
 it('discovers a public GGUF repository and installs only after explicit confirmation', async () => {
   const local = client()
-  local.searchLibrary = vi.fn(async () => ({ fetchedAt: '2026-11-28T12:00:00Z', entries: [{name:'owner/model-GGUF', url:'https://huggingface.co/owner/model-GGUF', installId:'ollama:hf.co/owner/model-GGUF'}] }))
+  local.searchLibrary = vi.fn(async () => ({ fetchedAt: '2026-11-28T12:00:00Z', entries: [{ name:'owner/model-GGUF', url:'https://huggingface.co/owner/model-GGUF', installId:'ollama:hf.co/owner/model-GGUF' }] }))
   render(<PhoenixLocalPanel client={local} t={t} />)
   await screen.findByText(localEn.title)
-  fireEvent.click(screen.getByRole('button', {name:'Hugging Face'}))
-  fireEvent.change(screen.getByLabelText(localEn.studioSearch), {target:{value:'model'}})
-  fireEvent.click(screen.getByRole('button', {name:localEn.studioSearchAction}))
+  fireEvent.click(screen.getByRole('button', { name:'Hugging Face' }))
+  fireEvent.change(screen.getByLabelText(localEn.studioSearch), { target:{ value:'model' } })
+  fireEvent.click(screen.getByRole('button', { name:localEn.studioSearchAction }))
   await screen.findByText('owner/model-GGUF')
-  expect(local.searchLibrary).toHaveBeenCalledWith({source:'huggingface',query:'model',sort:'popular'})
+  expect(local.searchLibrary).toHaveBeenCalledWith({ source:'huggingface',query:'model',sort:'popular' })
   expect(local.calls.install).not.toHaveBeenCalled()
-  const library = screen.getByRole('region', {name:localEn.studioLibrary})
-  fireEvent.click(within(library).getByRole('button', {name:localEn.install}))
-  fireEvent.change(screen.getByLabelText(localEn.studioQuant), {target:{value:'Q4_K_M'}})
-  fireEvent.click(screen.getByRole('button', {name:localEn.studioConfirm}))
+  const library = screen.getByRole('region', { name:localEn.studioLibrary })
+  fireEvent.click(within(library).getByRole('button', { name:localEn.install }))
+  fireEvent.change(screen.getByLabelText(localEn.studioQuant), { target:{ value:'Q4_K_M' } })
+  fireEvent.click(screen.getByRole('button', { name:localEn.studioConfirm }))
   await waitFor(() => expect(local.calls.install).toHaveBeenCalledWith('ollama:hf.co/owner/model-GGUF:Q4_K_M'))
 })
 
 
 it('focuses the library confirmation instead of hiding it below the catalog', async () => {
   const local = client()
-  local.searchLibrary = vi.fn(async () => ({ fetchedAt: '2026-11-28T12:00:00Z', entries: [{name:'gemma4:e2b', url:'https://ollama.com/library/gemma4:e2b', installId:'ollama:gemma4:e2b'}] }))
+  local.searchLibrary = vi.fn(async () => ({ fetchedAt: '2026-11-28T12:00:00Z', entries: [{ name:'gemma4:e2b', url:'https://ollama.com/library/gemma4:e2b', installId:'ollama:gemma4:e2b' }] }))
   render(<PhoenixLocalPanel client={local} t={t} />)
   await screen.findByText(localEn.title)
-  fireEvent.click(screen.getByRole('button', {name:localEn.studioSearchAction}))
-  const library = screen.getByRole('region', {name:localEn.studioLibrary})
+  fireEvent.click(screen.getByRole('button', { name:localEn.studioSearchAction }))
+  const library = screen.getByRole('region', { name:localEn.studioLibrary })
   await within(library).findByText('gemma4:e2b')
-  fireEvent.click(within(library).getByRole('button', {name:localEn.install}))
-  const confirmation = within(library).getByRole('alertdialog', {name:localEn.studioConfirm})
+  fireEvent.click(within(library).getByRole('button', { name:localEn.install }))
+  const confirmation = within(library).getByRole('alertdialog', { name:localEn.studioConfirm })
   expect(document.activeElement).toBe(confirmation)
   expect(local.calls.install).not.toHaveBeenCalled()
-  fireEvent.click(within(confirmation).getByRole('button', {name:localEn.studioConfirm}))
+  fireEvent.click(within(confirmation).getByRole('button', { name:localEn.studioConfirm }))
   await waitFor(() => expect(local.calls.install).toHaveBeenCalledWith('ollama:gemma4:e2b'))
 })
 
@@ -297,8 +319,8 @@ it('shows real installation progress for the target in all studio tabs', async (
   const local = client(snapshot({ phase: 'installing', installation: { modelId: 'qwen3.5-4b-q4-k-m', stage: 'model-download' }, progress: { receivedBytes: 50, totalBytes: 100 } }))
   render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
   await screen.findByText(localEn.installModelDownload)
-  expect(screen.getByRole('progressbar', {name:localEn.progress}).getAttribute('value')).toBe('50')
-  fireEvent.click(screen.getByRole('button', {name:localEn.studioTabExplore}))
+  expect(screen.getByRole('progressbar', { name:localEn.progress }).getAttribute('value')).toBe('50')
+  fireEvent.click(screen.getByRole('button', { name:localEn.studioTabExplore }))
   expect(screen.getByText(localEn.installModelDownload)).toBeTruthy()
   expect(screen.getByText('50%')).toBeTruthy()
 })

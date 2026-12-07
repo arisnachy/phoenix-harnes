@@ -41,7 +41,7 @@ export function hydrateMemoryMcpEnvironment(
   options: { readonly home?: string; readonly configuredHome?: string; readonly ensureDirectory?: (directory: string) => void } = {},
 ): Record<string, string> {
   const result = { ...environment }
-  if (config.serverName !== 'memory' || !/^npx(?:\\.cmd|\\.exe)?$/iu.test(win32.basename(config.command))
+  if (config.serverName !== 'memory' || !/^npx(?:\.cmd|\.exe)?$/iu.test(win32.basename(config.command))
     || config.args.length !== 2 || config.args[0] !== '-y'
     || config.args[1] !== '@modelcontextprotocol/server-memory') return result
   const explicit = result['MEMORY_FILE_PATH']?.trim()

@@ -34,7 +34,7 @@ function downloadPdf(spec:VisualIntelligenceSpec,snapshot?:VisualPdfSnapshot):vo
   anchor.download=('PHOENIX-informe-'+spec.props.id+'.pdf').replace(/[^a-z0-9._-]/gi,'-')
   anchor.click()
   // Browsers resolve the download asynchronously; never revoke before it starts.
-  window.setTimeout(()=>URL.revokeObjectURL(url),1000)
+  window.setTimeout(()=>{ URL.revokeObjectURL(url) },1000)
 }
 function openPrintPdf(spec:VisualIntelligenceSpec,snapshot?:VisualPdfSnapshot):void {
   const url=URL.createObjectURL(visualIntelligencePdfBlob(spec,snapshot===undefined?undefined:{ snapshot }))
@@ -44,7 +44,7 @@ function openPrintPdf(spec:VisualIntelligenceSpec,snapshot?:VisualPdfSnapshot):v
   anchor.rel='noopener noreferrer'
   anchor.click()
   // The PDF viewer opens independently of the chat; keep the blob readable long enough.
-  window.setTimeout(()=>URL.revokeObjectURL(url),60000)
+  window.setTimeout(()=>{ URL.revokeObjectURL(url) },60000)
 }
 function cellText(v: VisualCell): string { return v === null ? '' : String(v) }
 function equivalent(a: VisualCell, b: VisualCell): number {
@@ -83,29 +83,29 @@ function TableExplorer({ columns, rows, id }: {
   return <section className={css.module} aria-label="Tabla exploratoria">
     <div className={css.toolbar}>
       <label>Buscar<input aria-label="Buscar en tabla" value={query} onChange={(e) => { setQuery(e.target.value); setPage(0) }} placeholder="Buscar en cualquier columna..." /></label>
-      <label>Agrupar por<select aria-label="Agrupar por" value={group} onChange={e => setGroup(Number(e.target.value))}>
+      <label>Agrupar por<select aria-label="Agrupar por" value={group} onChange={(e) => { setGroup(Number(e.target.value)) }}>
         <option value={-1}>Sin agrupar</option>{columns.map((c,i) => <option key={c} value={i}>{c}</option>)}
       </select></label>
       <label>Filas<select aria-label="Filas por página" value={pageSize} onChange={(e) => {setPageSize(Number(e.target.value));setPage(0)}}>
         {[10,25,50].map(n => <option key={n} value={n}>{n}</option>)}
       </select></label>
-      <button type="button" onClick={() => download(id + '.csv', visualCsv(columns,exportVisible),'text/csv;charset=utf-8')}>CSV</button>
-      <button type="button" onClick={() => download(id + '-excel.xml',visualExcelXml(columns,exportVisible),'application/xml;charset=utf-8')}>Excel XML</button>
+      <button type="button" onClick={() => { download(id + '.csv', visualCsv(columns,exportVisible),'text/csv;charset=utf-8') }}>CSV</button>
+      <button type="button" onClick={() => { download(id + '-excel.xml',visualExcelXml(columns,exportVisible),'application/xml;charset=utf-8') }}>Excel XML</button>
     </div>
     {group >= 0 && <div className={css.groupTotals} aria-label="Grupos calculados">{groupTotals.map(([k,n])=>
       <span key={k}>{k}: <strong>{n}</strong></span>)}</div>}
     <div className={css.scroll}><table className={css.table}><thead><tr>{columns.map((c,i)=>
-      <th key={c} scope="col"><button type="button" onClick={() => setOrder(old=>({ col:i,desc:old.col===i?!old.desc:false }))}>
+      <th key={c} scope="col"><button type="button" onClick={() => { setOrder(old=>({ col:i,desc:old.col===i?!old.desc:false })) }}>
         {c} {order.col===i?(order.desc?'↓':'↑'):''}</button></th>)}</tr></thead>
-    <tbody>{current.map(r => <tr key={r.index} onClick={() => setSelected(r.index)} data-selected={selected===r.index}>
-      {r.cells.map((v,i) => <td key={i}><button type="button" onClick={() => setSelected(r.index)}>{cellText(v) || '—'}</button></td>)}
+    <tbody>{current.map(r => <tr key={r.index} onClick={() => { setSelected(r.index) }} data-selected={selected===r.index}>
+      {r.cells.map((v,i) => <td key={i}><button type="button" onClick={() => { setSelected(r.index) }}>{cellText(v) || '—'}</button></td>)}
     </tr>)}</tbody></table>
     {current.length===0 && <p role="status">No hay filas para esta búsqueda.</p>}
     </div>
     <div className={css.toolbar}>
       <span>{visible.length} de {rows.length} filas · Página {nowPage+1}/{pages}</span>
-      <button type="button" disabled={nowPage<=0} onClick={() => setPage(p=>p-1)}>Anterior</button>
-      <button type="button" disabled={nowPage>=pages-1} onClick={() => setPage(p=>p+1)}>Siguiente</button>
+      <button type="button" disabled={nowPage<=0} onClick={() => { setPage(p=>p-1) }}>Anterior</button>
+      <button type="button" disabled={nowPage>=pages-1} onClick={() => { setPage(p=>p+1) }}>Siguiente</button>
     </div>
     {selectedRow && <details open className={css.details}><summary>Detalle de fila seleccionada</summary>
       <dl>{columns.map((col,i) => <div key={col}><dt>{col}</dt><dd>{cellText(selectedRow[i]??null)||'—'}</dd></div>)}</dl>
@@ -184,11 +184,11 @@ function Gallery({ items,initialBento }: { items:readonly VisualMedium[];initial
   const selected=items[active] ?? items[0]
   if(!selected)return null
   return <section className={css.module} aria-label="Galería multimedia">
-    <div className={css.toolbar}><button type="button" aria-pressed={bento} onClick={()=>setBento(b=>!b)}>
+    <div className={css.toolbar}><button type="button" aria-pressed={bento} onClick={()=>{ setBento(b=>!b) }}>
       {bento?'Vista carrusel':'Vista Bento'}</button>
     <span>{active+1} / {items.length}</span>
-    <button type="button" onClick={()=>setActive(i=>(i+items.length-1)%items.length)} disabled={items.length<2}>Anterior</button>
-    <button type="button" onClick={()=>setActive(i=>(i+1)%items.length)} disabled={items.length<2}>Siguiente</button></div>
+    <button type="button" onClick={()=>{ setActive(i=>(i+items.length-1)%items.length) }} disabled={items.length<2}>Anterior</button>
+    <button type="button" onClick={()=>{ setActive(i=>(i+1)%items.length) }} disabled={items.length<2}>Siguiente</button></div>
     <div className={css.featured}>
       {selected.kind==='image' && isVisualImageUrl(selected.url)
         ? <img src={selected.url} alt={selected.title} loading="lazy" referrerPolicy="no-referrer" />
@@ -198,7 +198,7 @@ function Gallery({ items,initialBento }: { items:readonly VisualMedium[];initial
     </div>
     <div className={bento?css.bento:css.galleryGrid}>
       {items.map((item,i)=><button key={i} type="button" aria-pressed={i===active}
-        className={bento && i===0?css.bentoPrimary:undefined} onClick={()=>setActive(i)}>
+        className={bento && i===0?css.bentoPrimary:undefined} onClick={()=>{ setActive(i) }}>
         {item.kind==='image' && isVisualImageUrl(item.url)
           ? <img src={item.url} alt="" loading="lazy" referrerPolicy="no-referrer" />
           : <PhoenixUiIcon name={item.kind==='video'?'film':item.kind==='product'?'shopping-cart':'file-text'}
@@ -283,21 +283,29 @@ function ConnectedMap({ places,id,title,sources,onAction }:{
     if(!a||!b)return
     setBusy(true);setStatus('Calculando ruta en el servicio público OSRM…');setRoute(null)
     try{
-      const url='https://router.project-osrm.org/route/v1/driving/'
-        +a.lng+','+a.lat+';'+b.lng+','+b.lat+'?overview=full&geometries=geojson'
+      const url=`https://router.project-osrm.org/route/v1/driving/${a.lng},${a.lat};${b.lng},${b.lat}?overview=full&geometries=geojson`
       const res=await fetch(url)
-      if(!res.ok)throw new Error('Servicio no disponible ('+res.status+')')
+      if(!res.ok)throw new Error(`Servicio no disponible (${res.status})`)
       const data:unknown=await res.json()
       if(typeof data!=='object'||!data||!('routes' in data)||!Array.isArray(data.routes))throw new Error('Sin ruta válida')
-      const first=data.routes[0]
+      const first:unknown=data.routes[0]
       if(typeof first!=='object'||!first||!('distance' in first)||!('duration' in first)||!('geometry' in first))
         throw new Error('Ruta incompleta')
       const g=first.geometry
       if(typeof g!=='object'||!g||!('coordinates' in g)||!Array.isArray(g.coordinates))throw new Error('Sin geometría')
-      const coordinates=g.coordinates.filter((p:unknown):p is [number,number]=>
-        Array.isArray(p)&&p.length===2&&p.every((v:unknown)=>typeof v==='number'&&Number.isFinite(v))).slice(0,3000)
+      const rawCoordinates:readonly unknown[]=g.coordinates
+      const coordinates:[number,number][]=[]
+      for(const point of rawCoordinates.slice(0,3000)){
+        if(!Array.isArray(point)||point.length!==2)throw new Error('Ruta no verificable')
+        const coordinate:readonly unknown[]=point
+        const [lng,lat]=coordinate
+        if(typeof lng!=='number'||typeof lat!=='number'||!Number.isFinite(lng)||!Number.isFinite(lat)
+          ||Math.abs(lng)>180||Math.abs(lat)>90)throw new Error('Ruta no verificable')
+        coordinates.push([lng,lat])
+      }
       if(coordinates.length<2||typeof first.distance!=='number'||typeof first.duration!=='number'
-        ||!Number.isFinite(first.distance)||!Number.isFinite(first.duration))throw new Error('Ruta no verificable')
+        ||!Number.isFinite(first.distance)||!Number.isFinite(first.duration)||first.distance<0||first.duration<0)
+        throw new Error('Ruta no verificable')
       setRoute({ distanceKm:first.distance/1000,durationMin:first.duration/60,coordinates })
       setStatus('Ruta calculada por OSRM. Distancia y duración estimadas; verifica las condiciones viales.')
     }catch(e){setStatus(e instanceof Error?e.message:'No se pudo calcular la ruta.')}
@@ -341,7 +349,7 @@ function LiveMetrics({ endpoint,intervalSeconds,onSnapshot }:{
     const run=async()=>{
       try {
         const response=await fetch(endpoint,{ signal:controller.signal,cache:'no-store',credentials:'same-origin' })
-        if(!response.ok)throw new Error('HTTP '+response.status)
+        if(!response.ok)throw new Error(`HTTP ${response.status}`)
         const json:unknown=await response.json()
         if(typeof json!=='object'||!json||!('metrics' in json)||!Array.isArray(json.metrics))throw new Error('Formato incompatible')
         const metrics=json.metrics.filter((m:unknown):m is VisualMetric=>
@@ -381,11 +389,11 @@ function Comparison({ columns,rows }:{
   const [first,setFirst]=useState(0),[second,setSecond]=useState(Math.min(1,rows.length-1))
   return <section className={css.module} aria-label="Comparador de registros">
     <div className={css.toolbar}>
-      <label>Opción A<select value={first} onChange={e=>setFirst(Number(e.target.value))}>
-        {rows.map((r,i)=><option key={i} value={i}>{cellText(r[0]??null)||'Fila '+(i+1)}</option>)}
+      <label>Opción A<select value={first} onChange={(e)=>{ setFirst(Number(e.target.value)) }}>
+        {rows.map((r,i)=><option key={i} value={i}>{cellText(r[0]??null)||`Fila ${i+1}`}</option>)}
       </select></label>
-      <label>Opción B<select value={second} onChange={e=>setSecond(Number(e.target.value))}>
-        {rows.map((r,i)=><option key={i} value={i}>{cellText(r[0]??null)||'Fila '+(i+1)}</option>)}
+      <label>Opción B<select value={second} onChange={(e)=>{ setSecond(Number(e.target.value)) }}>
+        {rows.map((r,i)=><option key={i} value={i}>{cellText(r[0]??null)||`Fila ${i+1}`}</option>)}
       </select></label>
     </div>
     <div className={css.scroll}><table className={css.table}><thead><tr><th>Campo</th><th>Opción A</th><th>Opción B</th></tr></thead>
@@ -435,7 +443,6 @@ function Library({ spec,onRestore }:{ spec:VisualIntelligenceSpec;onRestore:(s:V
   const local=items.find(i=>i.id===spec.props.id)
   const save=async()=>{try{
     if(pass.length<12)throw new Error('Utiliza una contraseña de al menos 12 caracteres.')
-    if(!crypto?.subtle)throw new Error('WebCrypto no está disponible.')
     const sealed=await encryptSpec(spec,pass)
     const next=[sealed,...items.filter(i=>i.id!==sealed.id)].slice(0,120)
     localStorage.setItem(STORE_KEY,JSON.stringify(next));setItems(next)
@@ -459,7 +466,7 @@ function Library({ spec,onRestore }:{ spec:VisualIntelligenceSpec;onRestore:(s:V
   }catch(e){setMessage(e instanceof Error?e.message:'Error de importación.')}}
   return <details className={css.library}><summary><PhoenixUiIcon name="shield-check" size={17} tone="positive"/> Biblioteca cifrada y transferencia entre dispositivos</summary>
     <label>Contraseña local<input type="password" autoComplete="new-password" value={pass}
-      minLength={12} onChange={e=>setPass(e.target.value)} placeholder="Mínimo 12 caracteres"/></label>
+      minLength={12} onChange={(e)=>{ setPass(e.target.value) }} placeholder="Mínimo 12 caracteres"/></label>
     <div className={css.toolbar}>
       <button type="button" onClick={()=>{void save()}}>Guardar cifrado</button>
       <button type="button" disabled={!local} onClick={()=>{void load()}}>Restaurar</button>
@@ -483,7 +490,7 @@ export function VisualIntelligence({ spec:initial,onAction,conversationId }:Prop
   const previousExpanded=useRef<boolean|null>(null)
   const expandedFocus=useRef<HTMLElement|null>(null)
   const closeExpandedRef=useRef<HTMLButtonElement|null>(null)
-  const handleLiveSnapshot=useCallback((next:VisualPdfSnapshot|null)=>setLiveSnapshot(next),[])
+  const handleLiveSnapshot=useCallback((next:VisualPdfSnapshot|null)=>{ setLiveSnapshot(next) },[])
   const p=spec.props
   const auto=chooseVisualView(p)
   const available:Exclude<VisualMode,'auto'>[]=[]
@@ -510,7 +517,7 @@ export function VisualIntelligence({ spec:initial,onAction,conversationId }:Prop
     if(typeof ResizeObserver==='undefined')return
     const observer=new ResizeObserver(inspect)
     observer.observe(root)
-    return ()=>observer.disconnect()
+    return ()=>{ observer.disconnect() }
   },[resolved,p.id])
   useLayoutEffect(()=>{
     const dialog=rootRef.current

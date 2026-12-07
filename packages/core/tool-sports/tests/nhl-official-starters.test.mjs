@@ -33,6 +33,15 @@ test('a goalie listed on the roster does not imply a confirmed starter',async()=
   assert.equal(r.state,'not-published')
   assert.equal(r.homeGoalie,null)
 })
+test('does not treat a malformed goalie name as evidence of a confirmed starter', async () => {
+  const payload = template()
+  payload.playerByGameStats.homeTeam.goalies = [{ name: { unexpected: 'Joseph Woll' }, starter: true }]
+  payload.playerByGameStats.awayTeam.goalies = [{ name: 'Stuart Skinner', starter: true }]
+  const result = await probeNhlOfficialStarters(opts, get(payload), now)
+  assert.equal(result.state, 'not-published')
+  assert.equal(result.homeGoalie, null)
+})
+
 test('wrong NHL ID or local/visitor never enters the selected ticket',async()=>{
   const wrongId=template();wrongId.id=2026020222
   assert.equal((await probeNhlOfficialStarters(opts,get(wrongId),now)).state,

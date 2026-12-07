@@ -115,24 +115,8 @@ Las pruebas focalizadas están en `tests/sports-open-research-guidance.test.mjs`
 
 ## IX. ESPN NBA: páginas en español y avatares de jugadores
 
-Las páginas de ESPN República Dominicana son referencias humanas adicionales: lesiones,
-estadísticas, calendario, jugadores y la plantilla Boston Celtics aportada como ejemplo.
-Su inventario está en `src/espn-nba-public-pages.ts`, con marca
-`reference-only`: la mera URL NO prueba que el contenido se haya leído.
-En algunas sesiones ESPN RD requiere JavaScript o verificación antirrobots;
-no se evaden esas restricciones.
+Las páginas de ESPN República Dominicana son referencias humanas adicionales: lesiones, estadísticas, calendario, jugadores y la plantilla Boston Celtics aportada como ejemplo. Su inventario está en `src/espn-nba-public-pages.ts`, con marca `reference-only`: la mera URL NO prueba que el contenido se haya leído. En algunas sesiones ESPN RD requiere JavaScript o verificación antirrobots; no se evaden esas restricciones.
 
-La ruta primaria de datos es ESPN Site API v2 (`teams/{id}/roster`,
-`injuries`, `scoreboard`), con Web API v3 para
-`statistics/byathlete` y perfiles. El roster de Boston Celtics (`teamId=2`)
-confirmó `athletes[].headshot.href` en `a.espncdn.com` el 11/11/2026.
-`sports_chat_deep_research` expone `rosterPortraits` por equipo, ligado
-a los IDs del encuentro; `sports_chat_espn_explore(view=team)` ya dibuja
-tarjetas nativas con fotografías y estadísticas. Fotos ausentes quedan null,
-sin inventar URLs. Las lesiones del roster no confirman el estado del parte
-oficial del día ni el quinteto titular; el feed se coteja por separado.
+La ruta primaria de datos es ESPN Site API v2 (`teams/{id}/roster`, `injuries`, `scoreboard`), con Web API v3 para `statistics/byathlete` y perfiles. El roster de Boston Celtics (`teamId=2`) confirmó `athletes[].headshot.href` en `a.espncdn.com` el 11/11/2026. `sports_chat_deep_research` expone `rosterPortraits` por equipo, ligado a los IDs del encuentro; `sports_chat_espn_explore(view=team)` ya dibuja tarjetas nativas con fotografías y estadísticas. Fotos ausentes quedan null, sin inventar URLs. Las lesiones del roster no confirman el estado del parte oficial del día ni el quinteto titular; el feed se coteja por separado.
 
-Pruebas añadidas: `tests/espn-nba-public-pages.test.mjs`, escenarios de
-`tests/sports-deep-context.test.mjs` para dos equipos y retratos rechazados
-por origen no confiable, y regresión visual de retratos en
-`tests/espn-intelligence.test.mjs`.
+Pruebas añadidas: `tests/espn-nba-public-pages.test.mjs`, escenarios de `tests/sports-deep-context.test.mjs` para dos equipos y retratos rechazados por origen no confiable, y regresión visual de retratos en `tests/espn-intelligence.test.mjs`.

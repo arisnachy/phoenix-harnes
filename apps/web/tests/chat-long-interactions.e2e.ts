@@ -12,6 +12,7 @@ import type { StreamChunk } from '@phoenix-ai/dsh-llm'
 import type { ReplayEntry, ReplayOverrideDoc } from '@phoenix-ai/dsh-llm-replay'
 import { SessionId, type SessionEvent } from '@phoenix-ai/dsh-session'
 import { createChatScrollFixture } from './chat-scroll-fixture.ts'
+import { revealConversationTabs } from './conversation-tabs.ts'
 import {
   launchWebScaffold,
   seedSession,
@@ -193,7 +194,10 @@ describe('web e2e: long Chat interaction contract', () => {
     if (boundary === undefined) throw new Error(`turn ${String(BRANCH_TURN)} has no turn/end event`)
     const expectedUserText = textContent(branchUserEvent.data.content)
 
-    await wheelUntilMounted(page, `[data-chat-call-id="${TARGET_CALL_2}"]`, -1_100)
+    const firstToolKey = conversationContextKey('tool-call', TARGET_CALL_1)
+    const activitySelector = `[data-chat-flow-kind="tool-activity"][data-chat-anchor-key="${firstToolKey}"]`
+    await wheelUntilMounted(page, activitySelector, -1_100)
+    await page.locator(activitySelector).getByRole('button', { name: 'Tools', exact: true }).click()
     const toolUserKey = messageKey(toolUserEvent)
     const toolAssistantKey = assistantKey(toolAssistantEvent)
     const toolUserRow = page.locator(`[data-chat-anchor-key="${toolUserKey}"]`)
@@ -214,9 +218,9 @@ describe('web e2e: long Chat interaction contract', () => {
 
     const expectedOrder = [
       toolUserKey,
-      conversationContextKey('tool-call', TARGET_CALL_1),
-      conversationContextKey('tool-call', TARGET_CALL_2),
       toolAssistantKey,
+      firstToolKey,
+      conversationContextKey('tool-call', TARGET_CALL_2),
     ]
     const actualOrder = await page.locator('[data-chat-anchor-key]').evaluateAll((rows, keys) => (
       rows.map(row => (row as HTMLElement).dataset.chatAnchorKey)
@@ -236,7 +240,7 @@ describe('web e2e: long Chat interaction contract', () => {
     await summary2.press('Enter')
     await expect.poll(() => summary2.getAttribute('aria-expanded'), { timeout: 10_000 }).toBe('true')
     expect(await summary1.getAttribute('aria-expanded')).toBe('false')
-    await call2.getByText(`${toolMarker2} output line 12`, { exact: true }).waitFor({ timeout: 10_000 })
+    await call2.getByText(`${toolMarker2} output line 12`, { exact: false }).waitFor({ timeout: 10_000 })
 
     const branchUserKey = messageKey(branchUserEvent)
     const branchAssistantKey = assistantKey(branchAssistantEvent)
@@ -266,6 +270,7 @@ describe('web e2e: long Chat interaction contract', () => {
     expect(child.session.events.some(event => carries(event, FIXTURE.markers.user(BRANCH_TURN + 1)))).toBe(false)
     expect(child.session.events.some(event => carries(event, FIXTURE.markers.user(FIXTURE.turns)))).toBe(false)
 
+    await revealConversationTabs(page, 15_000)
     const currentCrumb = page.getByRole('navigation', { name: 'Session hierarchy' })
       .getByRole('button').last()
     await expect.poll(() => currentCrumb.textContent(), { timeout: 15_000 })

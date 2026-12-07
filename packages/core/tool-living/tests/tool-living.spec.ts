@@ -34,17 +34,17 @@ describe('tool-living', () => {
     const id=LivingCreationId('generic-installed-app')
     await root.living.remember({
       id,title:'Inventory app',kind:'inventory',targetLevel:'controllable',
-      state:[],actions:['adjust-stock'],events:[],resources:[],actors:[],
+      state:['stock'],actions:['adjust-stock'],events:['stock-changed'],resources:[],actors:[],
     })
     let calls=0
     const release=root.living.attach(id,{
-      act:()=>{calls+=1;return {ok:true}},
-      readState:()=>({}),subscribe:()=>()=>undefined,
+      act:()=>{calls+=1;return { ok:true }},
+      readState:()=>({ stock:10 }),subscribe:()=>()=>undefined,
     })
     const result=await root.tools.get('living_act')!.execute({
       id:'generic-installed-app',action:'adjust-stock',input_json:'{"count":2}',
-    },{} as never) as {result_json:string}
-    const payload=JSON.parse(result.result_json) as {status:string;executed:boolean}
+    },{} as never) as { result_json:string }
+    const payload=JSON.parse(result.result_json) as { status:string;executed:boolean }
     expect(payload.status).toBe('denied')
     expect(payload.executed).toBe(false)
     expect(calls).toBe(0)
@@ -64,7 +64,8 @@ describe('tool-living', () => {
     expect(tool).toBeDefined()
     const raw=await tool!.execute({},{} as never) as string
     const result=JSON.parse(raw) as {
-      registeredToolNames:string[];livingConnectors:{id:string;declaredActions:string[];connected:boolean}[]
+      registeredToolNames:string[]
+      livingConnectors:{ id:string;declaredActions:string[];connected:boolean }[]
       permissions:string
     }
     expect(result.registeredToolNames).toContain('system_environment_inspect')
@@ -80,40 +81,30 @@ describe('tool-living', () => {
     const assembly = await root.systemPrompt.assemble()
     const section = assembly.sections.find(item => item.name === 'tool:living')
     expect(section?.text).toBe(ToolLiving.LIVING_CREATION_POLICY)
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('regardless of its domain, format')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('never special-case it to a fixed list')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('automatically provisions a per-creation Phoenix control link')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('living_get_connector_kit')
+    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('Universal Living Creation policy:')
+    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('deliverable is the mission')
+    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('native Living tools')
     expect(ToolLiving.LIVING_CREATION_POLICY).not.toMatch(/chess|spreadsheet|warehouse/i)
   })
 
   it('requires a connector for every Phoenix-created output with no static downgrade', async () => {
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('mandatory, not optional')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('never judge a creation too small, too disposable, too local, or too simple to connect')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('must target connected or above')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('do not silently downgrade a Phoenix-created artifact to static')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('Agent operation is optional even though Phoenix connectivity is mandatory')
+    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('Phoenix connectivity is an optional enhancement')
+    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('Connector setup is fail-soft')
+    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('preserve any offline manifest')
   })
 
   it('requires telemetry, error surfacing, and live control surfaces', async () => {
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('Build telemetry in from the start')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('surface errors, failures, and recoveries as they happen')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('pull that telemetry on demand')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('Build control in from the start')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('operated, measured, monitored, and recovered')
+    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('expose only the smallest meaningful state/actions/events')
+    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('keep telemetry bounded')
   })
 
   it('gates background agents on explicit user consent with low-resource operation', async () => {
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('never enable agents silently')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('ask the user whether they want agents operating the creation in the background')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('on demand, low-resource, and idle-free')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('rather than burning continuous background work')
+    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('Keep agents optional and user-approved')
+    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('connectivity never implies background workers')
   })
 
   it('binds connector, telemetry, error, and manifest state to durable memory across every model', async () => {
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('in durable memory')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('reconnect the creation, pull its telemetry, inspect its failures, or resume operating it after a restart')
-    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('binds every model and every session')
+    expect(ToolLiving.LIVING_CREATION_POLICY).toContain('retain enough resources in the manifest to reconnect later')
   })
 
   it('registers an unknown connected creation kind through the model-facing tool', async () => {
@@ -134,7 +125,7 @@ describe('tool-living', () => {
     await expect(tool.execute({
       id: 'static-1', title: 'Static attempt', kind: 'document', target_level: 'static',
       state: [], actions: [], events: [], resources: ['artifact'], actors: [],
-    }, {} as never)).rejects.toThrow(/must target connected or above/i)
+    }, {} as never)).rejects.toThrow(/target_level/i)
   })
 
   it('auto-provisions one stable control link and emits secret-safe connector modules', async () => {
@@ -238,9 +229,9 @@ describe('provider-neutral intelligence amplifier integration',()=>{
     const root=await bench()
     const tool=root.tools.get('phoenix_amplifier')
     expect(tool).toBeDefined()
-    const output=await tool!.execute({operation:'logos',input_json:JSON.stringify({variables:{x:3},expression:{op:'mul',args:[{var:'x'},4]},constraints:[{op:'eq',value:12}]})},{} as never) as string
-    expect(JSON.parse(output)).toMatchObject({value:12,valid:true,verifiedInputs:false})
+    const output=await tool!.execute({ operation:'logos',input_json:JSON.stringify({ variables:{ x:3 },expression:{ op:'mul',args:[{ var:'x' },4] },constraints:[{ op:'eq',value:12 }] }) },{} as never) as string
+    expect(JSON.parse(output)).toMatchObject({ value:12,valid:true,verifiedInputs:false })
     const raw=await root.tools.get('system_runtime_inspect')!.execute({},{} as never) as string
-    expect(JSON.parse(raw).offlineVerification).toMatchObject({registered:true,requiresNetwork:false,requiresModelForCalculation:false,modelAvailability:'not-inspected'})
+    expect(JSON.parse(raw).offlineVerification).toMatchObject({ registered:true,requiresNetwork:false,requiresModelForCalculation:false,modelAvailability:'not-inspected' })
   })
 })

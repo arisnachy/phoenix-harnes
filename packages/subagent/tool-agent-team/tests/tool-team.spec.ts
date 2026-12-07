@@ -13,7 +13,7 @@ import {
   createUserMessage,
   type LlmModelReasoningInfo,
 } from '@phoenix-ai/dsh-llm'
-import { scopeOf } from '@phoenix-ai/dsh-scope'
+import { bindScopeParent, createScope, scopeOf } from '@phoenix-ai/dsh-scope'
 import { SessionId } from '@phoenix-ai/dsh-session'
 import SessionProjections from '@phoenix-ai/dsh-session-projection'
 import JsonlSessionPersistence from '@phoenix-ai/dsh-session-persistence-jsonl'
@@ -32,7 +32,6 @@ const TOOL_NAMES = [
   'spawn_teammate',
   'send_message',
   'followup_task',
-  'team_chat_reply_to_peer',
   'team_react',
   'list_agents',
   'wait_agent',
@@ -126,24 +125,52 @@ async function waitNoAgent(ctx: Context, id: SessionId): Promise<void> {
 }
 
 describe('dsh-tool-team', () => {
+  it('follows a blank agent across standing presets with and without Team tools', async () => {
+    const { ctx, lead, fiber } = await setup([])
+    await fiber.dispose()
+    const agentScope = scopeOf(lead.ctx)
+    if (agentScope === undefined) throw new Error('expected a scoped agent')
+    const standard = {}
+    const kiraMax = {}
+    const minimal = {}
+    const binding = bindScopeParent(agentScope, standard)
+    const standardScope = createScope(ctx, standard)
+    const kiraMaxScope = createScope(ctx, kiraMax)
+    try {
+      await standardScope.ctx.plugin(toolTeam)
+      await kiraMaxScope.ctx.plugin(toolTeam)
+      for (const [key, preset, count] of [
+        [kiraMax, 'kira-max', 1],
+        [standard, 'standard', 1],
+        [minimal, 'minimal', 0],
+        [kiraMax, 'kira-max', 1],
+      ] as const) {
+        binding.rebind(key)
+        ctx.emit('agent-preset/selected', lead.id, preset)
+        const prompt = await assembly(ctx, lead)
+        expect(prompt.sections.filter(section => section.name === 'team:language-lock')).toHaveLength(count)
+        expect(prompt.tools.filter(tool => tool.name === 'spawn_teammate')).toHaveLength(count)
+      }
+    } finally {
+      await kiraMaxScope.dispose()
+      await standardScope.dispose()
+    }
+  })
+
   it('installs the complete scoped schema and shared-checkout policy for roots and teammates', async () => {
     const { ctx, lead } = await setup(['hang'])
     const leadAssembly = await assembly(ctx, lead)
     expect(leadAssembly.tools.map(schema => schema.name).filter(name => TOOL_NAMES.includes(name)).sort())
       .toEqual(TOOL_NAMES)
-    expect(leadAssembly.tools.some(schema => schema.name === 'fenix_consult')).toBe(true)
+    const leadToolNames = leadAssembly.tools.map(schema => schema.name)
+    expect(leadToolNames).toContain('fenix_consult')
+    expect(leadToolNames).toContain('team_chat_reply_to_peer')
     const leadPrompt = renderPrompt(leadAssembly)
-    expect(leadPrompt).toContain('real shared work, not role-play')
-    expect(leadPrompt).toContain('Fénix Eclipse has exactly two model roles')
-    expect(leadPrompt).toContain('coordinator for Kira and subagent for every child')
-    expect(leadPrompt).toContain('a child name never changes its model route')
-    expect(leadPrompt).toContain('Preserve the selected provider, model and explicit reasoning effort')
-    expect(leadPrompt).toContain('an omitted effort may use the request-sensitive automatic tier')
-    expect(leadPrompt).toContain('an omitted effort uses the provider default')
-    expect(leadPrompt).toContain('Do not make a model call merely to classify a task')
-    expect(leadPrompt).toContain('Give a short human-facing progress report after the first material verified finding')
-    expect(leadPrompt).toContain('Use a preferred name or professional title already authorized')
-    expect(leadPrompt).toContain('A normal peer result, question or wait stays on the coordinator route')
+    expect(leadPrompt).toContain('Kira is the single visible coordinator identity')
+    expect(leadPrompt).toContain('the selected Sol/planner model creates a concise plan')
+    expect(leadPrompt).toContain('delegates bounded specialist scopes using Luna Max')
+    expect(leadPrompt).toContain('Never fabricate tools, peer dialogue, completion')
+    expect(leadPrompt).toContain('without unnecessary planning or delegation')
 
     const deniedFenix = await execute(ctx, lead, 'fenix_consult', {
       evidence_id: 'no-real-evidence',
@@ -163,14 +190,13 @@ describe('dsh-tool-team', () => {
     const childAssembly = await assembly(ctx, child)
     expect(childAssembly.tools.map(schema => schema.name).filter(name => TOOL_NAMES.includes(name)).sort())
       .toEqual(TOOL_NAMES)
-    expect(childAssembly.tools.some(schema => schema.name === 'fenix_consult')).toBe(false)
+    const childToolNames = childAssembly.tools.map(schema => schema.name)
+    expect(childToolNames).not.toContain('fenix_consult')
+    expect(childToolNames).not.toContain('team_chat_reply_to_peer')
     const childPrompt = renderPrompt(childAssembly)
     expect(childPrompt).toContain('Your Team role is teammate; your Team name is tool-worker')
-    expect(childPrompt).toContain('Natural, concise, collegial')
-    expect(childPrompt).toContain('Fénix Eclipse has exactly two model roles')
-    expect(childPrompt).toContain('subagent for every child')
-    expect(childPrompt).not.toContain('detective-like')
-    expect(childPrompt).not.toContain('Give a short human-facing progress report after the first material verified finding')
+    expect(childPrompt).toContain('Specialists do not switch to Sol when Kira requests strategic help')
+    expect(childPrompt).toContain('use send_message with purpose result for the final verified handoff')
 
     const denied = await execute(ctx, child, 'spawn_teammate', {
       name: 'nested', description: 'not allowed', prompt: 'no',
@@ -398,13 +424,13 @@ describe('dsh-tool-team', () => {
     await execute(ctx, lead, 'interrupt_agent', { target: 'same-selected-worker' })
   })
 
-  it('keeps the selected Codex coordinator while real teammates execute on the adaptive Luna route', async () => {
+  it('keeps the selected Codex coordinator while real teammates execute on Luna Max', async () => {
     const { ctx, lead } = await setup([], false, {
       defaultModelProfile: 'luna-max',
       modelProfiles: { 'luna-max': { provider: 'openai-codex', model: 'gpt-6-luna', reasoningEffort: 'max' } },
     })
     const codex = new MockAdapter(['hang'], {
-      efforts: [{ id: ReasoningEffortId('high'), name: 'High' }], defaultEffort: ReasoningEffortId('high'),
+      efforts: [{ id: ReasoningEffortId('high'), name: 'High' }, { id: ReasoningEffortId('max'), name: 'Max' }], defaultEffort: ReasoningEffortId('high'),
     })
     ctx.llm.registerAdapter(['openai-codex'], codex)
     lead.options.provider = 'openai-codex'
@@ -413,13 +439,13 @@ describe('dsh-tool-team', () => {
       name: 'luna-worker', description: 'bounded execution', prompt: 'wait for instructions',
     })
     const child = await waitRunning(ctx, spawnedChildId(spawned))
-    expect(child.options).toMatchObject({ provider: 'openai-codex', model: 'gpt-6-luna', reasoningEffort: 'high' })
+    expect(child.options).toMatchObject({ provider: 'openai-codex', model: 'gpt-6-luna', reasoningEffort: 'max' })
     expect(lead.options).toMatchObject({ provider: 'openai-codex', model: 'gpt-6.1-sol' })
-    expect(codex.requests.every(request => request.sessionId === child.id)).toBe(true)
+    expect(codex.requests).toEqual([expect.objectContaining({ sessionId: child.id })])
     await execute(ctx, lead, 'interrupt_agent', { target: 'luna-worker' })
   })
 
-  it('keeps Codex teammates on the adaptive Luna route despite an obsolete explicit profile', async () => {
+  it('keeps Codex teammates on Luna Max despite an obsolete explicit profile', async () => {
     const { ctx, lead } = await setup([], false, {
       defaultModelProfile: 'old-codex',
       modelProfiles: {
@@ -427,7 +453,7 @@ describe('dsh-tool-team', () => {
       },
     })
     ctx.llm.registerAdapter(['openai-codex'], new MockAdapter(['hang'], {
-      efforts: [{ id: ReasoningEffortId('high'), name: 'High' }],
+      efforts: [{ id: ReasoningEffortId('high'), name: 'High' }, { id: ReasoningEffortId('max'), name: 'Max' }],
       defaultEffort: ReasoningEffortId('high'),
     }))
     lead.options.provider = 'openai-codex'
@@ -441,7 +467,7 @@ describe('dsh-tool-team', () => {
     expect(spawned.isError).toBe(false)
     const child = await waitRunning(ctx, spawnedChildId(spawned))
     expect(child.options).toMatchObject({
-      provider: 'openai-codex', model: 'gpt-6-luna', reasoningEffort: 'high',
+      provider: 'openai-codex', model: 'gpt-6-luna', reasoningEffort: 'max',
     })
     await execute(ctx, lead, 'interrupt_agent', { target: 'codex-worker' })
   })
@@ -588,15 +614,15 @@ describe('dsh-tool-team', () => {
     })
     expect(fabricated.isError).toBe(true)
     const sent = await execute(ctx, child, 'send_message', {
-      target: 'lead', purpose: 'result', message: 'Kira, el canal de coordinación recibió mi informe.',
+      target: 'lead', purpose: 'result', message: 'Kira, prefiero trabajar en silencio.',
     })
-    expect(sent.isError).toBe(false)
+    expect(sent.isError, text(sent)).toBe(false)
     const result = JSON.parse(text(sent)) as { messageId: string; status: string }
     expect(result.status).toBe('accepted')
     const reply = await execute(ctx, lead, 'team_chat_reply_to_peer', {
-      message_id: result.messageId, text: 'Eclipse, recibí tu informe. Cerramos esta prueba, gracias.',
+      message_id: result.messageId, text: 'Eclipse, trabajaremos en silencio. Gracias.',
     })
-    expect(reply.isError).toBe(false)
+    expect(reply.isError, text(reply)).toBe(false)
     const rows = (await ctx.agentTeams.chatMessages({ sessionId: lead.id })).messages
     expect(rows.some(row => row.senderKind === 'kira' && row.targetId === childId
       && row.replyTo === result.messageId)).toBe(true)
@@ -895,6 +921,7 @@ describe('dsh-tool-team', () => {
     const replacement = await ctx.plugin(toolTeam)
     expect((await assembly(ctx, lead)).tools.map(schema => schema.name).filter(name => TOOL_NAMES.includes(name)).sort())
       .toEqual(TOOL_NAMES)
+    expect((await assembly(ctx, lead)).tools.some(schema => schema.name === 'team_chat_reply_to_peer')).toBe(true)
     expect((await assembly(ctx, child)).tools.map(schema => schema.name).filter(name => TOOL_NAMES.includes(name)).sort())
       .toEqual(TOOL_NAMES)
     await execute(ctx, lead, 'interrupt_agent', { target: 'hmr-worker' })

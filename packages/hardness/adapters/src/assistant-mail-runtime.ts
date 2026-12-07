@@ -545,29 +545,32 @@ export function installAssistantMail(ctx: Context,
     await outbox.flush()
     return delivery(key)
   })
+  // Reset/disposal can occur while asynchronous recovery is suspended.
+  const recoveryInvalidated = (epoch: number): boolean =>
+    epoch !== enrollmentEpoch || resetBarrier !== undefined
   const recover = async (): Promise<void> => {
     if (resetBarrier !== undefined) return
     const epoch = enrollmentEpoch
     await ensureEnrollment()
-    if (epoch !== enrollmentEpoch || resetBarrier !== undefined) return
+    if (recoveryInvalidated(epoch)) return
     const account = await onboarding.status()
-    if (isDisposed() || epoch !== enrollmentEpoch || resetBarrier !== undefined
+    if (isDisposed() || recoveryInvalidated(epoch)
       || account.state !== 'ready' || account.inboxId === undefined) return
     status = 'connecting'
     const root = ctx.get('agents')?.roots()[0]
     if (account.sessionId === undefined && root !== undefined) await onboarding.bindSessionIfUnset(root.id)
-    if (isDisposed() || epoch !== enrollmentEpoch || resetBarrier !== undefined) return
+    if (isDisposed() || recoveryInvalidated(epoch)) return
 
     // Bring the incoming/realtime channel up before flushing a pending owner send.
     // A missing message_send permission must not make a readable mailbox look disconnected.
     if (receiver === undefined || transportInbox !== account.inboxId || socketDispose === undefined) {
       socketDispose?.()
       await receiver?.stop()
-      if (isDisposed() || epoch !== enrollmentEpoch || resetBarrier !== undefined) return
+      if (isDisposed() || recoveryInvalidated(epoch)) return
       const transport = new AgentMailTransport(resolveKey, account.inboxId, config.timeoutMs, fetch, controller.signal)
       const nextReceiver = new MailReceiver(transport, journal, outbox, () => onboarding.status(), job => executor.run(job))
       await nextReceiver.reconcile()
-      if (isDisposed() || epoch !== enrollmentEpoch || resetBarrier !== undefined) {
+      if (isDisposed() || recoveryInvalidated(epoch)) {
         await nextReceiver.stop()
         return
       }
@@ -580,7 +583,7 @@ export function installAssistantMail(ctx: Context,
           status = 'connected-polling'
           scheduleSocketRecovery()
         })
-        if (isDisposed() || epoch !== enrollmentEpoch || resetBarrier !== undefined) {
+        if (isDisposed() || recoveryInvalidated(epoch)) {
           nextSocketDispose()
           return
         }
@@ -589,7 +592,7 @@ export function installAssistantMail(ctx: Context,
         socketRecoveryAttempt = 0
         clearSocketRecovery()
       } catch {
-        if (isDisposed() || epoch !== enrollmentEpoch || resetBarrier !== undefined) return
+        if (isDisposed() || recoveryInvalidated(epoch)) return
         // REST reconciliation already proved that the mailbox and credential work.
         // Realtime is an acceleration path, not a reason to disable a valid mailbox.
         socketDispose = undefined
@@ -598,16 +601,16 @@ export function installAssistantMail(ctx: Context,
       }
     } else {
       await receiver.reconcile()
-      if (isDisposed() || epoch !== enrollmentEpoch || resetBarrier !== undefined) return
+      if (isDisposed() || recoveryInvalidated(epoch)) return
       if (status === 'connecting') status = 'connected'
     }
     automaticCredentialRecoveryAttempted = false
 
     try {
       await ownerOutbox.flush()
-      if (isDisposed() || epoch !== enrollmentEpoch || resetBarrier !== undefined) return
+      if (isDisposed() || recoveryInvalidated(epoch)) return
       const ownerPending = (await ownerOutbox.list()).some(row => row.state === 'pending')
-      if (isDisposed() || epoch !== enrollmentEpoch || resetBarrier !== undefined) return
+      if (isDisposed() || recoveryInvalidated(epoch)) return
       if ((status === 'connected' || status === 'connected-polling') && !ownerPending) providerIssue = undefined
     } catch (error) {
       if (error instanceof AgentMailHttpError

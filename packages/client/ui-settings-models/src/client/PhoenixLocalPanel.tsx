@@ -34,6 +34,40 @@ export interface PhoenixLocalModelCatalogEntry {
 }
 
 export interface PhoenixLocalModelSnapshot {
+  readonly activeRequests?: number
+  readonly lastRequiredContext?: number
+  readonly contextPreferences?: Readonly<Record<string, 'auto' | 'max' | number>>
+  readonly contextCalibration?: {
+    readonly workingProbe?: {
+      readonly status: 'passed' | 'failed' | 'deferred'
+      readonly context: number
+      readonly inputTokens: number
+      readonly outputTokens: number
+      readonly freeRam: number
+      readonly checkedAt: string
+    }
+    readonly nativeContext: number
+    readonly maxAllocated: number
+    readonly safeContext: number
+    readonly checkedAt: string
+    readonly stopReason: 'native' | 'memory' | 'unverified' | 'budget' | 'other-resident'
+    readonly samples: readonly { context: number; bytes: number; vramBytes: number; freeRam: number }[]
+    readonly tools?: {
+      readonly status: 'attempted' | 'completed' | 'unsupported'
+      readonly maxTools: number
+      readonly maxSchemaChars: number
+      readonly checkedAt: string
+      readonly levels: readonly {
+        count: number
+        passed: number
+        total: number
+        promptTokens: number
+        schemaChars: number
+        elapsedMs: number
+      }[]
+    }
+  }
+  readonly calibratingContext?: boolean
   readonly thinking?: boolean | string | null
   readonly thinkingCapabilities?: { readonly values: readonly (boolean | string)[]; readonly default: boolean | string | null }
   readonly mode: PhoenixLocalModelMode
@@ -62,6 +96,8 @@ export interface PhoenixLocalModelClient {
   setMode(mode: PhoenixLocalModelMode): Promise<PhoenixLocalModelSnapshot>
   setDefaultModel(modelId: string): Promise<PhoenixLocalModelSnapshot>
   setThinking(value: boolean | string | null): Promise<PhoenixLocalModelSnapshot>
+  setContextPreference?(modelId: string, preference: 'auto' | 'max' | number): Promise<PhoenixLocalModelSnapshot>
+  recalibrateContext?(modelId: string): Promise<PhoenixLocalModelSnapshot>
 }
 
 export interface PhoenixLocalPanelProps {
@@ -107,7 +143,8 @@ function statusCopy(phase: PhoenixLocalModelPhase, t: PhoenixLocalPanelProps['t'
 function progressPercent(snapshot: PhoenixLocalModelSnapshot): number | undefined {
   const total = snapshot.progress?.totalBytes
   if (total === undefined || total <= 0) return undefined
-  return Math.max(0, Math.min(100, Math.round((snapshot.progress!.receivedBytes / total) * 100)))
+  if (snapshot.progress === undefined) return undefined
+  return Math.max(0, Math.min(100, Math.round((snapshot.progress.receivedBytes / total) * 100)))
 }
 
 /** Dedicated local-device card mounted inside Settings → Models. */
@@ -149,10 +186,16 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   useEffect(() => {
     const stage = snapshot?.installation?.stage
     const activeInstall = stage !== undefined && stage !== 'complete' && stage !== 'failed'
-    if (!busy && !activeInstall && (snapshot === undefined || !TRANSIENT_PHASES.has(snapshot.phase))) return
-    const timer = window.setInterval(() => { void refresh(false) }, 1000)
+    const deferred = snapshot?.contextCalibration?.stopReason === 'other-resident'
+    const calibrating = snapshot?.calibratingContext === true
+    const linkedOllama = snapshot?.mode !== 'off' && snapshot?.catalog.some(model =>
+      model.id === snapshot.selectedModelId && model.backend === 'ollama' && snapshot.installedModelIds.includes(model.id))
+    if (!busy && !activeInstall && !deferred && !calibrating && !linkedOllama
+      && (snapshot === undefined || !TRANSIENT_PHASES.has(snapshot.phase))) return
+    const timer = window.setInterval(() => { void refresh(false) }, busy || activeInstall || calibrating ? 1000 : 5000)
     return () => { window.clearInterval(timer) }
-  }, [refresh, busy, snapshot?.phase, snapshot?.installation?.stage])
+  }, [refresh, busy, snapshot?.phase, snapshot?.installation?.stage, snapshot?.mode, snapshot?.selectedModelId,
+    snapshot?.installedModelIds, snapshot?.catalog, snapshot?.calibratingContext, snapshot?.contextCalibration?.stopReason])
 
   const selected = useMemo(() => {
     if (snapshot === undefined) return undefined
@@ -185,7 +228,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const supportedKeys = new Set(modes.map(value => typeof value === 'boolean'
     ? `boolean:${String(value)}` : `level:${value}`))
   const installedOllamaIds = new Set(snapshot?.ollamaInstalledModelIds ?? [])
-  const libraryEntries = OLLAMA_LIBRARY_CHOICES.map(choice => {
+  const libraryEntries = OLLAMA_LIBRARY_CHOICES.map((choice) => {
     const legacyQwenId = choice.tag === 'qwen3.5:2b-q4_K_M'
       && snapshot?.catalog.some(model => model.id === 'qwen3.5-2b-ollama-q4-k-m')
     const id = legacyQwenId ? 'qwen3.5-2b-ollama-q4-k-m' : `ollama:${choice.tag}`
@@ -272,7 +315,18 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
 
       <div className={styles['studioMetrics']}>
         <div className={styles['studioMetric']}><span>{t('studioInstalled')}</span><strong>{snapshot.installedModelIds.length}</strong></div>
-        <div className={styles['studioMetric']}><span>{t('studioAllocated')}</span><strong>{selected?.contextWindow.toLocaleString() ?? '—'}</strong></div>
+        <div className={styles['studioMetric']}>
+          <span>{t('studioAllocated')}</span><strong>{selected?.contextWindow.toLocaleString() ?? '—'}</strong>
+          {selected?.backend === 'ollama' && (snapshot.contextCalibration?.safeContext ?? 0) === 0 && (
+            <span>{t('contextCalibrationPending')}</span>
+          )}
+        </div>
+        {selected?.backend === 'ollama' && snapshot.lastRequiredContext !== undefined && (
+          <div className={styles['studioMetric']}>
+            <span>{t('contextLastRequired')}</span><strong>{snapshot.lastRequiredContext.toLocaleString()}</strong>
+            {selected.contextWindow < snapshot.lastRequiredContext && <span>{t('contextBelowRequired')}</span>}
+          </div>
+        )}
         <div className={styles['studioMetric']}><span>{t('nativeContext')}</span><strong>{selected?.nativeContextWindow?.toLocaleString() ?? '—'}</strong></div>
       </div>
       {(snapshot.phase === 'installing' || (receipt !== undefined && receiptKey !== dismissedInstall)) && (
@@ -284,7 +338,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
           {receipt !== undefined && <strong className={styles['installName']}>{snapshot.catalog.find(model => model.id === receipt.modelId)?.displayName ?? receipt.modelId}</strong>}
           <span>{receipt === undefined ? t('installing') : t(installStageLabels[receipt.stage])}</span>
           {(receipt === undefined || (receipt.stage !== 'complete' && receipt.stage !== 'failed')) && <>
-            <progress aria-label={t('progress')} {...(percent === undefined ? {} : {value:percent, max:100})} className={styles['progress']} />
+            <progress aria-label={t('progress')} {...(percent === undefined ? {} : { value:percent, max:100 })} className={styles['progress']} />
             {snapshot.progress !== undefined && <div className={styles['progressLabel']}><span>{formatBytes(snapshot.progress.receivedBytes)}{snapshot.progress.totalBytes === undefined ? '' : ' / ' + formatBytes(snapshot.progress.totalBytes)}</span><span>{percent === undefined ? '' : percent + '%'}</span></div>}
             {receipt?.stage === 'model-download' && receipt.modelId.startsWith('ollama:') && <span className={styles['muted']}>{t('installLayerProgress')}</span>}
             {percent === undefined && <span className={styles['muted']}>{t('installUnknownProgress')}</span>}
@@ -301,16 +355,16 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
       <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'installed'}>
         <div className={styles['installedList']}>
           <div className={styles['installedToolbar']}>
-            <input type="search" value={installedSearch} aria-label={t('studioSearchInstalled')} placeholder={t('studioSearchInstalled')} onChange={event => { setInstalledSearch(event.currentTarget.value) }} />
+            <input type="search" value={installedSearch} aria-label={t('studioSearchInstalled')} placeholder={t('studioSearchInstalled')} onChange={(event) => { setInstalledSearch(event.currentTarget.value) }} />
             <button type="button" className={styles['secondary']} onClick={() => { setStudioView('explore'); setRemoval(undefined) }}>{t('studioAddModel')}</button>
           </div>
           {snapshot.phase === 'running' && <div className={styles['runningNote']}><span>{t('studioStopBeforeRemoval')}</span></div>}
           {visibleManaged.length === 0 && <p className={styles['muted']}>{managedModels.length === 0 ? t('studioNoManaged') : t('studioEmpty')}</p>}
-          {visibleManaged.map(model => {
+          {visibleManaged.map((model) => {
             const active = selected?.id === model.id
             const canDeleteOllama = model.backend === 'ollama' && installedOllamaIds.has(model.id) && client.removeFromOllama !== undefined
             return <div key={model.id} className={styles['managedRow']} data-selected={active}>
-              <button type="button" className={styles['installedRow']} aria-pressed={active}
+              <button type="button" className={styles['installedRow']} aria-label={model.displayName} aria-pressed={active}
                 disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
                 onClick={() => {
                   setConfirmUninstall(false)
@@ -354,7 +408,8 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                       if (target === undefined || removalBlocked || !snapshot.installedModelIds.includes(target.id)) return
                       setRemoval(undefined)
                       if (target.kind === 'delete') {
-                        if (client.removeFromOllama !== undefined && installedOllamaIds.has(target.id)) void run(() => client.removeFromOllama!(target.id))
+                        const remove = client.removeFromOllama?.bind(client)
+                        if (remove !== undefined && installedOllamaIds.has(target.id)) void run(() => remove(target.id))
                       } else void run(() => client.uninstall(target.id))
                     }}>{t(removal.kind === 'delete' ? 'ollamaDeleteConfirm' : removal.kind === 'unlink' ? 'disconnectOllama' : 'uninstallConfirm')}</button>
                 </div>
@@ -366,158 +421,212 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
       <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'runtime'}>
         <div className={styles['runtimeIdentity']}><strong>{selected?.displayName ?? t('studioUnknown')}</strong><span>{t('studioSelected')}</span></div>
         <div className={styles['legacyPicker']}>
-      <label className={styles['field']}>
-        <span className={styles['label']}>{t('model')}</span>
-        <select
-          value={selected?.id ?? ''}
-          disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
-          onChange={(event) => {
-            const modelId = event.currentTarget.value
-            setConfirmUninstall(false)
-            setConfirmOllamaDelete(false)
-            void run(() => client.setDefaultModel(modelId))
-          }}
-        >
-          {snapshot.catalog.map(model => (
-            <option key={model.id} value={model.id}>
-              {model.displayName}{model.recommended ? ` · ${t('recommended')}` : ''}
-            </option>
-          ))}
-        </select>
-      </label>
-        </div>
-      <label className={styles['field']}>
-        <span className={styles['label']}>{t('mode')}</span>
-        <select
-          value={snapshot.mode}
-          disabled={busy}
-          onChange={(event) => {
-            void run(() => client.setMode(event.currentTarget.value as PhoenixLocalModelMode))
-          }}
-        >
-          <option value="off">{t('modeOff')}</option>
-          <option value="on-demand">{t('modeOnDemand')}</option>
-          <option value="always-on">{t('modeAlwaysOn')}</option>
-        </select>
-      </label>
-
-      </div>
-      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'explore'}>
-      {client.searchLibrary !== undefined && <LocalLibraryExplorer {...(client.strataMaintenance ? { maintenance: client.strataMaintenance } : {})} {...(client.strataMaintenanceState ? { maintenanceState: client.strataMaintenanceState } : {})} search={client.searchLibrary} install={id => { void run(() => client.install(id), 'installing') }} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)} installedIds={snapshot.ollamaInstalledModelIds ?? []} t={t} />}
-      <details className={styles['studioFallback']} open={client.searchLibrary === undefined}><summary>{t('studioQuick')}</summary>
-      <div className={styles['ollamaPicker']}>
-        <label className={styles['field']}>
-          <span className={styles['label']}>{t('ollamaTag')}</span>
-          <input type="text" value={ollamaTag} autoComplete="off"
-            placeholder="gemma4:e2b"
-            disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
-            onChange={event => { setOllamaTag(event.currentTarget.value) }} />
-        </label>
-        <button type="button" className={styles['secondary']}
-          disabled={busy || !/^[a-zA-Z0-9][a-zA-Z0-9._/:-]{0,159}$/u.test(ollamaTag.trim())}
-          onClick={() => {
-            const tag = ollamaTag.trim()
-            void run(() => client.install(`ollama:${tag}`), 'installing')
-          }}>{t('ollamaPull')}</button>
-        <button type="button" className={styles['secondary']} disabled={busy}
-          onClick={() => { void refresh() }}>{t('ollamaRefresh')}</button>
-      </div>
-      <p className={styles['muted']}>{t('ollamaTagHint')}</p>
-      <section className={styles['library']} aria-label={t('ollamaLibrary')}>
-        <div className={styles['libraryHeading']}>
-          <strong>{t('ollamaLibrary')}</strong>
-          <a href="https://ollama.com/library" target="_blank" rel="noopener noreferrer">
-            {t('ollamaAllModels')}
-          </a>
-        </div>
-        <div className={styles['libraryControls']}>
           <label className={styles['field']}>
-            <span className={styles['label']}>{t('ollamaSearch')}</span>
-            <input type="search" value={ollamaSearch} autoComplete="off"
-              onChange={event => { setOllamaSearch(event.currentTarget.value) }} />
-          </label>
-          <label className={styles['field']}>
-            <span className={styles['label']}>{t('ollamaFilter')}</span>
-            <select value={ollamaView}
-              onChange={event => { setOllamaView(event.currentTarget.value as 'suggested' | 'installed') }}>
-              <option value="suggested">{t('ollamaSuggested')}</option>
-              <option value="installed">{t('ollamaInstalled')}</option>
-            </select>
-          </label>
-        </div>
-        <div className={styles['libraryGrid']}>
-          {visibleOllamaEntries.length === 0 ? <p className={styles['muted']}>{t('ollamaNoMatches')}</p>
-            : visibleOllamaEntries.map(entry => (
-              <div key={entry.id} className={styles['libraryCard']}>
-                <div className={styles['libraryDetails']}>
-                  <strong>{entry.name}</strong>
-                  <span>{entry.tag}</span>
-                  {entry.installed ? <span>{t('ollamaExisting')}</span> : null}
-                </div>
-                <button type="button" className={styles['secondary']}
-                  disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
-                  onClick={() => { void run(() => client.install(entry.id), 'installing') }}>
-                  {entry.installed ? t('connectOllama') : t('ollamaPull')} · {entry.tag}
-                </button>
-              </div>
-            ))}
-        </div>
-      </section>
-      </details>
-      </div>
-      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'runtime'}>
-      {selected === undefined ? null : (
-        <div className={styles['facts']}>
-          {selected.quantization !== undefined && <span><b>{t('studioQuantization')}:</b> {selected.quantization}</span>}
-          {selected.parameterSize !== undefined && <span><b>{t('studioParameters')}:</b> {selected.parameterSize}</span>}
-          {selected.capabilities !== undefined && <span><b>{t('studioCapabilities')}:</b> {selected.capabilities.length === 0 ? t('studioUnknown') : selected.capabilities.join(' · ')}</span>}
-          <span><b>{t('download')}:</b> {selected.backend === 'ollama' ? inOllama ? t('ollamaExisting') : t('ollamaNotDownloaded') : formatBytes(selected.sizeBytes)}</span>
-          <span><b>{t('ram')}:</b> {selected.estimatedRamBytes > 0 ? formatBytes(selected.estimatedRamBytes) : t('studioUnknown')}</span>
-          <span><b>{t('context')}:</b> {selected.contextWindow.toLocaleString()} tokens</span>
-          {selected.residentBytes !== undefined && selected.residentVramBytes !== undefined && (
-            <span><b>CPU / GPU (Ollama):</b> {formatBytes(selected.residentBytes - selected.residentVramBytes)} / {formatBytes(selected.residentVramBytes)}</span>
-          )}
-          {selected.residentContextWindow !== undefined && (
-            <span><b>num_ctx:</b> {selected.residentContextWindow.toLocaleString()} tokens</span>
-          )}
-          <span><b>{t('inputBudget')}:</b> {inputBudget.toLocaleString()} tokens</span>
-          <span><b>{t('outputBudget')}:</b> {outputBudget.toLocaleString()} tokens</span>
-        </div>
-      )}
-
-      {selected?.backend === 'ollama' ? (
-        <>
-          <label className={styles['field']}>
-            <span className={styles['label']}>{t('thinking')}</span>
+            <span className={styles['label']}>{t('model')}</span>
             <select
-              value={supportedKeys.has(thinkingKey) ? thinkingKey : 'default'}
-              disabled={busy || modes.length === 0}
-              onChange={event => {
-                const key = event.currentTarget.value
-                const value = key === 'default' ? null
-                  : key === 'boolean:true' ? true
-                    : key === 'boolean:false' ? false : key.slice('level:'.length)
-                void run(() => client.setThinking(value))
+              value={selected?.id ?? ''}
+              disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
+              onChange={(event) => {
+                const modelId = event.currentTarget.value
+                setConfirmUninstall(false)
+                setConfirmOllamaDelete(false)
+                void run(() => client.setDefaultModel(modelId))
               }}
             >
-              <option value="default">{t('thinkingDefault')}</option>
-              {modes.map(value => (
-                <option key={String(value)} value={typeof value === 'boolean'
-                  ? `boolean:${String(value)}` : `level:${value}`}>
-                  {value === true ? t('thinkingOn') : value === false ? t('thinkingOff') : value}
+              {snapshot.catalog.map(model => (
+                <option key={model.id} value={model.id}>
+                  {model.displayName}{model.recommended ? ` · ${t('recommended')}` : ''}
                 </option>
               ))}
             </select>
           </label>
-          <p className={styles['muted']}>
-            {modes.length === 0 ? t('thinkingUnavailable') : t('thinkingDetected')}
-          </p>
-          {selected.nativeContextWindow !== undefined ? (
-            <p className={styles['muted']}>{t('nativeContext')}: {selected.nativeContextWindow.toLocaleString()} tokens</p>
-          ) : null}
-          <p className={styles['muted']}>{t('ollamaLiteMode')}</p>
-        </>
-      ) : null}
+        </div>
+        <label className={styles['field']}>
+          <span className={styles['label']}>{t('mode')}</span>
+          <select
+            value={snapshot.mode}
+            disabled={busy}
+            onChange={(event) => {
+              void run(() => client.setMode(event.currentTarget.value as PhoenixLocalModelMode))
+            }}
+          >
+            <option value="off">{t('modeOff')}</option>
+            <option value="on-demand">{t('modeOnDemand')}</option>
+            <option value="always-on">{t('modeAlwaysOn')}</option>
+          </select>
+        </label>
+
+      </div>
+      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'explore'}>
+        {client.searchLibrary !== undefined && <LocalLibraryExplorer {...(client.strataMaintenance ? { maintenance: client.strataMaintenance } : {})} {...(client.strataMaintenanceState ? { maintenanceState: client.strataMaintenanceState } : {})} search={client.searchLibrary} install={(id) => { void run(() => client.install(id), 'installing') }} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)} installedIds={snapshot.ollamaInstalledModelIds ?? []} t={t} />}
+        <details className={styles['studioFallback']} open={client.searchLibrary === undefined}><summary>{t('studioQuick')}</summary>
+          <div className={styles['ollamaPicker']}>
+            <label className={styles['field']}>
+              <span className={styles['label']}>{t('ollamaTag')}</span>
+              <input type="text" value={ollamaTag} autoComplete="off"
+                placeholder="gemma4:e2b"
+                disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
+                onChange={(event) => { setOllamaTag(event.currentTarget.value) }} />
+            </label>
+            <button type="button" className={styles['secondary']}
+              disabled={busy || !/^[a-zA-Z0-9][a-zA-Z0-9._/:-]{0,159}$/u.test(ollamaTag.trim())}
+              onClick={() => {
+                const tag = ollamaTag.trim()
+                void run(() => client.install(`ollama:${tag}`), 'installing')
+              }}>{t('ollamaPull')}</button>
+            <button type="button" className={styles['secondary']} disabled={busy}
+              onClick={() => { void refresh() }}>{t('ollamaRefresh')}</button>
+          </div>
+          <p className={styles['muted']}>{t('ollamaTagHint')}</p>
+          <section className={styles['library']} aria-label={t('ollamaLibrary')}>
+            <div className={styles['libraryHeading']}>
+              <strong>{t('ollamaLibrary')}</strong>
+              <a href="https://ollama.com/library" target="_blank" rel="noopener noreferrer">
+                {t('ollamaAllModels')}
+              </a>
+            </div>
+            <div className={styles['libraryControls']}>
+              <label className={styles['field']}>
+                <span className={styles['label']}>{t('ollamaSearch')}</span>
+                <input type="search" value={ollamaSearch} autoComplete="off"
+                  onChange={(event) => { setOllamaSearch(event.currentTarget.value) }} />
+              </label>
+              <label className={styles['field']}>
+                <span className={styles['label']}>{t('ollamaFilter')}</span>
+                <select value={ollamaView}
+                  onChange={(event) => { setOllamaView(event.currentTarget.value as 'suggested' | 'installed') }}>
+                  <option value="suggested">{t('ollamaSuggested')}</option>
+                  <option value="installed">{t('ollamaInstalled')}</option>
+                </select>
+              </label>
+            </div>
+            <div className={styles['libraryGrid']}>
+              {visibleOllamaEntries.length === 0 ? <p className={styles['muted']}>{t('ollamaNoMatches')}</p>
+                : visibleOllamaEntries.map(entry => (
+                  <div key={entry.id} className={styles['libraryCard']}>
+                    <div className={styles['libraryDetails']}>
+                      <strong>{entry.name}</strong>
+                      <span>{entry.tag}</span>
+                      {entry.installed ? <span>{t('ollamaExisting')}</span> : null}
+                    </div>
+                    <button type="button" className={styles['secondary']}
+                      disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
+                      onClick={() => { void run(() => client.install(entry.id), 'installing') }}>
+                      {entry.installed ? t('connectOllama') : t('ollamaPull')} · {entry.tag}
+                    </button>
+                  </div>
+                ))}
+            </div>
+          </section>
+        </details>
+      </div>
+      <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'runtime'}>
+        {selected === undefined ? null : (
+          <div className={styles['facts']}>
+            {selected.quantization !== undefined && <span><b>{t('studioQuantization')}:</b> {selected.quantization}</span>}
+            {selected.parameterSize !== undefined && <span><b>{t('studioParameters')}:</b> {selected.parameterSize}</span>}
+            {selected.capabilities !== undefined && <span><b>{t('studioCapabilities')}:</b> {selected.capabilities.length === 0 ? t('studioUnknown') : selected.capabilities.join(' · ')}</span>}
+            <span><b>{t('download')}:</b> {selected.backend === 'ollama' ? inOllama ? t('ollamaExisting') : t('ollamaNotDownloaded') : formatBytes(selected.sizeBytes)}</span>
+            <span><b>{t('ram')}:</b> {selected.estimatedRamBytes > 0 ? formatBytes(selected.estimatedRamBytes) : t('studioUnknown')}</span>
+            <span><b>{t('context')}:</b> {selected.contextWindow.toLocaleString()} tokens</span>
+            {selected.residentBytes !== undefined && selected.residentVramBytes !== undefined && (
+              <span><b>CPU / GPU (Ollama):</b>{' '}
+                {formatBytes(selected.residentBytes - selected.residentVramBytes)}{' / '}
+                {formatBytes(selected.residentVramBytes)}</span>
+            )}
+            {selected.residentContextWindow !== undefined && (
+              <span><b>num_ctx:</b> {selected.residentContextWindow.toLocaleString()} tokens</span>
+            )}
+            <span><b>{t('inputBudget')}:</b> {inputBudget.toLocaleString()} tokens</span>
+            <span><b>{t('outputBudget')}:</b> {outputBudget.toLocaleString()} tokens</span>
+          </div>
+        )}
+
+        {selected?.backend === 'ollama' ? (
+          <>
+            {client.setContextPreference !== undefined && selected.nativeContextWindow !== undefined && (
+              <>
+                <label className={styles['field']}>
+                  <span className={styles['label']}>{t('contextPreference')}</span>
+                  <select value={String(snapshot.contextPreferences?.[selected.id] ?? 'max')}
+                    disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
+                    onChange={(event) => {
+                      const raw = event.currentTarget.value
+                      const preference = raw === 'auto' || raw === 'max' ? raw : Number(raw)
+                      const change = client.setContextPreference
+                      if (change !== undefined) void run(() => change(selected.id, preference))
+                    }}>
+                    <option value="auto">{t('contextAuto')}</option>
+                    {[4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152]
+                      .filter(tokens => tokens <= (selected.nativeContextWindow ?? 0)).map(tokens => (
+                        <option key={tokens} value={String(tokens)}>{tokens.toLocaleString()} tokens</option>
+                      ))}
+                    <option value="max">{t('contextMax')} · {selected.nativeContextWindow.toLocaleString()} tokens</option>
+                  </select>
+                </label>
+                <p className={styles['muted']}>{t('contextSafety')}</p>
+              </>
+            )}
+            {client.recalibrateContext !== undefined && (
+              <div className={styles['studioMetric']}>
+                <strong>{t('contextCalibration')}</strong>
+                {snapshot.calibratingContext ? <span>{t('contextCalibrating')}</span> : snapshot.contextCalibration === undefined ? <span>{t('contextCalibrationPending')}</span> : <>
+                  <span>{t('contextMeasured')}: {snapshot.contextCalibration.maxAllocated.toLocaleString()} tokens</span>
+                  <span>{t('contextSafe')}: {snapshot.contextCalibration.safeContext.toLocaleString()} tokens</span>
+                  <span>{new Date(snapshot.contextCalibration.checkedAt).toLocaleString()}</span>
+                  {snapshot.contextCalibration.workingProbe?.status === 'passed' ? <>
+                    <span>{t('contextFunctionalMinimum')}: {snapshot.contextCalibration.workingProbe.context.toLocaleString()} tokens</span>
+                    <span>{t('contextFunctionalInput')}: {snapshot.contextCalibration.workingProbe.inputTokens.toLocaleString()} tokens</span>
+                  </> : <span>{t('contextAllocationOnly')}</span>}
+                  <span>{t(snapshot.contextCalibration.stopReason === 'other-resident' ? 'contextOtherResident'
+                    : snapshot.contextCalibration.stopReason === 'memory' ? 'contextMemoryLimited'
+                      : snapshot.contextCalibration.stopReason === 'budget' ? 'contextBudgetLimited'
+                        : snapshot.contextCalibration.stopReason === 'native' ? 'contextNativeReached' : 'contextUnverified')}</span>
+                  {snapshot.contextCalibration.tools?.status === 'attempted' && <span>{t('toolCalibrationPending')}</span>}
+                  {snapshot.contextCalibration.tools !== undefined && snapshot.contextCalibration.tools.status !== 'attempted' && <>
+                    <span>{t('toolCalibrationMeasured')}: {snapshot.contextCalibration.tools.maxTools.toLocaleString()}</span>
+                    <span>{t('toolCalibrationSynthetic')}</span>
+                    {snapshot.contextCalibration.tools.levels.map(level => <span key={level.count}>
+                      {level.count}: {level.passed}/{level.total}{' · '}
+                      {level.promptTokens.toLocaleString()} tokens · {(level.elapsedMs / 1000).toFixed(1)}s
+                    </span>)}
+                  </>}
+                </>}
+                <button type="button" className={styles['secondary']} disabled={busy || snapshot.calibratingContext === true || TRANSIENT_PHASES.has(snapshot.phase) || !snapshot.installedModelIds.includes(selected.id)}
+                  onClick={() => { const recalibrate = client.recalibrateContext; if (recalibrate !== undefined) void run(() => recalibrate(selected.id)) }}>{t('contextRecalibrate')}</button>
+              </div>
+            )}
+            <label className={styles['field']}>
+              <span className={styles['label']}>{t('thinking')}</span>
+              <select
+                value={supportedKeys.has(thinkingKey) ? thinkingKey : 'default'}
+                disabled={busy || modes.length === 0}
+                onChange={(event) => {
+                  const key = event.currentTarget.value
+                  const value = key === 'default' ? null
+                    : key === 'boolean:true' ? true
+                      : key === 'boolean:false' ? false : key.slice('level:'.length)
+                  void run(() => client.setThinking(value))
+                }}
+              >
+                <option value="default">{t('thinkingDefault')}</option>
+                {modes.map(value => (
+                  <option key={String(value)} value={typeof value === 'boolean'
+                    ? `boolean:${String(value)}` : `level:${value}`}>
+                    {value === true ? t('thinkingOn') : value === false ? t('thinkingOff') : value}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className={styles['muted']}>
+              {modes.length === 0 ? t('thinkingUnavailable') : t('thinkingDetected')}
+            </p>
+            {selected.nativeContextWindow !== undefined ? (
+              <p className={styles['muted']}>{t('nativeContext')}: {selected.nativeContextWindow.toLocaleString()} tokens</p>
+            ) : null}
+            <p className={styles['muted']}>{t('ollamaLiteMode')}</p>
+          </>
+        ) : null}
 
       </div>
 
@@ -577,7 +686,8 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
             <button type="button" className={styles['danger']} disabled={busy}
               onClick={() => {
                 setConfirmOllamaDelete(false)
-                if (client.removeFromOllama !== undefined) void run(() => client.removeFromOllama!(selected.id))
+                const remove = client.removeFromOllama?.bind(client)
+                if (remove !== undefined) void run(() => remove(selected.id))
               }}>{t('ollamaDeleteConfirm')}</button>
           </div>
         </div>

@@ -1,6 +1,12 @@
 import type { Scene3D, Scene3DAnimation, Scene3DNode } from './Scene3DView.tsx'
 
-/** Sample declarative animation without user-provided scripts or remote resources. */
+/**
+ * Sample declarative animation without user-provided scripts or remote resources.
+ * @param scene - Base scene whose named nodes are targeted by the clip.
+ * @param clip - Tracks and keyframes that define the animated transforms.
+ * @param elapsed - Time since playback began, in seconds.
+ * @returns Scene with sampled transforms; untargeted nodes keep their original values.
+ */
 export function poseScene3D(scene: Scene3D, clip: Scene3DAnimation, elapsed: number): Scene3D {
   const time = clip.loop ? ((elapsed % clip.duration) + clip.duration) % clip.duration
     : Math.max(0, Math.min(clip.duration, elapsed))
@@ -13,9 +19,10 @@ export function poseScene3D(scene: Scene3D, clip: Scene3DAnimation, elapsed: num
     if (time <= first.time) after = first
     else if (time >= last.time) before = last
     else for (let i = 1; i < keys.length; i++) {
-      const next = keys[i]!
-      if (time <= next.time) {
-        before = keys[i - 1]!
+      const next = keys[i]
+      const previous = keys[i - 1]
+      if (next !== undefined && previous !== undefined && time <= next.time) {
+        before = previous
         after = next
         break
       }
