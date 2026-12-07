@@ -39,7 +39,8 @@ describe('local virtual document requests', () => {
   it('discards output if physical admission changes in flight', async () => {
     let contextWindow = model.contextWindow
     vi.stubGlobal('fetch', vi.fn(async (_url: URL, options: RequestInit) => {
-      expect(JSON.parse(String(options.body))).toMatchObject({ think: false })
+      if (typeof options.body !== 'string') throw new Error('Expected JSON request')
+      expect(JSON.parse(options.body)).toMatchObject({ think: false })
       contextWindow = 2048
       return Response.json(null)
     }))
@@ -63,7 +64,8 @@ describe('local virtual document requests', () => {
 
   it('reduces accumulated evidence before final synthesis', async () => {
     const fetcher = vi.fn(async (_url: URL, options: RequestInit) => {
-      const { messages } = JSON.parse(String(options.body)) as { messages: Array<{ content: string }> }
+      if (typeof options.body !== 'string') throw new Error('Expected JSON request')
+      const { messages } = JSON.parse(options.body) as { messages: Array<{ content: string }> }
       const content = messages[0]?.content.includes('Extract only evidence') ? 'Evidence '.repeat(100) : 'Concise evidence.'
       expect(Buffer.byteLength(JSON.stringify(messages))).toBeLessThan(4096)
       return Response.json({ done: true, done_reason: 'stop', prompt_eval_count: 120, eval_count: 100, message: { content } })

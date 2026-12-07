@@ -11,8 +11,8 @@ interface DocumentRequest { document: string; question: string }
  */
 export function parseLocalDocument(body: Uint8Array | undefined): DocumentRequest {
   const invalid = new NativeOllamaChatError('Se requieren document y question como texto.', 400, 'invalid_virtual_document')
-  let value: Partial<DocumentRequest> | undefined
-  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as Partial<DocumentRequest> }
+  let value: Partial<DocumentRequest> | null
+  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as Partial<DocumentRequest> | null }
   catch { throw invalid }
   if (typeof value?.document !== 'string' || value.document.length === 0 || !value.document.isWellFormed()
     || typeof value.question !== 'string' || value.question.trim().length === 0 || !value.question.isWellFormed()) throw invalid
