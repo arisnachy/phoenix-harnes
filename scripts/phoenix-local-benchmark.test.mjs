@@ -9,14 +9,15 @@ function jsonResponse(data, {status = 200, headers = {}} = {}) {
   })
 }
 
-function streamResponse({text = 'Blue sky', tokens = 10, promptTokens = 25, decodeTokensPerSecond, headers = {}} = {}) {
+function streamResponse({text = 'Blue sky', tokens = 10, promptTokens = 25, decodeTokensPerSecond, headers = {}, done = true, finishReason} = {}) {
   const encoder = new TextEncoder()
   const body = encoder.encode([
     ': keepalive\r\n\r\n',
     'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}\r\n\r\n',
     `data: {"choices":[{"delta":{"content":${JSON.stringify(text)}}}]}\r\n\r\n`,
     `data: {"choices":[],"usage":{"completion_tokens":${tokens},"prompt_tokens":${promptTokens}}${decodeTokensPerSecond === undefined ? '' : `,"timings":{"predicted_per_second":${decodeTokensPerSecond}}`}}\r\n\r\n`,
-    'data: [DONE]\r\n\r\n',
+    ...(finishReason === undefined ? [] : [`data: {"choices":[{"finish_reason":${JSON.stringify(finishReason)}}]}\r\n\r\n`]),
+    ...(done ? ['data: [DONE]\r\n\r\n'] : []),
   ].join(''))
   const splitA = Math.min(19, body.byteLength)
   const splitB = Math.min(103, body.byteLength)
@@ -112,6 +113,21 @@ test('repeated short and long SSE chats measure TTFT and optional backend decode
   assert.equal(longText.match(/PL-817/g).length, 1)
   assert.equal(longText.match(/MD-264/g).length, 1)
   assert.equal(longText.match(/FN-593/g).length, 1)
+})
+
+test('context evidence requires a completed stream, not just the three codes', async () => {
+  const endings = [{done: false}, {finishReason: 'length'}, {done: false, finishReason: 'stop'}]
+  const result = await benchmarkLocal({
+    baseURL: 'http://127.0.0.1:8080/v1', model: 'test-model', repeats: 3,
+    fetcher: async (_url, options) => {
+      const body = JSON.parse(options.body)
+      if (!body.stream) return jsonResponse({choices: []})
+      if (body.messages[0].content.length < 1000) return streamResponse()
+      return streamResponse({text: 'PL-817 | MD-264 | FN-593', ...endings.shift()})
+    },
+  })
+  assert.deepEqual(result.longChat.samples.map(sample => sample.contextEvidence), [false, false, true])
+  assert.deepEqual(result.longChat.summary.contextEvidence, {passed: 1, attempted: 3})
 })
 
 test('tool probe remains synthetic and does not execute the named tool', async () => {

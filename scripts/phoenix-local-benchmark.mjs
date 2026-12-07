@@ -62,14 +62,25 @@ async function readCompletionStream(response, started) {
   let promptTokens = null
   let visibleText = ''
   let decodeTokensPerSecond = null
+  let reportedDone = false
+  let reportedStop = false
+  let reportedFailure = false
 
   const dispatch = () => {
     if (pendingData.length === 0) return
     const data = pendingData.join('\n')
     pendingData = []
-    if (data.length === 0 || data === '[DONE]') return
+    if (data.length === 0) return
+    if (data === '[DONE]') { reportedDone = true; return }
     let event
     try { event = JSON.parse(data) } catch { throw new Error('Invalid local SSE event') }
+    if (event?.error != null) reportedFailure = true
+    if (Array.isArray(event?.choices)) {
+      for (const choice of event.choices) {
+        if (choice?.finish_reason === 'stop') reportedStop = true
+        else if (choice?.finish_reason != null) reportedFailure = true
+      }
+    }
     const delta = visibleDelta(event)
     if (delta.length > 0) {
       ttftMs ??= performance.now() - started
@@ -115,7 +126,8 @@ async function readCompletionStream(response, started) {
     reader.releaseLock()
   }
 
-  return {ttftMs, outputTokens, promptTokens, visibleText, decodeTokensPerSecond}
+  return {ttftMs, outputTokens, promptTokens, visibleText, decodeTokensPerSecond,
+    completedNormally: (reportedDone || reportedStop) && !reportedFailure}
 }
 
 async function backendDecodeMetric({base, response, fetcher, requestStartedAtMs}) {
@@ -263,7 +275,7 @@ export async function benchmarkLocal({baseURL, model, apiKey, fetcher = fetch, r
         ttftMs: completion.ttftMs === null ? null : Math.round(completion.ttftMs * 10) / 10,
         outputTokens: count,
         promptTokens: completion.promptTokens,
-        ...(checkContext ? {contextEvidence: hasLongContextEvidence(completion.visibleText)} : {}),
+        ...(checkContext ? {contextEvidence: completion.completedNormally && hasLongContextEvidence(completion.visibleText)} : {}),
         endToEndTokensPerSecond: count !== null && elapsedMs > 0 ? Math.round(count * 10_000 / elapsedMs) / 10 : null,
         decodeTokensPerSecond: completion.decodeTokensPerSecond
           ?? (backendMetric?.source === 'response-header' ? backendMetric.value : null),
