@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { JsonProactivityStore, MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
+import { JsonProactivityStore, MemoryProactivityStore, ProactivityDeferredError, ProactivityEngine } from '../src/proactivity-engine.ts'
 import { createFinixDelegateTool } from '../src/proactivity-tools.ts'
 import { parseFinixChat } from '../src/proactivity-rpc-input.ts'
 import { finixConversationContext, installProactivityRuntime } from '../src/proactivity-runtime.ts'
@@ -293,6 +293,56 @@ it.each([
     finishScan.resolve(undefined)
     dispose()
   }
+})
+
+it('wakes due Finix background work only when its originating session becomes idle', async () => {
+  let busy = true
+  const attempted = Promise.withResolvers<void>()
+  const execute = vi.fn(async () => {
+    attempted.resolve()
+    if (busy) throw new ProactivityDeferredError('origin is busy')
+    return { summary: 'Resultado sintético' }
+  })
+  const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute })
+  const task = await engine.create({
+    targetAgentId: 'origin', instruction: 'Revisar notas sintéticas.', title: 'Notas',
+    runAt: new Date(Date.now() - 1000).toISOString(), createdBy: 'user', delivery: 'work',
+    executionPolicy: 'companion-local',
+  })
+  type Status = (value: { agent: { id: string }; status: 'running' | 'idle' }) => void
+  let statusChanged: Status | undefined
+  const detach = vi.fn()
+  const ctx = {
+    get: () => undefined,
+    on: (event: string, handler: Status) => {
+      if (event === 'agent/status') {
+        statusChanged = handler
+        return () => { statusChanged = undefined; detach() }
+      }
+      return () => {}
+    },
+    logger: { warn: () => {} },
+  } as never
+  const dispose = installProactivityRuntime(ctx, engine, 3_600_000)
+  try {
+    await attempted.promise
+    await vi.waitFor(async () => {
+      expect(await engine.get(task.id)).toMatchObject({ status: 'scheduled', history: [] })
+    }, { timeout: 200, interval: 5 })
+    busy = false
+    statusChanged?.({ agent: { id: 'another' }, status: 'idle' })
+    statusChanged?.({ agent: { id: 'origin' }, status: 'running' })
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(execute).toHaveBeenCalledOnce()
+    statusChanged?.({ agent: { id: 'origin' }, status: 'idle' })
+    await vi.waitFor(async () => {
+      expect(await engine.get(task.id)).toMatchObject({ status: 'completed', history: [{ status: 'completed' }] })
+    }, { timeout: 200, interval: 5 })
+    expect(execute).toHaveBeenCalledTimes(2)
+  } finally {
+    dispose()
+  }
+  expect(detach).toHaveBeenCalledOnce()
 })
 
 it('admits concurrent browser retries as one Finix message without merging sessions or schedules', async () => {

@@ -867,6 +867,21 @@ export class ProactivityEngine {
       .map(cloneTask)
   }
 
+  /**
+   * Check loaded background work when its exact originating Agent turns idle.
+   * A running entry also counts because the idle event can precede the durable
+   * reset of a deferred occurrence from running to scheduled.
+   * @param targetAgentId - The live Agent's session identity.
+   * @param nowMs - Current Host clock.
+   * @returns Whether a coalesced wake can advance pending Finix work.
+   */
+  hasDueTargetedFinixWork(targetAgentId: string, nowMs = Date.now()): boolean {
+    return this.state?.tasks.some(task => task.executionPolicy === 'companion-local'
+      && task.targetAgentId === targetAgentId && task.finixRequestText === undefined
+      && (task.status === 'scheduled' || task.status === 'running')
+      && Date.parse(task.nextRunAt) - (task.prepareLeadMs ?? 0) <= nowMs) ?? false
+  }
+
   private async setStatus(id: string, status: 'paused' | 'cancelled' | 'scheduled'): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
