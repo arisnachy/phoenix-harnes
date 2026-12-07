@@ -561,6 +561,39 @@ describe('LocalModelRuntimeManager', () => {
     expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(12288)
   })
 
+  it('does not reload a cold model repeatedly after a physical memory abort', async () => {
+    const tag = 'fixture:cold-pressure-cooldown'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const initial = { tag, sizeBytes: 5_780_090_581, estimatedRamBytes: 7_000_000_000,
+      contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512 }
+    dependencies.inspectOllamaModel = async () => initial
+    const warm = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['warmOllamaContext']>>(async () => {
+      throw new LocalModelRuntimeFault('context-recovery-memory-pressure', 'Physical RAM reserve reached')
+    })
+    dependencies.warmOllamaContext = warm
+    vi.mocked(dependencies.freeMemoryBytes).mockReturnValue(8_063_954_944)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    try {
+      const signal = new AbortController().signal
+      expect(await manager.negotiateOllamaContext?.(id, 8192, signal)).toMatchObject({
+        status: 'blocked', reason: 'context-recovery-memory-pressure',
+      })
+      expect(await manager.negotiateOllamaContext?.(id, 8192, signal)).toMatchObject({
+        status: 'blocked', reason: 'context-recovery-memory-pressure',
+      })
+      expect(warm).toHaveBeenCalledTimes(1)
+      vi.mocked(dependencies.freeMemoryBytes).mockReturnValue(9_200_000_000)
+      warm.mockResolvedValueOnce({ ...initial, contextWindow: 8192, residentContextWindow: 8192, residentBytes: 6_000_000_000 })
+      expect(await manager.negotiateOllamaContext?.(id, 8192, signal)).toMatchObject({
+        status: 'confirmed', reason: 'resident-verified',
+      })
+      expect(warm).toHaveBeenCalledTimes(2)
+    } finally {
+      await manager.dispose()
+    }
+  })
+
   it('publishes a verified smaller resident allocation without claiming the larger request succeeded', async () => {
     const tag = 'fixture:partial-resident-recovery'
     const id = 'ollama:' + tag
