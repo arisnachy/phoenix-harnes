@@ -68,6 +68,22 @@ beforeEach(() => {
 })
 
 describe('PiAiAdapter provider routing', () => {
+  it('does not reject a cloud request solely because its estimated input exceeds the catalog budget', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const adapter = adapterOf({ deepseek: {
+      api: 'openai-completions', baseURL: server.url,
+      models: [{ id: 'deepseek-v4-flash', contextWindow: 200_000, maxTokens: 4096 }],
+    } })
+    const current = createUserMessage({ content: [{ type: 'text', text: 'router status' }], source: { kind: 'user' } })
+    const chunks = []
+    for await (const chunk of adapter.stream({
+      provider: 'deepseek', model: 'deepseek-v4-flash',
+      system: 'x'.repeat(858_708), messages: [current],
+    })) chunks.push(chunk)
+    expect(server.paths).toEqual(['/chat/completions'])
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'hello' } }))
+  })
+
   it('rejects oversized instructions without discarding tools and retains reply room on a fitting local turn', async () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = new Context()
