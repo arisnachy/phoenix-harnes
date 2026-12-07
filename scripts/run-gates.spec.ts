@@ -78,6 +78,30 @@ describe('gate graph validation', () => {
     await expect(runGates(subject, subject.length, execute)).resolves.toHaveLength(subject.length)
   })
 
+  it.each(['ci-primary', 'ci-linux-primary', 'ci-static', 'doc-sync', 'check-all'] as const)(
+    'separates editorial warnings from functional merge gates in %s',
+    (mode) => {
+      const gates = withPnpmEntrypoint(() => gatesForMode(mode))
+      const advisory = mode !== 'doc-sync' && mode !== 'check-all'
+      const expected = ['export-jsdoc', 'markdown-wrap', 'translation-pairing']
+      expect(gates.filter(item => item.allowFailure === true).map(item => item.id).sort())
+        .toEqual(advisory ? expected : [])
+      for (const id of expected) {
+        expect(gates.find(item => item.id === id)?.allowFailure).toBe(advisory)
+      }
+      for (const id of ['cordis-catalog', 'scoped-events', 'tool-catalog', 'config-catalog', 'persistence-catalog', 'type-equivalence', 'translation-prompt']) {
+        const subject = gates.find(item => item.id === id)
+        expect(subject).toBeDefined()
+        expect(subject?.allowFailure).not.toBe(true)
+      }
+      if (advisory) {
+        for (const item of gates) {
+          for (const id of expected) expect(item.needs ?? []).not.toContain(id)
+        }
+      }
+    },
+  )
+
   it('keeps the public repository link policy in the documentation gate', () => {
     const ids = withPnpmEntrypoint(() => gatesForMode('doc-sync').map(subject => subject.id))
 
