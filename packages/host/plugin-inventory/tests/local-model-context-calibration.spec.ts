@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { admitCalibratedContext, highestAffordableContext, isContextCalibration,
-  needsContextCalibration, runContextCalibration, runFunctionalContextProbe } from '../src/local-model/context-calibration.js'
+  needsContextCalibration, restoreCalibratedResidency, runContextCalibration, runFunctionalContextProbe } from '../src/local-model/context-calibration.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -179,5 +179,42 @@ describe('measured local context calibration', () => {
   it('rejects invented persisted capacities', () => {
     expect(isContextCalibration({ key: 'a'.repeat(64), nativeContext: 262144, maxAllocated: 262144, safeContext: 262144,
       samples: [], stopReason: 'native', checkedAt: '2026-12-05T00:00:00Z' })).toBe(false)
+  })
+})
+
+describe('post-diagnostic residency recovery', () => {
+  const profile = { key: 'a'.repeat(64), nativeContext: 262144, maxAllocated: 69632, safeContext: 69632,
+    samples: [
+      { context: 8192, bytes: 5.5 * GiB, vramBytes: 0, freeRam: 4 * GiB },
+      { context: 69632, bytes: 7 * GiB, vramBytes: 0, freeRam: 2.5 * GiB },
+    ], stopReason: 'memory' as const, checkedAt: new Date().toISOString() }
+  function fixture(free: number, foreign = false) {
+    let current = 8192
+    const load = vi.fn(async (_tag: string, target: number) => { current = target; return true })
+    const io = { load, freeMemory: () => free, totalMemory: () => 16 * GiB,
+      residency: async () => new Map([[foreign ? 'other:latest' : model.ollamaModel, {
+        residentContextWindow: current, residentBytes: (current === 8192 ? 5.5 : 7) * GiB, residentVramBytes: 0,
+      }]]) }
+    return io
+  }
+  it('restores the measured 69632 allocation after a smaller functional test', async () => {
+    const io = fixture(4.5 * GiB)
+    expect(await restoreCalibratedResidency(model, profile, new AbortController().signal, io)).toBe(true)
+    expect(io.load).toHaveBeenCalledWith(model.ollamaModel, 69632, expect.any(AbortSignal))
+  })
+  it('does not bypass RAM reserve or evict an unrelated resident', async () => {
+    for (const io of [fixture(2.1 * GiB), fixture(8 * GiB, true)]) {
+      expect(await restoreCalibratedResidency(model, profile, new AbortController().signal, io)).toBe(false)
+      expect(io.load).not.toHaveBeenCalled()
+    }
+  })
+  it('respects cancellation and explicit smaller preference', async () => {
+    const io = fixture(8 * GiB)
+    const controller = new AbortController()
+    controller.abort()
+    expect(await restoreCalibratedResidency(model, profile, controller.signal, io)).toBe(false)
+    expect(await restoreCalibratedResidency({ ...model, preferredContextWindow: 32768 }, profile,
+      new AbortController().signal, io)).toBe(false)
+    expect(io.load).not.toHaveBeenCalled()
   })
 })

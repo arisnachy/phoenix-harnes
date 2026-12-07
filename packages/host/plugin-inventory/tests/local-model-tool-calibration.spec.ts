@@ -33,3 +33,16 @@ describe('synthetic local tool capacity', () => {
     expect(isToolCalibration({ ...result, maxTools: 64 })).toBe(false)
   })
 })
+
+it('does not shrink an already resident 69632-token allocation for tool diagnostics', async () => {
+  const large = { ...profile, maxAllocated: 69632, safeContext: 69632,
+    samples: [{ context: 69632, bytes: 7 * GiB, vramBytes: 0, freeRam: 3 * GiB }] }
+  const call = vi.fn(async () => ({ done: true, prompt_eval_count: 500, message: { content: 'not a call' } }))
+  await runToolCalibration(model, large, new AbortController().signal, {
+    freeMemory: () => 3 * GiB, residency: async () => new Map([[model.ollamaModel, {
+      residentBytes: 7 * GiB, residentVramBytes: 0, residentContextWindow: 69632,
+    }]]), call,
+  })
+  expect(call).toHaveBeenCalledTimes(4)
+  expect(call).toHaveBeenCalledWith(model.ollamaModel, 69632, expect.any(String), expect.any(Array), expect.any(AbortSignal))
+})
