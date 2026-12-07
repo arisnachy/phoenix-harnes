@@ -188,6 +188,38 @@ describe('PiAiAdapter provider routing', () => {
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'hello' } }))
   }, 20_000)
 
+  it('does not reject a fitting local turn when a larger synthetic working floor is unavailable', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const initial = { selectedModelId: 'qwen-9b', contextWindow: 4096, maxTokens: 512,
+      recoveryContextWindow: 262144, minimumWorkingContext: 12288 }
+    const negotiate = vi.fn(async () => ({ ...initial, contextNegotiation: {
+      status: 'blocked' as const, reason: 'context-recovery-admission', requested: 4096, freeRamBytes: 7287525376,
+    } }))
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ 'phoenix-local': {
+        api: 'openai-completions', baseURL: server.url,
+        headers: { Authorization: 'Bearer phoenix-local' },
+        compat: { maxTokensField: 'max_tokens', supportsStore: false },
+        models: [{ id: 'phoenix-local', contextWindow: 4096, maxTokens: 512 }],
+      } }),
+      resolveApiKey: () => Promise.resolve(undefined), resolveLocalModel: async () => initial,
+      negotiateLocalContext: negotiate, auth: memoryAuth(),
+    })
+    const current = createUserMessage({ content: [{ type: 'text', text: '¿Qué día es hoy?' }], source: { kind: 'user' } })
+    const system = 'Use current runtime evidence and preserve authorization.'
+    const request = markAgentLoopRequest({ provider: 'phoenix-local', model: 'phoenix-local',
+      system, messages: [current], tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } }],
+    })
+    const chunks = []
+    for await (const chunk of adapter.stream(request)) chunks.push(chunk)
+    expect(negotiate).toHaveBeenCalledOnce()
+    expect(negotiate).toHaveBeenCalledWith(expect.anything(), 'qwen-9b', 4096, undefined)
+    expect(server.paths).toEqual(['/chat/completions'])
+    expect(JSON.stringify(server.requests[0])).toContain(system)
+    expect(JSON.stringify(server.requests[0])).toContain('tool_search')
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: { kind: 'stop' } }))
+  }, 20_000)
+
   it('refreshes and filters the advertised catalog without removing dispatchable models', async () => {
     let providers: Record<string, LlmPiAi.PiAiProviderProfile> = { deepseek: {} }
     const refreshModels = vi.fn(async (provider: string): Promise<readonly string[]> => {
