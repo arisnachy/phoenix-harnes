@@ -85,8 +85,16 @@ describe('llm-pi-ai built-in route lifecycle', () => {
 
   it('streams Phoenix Local without requiring an API key', async () => {
     let authorization: string | undefined
+    let requestedModel: string | string[] | undefined
+    const selectedModelId = 'qwen3.5-2b-ollama-q4-k-m'
     localServer = createServer((request, response) => {
+      if (request.method === 'GET' && request.url === '/v1/phoenix-local/metadata') {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ selectedModelId, contextWindow: 16_384, maxTokens: 768 }))
+        return
+      }
       authorization = request.headers.authorization
+      requestedModel = request.headers['x-phoenix-local-model-id']
       response.writeHead(200, { 'content-type': 'text/event-stream' })
       for (const event of textEvents) response.write(`data: ${event}\n\n`)
       response.end()
@@ -104,6 +112,7 @@ describe('llm-pi-ai built-in route lifecycle', () => {
     expect(result.finish).toEqual({ kind: 'stop' })
     expect(result.message.content).toEqual([{ type: 'text', text: 'hello' }])
     expect(authorization).toBe(LlmPiAi.PHOENIX_LOCAL_AUTHORIZATION)
+    expect(requestedModel).toBe(selectedModelId)
   })
 
   it('uses Host capabilities for the selected qwen3.5 catalog identifier', async () => {
