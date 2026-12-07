@@ -627,6 +627,105 @@ describe('pi-ai request context conversion', () => {
     expect(readFile).toHaveBeenCalledExactlyOnceWith(original, undefined)
   })
 
+  it('limits parallel local file scans and preserves request order', async () => {
+    const data = new TextEncoder().encode('Synthetic reference text')
+    const refs = [1, 2, 3, 4, 5, 6].map(index => fileRef({
+      name: `page-${index}.txt`, bytes: data.byteLength,
+      attachmentId: AttachmentId('sha256:' + String(index).repeat(64)),
+    }))
+    const go = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    let active = 0
+    let highWater = 0
+    const store = fileStore(async ref => ({ ref, data }))
+    const read = vi.spyOn(store, 'readFileTextPage').mockImplementation(async ref => {
+      highWater = Math.max(highWater, ++active)
+      if (highWater === 2) started.resolve()
+      await go.promise
+      active--
+      return { text: 'Syntheti', startByte: 0, endByte: 8, totalBytes: ref.bytes, nextByte: 8 }
+    })
+    const result = toPiContext({
+      ...request([createUserMessage({ source: { kind: 'user' }, content: refs.map(attachment => ({ type: 'file', attachment })) })]),
+      provider: 'phoenix-local',
+    }, store, undefined, undefined, undefined, 8)
+    await started.promise
+    go.resolve()
+    const content = (await result).messages[0]?.content
+    expect(highWater).toBe(2)
+    expect(read).toHaveBeenCalledTimes(refs.length)
+    if (typeof content !== 'string') throw new Error('Expected plain text')
+    expect(Array.from(content.matchAll(/page-\d+\.txt/gu), match => match[0])).toEqual(refs.map(ref => ref.name))
+  })
+
+  it('cancels a sibling local scan and leaves the rest unread after an integrity error', async () => {
+    const data = new TextEncoder().encode('Synthetic reference text')
+    const refs = [1, 2, 3, 4].map(index => fileRef({
+      name: `page-${index}.txt`, bytes: data.byteLength,
+      attachmentId: AttachmentId('sha256:' + String(index).repeat(64)),
+    }))
+    const fail = Promise.withResolvers<never>()
+    const peerStarted = Promise.withResolvers<AbortSignal | undefined>()
+    const released = Promise.withResolvers<void>()
+    const store = fileStore(async ref => ({ ref, data }))
+    const read = vi.spyOn(store, 'readFileTextPage').mockImplementation(async (ref, _offset, _max, signal) => {
+      if (ref.name === 'page-1.txt') return fail.promise
+      if (ref.name === 'page-2.txt') {
+        peerStarted.resolve(signal)
+        await Promise.race([released.promise, new Promise<void>(resolve => {
+          if (signal?.aborted) resolve()
+          else signal?.addEventListener('abort', () => resolve(), { once: true })
+        })])
+      }
+      return { text: 'Syntheti', startByte: 0, endByte: 8, totalBytes: ref.bytes, nextByte: 8 }
+    })
+    const running = toPiContext({
+      ...request([createUserMessage({ source: { kind: 'user' }, content: refs.map(attachment => ({ type: 'file', attachment })) })]),
+      provider: 'phoenix-local',
+    }, store, undefined, undefined, undefined, 8)
+    try {
+      const siblingSignal = await peerStarted.promise
+      const badObject = new Error('Synthetic integrity check failed')
+      fail.reject(badObject)
+      await expect(running).rejects.toBe(badObject)
+      expect(siblingSignal?.aborted).toBe(true)
+      expect(read).toHaveBeenCalledTimes(2)
+    } finally {
+      released.resolve()
+    }
+  })
+
+  it('propagates caller cancellation to active local scans without starting the next file', async () => {
+    const refs = [1, 2, 3].map(index => fileRef({
+      name: `cancel-${index}.txt`, bytes: 20,
+      attachmentId: AttachmentId('sha256:' + String(index).repeat(64)),
+    }))
+    const controller = new AbortController()
+    const began = Promise.withResolvers<void>()
+    const scopeSignals: AbortSignal[] = []
+    const store = fileStore(async () => { throw new Error('Unexpected full read') })
+    const read = vi.spyOn(store, 'readFileTextPage').mockImplementation((_ref, _offset, _max, signal) => {
+      if (signal === undefined) return Promise.reject(new Error('Missing scan cancellation scope'))
+      scopeSignals.push(signal)
+      if (scopeSignals.length === 2) began.resolve()
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          try { signal.throwIfAborted() } catch (error: unknown) { reject(error) }
+        }, { once: true })
+      })
+    })
+    const running = toPiContext({
+      ...request([createUserMessage({ source: { kind: 'user' }, content: refs.map(attachment => ({ type: 'file', attachment })) })]),
+      provider: 'phoenix-local', signal: controller.signal,
+    }, store, undefined, undefined, undefined, 8)
+    await began.promise
+    const abort = new Error('Synthetic caller cancellation')
+    controller.abort(abort)
+    await expect(running).rejects.toBe(abort)
+    expect(scopeSignals.map(signal => signal.aborted)).toEqual([true, true])
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
   it('does not render a local preview with a foreign size or nonadvancing cursor', async () => {
     const data = new TextEncoder().encode('Longer synthetic attachment')
     const ref = fileRef({ bytes: data.byteLength })

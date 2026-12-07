@@ -76,6 +76,7 @@ function estimateToolsChars(tools: NonNullable<GenerateOptions['tools']>): numbe
 }
 
 const READ_ATTACHMENT_PAGE = 'read_attachment_page'
+const LOCAL_FILE_SCAN_CONCURRENCY = 2
 
 const CONTENT_BLOCKS_CHAR_CACHE = new WeakMap<object, number>()
 const CAPPED_CONTENT_BLOCKS_CHAR_CACHE = new WeakMap<object, { cap: number; local: boolean; chars: number }>()
@@ -1219,7 +1220,8 @@ async function prepareRequestFiles(
     if (!usesBoundedTextPage(ref, localPreviewCap)) requiresFull.add(ref.attachmentId)
     refs.set(ref.attachmentId, ref)
   })
-  const entries = await Promise.all([...refs.values()].map(async (ref): Promise<readonly [AttachmentId, PreparedRequestFile]> => {
+  type Entry = readonly [AttachmentId, PreparedRequestFile]
+  const prepare = async (ref: FileAttachmentRef, signal?: AbortSignal): Promise<Entry> => {
     if (!requiresFull.has(ref.attachmentId) && usesBoundedTextPage(ref, localPreviewCap)) {
       try {
         const page = await attachments.readFileTextPage(ref, 0, localPreviewCap, signal)
@@ -1232,7 +1234,33 @@ async function prepareRequestFiles(
       }
     }
     return [ref.attachmentId, { kind: 'full', stored: await attachments.readFile(ref, signal) }]
-  }))
+  }
+  const ordered = [...refs.values()]
+  if (localPreviewCap === undefined || ordered.length <= 1) {
+    return new Map(await Promise.all(ordered.map(ref => prepare(ref, signal))))
+  }
+
+  // A verified preview scans the whole object, even when it retains only a
+  // tiny window. Bound simultaneous local scans and release sibling work on
+  // failure; do not change the cloud conversion lane.
+  const batch = new AbortController()
+  const readSignal = signal === undefined ? batch.signal : AbortSignal.any([signal, batch.signal])
+  const pending = ordered.entries()
+  const entries = new Array<Entry>(ordered.length)
+  const scan = async (): Promise<void> => {
+    try {
+      for (const [index, ref] of pending) {
+        readSignal.throwIfAborted()
+        entries[index] = await prepare(ref, readSignal)
+        readSignal.throwIfAborted()
+      }
+    } catch (error: unknown) {
+      if (!readSignal.aborted) batch.abort(error)
+      readSignal.throwIfAborted()
+      throw error
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(LOCAL_FILE_SCAN_CONCURRENCY, ordered.length) }, scan))
   return new Map(entries)
 }
 
