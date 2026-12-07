@@ -18,10 +18,17 @@ export type ApiRemoteAgentResult =
   | { readonly agent: Agent }
   | { readonly error: ApiRemoteLookupError }
 
+type InspectedSession = { readonly meta: SessionHeader; readonly events: readonly SessionEvent[] }
+
 /** Resume configuration supplied by the owning Host composition. */
 export interface ApiRemoteAgentOptions {
-  /** Read the per-Agent defaults when a cold identity must resume. */
-  readonly agentOptions?: () => AgentOptions
+  /**
+   * Select cold-resume options from the inspected Host record, not request
+   * input. A deployment without session-specific policy may ignore the record.
+   * @param session - the persisted header and event log.
+   * @returns the options for the resumed Agent.
+   */
+  readonly agentOptions?: (session: InspectedSession) => AgentOptions
   /**
    * Build the Host-specific Agent-scope composition completed before
    * publication. Keyed by the resumed session itself because what a Host
@@ -34,7 +41,7 @@ export interface ApiRemoteAgentOptions {
    * @returns the Agent-scope setup to run before publication.
    */
   readonly setup?: (
-    session: { meta: SessionHeader; events: readonly SessionEvent[] },
+    session: InspectedSession,
   ) => AgentSetup | Promise<AgentSetup>
   /** A Host owner must keep the disposal capability for user-requested deletion. */
   readonly onOwnedHandle?: (handle: AgentHandle) => void
@@ -167,6 +174,7 @@ export function createApiRemoteAgentResolver(
           // awaits (composing a preset, say) does not widen the collision
           // window.
           const setup = options.setup === undefined ? undefined : await options.setup(inspected)
+          const agentOptions = options.agentOptions?.(inspected)
           const publishedSession = ctx.sessions.get(sessionId)
           const publishedAgent = ctx.agents.get(sessionId)
           if (publishedSession !== undefined
@@ -178,7 +186,7 @@ export function createApiRemoteAgentResolver(
           }
           const handle = await ctx.agents.resume({
             resumeSessionId: sessionId,
-            ...options.agentOptions === undefined ? {} : { agentOptions: options.agentOptions() },
+            ...agentOptions === undefined ? {} : { agentOptions },
             ...setup === undefined ? {} : { setup },
           })
           options.onOwnedHandle?.(handle)
