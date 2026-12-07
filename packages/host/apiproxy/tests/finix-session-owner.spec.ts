@@ -8,7 +8,7 @@ const workspaceId = WorkspaceId('finix-workspace')
 const id = SessionId('session-finix-fixture')
 const cwd = '/synthetic-finix-space'
 const header = { version: 0 as const, createdAt: 1, id, cwd }
-const local = { provider: 'phoenix-local', model: 'phoenix-local', requiredProvider: 'phoenix-local' }
+const local = { provider: 'phoenix-local', model: 'phoenix-local', requiredProvider: 'phoenix-local', preserveFollowupOnDispose: true }
 
 function setupFixture() {
   const registered = new Map<string, unknown>()
@@ -17,12 +17,12 @@ function setupFixture() {
   const handlers = {
     get: vi.fn((candidate: string) => registered.get(candidate)),
     create: vi.fn(async ({ sessionId }: { sessionId: string; setup: (ctx: Context) => unknown }) => {
-      const agent = { id: sessionId, session: { id: sessionId, header }, options: local }
+      const agent = { id: sessionId, session: { id: sessionId, header }, options: local, wakeRetainedFollowup: vi.fn() }
       registered.set(sessionId, agent)
       return { agent, dispose }
     }),
     resume: vi.fn(async ({ resumeSessionId }: { resumeSessionId: string }) => {
-      const agent = { id: resumeSessionId, session: { id: resumeSessionId, header }, options: local }
+      const agent = { id: resumeSessionId, session: { id: resumeSessionId, header }, options: local, wakeRetainedFollowup: vi.fn() }
       registered.set(resumeSessionId, agent)
       return { agent, dispose }
     }),

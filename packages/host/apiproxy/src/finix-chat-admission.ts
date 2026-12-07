@@ -7,6 +7,20 @@ import { RpcId } from './api/rpc.ts'
 /** A distinct draft was not admitted because the next turn already has input. */
 export class FinixPendingTurnError extends Error {}
 
+/** Read only an exact direct Finix message, excluding injected context.
+ * @param message - Candidate durable inbox or transcript item.
+ * @returns Its eligible text, or undefined for unrelated content.
+ */
+export function finixDirectText(message: UserMessage): string | undefined {
+  const source = message.source
+  if (source.kind !== 'user' || !('rpcId' in source) || typeof source.rpcId !== 'string'
+    || !/^finix-direct:[0-9a-f]{32}$/u.test(source.rpcId)) return
+  const block = message.content[0]
+  if (message.content.length !== 1 || block?.type !== 'text'
+    || block.text.length > 6000 || block.text.trim().length === 0) return
+  return block.text
+}
+
 function recordedAttempt(session: Session, rpcId: RpcId): UserMessage | undefined {
   const matches = (message: UserMessage): boolean => message.source.kind === 'user' && 'rpcId' in message.source && message.source.rpcId === rpcId
   for (let i = session.events.length - 1; i >= 0; i--) {

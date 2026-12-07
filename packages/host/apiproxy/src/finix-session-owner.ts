@@ -5,7 +5,7 @@ import type { SessionHeader, SessionId } from '@phoenix-ai/dsh-session'
 import type { WorkspaceId } from '@phoenix-ai/dsh-workspace'
 
 const local = Object.freeze({
-  provider: 'phoenix-local', model: 'phoenix-local', requiredProvider: 'phoenix-local',
+  provider: 'phoenix-local', model: 'phoenix-local', requiredProvider: 'phoenix-local', preserveFollowupOnDispose: true,
 } satisfies AgentOptions)
 
 const installPrivateComposition: AgentSetup = (agentCtx) => {
@@ -83,7 +83,8 @@ export function createFinixSessionOwner(ctx: Context): {
       const { agent } = handle
       verifyHeader(agent.session.header, id, cwd)
       if (agent.id !== id || agent.session.id !== id || ctx.agents.get(id) !== agent
-        || agent.options.provider !== local.provider || agent.options.requiredProvider !== local.requiredProvider) {
+        || agent.options.provider !== local.provider || agent.options.requiredProvider !== local.requiredProvider
+        || agent.options.preserveFollowupOnDispose !== true || agent.wakeRetainedFollowup === undefined) {
         throw new Error('Finix session owner failed to confirm the local route')
       }
       handles.set(id, handle)

@@ -2,6 +2,8 @@
 import type { MessageId } from '@phoenix-ai/dsh-llm'
 import type { Session, TurnEndReason, UserMessage } from '@phoenix-ai/dsh-session'
 
+import { finixDirectText } from './finix-chat-admission.ts'
+
 const MAX_EVENTS = 4096
 const MAX_ROWS = 40
 const MAX_TEXT = 6000
@@ -25,15 +27,6 @@ interface ActiveTurn {
   clipped: boolean
 }
 
-function directText(message: UserMessage): string | undefined {
-  const source = message.source
-  if (source.kind !== 'user' || !('rpcId' in source) || typeof source.rpcId !== 'string'
-    || !/^finix-direct:[0-9a-f]{32}$/u.test(source.rpcId)) return
-  const block = message.content[0]
-  if (message.content.length !== 1 || block?.type !== 'text'
-    || block.text.length > MAX_TEXT || block.text.trim().length === 0) return
-  return block.text
-}
 
 /**
  * Project a capped tail from the exact owned session and its live pending
@@ -86,7 +79,7 @@ export function projectFinixChatFeed(
       finish()
       active = { number: event.data.turn, prompts: new Map(), trusted: true, answer: '', interrupted: false, clipped: false }
     } else if (active !== undefined && event?.type === 'user/message') {
-      const text = directText(event.data)
+      const text = finixDirectText(event.data)
       if (text === undefined) active.trusted = false
       else active.prompts.set(event.data.id, text)
     } else if (active !== undefined && event?.type === 'assistant/message' && event.data.turn === active.number) {
@@ -114,7 +107,7 @@ export function projectFinixChatFeed(
   for (let i = Math.max(0, pending.length - MAX_ROWS); i < pending.length; i++) {
     const message = pending[i]
     if (message === undefined) continue
-    const text = directText(message)
+    const text = finixDirectText(message)
     if (text !== undefined) add({ id: message.id, text, status: 'queued' })
   }
 

@@ -1,9 +1,10 @@
 /** Business handler for a locally authorized Finix text conversation. */
+import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { Context } from '@phoenix-ai/cordis'
 import { WorkspaceId } from '@phoenix-ai/dsh-workspace'
 import { z } from 'zod'
 import type { RpcResult } from './api/rpc.ts'
-import { admitFinixText, FinixPendingTurnError } from './finix-chat-admission.ts'
+import { admitFinixText, finixDirectText, FinixPendingTurnError } from './finix-chat-admission.ts'
 import { projectFinixChatFeed } from './finix-chat-feed.ts'
 import { createFinixSessionOwner } from './finix-session-owner.ts'
 
@@ -29,6 +30,7 @@ function unavailable(workspaceId: WorkspaceId): RpcResult<never> {
  * @returns A handler, not a public route or a transport-level permission grant.
  */
 export function createFinixPrivateChat(ctx: Context, owner = createFinixSessionOwner(ctx)): HandleFinixChat {
+  const checkedRecovery = new WeakSet<Agent>()
   return async (endpoint, payload, signal, allows) => {
     try {
       if (endpoint !== 'send' && endpoint !== 'feed' && endpoint !== 'availability') {
@@ -48,6 +50,14 @@ export function createFinixPrivateChat(ctx: Context, owner = createFinixSessionO
       const agent = await owner.open(id)
       signal.throwIfAborted()
       if (!allows(id)) return unavailable(id)
+      // Only the first authorized open of a live owner may release previously
+      // accepted, unclaimed text. Availability probes and ordinary session
+      // routes never wake it, and a claimed interrupted turn is never replayed.
+      if (!checkedRecovery.has(agent)) {
+        checkedRecovery.add(agent)
+        const queued = agent.inbox.nextTurn[0]
+        if (queued !== undefined && finixDirectText(queued) !== undefined) agent.wakeRetainedFollowup?.(queued.id)
+      }
       if (call.endpoint === 'send') {
         const { text, attempt } = call.parsed.data
         const value = await admitFinixText(agent, text, attempt, session => ctx.sessions.flush(session))

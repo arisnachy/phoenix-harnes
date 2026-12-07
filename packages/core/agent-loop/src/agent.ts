@@ -22,7 +22,7 @@ import {
   isContextualConversationFastPathText,
   isConversationalFastPathText,
 } from '@phoenix-ai/dsh-agent'
-import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@phoenix-ai/dsh-llm'
+import type { GenerateOptions, LlmCallConfig, Message, MessageId, PreparedLlmCall } from '@phoenix-ai/dsh-llm'
 import {
   BlockAssembler,
   LlmError,
@@ -462,6 +462,14 @@ export class ReactLoopAgent implements Agent {
     this.send(input, 'next-turn', true)
   }
 
+  wakeRetainedFollowup(messageId: MessageId): boolean {
+    if (this.options.preserveFollowupOnDispose !== true || this.phase.kind !== 'idle'
+      || this.inbox.nextStep.length !== 0 || this.inbox.nextTurn.length !== 1
+      || this.inbox.nextTurn[0]?.id !== messageId) return false
+    this.wakeDriver()
+    return true
+  }
+
   steer(input: UserMessage): void {
     if (isExplicitUserStop(input)) {
       this.cancel({ kind: 'user' })
@@ -495,9 +503,12 @@ export class ReactLoopAgent implements Agent {
     if (!options.keepInbox) {
       this.inbox.clear()
       this.resumeInterruptedWorkAfterSteer = false
-      if (this.phase.kind !== 'idle') this.phase.wakeRequested = false
     }
-    if (this.phase.kind !== 'idle') this.phase.abort.abort(cause)
+    if (this.phase.kind !== 'idle') {
+      // Even an opt-in durable inbox must not start during Host teardown.
+      if (!options.keepInbox || cause.kind === 'disposed') this.phase.wakeRequested = false
+      this.phase.abort.abort(cause)
+    }
   }
 
   runMaintenance<T>(job: (signal: AbortSignal) => Promise<T>): Promise<T> {
