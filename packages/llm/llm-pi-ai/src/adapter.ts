@@ -74,7 +74,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { CODEX_PROVIDER } from './codex-live-catalog.ts'
 import { codexPlatformFallbackModel, isChatGptAccessJwt, isChatGptAccountJwt } from './codex-platform.ts'
 import { applyMondayCodexMembrane, normalizeCodexToolSchemas, recoverRejectedCodexFunctionSchema, scopeCodexToolsForPaint, normalizeOpenAiFunctionToolPayload, surfaceRejectedCodexSchemaEvent, requiresMondayCodexMembrane, requiresObjectRootFunctionSchemas } from './codex-tool-schema.ts'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, measurePhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
 import { toStreamChunks } from './stream.ts'
 import { isNonCodexRecoveryModel } from './provider-recovery.ts'
 
@@ -631,22 +631,21 @@ export class PiAiAdapter extends LlmAdapter {
         // probe that preference. Keep its complete cognitive prefix and let
         // the host reuse the native prompt cache. Negotiate only if the actual
         // request needs more space or fitting projected part of the context.
-        const originalInput = Math.ceil(estimateGenerateOptionsTokens(options) * 4 * (localModel.promptTokensPerChar ?? 1 / 3.5))
+        const originalInput = measurePhoenixLocalTextTurn(options, model.contextWindow, workingOutput, localModel.promptTokensPerChar).estimatedTokens
         const fullMinimum = minimumPhoenixLocalWorkingContext(originalInput, workingOutput, ceiling)
-        const required = workingMinimum !== undefined && workingMinimum <= ceiling
-          && (workingMinimum > model.contextWindow
-            || (fitted.compacted && (fullMinimum ?? 0) > model.contextWindow))
-          ? workingMinimum : undefined
+        const required = fitted.compacted && fullMinimum !== undefined && fullMinimum > model.contextWindow
+          ? fullMinimum
+          : workingMinimum !== undefined && workingMinimum <= ceiling && workingMinimum > model.contextWindow
+            ? workingMinimum : undefined
         let negotiated = required === undefined ? undefined
           : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
         options.signal?.throwIfAborted()
-        // After verified admission, try one larger allocation for the intact
-        // request. A failed optional expansion cannot erase a fitting budget.
-        if (negotiated !== undefined && negotiated.selectedModelId === localModel.selectedModelId
-          && negotiated.contextNegotiation?.status === 'confirmed'
-          && fullMinimum !== undefined && fullMinimum > negotiated.contextWindow) {
-          const expanded = await this.config.negotiateLocalContext(profile, localModel.selectedModelId, fullMinimum, options.signal)
-          if (expanded?.selectedModelId === localModel.selectedModelId && expanded.contextWindow > negotiated.contextWindow) negotiated = expanded
+        // If the intact request cannot be admitted, try only the viable
+        // projected minimum. Preserve a fitting current allocation.
+        if (required !== undefined && workingMinimum !== undefined && workingMinimum < required
+          && workingMinimum > model.contextWindow
+          && (negotiated?.selectedModelId !== localModel.selectedModelId || negotiated.contextWindow < workingMinimum)) {
+          negotiated = await this.config.negotiateLocalContext(profile, localModel.selectedModelId, workingMinimum, options.signal)
         }
         options.signal?.throwIfAborted()
         if (negotiated?.selectedModelId === localModel.selectedModelId) localNegotiation = negotiated.contextNegotiation

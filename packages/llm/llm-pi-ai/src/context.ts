@@ -649,6 +649,22 @@ function recoverLocalTextHistory(
   return result
 }
 
+/**
+ * Measure the original local request without dropping observations or schemas.
+ * @param options - Complete assembled request.
+ * @param contextWindow - Current admitted context.
+ * @param desiredMaxOutput - Reserved output.
+ * @param promptTokensPerChar - Calibrated tokenizer ratio.
+ * @returns Intact request and measured budget.
+ */
+export function measurePhoenixLocalTextTurn(
+  options: GenerateOptions, contextWindow: number, desiredMaxOutput: number, promptTokensPerChar = 1 / 3.5,
+): ContextBudgetFit {
+  const ratio = Number.isFinite(promptTokensPerChar)
+    ? Math.min(2, Math.max(1 / 3.5, promptTokensPerChar)) : 1 / 3.5
+  return fitPhoenixLocalHeadroom(options, contextWindow, desiredMaxOutput, false, ratio)
+}
+
 export function fitPhoenixLocalTextTurn(
   options: GenerateOptions,
   contextWindow: number,
