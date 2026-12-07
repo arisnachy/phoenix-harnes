@@ -22,6 +22,14 @@ describe('Phoenix reality context', () => {
     expect(lastRecordedResponseRoute({ events: [entry('interrupted', true)] })).toBeNull()
   })
 
+  it('requires evidence consistency across domains without mandatory extra inference', () => {
+    expect(REALITY_OPERATING_PROTOCOL).toContain('compare material claims with the latest applicable trusted evidence')
+    expect(REALITY_OPERATING_PROTOCOL).toContain('identities, quantities, units, file contents, tool results')
+    expect(REALITY_OPERATING_PROTOCOL).toContain('Never claim verification, execution or success without the corresponding evidence')
+    expect(REALITY_OPERATING_PROTOCOL).toContain('including local and cloud models')
+    expect(REALITY_OPERATING_PROTOCOL).toContain('do not add a redundant inference')
+  })
+
   it('exempts simulated local previews from unnecessary remote verification', () => {
     expect(REALITY_OPERATING_PROTOCOL).toContain('A purely simulated or local UI preview never depends on network')
     expect(REALITY_OPERATING_PROTOCOL).toContain('Only access external tools if the requested result actually depends')
