@@ -99,8 +99,18 @@ describe('llm-pi-ai built-in route lifecycle', () => {
       for (const event of textEvents) response.write(`data: ${event}\n\n`)
       response.end()
     })
-    localServer.listen(17_842, '127.0.0.1')
+    localServer.listen(0, '127.0.0.1')
     await once(localServer, 'listening')
+    const address = localServer.address()
+    if (address === null || typeof address === 'string') throw new Error('Expected a loopback fixture port')
+    const productionOrigin = new URL(LlmPiAi.PHOENIX_LOCAL_BASE_URL).origin
+    const fetchOriginal = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>((input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input)
+      if (url.origin !== productionOrigin) return fetchOriginal(input, init)
+      url.port = String(address.port)
+      return fetchOriginal(input instanceof Request ? new Request(url, input) : url, init)
+    }))
 
     const ctx = await loadBareModelRuntime()
     const result = await assemble(ctx, {
