@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { allNvidiaDevicesHot, localAcceleratorOrder } from '../src/local-model/accelerator.js'
+import { describe, expect, it, vi } from 'vitest'
+import { allNvidiaDevicesHot, localAcceleratorOrder, probeLocalAccelerators, windowsAcceleratorProbePaths } from '../src/local-model/accelerator.js'
 
 describe('local accelerator policy', () => {
   it('prioritizes CUDA only when device telemetry is present', () => {
@@ -15,4 +15,48 @@ describe('local accelerator policy', () => {
     expect(allNvidiaDevicesHot('N/A')).toBe(false)
     expect(allNvidiaDevicesHot('')).toBe(false)
   })
+})
+
+describe('independent accelerator detection', () => {
+  it('finds CUDA with a working NVIDIA driver even when the Windows adapter query fails', async () => {
+    const readNames = vi.fn(async (): Promise<string> => { throw new Error('CIM unavailable') })
+    const readNvidia = vi.fn(async () => '48')
+    expect(await probeLocalAccelerators(readNames, readNvidia)).toEqual(['cuda', 'vulkan'])
+    expect(readNames).toHaveBeenCalledOnce()
+    expect(readNvidia).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the temperature guard when Windows reports only a generic display adapter', async () => {
+    const readNames = vi.fn(async () => 'Microsoft Basic Display Adapter')
+    expect(await probeLocalAccelerators(readNames, async () => '86\n92')).toEqual([])
+    expect(await probeLocalAccelerators(readNames, async () => '55', 'vulkan')).toEqual(['vulkan'])
+  })
+
+  it('does not confuse unknown NVIDIA temperature with overheating or a missing device', async () => {
+    const readNames = async () => ''
+    expect(await probeLocalAccelerators(readNames, async () => 'N/A')).toEqual(['cuda', 'vulkan'])
+    expect(await probeLocalAccelerators(readNames, async () => 'No devices were found')).toEqual([])
+  })
+
+  it('keeps Radeon Vulkan when NVIDIA is absent, and never probes in explicit CPU mode', async () => {
+    const readNames = vi.fn(async () => 'AMD Radeon')
+    const readNvidia = vi.fn(async (): Promise<string> => { throw new Error('nvidia-smi not found') })
+    expect(await probeLocalAccelerators(readNames, readNvidia)).toEqual(['vulkan'])
+    readNames.mockClear()
+    readNvidia.mockClear()
+    expect(await probeLocalAccelerators(readNames, readNvidia, 'cpu')).toEqual([])
+    expect(readNames).not.toHaveBeenCalled()
+    expect(readNvidia).not.toHaveBeenCalled()
+  })
+})
+
+it('looks only in absolute local Windows system locations for probe executables', () => {
+  expect(windowsAcceleratorProbePaths('D:/Windows', 'C:/Program Files')).toEqual({
+    powershell: 'D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    nvidia: [
+      'D:\\Windows\\System32\\nvidia-smi.exe',
+      'C:\\Program Files\\NVIDIA Corporation\\NVSMI\\nvidia-smi.exe',
+    ],
+  })
+  expect(windowsAcceleratorProbePaths('D:Windows', '\\\\remote\\share')).toEqual({ powershell: undefined, nvidia: [] })
 })

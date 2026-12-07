@@ -32,7 +32,7 @@ const exists = async (file: string): Promise<boolean> => {
 export function localAcceleratorOrder(names: string, nvidiaReady: boolean, preference?: string): Backend[] {
   if (preference === 'cpu') return []
   if (preference === 'openvino') return ['openvino']
-  const graphics = /NVIDIA|GeForce|Quadro|Radeon|AMD|Intel.*(?:Arc|Iris|Graphics)/iu.test(names)
+  const graphics = nvidiaReady || /NVIDIA|GeForce|Quadro|Radeon|AMD|Intel.*(?:Arc|Iris|Graphics)/iu.test(names)
   if (preference === 'vulkan') return graphics ? ['vulkan'] : []
   return nvidiaReady ? ['cuda', 'vulkan'] : graphics ? ['vulkan'] : []
 }
@@ -44,6 +44,30 @@ export function localAcceleratorOrder(names: string, nvidiaReady: boolean, prefe
 export function allNvidiaDevicesHot(output: string): boolean {
   const rows = output.trim().split(/\r?\n/u).map(row => row.trim()).filter(Boolean)
   return rows.length > 0 && rows.every(row => /^\d+(?:\.\d+)?$/u.test(row) && Number(row) >= 85)
+}
+
+/**
+ * Probe Windows inventory and NVIDIA telemetry independently. CIM can omit a
+ * usable card while its driver is already available, and CUDA selection still
+ * requires the chosen executable to confirm the device before launch.
+ * @param readNames - Windows display adapter query.
+ * @param readNvidia - NVIDIA per-device temperature CSV query.
+ * @param preference - Operator-selected backend, if any.
+ * @returns Candidates to verify, in preference order, or none if all NVIDIA devices are hot.
+ */
+export async function probeLocalAccelerators(
+  readNames: () => Promise<string>, readNvidia: () => Promise<string>, preference?: string,
+): Promise<Backend[]> {
+  if (preference === 'cpu') return []
+  const [names, temperatures] = await Promise.all([
+    readNames().catch(() => ''),
+    readNvidia().catch(() => ''),
+  ])
+  if (allNvidiaDevicesHot(temperatures)) return []
+  const rows = temperatures.trim().split(/\r?\n/u).map(row => row.trim()).filter(Boolean)
+  // A status/error line alone is not evidence of a usable CUDA device.
+  const nvidiaReady = rows.length > 0 && rows.every(row => /^(?:\d+(?:\.\d+)?|N\/A|\[N\/A\])$/iu.test(row))
+  return localAcceleratorOrder(names, nvidiaReady, preference)
 }
 
 async function prepareBackend(paths: LocalModelPaths, backend: Backend): Promise<string | undefined> {
@@ -79,6 +103,27 @@ async function prepareBackend(paths: LocalModelPaths, backend: Backend): Promise
   return match.test(output) ? executable : undefined
 }
 
+/**
+ * Resolve only known system-installed probe locations, never project or PATH entries.
+ * @param systemRoot - Windows system root reported by the host process.
+ * @param programFiles - Native Program Files folder, when available.
+ * @returns Absolute local paths to the permitted probes.
+ */
+export function windowsAcceleratorProbePaths(systemRoot?: string, programFiles?: string): {
+  readonly powershell: string | undefined
+  readonly nvidia: readonly string[]
+} {
+  const localRoot = (value: string | undefined): value is string => value !== undefined && /^[a-z]:[\\/]/iu.test(value)
+  const system32 = localRoot(systemRoot) ? path.win32.join(systemRoot, 'System32') : undefined
+  return {
+    powershell: system32 === undefined ? undefined : path.win32.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    nvidia: [
+      ...(system32 === undefined ? [] : [path.win32.join(system32, 'nvidia-smi.exe')]),
+      ...(localRoot(programFiles) ? [path.win32.join(programFiles, 'NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe')] : []),
+    ],
+  }
+}
+
 /** Prepare an isolated, pinned GPU runtime without changing the CPU installation.
  * @param paths - Phoenix-managed storage paths.
  * @returns A device-probed executable or undefined for CPU fallback.
@@ -86,23 +131,26 @@ async function prepareBackend(paths: LocalModelPaths, backend: Backend): Promise
 export async function prepareWindowsVulkan(paths: LocalModelPaths): Promise<string | undefined> {
   const preference = process.env['PHOENIX_LOCAL_ACCELERATION']
   if (process.platform !== 'win32' || process.arch !== 'x64' || preference === 'cpu') return undefined
-  let names = ''
-  try {
-    const result = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      'Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name'],
-    { windowsHide: true, timeout: 8000, maxBuffer: 32768 })
-    names = result.stdout
-  } catch { /* nvidia-smi may still detect a usable device */ }
-  let nvidiaReady = false
-  if (/NVIDIA|GeForce|Quadro/iu.test(names)) {
-    try {
-      const result = await run('nvidia-smi.exe', ['--query-gpu=temperature.gpu', '--format=csv,noheader,nounits'],
-        { windowsHide: true, timeout: 5000, maxBuffer: 32768 })
-      if (allNvidiaDevicesHot(result.stdout)) return undefined
-      nvidiaReady = result.stdout.trim().length > 0
-    } catch { /* Vulkan can still be available */ }
-  }
-  for (const backend of localAcceleratorOrder(names, nvidiaReady, preference)) {
+  // Do not resolve these executables from the project working directory or
+  // PATH. The probe must not execute binaries supplied by a workspace.
+  const probes = windowsAcceleratorProbePaths(process.env['SystemRoot'], process.env['ProgramW6432'] ?? process.env['ProgramFiles'])
+  const candidates = await probeLocalAccelerators(
+    async () => probes.powershell === undefined ? '' : (await run(probes.powershell,
+      ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name'],
+      { windowsHide: true, timeout: 8000, maxBuffer: 32768 })).stdout,
+    async () => {
+      for (const executable of probes.nvidia) {
+        if (!await exists(executable)) continue
+        try {
+          return (await run(executable, ['--query-gpu=temperature.gpu', '--format=csv,noheader,nounits'],
+            { windowsHide: true, timeout: 5000, maxBuffer: 32768 })).stdout
+        } catch { /* try the other system-installed location */ }
+      }
+      return ''
+    },
+    preference,
+  )
+  for (const backend of candidates) {
     try {
       const executable = await prepareBackend(paths, backend)
       if (executable !== undefined) return executable
