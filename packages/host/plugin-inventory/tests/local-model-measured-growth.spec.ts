@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
+import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -39,6 +39,20 @@ describe('guarded mapped-weight recovery', () => {
     expect(canTryMappedOllamaBootstrap(exact, 7.24 * GiB, 16 * GiB, 4 * GiB)).toBe(false)
     expect(canTryMappedOllamaBootstrap(exact, 7.24 * GiB, 16 * GiB, NaN)).toBe(false)
     expect(canTryMappedOllamaBootstrap(model, 7.24 * GiB, 16 * GiB, 12 * GiB)).toBe(false)
+  })
+
+  it('keeps a verified mapped runner resident instead of reloading at the preferred maximum', () => {
+    const tag = 'fixture:mapped-resident'
+    retainMappedOllamaRunner(tag)
+    const mapped = { ...model, ollamaModel: tag, contextWindow: 65536, preferredContextWindow: 65536,
+      residentContextWindow: 16384 }
+    expect(planLocalOllamaResources(mapped, 5000, 8 * GiB, 16 * GiB)).toEqual({
+      contextTokens: 16384, keepAlive: '30m',
+    })
+    expect(planLocalOllamaResources(mapped, 18000, 8 * GiB, 16 * GiB).contextTokens).toBe(20480)
+    expect(planLocalOllamaResources({ ...mapped, ollamaModel: 'fixture:ordinary-resident' }, 5000, 8 * GiB, 16 * GiB).contextTokens).toBe(65536)
+    const { residentContextWindow: _context, residentBytes: _bytes, ...cold } = mapped
+    expect(planLocalOllamaResources(cold, 5000, 8 * GiB, 16 * GiB).contextTokens).toBe(8192)
   })
 
   it('does not apply mapped runner options to another model', () => {
