@@ -5,6 +5,7 @@ import { WorkspaceId } from '@phoenix-ai/dsh-workspace'
 import { z } from 'zod'
 import type { RpcResult } from './api/rpc.ts'
 import { admitFinixText, finixDirectText, FinixPendingTurnError } from './finix-chat-admission.ts'
+import { FINIX_HANDOFF_STATUS_LIMIT } from './finix-handoff-status.ts'
 import { projectFinixChatFeed } from './finix-chat-feed.ts'
 import { createFinixKokoro, type FinixKokoro } from './finix-kokoro.ts'
 import { createFinixSessionOwner } from './finix-session-owner.ts'
@@ -39,7 +40,7 @@ export function createFinixPrivateChat(
   const checkedRecovery = new WeakSet<Agent>()
   return async (endpoint, payload, signal, allows) => {
     try {
-      if (endpoint !== 'send' && endpoint !== 'feed' && endpoint !== 'availability' && endpoint !== 'voice-availability' && endpoint !== 'speak') {
+      if (endpoint !== 'send' && endpoint !== 'feed' && endpoint !== 'availability' && endpoint !== 'voice-availability' && endpoint !== 'speak' && endpoint !== 'handoffs') {
         return { ok: false, error: { code: 'bad-request', message: 'Operación de Finix desconocida.', details: { issues: [] } } }
       }
       const call = endpoint === 'send'
@@ -54,6 +55,28 @@ export function createFinixPrivateChat(
       const id = WorkspaceId(call.parsed.data.workspaceId)
       signal.throwIfAborted()
       if (!allows(id)) return unavailable(id)
+      if (call.endpoint === 'handoffs') {
+        const ledger = ctx.get('finixHandoffStatus')
+        if (ledger === undefined) return { ok: true, value: null }
+        const registry = ctx.get('workspaceRegistry')
+        if (registry === undefined) return unavailable(id)
+        const originsNow = (): Set<string> | undefined => {
+          const workspace = registry.get(id)
+          return workspace === undefined ? undefined : new Set(workspace.sessionIds.filter(sid => !registry.isFinixSessionReserved(sid)))
+        }
+        const origins = originsNow()
+        if (origins === undefined) return unavailable(id)
+        if (origins.size === 0) return { ok: true, value: { rows: [] } }
+        const rows = await ledger(origins, signal)
+        signal.throwIfAborted()
+        if (!allows(id) || ctx.get('workspaceRegistry') !== registry || ctx.get('finixHandoffStatus') !== ledger) return unavailable(id)
+        const remaining = originsNow()
+        if (remaining === undefined) return unavailable(id)
+        return { ok: true, value: { rows: rows
+          .filter(row => origins.has(row.originSessionId) && remaining.has(row.originSessionId))
+          .slice(0, FINIX_HANDOFF_STATUS_LIMIT)
+          .map(({ id, title, status, nextRunAt }) => ({ id, title, status, nextRunAt })) } }
+      }
       if (call.endpoint === 'availability') return { ok: true, value: { available: true } }
       if (call.endpoint === 'voice-availability') {
         const available = await voice.available()

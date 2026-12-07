@@ -28,3 +28,9 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.handoffs {
+  overflow: auto;
+  max-block-size: 6rem;
+  overflow-wrap: anywhere;
+}

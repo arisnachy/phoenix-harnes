@@ -6,6 +6,11 @@ import css from './PrivateFinixPane.module.css'
 
 type Channel = ReturnType<typeof connectPrivateFinix>
 type Feed = Awaited<ReturnType<Channel['feed']>>
+type HandoffRows = Awaited<ReturnType<NonNullable<Channel['handoffs']>>>
+const handoffStatusText = {
+  scheduled: 'En cola', running: 'Trabajando', completed: 'Completado',
+  failed: 'No se completó', paused: 'En pausa', cancelled: 'Cancelado',
+} as const
 interface Props {
   readonly channel: Channel
   readonly workspaceId: string
@@ -22,6 +27,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
   const [open, setOpen] = useState(false)
   const [feed, setFeed] = useState<Feed>()
   const [feedFailed, setFeedFailed] = useState(false)
+  const [handoffs, setHandoffs] = useState<HandoffRows>()
   const [refresh, setRefresh] = useState(0)
   const [connectionEpoch, setConnectionEpoch] = useState(0)
   const latestEpoch = useRef(0)
@@ -49,6 +55,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
       activeAudio.current = undefined
       setAvailable(false)
       setFeed(undefined)
+      setHandoffs(undefined)
       setFeedFailed(false)
       setConnectionEpoch(++latestEpoch.current)
     }
@@ -135,6 +142,28 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     return () => { controller.abort(); clearTimeout(timer) }
   }, [available, channel, connectionEpoch, open, refresh, visible, workspaceId])
 
+  useEffect(() => {
+    if (!visible || !available || !open || channel.handoffs === undefined) return
+    const load = channel.handoffs
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const current = (): boolean => !controller.signal.aborted && latestEpoch.current === connectionEpoch
+    const poll = async (): Promise<void> => {
+      if (!current()) return
+      try {
+        const rows = await load(workspaceId, controller.signal)
+        if (current()) setHandoffs(rows)
+      } catch {
+        // Do not display potentially revoked handoffs on an uncertain read.
+        if (current()) setHandoffs(undefined)
+      } finally {
+        if (current()) timer = setTimeout(() => { void poll() }, 6000)
+      }
+    }
+    void poll()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [available, channel, connectionEpoch, open, visible, workspaceId])
+
   const send = async (): Promise<void> => {
     const text = draft.trim()
     if (latestEpoch.current !== connectionEpoch || !visible || !available || !open || text === '' || activeSend.current !== undefined) return
@@ -174,6 +203,12 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     <header><strong>Chat privado de Finix</strong><button type="button" onClick={() => setOpen(false)}>Cerrar chat privado</button></header>
     <p>Solo modelo local. Este chat no cambia el destinatario de Kira.</p>
     <div className={css.feed} role="log" aria-label="Mensajes privados de Finix">
+      {handoffs !== undefined && handoffs.length > 0 && <details className={css.handoffs}>
+        <summary>Encargos de Kira ({handoffs.length})</summary>
+        <ul aria-label="Encargos de Kira">{handoffs.map(row => <li key={row.id}>
+          {row.title}: {handoffStatusText[row.status]}
+        </li>)}</ul>
+      </details>}
       {feedFailed && <p role="status">No se pudo actualizar el historial. Los mensajes visibles pueden estar desactualizados.</p>}
       {!feedFailed && feed === undefined && <p>Consultando historial…</p>}
       {feed?.rows.length === 0 && !feedFailed && <p>Aún no hay mensajes privados.</p>}

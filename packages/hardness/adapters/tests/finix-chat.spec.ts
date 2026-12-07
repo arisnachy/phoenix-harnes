@@ -814,3 +814,33 @@ it('still recognizes a retry of a legacy Kira one-shot without asserting its pro
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('projects durable marked receipts only for authorized exact sessions after restart', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'finix-status-ledger-'))
+  try {
+    const path = join(root, 'tasks.json')
+    const open = () => new ProactivityEngine(new JsonProactivityStore(path), {
+      execute: async () => ({ summary: 'Synthetic private result' }),
+    })
+    const engine = open()
+    const origin = 'kira-in-workspace'
+    const args = { title: 'Revisión sintética', instruction: 'Never project this instruction' }
+    const make = (id: string) => createFinixDelegateTool(engine).execute(
+      args, { agent: { id }, signal: new AbortController().signal } as never,
+    ) as Promise<{ id: string }>
+    const one = await make(origin)
+    await make('kira-in-other-workspace')
+    await engine.create({
+      ...args, createdBy: 'user', targetAgentId: origin, executionPolicy: 'companion-local',
+      delivery: 'work', runAt: new Date(Date.now() + 3600_000).toISOString(),
+    })
+    const restarted = open()
+    await restarted.runDue(new Date())
+    const rows = await open().finixHandoffStatuses(new Set([origin]), new AbortController().signal)
+    expect(rows).toEqual([{
+      originSessionId: origin, id: one.id, title: args.title, status: 'completed', nextRunAt: expect.any(String),
+    }])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

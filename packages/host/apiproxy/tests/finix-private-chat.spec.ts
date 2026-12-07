@@ -168,3 +168,60 @@ it('plays only an authorized, completed private reply selected by its receipt ID
     await f.ctx.fiber.dispose()
   }
 })
+
+it('shows Kira handoff status only for exact live workspace membership, without opening the chat agent', async () => {
+  const f = await fixture()
+  try {
+    const origin = SessionId('kira-origin')
+    const removed = SessionId('kira-removed')
+    const foreign = SessionId('kira-foreign')
+    let owned = [origin, removed]
+    const list = vi.fn(async (_ids: ReadonlySet<string>) => {
+      owned = [origin]
+      return [origin, removed, foreign].map(id => ({
+        originSessionId: id, id: 'receipt-' + id, status: 'scheduled' as const, title: 'Encargo sintético',
+        nextRunAt: '2026-12-07T20:30:00.000Z', instruction: 'Never expose this', history: [{ summary: 'private' }],
+      }))
+    })
+    f.ctx.provide('workspaceRegistry', {
+      get: (id: string) => id === workspaceId ? { sessionIds: owned } : undefined,
+      isFinixSessionReserved: () => false,
+    })
+    f.ctx.provide('finixHandoffStatus', list)
+    const authorized = (id: typeof workspaceId): boolean => id === workspaceId
+    expect(await f.chat('handoffs', { workspaceId, sessionId: origin }, f.signal, authorized)).toMatchObject({ ok: false })
+    expect(await f.chat('handoffs', { workspaceId }, f.signal, () => false)).toMatchObject({ ok: false })
+    expect(list).not.toHaveBeenCalled()
+    expect(await f.chat('handoffs', { workspaceId }, f.signal, authorized)).toEqual({
+      ok: true, value: { rows: [{ id: 'receipt-' + origin, title: 'Encargo sintético',
+        status: 'scheduled', nextRunAt: '2026-12-07T20:30:00.000Z' }] },
+    })
+    expect(list.mock.calls[0]?.[0]).toEqual(new Set([origin, removed]))
+    expect(f.open).not.toHaveBeenCalled()
+    expect(f.followup).not.toHaveBeenCalled()
+  } finally {
+    await f.ctx.fiber.dispose()
+  }
+})
+
+it('discards a handoff read if workspace access is revoked while it is in flight', async () => {
+  const f = await fixture()
+  try {
+    const origin = SessionId('synthetic-origin')
+    let authorized = true
+    f.ctx.provide('workspaceRegistry', {
+      get: () => ({ sessionIds: [origin] }),
+      isFinixSessionReserved: () => false,
+    })
+    f.ctx.provide('finixHandoffStatus', async () => {
+      authorized = false
+      return [{ originSessionId: origin, id: 'synthetic', title: 'Private', status: 'running', nextRunAt: '2026-12-07T20:30:00.000Z' }]
+    })
+    expect(await f.chat('handoffs', { workspaceId }, f.signal, () => authorized)).toMatchObject({
+      ok: false, error: { code: 'workspace-not-found' },
+    })
+    expect(f.open).not.toHaveBeenCalled()
+  } finally {
+    await f.ctx.fiber.dispose()
+  }
+})

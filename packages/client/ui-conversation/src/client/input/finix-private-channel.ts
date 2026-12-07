@@ -58,10 +58,39 @@ export function parsePrivateFinixFeed(value: unknown): FinixFeed {
   return { rows, truncated: value.truncated }
 }
 
+const handoffStatuses = ['scheduled', 'running', 'completed', 'failed', 'paused', 'cancelled'] as const
+type HandoffStatus = typeof handoffStatuses[number]
+interface HandoffRow {
+  readonly id: string
+  readonly title: string
+  readonly status: HandoffStatus
+  readonly nextRunAt: string
+}
+
+function parseHandoffs(value: unknown): readonly HandoffRow[] | undefined {
+  if (value === null) return undefined
+  if (!record(value) || Object.keys(value).length !== 1 || !Array.isArray(value.rows) || value.rows.length > 12) {
+    throw new Error('No se pudo verificar los encargos de Finix.')
+  }
+  const ids = new Set<string>()
+  return (value.rows as unknown[]).map(item => {
+    if (!record(item)) throw new Error('Encargo de Finix no válido.')
+    const { id, title, nextRunAt } = item
+    const status = handoffStatuses.find(value => value === item['status'])
+    if (Object.keys(item).length !== 4 || !textWithin(id, 128) || ids.has(id) || !textWithin(title, 120)
+      || status === undefined || !textWithin(nextRunAt, 40) || !Number.isFinite(Date.parse(nextRunAt))) {
+      throw new Error('Encargo de Finix no válido.')
+    }
+    ids.add(id)
+    return { id, title, status, nextRunAt }
+  })
+}
+
 /** The Host explicitly refused this draft before committing it. */
 export class FinixPendingSendError extends Error {}
 
 interface FinixChannel {
+  handoffs?(workspaceId: string, signal: AbortSignal): Promise<readonly HandoffRow[] | undefined>
   subscribeReset?(listener: () => void): () => void
   voiceAvailable?(workspaceId: string, signal: AbortSignal): Promise<boolean>
   play?(workspaceId: string, messageId: string, signal: AbortSignal): Promise<boolean>
@@ -80,7 +109,7 @@ export function connectPrivateFinix(
   subscribeReset?: NonNullable<FinixChannel['subscribeReset']>,
 ): FinixChannel {
   const request = async (
-    endpoint: 'availability' | 'feed' | 'send' | 'voice-availability' | 'speak', workspaceId: string, signal: AbortSignal,
+    endpoint: 'availability' | 'feed' | 'send' | 'voice-availability' | 'speak' | 'handoffs', workspaceId: string, signal: AbortSignal,
     message?: { readonly text: string; readonly attempt: string } | { readonly messageId: string },
   ): Promise<unknown> => {
     signal.throwIfAborted()
@@ -101,6 +130,9 @@ export function connectPrivateFinix(
 
   return {
     ...(subscribeReset === undefined ? {} : { subscribeReset }),
+    async handoffs(workspaceId, signal) {
+      return parseHandoffs(await request('handoffs', workspaceId, signal))
+    },
     async voiceAvailable(workspaceId, signal) {
       try {
         const value = await request('voice-availability', workspaceId, signal)

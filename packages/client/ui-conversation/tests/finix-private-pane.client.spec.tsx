@@ -52,6 +52,7 @@ it('keeps a definitively rejected draft editable while the Host already has a pe
     if (endpoint === 'availability') return { ok: true, value: { available: true } } as const
     if (endpoint === 'feed') return { ok: true, value: empty } as const
     if (endpoint === 'voice-availability') return { ok: true, value: { available: false } } as const
+    if (endpoint === 'handoffs') return { ok: true, value: null } as const
     return send(body)
   })
   const channel = connectPrivateFinix(() => ({ rpc: { call } }))
@@ -189,4 +190,29 @@ it('discards a feed from the previous connection, even if it resolves at reset',
   })
   expect(await view.findByText('Aún no hay mensajes privados.')).toBeTruthy()
   expect(view.queryByText('Resultado antiguo')).toBeNull()
+})
+
+it('shows verified Kira status only after the private pane opens and clears it on workspace switch', async () => {
+  const call = vi.fn(async (_path: string, endpoint: string, payload: unknown) => {
+    if (endpoint === 'availability') return { ok: true, value: { available: true } } as const
+    if (endpoint === 'voice-availability') return { ok: true, value: { available: false } } as const
+    if (endpoint === 'feed') return { ok: true, value: empty } as const
+    if (endpoint === 'handoffs') {
+      const rows = (payload as { workspaceId: string }).workspaceId === first ? [
+        { id: 'synthetic-1', title: 'Revisar notas sintéticas', status: 'running', nextRunAt: '2026-12-08T00:00:00.000Z' },
+      ] : []
+      return { ok: true, value: { rows } } as const
+    }
+    throw new Error('Unexpected endpoint')
+  })
+  const channel = connectPrivateFinix(() => ({ rpc: { call } }))
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  const launch = await view.findByRole('button', { name: openName })
+  expect(call.mock.calls.some(([, endpoint]) => endpoint === 'handoffs')).toBe(false)
+  fireEvent.click(launch)
+  fireEvent.click(await view.findByText('Encargos de Kira (1)'))
+  expect(await view.findByText('Revisar notas sintéticas: Trabajando')).toBeTruthy()
+  expect(call.mock.calls.find(([, endpoint]) => endpoint === 'handoffs')?.[2]).toEqual({ workspaceId: first })
+  view.rerender(<PrivateFinixPane channel={channel} workspaceId={second} visible />)
+  expect(view.queryByText('Revisar notas sintéticas: Trabajando')).toBeNull()
 })

@@ -1,3 +1,4 @@
+import { FINIX_HANDOFF_STATUS_LIMIT, type FinixHandoffStatusProvider, type FinixHandoffStatusRow } from '@phoenix-ai/dsh-host-apiproxy/src/finix-handoff-status.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { ScheduledMissionScope } from './mission-scope.ts'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -852,6 +853,22 @@ export class ProactivityEngine {
       return task === undefined ? undefined : cloneTask(task)
     })
   }
+
+  /** List bounded receipts for exact authorized origin sessions, without copying task instructions or history. */
+  readonly finixHandoffStatuses: FinixHandoffStatusProvider = (origins, signal) => this.exclusive(async () => {
+    signal.throwIfAborted()
+    const { tasks } = await this.snapshot()
+    signal.throwIfAborted()
+    const rows: FinixHandoffStatusRow[] = []
+    for (let i = tasks.length - 1; i >= 0 && rows.length < FINIX_HANDOFF_STATUS_LIMIT; i--) {
+      const task = tasks[i]
+      if (task?.finixHandoff !== true || task.targetAgentId === undefined || !origins.has(task.targetAgentId)
+        || task.visibility !== 'visible' || task.id.length > 128) continue
+      rows.push({ originSessionId: task.targetAgentId, id: task.id, title: task.title.slice(0, 120),
+        status: task.status, nextRunAt: task.nextRunAt })
+    }
+    return rows
+  })
 
   /**
    * List proactive tasks visible under the requested projection rules.
