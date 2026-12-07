@@ -18,7 +18,7 @@ it('probes without reading a transcript until the owner opens the pane', async (
   const launcher = await view.findByRole('button', { name: openName })
   expect(channel.feed).not.toHaveBeenCalled()
   fireEvent.click(launcher)
-  await waitFor(() => expect(channel.feed).toHaveBeenCalledWith(first, expect.any(AbortSignal)))
+  await waitFor(() => { expect(channel.feed).toHaveBeenCalledWith(first, expect.any(AbortSignal)) })
   expect(channel.send).not.toHaveBeenCalled()
 })
 
@@ -84,7 +84,7 @@ it('plays only on click and sends the private receipt ID, never the answer, to t
   const play = vi.fn(async (_body: unknown, signal?: AbortSignal) => {
     if (signal === undefined) throw new Error('Expected cancellation signal')
     began.resolve(signal)
-    await new Promise<void>((resolve) => { signal.addEventListener('abort', () => resolve(), { once: true }) })
+    await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     return { ok: true, value: { played: false } } as const
   })
   const call = vi.fn(async (_channel: string, endpoint: string, body: unknown, signal?: AbortSignal) => {
@@ -155,7 +155,7 @@ it('offers the private pane after a reset if the first connection was unavailabl
     return () => { reset = undefined }
   } }
   const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
-  await waitFor(() => expect(available).toHaveBeenCalledOnce())
+  await waitFor(() => { expect(available).toHaveBeenCalledOnce() })
   expect(view.queryByRole('button', { name: openName })).toBeNull()
   await act(async () => { reset?.() })
   expect(await view.findByRole('button', { name: openName })).toBeTruthy()
@@ -182,7 +182,7 @@ it('discards a feed from the previous connection, even if it resolves at reset',
   })
   const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
   fireEvent.click(await view.findByRole('button', { name: openName }))
-  await waitFor(() => expect(oldCall.mock.calls.some(([, endpoint]) => endpoint === 'feed')).toBe(true))
+  await waitFor(() => { expect(oldCall.mock.calls.some(([, endpoint]) => endpoint === 'feed')).toBe(true) })
   await act(async () => {
     current = call
     reset?.()
@@ -242,6 +242,7 @@ it.each(['close', 'hide'] as const)('does not show unverified cached messages or
   const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
   fireEvent.click(await view.findByRole('button', { name: openName }))
   expect(await view.findByText('Mensaje anterior')).toBeTruthy()
+  fireEvent.click(await view.findByText('Encargos de Kira (1)'))
   expect(await view.findByText('Encargo anterior: En cola')).toBeTruthy()
   if (action === 'close') {
     fireEvent.click(view.getByRole('button', { name: 'Cerrar chat privado' }))
@@ -250,7 +251,7 @@ it.each(['close', 'hide'] as const)('does not show unverified cached messages or
     view.rerender(<PrivateFinixPane channel={channel} workspaceId={first} visible={false} />)
     view.rerender(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
   }
-  await waitFor(() => expect(channel.handoffs).toHaveBeenCalledTimes(2))
+  await waitFor(() => { expect(channel.handoffs).toHaveBeenCalledTimes(2) })
   expect(view.queryByText('Mensaje anterior')).toBeNull()
   expect(view.queryByText('Encargo anterior: En cola')).toBeNull()
   await act(async () => {
@@ -260,4 +261,34 @@ it.each(['close', 'hide'] as const)('does not show unverified cached messages or
   expect(await view.findByText('No se pudieron verificar los encargos de Kira.')).toBeTruthy()
   expect(await view.findByText('Aún no hay mensajes privados.')).toBeTruthy()
   expect(view.queryByText('Private scheduler diagnostics')).toBeNull()
+})
+
+it('discards a previous handoff result when its disclosure is closed', async () => {
+  const resultAt = '2026-12-07T20:40:00.000Z'
+  const response = Promise.withResolvers<{ text: string; truncated: boolean }>()
+  const handoffResult = vi.fn((_workspace: string, _task: string, _revision: string, _signal: AbortSignal) => response.promise)
+    .mockResolvedValueOnce({ text: 'Entrega privada anterior', truncated: false })
+  const channel = {
+    available: vi.fn(async () => true), feed: vi.fn(async () => empty), send: vi.fn(), handoffResult,
+    handoffs: vi.fn(async () => [{
+      id: 'legacy', title: 'Revisión de ejemplo', status: 'completed' as const, nextRunAt: resultAt, resultAt,
+    }]),
+  }
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  fireEvent.click(await view.findByRole('button', { name: openName }))
+  const summary = await view.findByText('Encargos de Kira (1)')
+  fireEvent.click(summary)
+  const buttonName = 'Ver último resultado verificado'
+  fireEvent.click(await view.findByRole('button', { name: buttonName }))
+  expect(await view.findByText('Entrega privada anterior')).toBeTruthy()
+  fireEvent.click(summary)
+  await waitFor(() => { expect(view.queryByText('Entrega privada anterior')).toBeNull() })
+  fireEvent.click(summary)
+  fireEvent.click(await view.findByRole('button', { name: buttonName }))
+  const signal = handoffResult.mock.calls[1]?.[3]
+  if (signal === undefined) throw new Error('Missing private result signal')
+  fireEvent.click(summary)
+  await waitFor(() => { expect(signal.aborted).toBe(true) })
+  await act(async () => { response.resolve({ text: 'Entrega tardía', truncated: false }) })
+  expect(view.queryByText('Entrega tardía')).toBeNull()
 })

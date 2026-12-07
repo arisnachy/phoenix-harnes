@@ -78,7 +78,7 @@ describe('dedicated VRAM launch admission', () => {
 
   it.each(['8192\n4096', 'N/A', '8192 MiB', '0', '9007199254740992', ''])(
     'does not use ambiguous or invalid free VRAM data (%j)',
-    async value => {
+    async (value) => {
       await expect(measureWindowsCudaFreeBytes(paths, cuda, async () => value)).resolves.toBeUndefined()
     },
   )

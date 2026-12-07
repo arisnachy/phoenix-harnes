@@ -76,7 +76,9 @@ it('redacts failures and distinguishes partial, unanswered, running and mixed tu
 it('caps rows, aggregate text and in-progress output', () => {
   const session = Session.create(SessionId('synthetic-finix-feed-bounds'))
   const pending = Array.from({ length: 50 }, (_, i) => prompt(String(i)))
-  expect(projectFinixChatFeed(session, pending)).toMatchObject({ truncated: true, rows: pending.slice(-40).map(message => ({ id: message.id })) })
+  expect(projectFinixChatFeed(session, pending)).toMatchObject({
+    truncated: true, rows: pending.slice(-40).map(message => ({ id: message.id })),
+  })
   const oversized = Array.from({ length: 10 }, () => prompt('x'.repeat(6000)))
   const view = projectFinixChatFeed(session, oversized)
   expect(view.truncated).toBe(true)
