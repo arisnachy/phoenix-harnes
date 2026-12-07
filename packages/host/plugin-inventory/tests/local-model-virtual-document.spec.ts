@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { getLocalModel } from '../src/local-model/catalog.ts'
 import { analyzeLocalDocument, parseLocalDocument } from '../src/local-model/virtual-document.ts'
+import { VirtualMemoryGovernor } from '../src/local-model/virtual-memory-governor.ts'
 
 const selected = getLocalModel('qwen3.5-2b-ollama-q4-k-m')!
 if (selected.backend !== 'ollama') throw new Error('Expected the linked Ollama fixture')
@@ -13,6 +17,40 @@ const signal = new AbortController().signal
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('local virtual document requests', () => {
+  it('rejects restore without a checkpoint capability', async () => {
+    await expect(analyzeLocalDocument({ question: 'quote', sourceSha256: 'b'.repeat(64) }, model, base, active, signal))
+      .rejects.toMatchObject({ code: 'invalid_virtual_checkpoint' })
+  })
+
+  it.each([false, true])('requires real runtime identity for a checkpoint, bad response=%s', async (badResponse) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: URL) => url.pathname === '/api/version' ? Response.json({ version: 'runtime' })
+      : badResponse ? new Response('unavailable', { status: 503 }) : Response.json({ models: [] })))
+    await expect(analyzeLocalDocument({ ...document }, model, base, active, signal, { checkpoint: { root: '', secret: 'f'.repeat(64) } }))
+      .rejects.toMatchObject({ code: 'virtual_checkpoint_artifact_unverified' })
+  })
+
+  it.each([false, true])('validates artifact identity after readmission, changed=%s', async (changed) => {
+    let free = 4
+    let digest = 'a'.repeat(64)
+    const root = await mkdtemp(join(tmpdir(), 'phoenix-virtual-identity-'))
+    const tags = (): Response => Response.json({ models: [{ name: model.ollamaModel, digest }] })
+    const governor = new VirtualMemoryGovernor({ freeBytes: () => free, reserveBytes: 5, sampleMs: 1, maxRecoveries: 1,
+      release: () => { free = 10 }, readmit: async () => { if (changed) digest = 'b'.repeat(64) },
+    })
+    vi.stubGlobal('fetch', vi.fn(async (url: URL) => {
+      if (url.pathname === '/api/tags') return tags()
+      if (url.pathname === '/api/version') return Response.json({ version: 'runtime' })
+      return Response.json({ done: true, done_reason: 'stop', prompt_eval_count: 50, eval_count: 2, message: { content: 'evidence' } })
+    }))
+    try {
+      const result = analyzeLocalDocument({ ...document }, model, base, active, signal, { governor, checkpoint: { root, secret: 'f'.repeat(64) } })
+      if (changed) await expect(result).rejects.toMatchObject({ code: 'virtual_admission_changed' })
+      else await expect(result).resolves.toMatchObject({ answer: 'evidence', memoryRecoveries: 1 })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it.each([null, { ...document, document: '' }, { ...document, document: '\ud800' },
     { ...document, question: ' ' }, { ...document, question: '\udc00' }])('rejects invalid source input: %j', (payload) => {
     expect(() => parseLocalDocument(Buffer.from(JSON.stringify(payload)))).toThrow(expect.objectContaining({ code: 'invalid_virtual_document' }))

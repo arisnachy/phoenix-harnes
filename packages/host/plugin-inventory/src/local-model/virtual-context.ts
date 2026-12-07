@@ -37,8 +37,11 @@ export interface ContextPage {
  * @returns Ordered ranges covering every original code unit exactly once.
  */
 export function planContextPages(text: string, budget: number, countTokens: (page: string) => number): ContextPage[] {
+  return [...iterateContextPages(text, budget, countTokens, 0)]
+}
+
+function* iterateContextPages(text: string, budget: number, countTokens: (page: string) => number, start: number): Iterable<ContextPage> {
   if (!Number.isSafeInteger(budget) || budget <= 0) throw new RangeError('Invalid page budget')
-  const pages: ContextPage[] = []
   const measure = (start: number, end: number): number => {
     const tokens = countTokens(text.slice(start, end))
     if (!Number.isSafeInteger(tokens) || tokens < 0) throw new RangeError('Invalid token count')
@@ -51,7 +54,6 @@ export function planContextPages(text: string, budget: number, countTokens: (pag
     const next = text.charCodeAt(end)
     return previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff ? end - 1 : end
   }
-  let start = 0
   while (start < text.length) {
     const first = text.codePointAt(start)
     let best = start + (first !== undefined && first > 0xffff ? 2 : 1)
@@ -81,15 +83,26 @@ export function planContextPages(text: string, budget: number, countTokens: (pag
       if (cost <= budget) { best = candidate; tokens = cost; low = mid + 1 }
       else high = mid - 1
     }
-    pages.push({ start, end: best, tokens })
+    yield { start, end: best, tokens }
     start = best
   }
-  return pages
 }
 
 /** A completed page receipt. Offsets reference the unchanged original. */
 export interface VirtualPageReceipt extends ContextPage {
   evidence: string
+}
+
+/** Bounded evidence and source offset of the latest committed page. */
+export interface VirtualContextResume {
+  coveredCodeUnits: number
+  evidence: string
+}
+
+/** Incremental UTF-16 source owned by the caller. Chunks preserve Unicode boundaries. */
+export interface VirtualContextSource {
+  length: number
+  chunks: (offset: number) => Iterable<{ start: number; text: string }>
 }
 
 /** The caller owns model admission, actual inference and durable persistence. */
@@ -100,19 +113,21 @@ export interface VirtualContextExecution {
   countEvidenceTokens: (text: string) => number
   readPage: (page: ContextPage, text: string, signal?: AbortSignal) => Promise<string>
   reduceEvidence: (evidence: string, signal?: AbortSignal) => Promise<string>
-  onPage?: (receipt: VirtualPageReceipt) => Promise<void>
+  onPage?: (receipt: VirtualPageReceipt, checkpoint: VirtualContextResume) => void | Promise<void>
+  resume?: VirtualContextResume | undefined
+  retainReceipts?: boolean
   signal?: AbortSignal
 }
 
 /** Sequential exhaustive page processing with bounded, hierarchical evidence reduction.
  * Does not replace the original source or claim that a summary is lossless.
  * A failed, empty or oversized inference aborts instead of reporting full coverage.
- * @param text - Original extracted text.
+ * @param source - Original extracted text or an incremental source with stable offsets.
  * @param execution - Route-owned token counters, inference and optional checkpoint writer.
  * @returns Receipts and bounded evidence for the final model call.
  */
 export async function executeVirtualContext(
-  text: string, execution: VirtualContextExecution,
+  source: string | VirtualContextSource, execution: VirtualContextExecution,
 ): Promise<{ receipts: VirtualPageReceipt[]; evidence: string; coveredCodeUnits: number }> {
   const { signal, evidenceBudget, countEvidenceTokens } = execution
   if (!Number.isSafeInteger(evidenceBudget) || evidenceBudget <= 0) throw new RangeError('Invalid evidence budget')
@@ -126,37 +141,48 @@ export async function executeVirtualContext(
     return value
   }
   signal?.throwIfAborted()
-  const pages = planContextPages(text, execution.pageBudget, execution.countPageTokens)
   const receipts: VirtualPageReceipt[] = []
-  // Keep evidence bounded at every stage; the original page receipts are
-  // separate from the aggregate and may be persisted by the caller.
-  let evidence = ''
-  for (const page of pages) {
+  let coveredCodeUnits = execution.resume?.coveredCodeUnits ?? 0
+  let evidence = execution.resume === undefined ? '' : check(execution.resume.evidence)
+  if (!Number.isSafeInteger(coveredCodeUnits) || coveredCodeUnits < 0 || coveredCodeUnits > source.length) {
+    throw new RangeError('Invalid virtual context checkpoint offset')
+  }
+  const pages = function* (): Iterable<{ page: ContextPage; text: string }> {
+    const chunks = typeof source === 'string' ? [{ start: 0, text: source }] : source.chunks(coveredCodeUnits)
+    for (const { start, text } of chunks) {
+      const offset = coveredCodeUnits - start
+      if (offset < 0 || offset > text.length || (offset > 0 && /^[\uDC00-\uDFFF]/u.test(text.slice(offset, offset + 1)))) {
+        throw new RangeError('Invalid virtual context checkpoint offset')
+      }
+      for (const range of iterateContextPages(text, execution.pageBudget, execution.countPageTokens, offset)) {
+        const page = { start: start + range.start, end: start + range.end, tokens: range.tokens }
+        yield { page, text: text.slice(range.start, range.end) }
+      }
+    }
+  }
+  for (const { page, text } of pages()) {
     signal?.throwIfAborted()
-    const result = check(await execution.readPage(page, text.slice(page.start, page.end), signal))
+    const result = check(await execution.readPage(page, text, signal))
     signal?.throwIfAborted()
     const receipt = { ...page, evidence: result }
-    await execution.onPage?.(receipt)
-    signal?.throwIfAborted()
-    receipts.push(receipt)
     const combined = evidence === '' ? result : evidence + '\n\n' + result
     if (measure(combined) <= evidenceBudget) {
       evidence = combined
-      continue
-    }
-    // A reduction receives only a fitting segment, never the oversized pair.
-    // Reserve space for both sides and verify actual output rather than
-    // assuming a model obeys a request to be concise.
-    const pieces = planContextPages(combined, evidenceBudget, measure)
-    const reduced: string[] = []
-    for (const piece of pieces) {
+    } else {
+      const reduced: string[] = []
+      for (const piece of iterateContextPages(combined, evidenceBudget, measure, 0)) {
+        signal?.throwIfAborted()
+        reduced.push(check(await execution.reduceEvidence(combined.slice(piece.start, piece.end), signal)))
+      }
       signal?.throwIfAborted()
-      reduced.push(check(await execution.reduceEvidence(combined.slice(piece.start, piece.end), signal)))
+      evidence = reduced.join('\n\n')
+      if (measure(evidence) > evidenceBudget) throw new Error('Virtual context reduction did not meet the evidence budget')
     }
+    await execution.onPage?.(receipt, { coveredCodeUnits: page.end, evidence })
+    coveredCodeUnits = page.end
+    if (execution.retainReceipts !== false) receipts.push(receipt)
     signal?.throwIfAborted()
-    const next = reduced.join('\n\n')
-    if (measure(next) > evidenceBudget) throw new Error('Virtual context reduction did not meet the evidence budget')
-    evidence = next
   }
-  return { receipts, evidence, coveredCodeUnits: receipts.at(-1)?.end ?? 0 }
+  if (coveredCodeUnits !== source.length) throw new Error('Incomplete virtual document source')
+  return { receipts, evidence, coveredCodeUnits }
 }
