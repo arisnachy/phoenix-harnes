@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createTeamPortrait, suggestTeamNames, type LivingTeamRpc } from './team-avatar-rpc.ts'
-import { normalizeTeamName, normalizeTeamPortrait, readStudioTeams, saveStudioTeam, applyStudioAppearance, type StudioTeam, type StudioMember } from './team-customization.ts'
-import { FinixFriend, type FriendId } from './FinixFriends.tsx'
+import { DEFAULT_TEAM_NAMES, LIVING_TEAM_KINDS, normalizeTeamName, normalizeTeamPortrait, readStudioTeams, saveStudioTeam, applyStudioAppearance, type StudioTeam, type StudioMember, type LivingTeamKind } from './team-customization.ts'
+import { FinixFriend, friendFor, type FriendId } from './FinixFriends.tsx'
 import css from './KiraTeamDirectory.module.css'
 
 const DEFAULT_MEMBERS: readonly (StudioMember & { mascot: FriendId })[] = [
@@ -29,6 +29,7 @@ export function TeamStudio({ rpc, onApply }: { rpc: LivingTeamRpc; onApply: () =
   const [title, setTitle] = useState('Mi equipo')
   const [direction, setDirection] = useState('Criaturas fantásticas elegantes, acabado cinematográfico, colores distintivos')
   const [members, setMembers] = useState<StudioMember[]>(() => DEFAULT_MEMBERS.map(({ kind, name, specialty }) => ({ kind, name, specialty })))
+  const [nextSlot, setNextSlot] = useState<LivingTeamKind>('aurora')
   const [saved, setSaved] = useState<StudioTeam[]>([])
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
@@ -69,20 +70,31 @@ export function TeamStudio({ rpc, onApply }: { rpc: LivingTeamRpc; onApply: () =
   })
   return <section className={css.studio} aria-label="PHOENIX Team Studio">
     <div className={css.sectionHeading}><strong>Team Studio</strong><span>Equipos personalizados</span></div>
-    <small>Diseña una colección visual de seis perfiles. Los roles y permisos de ejecución existentes no cambian.</small>
+    <small>Diseña una colección visual de hasta 21 perfiles. Los roles y permisos de ejecución existentes no cambian.</small>
     <label>Nombre del equipo<input value={title} maxLength={48} disabled={busy} onChange={event => setTitle(event.currentTarget.value)} /></label>
     <label>Describe la estética del equipo<textarea value={direction} maxLength={180} rows={3} disabled={busy} onChange={event => setDirection(event.currentTarget.value)} /></label>
     <button type="button" disabled={busy} onClick={() => { void run(names) }}>Generar nombres con IA</button>
-    <div className={css.studioGrid}>{members.map((member, index) => <div key={member.kind} className={css.studioMember}>
-      <StudioPortrait member={member} mascot={DEFAULT_MEMBERS[index]?.mascot ?? 'finix'} />
+    <div className={css.studioGrid}>{members.map(member => <div key={member.kind} className={css.studioMember}>
+      <StudioPortrait member={member} mascot={DEFAULT_MEMBERS.find(row => row.kind === member.kind)?.mascot ?? friendFor(member.kind)} />
       <input aria-label={'Nombre de ' + member.specialty} value={member.name} maxLength={48} disabled={busy} onChange={event => {
         const name = event.currentTarget.value
         setMembers(previous => previous.map(row => row.kind === member.kind ? { ...row, name } : row))
       }} />
-      <small>{member.specialty}</small>
+      <input aria-label={'Especialidad visual de ' + member.name} value={member.specialty} maxLength={100} disabled={busy} onChange={event => {
+        const specialty = event.currentTarget.value
+        setMembers(previous => previous.map(row => row.kind === member.kind ? { ...row, specialty } : row))
+      }} />
+      {member.kind !== 'kira' && <button type="button" disabled={busy || members.length <= 2} onClick={() => setMembers(previous => previous.filter(row => row.kind !== member.kind))}>Quitar</button>}
     </div>)}</div>
-    <button type="button" disabled={busy} onClick={() => { void run(portraits) }}>Generar seis retratos con Codex</button>
-    <small>Esta acción solicita seis imágenes al proveedor autorizado y puede consumir cuota. No se ejecuta automáticamente.</small>
+    {members.length < LIVING_TEAM_KINDS.length && <label>Añadir integrante<select value={members.some(member => member.kind === nextSlot) ? '' : nextSlot} disabled={busy} onChange={event => {
+      const kind = LIVING_TEAM_KINDS.find(item => item === event.currentTarget.value)
+      if (kind !== undefined) setNextSlot(kind)
+    }}><option value="">Selecciona perfil</option>{LIVING_TEAM_KINDS.filter(kind => !members.some(member => member.kind === kind)).map(kind => <option key={kind} value={kind}>{DEFAULT_TEAM_NAMES[kind]}</option>)}</select>
+      <button type="button" disabled={busy || members.some(member => member.kind === nextSlot)} onClick={() => {
+        setMembers(previous => [...previous, { kind: nextSlot, name: DEFAULT_TEAM_NAMES[nextSlot], specialty: 'Especialista' }])
+      }}>Añadir perfil</button></label>}
+    <button type="button" disabled={busy} onClick={() => { void run(portraits) }}>Generar {members.length} retratos con Codex</button>
+    <small>Esta acción solicita una imagen por integrante al proveedor autorizado y puede consumir cuota. No se ejecuta automáticamente.</small>
     <button type="button" disabled={busy} onClick={() => { void run(async () => {
       setSaved(await saveStudioTeam(snapshot())); setStatus('Equipo guardado en este dispositivo.')
     }) }}>Guardar equipo</button>
