@@ -33,10 +33,20 @@ export function planLocalOllamaResources(
   const mapped = model.backend === 'ollama' && mappedOllamaRunnerOptions(model.ollamaModel).use_mmap === true
   const hasResident = Number.isSafeInteger(resident) && resident !== undefined
     && resident > 0 && (model.residentBytes ?? 0) > 0
+  // Keep the advertised context ceiling; the physical runner can grow when a
+  // later request needs it. On a constrained host, an oversized CPU allocation
+  // can consume the reserve even when only a short conversation is active.
+  const interactiveMinimum = Math.max(minimum, Math.min(ceiling, 12_288))
+  const recoverOversizedCpu = reuse && model.residentVramBytes === 0
+    && Number.isFinite(freeRamBytes) && free >= GiB && moderate
+    && resident >= 65_536 && interactiveMinimum <= resident / 4
+  const constrainedCold = !hasResident && total > 0 && total <= 16 * GiB && free < 8 * GiB
   return {
-    contextTokens: reuse ? resident : !hasResident && !mapped && !pressure && model.preferredContextWindow !== undefined
-      ? Math.max(minimum, Math.min(ceiling, model.preferredContextWindow))
-      : minimum,
+    contextTokens: recoverOversizedCpu ? interactiveMinimum : reuse ? resident
+      : !hasResident && !mapped && !pressure && model.preferredContextWindow !== undefined
+        ? Math.max(minimum, Math.min(ceiling, model.preferredContextWindow,
+          constrainedCold ? interactiveMinimum : ceiling))
+        : minimum,
     keepAlive: pressure ? '2m' : moderate ? '10m' : '30m',
   }
 }

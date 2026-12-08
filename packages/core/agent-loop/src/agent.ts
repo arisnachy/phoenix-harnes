@@ -41,7 +41,7 @@ import { joinContextSections, PHOENIX_ORIGIN_IDENTITY, renderCacheFriendlyPrompt
 import type { PromptAssembly } from '@phoenix-ai/dsh-system-prompt'
 import type { Context } from '@phoenix-ai/cordis'
 import { settingsNamespace } from '@phoenix-ai/dsh-settings'
-import { projectRequestHistory } from './request-history.ts'
+import { canPreserveLocalConversationHistory, projectRequestHistory } from './request-history.ts'
 import { tokenInputInventory } from './token-audit.ts'
 import { SystemPrefixObserver } from './cache-prefix.ts'
 import { randomUUID } from 'node:crypto'
@@ -198,7 +198,8 @@ export function localPresentationWindow(context: LlmModelContext | undefined, di
 function fullLocalHarnessFits(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined, maxTokens: number | undefined,
 ): boolean {
-  if (hasFocusedPublicNavigation(assembly) || contextWindow === undefined || !Number.isFinite(contextWindow) || contextWindow < 4096) return false
+  if (hasFocusedPublicNavigation(assembly) || contextWindow === undefined
+    || !Number.isFinite(contextWindow) || contextWindow < 4096) return false
   const full = renderCacheFriendlyPrompt(assembly)
   const estimate = Math.ceil(tokenInputInventory(full, assembly.tools, messages).approximateInputTokens * 4 / 3.5)
   const output = Math.min(maxTokens ?? 2_048, Math.floor(contextWindow / 4))
@@ -522,7 +523,7 @@ export class ReactLoopAgent implements Agent {
     // cooperatively abort the active model/tool boundary, and latch a fresh
     // turn. The replay step receives a private resume contract so handling the
     // interruption does not silently abandon the mission that was in progress.
-    this.resumeInterruptedWorkAfterSteer = input.source.kind === 'user'
+    this.resumeInterruptedWorkAfterSteer = true
     this.phase.wakeRequested = true
     this.phase.abort.abort({ kind: 'user' })
   }
@@ -802,9 +803,16 @@ export class ReactLoopAgent implements Agent {
           return false
         }
         signal.throwIfAborted()
+        // Preserve a bounded local text transcript so an ordinary greeting does not
+        // discard the warm prefix. Keep the recorded projection for tool-heavy history.
+        const projectConversation = decision.fastConversation && !canPreserveLocalConversationHistory(
+          [...this.session.deriveMessages(), ...decision.messages],
+          this.session.requestContext()?.provider ?? this.options.provider,
+          FAST_CONVERSATION_HISTORY_MAX_CHARS,
+        )
         this.session.append('step/start', {
           turn, step,
-          ...(decision.fastConversation ? { historyProjection: {
+          ...(projectConversation ? { historyProjection: {
             kind: 'conversational-tail' as const,
             maxMessages: FAST_CONVERSATION_HISTORY_MAX_MESSAGES,
             maxChars: FAST_CONVERSATION_HISTORY_MAX_CHARS,
