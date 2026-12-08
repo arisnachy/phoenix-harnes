@@ -6,7 +6,9 @@ import type { ToolRestriction } from '@phoenix-ai/dsh-tools'
 import { COGNITIVE_FLOW_CATALOG, adaptCognitiveWorkflow, selectCognitiveWorkflow, type CognitiveWorkflowPlan } from '@phoenix-ai/dsh-hardness'
 
 /** Explicit local route. Never inherit the interactive user's provider. */
-export const COMPANION_LOCAL_MODEL: AgentOptions = { provider: 'phoenix-local', model: 'phoenix-local' }
+export const COMPANION_LOCAL_MODEL: AgentOptions = {
+  provider: 'phoenix-local', model: 'phoenix-local', requiredProvider: 'phoenix-local',
+}
 /** Start with the same known read-only discovery tools as condition watches.
  * External writes, delegation, shell and provider switching are not exposed. */
 export const COMPANION_LOCAL_TOOLS: ToolRestriction = {
@@ -238,9 +240,11 @@ export function companionGreeting(text: string): string | undefined {
  * Only fixed, actionable categories leave the host. Raw model errors may contain secrets.
  * @param reason - Structured reason for the turn ending.
  * @param evidence - Raw diagnostic text used only to choose a category.
+ * @param errorCode - Structured error code recorded by the child Agent.
  * @returns A fixed user-facing explanation without raw diagnostic text.
  */
-export function companionFailure(reason: string, evidence = ''): string {
+export function companionFailure(reason: string, evidence = '', errorCode?: string): string {
+  if (errorCode === 'PROVIDER_RESTRICTED') return 'Finix [LOCAL_ROUTE_BLOCKED]: Se bloqueó un intento de salir de la ruta local. Revisa la configuración de enrutamiento antes de reintentar; la solicitud no se completó.'
   if (/local-model-disabled|phoenix local est[aá] apagado|local model (?:is )?disabled/i.test(evidence)) return 'Finix [LOCAL_DISABLED]: Phoenix Local está desactivado. Puedes habilitarlo en Configuración → Modelos; no utilizaré un proveedor externo sin autorización.'
   if (/insufficient-memory|no hay memoria libre suficiente|out of memory|not enough (?:free )?memory/i.test(evidence)) return 'Finix [LOCAL_MEMORY]: No hay suficiente memoria para iniciar el modelo local. Libera memoria o selecciona un modelo local más ligero.'
   if (/installation-incomplete|not installed|instalaci[oó]n.*incompleta|model.*not found|modelo.*no.*instalado/i.test(evidence)) return 'Finix [LOCAL_INSTALL]: El modelo local seleccionado no está disponible o su instalación está incompleta. Comprueba Configuración → Modelos.'

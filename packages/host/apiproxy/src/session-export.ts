@@ -46,6 +46,8 @@ export interface SessionLogExportReady {
   readonly sessionPersistence: SessionPersistence
   readonly attachments: AttachmentStore
   readonly sessions: SessionStore | undefined
+  /** Scope boundary: excluded sessions and their subtrees are never exported. */
+  readonly excludesSession?: (id: SessionId) => boolean
 }
 
 /**
@@ -259,7 +261,7 @@ export async function* sessionLogZipEntries(
       for (const node of nodes) {
         signal?.throwIfAborted()
         const id = node.session.header.id
-        if (seen.has(id)) continue
+        if (seen.has(id) || deps.excludesSession?.(id) === true) continue
         seen.add(id)
         await flushLiveSessionLog(deps, id, signal)
         const raw = await deps.sessionPersistence.readRaw(id, signal)

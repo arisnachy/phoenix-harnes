@@ -171,6 +171,53 @@ describe('ConversationController', () => {
   })
 })
 
+describe('InputHub local Finix admission', () => {
+  it('retries an untouched restored draft with the same key, but not a fresh draft', async () => {
+    const b = await bench()
+    const openedSessions: unknown[] = []
+    const onOpen = (event: Event) => {
+      if (event instanceof CustomEvent) openedSessions.push(event.detail)
+    }
+    window.addEventListener('phoenix:open-companion', onOpen)
+    const admitted: { attemptId?: string }[] = []
+    const call = vi.fn(async (_service: string, _action: string, payload: { attemptId?: string }) => {
+      admitted.push(payload)
+      if (admitted.length === 1 || admitted.length === 3) throw new Error('ack lost')
+      return { ok: true, value: null }
+    })
+    b.runtime.ctx.provide('connection', { rpc: { call } } as never)
+    const send = async (draftAfter: string) => {
+      b.shell.submit()
+      await vi.waitFor(() => {
+        expect(b.shell.snapshot.phase).toBe('plain')
+        expect(b.shell.snapshot.draft).toBe(draftAfter)
+      })
+    }
+    try {
+      const draft = '@finix-local Resume el estado'
+      b.shell.setDraft(draft)
+      await send(draft)
+      await send('')
+      b.shell.setDraft(draft)
+      await send(draft)
+      b.shell.setDraft('another draft')
+      b.shell.setDraft(draft)
+      await send('')
+      const ids = admitted.map(payload => payload.attemptId)
+      expect(ids).toHaveLength(4)
+      for (const id of ids) expect(id).toMatch(/^[0-9a-f]{32}$/u)
+      expect(ids[1]).toBe(ids[0])
+      expect(ids[2]).not.toBe(ids[1])
+      expect(ids[3]).not.toBe(ids[2])
+      expect(openedSessions).toEqual([{ sessionId: 's1' }, { sessionId: 's1' }])
+      expect(b.prompt).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('phoenix:open-companion', onOpen)
+      await b.runtime.dispose()
+    }
+  })
+})
+
 describe('InputHub queue steering (empty-draft accelerated Enter)', () => {
   const row = (id: string): QueuedMessage => ({
     id: id as never,

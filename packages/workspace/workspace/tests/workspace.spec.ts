@@ -942,3 +942,36 @@ describe('registry-global session archive', () => {
     expect(upgraded.registry.archivedSessionIds).toEqual([])
   })
 })
+
+it('reserves Finix only for a registered workspace and keeps its ID out of ordinary membership after restart', async () => {
+  const dir = await makeDir('private-finix')
+  const pool = new MemoryMediaPool()
+  const first = await harness({ pool })
+  let workspaceId: WorkspaceId
+  let reserved: SessionId
+  try {
+    const workspace = await first.registry.create(dir)
+    workspaceId = workspace.id
+    await expect(first.registry.reserveFinixSession(WorkspaceId('missing'))).rejects.toThrow(/not found/u)
+    reserved = await first.registry.reserveFinixSession(workspaceId)
+    expect(first.registry.isFinixSessionReserved(reserved)).toBe(true)
+    expect(workspace.sessionIds).toEqual([])
+  } finally {
+    await first.fiber.dispose()
+  }
+
+  const reopened = await harness({ pool, sessions: [header(reserved, dir)] })
+  try {
+    const workspace = reopened.registry.get(workspaceId)!
+    expect(await reopened.registry.reserveFinixSession(workspaceId)).toBe(reserved)
+    expect(reopened.registry.isFinixSessionReserved(reserved)).toBe(true)
+    await expect(workspace.attachSession(reserved)).rejects.toThrow(/dedicated Finix/u)
+    expect(workspace.sessionIds).toEqual([])
+    const ordinary = SessionId('ordinary')
+    reopened.setSessions([header(reserved, dir), header(ordinary, dir)])
+    await workspace.attachSession(ordinary)
+    expect(workspace.sessionIds).toEqual([ordinary])
+  } finally {
+    await reopened.fiber.dispose()
+  }
+})

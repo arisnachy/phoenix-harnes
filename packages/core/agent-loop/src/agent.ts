@@ -22,7 +22,7 @@ import {
   isContextualConversationFastPathText,
   isConversationalFastPathText,
 } from '@phoenix-ai/dsh-agent'
-import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@phoenix-ai/dsh-llm'
+import type { GenerateOptions, LlmCallConfig, Message, MessageId, PreparedLlmCall } from '@phoenix-ai/dsh-llm'
 import {
   BlockAssembler,
   LlmError,
@@ -469,6 +469,14 @@ export class ReactLoopAgent implements Agent {
     this.send(input, 'next-turn', true)
   }
 
+  wakeRetainedFollowup(messageId: MessageId): boolean {
+    if (this.options.preserveFollowupOnDispose !== true || this.phase.kind !== 'idle'
+      || this.inbox.nextStep.length !== 0 || this.inbox.nextTurn.length !== 1
+      || this.inbox.nextTurn[0]?.id !== messageId) return false
+    this.wakeDriver()
+    return true
+  }
+
   steer(input: UserMessage): void {
     if (isExplicitUserStop(input)) {
       this.cancel({ kind: 'user' })
@@ -502,9 +510,12 @@ export class ReactLoopAgent implements Agent {
     if (!options.keepInbox) {
       this.inbox.clear()
       this.resumeInterruptedWorkAfterSteer = false
-      if (this.phase.kind !== 'idle') this.phase.wakeRequested = false
     }
-    if (this.phase.kind !== 'idle') this.phase.abort.abort(cause)
+    if (this.phase.kind !== 'idle') {
+      // Even an opt-in durable inbox must not start during Host teardown.
+      if (!options.keepInbox || cause.kind === 'disposed') this.phase.wakeRequested = false
+      this.phase.abort.abort(cause)
+    }
   }
 
   runMaintenance<T>(job: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -695,8 +706,10 @@ export class ReactLoopAgent implements Agent {
       // Local image commands have no dependency on the LLM. Dispatch before
       // systemPrompt.assemble() and session.deriveMessages(), the two sources
       // of oversized Phoenix Local context. Never consume an injected step
-      // or a context-dependent/attachment-bearing user request here.
-      const imagePrompt = this.inbox.nextStep.length === 0
+      // or a context-dependent/attachment-bearing user request here. A
+      // provider-pinned agent must go through the normal request policy and
+      // cannot directly dispatch an independent FastSD worker.
+      const imagePrompt = this.options.requiredProvider === undefined && this.inbox.nextStep.length === 0
         ? localImageDirectPrompt(this.inbox.nextTurn[0])
         : undefined
       if (imagePrompt !== undefined) {
@@ -1084,6 +1097,10 @@ export class ReactLoopAgent implements Agent {
       () => Promise.resolve(seedConfig),
     )
     signal.throwIfAborted()
+    const requiredProvider = this.options.requiredProvider
+    if (requiredProvider !== undefined && proposedConfig.provider !== requiredProvider) {
+      throw new LlmError('The session provider restriction rejected the proposed route', 'PROVIDER_RESTRICTED')
+    }
     if (!proposedConfig.provider || !proposedConfig.model) {
       throw new Error(`agent "${this.id}" has no provider/model: set AgentOptions.provider and AgentOptions.model or supply both via the agent/request waterfall`)
     }
@@ -1098,6 +1115,9 @@ export class ReactLoopAgent implements Agent {
       config = proposedConfig
     }
     signal.throwIfAborted()
+    if (requiredProvider !== undefined && config.provider !== requiredProvider) {
+      throw new LlmError('The session provider restriction rejected the resolved route', 'PROVIDER_RESTRICTED')
+    }
 
     // A routed local turn must not inherit the cloud-sized SDK or catalog.
     // Reassemble only the model-facing presentation on a local/cloud transition;

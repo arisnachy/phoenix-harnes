@@ -69,6 +69,73 @@ afterEach(async () => {
 })
 
 describe('Phoenix Local proxy metadata and model fencing', () => {
+  it('bounds the wait for a cold runtime without forwarding the expired turn', async () => {
+    const admission = createInferenceAdmission({ sampleMemory: () => ({ freeBytes: 6 * 1024 ** 3, totalBytes: 16 * 1024 ** 3 }) })
+    const startup = Promise.withResolvers<string>()
+    const enterStartup = Promise.withResolvers<undefined>()
+    const backend = await serve((_request, response) => {
+      dispatched += 1
+      response.end('fresh turn')
+    })
+    let dispatched = 0
+    const manager = runtimeManager(GEMMA_ID, () => {
+      enterStartup.resolve(undefined)
+      return startup.promise
+    })
+    const release = vi.fn()
+    manager.acquireInference = () => release
+    const proxy = await startPhoenixLocalProxy(Promise.resolve(manager), { port: 0, requestDeadlineMs: 250, admission })
+    servers.push(proxy)
+    const send = () => fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST',
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Turno sintético' }] }),
+      signal: AbortSignal.timeout(1200),
+    })
+
+    try {
+      const first = send()
+      // Attach the rejection handler before awaiting so a failure cannot leak.
+      void first.catch(() => undefined)
+      await enterStartup.promise
+      const expired = await first
+      expect(expired.status).toBe(504)
+      await expect(expired.json()).resolves.toMatchObject({ error: { type: 'phoenix_local_timeout' } })
+      expect(dispatched).toBe(0)
+      expect(release).toHaveBeenCalledOnce()
+
+      startup.resolve(`http://127.0.0.1:${port(backend)}/v1`)
+      await expect((await send()).text()).resolves.toBe('fresh turn')
+      expect(dispatched).toBe(1)
+      expect(release).toHaveBeenCalledTimes(2)
+    } finally {
+      startup.resolve(`http://127.0.0.1:${port(backend)}/v1`)
+    }
+  })
+
+  it('expires a queued request without starting a backend after admission opens', async () => {
+    const admission = createInferenceAdmission({ sampleMemory: () => ({ freeBytes: 6 * 1024 ** 3, totalBytes: 16 * 1024 ** 3 }) })
+    const held = await admission.acquire({
+      profile: { key: GEMMA_ID, reservationBytes: 0 }, signal: new AbortController().signal,
+    })
+    const start = vi.fn(async () => 'http://127.0.0.1:9/v1')
+    try {
+      const proxy = await startPhoenixLocalProxy(Promise.resolve(runtimeManager(GEMMA_ID, start)), {
+        port: 0, requestDeadlineMs: 100, admission,
+      })
+      servers.push(proxy)
+      const reply = await fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+        method: 'POST',
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'Turno en cola' }] }),
+        signal: AbortSignal.timeout(1200),
+      })
+      expect(reply.status).toBe(504)
+      await expect(reply.json()).resolves.toMatchObject({ error: { type: 'phoenix_local_timeout' } })
+    } finally {
+      held.release()
+    }
+    expect(start).not.toHaveBeenCalled()
+  })
+
   it('continues an encrypted document checkpoint through a new proxy instance', async () => {
     const text = 'BEGIN\n' + 'a'.repeat(5_000) + '\nMIDDLE\n' + 'b'.repeat(5_000) + '\nEND'
     const root = await mkdtemp(join(tmpdir(), 'phoenix-checkpoint-http-'))

@@ -14,7 +14,9 @@ describe('local companion admission', () => {
     expect(() => parseScheduledTaskCreation({ ...payload, executionPolicy: 'remote' }, 0)).toThrow()
   })
   it('selects the managed local route instead of inheriting the parent', () => {
-    expect(COMPANION_LOCAL_MODEL).toEqual({ provider: 'phoenix-local', model: 'phoenix-local' })
+    expect(COMPANION_LOCAL_MODEL).toEqual({
+      provider: 'phoenix-local', model: 'phoenix-local', requiredProvider: 'phoenix-local',
+    })
     expect(COMPANION_LOCAL_TOOLS.allow).not.toContain('bash')
     expect(COMPANION_LOCAL_TOOLS.allow).not.toContain('phoenix_task_create')
   })

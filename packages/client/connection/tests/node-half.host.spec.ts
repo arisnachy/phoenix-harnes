@@ -2,8 +2,11 @@
 import { EventEmitter, once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import { PassThrough, Readable } from 'node:stream'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Context } from '@phoenix-ai/cordis'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { AddressInfo } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { ApiProxy } from '@phoenix-ai/dsh-host-apiproxy/api'
@@ -12,12 +15,16 @@ import { RpcId, type ClientRequest } from '@phoenix-ai/dsh-host-apiproxy/api'
 import type { WebServer, WebRoute, WebUpgradeRoute } from '@phoenix-ai/dsh-host-webserver'
 import { API_PATH, apply, HOST_EVENTS_PATH, inject, MUX_EVENTS_PATH, type HostConnectionHandle } from '../src/index.ts'
 import { DEFAULT_MAX_REQUEST_BODY_BYTES } from '../src/http-bridge.ts'
+import { WorkspaceId } from '@phoenix-ai/dsh-workspace'
+import { createFinixPrivateChat } from '../../../host/apiproxy/src/finix-private-chat.ts'
+import { JsonProactivityStore, ProactivityEngine } from '../../../hardness/adapters/src/proactivity-engine.ts'
+import { createFinixDelegateTool } from '../../../hardness/adapters/src/proactivity-tools.ts'
 
 /** Structural webServer fake recording both route registries. */
 function fakeHttpServer(
   routes: WebRoute[],
   upgrades: WebUpgradeRoute[],
-): Pick<WebServer, 'register' | 'registerUpgrade' | 'tapIndex' | 'port'> {
+): Pick<WebServer, 'register' | 'registerUpgrade' | 'tapIndex' | 'port' | 'host'> {
   return {
     register(route) {
       if (routes.some(candidate => candidate.kind === route.kind && candidate.path === route.path)) {
@@ -32,6 +39,7 @@ function fakeHttpServer(
     },
     tapIndex: () => () => {},
     port: 0,
+    host: '127.0.0.1',
   }
 }
 
@@ -62,7 +70,11 @@ function fakeResponse(): { response: ServerResponse; state: { status?: number; b
   const chunks: Buffer[] = []
   const response = Object.assign(new EventEmitter(), {
     writableEnded: false,
-    writeHead(value: number) { state.status = value; return this },
+    writeHead(value: number, headers?: Record<string, string>) {
+      state.status = value
+      if (headers !== undefined) Object.assign(state, { headers })
+      return this
+    },
     write(value: string | Uint8Array) { chunks.push(Buffer.from(value)); return true },
     end(this: { writableEnded: boolean }, value?: unknown) {
       if (typeof value === 'string' || value instanceof Uint8Array) chunks.push(Buffer.from(value))
@@ -217,6 +229,128 @@ describe('connection node half', () => {
     }), declared.response)
     expect(declared.state.status).toBe(404)
     await dispose()
+  })
+
+  it('mounts private Finix RPC only by opt-in on a loopback-only Host', async () => {
+    const handler = vi.fn(async () => ({ ok: true, value: { rows: [], truncated: false } }))
+    for (const [enabled, host, trustedHosts, expected] of [
+      [false, '127.0.0.1', [], false],
+      [true, '0.0.0.0', [], false],
+      [true, '127.0.0.1', ['workspace.example'], false],
+      [true, '127.0.0.1', [], true],
+    ] as const) {
+      const ctx = new Context()
+      const routes: WebRoute[] = []
+      ctx.provide('webServer', {
+        ...fakeHttpServer(routes, []), host,
+      } as WebServer)
+      ctx.provide('finixPrivateChat', handler)
+      const fiber = ctx.plugin({ inject: [...inject], apply }, { finixLocalChat: enabled, trustedHosts: [...trustedHosts] })
+      await fiber.await()
+      try {
+        const dedicated = routes.find(candidate => candidate.path === '/finix')
+        expect(dedicated !== undefined).toBe(expected)
+        if (dedicated === undefined) continue
+        for (const [remoteAddress, forwarded, remoteStatus] of [
+          ['127.0.0.1', false, 200],
+          ['192.0.2.5', false, 403],
+          ['127.0.0.1', true, 403],
+        ] as const) {
+          const request = fakePost({
+            host: '127.0.0.1:3080', 'sec-fetch-site': 'same-origin',
+            ...(forwarded ? { forwarded: 'for=127.0.0.1' } : {}),
+          }, '/finix/feed', {
+            type: 'client-request', rpcId: 'finix-local-feed', method: 'feed', payload: { workspaceId: 'fixture' },
+          })
+          Object.assign(request, { socket: { remoteAddress, localAddress: '127.0.0.1' } })
+          const result = fakeResponse()
+          await dedicated.handler(request, result.response)
+          expect(result.state.status).toBe(remoteStatus)
+          if (remoteStatus === 200) expect(result.state).toMatchObject({ headers: { 'cache-control': 'no-store' } })
+        }
+      } finally {
+        await fiber.dispose()
+      }
+    }
+    expect(handler).toHaveBeenCalledExactlyOnceWith('feed', { workspaceId: 'fixture' }, expect.any(AbortSignal))
+  })
+
+  it('reads an exact durable Kira delivery through the owner-gated Finix client wire', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'finix-wired-handoff-'))
+    const ctx = new Context()
+    try {
+      const signal = new AbortController().signal
+      const resultText = 'Entrega sintética persistida'
+      const execute = vi.fn(async () => ({ summary: resultText }))
+      const reopen = () => new ProactivityEngine(new JsonProactivityStore(join(root, 'tasks.json')), { execute })
+      const original = reopen()
+      const origin = 'kira-owned'
+      const handoff = await createFinixDelegateTool(original).execute(
+        { title: 'Revisión sintética', instruction: 'Instrucción que no debe mostrarse' },
+        { agent: { id: origin }, signal } as never,
+      ) as { id: string }
+      const afterRestart = reopen()
+      await afterRestart.runDue(new Date())
+      expect(execute).toHaveBeenCalledOnce()
+
+      const routes: WebRoute[] = []
+      const workspaceId = WorkspaceId('13db67e1-bccf-4adb-9125-c87c8ba34832')
+      let ownsOrigin = true
+      ctx.provide('workspaceRegistry', {
+        get: (id: string) => id === workspaceId ? { sessionIds: ownsOrigin ? [origin] : [] } : undefined,
+        isFinixSessionReserved: () => false,
+      })
+      const reader = reopen()
+      ctx.provide('finixHandoffStatus', reader.finixHandoffStatuses)
+      ctx.provide('finixHandoffResult', reader.finixHandoffResult)
+      const open = vi.fn(async () => { throw new Error('Reading results must not open a Finix agent') })
+      const handle = createFinixPrivateChat(ctx, { open })
+      ctx.provide('finixPrivateChat', (endpoint, payload, requestSignal) =>
+        handle(endpoint, payload, requestSignal, id => id === workspaceId))
+      ctx.provide('webServer', fakeHttpServer(routes, []) as WebServer)
+      const fiber = ctx.plugin({ inject: [...inject], apply }, { finixLocalChat: true })
+      await fiber.await()
+      const route = routes.find(entry => entry.path === '/finix')
+      if (route === undefined) throw new Error('Private Finix route was not mounted')
+      let remoteAddress = '127.0.0.1'
+      const post = async (endpoint: string, payload: unknown) => {
+        const request = fakePost({
+          host: '127.0.0.1:3080', origin: 'http://127.0.0.1:3080', 'sec-fetch-site': 'same-origin',
+        }, '/finix/' + endpoint, { type: 'client-request', rpcId: 'finix-handoff-fixture', method: endpoint, payload })
+        Object.assign(request, { socket: { remoteAddress, localAddress: '127.0.0.1' } })
+        const reply = fakeResponse()
+        await route.handler(request, reply.response)
+        return reply.state
+      }
+      const read = async (endpoint: string, payload: unknown): Promise<unknown> => {
+        const reply = await post(endpoint, payload)
+        expect(reply).toMatchObject({ status: 200, headers: { 'cache-control': 'no-store' } })
+        if (typeof reply.body !== 'string') throw new Error('Missing serialized Finix response')
+        const envelope = JSON.parse(reply.body) as { rpcId: string; result: { ok: boolean; value: unknown } }
+        expect(envelope.rpcId).toBe('finix-handoff-fixture')
+        expect(envelope.result.ok).toBe(true)
+        return envelope.result.value
+      }
+      const listing = await read('handoffs', { workspaceId }) as { rows: Array<{ resultAt?: string; nextRunAt: string }> }
+      expect(listing.rows).toHaveLength(1)
+      const row = listing.rows[0]
+      if (row?.resultAt === undefined) throw new Error('Missing durable Finix delivery revision')
+      const { resultAt } = row
+      expect(row).toEqual({ id: handoff.id, title: 'Revisión sintética', status: 'completed',
+        nextRunAt: row.nextRunAt, resultAt })
+      const resultQuery = { workspaceId, taskId: handoff.id, finishedAt: resultAt }
+      await expect(read('handoff-result', resultQuery)).resolves.toEqual({ text: resultText, truncated: false })
+      remoteAddress = '192.0.2.5'
+      await expect(post('handoff-result', resultQuery)).resolves.toMatchObject({ status: 403 })
+      remoteAddress = '127.0.0.1'
+      ownsOrigin = false
+      await expect(read('handoff-result', resultQuery)).resolves.toBeNull()
+      expect(open).not.toHaveBeenCalled()
+      expect(execute).toHaveBeenCalledOnce()
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('provides a disposable dedicated RPC channel without requiring apiProxy', async () => {

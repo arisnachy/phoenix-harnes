@@ -1,0 +1,315 @@
+/** Independent Finix text pane. The regular conversation and mission pane stay separate. */
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { FinixPendingSendError, type connectPrivateFinix } from '../input/finix-private-channel.ts'
+import { getVoiceAssistantSnapshot } from '../voice.ts'
+import css from './PrivateFinixPane.module.css'
+
+type Channel = ReturnType<typeof connectPrivateFinix>
+type Feed = Awaited<ReturnType<Channel['feed']>>
+type HandoffRows = Awaited<ReturnType<NonNullable<Channel['handoffs']>>>
+const handoffStatusText = {
+  scheduled: 'En cola', running: 'Trabajando', completed: 'Completado',
+  failed: 'No se completó', paused: 'En pausa', cancelled: 'Cancelado',
+} as const
+interface Props {
+  readonly channel: Channel
+  readonly workspaceId: string
+  readonly visible: boolean
+}
+
+const statusText = {
+  queued: 'En cola', running: 'Trabajando', completed: 'Completado',
+  unanswered: 'Sin respuesta confirmada', partial: 'Respuesta parcial', failed: 'No se completó',
+} as const
+
+function HandoffResult({ read, workspaceId, id, finishedAt }: {
+  readonly read: NonNullable<Channel['handoffResult']>
+  readonly workspaceId: string
+  readonly id: string
+  readonly finishedAt: string
+}) {
+  const [view, setView] = useState<Awaited<ReturnType<typeof read>> | 'loading' | 'unavailable'>()
+  const pending = useRef<AbortController>()
+  useLayoutEffect(() => () => pending.current?.abort(), [])
+  const open = async (): Promise<void> => {
+    if (pending.current !== undefined) return
+    const controller = new AbortController()
+    pending.current = controller
+    setView('loading')
+    try {
+      const result = await read(workspaceId, id, finishedAt, controller.signal)
+      if (!controller.signal.aborted) setView(result ?? 'unavailable')
+    } catch {
+      if (!controller.signal.aborted) setView('unavailable')
+    } finally {
+      if (pending.current === controller) pending.current = undefined
+    }
+  }
+  if (view !== undefined && typeof view !== 'string') return <>
+    <p><strong>Último resultado verificado:</strong> {view.text}</p>
+    {view.truncated && <small>Resultado abreviado.</small>}
+    <button type="button" onClick={() => { setView(undefined) }}>Ocultar resultado</button>
+  </>
+  return <>
+    <button type="button" onClick={() => { void open() }} disabled={view === 'loading'}>
+      Ver último resultado verificado
+    </button>
+    {view === 'unavailable' && <small role="status">No se pudo verificar el resultado de este encargo.</small>}
+  </>
+}
+
+function HandoffDisclosure({ rows, read, workspaceId }: {
+  readonly rows: NonNullable<HandoffRows>
+  readonly read: Channel['handoffResult']
+  readonly workspaceId: string
+}) {
+  const [expanded, setExpanded] = useState(false)
+  return <details className={css.handoffs} onToggle={(event) => { setExpanded(event.currentTarget.open) }}>
+    <summary>Encargos de Kira ({rows.length})</summary>
+    {expanded && <ul aria-label="Encargos de Kira">{rows.map(row => <li key={row.id}>
+      {row.title}: {handoffStatusText[row.status]}
+      {read !== undefined && row.resultAt !== undefined && <HandoffResult key={row.resultAt}
+        read={read} workspaceId={workspaceId} id={row.id} finishedAt={row.resultAt} />}
+    </li>)}</ul>}
+  </details>
+}
+
+function WorkspacePane({ channel, workspaceId, visible }: Props) {
+  const [available, setAvailable] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [feed, setFeed] = useState<Feed>()
+  const [feedFailed, setFeedFailed] = useState(false)
+  const [handoffs, setHandoffs] = useState<HandoffRows>()
+  const [handoffsFailed, setHandoffsFailed] = useState(false)
+  const [refresh, setRefresh] = useState(0)
+  const [connectionEpoch, setConnectionEpoch] = useState(0)
+  const latestEpoch = useRef(0)
+  const previousChannel = useRef(channel)
+  const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
+  const [receipt, setReceipt] = useState<{ readonly id?: string; readonly failed?: true; readonly busy?: true }>()
+  const pending = useRef<{ readonly text: string; readonly id: string }>()
+  const activeSend = useRef<AbortController>()
+  const [voiceAvailable, setVoiceAvailable] = useState(false)
+  const [audio, setAudio] = useState<{ id: string; playing: boolean }>()
+  const activeAudio = useRef<AbortController>()
+  useLayoutEffect(() => {
+    const reset = (): void => {
+      // An interrupted acknowledgement is not proof of rejection. Keep the
+      // draft and its attempt identity, but never replay it automatically.
+      const sending = activeSend.current
+      if (sending !== undefined) {
+        activeSend.current = undefined
+        sending.abort()
+        setSending(false)
+        setReceipt({ failed: true })
+      }
+      activeAudio.current?.abort()
+      activeAudio.current = undefined
+      setAvailable(false)
+      setFeed(undefined)
+      setHandoffs(undefined)
+      setHandoffsFailed(false)
+      setFeedFailed(false)
+      setConnectionEpoch(++latestEpoch.current)
+    }
+    if (previousChannel.current !== channel) {
+      previousChannel.current = channel
+      reset()
+    }
+    const unsubscribe = channel.subscribeReset?.(reset)
+    return () => {
+      unsubscribe?.()
+      activeSend.current?.abort()
+    }
+  }, [channel])
+  useLayoutEffect(() => {
+    if (!visible) setAvailable(false)
+    if (visible && open) return
+    // A hidden panel may be reopened after its previous access went stale.
+    // Keep drafts and receipts, but do not reuse previously projected content.
+    setFeed(undefined)
+    setFeedFailed(false)
+    setHandoffs(undefined)
+    setHandoffsFailed(false)
+  }, [visible, open])
+  const canPlay = visible && open && available && !feedFailed
+  useLayoutEffect(() => {
+    setAudio(undefined)
+    setVoiceAvailable(false)
+    return () => {
+      const playing = activeAudio.current
+      activeAudio.current = undefined
+      playing?.abort()
+    }
+  }, [channel, connectionEpoch, workspaceId, canPlay])
+  useEffect(() => {
+    if (!canPlay || channel.voiceAvailable === undefined || channel.play === undefined) return
+    const controller = new AbortController()
+    void channel.voiceAvailable(workspaceId, controller.signal).then((supported) => {
+      if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setVoiceAvailable(supported)
+    }, () => {})
+    return () => { controller.abort() }
+  }, [canPlay, channel, connectionEpoch, workspaceId])
+  const playReply = async (id: string): Promise<void> => {
+    if (latestEpoch.current !== connectionEpoch || !canPlay || !voiceAvailable
+      || channel.play === undefined || activeAudio.current !== undefined) return
+    const controller = new AbortController()
+    activeAudio.current = controller
+    setAudio({ id, playing: true })
+    try {
+      const played = !getVoiceAssistantSnapshot().active && await channel.play(workspaceId, id, controller.signal)
+      if (!controller.signal.aborted) setAudio(played ? undefined : { id, playing: false })
+    } catch {
+      if (!controller.signal.aborted) setAudio({ id, playing: false })
+    } finally {
+      if (activeAudio.current === controller) activeAudio.current = undefined
+    }
+  }
+  const stopAudio = (): void => {
+    activeAudio.current?.abort()
+    activeAudio.current = undefined
+    setAudio(undefined)
+  }
+
+  useLayoutEffect(() => {
+    if (!visible) return
+    const controller = new AbortController()
+    void channel.available(workspaceId, controller.signal).then((granted) => {
+      if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setAvailable(granted)
+    }, () => {
+      if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setAvailable(false)
+    })
+    return () => { controller.abort() }
+  }, [channel, connectionEpoch, visible, workspaceId])
+
+  useLayoutEffect(() => {
+    if (!visible || !available || !open) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const isCurrent = (): boolean => !controller.signal.aborted && latestEpoch.current === connectionEpoch
+    const poll = async (): Promise<void> => {
+      if (!isCurrent()) return
+      try {
+        const next = await channel.feed(workspaceId, controller.signal)
+        if (isCurrent()) {
+          setFeed(next)
+          setFeedFailed(false)
+        }
+      } catch {
+        if (isCurrent()) setFeedFailed(true)
+      } finally {
+        // A slow read never overlaps the next polling request.
+        if (isCurrent()) timer = setTimeout(() => { void poll() }, 4000)
+      }
+    }
+    void poll()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [available, channel, connectionEpoch, open, refresh, visible, workspaceId])
+
+  useLayoutEffect(() => {
+    if (!visible || !available || !open || channel.handoffs === undefined) return
+    const load = channel.handoffs
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const current = (): boolean => !controller.signal.aborted && latestEpoch.current === connectionEpoch
+    const poll = async (): Promise<void> => {
+      if (!current()) return
+      try {
+        const rows = await load(workspaceId, controller.signal)
+        if (current()) {
+          setHandoffs(rows)
+          setHandoffsFailed(false)
+        }
+      } catch {
+        // Do not display potentially revoked handoffs on an uncertain read.
+        if (current()) {
+          setHandoffs(undefined)
+          setHandoffsFailed(true)
+        }
+      } finally {
+        if (current()) timer = setTimeout(() => { void poll() }, 6000)
+      }
+    }
+    void poll()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [available, channel, connectionEpoch, open, visible, workspaceId])
+
+  const send = async (): Promise<void> => {
+    const text = draft.trim()
+    if (latestEpoch.current !== connectionEpoch || !visible || !available || !open || text === '' || activeSend.current !== undefined) return
+    const previous = pending.current
+    const attempt = previous?.text === text ? previous.id
+      : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+    pending.current = { text, id: attempt }
+    const controller = new AbortController()
+    activeSend.current = controller
+    setSending(true)
+    setReceipt(undefined)
+    try {
+      const id = await channel.send(workspaceId, text, attempt, controller.signal)
+      if (controller.signal.aborted) return
+      pending.current = undefined
+      setDraft('')
+      setReceipt({ id })
+      setRefresh(value => value + 1)
+    } catch (error: unknown) {
+      if (controller.signal.aborted) return
+      if (error instanceof FinixPendingSendError) {
+        pending.current = undefined
+        setReceipt({ busy: true })
+      } else {
+        setReceipt({ failed: true })
+      }
+    } finally {
+      if (activeSend.current === controller) activeSend.current = undefined
+      if (!controller.signal.aborted) setSending(false)
+    }
+  }
+
+  if (!available || !visible) return null
+  if (!open) return <button className={css.toggle} type="button" onClick={() => { setOpen(true) }}>Abrir chat privado de Finix</button>
+  const inFeed = receipt?.id !== undefined && feed?.rows.some(row => row.id === receipt.id)
+  return <section className={css.pane} data-finix-private-open="" aria-label="Chat privado de Finix">
+    <header><strong>Chat privado de Finix</strong><button type="button" onClick={() => { setOpen(false) }}>Cerrar chat privado</button></header>
+    <p>Solo modelo local. Este chat no cambia el destinatario de Kira.</p>
+    <div className={css.feed} role="log" aria-label="Mensajes privados de Finix">
+      {handoffs !== undefined && handoffs.length > 0
+        && <HandoffDisclosure rows={handoffs} read={channel.handoffResult} workspaceId={workspaceId} />}
+      {handoffsFailed && <p role="status">No se pudieron verificar los encargos de Kira.</p>}
+      {feedFailed && <p role="status">No se pudo actualizar el historial. Los mensajes visibles pueden estar desactualizados.</p>}
+      {!feedFailed && feed === undefined && <p>Consultando historial…</p>}
+      {feed?.rows.length === 0 && !feedFailed && <p>Aún no hay mensajes privados.</p>}
+      {feed?.truncated && <p>Mostrando solo los mensajes recientes.</p>}
+      {feed?.rows.map(row => <article key={row.id}>
+        <p>{row.text}</p>
+        {row.answer !== undefined && <p>{row.answer}</p>}
+        <small>{statusText[row.status]}</small>
+        {voiceAvailable && row.status === 'completed' && row.answer !== undefined && (
+          audio?.id === row.id && audio.playing
+            ? <button type="button" onClick={stopAudio}>Detener voz de Finix</button>
+            : <button type="button" disabled={audio?.playing === true} onClick={() => { void playReply(row.id) }}>
+              Escuchar respuesta con Kokoro
+            </button>
+        )}
+        {audio?.id === row.id && !audio.playing && <p role="status">Kokoro no pudo reproducir esta respuesta.</p>}
+      </article>)}
+    </div>
+    <form onSubmit={(event) => { event.preventDefault(); void send() }}>
+      {receipt?.failed && <p role="alert">Finix no confirmó el envío. Conservé tu borrador; puedes reintentar.</p>}
+      {receipt?.busy && <p role="status">Finix tiene un mensaje en cola. Tu borrador no se envió; puedes editarlo y reintentar.</p>}
+      {receipt?.id !== undefined && !inFeed && <p role="status">Mensaje recibido. Esperando respuesta.</p>}
+      <textarea aria-label="Mensaje privado para Finix" maxLength={6000} rows={2} disabled={sending} readOnly={receipt?.failed === true}
+        value={draft} onChange={(event) => { setDraft(event.currentTarget.value) }} />
+      <button type="submit" disabled={sending || !draft.trim()}>Enviar al chat privado</button>
+    </form>
+  </section>
+}
+
+/** Render an independent, opt-in pane that forgets view state on workspace changes.
+ * @param props - Explicit workspace, stable carrier and dock visibility.
+ * @returns Rendered pane when the selected Host authorizes the workspace.
+ */
+export function PrivateFinixPane(props: Props) {
+  return <WorkspacePane key={props.workspaceId} {...props} />
+}
