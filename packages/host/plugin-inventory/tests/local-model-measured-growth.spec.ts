@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
+import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner, observeOllamaRunnerPlacement } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -75,17 +75,28 @@ describe('cold memory recovery cooldown', () => {
   })
 })
 
-describe('Lightning opt-in Bonsai CPU profile', () => {
-  it('keeps defaults unless selected and scopes the measured profile to the exact model', () => {
+describe('Lightning adaptive Ollama batch policy', () => {
+  it('uses observed placement across arbitrary model families and preserves unknown/GPU defaults', () => {
+    const tags = ['fixture:hybrid', 'fixture:transformer', 'fixture:moe']
     try {
-      vi.stubEnv('PHOENIX_OLLAMA_BONSAI_CPU_PROFILE', '0')
-      expect(mappedOllamaRunnerOptions('bonsai-2:4b')).toEqual({})
-      vi.stubEnv('PHOENIX_OLLAMA_BONSAI_CPU_PROFILE', '1')
-      expect(mappedOllamaRunnerOptions('bonsai-2:4b')).toEqual({ num_batch: 64, num_thread: 8 })
-      expect(mappedOllamaRunnerOptions('bonsai-2:4b')).toEqual({ num_batch: 64, num_thread: 8 })
-      expect(mappedOllamaRunnerOptions('qwen3.5:2b')).toEqual({})
-      expect(mappedOllamaRunnerOptions('bonsai-2:4b', true)).toEqual({ use_mmap: true, num_batch: 16 })
+      vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+      for (const tag of tags) {
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({ num_batch: 64 })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({ num_batch: 64 })
+        expect(mappedOllamaRunnerOptions(tag, true)).toEqual({ use_mmap: true, num_batch: 16 })
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: GiB })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+        vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '0')
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+        vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+        observeOllamaRunnerPlacement(tag, undefined)
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+      }
     } finally {
+      for (const tag of tags) observeOllamaRunnerPlacement(tag, undefined)
       vi.unstubAllEnvs()
     }
   })
