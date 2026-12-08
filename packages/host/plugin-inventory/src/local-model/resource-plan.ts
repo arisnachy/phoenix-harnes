@@ -27,8 +27,12 @@ export function planLocalOllamaResources(
   const reuse = Number.isSafeInteger(resident) && resident !== undefined
     && resident >= minimum && resident <= ceiling
     && (model.residentBytes ?? 0) > 0
+  // A verified mapped runner must not reload at an optimistic preferred
+  // window on each ordinary turn. Grow only for an actual request; the
+  // recovery governor owns optional expansion with live memory checks.
+  const mapped = model.backend === 'ollama' && mappedOllamaRunnerOptions(model.ollamaModel).use_mmap === true
   return {
-    contextTokens: !pressure && model.preferredContextWindow !== undefined
+    contextTokens: !mapped && !pressure && model.preferredContextWindow !== undefined
       ? Math.max(minimum, Math.min(ceiling, model.preferredContextWindow))
       : reuse ? resident : minimum,
     keepAlive: pressure ? '2m' : moderate ? '10m' : '30m',
@@ -141,4 +145,58 @@ export function canBootstrapOllamaContext(model: LocalModelCatalogEntry, free: n
     || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0 || free > total) return false
   const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
   return free >= reserve + Math.ceil(model.sizeBytes * 1.15) + 1_000_000_000
+}
+
+/** A bounded disk-mapped probe is not permission to count swap as physical RAM.
+ * @param model - Exact cold model selected by the user.
+ * @param free - Measured available physical memory.
+ * @param total - Measured total physical memory.
+ * @param commitHeadroom - Independently measured OS commit limit minus usage.
+ * @returns Whether a small, guarded mapped-weight inference may be attempted.
+ */
+export function canTryMappedOllamaBootstrap(model: LocalModelCatalogEntry, free: number, total: number, commitHeadroom: number): boolean {
+  if (model.backend !== 'ollama' || (model.nativeContextWindow ?? 0) < 4096
+    || model.residentContextWindow !== undefined || model.residentBytes !== undefined
+    || !Number.isFinite(model.sizeBytes) || model.sizeBytes <= 0
+    || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0 || free > total
+    || !Number.isFinite(commitHeadroom)) return false
+  const reserve = Math.max(2 * GiB, total * 0.08)
+  // Preserve working-buffer RAM and independently reserve conservative commit.
+  return free >= reserve + GiB && commitHeadroom >= Math.ceil(model.sizeBytes * 1.15) + 2 * GiB
+}
+
+// Keep the smallest recovery batch across subsequent native calls. This
+// reduces scratch-buffer allocation, not the weight or context capacity.
+const mappedRunnerTags = new Set<string>()
+const MAPPED_RECOVERY_BATCH = 16
+
+/** Retain the exact runner options only after a successful mapped-weight probe.
+ * @param tag - The exact Ollama model tag that passed the probe.
+ */
+export function retainMappedOllamaRunner(tag: string): void {
+  if (mappedRunnerTags.size >= 128 && !mappedRunnerTags.has(tag)) return
+  mappedRunnerTags.add(tag)
+}
+
+/** Return a consistent low-buffer runner configuration for a verified model.
+ * @param tag - Exact Ollama tag.
+ * @param probing - True only during the guarded initial probe.
+ * @returns Native runner options; ordinary models retain their backend defaults.
+ */
+export function mappedOllamaRunnerOptions(tag: string, probing = false): { use_mmap?: true; num_batch?: number } {
+  return probing || mappedRunnerTags.has(tag) ? { use_mmap: true, num_batch: MAPPED_RECOVERY_BATCH } : {}
+}
+
+/** Decide when another cold attempt has materially different memory evidence.
+ * @param failedFreeBytes - Physical RAM available before the unsuccessful load.
+ * @param freeBytes - Current OS available RAM.
+ * @param failedAtMs - Timestamp of the failed attempt.
+ * @param nowMs - Current timestamp.
+ * @returns Whether the next bounded probe may run.
+ */
+export function canRetryColdMemory(failedFreeBytes: number, freeBytes: number, failedAtMs: number, nowMs: number): boolean {
+  if (![failedFreeBytes, freeBytes, failedAtMs, nowMs].every(Number.isFinite)) return false
+  // The previous probe is not proof of permanent incompatibility. Allow an
+  // immediate retry after materially improved headroom, or a periodic retry.
+  return freeBytes >= failedFreeBytes + GiB || nowMs - failedAtMs >= 120_000
 }

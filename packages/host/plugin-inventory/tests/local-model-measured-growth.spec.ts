@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { admitMeasuredCpuGrowth, canBootstrapOllamaContext } from '../src/local-model/resource-plan.js'
+import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -26,5 +26,50 @@ describe('bounded cold-start negotiation', () => {
     expect(canBootstrapOllamaContext(exact, 3 * GiB, 16 * GiB)).toBe(false)
     expect(canBootstrapOllamaContext(model, 8 * GiB, 16 * GiB)).toBe(false)
     expect(canBootstrapOllamaContext({ ...exact, sizeBytes: 6 * GiB }, 5.1 * GiB, 16 * GiB)).toBe(false)
+  })
+})
+
+describe('guarded mapped-weight recovery', () => {
+  it('allows a small probe only with independently verified commit and physical headroom', () => {
+    const { residentContextWindow: _context, residentBytes: _bytes, residentVramBytes: _vram, ...cold } = model
+    const exact = { ...cold, sizeBytes: 5_780_090_581 }
+    expect(canBootstrapOllamaContext(exact, 7.24 * GiB, 16 * GiB)).toBe(false)
+    expect(canTryMappedOllamaBootstrap(exact, 7.24 * GiB, 16 * GiB, 12 * GiB)).toBe(true)
+    expect(canTryMappedOllamaBootstrap(exact, 2.5 * GiB, 16 * GiB, 12 * GiB)).toBe(false)
+    expect(canTryMappedOllamaBootstrap(exact, 7.24 * GiB, 16 * GiB, 4 * GiB)).toBe(false)
+    expect(canTryMappedOllamaBootstrap(exact, 7.24 * GiB, 16 * GiB, NaN)).toBe(false)
+    expect(canTryMappedOllamaBootstrap(model, 7.24 * GiB, 16 * GiB, 12 * GiB)).toBe(false)
+  })
+
+  it('keeps a verified mapped runner resident instead of reloading at the preferred maximum', () => {
+    const tag = 'fixture:mapped-resident'
+    retainMappedOllamaRunner(tag)
+    const mapped = { ...model, ollamaModel: tag, contextWindow: 65536, preferredContextWindow: 65536,
+      residentContextWindow: 16384 }
+    expect(planLocalOllamaResources(mapped, 5000, 8 * GiB, 16 * GiB)).toEqual({
+      contextTokens: 16384, keepAlive: '30m',
+    })
+    expect(planLocalOllamaResources(mapped, 18000, 8 * GiB, 16 * GiB).contextTokens).toBe(20480)
+    expect(planLocalOllamaResources({ ...mapped, ollamaModel: 'fixture:ordinary-resident' }, 5000, 8 * GiB, 16 * GiB).contextTokens).toBe(65536)
+    const { residentContextWindow: _context, residentBytes: _bytes, ...cold } = mapped
+    expect(planLocalOllamaResources(cold, 5000, 8 * GiB, 16 * GiB).contextTokens).toBe(8192)
+  })
+
+  it('does not apply mapped runner options to another model', () => {
+    const tag = 'fixture:mapped-probe'
+    expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+    expect(mappedOllamaRunnerOptions(tag, true)).toEqual({ use_mmap: true, num_batch: 16 })
+    retainMappedOllamaRunner(tag)
+    expect(mappedOllamaRunnerOptions(tag)).toEqual({ use_mmap: true, num_batch: 16 })
+    expect(mappedOllamaRunnerOptions('fixture:other')).toEqual({})
+  })
+})
+
+describe('cold memory recovery cooldown', () => {
+  it('does not repeat an unsuccessful cold load under unchanged pressure', () => {
+    expect(canRetryColdMemory(7.51 * GiB, 7.6 * GiB, 1000, 2000)).toBe(false)
+    expect(canRetryColdMemory(7.51 * GiB, 8.6 * GiB, 1000, 2000)).toBe(true)
+    expect(canRetryColdMemory(7.51 * GiB, 7.6 * GiB, 1000, 121000)).toBe(true)
+    expect(canRetryColdMemory(7.51 * GiB, NaN, 1000, 121000)).toBe(false)
   })
 })
