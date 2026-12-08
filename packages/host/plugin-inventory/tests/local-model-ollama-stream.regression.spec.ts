@@ -288,6 +288,19 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(text).toContain('tool_search')
     expect(text).not.toContain('PRIVATE_ANALYSIS')
     expect(text).toContain('"completion_tokens":72')
+    if (stream) {
+      const header = result.headers.get('x-phoenix-local-first-visible-ms')
+      expect(header).not.toBeNull()
+      const metadata = await fetch(`http://127.0.0.1:${port(proxy)}/phoenix-local/metadata`, {
+        headers: { authorization: 'Bearer phoenix-local' },
+      })
+      const measured = await metadata.json() as { lastNativePass: Record<string, number> }
+      expect(measured.lastNativePass).toMatchObject({
+        nativePasses: 2, firstVisibleMs: Number(header),
+        inputTokens: 20, outputTokens: 64,
+      })
+      expect(measured.lastNativePass.firstNativeEventMs).toBeLessThanOrEqual(Number(header))
+    }
     expect(seen).toHaveLength(2)
     expect(seen[1]).toMatchObject({ model: seen[0]?.['model'], think: false, tools, options: seen[0]?.['options'] })
     expect((seen[1]?.['messages'] as unknown[]).at(-1)).toEqual({ role: 'user', content: 'crea un diagrama de flujo' })
