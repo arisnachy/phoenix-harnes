@@ -188,3 +188,26 @@ it('rejects duplicate companion task identities instead of merging unrelated rec
   expect(() => parseFinixOutput([row, { ...row, status: 'completed' }])).toThrow('Respuesta de Finix inválida')
   expect(parseFinixOutput([row, { ...row, executionPolicy: 'ordinary' }])).toHaveLength(1)
 })
+
+it('keeps preparation out of recurring mission results but reports a preparation failure', () => {
+  const delivery = {
+    phase: 'deliver', status: 'completed', scheduledFor: '2026-12-08T08:00:00.000Z',
+    finishedAt: '2026-12-08T08:01:00.000Z', summary: 'Resultado entregado.',
+  }
+  const prepare = {
+    phase: 'prepare', status: 'completed', scheduledFor: '2026-12-08T09:00:00.000Z',
+    finishedAt: '2026-12-08T08:30:00.000Z', summary: 'Preparación interna.',
+  }
+  const parse = (...recentHistory: unknown[]) => parseFinixOutput([{
+    id: 'mission', title: 'Misión', status: 'scheduled', executionPolicy: 'companion-local',
+    recurrence: { kind: 'interval' }, recentHistory,
+  }])[0]
+  const previous = parse(delivery)
+  expect(parse(delivery, prepare)).toMatchObject({
+    revision: previous?.revision, recentHistory: [{ status: 'completed', summary: 'Resultado entregado.' }],
+  })
+  expect(parse(prepare)?.recentHistory).toEqual([])
+  const failure = parse(delivery, { ...prepare, status: 'failed', error: 'No se pudo preparar.' })
+  expect(failure?.recentHistory.at(-1)).toEqual({ status: 'failed', error: 'No se pudo preparar.' })
+  expect(failure?.revision).not.toBe(previous?.revision)
+})

@@ -85,11 +85,14 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
       return { status: item.status, summary: item.summary, error: item.error, finishedAt: item.finishedAt,
         scheduledFor: item.scheduledFor, phase: item.phase }
     })
-    const latest = history.at(-1)
+    const recurring = !resident && record(row.recurrence) && row.recurrence.kind !== 'once'
+    // An internal preparation does not replace what the mission delivered.
+    // Keep preparation failures visible without exposing preparation text.
+    const outputHistory = recurring ? history.filter(item => item.phase !== 'prepare' || item.status === 'failed') : history
+    const latest = outputHistory.at(-1)
     const initiative = resident && row.residentObservationCurrent === true
       && latest?.status === 'completed' && typeof latest.summary === 'string'
       ? residentInitiative(latest.summary) : undefined
-    const recurring = !resident && record(row.recurrence) && row.recurrence.kind !== 'once'
     const scheduledAt = Object.hasOwn(row, 'nextRunAt') ? row.nextRunAt : row.next_run_at
     const timestamp = typeof scheduledAt === 'string' && scheduledAt.length === 24 ? Date.parse(scheduledAt) : NaN
     const nextRunAt = recurring && row.status === 'scheduled' && Number.isFinite(timestamp)
@@ -102,7 +105,7 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
       && (latest.phase === 'deliver' || latest.phase === 'prepare')
       ? JSON.stringify([latest.scheduledFor, latest.phase, finishedAt]) : undefined
     // Keep old clears when the timestamp unambiguously identifies the receipt.
-    const legacyRevision = occurrence !== undefined && !history.slice(0, -1).some(item => item.finishedAt === finishedAt)
+    const legacyRevision = occurrence !== undefined && !history.some(item => item !== latest && item.finishedAt === finishedAt)
       ? finishedAt : undefined
     const revision = occurrence ?? finishedAt
     return {
@@ -116,8 +119,9 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
       ...(legacyRevision === undefined ? {} : { legacyRevision }),
       ...(resident ? { resident: true } : {}),
       ...(initiative === undefined ? {} : { initiative }),
-      recentHistory: (resident ? history.slice(-1) : history).map((item) => {
-        const summary = typeof item.summary === 'string' ? (resident ? residentSummary(item.summary) : item.summary) : undefined
+      recentHistory: (resident ? outputHistory.slice(-1) : outputHistory).map((item) => {
+        const summary = typeof item.summary === 'string' && (!recurring || item.phase !== 'prepare')
+          ? (resident ? residentSummary(item.summary) : item.summary) : undefined
         return {
           status: item.status,
           ...(summary === undefined ? {} : { summary }),
