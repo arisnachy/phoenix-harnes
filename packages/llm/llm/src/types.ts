@@ -260,6 +260,8 @@ export interface LlmModelInfo {
 export interface LlmModelContext {
   /** Maximum combined request and response context in tokens. */
   contextWindow: number
+  /** Observed warm local allocation; a presentation hint, never a request capacity ceiling. */
+  residentContextWindow?: number
   /** Optional measured synthetic tool budget from the exact local model. */
   localToolCapacity?: { maxTools: number; maxSchemaChars: number }
 }
