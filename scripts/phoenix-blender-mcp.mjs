@@ -9,8 +9,9 @@
  * Never print progress on stdout: the MCP JSON-RPC stream owns that channel.
  */
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, statSync } from 'node:fs'
+import { delimiter, isAbsolute, join } from 'node:path'
+import { homedir } from 'node:os'
 
 const PINNED_SOURCE = 'git+https://projects.blender.org/lab/blender_mcp.git@v1.0.2#subdirectory=mcp'
 const environment = { ...process.env, BLENDER_MCP_HOST: '127.0.0.1', BLENDER_MCP_PORT: '9876' }
@@ -32,8 +33,47 @@ const executable = directory
 const useLocal = directory !== undefined && executable !== undefined
   && existsSync(join(directory, 'pyproject.toml')) && existsSync(executable)
 
-const command = useLocal ? executable : 'uvx'
-const args = useLocal ? [] : ['--from', PINNED_SOURCE, 'blender-mcp']
+// Desktop processes may inherit an outdated PATH. Resolve a real executable
+// from PATH and the same installation locations used by the Blender doctor.
+// Do not use a command shell or download software without explicit consent.
+function resolveUvExecutable(name) {
+  const windows = process.platform === 'win32'
+  const user = process.env.USERPROFILE || homedir()
+  const local = process.env.LOCALAPPDATA
+  const directories = [
+    ...(process.env.PATH ?? '').split(delimiter).map(part => part.trim().replace(/^"|"$/g, '')),
+    process.env.UV_INSTALL_DIR,
+    join(user, '.local', 'bin'),
+    join(user, '.cargo', 'bin'),
+    ...(windows ? [
+      join(user, 'scoop', 'shims'),
+      local && join(local, 'Microsoft', 'WinGet', 'Links'),
+      local && join(local, 'Programs', 'uv'),
+      process.env.ProgramData && join(process.env.ProgramData, 'chocolatey', 'bin'),
+    ] : []),
+  ]
+  for (const directory of new Set(directories)) {
+    if (!directory || !isAbsolute(directory)) continue
+    const candidate = join(directory, windows ? name + '.exe' : name)
+    try {
+      if (statSync(candidate).isFile()) return candidate
+    } catch { /* A missing or stale installation is not a candidate. */ }
+  }
+  return undefined
+}
+
+const uvx = useLocal ? undefined : resolveUvExecutable('uvx')
+const uv = useLocal || uvx ? undefined : resolveUvExecutable('uv')
+const command = useLocal ? executable : uvx ?? uv
+const args = useLocal ? [] : [
+  ...(uvx ? [] : ['tool', 'run']),
+  '--from', PINNED_SOURCE, 'blender-mcp',
+]
+
+if (!command) {
+  process.stderr.write('PHOENIX Blender MCP: uv/uvx executable not found. Install Astral uv (Windows: winget install --id astral-sh.uv -e), then reconnect Blender Lab.\n')
+  process.exit(1)
+}
 
 const child = spawn(command, args, {
   env: environment,
