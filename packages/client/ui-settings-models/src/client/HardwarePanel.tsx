@@ -62,6 +62,17 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
           <div><dt>{t('hardwareTime')}</dt><dd>{new Date(hardware.observedAt).toLocaleString()}</dd></div>
         </dl>
       )}
+      <h3 className={styles.title}>{t('hardwareDedicatedVram')}</h3>
+      {hardware?.nvidiaGpus == null ? <p>{unknown}</p> : (
+        <dl className={styles.facts}>
+          {hardware.nvidiaGpus.map(gpu => (
+            <div key={gpu.index}>
+              <dt>NVIDIA GPU {gpu.index} · {t('hardwareFreeTotal')}</dt>
+              <dd>{bytes(gpu.freeVramBytes)} / {bytes(gpu.totalVramBytes)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <h3 className={styles.title}>{t('hardwareRuntime')}</h3>
       {runtime === undefined ? (!busy && <p role="status">{t('hardwareFailure')}</p>) : (
         <>
@@ -111,6 +122,10 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
           </table>
         </details>
       )}
+      <h3 className={styles.title}>{t('hardwareDiagnostic')}</h3>
+      <p>{calibration?.stopReason === 'memory' ? t('hardwareMemoryConstraint')
+        : calibration?.stopReason === 'other-resident' ? t('hardwareOtherResident')
+          : calibration?.stopReason === 'native' ? t('hardwareNativeConstraint') : t('hardwareNoDiagnosis')}</p>
       <p className={styles.muted}>{t('hardwareLimits')}</p>
       <button type="button" className={styles.secondary} onClick={() => {
         window.dispatchEvent(new CustomEvent('phoenix:open-settings-section', { detail: 'models-local' }))
