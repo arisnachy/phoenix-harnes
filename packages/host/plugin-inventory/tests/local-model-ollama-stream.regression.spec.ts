@@ -241,14 +241,15 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     const measured = await metadata.json() as { lastNativePass: Record<string, number> }
     expect(measured).toMatchObject({
       lastNativePass: {
-        firstNativeEventMs: expect.any(Number), firstVisibleMs: Number(firstVisibleHeader),
-        nativeRequestMs: expect.any(Number), nativePasses: 1,
+        firstVisibleMs: Number(firstVisibleHeader), nativePasses: 1,
         inputTokens: 18, outputTokens: 5, cachedPromptTokens: 12,
         uncachedPromptTokens: 6, requestContextTokens: 4096, offeredToolCount: 0, toolResultCount: 0,
         loadMs: 10, prefillMs: 40, decodeMs: 200, totalMs: 250,
         decodeTokensPerSecond: 25,
       },
     })
+    expect(Number.isFinite(measured.lastNativePass.firstNativeEventMs)).toBe(true)
+    expect(Number.isFinite(measured.lastNativePass.nativeRequestMs)).toBe(true)
     expect(measured.lastNativePass.firstNativeEventMs).toBeLessThanOrEqual(Number(firstVisibleHeader))
     expect(measured.lastNativePass.nativeRequestMs).toBeGreaterThanOrEqual(Number(firstVisibleHeader))
   })
