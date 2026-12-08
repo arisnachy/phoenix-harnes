@@ -444,6 +444,14 @@ function isNativeTokenCount(count: unknown): count is number {
 }
 
 // Apply the same optional-count rules before calibration and wire accounting.
+function rejectNativeInBandError(chunk: Record<string, unknown>): void {
+  if ('error' in chunk) {
+    // Ollama may report an error after writing HTTP 200. Do not expose its
+    // unrestricted diagnostic or accept a terminal frame from that pass.
+    throw new NativeOllamaChatError('Ollama informó un error durante la respuesta local.', 502, 'ollama_in_band_error')
+  }
+}
+
 function normalizeNativeUsage(chunk: Record<string, unknown>): NativeChatChunk {
   if (!isNativeTokenCount(chunk['prompt_eval_count'])) delete chunk['prompt_eval_count']
   if (!isNativeTokenCount(chunk['eval_count'])) delete chunk['eval_count']
@@ -523,6 +531,7 @@ async function readBoundedNativeJson(response: Response, structured = false): Pr
   if (chunk === undefined) {
     throw new NativeOllamaChatError('Ollama devolvió una respuesta JSON inválida.', 502, 'invalid_ollama_response')
   }
+  rejectNativeInBandError(chunk)
   if (chunk['done'] !== true) {
     throw new NativeOllamaChatError('Ollama no confirmó que la respuesta terminó.', 502, 'ollama_incomplete_response')
   }
@@ -804,6 +813,7 @@ export async function relayNativeOllamaChat(
       if (event === undefined || ('done' in event && typeof event['done'] !== 'boolean')) {
         throw new NativeOllamaChatError('Ollama devolvió un evento inválido.', 502, 'invalid_ollama_event')
       }
+      rejectNativeInBandError(event)
       const chunk = normalizeNativeUsage(event)
       if (pass > 0) outputToolCalls(chunk, NO_OFFERED_TOOLS)
       const message = chunk.message

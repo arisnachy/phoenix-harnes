@@ -1213,7 +1213,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
   })
 
   it.each([
-    'empty response', 'invalid NDJSON', 'empty completed turn', 'whitespace completed turn',
+    'empty response', 'invalid NDJSON', 'in-band error', 'empty completed turn', 'whitespace completed turn',
     'whitespace before invalid NDJSON', 'whitespace then text', 'oversized whitespace',
   ])(
     'handles optional stream with %s without losing verified output', async (failure) => {
@@ -1226,6 +1226,8 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
             message: { role: 'assistant', content: 'Primera parte.' },
             done: true, done_reason: 'length', prompt_eval_count: 20, eval_count: 768,
           }) + '\n')
+        } else if (failure === 'in-band error') {
+          response.end(JSON.stringify({ error: 'Detalle interno sintético' }) + '\n')
         } else if (failure === 'empty response' || failure === 'invalid NDJSON') {
           response.end(failure === 'empty response' ? '' : 'invalid NDJSON\n')
         } else if (failure === 'whitespace before invalid NDJSON' || failure === 'whitespace then text') {
@@ -1253,6 +1255,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       expect(result.status).toBe(200)
       const sse = await result.text()
       expect(sse).toContain('Primera parte.')
+      expect(sse).not.toContain('Detalle interno sintético')
       if (failure === 'whitespace then text') {
         expect(sse).toContain('"content":"  Segunda parte."')
         expect(sse).toContain('"finish_reason":"stop"')
@@ -1267,6 +1270,25 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       expect(calls).toBe(2)
     },
   )
+
+  it.each([false, true])('does not accept an in-band Ollama error as completed output (stream: %s)', async (stream) => {
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
+      const final = { message: { role: 'assistant', content: 'Texto no confirmado' }, done: true, done_reason: 'stop' }
+      const failure = { error: 'Detalle interno sintético' }
+      response.end(stream ? JSON.stringify(failure) + '\n' + JSON.stringify(final) + '\n' : JSON.stringify({ ...final, ...failure }))
+    })
+    const proxy = await startProxy(ollama)
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', stream, messages: [{ role: 'user', content: 'Pregunta sintética' }] }),
+    })
+    expect(result.status).toBe(502)
+    const payload = await result.text()
+    expect(JSON.parse(payload)).toMatchObject({ error: { type: 'ollama_in_band_error' } })
+    expect(payload).not.toMatch(/Detalle interno sintético|Texto no confirmado/)
+  })
 
   it.each([false, undefined])('rejects incomplete nonstreaming Ollama output (done: %s)', async (done) => {
     const ollama = await serve(async (request, response) => {
