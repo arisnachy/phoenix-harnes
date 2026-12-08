@@ -395,6 +395,44 @@ it('shows verified Kira status only after the private pane opens and clears it o
   expect(view.queryByText('Entrega sintética')).toBeNull()
 })
 
+it('drops unverifiable Kira handoff status and resumes polling after a stalled read', async () => {
+  const baseline: { id: string; title: string; status: 'running' | 'completed' }[] = [
+    { id: 'initial', title: 'Encargo inicial', status: 'running' },
+  ]
+  const stalled = Promise.withResolvers<typeof baseline>()
+  const handoffs = vi.fn((_workspace: string, _signal: AbortSignal) => stalled.promise)
+    .mockResolvedValueOnce(baseline)
+    .mockReturnValueOnce(stalled.promise)
+    .mockResolvedValueOnce([{ id: 'new', title: 'Estado verificado', status: 'completed' }])
+  const channel = { available: vi.fn(async () => true), feed: vi.fn(async () => empty), handoffs, send: vi.fn() }
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  const launcher = await view.findByRole('button', { name: openName })
+  vi.useFakeTimers()
+  try {
+    await act(async () => { fireEvent.click(launcher) })
+    fireEvent.click(view.getByText('Encargos de Kira (1)'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(view.getByText('Encargo inicial: Trabajando')).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
+    expect(handoffs).toHaveBeenCalledTimes(2)
+    const stale = handoffs.mock.calls[1]?.[1]
+    await act(async () => { await vi.advanceTimersByTimeAsync(12000) })
+    expect(stale?.aborted).toBe(true)
+    expect(view.queryByText('Encargo inicial: Trabajando')).toBeNull()
+    expect(view.getByText('No se pudieron verificar los encargos de Kira.')).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
+    fireEvent.click(view.getByText('Encargos de Kira (1)'))
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(view.getByText('Estado verificado: Completado')).toBeTruthy()
+    await act(async () => { stalled.resolve(baseline) })
+    expect(view.queryByText('Encargo inicial: Trabajando')).toBeNull()
+    expect(channel.send).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
 it.each(['close', 'hide'] as const)('does not show unverified cached messages or handoffs after %s', async (action) => {
   const oldFeed = { rows: [{ id: 'old', text: 'Mensaje anterior', status: 'queued' as const }], truncated: false }
   const oldHandoffs = [{
