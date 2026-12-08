@@ -22,7 +22,7 @@ describe('NVIDIA memory evidence', () => {
   })
   it('rejects missing, duplicate, and impossible measurements', () => {
     for (const invalid of ['', '0, N/A, 0', '0, 1, 2', '0, 0, 0', '0, 2, 1\n0, 2, 1',
-      '0, 999999999999999999, 0', Array.from({ length: 33 }, (_, i) => i + ', 1, 0').join('\n')]) {
+      '0, 999999999999999999, 0', Array.from({ length: 33 }, (_, i) => `${i}, 1, 0`).join('\n')]) {
       expect(parseNvidiaMemory(invalid)).toBeNull()
     }
   })
