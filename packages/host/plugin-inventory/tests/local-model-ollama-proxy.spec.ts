@@ -123,3 +123,64 @@ it('calibrates native admission per exact tag using only real numeric usage', ()
   observeNativePromptTokens(tag, 10, 1)
   expect(estimateNativePromptTokens(tag, 3500)).toBeGreaterThanOrEqual(2300)
 })
+
+describe('native Ollama structured output', () => {
+  it('preserves explicit JSON constraints without changing normal text requests', () => {
+    if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
+    const model = { ...qwen, contextWindow: 32768, maxTokens: 2048 }
+    const messages = [{ role: 'user', content: 'Return JSON' }]
+    const request = (response_format?: unknown) => encode({ messages, response_format })
+    expect(toNativeOllamaChat(request(), model, true).payload).not.toHaveProperty('format')
+    expect(toNativeOllamaChat(request({ type: 'text' }), model, true).allowContinuation).toBe(true)
+    const json = toNativeOllamaChat(request({ type: 'json_object' }), model, true)
+    expect(json.payload.format).toBe('json')
+    expect(json.allowContinuation).toBe(false)
+    const schema = { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] }
+    const constrained = toNativeOllamaChat(request({ type: 'json_schema', json_schema: { name: 'answer', schema } }), model, true)
+    expect(constrained.payload.format).toEqual(schema)
+    expect(constrained.allowContinuation).toBe(false)
+    expect(constrained.promptChars).toBeGreaterThan(json.promptChars)
+  })
+  it('rejects malformed, oversized, or competing format constraints instead of silently ignoring them', () => {
+    if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
+    const model = { ...qwen, contextWindow: 32768, maxTokens: 2048, capabilities: ['completion'] }
+    const messages = [{ role: 'user', content: 'Return JSON' }]
+    for (const response_format of [null, { type: 'unknown' }, { type: 'json_schema' },
+      { type: 'json_schema', json_schema: { schema: {} } },
+      { type: 'json_schema', json_schema: { schema: { description: 'x'.repeat(33_000) } } }]) {
+      expect(() => toNativeOllamaChat(encode({ messages, response_format }), model)).toThrow(/Formato/)
+    }
+    const tools = [{ type: 'function', function: { name: 'example', parameters: { type: 'object', properties: {} } } }]
+    expect(() => toNativeOllamaChat(encode({ messages, tools, response_format: { type: 'json_object' } }), model)).toThrow()
+    expect(toNativeOllamaChat(encode({ messages, tools, tool_choice: 'none', response_format: { type: 'json_object' } }), model).payload.format).toBe('json')
+  })
+})
+
+describe('native Ollama vision bridge', () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR3sAAAAASUVORK5CYII='
+  const image = (url: string) => ({ type: 'image_url', image_url: { url } })
+  it('preserves verified local images and text without charging base64 as text tokens', () => {
+    if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
+    const model = { ...qwen, capabilities: ['completion', 'vision'], contextWindow: 32768, maxTokens: 1024 }
+    const payload = encode({ messages: [{ role: 'user', content: [
+      { type: 'text', text: 'Describe' }, image('data:image/png;base64,' + png),
+    ] }] })
+    const result = toNativeOllamaChat(payload, model, true)
+    expect(result.payload.messages).toEqual([{ role: 'user', content: 'Describe', images: [png] }])
+    expect(result.promptChars).toBe(0)
+    expect(result.allowContinuation).toBe(false)
+    expect((result.payload.options as { num_ctx: number }).num_ctx).toBeGreaterThanOrEqual(8192)
+    expect(() => toNativeOllamaChat(payload, { ...model, contextWindow: 4096 })).toThrow(/tokens/)
+    expect(() => toNativeOllamaChat(payload, { ...model, capabilities: ['completion'] })).toThrow(/visual/)
+  })
+  it('rejects URLs, malformed image data, and excessive image counts before forwarding', () => {
+    if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
+    const model = { ...qwen, capabilities: ['completion', 'vision'], contextWindow: 65536, maxTokens: 1024 }
+    for (const url of ['https://example.com/image.png', 'file:///secret.png', 'data:image/png;base64,AAAA',
+      'data:image/jpeg;base64,' + png]) {
+      expect(() => toNativeOllamaChat(encode({ messages: [{ role: 'user', content: [image(url)] }] }), model)).toThrow()
+    }
+    const content = Array.from({ length: 5 }, () => image('data:image/png;base64,' + png))
+    expect(() => toNativeOllamaChat(encode({ messages: [{ role: 'user', content }] }), model)).toThrow()
+  })
+})
