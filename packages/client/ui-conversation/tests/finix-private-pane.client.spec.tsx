@@ -44,6 +44,31 @@ it('retries an uncertain receipt with the same attempt and never shares a draft 
   expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('')
 })
 
+it('does not resurrect a waiting receipt once its result leaves the visible history', async () => {
+  const channel = {
+    available: vi.fn(async () => true),
+    feed: vi.fn(async (): Promise<Awaited<ReturnType<ReturnType<typeof connectPrivateFinix>['feed']>>> => ({
+      rows: [{ id: 'newer', text: 'Mensaje reciente', status: 'queued' }], truncated: true,
+    })).mockResolvedValueOnce(empty).mockResolvedValueOnce({
+      rows: [{ id: 'sent', text: 'Consulta sintética', answer: 'Entrega verificada', status: 'completed' }], truncated: false,
+    }),
+    send: vi.fn(async () => 'sent'),
+  }
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  fireEvent.click(await view.findByRole('button', { name: openName }))
+  await view.findByText('Aún no hay mensajes privados.')
+  fireEvent.change(view.getByRole('textbox'), { target: { value: 'Consulta sintética' } })
+  fireEvent.click(view.getByRole('button', { name: confirmName }))
+  expect(await view.findByText('Entrega verificada')).toBeTruthy()
+  expect(view.queryByText('Mensaje recibido. Esperando respuesta.')).toBeNull()
+
+  fireEvent.click(view.getByRole('button', { name: 'Cerrar chat privado' }))
+  fireEvent.click(await view.findByRole('button', { name: openName }))
+  expect(await view.findByText('Mensaje reciente')).toBeTruthy()
+  expect(view.queryByText('Mensaje recibido. Esperando respuesta.')).toBeNull()
+  expect(channel.send).toHaveBeenCalledTimes(1)
+})
+
 it('keeps a definitively rejected draft editable while the Host already has a pending message', async () => {
   const busy = { ok: false, error: { code: 'agent-busy', message: 'Synthetic busy', details: { reason: 'finix-pending-turn' } } } as const
   const accepted = { ok: true, value: { accepted: true, messageId: 'message-2' } } as const

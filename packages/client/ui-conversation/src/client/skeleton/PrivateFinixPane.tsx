@@ -334,6 +334,15 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     }
   }
 
+  const receiptId = receipt?.id
+  const inFeed = receiptId !== undefined && feed?.rows.some(row => row.id === receiptId)
+  useLayoutEffect(() => {
+    if (!inFeed) return
+    // The verified feed now owns this message's status. Do not resurrect an
+    // old waiting badge after a close, reconnect or bounded-history refresh.
+    setReceipt(current => current?.id === receiptId ? undefined : current)
+  }, [inFeed, receiptId])
+
   if (!visible) return null
   if (accessDenied) return <section className={css.pane} aria-label="Chat privado de Finix">
     <p role="status">El espacio privado de Finix no está disponible.</p>
@@ -344,7 +353,6 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     if (event.currentTarget.ownerDocument.activeElement === event.currentTarget) nextFocus.current = 'close'
     setOpen(true)
   }}>Abrir chat privado de Finix</button>
-  const inFeed = receipt?.id !== undefined && feed?.rows.some(row => row.id === receipt.id)
   return <section className={css.pane} data-finix-private-open="" aria-label="Chat privado de Finix" onKeyDown={(event) => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
     event.preventDefault()
