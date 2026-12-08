@@ -1,5 +1,12 @@
 /** Dedicated copy for Phoenix Local inside Settings → Models. */
 export const localEn = {
+  hardwareDedicatedVram: "Dedicated NVIDIA VRAM (driver)",
+  hardwareFreeTotal: "Free / total",
+  hardwareDiagnostic: "Observed calibration constraint",
+  hardwareMemoryConstraint: "Calibration stopped at the memory guard. This does not identify CPU or GPU as a speed bottleneck.",
+  hardwareOtherResident: "Another resident model prevented calibration.",
+  hardwareNativeConstraint: "Calibration reached the model's native context capacity.",
+  hardwareNoDiagnosis: "No verified hardware constraint from calibration; further measurements are needed.",
   hardwarePerformance: "Last recorded Ollama pass",
   hardwarePerformanceHint: "Historical native counters for the selected model tag, not a fresh benchmark or evidence of improvement. Missing counters remain unknown.",
   hardwareFirstVisible: "First visible response",
@@ -191,6 +198,13 @@ export type PhoenixLocalKey = keyof typeof localEn
 
 /** Spanish copy for Phoenix Local settings. */
 export const localEs: { [Key in PhoenixLocalKey]: string } = {
+  hardwareDedicatedVram: "VRAM dedicada NVIDIA (controlador)",
+  hardwareFreeTotal: "Libre / total",
+  hardwareDiagnostic: "Restricción observada en calibración",
+  hardwareMemoryConstraint: "La calibración se detuvo por la protección de memoria. Esto no identifica CPU o GPU como cuello de botella de velocidad.",
+  hardwareOtherResident: "Otro modelo residente impidió la calibración.",
+  hardwareNativeConstraint: "La calibración alcanzó la capacidad nativa de contexto del modelo.",
+  hardwareNoDiagnosis: "Sin restricción de hardware verificada por calibración; hacen falta más mediciones.",
   hardwarePerformance: "Última ejecución registrada de Ollama",
   hardwarePerformanceHint: "Contadores históricos del modelo seleccionado; no son un benchmark nuevo ni evidencia de mejora. Los contadores ausentes quedan sin verificar.",
   hardwareFirstVisible: "Primera respuesta visible",
@@ -379,6 +393,13 @@ export const localEs: { [Key in PhoenixLocalKey]: string } = {
 
 /** Simplified Chinese copy for Phoenix Local settings. */
 export const localZh: { [Key in PhoenixLocalKey]: string } = {
+  hardwareDedicatedVram: "NVIDIA 专用显存（驱动）",
+  hardwareFreeTotal: "可用 / 总量",
+  hardwareDiagnostic: "观测到的校准约束",
+  hardwareMemoryConstraint: "校准因内存保护而停止。这不能确定 CPU 或 GPU 是速度瓶颈。",
+  hardwareOtherResident: "另一个驻留模型阻止了校准。",
+  hardwareNativeConstraint: "校准达到模型原生上下文容量。",
+  hardwareNoDiagnosis: "校准未验证硬件约束，需要进一步测量。",
   hardwarePerformance: "最近记录的 Ollama 推理",
   hardwarePerformanceHint: "选定模型标签的历史原生计数，不代表新基准测试或性能提升。缺失数据保持未知。",
   hardwareFirstVisible: "首次可见响应",
