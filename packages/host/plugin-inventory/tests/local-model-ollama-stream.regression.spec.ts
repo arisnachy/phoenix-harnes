@@ -1271,6 +1271,25 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     },
   )
 
+  it.each([false, true])('rejects malformed native response text without leaking backend data (stream: %s)', async (stream) => {
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
+      const malformed = { message: { content: { fixture: 'Detalle de prueba' } }, done: !stream }
+      const final = { message: { content: 'Texto no confirmado' }, done: true }
+      response.end(stream ? JSON.stringify(malformed) + '\n' + JSON.stringify(final) + '\n' : JSON.stringify(malformed))
+    })
+    const proxy = await startProxy(ollama)
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', stream, messages: [{ role: 'user', content: 'Pregunta sintética' }] }),
+    })
+    expect(result.status).toBe(502)
+    const payload = await result.text()
+    expect(JSON.parse(payload)).toMatchObject({ error: { type: 'invalid_ollama_message' } })
+    expect(payload).not.toMatch(/Detalle de prueba|Texto no confirmado|trim/)
+  })
+
   it.each([false, true])('does not accept an in-band Ollama error as completed output (stream: %s)', async (stream) => {
     const ollama = await serve(async (request, response) => {
       await captureRequest(request)
