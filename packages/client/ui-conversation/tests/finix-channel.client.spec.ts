@@ -182,3 +182,9 @@ it('shows the next scheduled run from the camel-case Finix Host response', async
   expect(rows.find(row => row.id === 'running')?.nextRunAt).toBeUndefined()
   expect(rows.find(row => row.id === 'immediate')?.nextRunAt).toBeUndefined()
 })
+
+it('rejects duplicate companion task identities instead of merging unrelated receipts', () => {
+  const row = { id: 'same-task', title: 'Encargo', status: 'scheduled', recentHistory: [], executionPolicy: 'companion-local' }
+  expect(() => parseFinixOutput([row, { ...row, status: 'completed' }])).toThrow('Respuesta de Finix inválida')
+  expect(parseFinixOutput([row, { ...row, executionPolicy: 'ordinary' }])).toHaveLength(1)
+})

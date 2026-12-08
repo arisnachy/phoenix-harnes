@@ -70,10 +70,14 @@ function residentInitiative(summary: string): string | undefined {
  */
 export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
   if (!Array.isArray(value)) throw new Error('Respuesta de Finix inválida')
+  const taskIds = new Set<string>()
   return value.filter(record).filter(row => row.executionPolicy === 'companion-local' || row.executionPolicy === 'companion-resident').map((row) => {
     if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.status !== 'string' || !Array.isArray(row.recentHistory)) {
       throw new Error('Respuesta de Finix inválida')
     }
+    // The feed, clear receipts, and previews all identify a task by this ID.
+    if (taskIds.has(row.id)) throw new Error('Respuesta de Finix inválida')
+    taskIds.add(row.id)
     const resident = row.executionPolicy === 'companion-resident'
     // A partial read must not replace the last known feed or promote an older run.
     const history = row.recentHistory.map((item: unknown) => {
