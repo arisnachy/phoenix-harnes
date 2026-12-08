@@ -266,7 +266,7 @@ async function forward(
       const runtime = manager.snapshot()
       const model = manager.selectedModelMetadata?.() ?? getLocalModel(runtime.selectedModelId)
       if (model?.backend !== 'strata' || model.id !== runtime.selectedModelId
-        || runtime.phase !== 'running' || runtime.port === undefined
+        || runtime.mode === 'off' || runtime.phase !== 'running' || runtime.port === undefined
         || runtime.baseUrl !== `http://127.0.0.1:${runtime.port}/v1`) {
         jsonResponse(response, 409, { error: { type: 'phoenix_local_strata_not_running' } })
         return
@@ -283,11 +283,23 @@ async function forward(
         }
       }
       clientClosed.signal.throwIfAborted()
-      releaseInference = manager.acquireInference?.(model.id)
-      const measurement = isStrataBenchmark
-        ? await runStrataBenchmark(model, runtime.port, clientClosed.signal)
-        : await getStrataRuntimeStatus(model, runtime.port)
-      if (!response.destroyed) jsonResponse(response, 200, measurement)
+      if (isStrataBenchmark) {
+        releaseInference = manager.acquireInference?.(model.id)
+        const measurement = await runStrataBenchmark(model, runtime.port, clientClosed.signal)
+        if (!response.destroyed) jsonResponse(response, 200, measurement)
+        return
+      }
+      // A status read is not inference. Let Stop and local recovery proceed,
+      // then discard an observation from a runtime that is no longer current.
+      const measurement = await getStrataRuntimeStatus(model, runtime.port)
+      if (response.destroyed) return
+      const current = manager.snapshot()
+      if (current.selectedModelId !== model.id || current.mode === 'off' || current.phase !== 'running'
+        || current.baseUrl !== runtime.baseUrl || current.port !== runtime.port || current.pid !== runtime.pid) {
+        jsonResponse(response, 409, { error: { type: 'phoenix_local_strata_not_running' } })
+        return
+      }
+      jsonResponse(response, 200, measurement)
       return
     }
     const body = await readBody(request)

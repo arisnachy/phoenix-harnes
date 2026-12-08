@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
 import { localInferenceAdmission } from '../src/local-model/inference-admission.js'
-import { parseInstalledStrata } from '../src/local-model/strata-runtime.ts'
+import { getStrataRuntimeStatus, parseInstalledStrata } from '../src/local-model/strata-runtime.ts'
 import type { LocalModelRuntimeManager } from '../src/local-model/manager.js'
 import {
   PHOENIX_LOCAL_METADATA_PATH,
@@ -16,6 +16,12 @@ import {
 } from '../src/local-model/proxy.js'
 
 const mockedMemory = vi.hoisted(() => ({ free: undefined as number | undefined }))
+
+vi.mock('../src/local-model/strata-runtime.ts', async original => ({
+  ...await original<typeof import('../src/local-model/strata-runtime.ts')>(),
+  getStrataRuntimeStatus: vi.fn(),
+}))
+
 
 vi.mock('node:os', async (original) => {
   const os = await original<typeof import('node:os')>()
@@ -378,6 +384,39 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect((await fetch(base + PHOENIX_LOCAL_STRATA_STATUS_PATH, { headers })).status).toBe(409)
     expect((await fetch(base + PHOENIX_LOCAL_STRATA_BENCHMARK_PATH, { method: 'POST', headers })).status).toBe(409)
     expect(startCalls).toBe(0)
+  })
+
+  it.each([false, true])('reads Strata status without locking inference (stops during read: %s)', async (stops) => {
+    const model = strataFixture()
+    const entered = Promise.withResolvers<undefined>()
+    const measured = Promise.withResolvers<Awaited<ReturnType<typeof getStrataRuntimeStatus>>>()
+    const measure = vi.mocked(getStrataRuntimeStatus).mockImplementationOnce(() => {
+      entered.resolve(undefined)
+      return measured.promise
+    })
+    const manager = runtimeManager(model.id)
+    let running = true
+    manager.selectedModelMetadata = () => model
+    manager.snapshot = () => ({
+      selectedModelId: model.id, installedModelIds: [model.id], mode: running ? 'always-on' : 'off',
+      phase: running ? 'running' : 'stopped', port: 8123, baseUrl: 'http://127.0.0.1:8123/v1',
+    })
+    const acquire = vi.fn(() => () => {})
+    manager.acquireInference = acquire
+    const proxy = await startProxy(manager)
+    const request = fetch(`http://127.0.0.1:${port(proxy)}/v1${PHOENIX_LOCAL_STRATA_STATUS_PATH}`, {
+      headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION },
+    })
+    await entered.promise
+    if (stops) running = false
+    measured.resolve({ backend: 'strata', status: 'running', port: 8123,
+      model: { id: model.id, name: model.strataModelName, contextWindow: model.contextWindow } })
+    const result = await request
+    expect(acquire).not.toHaveBeenCalled()
+    expect(measure).toHaveBeenLastCalledWith(model, 8123)
+    expect(result.status).toBe(stops ? 409 : 200)
+    if (stops) await expect(result.json()).resolves.toMatchObject({ error: { type: 'phoenix_local_strata_not_running' } })
+    else await expect(result.json()).resolves.toMatchObject({ status: 'running' })
   })
 
   it('rejects unsupported and malformed Strata inference before waking the backend', async () => {
