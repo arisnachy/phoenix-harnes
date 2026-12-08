@@ -7,6 +7,7 @@ import css from './PrivateFinixPane.module.css'
 type Channel = ReturnType<typeof connectPrivateFinix>
 type Feed = Awaited<ReturnType<Channel['feed']>>
 type HandoffRows = Awaited<ReturnType<NonNullable<Channel['handoffs']>>>
+const handoffTime = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' })
 const handoffStatusText = {
   scheduled: 'En cola', running: 'Trabajando', completed: 'Completado',
   failed: 'No se completó', paused: 'En pausa', cancelled: 'Cancelado',
@@ -78,6 +79,9 @@ function HandoffDisclosure({ rows, read, workspaceId, onAccessDenied }: {
     <summary>Encargos de Kira ({rows.length})</summary>
     {expanded && <ul aria-label="Encargos de Kira">{rows.map(row => <li key={row.id}>
       {row.title}: {handoffStatusText[row.status]}
+      {row.status === 'scheduled' && <small>
+        {'Programado para '}<time dateTime={row.nextRunAt}>{handoffTime.format(new Date(row.nextRunAt))}</time>
+      </small>}
       {read !== undefined && row.resultAt !== undefined && <HandoffResult key={row.resultAt}
         read={read} workspaceId={workspaceId} id={row.id} finishedAt={row.resultAt} onAccessDenied={onAccessDenied} />}
     </li>)}</ul>}

@@ -214,6 +214,7 @@ it('shows verified Kira status only after the private pane opens and clears it o
   fireEvent.click(launch)
   fireEvent.click(await view.findByText('Encargos de Kira (1)'))
   expect(await view.findByText('Revisar notas sintéticas: Trabajando')).toBeTruthy()
+  expect(view.queryByText('Programado para')).toBeNull()
   expect(call.mock.calls.find(([, endpoint]) => endpoint === 'handoffs')?.[2]).toEqual({ workspaceId: first })
   expect(call.mock.calls.some(([, endpoint]) => endpoint === 'handoff-result')).toBe(false)
   const resultToggle = view.getByRole('button', { name: 'Ver último resultado verificado' })
@@ -256,6 +257,8 @@ it.each(['close', 'hide'] as const)('does not show unverified cached messages or
   expect(await view.findByText('Mensaje anterior')).toBeTruthy()
   fireEvent.click(await view.findByText('Encargos de Kira (1)'))
   expect(await view.findByText('Encargo anterior: En cola')).toBeTruthy()
+  const nextRun = view.getByText('Programado para').querySelector('time')
+  expect(nextRun?.dateTime).toBe(oldHandoffs[0]?.nextRunAt)
   if (action === 'close') {
     fireEvent.click(view.getByRole('button', { name: 'Cerrar chat privado' }))
     fireEvent.click(view.getByRole('button', { name: openName }))
