@@ -82,26 +82,26 @@ export const KIRA_ROSTER: readonly KiraRosterEntry[] = [
 
 /** Profiles describe fictional AI specialties, not personal life histories. */
 export const KIRA_TEAM_BIOGRAPHIES: Readonly<Record<string,string>> = {
-  vortice: "Optimiza tiempos de respuesta, memoria y rendimiento.",
-  aurora: "Diseña experiencias cálidas, accesibles y fáciles de comprender.",
-  atlas: "Ingeniero de software: construye arquitectura resistente y corrige errores.",
-  nova: "Investiga fuentes y reúne evidencia antes de concluir.",
-  lumen: "Organiza el conocimiento complejo y lo explica con claridad.",
-  helix: "Integra APIs, MCP, OAuth, webhooks y servicios externos.",
-  prisma: "Analiza datos, detecta patrones y construye métricas útiles.",
-  orion: "Reproduce fallos y verifica que las soluciones funcionen.",
-  vega: "Especialista en diseño de interfaces y experiencia de usuario.",
-  eclipse: "Anticipa riesgos y detecta fallos de seguridad.",
-  argo: "Comprueba entregas y recopila evidencia verificable.",
-  solaria: "Automatiza procesos, tareas repetitivas y despliegues.",
-  nexo: "Coordina agentes y herramientas para ejecutar objetivos.",
-  astra: "Planifica proyectos y transforma metas en pasos realizables.",
-  lyra: "Escribe mensajes, informes y documentos precisos.",
-  zenith: "Revisa calidad con independencia y criterio exigente.",
-  cobalto: "Protege sistemas, identidades y permisos.",
-  quasar: "Investiga problemas complejos mediante análisis profundo.",
-  senda: "Navega páginas y encuentra fuentes y evidencia.",
-  orbita: "Coordina tareas continuas y supervisa recursos del sistema.",
+  vortice: 'Optimiza tiempos de respuesta, memoria y rendimiento.',
+  aurora: 'Diseña experiencias cálidas, accesibles y fáciles de comprender.',
+  atlas: 'Ingeniero de software: construye arquitectura resistente y corrige errores.',
+  nova: 'Investiga fuentes y reúne evidencia antes de concluir.',
+  lumen: 'Organiza el conocimiento complejo y lo explica con claridad.',
+  helix: 'Integra APIs, MCP, OAuth, webhooks y servicios externos.',
+  prisma: 'Analiza datos, detecta patrones y construye métricas útiles.',
+  orion: 'Reproduce fallos y verifica que las soluciones funcionen.',
+  vega: 'Especialista en diseño de interfaces y experiencia de usuario.',
+  eclipse: 'Anticipa riesgos y detecta fallos de seguridad.',
+  argo: 'Comprueba entregas y recopila evidencia verificable.',
+  solaria: 'Automatiza procesos, tareas repetitivas y despliegues.',
+  nexo: 'Coordina agentes y herramientas para ejecutar objetivos.',
+  astra: 'Planifica proyectos y transforma metas en pasos realizables.',
+  lyra: 'Escribe mensajes, informes y documentos precisos.',
+  zenith: 'Revisa calidad con independencia y criterio exigente.',
+  cobalto: 'Protege sistemas, identidades y permisos.',
+  quasar: 'Investiga problemas complejos mediante análisis profundo.',
+  senda: 'Navega páginas y encuentra fuentes y evidencia.',
+  orbita: 'Coordina tareas continuas y supervisa recursos del sistema.',
 }
 
 export function activityOf(summary: SessionSummary): SubagentActivityProjection | undefined {
@@ -424,15 +424,15 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
   const [previewFriend, setPreviewFriend] = useState<string>('finix')
   useEffect(() => {
     if (!teamOpen || friendGesture === 'idle') return
-    const timer = window.setTimeout(() => setFriendGesture('idle'), 3800)
-    return () => window.clearTimeout(timer)
+    const timer = window.setTimeout(() => { setFriendGesture('idle') }, 3800)
+    return () => { window.clearTimeout(timer) }
   }, [teamOpen, friendGesture, gestureRevision])
   const [selectedPersona, setSelectedPersona] = useState<ModelAvatarKind>('kira')
   const [editingProfile, setEditingProfile] = useState(false)
   const [displayNames, setDisplayNames] = useState<TeamDisplayNames>({})
   useEffect(() => {
     let alive = true
-    const reload = () => { void readTeamNames().then(names => { if (alive) setDisplayNames(names) }).catch(() => {}) }
+    const reload = () => { void readTeamNames().then((names) => { if (alive) setDisplayNames(names) }).catch(() => {}) }
     reload()
     const unsubscribe = subscribeTeamProfiles(reload)
     return () => { alive = false; unsubscribe() }
@@ -476,25 +476,25 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
       </header>
       <div className={directoryCss.teamSwitcher} role="group" aria-label="Equipo">
         <button type="button" aria-pressed={avatarStyle === 'kira'}
-          onClick={() => setTeamAvatarStyle('kira', teamSessionId === undefined ? undefined : String(teamSessionId))}>
+          onClick={() => { setTeamAvatarStyle('kira', teamSessionId === undefined ? undefined : String(teamSessionId)) }}>
           <span aria-hidden="true" className={directoryCss.kiraMark}>✦</span> Kira Team
         </button>
         <button type="button" aria-pressed={finixStyle}
-          onClick={() => setTeamAvatarStyle('finix', teamSessionId === undefined ? undefined : String(teamSessionId))}>
+          onClick={() => { setTeamAvatarStyle('finix', teamSessionId === undefined ? undefined : String(teamSessionId)) }}>
           <span aria-hidden="true" className={directoryCss.finixMark}>✧</span> Finix Team
         </button>
       </div>
       <div className={directoryCss.teamSwitcher}>
         <button type="button" aria-pressed={avatarStyle === 'comic'}
-          onClick={() => setTeamAvatarStyle('comic', teamSessionId === undefined ? undefined : String(teamSessionId))}>Kira Team Comic</button>
+          onClick={() => { setTeamAvatarStyle('comic', teamSessionId === undefined ? undefined : String(teamSessionId)) }}>Kira Team Comic</button>
         <button type="button" aria-pressed={avatarStyle === 'aurora'}
-          onClick={() => setTeamAvatarStyle('aurora', teamSessionId === undefined ? undefined : String(teamSessionId))}>Kira Team Aurora</button>
+          onClick={() => { setTeamAvatarStyle('aurora', teamSessionId === undefined ? undefined : String(teamSessionId)) }}>Kira Team Aurora</button>
       </div>
       <button type="button" className={directoryCss.studioToggle} aria-expanded={studioOpen}
-        onClick={() => setStudioOpen(value => !value)}>{studioOpen ? 'Cerrar Team Studio' : '✦ Crear equipo personalizado'}</button>
+        onClick={() => { setStudioOpen(value => !value) }}>{studioOpen ? 'Cerrar Team Studio' : '✦ Crear equipo personalizado'}</button>
       {studioOpen && <TeamStudio rpc={teamRpc} onApply={() => { setTeamAvatarStyle('kira', teamSessionId === undefined ? undefined : String(teamSessionId)); setStudioOpen(false) }} />}
       {!studioOpen && (avatarStyle === 'comic' || avatarStyle === 'aurora') && <section className={`${directoryCss.comicGallery} ${avatarStyle === 'aurora' ? directoryCss.auroraGallery : ''}`} aria-label={avatarStyle === 'aurora' ? 'Avatares Aurora · 21 integrantes' : 'Avatares cómic · 21 integrantes'} data-kira-comic-gallery={avatarStyle === 'comic' ? true : undefined} data-kira-aurora-gallery={avatarStyle === 'aurora' ? true : undefined} role="list">
-        {memberNames.map(member => {
+        {memberNames.map((member) => {
           const summary = member.kind === 'kira' ? root : cards.find(card => card.kind === member.kind)?.summary
           const running = summary?.running ?? false
           return <div key={member.kind} className={directoryCss.comicTile} role="listitem"
@@ -517,10 +517,11 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
           </button>)}
         </div>
         <div className={directoryCss.gesturePanel}>
-          <div className={directoryCss.sectionHeading}><strong>Probar gestos</strong><span>{FRIENDS.find(friend => friend.id === previewFriend)?.name}</span></div>
+          <div className={directoryCss.sectionHeading}><strong>Probar gestos</strong>
+            <span>{FRIENDS.find(friend => friend.id === previewFriend)?.name}</span></div>
           <div className={directoryCss.gestureRow}>
             <label className={directoryCss.gestureSelect}>
-              <select aria-label="Gesto del personaje" value={previewGesture} onChange={e => {
+              <select aria-label="Gesto del personaje" value={previewGesture} onChange={(e) => {
                 const gesture = e.currentTarget.value as FriendState
                 setPreviewGesture(gesture); setFriendGesture(gesture); setGestureRevision(n => n + 1)
               }}>
@@ -537,67 +538,70 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
         </div>
       </section>}
       {!studioOpen && avatarStyle === 'kira' && <>
-      <div className={directoryCss.profile} data-team-profile={selectedPersona}>
-        <ModelActivityAvatar kind={selectedPersona}
-          model={actual === undefined ? undefined : root?.projectionValues?.teamChatParticipants?.[actual.id]?.model}
-          modelProvider={actual === undefined ? undefined : root?.projectionValues?.teamChatParticipants?.[actual.id]?.modelProvider}
-          activity={actual === undefined ? undefined : activityOf(actual)}
-          running={actual?.running ?? false} pending={actual?.pendingInteraction !== undefined}
-          ready={actual === undefined} variant="card" />
-        <div className={directoryCss.profileText}>
-          <strong>{displayName(selectedPersona as LivingTeamKind, selected?.name ?? 'Kira')}</strong><span>{selected?.tagline ?? 'Liderazgo y coordinación'}</span>
+        <div className={directoryCss.profile} data-team-profile={selectedPersona}>
+          <ModelActivityAvatar kind={selectedPersona}
+            model={actual === undefined ? undefined : root?.projectionValues?.teamChatParticipants?.[actual.id]?.model}
+            modelProvider={actual === undefined ? undefined : root?.projectionValues?.teamChatParticipants?.[actual.id]?.modelProvider}
+            activity={actual === undefined ? undefined : activityOf(actual)}
+            running={actual?.running ?? false} pending={actual?.pendingInteraction !== undefined}
+            ready={actual === undefined} variant="card" />
+          <div className={directoryCss.profileText}>
+            <strong>{displayName(selectedPersona as LivingTeamKind, selected?.name ?? 'Kira')}</strong><span>{selected?.tagline ?? 'Liderazgo y coordinación'}</span>
+          </div>
+          <p className={directoryCss.biography}>{selected === undefined
+            ? 'Kira coordina especialistas, asigna trabajos y orienta el equipo hacia resultados verificables.'
+            : KIRA_TEAM_BIOGRAPHIES[selected.kind]}</p>
+          <p className={directoryCss.specialities}><strong>Especialidades: </strong>
+            {selected?.skills.join(' · ') ?? 'Coordinación · calidad · ejecución'}</p>
+          <span className={directoryCss.status}>{selectedPersona === 'kira'
+            ? root?.running ? 'Kira trabajando' : 'Kira disponible'
+            : actual?.running ? 'Trabajando en una sesión real' : 'Sin tarea activa'}</span>
+          <button type="button" className={directoryCss.editToggle}
+            onClick={() => { setEditingProfile(value => !value) }} aria-expanded={editingProfile}>
+            {editingProfile ? 'Cerrar personalización' : 'Personalizar nombre y avatar'}
+          </button>
+          {actual !== undefined && active !== undefined && <button type="button" className={directoryCss.jump}
+            onClick={() => { openAgent(active, openChild); setTeamOpen(false) }}>Ver conversación →</button>}
         </div>
-        <p className={directoryCss.biography}>{selected === undefined
-          ? 'Kira coordina especialistas, asigna trabajos y orienta el equipo hacia resultados verificables.'
-          : KIRA_TEAM_BIOGRAPHIES[selected.kind]}</p>
-        <p className={directoryCss.specialities}><strong>Especialidades: </strong>
-          {selected?.skills.join(' · ') ?? 'Coordinación · calidad · ejecución'}</p>
-        <span className={directoryCss.status}>{selectedPersona === 'kira'
-          ? root?.running ? 'Kira trabajando' : 'Kira disponible'
-          : actual?.running ? 'Trabajando en una sesión real' : 'Sin tarea activa'}</span>
-        <button type="button" className={directoryCss.editToggle}
-          onClick={() => { setEditingProfile(value => !value) }} aria-expanded={editingProfile}>
-          {editingProfile ? 'Cerrar personalización' : 'Personalizar nombre y avatar'}
-        </button>
-        {actual !== undefined && active !== undefined && <button type="button" className={directoryCss.jump}
-          onClick={() => { openAgent(active, openChild); setTeamOpen(false) }}>Ver conversación →</button>}
-      </div>
-      {editingProfile && <div className={directoryCss.editorScroll} data-team-customization>
-        <TeamProfileEditor key={selectedPersona} kind={selectedPersona as LivingTeamKind}
-          name={displayName(selectedPersona as LivingTeamKind, selected?.name ?? 'Kira')}
-          originalName={selected?.name ?? 'Kira'} specialty={selected?.tagline ?? 'Liderazgo y coordinación'}
-          rpc={teamRpc} />
-        {selectedPersona === 'kira' && <TeamBulkNames members={memberNames} rpc={teamRpc} />}
-      </div>}
-      <div className={directoryCss.listHead}><span>Especialistas</span><span>21 perfiles</span></div>
-      <div className={directoryCss.list} role="list" aria-label="Especialistas de Phoenix">
-        <button type="button" className={directoryCss.person} data-selected={selectedPersona === 'kira'}
-          onClick={() => { setSelectedPersona('kira'); setEditingProfile(false) }}>
-          <ModelActivityAvatar kind="kira" activity={undefined} running={root?.running ?? false}
-            pending={false} ready={!root?.running} />
-          <span className={directoryCss.personText}><strong>{displayName('kira','Kira')}</strong><small>Líder y coordinadora</small></span>
-          <span className={directoryCss.personState}>✦</span>
-        </button>
-        {KIRA_ROSTER.map(person => {
-          const live = cards.find(card => card.kind === person.kind)
-          const summary = live?.summary
-          return (
-            <button key={person.kind} type="button" className={directoryCss.person}
-              data-selected={selectedPersona === person.kind}
-              onClick={() => { setSelectedPersona(person.kind); setEditingProfile(false) }} aria-label={displayName(person.kind as LivingTeamKind,person.name) + ': ' + person.tagline}>
-              <ModelActivityAvatar kind={person.kind}
-                model={summary === undefined ? undefined : root?.projectionValues?.teamChatParticipants?.[summary.id]?.model}
-                modelProvider={summary === undefined ? undefined : root?.projectionValues?.teamChatParticipants?.[summary.id]?.modelProvider}
-                activity={summary === undefined ? undefined : activityOf(summary)}
-                running={summary?.running ?? false} pending={summary?.pendingInteraction !== undefined}
-                ready={summary === undefined} />
-              <span className={directoryCss.personText}><strong>{displayName(person.kind as LivingTeamKind,person.name)}</strong><small>{person.tagline}</small></span>
-              <span className={directoryCss.personState} data-active={summary?.running ?? false}
-                title={summary?.running ? 'Trabajando' : 'Sin tarea activa'} />
-            </button>
-          )
-        })}
-      </div>
+        {editingProfile && <div className={directoryCss.editorScroll} data-team-customization>
+          <TeamProfileEditor key={selectedPersona} kind={selectedPersona as LivingTeamKind}
+            name={displayName(selectedPersona as LivingTeamKind, selected?.name ?? 'Kira')}
+            originalName={selected?.name ?? 'Kira'} specialty={selected?.tagline ?? 'Liderazgo y coordinación'}
+            rpc={teamRpc} />
+          {selectedPersona === 'kira' && <TeamBulkNames members={memberNames} rpc={teamRpc} />}
+        </div>}
+        <div className={directoryCss.listHead}><span>Especialistas</span><span>21 perfiles</span></div>
+        <div className={directoryCss.list} role="list" aria-label="Especialistas de Phoenix">
+          <button type="button" className={directoryCss.person} data-selected={selectedPersona === 'kira'}
+            onClick={() => { setSelectedPersona('kira'); setEditingProfile(false) }}>
+            <ModelActivityAvatar kind="kira" activity={undefined} running={root?.running ?? false}
+              pending={false} ready={!root?.running} />
+            <span className={directoryCss.personText}><strong>{displayName('kira','Kira')}</strong><small>Líder y coordinadora</small></span>
+            <span className={directoryCss.personState}>✦</span>
+          </button>
+          {KIRA_ROSTER.map((person) => {
+            const live = cards.find(card => card.kind === person.kind)
+            const summary = live?.summary
+            return (
+              <button key={person.kind} type="button" className={directoryCss.person}
+                data-selected={selectedPersona === person.kind}
+                onClick={() => { setSelectedPersona(person.kind); setEditingProfile(false) }} aria-label={displayName(person.kind as LivingTeamKind,person.name) + ': ' + person.tagline}>
+                <ModelActivityAvatar kind={person.kind}
+                  model={summary === undefined ? undefined : root?.projectionValues?.teamChatParticipants?.[summary.id]?.model}
+                  modelProvider={summary === undefined ? undefined
+                    : root?.projectionValues?.teamChatParticipants?.[summary.id]?.modelProvider}
+                  activity={summary === undefined ? undefined : activityOf(summary)}
+                  running={summary?.running ?? false} pending={summary?.pendingInteraction !== undefined}
+                  ready={summary === undefined} />
+                <span className={directoryCss.personText}>
+                  <strong>{displayName(person.kind as LivingTeamKind,person.name)}</strong><small>{person.tagline}</small>
+                </span>
+                <span className={directoryCss.personState} data-active={summary?.running ?? false}
+                  title={summary?.running ? 'Trabajando' : 'Sin tarea activa'} />
+              </button>
+            )
+          })}
+        </div>
       </>}
     </aside>
   )
@@ -611,52 +615,52 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
   return (
     <>
       {teamOpen && directory}
-    <div
-      className={css.root}
-      data-kira-teams
-      data-kira-layout="agent-rail"
-      data-kira-count={cards.length}
-    >
-      <aside className={css.rail} aria-label={t('team.aria')} data-kira-agent-rail-container>
-        <span className={css.railBrand} aria-hidden="true">
-          <span className={css.railBrandMark} />
-        </span>
-        <span className={css.railTitle}>{t('dock.title')} · {cards.length}</span>
-        <span className={css.railDivider} aria-hidden="true" />
-        <span className={css.railAgents}>
-          {cards.map((card) => {
-            const summary = card.summary
-            if (summary === undefined) return null
-            const actionKey = activityKeyOf(summary)
-            const selected = String(summary.id) === String(selectedSummaryId)
-            return (
-              <button
-                key={String(summary.id)}
-                type="button"
-                className={`${css.railAgent} ${selected ? css.railAgentSelected : ''}`}
-                aria-label={`${displayName(card.kind as LivingTeamKind,card.name)} · ${t(actionKey)}`}
-                aria-pressed={selected}
-                title={`${displayName(card.kind as LivingTeamKind,card.name)} · ${t(actionKey)}`}
-                data-kira-agent-rail
-                data-agent-kind={card.kind}
-                data-agent-id={String(summary.id)}
-                data-agent-activity={actionKey}
-                onClick={() => { setSelectedId(String(summary.id)); openAgent(card, openChild) }}
-              >
-                <ModelActivityAvatar
-                  kind={card.kind}
-                  model={root?.projectionValues?.teamChatParticipants?.[summary.id]?.model}
-                  modelProvider={root?.projectionValues?.teamChatParticipants?.[summary.id]?.modelProvider}
-                  activity={activityOf(summary)}
-                  running={summary.running}
-                  pending={summary.pendingInteraction !== undefined}
-                />
-              </button>
-            )
-          })}
-        </span>
-      </aside>
-    </div>
+      <div
+        className={css.root}
+        data-kira-teams
+        data-kira-layout="agent-rail"
+        data-kira-count={cards.length}
+      >
+        <aside className={css.rail} aria-label={t('team.aria')} data-kira-agent-rail-container>
+          <span className={css.railBrand} aria-hidden="true">
+            <span className={css.railBrandMark} />
+          </span>
+          <span className={css.railTitle}>{t('dock.title')} · {cards.length}</span>
+          <span className={css.railDivider} aria-hidden="true" />
+          <span className={css.railAgents}>
+            {cards.map((card) => {
+              const summary = card.summary
+              if (summary === undefined) return null
+              const actionKey = activityKeyOf(summary)
+              const selected = String(summary.id) === String(selectedSummaryId)
+              return (
+                <button
+                  key={String(summary.id)}
+                  type="button"
+                  className={`${css.railAgent} ${selected ? css.railAgentSelected : ''}`}
+                  aria-label={`${displayName(card.kind as LivingTeamKind,card.name)} · ${t(actionKey)}`}
+                  aria-pressed={selected}
+                  title={`${displayName(card.kind as LivingTeamKind,card.name)} · ${t(actionKey)}`}
+                  data-kira-agent-rail
+                  data-agent-kind={card.kind}
+                  data-agent-id={String(summary.id)}
+                  data-agent-activity={actionKey}
+                  onClick={() => { setSelectedId(String(summary.id)); openAgent(card, openChild) }}
+                >
+                  <ModelActivityAvatar
+                    kind={card.kind}
+                    model={root.projectionValues?.teamChatParticipants?.[summary.id]?.model}
+                    modelProvider={root.projectionValues?.teamChatParticipants?.[summary.id]?.modelProvider}
+                    activity={activityOf(summary)}
+                    running={summary.running}
+                    pending={summary.pendingInteraction !== undefined}
+                  />
+                </button>
+              )
+            })}
+          </span>
+        </aside>
+      </div>
     </>
   )
 }
