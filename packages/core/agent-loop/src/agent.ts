@@ -226,10 +226,8 @@ export function renderAdaptiveLocalHarnessPrompt(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined,
   maxTokens: number | undefined, userText: string, fastConversation: boolean,
 ): string {
-  // A classified social turn can use the existing discovery path without expanding domain playbooks.
-  if (fastConversation && assembly.tools.some(tool => tool.name === 'tool_search')) {
-    return renderLocalHarnessPrompt(assembly, userText, true)
-  }
+  // Intent is not a capacity limit. Prefer full current instructions on any
+  // turn that fits the measured allocation, including a simple greeting.
   if (fullLocalHarnessFits(assembly, messages, contextWindow, maxTokens)) return renderResidentLocalPrompt(assembly)
   return renderLocalHarnessPrompt(assembly, userText, fastConversation)
 }
@@ -1187,13 +1185,12 @@ export class ReactLoopAgent implements Agent {
       const localContext = preparedCall?.context
       const capacity = localContext?.localToolCapacity
       const presentationWindow = localPresentationWindow(localContext, tools.some(tool => tool.name === 'tool_search'))
-      // Do not eagerly hydrate all schemas or the full persona for a social turn.
-      // The native gateway remains available; subsequent task steps can expand normally.
-      const deferConversation = fastConversation && tools.some(tool => tool.name === 'tool_search')
+      // Use the same capacity decision for social and task turns. A greeting
+      // alone must not discard an otherwise affordable persona or tool catalog.
       let localToolBudget: { maxTools: number; maxSchemaChars: number } | undefined
       // Only the freshly prepared route may authorize eager presentation. Keep
       // the ordinary deferred assembly if no calibrated profile is available.
-      if (!deferConversation && capacity !== undefined && presentationWindow !== undefined && tools.some(tool => tool.name === 'tool_search')) {
+      if (capacity !== undefined && presentationWindow !== undefined && tools.some(tool => tool.name === 'tool_search')) {
         const inventory = tokenInputInventory(system, [], boundaryMessages)
         const window = presentationWindow
         const output = Math.min(config.maxTokens ?? 2048, Math.max(1, Math.floor(window / 4)))
@@ -1215,7 +1212,7 @@ export class ReactLoopAgent implements Agent {
       }
       // The same authored persona as cloud is preferred when a complete
       // local assembly fits. Scoped tool registration/permissions never change.
-      if (!deferConversation && fullLocalHarnessFits(assembly, boundaryMessages, presentationWindow, config.maxTokens)) {
+      if (fullLocalHarnessFits(assembly, boundaryMessages, presentationWindow, config.maxTokens)) {
         const input = {
           ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
           ...(localToolBudget === undefined ? {} : { localToolBudget }),
