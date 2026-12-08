@@ -27,14 +27,16 @@ export function planLocalOllamaResources(
   const reuse = Number.isSafeInteger(resident) && resident !== undefined
     && resident >= minimum && resident <= ceiling
     && (model.residentBytes ?? 0) > 0
-  // A verified mapped runner must not reload at an optimistic preferred
-  // window on each ordinary turn. Grow only for an actual request; the
-  // recovery governor owns optional expansion with live memory checks.
+  // Prefer verified residency over optional expansion. When an existing
+  // allocation is too small, grow only for this request; calibration owns
+  // the preferred capacity. Cold starts retain the existing preference policy.
   const mapped = model.backend === 'ollama' && mappedOllamaRunnerOptions(model.ollamaModel).use_mmap === true
+  const hasResident = Number.isSafeInteger(resident) && resident !== undefined
+    && resident > 0 && (model.residentBytes ?? 0) > 0
   return {
-    contextTokens: !mapped && !pressure && model.preferredContextWindow !== undefined
+    contextTokens: reuse ? resident : !hasResident && !mapped && !pressure && model.preferredContextWindow !== undefined
       ? Math.max(minimum, Math.min(ceiling, model.preferredContextWindow))
-      : reuse ? resident : minimum,
+      : minimum,
     keepAlive: pressure ? '2m' : moderate ? '10m' : '30m',
   }
 }
