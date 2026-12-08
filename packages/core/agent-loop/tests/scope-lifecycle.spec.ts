@@ -1335,5 +1335,12 @@ describe('local capability prompt hydration', () => {
     expect(task).toContain(goal.text)
     expect(task).toContain(team.text)
     expect(task).toContain(sdk)
+    // A warm, fitting social turn must preserve the exact same authorized
+    // prompt as the task path; a cold or undersized turn still defers discovery.
+    const warmSocial = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'hola', true, true)
+    expect(warmSocial).toBe(task)
+    expect(renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 12_288, 3072, 'hola', true, true)).not.toContain(goal.text)
+    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true, true))
+      .toBe(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'realiza una investigación', false))
   })
 })

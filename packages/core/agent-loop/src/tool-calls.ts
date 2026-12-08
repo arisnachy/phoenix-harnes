@@ -67,7 +67,7 @@ function canonicalToolArguments(raw: string): string {
   if (raw.length > 65_536) return raw
   function normalize(value: unknown, depth: number): string {
     if (depth > 32) throw new Error('argument nesting limit')
-    if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
+    if (value === null || typeof value !== 'object') return JSON.stringify(value)
     if (Array.isArray(value)) return '[' + value.map(item => normalize(item, depth + 1)).join(',') + ']'
     const record = value as Record<string, unknown>
     return '{' + Object.keys(record).sort().map(key => JSON.stringify(key) + ':' + normalize(record[key], depth + 1)).join(',') + '}'
