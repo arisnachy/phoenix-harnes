@@ -88,7 +88,7 @@ describe('PiAiAdapter provider routing', () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
-    let selection = { selectedModelId: 'qwen-2b', contextWindow: 4_096, maxTokens: 768 }
+    let selection: { selectedModelId: string; contextWindow: number; maxTokens: number; outputPlanningTokens?: number } = { selectedModelId: 'qwen-2b', contextWindow: 4_096, maxTokens: 768 }
     const adapter = new PiAiAdapter({
       profiles: () => resolveProfiles({
         'phoenix-local': {
@@ -153,6 +153,9 @@ describe('PiAiAdapter provider routing', () => {
     })])
     expect([...localOfferedTools(fitting) ?? []]).toEqual(['lookup'])
 
+    selection = { selectedModelId: 'ollama:bonsai-2:4b', contextWindow: 49_152, maxTokens: 49_151, outputPlanningTokens: 2048 }
+    const adaptive = await adapter.prepareCall('phoenix-local', 'phoenix-local')
+    expect(adaptive.model.defaultMaxTokens).toBeUndefined()
     selection = { selectedModelId: 'gemma-4-e2b', contextWindow: 131_072, maxTokens: 2_048 }
     await expect(adapter.resolveModel('phoenix-local', 'phoenix-local')).resolves.toMatchObject({
       context: { contextWindow: 131_072 },
