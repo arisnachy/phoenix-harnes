@@ -384,6 +384,16 @@ async function forward(
       })
       return
     }
+    // Admission or startup can change the verified allocation of the same
+    // Ollama model. Do not serialize a request with a stale physical window:
+    // resizing a newly warm runner destroys the native prompt cache.
+    const liveSelected = selected.backend === 'ollama'
+      ? manager.selectedModelMetadata?.() ?? getLocalModel(startedRuntime.selectedModelId)
+      : selected
+    if (liveSelected?.id !== selected.id || liveSelected.backend !== selected.backend) {
+      jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
+      return
+    }
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
     const isOllama = selected.backend === 'ollama'
     backendName = isOllama ? 'Ollama' : selected.backend === 'strata' ? 'Strata' : 'llama-server'
@@ -455,7 +465,7 @@ async function forward(
     // reasoning tokens with an empty visible answer on some Ollama versions.
     const nativeChat = request.method === 'POST' && suffix.split('?')[0] === '/chat/completions'
       && selected.backend === 'ollama'
-      ? toNativeOllamaChat(body, selected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
+      ? toNativeOllamaChat(body, liveSelected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
         Number(request.headers['x-phoenix-local-required-context'] ?? 0),
         request.headers['x-phoenix-local-adaptive-output'] === '1')
       : undefined
