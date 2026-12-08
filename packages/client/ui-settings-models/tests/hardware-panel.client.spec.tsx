@@ -1,0 +1,63 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { HardwarePanel } from '../src/client/HardwarePanel.tsx'
+import type { HardwareInventorySnapshot } from '../src/client/hardware-types.ts'
+import type { PhoenixLocalModelSnapshot } from '../src/client/PhoenixLocalPanel.tsx'
+import { localEn } from '../src/client/phoenix-local-locales.ts'
+
+afterEach(cleanup)
+const t = (key: keyof typeof localEn): string => localEn[key]
+const GiB = 1024 ** 3
+const hardware: HardwareInventorySnapshot = {
+  observedAt: '2026-12-08T12:00:00Z', platform: 'win32', architecture: 'x64',
+  cpuModel: 'Test Xeon', logicalCores: 16, availableParallelism: 16,
+  totalRamBytes: 16 * GiB, freeRamBytes: 4 * GiB,
+  gpuNames: ['Test GPU'], fixedDiskBytes: 512 * GiB, freeDiskBytes: 200 * GiB,
+}
+const runtime: PhoenixLocalModelSnapshot = {
+  mode: 'on-demand', selectedModelId: 'fixture', phase: 'running', installedModelIds: ['fixture'],
+  catalog: [{ id: 'fixture', displayName: 'Test model', backend: 'ollama', sizeBytes: GiB,
+    estimatedRamBytes: 2 * GiB, contextWindow: 32768, residentContextWindow: 32768,
+    residentBytes: 2 * GiB, residentVramBytes: GiB, maxTokens: 512, recommended: false }],
+  lastNativePass: { observedAtMs: 1796731200000, firstVisibleMs: 1234, decodeTokensPerSecond: 42, cachedPromptTokens: 0 },
+  contextCalibration: {
+    nativeContext: 65536, maxAllocated: 32768, safeContext: 32768,
+    checkedAt: '2026-12-08T12:00:00Z', stopReason: 'memory',
+    samples: [{ context: 32768, bytes: 2 * GiB, vramBytes: GiB, freeRam: 4 * GiB }],
+  },
+}
+
+describe('HardwarePanel', () => {
+  it('displays observed measurements and preserves explicit zero cache hits', async () => {
+    const readHardware = vi.fn(async () => hardware)
+    const readRuntime = vi.fn(async () => runtime)
+    render(<HardwarePanel readHardware={readHardware} readRuntime={readRuntime} t={t} />)
+    expect(await screen.findByText('Test Xeon')).toBeTruthy()
+    expect(screen.getByText('Test GPU')).toBeTruthy()
+    expect(screen.getByText('42 tok/s')).toBeTruthy()
+    expect(screen.getByText('0 tokens')).toBeTruthy()
+    expect(screen.getByText(/Calibration samples/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: localEn.hardwareRefresh }))
+    await waitFor(() => { expect(readHardware).toHaveBeenCalledTimes(2) })
+    expect(readRuntime).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps hardware available when runtime evidence fails', async () => {
+    render(<HardwarePanel readHardware={async () => hardware} readRuntime={async () => {
+      throw new Error('offline')
+    }} t={t} />)
+    expect(await screen.findByText('Test Xeon')).toBeTruthy()
+    expect(screen.getByText(localEn.hardwareFailure)).toBeTruthy()
+    expect(screen.queryByText('42 tok/s')).toBeNull()
+  })
+
+  it('keeps runtime available when the hardware probe fails', async () => {
+    render(<HardwarePanel readHardware={async () => {
+      throw new Error('unavailable')
+    }} readRuntime={async () => runtime} t={t} />)
+    expect(await screen.findByText('Test model')).toBeTruthy()
+    expect(screen.getByText(localEn.hardwareFailure)).toBeTruthy()
+    expect(screen.getByText('42 tok/s')).toBeTruthy()
+  })
+})
