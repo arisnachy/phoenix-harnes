@@ -5,6 +5,19 @@ import { validOllamaTag } from './catalog.js'
 const familyPattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,79})?$/u
 const repoPattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/u
 
+/** Public catalog evidence is advisory; runtime GGUF metadata is authoritative.
+ * @param name - Exact public catalog model identifier.
+ * @param tags - Optional upstream catalog tags.
+ * @returns An architecture candidate only when the catalog supplies evidence.
+ */
+export function catalogArchitecture(name: string, tags: readonly unknown[] = []): 'moe' | 'dense' | undefined {
+  const labels = tags.filter((tag): tag is string => typeof tag === 'string').map(tag => tag.toLowerCase())
+  const moe = labels.some(tag => /^(?:moe|mixture[-_ ]of[-_ ]experts|architecture:(?:moe|[a-z0-9_]+_moe))$/u.test(tag))
+    || /(?:^|[\/_:.-])(?:moe|mixtral|gpt-oss)(?:$|[\/_:.-])|\d+(?:\.\d+)?b[-_]a\d+(?:\.\d+)?b(?:$|[\/_:.-])/iu.test(name)
+  const dense = labels.some(tag => tag === 'dense' || tag === 'architecture:dense')
+  return moe === dense ? undefined : moe ? 'moe' : 'dense'
+}
+
 /** Parse only canonical public links; never evaluate remote HTML.
  * @param html - Official public directory markup.
  * @param family - Exact family for variant listing.
@@ -16,12 +29,14 @@ export function parseOllamaLibrary(html: string, family?: string): LocalLibraryE
     const raw = match[1]
     if (raw === undefined) continue
     const tag = raw.replace(/%3a/giu, ':')
+    const architecture = catalogArchitecture(tag)
+    const architectureFields = architecture === undefined ? {} : { architecture }
     if (family === undefined) {
       if (!familyPattern.test(tag) || tag.endsWith('/tags')) continue
-      result.set(tag, { name: tag, family: tag, url: 'https://ollama.com/library/' + tag })
+      result.set(tag, { ...architectureFields, name: tag, family: tag, url: 'https://ollama.com/library/' + tag })
     } else {
       if (!tag.startsWith(family + ':') || !validOllamaTag(tag) || /(?:cloud|mlx|remote)/iu.test(tag.slice(family.length + 1))) continue
-      result.set(tag, { name: tag, url: 'https://ollama.com/library/' + tag, installId: 'ollama:' + tag })
+      result.set(tag, { ...architectureFields, name: tag, url: 'https://ollama.com/library/' + tag, installId: 'ollama:' + tag })
     }
     if (result.size >= 80) break
   }
@@ -45,7 +60,8 @@ export function parseHubLibrary(value: unknown): LocalLibraryEntry[] {
     const tag = 'hf.co/' + id
     if (!validOllamaTag(tag)) continue
     if (!Array.isArray(row.tags) || !row.tags.includes('gguf')) continue
-    entries.push({ name: id, url: 'https://huggingface.co/' + id, installId: 'ollama:' + tag,
+    const architecture = catalogArchitecture(id, row.tags)
+    entries.push({ ...(architecture === undefined ? {} : { architecture }), name: id, url: 'https://huggingface.co/' + id, installId: 'ollama:' + tag,
       ...(typeof row.downloads === 'number' && Number.isSafeInteger(row.downloads) && row.downloads >= 0 ? { downloads: row.downloads } : {}),
       ...(typeof row.lastModified === 'string' && Number.isFinite(Date.parse(row.lastModified)) ? { updatedAt: row.lastModified } : {}) })
   }

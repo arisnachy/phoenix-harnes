@@ -125,6 +125,71 @@ function textOf(value: unknown): string {
   return parts.join('\n')
 }
 
+/** Map an explicit OpenAI structured output request to Ollama's native format.
+ * @param value - Untrusted response_format from the local request.
+ * @returns Native JSON constraint, or undefined for ordinary text.
+ */
+function nativeResponseFormat(value: unknown): 'json' | Record<string, unknown> | undefined {
+  if (value === undefined) return undefined
+  const format = record(value)
+  if (format?.['type'] === 'text') return undefined
+  if (format?.['type'] === 'json_object') return 'json'
+  if (format?.['type'] === 'json_schema') {
+    const schema = record(record(format['json_schema'])?.['schema'])
+    if (schema !== undefined && Object.keys(schema).length > 0 && JSON.stringify(schema).length <= 32_768) return schema
+  }
+  throw new NativeOllamaChatError('Formato de respuesta estructurada inválido o no admitido.', 400, 'invalid_response_format')
+}
+
+const MAX_VISION_IMAGES = 4
+const MAX_VISION_BASE64_CHARS = 8 * 1024 * 1024
+// An admission margin, not a claim about model-specific image token geometry.
+const VISION_TOKEN_RESERVE = 8192
+
+/** Convert bounded embedded user images, never fetch a URL or infer support from a name.
+ * @param value - OpenAI user content parts.
+ * @param model - Exact selected model with independently reported capabilities.
+ * @param budget - Per-request image limits shared across the history.
+ * @returns Native user text and optional base64 image payloads.
+ */
+function nativeUserContent(value: unknown, model: LocalModelCatalogEntry, budget: { count: number; chars: number }): Record<string, unknown> {
+  if (!Array.isArray(value)) return { content: textOf(value) }
+  const parts: string[] = []
+  const images: string[] = []
+  for (const item of value) {
+    const part = record(item)
+    if (part?.['type'] === 'text' && typeof part['text'] === 'string') {
+      parts.push(part['text'])
+      continue
+    }
+    if (part?.['type'] !== 'image_url' || model.capabilities?.includes('vision') !== true) {
+      throw new NativeOllamaChatError('El modelo local no tiene capacidad visual verificada.', 400, 'unsupported_content')
+    }
+    const url = record(part['image_url'])?.['url']
+    if (typeof url !== 'string' || url.length > MAX_VISION_BASE64_CHARS + 32) {
+      throw new NativeOllamaChatError('Imagen local inválida o demasiado grande.', 400, 'invalid_local_image')
+    }
+    const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/u.exec(url)
+    const mime = match?.[1]
+    const encoded = match?.[2]
+    if (encoded === undefined || encoded.length % 4 !== 0 || budget.count >= MAX_VISION_IMAGES
+      || budget.chars + encoded.length > MAX_VISION_BASE64_CHARS) {
+      throw new NativeOllamaChatError('Solo se admiten imágenes locales PNG, JPEG o WebP en base64 dentro del límite de la solicitud.', 400, 'invalid_local_image')
+    }
+    const bytes = Buffer.from(encoded, 'base64')
+    const signature = mime === 'png' ? bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+      : mime === 'jpeg' ? bytes.subarray(0, 3).toString('hex') === 'ffd8ff'
+      : bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+    if (!signature || bytes.toString('base64') !== encoded) {
+      throw new NativeOllamaChatError('La imagen local no coincide con el formato declarado.', 400, 'invalid_local_image')
+    }
+    budget.count += 1
+    budget.chars += encoded.length
+    images.push(encoded)
+  }
+  return { content: parts.join('\n'), ...(images.length === 0 ? {} : { images }) }
+}
+
 function toolCallsOf(value: unknown): Array<Record<string, unknown>> {
   if (value === undefined || value === null) return []
   if (!Array.isArray(value)) {
@@ -176,6 +241,7 @@ export function toNativeOllamaChat(
   if (request === undefined || !Array.isArray(request['messages'])) {
     throw new NativeOllamaChatError('Se requiere una lista de mensajes.', 400, 'invalid_request')
   }
+  const responseFormat = nativeResponseFormat(request['response_format'])
   const offeredTools = request['tools']
   const toolChoice = request['tool_choice']
   const toolsForbidden = toolChoice === 'none'
@@ -194,6 +260,11 @@ export function toNativeOllamaChat(
     && Array.isArray(offeredTools) && offeredTools.length > 0 && toolFallback === undefined) {
     throw new NativeOllamaChatError('Ningún esquema de herramienta ofrecido admite la ruta JSON estructurada.', 400, 'tool_fallback_schema_unsupported')
   }
+  if (responseFormat !== undefined && Array.isArray(offeredTools) && offeredTools.length > 0 && !toolsForbidden) {
+    throw new NativeOllamaChatError('Formato estructurado y herramientas simultáneas no admitidos en esta ruta local.', 400, 'response_format_tool_conflict')
+  }
+  const format = toolFallback?.format ?? responseFormat
+  const imageBudget = { count: 0, chars: 0 }
   const toolIds = new Map<string, string>()
   const messages: Array<Record<string, unknown>> = []
   for (const item of request['messages']) {
@@ -216,7 +287,7 @@ export function toNativeOllamaChat(
     }
     const projected: Record<string, unknown> = {
       role: role === 'developer' ? 'system' : role,
-      content: textOf(message?.['content']),
+      ...(role === 'user' ? nativeUserContent(message?.['content'], model, imageBudget) : { content: textOf(message?.['content']) }),
     }
     const calls = toolCallsOf(message?.['tool_calls'])
     if (calls.length > 0) {
@@ -250,9 +321,14 @@ export function toNativeOllamaChat(
     ? Math.min(model.maxTokens, Math.floor(requested))
     : model.maxTokens
   // Carry the fitted request minimum and the admitted model preference through to Ollama.
-  const promptChars = JSON.stringify(messages).length + (nativeTools === undefined ? 0 : JSON.stringify(nativeTools).length)
+  const textMessages = imageBudget.count === 0 ? messages : messages.map(message => {
+    const { images: _images, ...textMessage } = message
+    return textMessage
+  })
+  const promptChars = JSON.stringify(textMessages).length + (nativeTools === undefined ? 0 : JSON.stringify(nativeTools).length)
+    + (format === undefined ? 0 : JSON.stringify(format).length)
   const framingReserve = Math.min(4_096, Math.floor(model.contextWindow / 8))
-  const nativeMinimum = estimateNativePromptTokens(model.ollamaModel, promptChars) + outputTokens + framingReserve
+  const nativeMinimum = estimateNativePromptTokens(model.ollamaModel, promptChars) + outputTokens + framingReserve + imageBudget.count * VISION_TOKEN_RESERVE
   const requiredTokens = Math.max(nativeMinimum, Number.isSafeInteger(harnessMinimum) && harnessMinimum > 0 ? harnessMinimum : 0)
   if (requiredTokens > model.contextWindow) {
     throw new NativeOllamaChatError(
@@ -276,14 +352,15 @@ export function toNativeOllamaChat(
   return {
     model: model.ollamaModel,
     stream,
-    allowContinuation,
-    promptChars,
+    allowContinuation: allowContinuation && responseFormat === undefined && imageBudget.count === 0,
+    // Do not contaminate the text tokenizer calibration with visual tokens.
+    promptChars: imageBudget.count === 0 ? promptChars : 0,
     ...(toolFallback === undefined ? {} : { toolFallback }),
     payload: {
       model: model.ollamaModel,
       messages,
       ...(nativeTools === undefined ? {} : { tools: nativeTools }),
-      ...(toolFallback === undefined ? {} : { format: toolFallback.format }),
+      ...(format === undefined ? {} : { format }),
       stream,
       ...(thinking === null ? {} : { think: thinking }),
       options,
