@@ -31,7 +31,7 @@ function HandoffResult({ read, workspaceId, id, finishedAt, onAccessDenied }: {
 }) {
   const [view, setView] = useState<Awaited<ReturnType<typeof read>> | 'loading' | 'unavailable'>()
   const pending = useRef<AbortController>()
-  useLayoutEffect(() => () => pending.current?.abort(), [])
+  useLayoutEffect(() => () => { pending.current?.abort() }, [])
   const open = async (): Promise<void> => {
     if (pending.current !== undefined) return
     const controller = new AbortController()
@@ -105,26 +105,29 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
   const [voiceAvailable, setVoiceAvailable] = useState(false)
   const [audio, setAudio] = useState<{ id: string; playing: boolean }>()
   const activeAudio = useRef<AbortController>()
+  const interruptSend = useCallback((): void => {
+    // No acknowledgement after interruption proves either acceptance or rejection.
+    // Preserve the draft and attempt identity for a deliberate retry.
+    const sending = activeSend.current
+    if (sending === undefined) return
+    activeSend.current = undefined
+    sending.abort()
+    setSending(false)
+    setReceipt({ failed: true })
+  }, [])
   const revokeAccess = useCallback((): void => {
     accessDeniedRef.current = true
+    interruptSend()
     setAccessDenied(true)
     setAvailable(false)
     setFeed(undefined)
     setHandoffs(undefined)
     setFeedFailed(false)
     setHandoffsFailed(false)
-  }, [])
+  }, [interruptSend])
   useLayoutEffect(() => {
     const reset = (): void => {
-      // An interrupted acknowledgement is not proof of rejection. Keep the
-      // draft and its attempt identity, but never replay it automatically.
-      const sending = activeSend.current
-      if (sending !== undefined) {
-        activeSend.current = undefined
-        sending.abort()
-        setSending(false)
-        setReceipt({ failed: true })
-      }
+      interruptSend()
       activeAudio.current?.abort()
       activeAudio.current = undefined
       setAvailable(false)
@@ -143,7 +146,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
       unsubscribe?.()
       activeSend.current?.abort()
     }
-  }, [channel])
+  }, [channel, interruptSend])
   useLayoutEffect(() => {
     if (!visible) setAvailable(false)
     if (visible && open) return
@@ -170,7 +173,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     void channel.voiceAvailable(workspaceId, controller.signal).then((supported) => {
       if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setVoiceAvailable(supported)
     }, () => {})
-    return () => controller.abort()
+    return () => { controller.abort() }
   }, [canPlay, channel, connectionEpoch, workspaceId])
   const playReply = async (id: string): Promise<void> => {
     if (latestEpoch.current !== connectionEpoch || accessDeniedRef.current || !canPlay || !voiceAvailable
@@ -209,7 +212,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     }, () => {
       if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setAvailable(false)
     })
-    return () => controller.abort()
+    return () => { controller.abort() }
   }, [accessCheck, channel, connectionEpoch, visible, workspaceId])
 
   useLayoutEffect(() => {
@@ -311,10 +314,10 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     <button type="button" onClick={() => { setAccessCheck(value => value + 1) }}>Comprobar acceso a Finix</button>
   </section>
   if (!available) return null
-  if (!open) return <button className={css.toggle} type="button" onClick={() => setOpen(true)}>Abrir chat privado de Finix</button>
+  if (!open) return <button className={css.toggle} type="button" onClick={() => { setOpen(true) }}>Abrir chat privado de Finix</button>
   const inFeed = receipt?.id !== undefined && feed?.rows.some(row => row.id === receipt.id)
   return <section className={css.pane} data-finix-private-open="" aria-label="Chat privado de Finix">
-    <header><strong>Chat privado de Finix</strong><button type="button" onClick={() => setOpen(false)}>Cerrar chat privado</button></header>
+    <header><strong>Chat privado de Finix</strong><button type="button" onClick={() => { setOpen(false) }}>Cerrar chat privado</button></header>
     <p>Solo modelo local. Este chat no cambia el destinatario de Kira.</p>
     <div className={css.feed} role="log" aria-label="Mensajes privados de Finix">
       {handoffs !== undefined && handoffs.length > 0
@@ -344,7 +347,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
       {receipt?.busy && <p role="status">Finix tiene un mensaje en cola. Tu borrador no se envió; puedes editarlo y reintentar.</p>}
       {receipt?.id !== undefined && !inFeed && <p role="status">Mensaje recibido. Esperando respuesta.</p>}
       <textarea aria-label="Mensaje privado para Finix" maxLength={6000} rows={2} disabled={sending} readOnly={receipt?.failed === true}
-        value={draft} onChange={event => setDraft(event.currentTarget.value)} />
+        value={draft} onChange={(event) => { setDraft(event.currentTarget.value) }} />
       <button type="submit" disabled={sending || !draft.trim()}>Enviar al chat privado</button>
     </form>
   </section>

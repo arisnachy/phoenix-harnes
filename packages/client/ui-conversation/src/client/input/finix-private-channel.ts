@@ -99,8 +99,10 @@ export class FinixPendingSendError extends Error {}
 export class FinixWorkspaceUnavailableError extends Error {}
 
 interface FinixChannel {
-  handoffResult?(workspaceId: string, taskId: string, finishedAt: string, signal: AbortSignal): Promise<HandoffResult | undefined>
-  handoffs?(workspaceId: string, signal: AbortSignal): Promise<readonly HandoffRow[] | undefined>
+  handoffResult?(
+    this: void, workspaceId: string, taskId: string, finishedAt: string, signal: AbortSignal,
+  ): Promise<HandoffResult | undefined>
+  handoffs?(this: void, workspaceId: string, signal: AbortSignal): Promise<readonly HandoffRow[] | undefined>
   subscribeReset?(listener: () => void): () => void
   voiceAvailable?(workspaceId: string, signal: AbortSignal): Promise<boolean>
   play?(workspaceId: string, messageId: string, signal: AbortSignal): Promise<boolean>

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { connectPrivateFinix } from '../src/client/input/finix-private-channel.ts'
+import { connectPrivateFinix, FinixWorkspaceUnavailableError } from '../src/client/input/finix-private-channel.ts'
 import { PrivateFinixPane } from '../src/client/skeleton/PrivateFinixPane.tsx'
 
 afterEach(cleanup)
@@ -18,7 +18,7 @@ it('probes without reading a transcript until the owner opens the pane', async (
   const launcher = await view.findByRole('button', { name: openName })
   expect(channel.feed).not.toHaveBeenCalled()
   fireEvent.click(launcher)
-  await waitFor(() => expect(channel.feed).toHaveBeenCalledWith(first, expect.any(AbortSignal)))
+  await waitFor(() => { expect(channel.feed).toHaveBeenCalledWith(first, expect.any(AbortSignal)) })
   expect(channel.send).not.toHaveBeenCalled()
 })
 
@@ -84,7 +84,7 @@ it('plays only on click and sends the private receipt ID, never the answer, to t
   const play = vi.fn(async (_body: unknown, signal?: AbortSignal) => {
     if (signal === undefined) throw new Error('Expected cancellation signal')
     began.resolve(signal)
-    await new Promise<void>((resolve) => { signal.addEventListener('abort', () => resolve(), { once: true }) })
+    await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
     return { ok: true, value: { played: false } } as const
   })
   const call = vi.fn(async (_channel: string, endpoint: string, body: unknown, signal?: AbortSignal) => {
@@ -155,7 +155,7 @@ it('offers the private pane after a reset if the first connection was unavailabl
     return () => { reset = undefined }
   } }
   const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
-  await waitFor(() => expect(available).toHaveBeenCalledOnce())
+  await waitFor(() => { expect(available).toHaveBeenCalledOnce() })
   expect(view.queryByRole('button', { name: openName })).toBeNull()
   await act(async () => { reset?.() })
   expect(await view.findByRole('button', { name: openName })).toBeTruthy()
@@ -182,7 +182,7 @@ it('discards a feed from the previous connection, even if it resolves at reset',
   })
   const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
   fireEvent.click(await view.findByRole('button', { name: openName }))
-  await waitFor(() => expect(oldCall.mock.calls.some(([, endpoint]) => endpoint === 'feed')).toBe(true))
+  await waitFor(() => { expect(oldCall.mock.calls.some(([, endpoint]) => endpoint === 'feed')).toBe(true) })
   await act(async () => {
     current = call
     reset?.()
@@ -263,7 +263,7 @@ it.each(['close', 'hide'] as const)('does not show unverified cached messages or
     view.rerender(<PrivateFinixPane channel={channel} workspaceId={first} visible={false} />)
     view.rerender(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
   }
-  await waitFor(() => expect(channel.handoffs).toHaveBeenCalledTimes(2))
+  await waitFor(() => { expect(channel.handoffs).toHaveBeenCalledTimes(2) })
   expect(view.queryByText('Mensaje anterior')).toBeNull()
   expect(view.queryByText('Encargo anterior: En cola')).toBeNull()
   await act(async () => {
@@ -376,4 +376,32 @@ it.each(['handoff-result', 'send', 'speak'] as const)('hides the private pane wh
   expect(view.queryByText('Encargo ficticio: Completado')).toBeNull()
   expect(view.queryByRole('textbox')).toBeNull()
   expect(call.mock.calls.filter(([, endpoint]) => endpoint === action)).toHaveLength(1)
+})
+
+it('ignores an interrupted acknowledgement after access is denied and keeps the same retry attempt', async () => {
+  const feed = Promise.withResolvers<typeof empty>()
+  const obsolete = Promise.withResolvers<string>()
+  const send = vi.fn(async (_workspace: string, _text: string, _attempt: string, _signal: AbortSignal) => 'confirmed')
+    .mockImplementationOnce(() => obsolete.promise)
+  const channel = {
+    available: vi.fn(async () => true),
+    feed: vi.fn(async () => empty).mockImplementationOnce(() => feed.promise),
+    send,
+  }
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  fireEvent.click(await view.findByRole('button', { name: openName }))
+  fireEvent.change(view.getByRole('textbox'), { target: { value: 'Encargo sintético pendiente' } })
+  fireEvent.click(view.getByRole('button', { name: confirmName }))
+  const original = send.mock.calls[0]
+  expect(original).toBeDefined()
+  await act(async () => { feed.reject(new FinixWorkspaceUnavailableError()) })
+  const recheck = await view.findByRole('button', { name: 'Comprobar acceso a Finix' })
+  expect(original?.[3].aborted).toBe(true)
+  await act(async () => { obsolete.resolve('acuse-obsoleto') })
+  fireEvent.click(recheck)
+  expect((await view.findByRole('alert')).textContent).toContain('Conservé tu borrador')
+  expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Encargo sintético pendiente')
+  fireEvent.click(view.getByRole('button', { name: confirmName }))
+  expect(await view.findByText('Mensaje recibido. Esperando respuesta.')).toBeTruthy()
+  expect(send.mock.calls[1]?.slice(0, 3)).toEqual(original?.slice(0, 3))
 })
