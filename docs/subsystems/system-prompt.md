@@ -15,6 +15,12 @@ Source: [`packages/core/system-prompt/src/index.ts`](../../packages/core/system-
 interface AssembleContext {
   /** Provider resolved for this request after adaptive routing; presentation only, never authorization. */
   requestProvider?: string
+  /** Live, exact-route tool presentation budget; never a grant of permissions. */
+  localToolBudget?: { maxTools: number; maxSchemaChars: number }
+  /** Prefer the complete authored persona on a local candidate; the loop verifies that it fits. */
+  preferFullLocalPersona?: boolean
+  /** Current human request used for scoped tool presentation, never an authority grant. */
+  incomingUserText?: string
   /**
    * Scope whose providers and waterfall listeners participate. When absent,
    * only global providers and subject-less listeners participate.
