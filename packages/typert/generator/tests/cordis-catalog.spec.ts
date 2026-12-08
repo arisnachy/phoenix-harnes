@@ -85,6 +85,17 @@ describe('Typert-backed Cordis catalog', () => {
     )
   })
 
+  it('keeps private Finix reservation methods out of public and model-facing catalogs', { timeout: 480_000 }, () => {
+    const { model, projector } = projection()
+    const workspace = model.services.find(service => service.key === 'workspaceRegistry')
+    expect(workspace?.methods.some(method => method.signature.startsWith('get('))).toBe(true)
+    const runtime = projector.renderRuntimeApi(model)
+    for (const method of ['reserveFinixSession', 'isFinixSessionReserved']) {
+      expect(workspace?.methods.some(entry => entry.signature.startsWith(method + '('))).toBe(false)
+      expect(runtime).not.toContain(method)
+    }
+  })
+
   it('resolves each key to the declaration a caller meets, and drops keys no plugin provides', { timeout: 480_000 }, () => {
     const byKey = new Map(projection().model.services.map(service => [service.key, service]))
     // An interface-typed key is described by its Service Definition: that is where

@@ -3622,7 +3622,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Agent',
-    declaration: 'export interface Agent {\n    readonly id: SessionId;\n    readonly options: AgentOptions;\n    readonly session: Session;\n    readonly inbox: Inbox;\n    readonly status: AgentStatus;\n    readonly ctx: Context;\n    cancel(cause: AgentCancelCause, options?: CancelOptions): void;\n    whenIdle(): Promise<void>;\n    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;\n    send(message: UserMessage, target: InboxTarget, wakeup: boolean): void;\n    followup(message: UserMessage): void;\n    steer(message: UserMessage): void;\n    inject(message: UserMessage): void;\n}',
+    declaration: 'export interface Agent {\n    readonly id: SessionId;\n    readonly options: AgentOptions;\n    readonly session: Session;\n    readonly inbox: Inbox;\n    readonly status: AgentStatus;\n    readonly ctx: Context;\n    cancel(cause: AgentCancelCause, options?: CancelOptions): void;\n    whenIdle(): Promise<void>;\n    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;\n    send(message: UserMessage, target: InboxTarget, wakeup: boolean): void;\n    followup(message: UserMessage): void;\n    wakeRetainedFollowup?(messageId: MessageId): boolean;\n    steer(message: UserMessage): void;\n    inject(message: UserMessage): void;\n}',
   },
   {
     name: 'AgentCancelCause',
@@ -3638,7 +3638,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AgentOptions',
-    declaration: 'export interface AgentOptions {\n    provider?: string;\n    model?: string;\n    maxTokens?: number;\n    reasoningEffort?: ReasoningEffortId;\n    serviceTier?: \'default\' | \'fast\';\n}',
+    declaration: 'export interface AgentOptions {\n    provider?: string;\n    requiredProvider?: string;\n    preserveFollowupOnDispose?: boolean;\n    model?: string;\n    maxTokens?: number;\n    reasoningEffort?: ReasoningEffortId;\n    serviceTier?: \'default\' | \'fast\';\n}',
   },
   {
     name: 'AgentPreset',
@@ -3706,7 +3706,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AssembleContext',
-    declaration: 'export interface AssembleContext {\n    requestProvider?: string;\n    scope?: ScopeKey;\n    signal?: AbortSignal;\n    omitTools?: boolean;\n    omitRuntimeContext?: boolean;\n}',
+    declaration: 'export interface AssembleContext {\n    requestProvider?: string;\n    localToolBudget?: {\n        maxTools: number;\n        maxSchemaChars: number;\n    };\n    incomingUserText?: string;\n    scope?: ScopeKey;\n    signal?: AbortSignal;\n    omitTools?: boolean;\n    omitRuntimeContext?: boolean;\n}',
   },
   {
     name: 'AssembledContext',
@@ -4674,7 +4674,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmModelContext',
-    declaration: 'export interface LlmModelContext {\n    contextWindow: number;\n}',
+    declaration: 'export interface LlmModelContext {\n    contextWindow: number;\n    localToolCapacity?: {\n        maxTools: number;\n        maxSchemaChars: number;\n    };\n}',
   },
   {
     name: 'LlmModelDiscoveryRequest',

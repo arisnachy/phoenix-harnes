@@ -743,6 +743,10 @@ export const CORDIS_CATALOG_POLICY: CordisCatalogPolicy = {
   foundationTypeNames: FOUNDATION_TYPE_NAMES,
   typeLinkExemptions: TYPE_LINK_EXEMPTIONS,
   runtimeServiceExclusions: new Set(['cordisInspect', 'dynamicCordisRunner']),
+  hostOnlyMethods: {
+    'workspaceRegistry.reserveFinixSession': 'private Finix admission; owned by packages/host/apiproxy/README.md',
+    'workspaceRegistry.isFinixSessionReserved': 'private Finix session fence; owned by packages/host/apiproxy/README.md',
+  },
   runtimeServices: [{
     key: 'timer',
     type: 'TimerService',

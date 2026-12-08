@@ -120,6 +120,8 @@ export interface CordisCatalogPolicy {
   readonly runtimeServices?: readonly ServiceEntry[]
   /** Harness Services omitted from the model-facing runtime catalog because dynamic Plugins must not call them. */
   readonly runtimeServiceExclusions?: ReadonlySet<string>
+  /** Validated Host-only methods omitted from both public catalogs, keyed by Service and method. */
+  readonly hostOnlyMethods?: Readonly<Record<string, string>>
   /** Manually curated framework events inherited by every plugin. */
   readonly inheritedEvents: readonly InheritedEntry[]
   /** Manually curated framework context members inherited by every plugin. */
@@ -278,6 +280,7 @@ export class CordisCatalogProjector {
     const entries: ServiceEntry[] = []
     const violations: string[] = []
     const typeLinkViolations: string[] = []
+    const unseenHostOnlyMethods = new Set(this.face.face === 'host' ? Object.keys(this.policy.hostOnlyMethods ?? {}) : [])
     for (const service of this.renderableServices()) {
       const declaration = this.renderer.declaration(service.symbol)
       const parsedDeclaration = parseJsDoc(declaration.jsDoc ?? '')
@@ -303,7 +306,12 @@ export class CordisCatalogProjector {
         if (this.face.face === 'host') {
           checkTypeLinks(where, signatureTypeNames(this.renderer, member.signature), this.policy, typeLinkViolations)
         }
-        methods.push({ kind: 'method', signature: member.text, jsDoc: member.jsDoc ?? '' })
+        const qualified = `${service.key}.${member.name}`
+        if (this.policy.hostOnlyMethods?.[qualified] !== undefined) {
+          unseenHostOnlyMethods.delete(qualified)
+        } else {
+          methods.push({ kind: 'method', signature: member.text, jsDoc: member.jsDoc ?? '' })
+        }
         if (member.jsDoc === undefined) {
           violations.push(`${where} has no JSDoc.`)
           continue
@@ -321,6 +329,9 @@ export class CordisCatalogProjector {
         methods,
         source,
       })
+    }
+    for (const method of unseenHostOnlyMethods) {
+      violations.push(`Host-only method ctx.${method} is no longer present; remove its catalog policy entry.`)
     }
     reportViolations('gen-cordis-catalog', violations)
     reportTypeLinkViolations('gen-cordis-catalog', typeLinkViolations)
