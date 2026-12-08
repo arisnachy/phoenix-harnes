@@ -357,8 +357,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
    * @returns Current snapshot; busy/unsupported automatic requests do not probe.
    */
   async refreshContextCalibration(force = false, modelId = this.persistent.selectedModelId): Promise<LocalModelRuntimeSnapshot> {
-    const keyFor = this.dependencies.contextCalibrationKey
-    const calibrate = this.dependencies.calibrateOllamaContext
+    const keyFor = this.dependencies.contextCalibrationKey?.bind(this.dependencies)
+    const calibrate = this.dependencies.calibrateOllamaContext?.bind(this.dependencies)
     if (keyFor === undefined || calibrate === undefined || this.disposed
       || (force && modelId !== this.persistent.selectedModelId)
       || this.persistent.mode === 'off' || !this.persistent.installedModelIds.includes(modelId)) return this.snapshot()
@@ -449,7 +449,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
           && await keyFor(actual.ollamaModel, controller.signal) === key && !controller.signal.aborted) {
           // Save context independently; older profiles migrate without re-probing allocation.
           const toolProbe = selected && profile.safeContext > 0 && profile.stopReason !== 'other-resident'
-            ? this.dependencies.calibrateOllamaTools : undefined
+            ? this.dependencies.calibrateOllamaTools?.bind(this.dependencies) : undefined
           // Temporary RAM pressure cannot erase a stronger verified profile.
           // Live admission still checks the current free memory before reuse.
           const stronger = saved?.key === key && saved.nativeContext === profile.nativeContext
@@ -785,7 +785,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       ? this.installBackgroundOllama(targetTag) : this.install(modelId)
     const job = operation.then(() => {
       if (!modelId.startsWith('strata:')) this.installStage(this.current.phase === 'error' ? 'failed' : 'complete')
-    }, (error) => {
+    }, (error: unknown) => {
       const failure = fault(error, 'install-failed', 'No se pudo instalar el modelo local.')
       if (background) this.publish({ ...this.current, error: { code: failure.code, message: failure.message } })
       else this.publishError(failure)
@@ -1285,7 +1285,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     // Cancel the waiting request immediately, but never release the benchmark's
     // actual inference exclusion before its cleanup settles.
     const cancelled = Promise.withResolvers<never>()
-    const onAbort = (): void => cancelled.reject(signal.reason)
+    const onAbort = (): void => { cancelled.reject(signal.reason) }
     signal.addEventListener('abort', onAbort, { once: true })
     try {
       if (signal.aborted) onAbort()
