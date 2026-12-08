@@ -396,7 +396,9 @@ export function getNativeLocalMetrics(model: string): Record<string, number> | u
   return metrics === undefined ? undefined : { ...metrics }
 }
 
-function observeNativeMetrics(model: string, chunk: NativeChatChunk): void {
+function observeNativeMetrics(model: string, chunk: NativeChatChunk, timing?: {
+  firstNativeEventMs: number | undefined; firstVisibleMs: number | undefined; nativeRequestMs: number; nativePasses: number
+}): void {
   const metrics: Record<string, number> = { observedAtMs: Date.now() }
   const fields = [
     ['inputTokens', chunk.prompt_eval_count], ['outputTokens', chunk.eval_count],
@@ -405,6 +407,8 @@ function observeNativeMetrics(model: string, chunk: NativeChatChunk): void {
     ['prefillMs', chunk.prompt_eval_duration === undefined ? undefined : chunk.prompt_eval_duration / 1e6],
     ['decodeMs', chunk.eval_duration === undefined ? undefined : chunk.eval_duration / 1e6],
     ['totalMs', chunk.total_duration === undefined ? undefined : chunk.total_duration / 1e6],
+    ['firstNativeEventMs', timing?.firstNativeEventMs], ['firstVisibleMs', timing?.firstVisibleMs],
+    ['nativeRequestMs', timing?.nativeRequestMs], ['nativePasses', timing?.nativePasses],
   ] as const
   for (const [key, value] of fields) {
     if (typeof value === 'number' && Number.isFinite(value) && value >= 0) metrics[key] = value
@@ -556,6 +560,8 @@ function sendSse(response: ServerResponse, payload: unknown): void {
  * @param downstream - Phoenix's OpenAI-compatible loopback HTTP response.
  * @param request - Validated request metadata and streaming preference.
  * @param sendContinuation - Same loopback Ollama transport for one bounded extra pass.
+ * @param onUpstreamActivity - Optional idle watchdog renewal.
+ * @param upstreamStartedAt - Monotonic clock at native dispatch, including prefill.
  * @returns Once the complete translated response has been sent.
  */
 export async function relayNativeOllamaChat(
@@ -564,6 +570,7 @@ export async function relayNativeOllamaChat(
   request: NativeBridgeRequest,
   sendContinuation: (payload: Record<string, unknown>) => Promise<Response>,
   onUpstreamActivity?: () => void,
+  upstreamStartedAt = performance.now(),
 ): Promise<void> {
   // Diagnostic marker: distinguish a freshly updated native bridge from an
   // old Phoenix runtime still forwarding to Ollama's /v1 endpoint.
@@ -648,6 +655,11 @@ export async function relayNativeOllamaChat(
   }
 
   let started = false
+  let firstNativeEventMs: number | undefined
+  let firstVisibleMs: number | undefined
+  let firstPass: NativeChatChunk | undefined
+  let nativePasses = 0
+  const elapsed = (): number => Math.max(0, performance.now() - upstreamStartedAt)
   let visibleText = ''
   let fallbackText = ''
   let fallbackBytes = 0
@@ -666,6 +678,10 @@ export async function relayNativeOllamaChat(
   const start = (): void => {
     if (started) return
     started = true
+    firstVisibleMs = elapsed()
+    // A reasoning-only event or partial JSON envelope is not visible output.
+    // Measure the actual first answer/tool frame before committing SSE headers.
+    downstream.setHeader('x-phoenix-local-first-visible-ms', String(firstVisibleMs))
     sendSse(downstream, frame({ role: 'assistant', content: '' }, null))
   }
   const emitChunk = (chunk: NativeChatChunk): void => {
@@ -697,6 +713,7 @@ export async function relayNativeOllamaChat(
     if (chunk.done) terminal = chunk
   }
   const onChunk = (chunk: NativeChatChunk): void => {
+    firstNativeEventMs ??= elapsed()
     if (request.toolFallback === undefined) { emitChunk(chunk); return }
     if ((chunk.message?.tool_calls?.length ?? 0) > 0) {
       throw new NativeOllamaChatError('El modelo local emitió una llamada nativa en la ruta estructurada.', 502, 'invalid_tool_fallback')
@@ -747,7 +764,9 @@ export async function relayNativeOllamaChat(
     if (terminal === undefined) {
       throw new NativeOllamaChatError('La transmisión de Ollama terminó sin evento final.', 502, 'ollama_truncated_stream')
     }
+    nativePasses += 1
     if (pass === 0) {
+      firstPass = terminal
       observeNativePromptTokens(request.model, request.promptChars, terminal.prompt_eval_count)
       observeNativeMetrics(request.model, terminal)
     }
@@ -798,6 +817,11 @@ export async function relayNativeOllamaChat(
   }
   if (!visibleText.trim() && toolCalls.length === 0) emptyResult()
   start()
+  // Preserve first-pass engine counters; separately report complete native
+  // request timing including buffered fallback and any successful retry.
+  if (firstPass !== undefined) observeNativeMetrics(request.model, firstPass, {
+    firstNativeEventMs, firstVisibleMs, nativeRequestMs: elapsed(), nativePasses,
+  })
   sendSse(downstream, frame({}, finishReason(terminal, toolCalls.length > 0)))
   sendSse(downstream, {
     id: responseId,

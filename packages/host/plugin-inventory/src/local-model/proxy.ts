@@ -488,6 +488,7 @@ async function forward(
       ...(idleMs === undefined ? [] : [streamIdle.signal]),
     ])
     const started = Date.now()
+    const nativeStartedAt = performance.now()
     const upstream = await fetch(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
       : new URL('/api/chat', backendBaseUrl), {
@@ -506,7 +507,7 @@ async function forward(
           body: JSON.stringify(payload),
           signal,
         },
-      ), markActivity)
+      ), markActivity, nativeStartedAt)
       return
     }
     response.statusCode = upstream.status
