@@ -473,7 +473,7 @@ async function forward(
     const idleMs = nativeChat?.stream === true ? (options.ollamaDeadlineMs ?? OLLAMA_STREAM_IDLE_TIMEOUT_MS)
       : ggufStreaming ? (options.ggufDeadlineMs ?? Math.min(OLLAMA_STREAM_IDLE_TIMEOUT_MS, 45_000 + reservationBytes * 4))
         : undefined
-    const streamIdle = new AbortController()
+    let streamIdle = new AbortController()
     let idleTimer: ReturnType<typeof setTimeout> | undefined
     const markActivity = (): void => {
       if (idleMs === undefined || streamIdle.signal.aborted) return
@@ -486,13 +486,13 @@ async function forward(
     clearIdleTimer = () => { if (idleTimer !== undefined) clearTimeout(idleTimer) }
     markActivity()
     const deadline = AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)
-    const signal = AbortSignal.any([
+    const attemptSignal = (): AbortSignal => AbortSignal.any([
       clientClosed.signal, deadline,
       ...(idleMs === undefined ? [] : [streamIdle.signal]),
     ])
     const started = Date.now()
     const nativeStartedAt = performance.now()
-    const upstream = await fetch(nativeChat === undefined
+    const forward = (signal: AbortSignal): Promise<Response> => fetch(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
       : new URL('/api/chat', backendBaseUrl), {
       method: request.method ?? 'POST',
@@ -501,18 +501,38 @@ async function forward(
       ...(forwardedBody === undefined ? {} : { body: forwardedBody }),
       signal,
     })
-    markActivity()
     if (nativeChat !== undefined) {
-      await relayNativeOllamaChat(upstream, response, nativeChat, async payload => fetch(
-        new URL('/api/chat', backendBaseUrl), {
-          method: 'POST',
-          headers: requestHeaders(request),
-          body: JSON.stringify(payload),
-          signal,
-        },
-      ), markActivity, nativeStartedAt)
-      return
+      for (let attempt = 0; ; attempt++) {
+        const signal = attemptSignal()
+        try {
+          const upstream = await forward(signal)
+          markActivity()
+          await relayNativeOllamaChat(upstream, response, nativeChat, async payload => fetch(
+            new URL('/api/chat', backendBaseUrl), {
+              method: 'POST',
+              headers: requestHeaders(request),
+              body: JSON.stringify(payload),
+              signal,
+            },
+          ), markActivity, nativeStartedAt)
+          return
+        } catch (error) {
+          // Replay inference only before any visible answer or tool-call frame.
+          // Keep the original body, model, admission lease and total deadline.
+          // Cancellation, emitted output and model switches are terminal.
+          if (attempt !== 0 || !streamIdle.signal.aborted || response.headersSent
+            || response.destroyed || clientClosed.signal.aborted || deadline.aborted
+            || manager.snapshot().selectedModelId !== selected.id) throw error
+          clearIdleTimer()
+          streamIdle = new AbortController()
+          response.setHeader('x-phoenix-local-idle-retry', '1')
+          markActivity()
+        }
+      }
     }
+    const signal = attemptSignal()
+    const upstream = await forward(signal)
+    markActivity()
     response.statusCode = upstream.status
     responseHeaders(upstream.headers, response)
     if (upstream.body === null) {
