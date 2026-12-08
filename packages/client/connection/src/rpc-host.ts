@@ -1,5 +1,6 @@
 /** Host registry and HTTP adapter for generic Connection RPC channels. */
 
+import type { IncomingMessage } from 'node:http'
 import { Context, Service } from '@phoenix-ai/cordis'
 import type { WebRoute } from '@phoenix-ai/dsh-host-webserver'
 import {
@@ -25,6 +26,11 @@ import type {
 const INVALID_REQUEST_RPC_ID = RpcId('invalid-request')
 const CHANNEL_PATTERN = /^\/[A-Za-z0-9._~-]+$/
 const ENDPOINT_SEGMENT_PATTERN = /^[A-Za-z0-9_$.-]+$/
+const LOCAL_OWNER_MAX_BODY_BYTES = 48 * 1024
+
+function directLoopback(socket: IncomingMessage['socket'] | undefined): boolean {
+  return socket?.remoteAddress === '127.0.0.1' && socket.localAddress === '127.0.0.1'
+}
 
 interface ConnectionRpcInterceptor {
   readonly matches: ConnectionRpcEndpointMatcher
@@ -94,18 +100,26 @@ export class HostConnectionService extends Service implements HostConnectionHand
     options: ConnectionRpcHandlerOptions,
   ): () => Promise<void> {
     assertChannel(channel)
-    const trustedHosts = options.authority === 'loopback' ? [] : this.trustedHosts
-    const fetchHandler = rpcFetchHandler(channel, handler)
+    const localOwner = options.authority === 'local-owner'
+    if (localOwner && (owner.webServer.host !== '127.0.0.1' || this.trustedHosts.length !== 0)) {
+      throw new Error('connection: local-owner RPC needs a loopback-only deployment')
+    }
+    const trustedHosts = options.authority === 'trusted-host' ? this.trustedHosts : []
+    const fetchHandler = rpcFetchHandler(channel, handler, localOwner)
     const route: WebRoute = {
       kind: 'prefix',
       path: channel,
       handler: async (req, res) => {
-        if (!isTrustedApiRequest(req, trustedHosts)) {
+        // Host and Origin are not client authentication. The owner-only
+        // channel is for a direct connection to this private local app.
+        if (!isTrustedApiRequest(req, trustedHosts) || (localOwner
+          && (!directLoopback(req.socket)
+            || Object.keys(req.headers).some(name => name === 'forwarded' || name.startsWith('x-forwarded-'))))) {
           res.writeHead(403)
           res.end('forbidden')
           return
         }
-        await bridge(req, res, fetchHandler)
+        await bridge(req, res, fetchHandler, localOwner ? LOCAL_OWNER_MAX_BODY_BYTES : undefined)
       },
     }
     return owner.effect(
@@ -123,6 +137,9 @@ export class HostConnectionService extends Service implements HostConnectionHand
   ): () => Promise<void> {
     if (channel !== API_PATH) {
       throw new Error(`connection: invalid shared RPC channel ${JSON.stringify(channel)}`)
+    }
+    if (options.authority === 'local-owner') {
+      throw new Error('connection: local-owner RPC cannot use a shared Fetch-only interceptor')
     }
     const interceptor: ConnectionRpcInterceptor = {
       matches,
@@ -144,6 +161,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
 function rpcFetchHandler(
   channel: string,
   handler: ConnectionRpcHandler,
+  localOwner = false,
 ): FetchHandler {
   return {
     async fetch(request: Request): Promise<Response> {
@@ -179,7 +197,9 @@ function rpcFetchHandler(
 
       try {
         const result = await handler(endpoint, message.payload, request.signal)
-        return fullResponse(message.rpcId, result)
+        const reply = fullResponse(message.rpcId, result)
+        if (localOwner) reply.headers.set('cache-control', 'no-store')
+        return reply
       } catch (error) {
         return new Response(`handler failure: ${String(error)}`, { status: 500 })
       }

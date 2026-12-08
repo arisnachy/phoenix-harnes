@@ -10,7 +10,7 @@ import path from 'node:path'
 import net from 'node:net'
 import type { LocalModelCatalogEntry, LocalThinkingCapabilities } from './types.js'
 import { createLocalModelPaths } from './paths.js'
-import { prepareWindowsVulkan } from './accelerator.js'
+import { measureWindowsCudaFreeBytes, prepareWindowsVulkan } from './accelerator.js'
 import { planManagedContext } from './context-plan.js'
 import { prepareDflashDraft } from './dflash-draft.js'
 import { resolveLearnedAdapter, rejectLearnedAdapter, resolveLearnedThreads } from './learned-adapter.js'
@@ -777,21 +777,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     freeMemoryBytes: freemem,
     resolveManagedContext: (model, free) => planManagedContext(model.contextWindow, free, model.sizeBytes, model.id),
     prepareAcceleratedRuntime: () => prepareWindowsVulkan(paths),
-    dedicatedGpuFreeBytes: async (executable) => {
-      // The CUDA runtime and one measured dedicated NVIDIA device are the
-      // only unambiguous association here. Other backends retain the RAM gate.
-      if (process.platform !== 'win32' || path.basename(path.dirname(executable)) !== 'b10964-cuda') return undefined
-      try {
-        const result = await promisify(execFile)('nvidia-smi.exe', [
-          '--query-gpu=memory.free', '--format=csv,noheader,nounits',
-        ], { windowsHide: true, timeout: 5000, maxBuffer: 32768 })
-        const rows = result.stdout.trim().split(/\r?\n/u)
-        const freeMiB = rows[0]?.trim()
-        if (rows.length !== 1 || freeMiB === undefined || !/^\d+$/u.test(freeMiB)) return undefined
-        const bytes = Number(freeMiB) * 1024 ** 2
-        return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined
-      } catch { return undefined }
-    },
+    dedicatedGpuFreeBytes: executable => measureWindowsCudaFreeBytes(paths, executable),
     speculativeNgram: process.env['PHOENIX_LOCAL_SPECULATION'] === 'ngram',
     prepareDflashDraft: modelId => prepareDflashDraft(paths, modelId, freemem()),
   })

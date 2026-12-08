@@ -603,3 +603,73 @@ describe('user-requested permanent deletion of active hosted conversations', () 
     await ctx.fiber.dispose()
   })
 })
+
+it('keeps a reserved Finix identity out of ordinary session operations before and after it becomes live', async () => {
+  const { api, ctx, root } = await harness()
+  try {
+    const workspace = await ctx.workspaceRegistry.create(root)
+    const reserved = await ctx.workspaceRegistry.reserveFinixSession(workspace.id)
+    const ordinary = expectOk(await api.sessions.create(request({ cwd: root }))).sessionId
+    const refused = { ok: false, error: { code: 'session-not-found', details: { sessionId: reserved } } }
+    expect((await api.sessions.create(request({ sessionId: reserved, cwd: root }))).result).toMatchObject(refused)
+    expect((await api.sessions.history(request({ sessionId: reserved }))).result).toMatchObject(refused)
+    const session = ctx.sessions.create(reserved, { meta: { cwd: root } })
+    const agent = stubAgent(session)
+    const cancel = vi.spyOn(agent, 'cancel')
+    ctx.agents.register(agent)
+    expect((await api.sessions.history(request({ sessionId: reserved }))).result).toMatchObject(refused)
+    expect((await api.sessions.fork(request({ sessionId: reserved }))).result).toMatchObject(refused)
+    expect((await api.sessions.selectModel(request({ sessionId: reserved, provider: 'test', model: 'test-model' }))).result).toMatchObject(refused)
+    expect((await api.sessions.cancel(request({ sessionId: reserved }))).result).toMatchObject(refused)
+    const remove = api.sessions.delete
+    if (remove === undefined) throw new Error('session.delete must be installed')
+    expect((await remove(request({ sessionId: reserved }))).result).toMatchObject(refused)
+    expect((await api.subagents.list(request({ parentSessionId: reserved }))).result).toMatchObject(refused)
+    expect((await api.subagents.history(request({
+      parentSessionId: ordinary, childSessionId: reserved, mode: 'continuable',
+    }))).result).toMatchObject(refused)
+    expect((await api.subagents.prompt(request({
+      parentSessionId: reserved, childSessionId: ordinary, mode: 'continuable',
+      content: [{ type: 'text', text: 'Synthetic' }],
+    }), new AbortController().signal)).result).toMatchObject(refused)
+    expect((await api.subagents.interrupt(request({ parentSessionId: ordinary, childSessionId: reserved, mode: 'continuable' }))).result)
+      .toMatchObject(refused)
+    expect(cancel).not.toHaveBeenCalled()
+    expect(expectOk(await api.sessions.list(request({}))).items.map(row => row.sessionId)).toEqual([ordinary])
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+it('does not publish reserved Finix sessions on the ordinary chat or host event streams', async () => {
+  const { api, ctx, root } = await harness()
+  const signal = new AbortController()
+  try {
+    const workspace = await ctx.workspaceRegistry.create(root)
+    const warm = await ctx.workspaceRegistry.reserveFinixSession(workspace.id)
+    ctx.sessions.create(warm, { meta: { cwd: root } })
+    const ordinary = expectOk(await api.sessions.create(request({ cwd: root }))).sessionId
+    const mux = api.events.mux(request({}), signal.signal)[Symbol.asyncIterator]()
+    const host = api.events.host(request({}), signal.signal)[Symbol.asyncIterator]()
+    expect((await mux.next()).value?.payload).toMatchObject({ type: 'session/subscribed', sessionId: ordinary })
+
+    const other = await ctx.workspaceRegistry.create(stageDir(root, 'private-second'))
+    const late = await ctx.workspaceRegistry.reserveFinixSession(other.id)
+    ctx.sessions.create(late, { meta: { cwd: other.path } })
+    const newOrdinary = expectOk(await api.sessions.create(request({ cwd: root }))).sessionId
+    expect((await mux.next()).value?.payload).toMatchObject({ type: 'session/subscribed', sessionId: newOrdinary })
+    expect((await nextHostFrame(host)).payload).toMatchObject({ type: 'host/workspace-changed', workspace: { workspaceId: other.id } })
+    expect((await nextHostFrame(host)).payload).toMatchObject({ type: 'host/session-added', sessionId: newOrdinary })
+    ctx.emit('agent-preset/selected', warm, 'private-preset')
+    ctx.emit('agent-preset/selected', ordinary, 'ordinary-preset')
+    expect((await nextHostFrame(host)).payload).toMatchObject({
+      type: 'host/remote-event', event: 'agent-preset/selected', args: [ordinary, 'ordinary-preset'],
+    })
+    signal.abort()
+    await mux.return?.()
+    await host.return?.()
+  } finally {
+    signal.abort()
+    await ctx.fiber.dispose()
+  }
+})

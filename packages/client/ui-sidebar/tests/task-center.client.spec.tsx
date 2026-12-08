@@ -74,6 +74,21 @@ describe('Scheduled Tasks Center', () => {
     expect(call.mock.calls.every(args => args[1] === 'list')).toBe(true)
   })
 
+  it('requests only Finix missions and never renders unrelated Kira work in that view', async () => {
+    const call = vi.fn().mockResolvedValue({ ok: true, value: [
+      { ...scheduled, id: 'finix-1', title: 'Misión local de prueba', executionPolicy: 'companion-local' },
+      { ...scheduled, id: 'kira-1', title: 'Encargo privado de Kira', recentHistory: [
+        { status: 'completed', summary: 'Resultado de Kira', finishedAt: '2026-12-02T13:00:00.000Z' },
+      ] },
+    ] })
+    render(<TaskCenter connection={{ rpc: { call } }} companion onClose={vi.fn()} />)
+    expect(await screen.findByText('Misión local de prueba · Fénix local')).toBeTruthy()
+    expect(call).toHaveBeenCalledExactlyOnceWith('/phoenix-tasks', 'finix-missions', {}, expect.any(AbortSignal))
+    expect(screen.queryByText('Encargo privado de Kira')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Historial' }))
+    expect(screen.queryByText('Resultado de Kira')).toBeNull()
+  })
+
   it('closes by Escape, and reports a missing scheduler instead of simulating success', async () => {
     const close = vi.fn()
     render(<TaskCenter connection={undefined} onClose={close} />)

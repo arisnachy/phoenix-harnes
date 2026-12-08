@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { finixInstruction, parseFinixOutput, resolveFinixMessage, sendFinixMessage, setFinixRecipient } from '../src/client/input/finix-channel.ts'
+import { finixInstruction, loadFinixOutput, parseFinixOutput, resolveFinixMessage, sendFinixMessage, setFinixRecipient } from '../src/client/input/finix-channel.ts'
 describe('Finix shared composer', () => {
   it('recognizes exact leading addresses and custom names, not file mentions', () => {
     expect(finixInstruction('@finix revisa esto', 'Finix')).toBe('revisa esto')
@@ -42,15 +42,98 @@ it('does not issue unsolicited notices for routine healthy monitoring', () => {
 })
 
 it('uses the same resident RPC without switching the selected main recipient', async () => {
-  const call = vi.fn(async () => ({ ok: true, value: null }))
+  const call = vi.fn(async () => ({ ok: true, value: {
+    id: 'accepted-task', executionPolicy: 'companion-local', status: 'scheduled',
+  } }))
   const connection = { rpc: { call } } as unknown as Parameters<typeof sendFinixMessage>[0]
   const signal = new AbortController().signal
   setFinixRecipient('direct-dock', false)
   await sendFinixMessage(connection, 'direct-dock', '  misión: revisar  ', signal)
   expect(call).toHaveBeenCalledWith('/phoenix-tasks', 'finix-chat', { sessionId: 'direct-dock', instruction: 'misión: revisar' }, signal)
+  const attemptId = 'c'.repeat(32)
+  await sendFinixMessage(connection, 'direct-dock', 'revisa', signal, attemptId)
+  expect(call).toHaveBeenLastCalledWith('/phoenix-tasks', 'finix-chat', {
+    sessionId: 'direct-dock', instruction: 'revisa', attemptId,
+  }, signal)
   expect(resolveFinixMessage('Hola Kira', 'direct-dock')).toBeUndefined()
   await expect(sendFinixMessage(connection, 'direct-dock', '  ', signal)).rejects.toThrow()
   await expect(sendFinixMessage(connection, 'direct-dock', 'a'.repeat(6001), signal)).rejects.toThrow()
   await expect(sendFinixMessage(undefined, 'direct-dock', 'Hola', signal)).rejects.toThrow('Host desconectado')
-  expect(call).toHaveBeenCalledTimes(1)
+  expect(call).toHaveBeenCalledTimes(2)
+})
+
+it('rejects a partial companion row rather than reporting an empty feed', () => {
+  expect(() => parseFinixOutput([
+    { id: 'a', title: 'Encargo', status: 'running', executionPolicy: 'companion-local' },
+  ])).toThrow('Respuesta de Finix inválida')
+})
+
+it('does not treat a previous completed run as current when the latest companion record is unreadable', () => {
+  expect(() => parseFinixOutput([
+    { id: 'a', title: 'Encargo', status: 'running', executionPolicy: 'companion-local', recentHistory: [
+      { status: 'completed', summary: 'Resultado anterior' }, null,
+    ] },
+  ])).toThrow('Respuesta de Finix inválida')
+})
+
+
+it('requests only the active Finix conversation or unbound home feed', async () => {
+  const call = vi.fn(async () => ({ ok: true, value: [] }))
+  const connection = { rpc: { call } } as unknown as Parameters<typeof loadFinixOutput>[0]
+  const signal = new AbortController().signal
+  await expect(loadFinixOutput(connection, signal, 'session-a')).resolves.toEqual([])
+  expect(call).toHaveBeenLastCalledWith('/phoenix-tasks', 'finix-output', { sessionId: 'session-a' }, signal)
+  await expect(loadFinixOutput(connection, signal)).resolves.toEqual([])
+  expect(call).toHaveBeenLastCalledWith('/phoenix-tasks', 'finix-output', {}, signal)
+})
+
+it('reports a cancelled admission receipt without claiming it was accepted again', async () => {
+  const call = vi.fn(async () => ({ ok: true, value: { id: 'existing', executionPolicy: 'companion-local', status: 'cancelled' } }))
+  const connection = { rpc: { call } } as unknown as Parameters<typeof sendFinixMessage>[0]
+  await expect(sendFinixMessage(connection, 'dock', 'Revisar', new AbortController().signal, 'c'.repeat(32)))
+    .resolves.toBe('cancelled')
+  expect(call).toHaveBeenCalledOnce()
+})
+
+it.each([
+  null,
+  { status: 'scheduled', executionPolicy: 'companion-local' },
+  { id: 'task', status: 'unexpected', executionPolicy: 'companion-local' },
+  { id: 'task', status: 'scheduled', executionPolicy: 'companion-resident' },
+])('keeps an unconfirmed Finix submission retryable: %j', async value => {
+  const call = vi.fn(async () => ({ ok: true, value }))
+  const connection = { rpc: { call } } as unknown as Parameters<typeof sendFinixMessage>[0]
+  const attemptId = 'd'.repeat(32)
+  await expect(sendFinixMessage(connection, 'dock', 'Revisar', new AbortController().signal, attemptId))
+    .rejects.toThrow('El Host no confirmó la solicitud')
+  expect(call).toHaveBeenCalledOnce()
+})
+
+it('maintains an unambiguous legacy clear receipt without sharing an occurrence identity', () => {
+  const first = '2026-12-06T14:00:00.000Z'
+  const second = '2026-12-06T15:00:00.000Z'
+  const finishedAt = '2026-12-06T15:01:00.000Z'
+  const outcome = (scheduledFor: string) => ({ scheduledFor, finishedAt, phase: 'deliver', status: 'completed' })
+  const parse = (...recentHistory: unknown[]) => parseFinixOutput([{
+    id: 'legacy', title: 'Misión de prueba', status: 'scheduled', executionPolicy: 'companion-local',
+    recurrence: { kind: 'interval' }, recentHistory,
+  }])[0]
+  const prior = parse(outcome(first))
+  const latest = parse(outcome(first), outcome(second))
+  expect(prior?.legacyRevision).toBe(finishedAt)
+  expect(latest?.legacyRevision).toBeUndefined()
+  expect(latest?.revision).not.toBe(prior?.revision)
+})
+
+it('uses a canonical scheduled time from the Host, not a stale or malformed value', () => {
+  const base = { executionPolicy: 'companion-local', title: 'Mission', recurrence: { kind: 'interval' }, recentHistory: [] }
+  const next_run_at = '2026-12-12T16:30:00.000Z'
+  const rows = parseFinixOutput([
+    { ...base, id: 'scheduled', status: 'scheduled', next_run_at },
+    { ...base, id: 'paused', status: 'paused', next_run_at },
+    { ...base, id: 'bad', status: 'scheduled', next_run_at: 'tomorrow' },
+  ])
+  expect(rows.find(row => row.id === 'scheduled')?.nextRunAt).toBe(next_run_at)
+  expect(rows.find(row => row.id === 'paused')?.nextRunAt).toBeUndefined()
+  expect(rows.find(row => row.id === 'bad')?.nextRunAt).toBeUndefined()
 })

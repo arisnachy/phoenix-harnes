@@ -111,6 +111,7 @@ function mount(
     viewTabs?: ViewTab[]
     /** Keep the local submit receipt visible until the test explicitly unmounts. */
     holdSubmit?: boolean
+    privateFinix?: ConversationRootProps['privateFinix']
   } = {},
 ) {
   const root = sid('root')
@@ -280,6 +281,7 @@ function mount(
     useUserProfile: bindSnapshotSelector(userProfile),
     useProactivityAttention: bindSnapshotSelector(proactivityAttention),
     recordAttention: async () => {},
+    ...(options.privateFinix === undefined ? {} : { privateFinix: options.privateFinix }),
     setSidebarFocus: focusSidebar,
     useInput,
     inputActions,
@@ -290,11 +292,44 @@ function mount(
   }
   const view = render(<ConversationRoot {...props} />)
   return {
-    view, chat, sink, wiring, retargetWorkspace, session, slotCalls, lineageOwners, seatOwners, open, focusSidebar,
+    view, chat, sink, wiring, retargetWorkspace, session, workspaces, slotCalls, lineageOwners, seatOwners, open, focusSidebar,
     pickerOwner: () => pickerOwner,
     rerender: () => { act(() => { for (const listener of viewListeners) listener() }); view.rerender(<ConversationRoot {...props} />) },
   }
 }
+
+it('opens the opt-in private Finix pane only for an attached workspace and preserves the main composer', async () => {
+  const selectedId = '13db67e1-bccf-4adb-9125-c87c8ba34832'
+  const authorized = { ...workspace(selectedId), sessionIds: [SID] }
+  const unselected = workspace('1c1759be-4961-438e-940f-ba192669e14d')
+  const privateFinix = {
+    available: vi.fn(async (id: string) => id === selectedId),
+    feed: vi.fn(async () => ({ rows: [], truncated: false })),
+    send: vi.fn(async () => 'private-receipt'),
+  }
+  const { view, sink, workspaces } = mount(conversationSnapshot(), [unselected], undefined, { privateFinix })
+  const privateButton = 'Abrir chat privado de Finix'
+  const original = view.container.querySelector('[data-composer-seat] textarea') ?? view.container.querySelector('textarea')
+  expect(original).toBeTruthy()
+  fireEvent.click(view.getByRole('button', { name: 'Abrir Finix' }))
+  expect(privateFinix.available).not.toHaveBeenCalled()
+  expect(view.queryByRole('button', { name: privateButton })).toBeNull()
+
+  act(() => workspaces.set(workspaceState([authorized, unselected])))
+  fireEvent.click(await view.findByRole('button', { name: privateButton }))
+  const chat = within(view.getByRole('region', { name: 'Chat privado de Finix' }))
+  fireEvent.change(chat.getByRole('textbox'), { target: { value: 'Un borrador privado' } })
+  fireEvent.click(view.getByRole('button', { name: 'Cerrar salida de Finix' }))
+  fireEvent.click(view.getByRole('button', { name: 'Abrir Finix' }))
+  const reopened = await view.findByRole('textbox', { name: 'Mensaje privado para Finix' })
+  expect((reopened as HTMLTextAreaElement).value).toBe('Un borrador privado')
+  expect(original?.isConnected).toBe(true)
+  expect(sink).not.toHaveBeenCalled()
+
+  act(() => workspaces.set(workspaceState([unselected])))
+  expect(view.queryByRole('region', { name: 'Chat privado de Finix' })).toBeNull()
+  expect(privateFinix.available.mock.calls.every(([id]) => id === selectedId)).toBe(true)
+})
 
 describe('Hero chrome', () => {
   it('renders the durable profile name and the cute mascot without a hero emblem', () => {
@@ -362,6 +397,25 @@ describe('Approved welcome chrome', () => {
 })
 
 describe('ConversationRoot resident composer', () => {
+  it('does not open Finix in this conversation for another conversation’s late acknowledgement', () => {
+    const b = mount(conversationSnapshot({ composerPhase: 'blank', blank: true }))
+    expect(b.view.getByRole('button', { name: 'Abrir Finix' })).toBeTruthy()
+    act(() => {
+      window.dispatchEvent(new CustomEvent('phoenix:open-companion', { detail: { sessionId: 'different-session' } }))
+    })
+    expect(b.view.getByRole('button', { name: 'Abrir Finix' })).toBeTruthy()
+    act(() => {
+      window.dispatchEvent(new CustomEvent('phoenix:open-companion', { detail: { sessionId: String(SID) } }))
+    })
+    expect(b.view.getByRole('button', { name: 'Ocultar Finix' })).toBeTruthy()
+  })
+
+  it('still opens Finix from the local welcome control', () => {
+    const b = mount(conversationSnapshot({ composerPhase: 'blank', blank: true }))
+    fireEvent.click(b.view.getByRole('button', { name: 'Abrir actividad de Fénix' }))
+    expect(b.view.getByRole('button', { name: 'Ocultar Finix' })).toBeTruthy()
+  })
+
   it('keeps the original composer and universal Kira mission starters', () => {
     const b = mount(conversationSnapshot({ composerPhase: 'blank', blank: true }))
     expect(b.view.getByRole('textbox')).toBeTruthy()

@@ -1,7 +1,19 @@
-import { randomUUID } from 'node:crypto'
+import { FINIX_HANDOFF_STATUS_LIMIT, type FinixHandoffResultProvider, type FinixHandoffStatusProvider, type FinixHandoffStatusRow } from '@phoenix-ai/dsh-host-apiproxy/src/finix-handoff-status.ts'
+import { createHash, randomUUID } from 'node:crypto'
 import type { ScheduledMissionScope } from './mission-scope.ts'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+
+// A failed or quiet occurrence does not invalidate an earlier useful delivery.
+function latestFinixDelivery(task: ProactivityTask): { finishedAt: string; text: string } | undefined {
+  for (let i = task.history.length - 1; i >= 0; i--) {
+    const recorded = task.history[i]
+    if (recorded?.phase !== 'deliver' || recorded.status !== 'completed') continue
+    const text = recorded.summary?.trim()
+    if (text && !/^NO_MATERIAL_UPDATE[.!]?$/iu.test(text)) return { finishedAt: recorded.finishedAt, text }
+  }
+  return undefined
+}
 
 /** Durable lifecycle states for a proactive task. */
 export type ProactivityTaskStatus = 'scheduled' | 'running' | 'completed' | 'failed' | 'paused' | 'cancelled'
@@ -73,6 +85,16 @@ export interface ProactivityTask {
   readonly attentionPriority?: ProactivityAttentionPriority
   /** Optional concise copy for an upcoming occurrence. */
   readonly attentionText?: string
+  /** Original user text for a direct, one-time Finix chat message. */
+  readonly finixRequestText?: string
+  /** Retry identity for a single direct Finix submission, scoped to its session. */
+  readonly finixAttemptId?: string
+  /** Durable provenance from the trusted Finix delegation entry point. */
+  readonly finixHandoff?: true
+  /** Distinguishes recurring Kira handoffs from direct Finix missions after restart. */
+  readonly finixDelegatedInterval?: true
+  /** Original interval submission receipt, independent from later mission edits. */
+  readonly finixMissionAttempt?: { readonly id: string; readonly fingerprint: string }
   readonly status: ProactivityTaskStatus
   readonly history: readonly ProactivityHistoryEntry[]
 }
@@ -114,6 +136,8 @@ export interface ProactivityExecution {
   readonly idempotencyKey: string
   readonly instruction: string
   readonly preparationResult?: string
+  /** Cancellation of an already admitted local Finix run. */
+  readonly signal?: AbortSignal
 }
 
 /** Safe execution result retained as history and optionally passed from preparation to delivery. */
@@ -320,6 +344,7 @@ function addCalendar(
 function cloneTask(task: ProactivityTask): ProactivityTask {
   return { ...task, recurrence: { ...task.recurrence },
     ...(task.missionScope === undefined ? {} : { missionScope: { ...task.missionScope } }),
+    ...(task.finixMissionAttempt === undefined ? {} : { finixMissionAttempt: { ...task.finixMissionAttempt } }),
     history: task.history.map(entry => ({ ...entry })) }
 }
 
@@ -383,6 +408,15 @@ function parseRecurrence(raw: Record<string, unknown>): ProactivityRecurrence {
   throw new Error('invalid proactivity recurrence')
 }
 
+/**
+ * Check the browser-generated identity of one Finix submission.
+ * @param value - Untrusted RPC or cached ledger value.
+ * @returns Whether the value is a canonical 128-bit hex identity.
+ */
+export function isFinixAttemptId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{32}$/u.test(value)
+}
+
 function parseTask(raw: unknown): ProactivityTask {
   if (!isRecord(raw)
     || typeof raw.id !== 'string'
@@ -402,6 +436,40 @@ function parseTask(raw: unknown): ProactivityTask {
     throw new Error('invalid proactivity task')
   }
   const recurrence = parseRecurrence(raw.recurrence)
+  const finixRequestText = raw.finixRequestText
+  if (finixRequestText !== undefined && (typeof finixRequestText !== 'string'
+    || raw.createdBy !== 'user' || raw.visibility !== 'visible' || typeof raw.targetAgentId !== 'string'
+    || raw.executionPolicy !== 'companion-local' || recurrence.kind !== 'once')) throw new Error('invalid Finix request text')
+  const finixAttemptId = raw.finixAttemptId
+  if (finixAttemptId !== undefined && (!isFinixAttemptId(finixAttemptId)
+    || finixRequestText === undefined || raw.delivery !== 'work')) throw new Error('invalid Finix attempt ID')
+  let finixMissionAttempt: ProactivityTask['finixMissionAttempt']
+  const missionReceipt = raw.finixMissionAttempt
+  if (missionReceipt !== undefined) {
+    if (!isRecord(missionReceipt) || !isFinixAttemptId(missionReceipt.id)
+      || typeof missionReceipt.fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(missionReceipt.fingerprint)
+      || finixAttemptId !== undefined || finixRequestText !== undefined || raw.createdBy !== 'user'
+      || raw.visibility !== 'visible' || typeof raw.targetAgentId !== 'string'
+      || raw.executionPolicy !== 'companion-local' || raw.delivery !== 'work') {
+      throw new Error('invalid recurring Finix attempt')
+    }
+    finixMissionAttempt = { id: missionReceipt.id, fingerprint: missionReceipt.fingerprint }
+  }
+  const finixHandoff = raw.finixHandoff
+  if (finixHandoff !== undefined && (finixHandoff !== true
+    || (recurrence.kind !== 'once' && recurrence.kind !== 'interval')
+    || raw.createdBy !== 'user' || raw.visibility !== 'visible'
+    || raw.executionPolicy !== 'companion-local' || raw.delivery !== 'work'
+    || typeof raw.targetAgentId !== 'string' || finixRequestText !== undefined || finixMissionAttempt !== undefined)) {
+    throw new Error('invalid Finix handoff provenance')
+  }
+  const finixDelegatedInterval = raw.finixDelegatedInterval
+  if (finixDelegatedInterval !== undefined && (finixDelegatedInterval !== true
+    || recurrence.kind !== 'interval' || raw.createdBy !== 'user' || raw.visibility !== 'visible'
+    || raw.executionPolicy !== 'companion-local' || raw.delivery !== 'work'
+    || typeof raw.targetAgentId !== 'string' || finixMissionAttempt !== undefined)) {
+    throw new Error('invalid recurring Finix handoff')
+  }
   if (raw.revealAt !== undefined && typeof raw.revealAt !== 'string') throw new Error('invalid revealAt')
   if (raw.preparationInstruction !== undefined && typeof raw.preparationInstruction !== 'string') throw new Error('invalid preparationInstruction')
   if (raw.prepareLeadMs !== undefined && typeof raw.prepareLeadMs !== 'number') throw new Error('invalid prepareLeadMs')
@@ -448,6 +516,11 @@ function parseTask(raw: unknown): ProactivityTask {
     ...(raw.attentionMode === undefined ? {} : { attentionMode: raw.attentionMode }),
     ...(raw.attentionPriority === undefined ? {} : { attentionPriority: raw.attentionPriority }),
     ...(raw.attentionText === undefined ? {} : { attentionText: boundedNonEmpty(raw.attentionText, 'attentionText', 320) }),
+    ...(finixRequestText === undefined ? {} : { finixRequestText: boundedNonEmpty(finixRequestText, 'Finix request text', 6000) }),
+    ...(finixAttemptId === undefined ? {} : { finixAttemptId }),
+    ...(finixMissionAttempt === undefined ? {} : { finixMissionAttempt }),
+    ...(finixHandoff === true ? { finixHandoff } : {}),
+    ...(finixDelegatedInterval === true ? { finixDelegatedInterval } : {}),
     status: raw.status,
     history: parseHistory(raw.history),
   }
@@ -467,11 +540,12 @@ function parseSnapshot(value: unknown): ProactivitySnapshot {
 /** In-memory store used by deterministic tests and ephemeral compositions. */
 export class MemoryProactivityStore implements ProactivityStore {
   private snapshot: ProactivitySnapshot = EMPTY_SNAPSHOT
-  async load(): Promise<ProactivitySnapshot> {
-    return { version: 1, tasks: this.snapshot.tasks.map(cloneTask) }
+  load(): Promise<ProactivitySnapshot> {
+    return Promise.resolve({ version: 1, tasks: this.snapshot.tasks.map(cloneTask) })
   }
-  async save(snapshot: ProactivitySnapshot): Promise<void> {
+  save(snapshot: ProactivitySnapshot): Promise<void> {
     this.snapshot = { version: 1, tasks: snapshot.tasks.map(cloneTask) }
+    return Promise.resolve()
   }
 }
 
@@ -546,6 +620,8 @@ export class ProactivityEngine {
   private recovered = false
   private readonly id: () => string
   private readonly maxCatchUpOccurrences: number
+  private readonly finixHandoffListeners = new Set<() => void>()
+  private readonly activeFinixRuns = new Map<string, AbortController>()
 
   constructor(
     private readonly store: ProactivityStore,
@@ -554,6 +630,16 @@ export class ProactivityEngine {
   ) {
     this.id = options.id ?? randomUUID
     this.maxCatchUpOccurrences = finitePositive(options.maxCatchUpOccurrences ?? 32, 'maxCatchUpOccurrences')
+  }
+
+  /**
+   * Observe newly committed Kira handoffs, not retries.
+   * @param listener - Host scheduler wake callback.
+   * @returns Listener disposer.
+   */
+  onFinixHandoffCommitted(listener: () => void): () => void {
+    this.finixHandoffListeners.add(listener)
+    return () => { this.finixHandoffListeners.delete(listener) }
   }
 
   private exclusive<T>(operation: () => Promise<T>): Promise<T> {
@@ -575,11 +661,21 @@ export class ProactivityEngine {
   /**
    * Create and persist a normalized proactive task.
    * @param input - User- or harness-supplied task definition.
+   * @param options - Trusted admission settings for Finix retries, cancellation and browser task limits.
    * @returns Persisted task snapshot.
    */
-  async create(input: CreateProactivityTaskInput): Promise<ProactivityTask> {
+  async create(input: CreateProactivityTaskInput, options: {
+    readonly reuseActiveFinixHandoff?: true
+    readonly browserAdmission?: 'create' | 'finix-chat'
+    readonly finixAttemptId?: string
+    readonly admissionSignal?: AbortSignal
+  } = {}): Promise<ProactivityTask> {
     return this.exclusive(async () => {
+      options.admissionSignal?.throwIfAborted()
       const snapshot = await this.snapshot()
+      // Persisted admission is the boundary: cancellation while queued or
+      // loading is not a task. After save starts, preserve the receipt.
+      options.admissionSignal?.throwIfAborted()
       const now = new Date().toISOString()
       const recurrence = input.recurrence ?? { kind: 'once' as const }
       if (recurrence.kind === 'interval') finitePositive(recurrence.everyMs, 'recurrence.everyMs')
@@ -619,6 +715,38 @@ export class ProactivityEngine {
           : { ...recurrence }
       if (input.executionPolicy === 'companion-local' && (input.delivery !== 'work' || input.condition !== undefined)) throw new Error('companion-local requires private work without a condition watch')
       if (input.executionPolicy === 'companion-resident' && (input.createdBy !== 'system' || input.delivery !== 'work' || input.condition !== undefined || input.preparationInstruction !== undefined)) throw new Error('invalid companion-resident policy')
+      const finixBrowser = options.browserAdmission === 'finix-chat' && input.createdBy === 'user'
+        && input.executionPolicy === 'companion-local' && input.delivery === 'work'
+        && input.targetAgentId !== undefined && (input.visibility ?? 'visible') === 'visible'
+      const direct = finixBrowser && normalizedRecurrence.kind === 'once'
+      const recurring = finixBrowser && normalizedRecurrence.kind === 'interval' ? normalizedRecurrence : undefined
+      const finixAttemptId = options.finixAttemptId
+      if (finixAttemptId !== undefined && ((!direct && recurring === undefined) || !isFinixAttemptId(finixAttemptId))) {
+        throw new Error('invalid Finix attempt ID')
+      }
+      const finixRequestText = direct ? boundedNonEmpty(input.instruction, 'Finix request text', 6000) : undefined
+      const finixMissionAttempt = finixAttemptId === undefined || recurring === undefined ? undefined : {
+        id: finixAttemptId,
+        fingerprint: createHash('sha256')
+          .update(JSON.stringify([recurring.everyMs, boundedNonEmpty(input.instruction, 'Finix mission text', 6000)]))
+          .digest('hex'),
+      }
+      if (finixAttemptId !== undefined) {
+        const previous = snapshot.tasks.find(candidate => candidate.targetAgentId === input.targetAgentId
+          && (candidate.finixAttemptId === finixAttemptId || candidate.finixMissionAttempt?.id === finixAttemptId))
+        if (previous !== undefined) {
+          const matches = finixMissionAttempt === undefined
+            ? previous.finixAttemptId === finixAttemptId && previous.finixRequestText === finixRequestText
+            : previous.finixMissionAttempt?.fingerprint === finixMissionAttempt.fingerprint
+          if (!matches) throw new Error('Finix attempt ID belongs to a different message')
+          return cloneTask(previous)
+        }
+      }
+      const finixHandoff = options.reuseActiveFinixHandoff === true && input.executionPolicy === 'companion-local'
+        && input.createdBy === 'user' && input.delivery === 'work' && options.browserAdmission === undefined
+        && (normalizedRecurrence.kind === 'once' || normalizedRecurrence.kind === 'interval')
+        && (input.visibility ?? 'visible') === 'visible' && input.targetAgentId !== undefined
+      const finixDelegatedInterval = finixHandoff && normalizedRecurrence.kind === 'interval'
       const task: ProactivityTask = {
         id: nonEmpty(this.id(), 'id'),
         title: nonEmpty(input.title, 'title'),
@@ -649,11 +777,54 @@ export class ProactivityEngine {
         ...(input.attentionMode === undefined ? {} : { attentionMode: input.attentionMode }),
         ...(input.attentionPriority === undefined ? {} : { attentionPriority: input.attentionPriority }),
         ...(input.attentionText === undefined ? {} : { attentionText: boundedNonEmpty(input.attentionText, 'attentionText', 320) }),
+        ...(finixRequestText === undefined ? {} : { finixRequestText }),
+        ...(!direct || finixAttemptId === undefined ? {} : { finixAttemptId }),
+        ...(finixMissionAttempt === undefined ? {} : { finixMissionAttempt }),
+        ...(finixHandoff ? { finixHandoff: true } : {}),
+        ...(finixDelegatedInterval ? { finixDelegatedInterval: true } : {}),
         status: 'scheduled',
         history: [],
       }
+      // Handoff retries must match and persist under the same scheduler lock.
+      if (finixHandoff) {
+        const active = snapshot.tasks.find(candidate => candidate.executionPolicy === 'companion-local'
+          && candidate.createdBy === 'user' && candidate.visibility === 'visible'
+          && candidate.targetAgentId === task.targetAgentId
+          // Direct chat keeps its original user message, even if the text happens to match a handoff.
+          && candidate.finixRequestText === undefined
+          && candidate.title === task.title && candidate.instruction === task.instruction
+          && (task.recurrence.kind === 'once'
+            ? candidate.recurrence.kind === 'once' && (candidate.finixHandoff === true
+              // Old one-shot receipts carried this signature, not a marker.
+              // Reuse on retry, but do not assert provenance on an old row.
+              || (candidate.senderIdentity === 'auto' && candidate.attentionMode === 'result'
+                && candidate.preparationInstruction === undefined))
+            : task.recurrence.kind === 'interval' && candidate.finixDelegatedInterval === true
+              && candidate.recurrence.kind === 'interval' && candidate.recurrence.everyMs === task.recurrence.everyMs)
+          && (candidate.status === 'scheduled' || candidate.status === 'running'
+            || (finixDelegatedInterval && candidate.status === 'paused')))
+        if (active !== undefined) return cloneTask(active)
+      }
+      if (options.browserAdmission !== undefined) {
+        const nowMs = Date.parse(now)
+        const visible = snapshot.tasks.filter(candidate => candidate.visibility !== 'surprise'
+          || nowMs >= Date.parse(candidate.revealAt ?? candidate.nextRunAt))
+        if (options.browserAdmission === 'finix-chat' && finixAttemptId === undefined) {
+          const active = visible.find(candidate => candidate.executionPolicy === 'companion-local'
+            && candidate.targetAgentId === task.targetAgentId && candidate.instruction === task.instruction
+            && candidate.finixDelegatedInterval !== true
+            && (!direct || candidate.finixRequestText !== undefined)
+            && (candidate.status === 'scheduled' || candidate.status === 'running'
+              || (task.recurrence.kind === 'interval' && candidate.status === 'paused'))
+            && JSON.stringify(candidate.recurrence) === JSON.stringify(task.recurrence))
+          if (active !== undefined) return cloneTask(active)
+        }
+        const activeUserCount = visible.filter(candidate => candidate.createdBy === 'user'
+          && (candidate.status === 'scheduled' || candidate.status === 'paused' || candidate.status === 'running')).length
+        if (activeUserCount >= 200) throw new Error('scheduled task limit reached; archive or cancel an existing task')
+      }
       // Phoenix-created follow-ups are idempotent while the same mission is
-      // active. User-requested copies remain deliberate and are not collapsed.
+      // active. Ordinary user-requested copies remain deliberate.
       if (task.createdBy !== 'user') {
         const equivalent = snapshot.tasks.find(candidate =>
           candidate.createdBy !== 'user'
@@ -672,6 +843,13 @@ export class ProactivityEngine {
       }
       if (snapshot.tasks.some(candidate => candidate.id === task.id)) throw new Error(`duplicate proactivity task id: ${task.id}`)
       await this.commit([...snapshot.tasks, task])
+      if (finixHandoff) {
+        for (const notify of this.finixHandoffListeners) {
+          // A wake is an optimization: failure cannot invalidate admission.
+          // The periodic scheduler will still see the saved task.
+          try { notify() } catch { /* The ledger remains authoritative. */ }
+        }
+      }
       return cloneTask(task)
     })
   }
@@ -687,6 +865,36 @@ export class ProactivityEngine {
       return task === undefined ? undefined : cloneTask(task)
     })
   }
+
+  /** List bounded receipts for exact authorized origin sessions, without copying task instructions or history. */
+  readonly finixHandoffStatuses: FinixHandoffStatusProvider = (origins, signal) => this.exclusive(async () => {
+    signal.throwIfAborted()
+    const { tasks } = await this.snapshot()
+    signal.throwIfAborted()
+    const rows: FinixHandoffStatusRow[] = []
+    for (let i = tasks.length - 1; i >= 0 && rows.length < FINIX_HANDOFF_STATUS_LIMIT; i--) {
+      const task = tasks[i]
+      if (task?.finixHandoff !== true || task.targetAgentId === undefined || !origins.has(task.targetAgentId)
+        || task.visibility !== 'visible' || task.id.length > 128) continue
+      const resultAt = latestFinixDelivery(task)?.finishedAt
+      rows.push({ originSessionId: task.targetAgentId, id: task.id, title: task.title.slice(0, 120),
+        status: task.status, nextRunAt: task.nextRunAt, ...(resultAt === undefined ? {} : { resultAt }) })
+    }
+    return rows
+  })
+
+  /** Return a bounded receipt for the requested successful delivery, with no private history. */
+  readonly finixHandoffResult: FinixHandoffResultProvider = (origins, taskId, finishedAt, signal) => this.exclusive(async () => {
+    signal.throwIfAborted()
+    const task = (await this.snapshot()).tasks.find(item => item.id === taskId)
+    signal.throwIfAborted()
+    if (task?.finixHandoff !== true || task.visibility !== 'visible'
+      || task.targetAgentId === undefined || !origins.has(task.targetAgentId)) return undefined
+    const delivery = latestFinixDelivery(task)
+    if (delivery === undefined || delivery.finishedAt !== finishedAt) return undefined
+    return { originSessionId: task.targetAgentId, id: task.id, finishedAt,
+      text: delivery.text.slice(0, 2400), truncated: delivery.text.length > 2400 }
+  })
 
   /**
    * List proactive tasks visible under the requested projection rules.
@@ -718,19 +926,37 @@ export class ProactivityEngine {
       .map(cloneTask)
   }
 
+  /**
+   * Check loaded background work when its exact originating Agent turns idle.
+   * A running entry also counts because the idle event can precede the durable
+   * reset of a deferred occurrence from running to scheduled.
+   * @param targetAgentId - The live Agent's session identity.
+   * @param nowMs - Current Host clock.
+   * @returns Whether a coalesced wake can advance pending Finix work.
+   */
+  hasDueTargetedFinixWork(targetAgentId: string, nowMs = Date.now()): boolean {
+    return this.state?.tasks.some(task => task.executionPolicy === 'companion-local'
+      && task.targetAgentId === targetAgentId && task.finixRequestText === undefined
+      && (task.status === 'scheduled' || task.status === 'running')
+      && Date.parse(task.nextRunAt) - (task.prepareLeadMs ?? 0) <= nowMs) ?? false
+  }
+
   private async setStatus(id: string, status: 'paused' | 'cancelled' | 'scheduled'): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
       const index = snapshot.tasks.findIndex(task => task.id === id)
       const current = snapshot.tasks[index]
       if (current === undefined) throw new Error(`unknown proactivity task: ${id}`)
-      if ((current.status === 'completed' || current.status === 'cancelled') && status !== 'cancelled') {
+      if (current.status === 'completed' || current.status === 'cancelled') {
+        // A late or repeated cancel cannot rewrite an already settled receipt.
+        if (status === 'cancelled') return cloneTask(current)
         throw new Error(`task ${id} is terminal: ${current.status}`)
       }
       const next: ProactivityTask = { ...current, status, updatedAt: new Date().toISOString() }
       const tasks = [...snapshot.tasks]
       tasks[index] = next
       await this.commit(tasks)
+      if (status === 'cancelled') this.activeFinixRuns.get(id)?.abort()
       return cloneTask(next)
     })
   }
@@ -748,6 +974,24 @@ export class ProactivityEngine {
    */
   resume(id: string): Promise<ProactivityTask> { return this.setStatus(id, 'scheduled') }
   /**
+   * Requeue only the failed occurrence that a retry scan inspected.
+   * @param expected - Snapshot against which the retry policy was evaluated.
+   * @returns Whether the unchanged failed task was durably requeued.
+   */
+  async resumeFailed(expected: Pick<ProactivityTask, 'id' | 'updatedAt' | 'nextRunAt' | 'history'>): Promise<boolean> {
+    return this.exclusive(async () => {
+      const snapshot = await this.snapshot()
+      const current = snapshot.tasks.find(task => task.id === expected.id)
+      // Automatic retry must not reverse an explicit pause or advance a new failure.
+      if (current?.status !== 'failed' || current.updatedAt !== expected.updatedAt
+        || current.nextRunAt !== expected.nextRunAt || current.history.length !== expected.history.length) return false
+      const next: ProactivityTask = { ...current, status: 'scheduled', updatedAt: new Date().toISOString() }
+      await this.commit(snapshot.tasks.map(task => task.id === current.id ? next : task))
+      return true
+    })
+  }
+
+  /**
    * Cancel a proactive task permanently.
    * @param id - Durable task identifier.
    * @returns Updated terminal task snapshot.
@@ -759,12 +1003,16 @@ export class ProactivityEngine {
    * @param patch - User-authorized editable fields.
    * @returns Persisted task snapshot.
    */
-  async update(id: string, patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp }, requireScheduled = false): Promise<ProactivityTask> {
+  async update(
+    id: string, patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp },
+    requireScheduled = false,
+  ): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
       const current = snapshot.tasks.find(task => task.id === id)
       const now = new Date()
-      if (current === undefined || current.visibility !== 'visible' || current.createdBy === 'system'
+      // A direct Finix message is a durable chat turn, not an editable task.
+      if (current === undefined || current.finixRequestText !== undefined || current.visibility !== 'visible' || current.createdBy === 'system'
         || current.condition !== undefined || current.preparationInstruction !== undefined || current.missionScope !== undefined
         || current.executionPolicy === 'companion-resident' || (current.status !== 'scheduled' && current.status !== 'paused')
         || (requireScheduled && current.status !== 'scheduled')
@@ -843,42 +1091,96 @@ export class ProactivityEngine {
     })
   }
 
-  private async executePhase(taskId: string, phase: ProactivityPhase, scheduledFor: string): Promise<ProactivityTask> {
+  private async executePhase(
+    taskId: string, phase: ProactivityPhase, scheduledFor: string, expectedNextRunAt: string,
+  ): Promise<ProactivityTask> {
     const startedAt = new Date().toISOString()
     const idempotencyKey = occurrenceKey(taskId, phase, scheduledFor)
     const leased = await this.exclusive(async () => {
       const state = await this.snapshot()
       const current = state.tasks.find(task => task.id === taskId)
       if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
-      if (current.status !== 'scheduled' || hasCompleted(current, phase, scheduledFor)) return cloneTask(current)
+      if (current.status !== 'scheduled' || current.nextRunAt !== expectedNextRunAt
+        || hasCompleted(current, phase, scheduledFor)) return { task: cloneTask(current), acquired: false }
       const running: ProactivityTask = { ...current, status: 'running', updatedAt: startedAt }
       await this.commit(state.tasks.map(item => item.id === taskId ? running : item))
-      return cloneTask(running)
+      const controller = current.executionPolicy === 'companion-local' ? new AbortController() : undefined
+      if (controller !== undefined) this.activeFinixRuns.set(taskId, controller)
+      return { task: cloneTask(running), acquired: true, controller }
     })
 
-    if (leased.status !== 'running') return leased
-    const preparationResult = phase === 'deliver' ? completedSummary(leased, 'prepare', scheduledFor) : undefined
+    if (!leased.acquired) return leased.task
+    const preparationResult = phase === 'deliver' ? completedSummary(leased.task, 'prepare', scheduledFor) : undefined
 
+    const signal = leased.controller?.signal
     try {
-      const instruction = phase === 'prepare' ? leased.preparationInstruction : leased.instruction
-      if (instruction === undefined) throw new Error(`missing preparation instruction for proactivity task: ${taskId}`)
-      const result = await this.executor.execute({
-        phase,
-        task: cloneTask(leased),
-        scheduledFor,
-        idempotencyKey,
-        instruction,
-        ...(preparationResult === undefined ? {} : { preparationResult }),
-      })
+      const outcome = await (async () => {
+        try {
+          signal?.throwIfAborted()
+          const instruction = phase === 'prepare' ? leased.task.preparationInstruction : leased.task.instruction
+          if (instruction === undefined) throw new Error(`missing preparation instruction for proactivity task: ${taskId}`)
+          const result = await this.executor.execute({
+            phase,
+            task: cloneTask(leased.task),
+            scheduledFor,
+            idempotencyKey,
+            instruction,
+            ...(signal === undefined ? {} : { signal }),
+            ...(preparationResult === undefined ? {} : { preparationResult }),
+          })
+          return { kind: 'success', result } as const
+        } catch (error: unknown) {
+          return { kind: 'failure', error } as const
+        }
+      })()
+      if (outcome.kind === 'failure') {
+        const { error } = outcome
+        if (error instanceof ProactivityDeferredError) {
+          return await this.exclusive(async () => {
+            const state = await this.snapshot()
+            const current = state.tasks.find(task => task.id === taskId)
+            if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+            if (current.status !== 'running') return cloneTask(current)
+            const next: ProactivityTask = { ...current, status: 'scheduled', updatedAt: new Date().toISOString() }
+            await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
+            return cloneTask(next)
+          })
+        }
+        const finishedAt = new Date().toISOString()
+        const message = error instanceof Error ? error.message : String(error)
+        return await this.exclusive(async () => {
+          const state = await this.snapshot()
+          const current = state.tasks.find(task => task.id === taskId)
+          if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+          // A cancelled local run may finish during child disposal; it is not a delivery.
+          if (signal !== undefined && current.status === 'cancelled') return cloneTask(current)
+          const scheduleReplaced = current.nextRunAt !== expectedNextRunAt
+          const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
+          const next: ProactivityTask = {
+            ...current,
+            status: externallyStopped || scheduleReplaced ? current.status : 'failed',
+            updatedAt: finishedAt,
+            history: [...current.history, {
+              phase, scheduledFor, idempotencyKey, startedAt, finishedAt, status: 'failed', error: message,
+            }],
+          }
+          await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
+          return cloneTask(next)
+        })
+      }
+      const { result } = outcome
       const finishedAt = new Date().toISOString()
-      return this.exclusive(async () => {
+      return await this.exclusive(async () => {
         const state = await this.snapshot()
         const current = state.tasks.find(task => task.id === taskId)
         if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+        // A cancelled local run may finish during child disposal; it is not a delivery.
+        if (signal !== undefined && current.status === 'cancelled') return cloneTask(current)
+        const scheduleReplaced = current.nextRunAt !== expectedNextRunAt
         const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
         const next: ProactivityTask = {
           ...current,
-          status: externallyStopped ? current.status : result.terminal === true ? 'completed' : 'scheduled',
+          status: externallyStopped || scheduleReplaced ? current.status : result.terminal === true ? 'completed' : 'scheduled',
           updatedAt: finishedAt,
           history: [...current.history, {
             phase, scheduledFor, idempotencyKey, startedAt, finishedAt, status: 'completed',
@@ -888,45 +1190,20 @@ export class ProactivityEngine {
         await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
         return cloneTask(next)
       })
-    } catch (error: unknown) {
-      if (error instanceof ProactivityDeferredError) {
-        return this.exclusive(async () => {
-          const state = await this.snapshot()
-          const current = state.tasks.find(task => task.id === taskId)
-          if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
-          if (current.status !== 'running') return cloneTask(current)
-          const next: ProactivityTask = { ...current, status: 'scheduled', updatedAt: new Date().toISOString() }
-          await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
-          return cloneTask(next)
-        })
-      }
-      const finishedAt = new Date().toISOString()
-      const message = error instanceof Error ? error.message : String(error)
-      return this.exclusive(async () => {
-        const state = await this.snapshot()
-        const current = state.tasks.find(task => task.id === taskId)
-        if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
-        const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
-        const next: ProactivityTask = {
-          ...current,
-          status: externallyStopped ? current.status : 'failed',
-          updatedAt: finishedAt,
-          history: [...current.history, {
-            phase, scheduledFor, idempotencyKey, startedAt, finishedAt, status: 'failed', error: message,
-          }],
-        }
-        await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
-        return cloneTask(next)
-      })
+    } finally {
+      if (this.activeFinixRuns.get(taskId) === leased.controller) this.activeFinixRuns.delete(taskId)
     }
   }
 
-  private async advanceAfterDelivery(taskId: string, scheduledFor: string, now: Date): Promise<ProactivityTask> {
+  private async advanceAfterDelivery(
+    taskId: string, scheduledFor: string, now: Date, expectedNextRunAt: string,
+  ): Promise<ProactivityTask | undefined> {
     return this.exclusive(async () => {
       const state = await this.snapshot()
       const current = state.tasks.find(task => task.id === taskId)
       if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
-      if (current.status !== 'scheduled' || !hasCompleted(current, 'deliver', scheduledFor)) return cloneTask(current)
+      if (current.status !== 'scheduled' || current.nextRunAt !== expectedNextRunAt
+        || !hasCompleted(current, 'deliver', scheduledFor)) return undefined
       const nextRunAt = nextAfter(current, scheduledFor)
       const next: ProactivityTask = nextRunAt === undefined
         ? { ...current, status: 'completed', updatedAt: now.toISOString() }
@@ -936,11 +1213,15 @@ export class ProactivityEngine {
     })
   }
 
-  private async skipMissed(taskId: string, nextRunAt: string, now: Date): Promise<void> {
+  private async skipMissed(taskId: string, now: Date): Promise<void> {
     await this.exclusive(async () => {
       const state = await this.snapshot()
       const current = state.tasks.find(task => task.id === taskId)
       if (current === undefined || current.status !== 'scheduled') return
+      // Re-evaluate the policy and current cursor under the same ledger lock
+      // as the write. A user edit may have landed after the first due check.
+      const nextRunAt = this.skippedNextRun(current, now.getTime())
+      if (nextRunAt === undefined) return
       const next: ProactivityTask = { ...current, nextRunAt, updatedAt: now.toISOString() }
       await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
     })
@@ -949,7 +1230,7 @@ export class ProactivityEngine {
   private async prepareIfDue(task: ProactivityTask, scheduledFor: string, nowMs: number): Promise<ProactivityTask> {
     if (task.preparationInstruction === undefined || task.prepareLeadMs === undefined) return task
     if (nowMs < Date.parse(scheduledFor) - task.prepareLeadMs) return task
-    return this.executePhase(task.id, 'prepare', scheduledFor)
+    return this.executePhase(task.id, 'prepare', scheduledFor, task.nextRunAt)
   }
 
   private async runDuePass(now: Date): Promise<void> {
@@ -962,9 +1243,8 @@ export class ProactivityEngine {
       let task = await this.get(id)
       if (task === undefined || task.status !== 'scheduled') continue
 
-      const skipped = this.skippedNextRun(task, nowMs)
-      if (skipped !== undefined) {
-        await this.skipMissed(id, skipped, now)
+      if (this.skippedNextRun(task, nowMs) !== undefined) {
+        await this.skipMissed(id, now)
         continue
       }
 
@@ -974,15 +1254,24 @@ export class ProactivityEngine {
         continue
       }
 
+      let expectedNextRunAt = task.nextRunAt
       for (const scheduledFor of due) {
         task = await this.get(id)
-        if (task === undefined || task.status !== 'scheduled') break
+        // A pause/edit/resume can replace the schedule while an older run is
+        // in flight. Keep its receipt but leave the new cursor for a fresh pass.
+        if (task === undefined || task.status !== 'scheduled' || task.nextRunAt !== expectedNextRunAt) break
         task = await this.prepareIfDue(task, scheduledFor, nowMs)
-        if (task.status !== 'scheduled') break
-        task = await this.executePhase(id, 'deliver', scheduledFor)
-        if (task.status !== 'scheduled') break
-        task = await this.advanceAfterDelivery(id, scheduledFor, now)
-        if (task.status === 'completed') break
+        if (task.status !== 'scheduled' || task.nextRunAt !== expectedNextRunAt) break
+        // A temporarily deferred preparation is still scheduled, but it
+        // must not deliver without its completed preparation record.
+        if (task.preparationInstruction !== undefined && !hasCompleted(task, 'prepare', scheduledFor)) break
+        task = await this.executePhase(id, 'deliver', scheduledFor, expectedNextRunAt)
+        // A deferred delivery remains scheduled but has no completion record.
+        // Do not let the next occurrence move its schedule past this one.
+        if (task.status !== 'scheduled' || !hasCompleted(task, 'deliver', scheduledFor)) break
+        task = await this.advanceAfterDelivery(id, scheduledFor, now, expectedNextRunAt)
+        if (task === undefined || task.status === 'completed') break
+        expectedNextRunAt = task.nextRunAt
       }
     }
   }
