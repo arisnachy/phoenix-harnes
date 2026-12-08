@@ -448,7 +448,7 @@ function normalizeNativeUsage(chunk: Record<string, unknown>): NativeChatChunk {
   if (!isNativeTokenCount(chunk['prompt_eval_count'])) delete chunk['prompt_eval_count']
   if (!isNativeTokenCount(chunk['eval_count'])) delete chunk['eval_count']
   if (!isNativeTokenCount(chunk['prompt_eval_cached_count'])) delete chunk['prompt_eval_cached_count']
-  return chunk as NativeChatChunk
+  return chunk
 }
 
 function usageOf(chunk: NativeChatChunk): Record<string, number> {
@@ -788,6 +788,8 @@ export async function relayNativeOllamaChat(
     }
     const decoder = new TextDecoder()
     let buffer = ''
+    let pendingContinuationSpace = ''
+    let continuationTextStarted = false
     const acceptEvent = (line: string): void => {
       if (terminal !== undefined) {
         throw new NativeOllamaChatError('Ollama envió otro evento después del final.', 502, 'invalid_ollama_event')
@@ -809,6 +811,23 @@ export async function relayNativeOllamaChat(
         || (typeof message?.content === 'string' && message.content.length > 0)
         || (Array.isArray(message?.tool_calls) && message.tool_calls.length > 0)) {
         firstGeneratedMs ??= sinceDispatch()
+      }
+      const content = message?.content
+      if (pass > 0 && !continuationTextStarted && typeof content === 'string' && content.length > 0) {
+        // Whitespace alone does not commit an optional pass. Retain formatting
+        // only if visible text follows; bound what a faulty backend can queue.
+        if (content.trim().length === 0) {
+          if (pendingContinuationSpace.length + content.length > 64 * 1024) {
+            throw new NativeOllamaChatError('La continuación de Ollama excedió su límite inicial.', 502, 'oversized_ollama_event')
+          }
+          pendingContinuationSpace += content
+          onChunk({ ...chunk, message: { ...message, content: '' } })
+          return
+        }
+        continuationTextStarted = true
+        onChunk({ ...chunk, message: { ...message, content: pendingContinuationSpace + content } })
+        pendingContinuationSpace = ''
+        return
       }
       onChunk(chunk)
     }

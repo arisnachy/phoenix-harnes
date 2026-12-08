@@ -1147,8 +1147,11 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(calls).toBe(3)
   })
 
-  it.each(['empty response', 'invalid NDJSON', 'empty completed turn', 'whitespace completed turn'])(
-    'keeps the first length stop when an optional stream yields %s', async (failure) => {
+  it.each([
+    'empty response', 'invalid NDJSON', 'empty completed turn', 'whitespace completed turn',
+    'whitespace before invalid NDJSON', 'whitespace then text', 'oversized whitespace',
+  ])(
+    'handles optional stream with %s without losing verified output', async (failure) => {
       let calls = 0
       const ollama = await serve(async (request, response) => {
         await captureRequest(request)
@@ -1160,9 +1163,15 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
           }) + '\n')
         } else if (failure === 'empty response' || failure === 'invalid NDJSON') {
           response.end(failure === 'empty response' ? '' : 'invalid NDJSON\n')
+        } else if (failure === 'whitespace before invalid NDJSON' || failure === 'whitespace then text') {
+          response.write(JSON.stringify({ message: { role: 'assistant', content: '  ' }, done: false }) + '\n')
+          response.end(failure === 'whitespace before invalid NDJSON' ? 'invalid NDJSON\n' : JSON.stringify({
+            message: { role: 'assistant', content: 'Segunda parte.' },
+            done: true, done_reason: 'stop', prompt_eval_count: 35, eval_count: 5,
+          }) + '\n')
         } else {
           response.end(JSON.stringify({
-            message: { role: 'assistant', content: failure === 'whitespace completed turn' ? '  ' : '' },
+            message: { role: 'assistant', content: failure === 'oversized whitespace' ? ' '.repeat(65_537) : failure === 'whitespace completed turn' ? '  ' : '' },
             done: true, done_reason: 'stop', prompt_eval_count: 35, eval_count: 5,
           }) + '\n')
         }
@@ -1179,9 +1188,16 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       expect(result.status).toBe(200)
       const sse = await result.text()
       expect(sse).toContain('Primera parte.')
-      expect(sse).toContain('"finish_reason":"length"')
-      expect(sse).not.toContain('"finish_reason":"stop"')
-      expect(sse).toContain('"completion_tokens":768')
+      if (failure === 'whitespace then text') {
+        expect(sse).toContain('"content":"  Segunda parte."')
+        expect(sse).toContain('"finish_reason":"stop"')
+        expect(sse).toContain('"completion_tokens":773')
+      } else {
+        expect(sse).toContain('"finish_reason":"length"')
+        expect(sse).not.toContain('"finish_reason":"stop"')
+        expect(sse).not.toContain('"content":"  "')
+        expect(sse).toContain('"completion_tokens":768')
+      }
       expect(sse).toContain('data: [DONE]')
       expect(calls).toBe(2)
     },
