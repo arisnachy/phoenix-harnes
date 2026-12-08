@@ -74,7 +74,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { CODEX_PROVIDER } from './codex-live-catalog.ts'
 import { codexPlatformFallbackModel, isChatGptAccessJwt, isChatGptAccountJwt } from './codex-platform.ts'
 import { applyMondayCodexMembrane, normalizeCodexToolSchemas, recoverRejectedCodexFunctionSchema, scopeCodexToolsForPaint, normalizeOpenAiFunctionToolPayload, surfaceRejectedCodexSchemaEvent, requiresMondayCodexMembrane, requiresObjectRootFunctionSchemas } from './codex-tool-schema.ts'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, measurePhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
 import { toStreamChunks } from './stream.ts'
 import { isNonCodexRecoveryModel } from './provider-recovery.ts'
 
@@ -615,30 +615,38 @@ export class PiAiAdapter extends LlmAdapter {
       }
       let localNegotiation: PhoenixLocalModelMetadata['contextNegotiation']
       const canNegotiate = localCompletions && localModel != null && this.config.negotiateLocalContext !== undefined
-      const agentDiscovery = localCompletions && options.tools?.some(tool => tool.name === 'tool_search' || tool.name === 'run_code') === true
-      const explicitShortReply = options.maxTokens !== undefined && options.maxTokens < model.maxTokens
-      const workingOutput = canNegotiate && !explicitShortReply
-        ? Math.max(desiredMaxOutput, agentDiscovery ? 2048 : 0) : desiredMaxOutput
-      // Size the actual scoped, fitted request, not the unbounded raw catalog.
-      // The working minimum is independent of both hardware admission and
-      // the model's architectural ceiling; never pretend a smaller one fits.
+      // A representative benchmark is a quality hint, not a hard per-turn
+      // requirement. Reserve the actual output budget used on the wire.
+      const workingOutput = localCompletions
+        ? resolvePhoenixLocalMaxOutput(model.contextWindow, desiredMaxOutput) : desiredMaxOutput
       const estimatedMinimum = localCompletions
         ? minimumPhoenixLocalWorkingContext(fitted.estimatedTokens, workingOutput) : undefined
-      // Only the local agent route uses the model-specific measured floor.
-      const empiricalMinimum = agentDiscovery ? localModel?.minimumWorkingContext : undefined
-      const workingMinimum = estimatedMinimum === undefined ? empiricalMinimum
-        : Math.max(estimatedMinimum, empiricalMinimum ?? 0)
+      const workingMinimum = estimatedMinimum === undefined ? undefined
+        : fitted.estimatedTokens <= fitted.inputBudgetTokens
+          ? Math.min(estimatedMinimum, model.contextWindow) : estimatedMinimum
       if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
-        const ceiling = localModel.recoveryContextWindow ?? 32768
-        // 32K is the preferred local operating floor, not an invented
-        // allocation. The Host may admit a smaller verified request-sized window.
-        const preferredFloor = Math.min(32_768, ceiling)
-        const required = workingMinimum !== undefined && workingMinimum <= ceiling
-          && (workingMinimum > model.contextWindow
-            || (localModel.recoveryContextWindow !== undefined && model.contextWindow < preferredFloor))
-          ? workingMinimum : undefined
-        const negotiated = required === undefined ? undefined
+        const ceiling = localModel.recoveryContextWindow ?? 65_536
+        // Capacity calibration owns the preferred 64K floor. A fitting,
+        // intact turn must not synchronously reload a warm runner just to
+        // probe that preference. Keep its complete cognitive prefix and let
+        // the host reuse the native prompt cache. Negotiate only if the actual
+        // request needs more space or fitting projected part of the context.
+        const originalInput = measurePhoenixLocalTextTurn(options, model.contextWindow, workingOutput, localModel.promptTokensPerChar).estimatedTokens
+        const fullMinimum = minimumPhoenixLocalWorkingContext(originalInput, workingOutput, ceiling)
+        const required = fitted.compacted && fullMinimum !== undefined && fullMinimum > model.contextWindow
+          ? fullMinimum
+          : workingMinimum !== undefined && workingMinimum <= ceiling && workingMinimum > model.contextWindow
+            ? workingMinimum : undefined
+        let negotiated = required === undefined ? undefined
           : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
+        options.signal?.throwIfAborted()
+        // If the intact request cannot be admitted, try only the viable
+        // projected minimum. Preserve a fitting current allocation.
+        if (required !== undefined && workingMinimum !== undefined && workingMinimum < required
+          && workingMinimum > model.contextWindow
+          && (negotiated?.selectedModelId !== localModel.selectedModelId || negotiated.contextWindow < workingMinimum)) {
+          negotiated = await this.config.negotiateLocalContext(profile, localModel.selectedModelId, workingMinimum, options.signal)
+        }
         options.signal?.throwIfAborted()
         if (negotiated?.selectedModelId === localModel.selectedModelId) localNegotiation = negotiated.contextNegotiation
         if (negotiated?.selectedModelId === localModel.selectedModelId && negotiated.contextWindow > model.contextWindow) {
@@ -660,19 +668,14 @@ export class PiAiAdapter extends LlmAdapter {
             + ` RAM libre: ${(localNegotiation.freeRamBytes / 1024 ** 3).toFixed(2)} GiB.`
             + (localNegotiation.detail === undefined ? '' : ` ${localNegotiation.detail}`)
           : ''
-        const localDetails = options.provider === 'phoenix-local'
-          ? ` Desglose estimado: instrucciones ${projectedTokens({ ...fitted.options, messages: [], tools: [] })}`
-            + `, mensajes/contexto ${projectedTokens({ ...fitted.options, system: '', tools: [] })}`
-            + `, esquemas de herramientas ${projectedTokens({ ...fitted.options, system: '', messages: [] })}`
-            + ' tokens. No se ha cambiado de modelo ni eliminado el acceso autorizado a herramientas.' + negotiationDetail
-          : ''
+        const localDetails = ` Desglose estimado: instrucciones ${projectedTokens({ ...fitted.options, messages: [], tools: [] })}`
+          + `, mensajes/contexto ${projectedTokens({ ...fitted.options, system: '', tools: [] })}`
+          + `, esquemas de herramientas ${projectedTokens({ ...fitted.options, system: '', messages: [] })}`
+          + ' tokens. No se ha cambiado de modelo ni eliminado el acceso autorizado a herramientas.' + negotiationDetail
         throw new LlmError(
-          options.provider === 'phoenix-local'
-            ? `Phoenix Local: la solicitud requiere aproximadamente ${fitted.estimatedTokens} tokens de entrada. `
-              + `Phoenix dispone de ${fitted.inputBudgetTokens} tokens de entrada para este turno (ventana operativa de ${model.contextWindow}). `
-              + ` Mínimo operativo estimado para este turno: ${workingMinimum ?? 'no calculable'} tokens.` + localDetails
-            : `pi-ai request for "${model.id}" still needs ~${fitted.estimatedTokens} input tokens after context fitting; `
-              + `the safe input budget is ${fitted.inputBudgetTokens} tokens`,
+          `Phoenix Local: la solicitud requiere aproximadamente ${fitted.estimatedTokens} tokens de entrada. `
+            + `Phoenix dispone de ${fitted.inputBudgetTokens} tokens de entrada para este turno (ventana operativa de ${model.contextWindow}). `
+            + ` Mínimo operativo estimado para este turno: ${workingMinimum ?? 'no calculable'} tokens.` + localDetails,
           CONTEXT_WINDOW_EXCEEDED_CODE,
         )
       }

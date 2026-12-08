@@ -112,7 +112,7 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
       if (section.name === 'hardness:reality-operating-protocol'
         && section.text.startsWith('<phoenix_reality_operating_protocol>')
         && !has(/reality|environment|calendar|weather|windows|network|quota/iu)) {
-        return { ...section, text: 'Use fresh evidence for time, location, weather, calendar, machine, network, authorization and model/quota decisions; never guess missing facts. Discover phoenix_reality_now or the appropriate authorized read tool when evidence is required. For location, distinguish Host from user, honor consent and accuracy, and never infer a city from timezone. Simulations need no external verification. Use ISO dates and monotonic durations; never repeat successful side effects to repair a display error. Full environment-specific instructions return when the relevant tool is selected.', interpolateVariables: false }
+        return { ...section, text: 'Before answering any factual question or reporting an action, compare material claims with the latest applicable trusted evidence. Fresh scoped observations and actual tool receipts outrank model guesses or old memory. Never contradict a known fact, invent missing facts, or call an unverified action successful. Recompute material numbers and check units; distinguish facts, inference, and unknowns. If evidence conflicts or is missing, use a relevant authorized read tool or state the uncertainty; do not repeat successful writes. Discover phoenix_reality_now or the appropriate authorized read tool when evidence is required. For location, distinguish Host from user, honor consent and accuracy, and never infer a city from timezone. Simulations need no external verification. Use ISO dates and monotonic durations; never repeat successful side effects to repair a display error. Full environment-specific instructions return when the relevant tool is selected.', interpolateVariables: false }
       }
       if (section.name === 'hardness:connector-operating-protocol'
         && section.text.startsWith('<phoenix_connector_protocol>')
@@ -162,7 +162,17 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
   return renderCacheFriendlyPrompt({ ...assembly, sections })
 }
 
-/** Compact native discovery before considering the reported local context window.
+function fullLocalHarnessFits(
+  assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined, maxTokens: number | undefined,
+): boolean {
+  if (hasFocusedPublicNavigation(assembly) || contextWindow === undefined || !Number.isFinite(contextWindow) || contextWindow < 4096) return false
+  const full = renderCacheFriendlyPrompt(assembly)
+  const estimate = Math.ceil(tokenInputInventory(full, assembly.tools, messages).approximateInputTokens * 4 / 3.5)
+  const output = Math.min(maxTokens ?? 2_048, Math.floor(contextWindow / 4))
+  return estimate + output + 4_608 <= Math.floor(contextWindow * 0.9)
+}
+
+/** Prefer the complete scoped prompt whenever the verified physical window can fit it.
  * @param assembly - Scoped prompt and tools.
  * @param messages - Model-visible history.
  * @param contextWindow - Prepared effective context.
@@ -175,14 +185,7 @@ export function renderAdaptiveLocalHarnessPrompt(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined,
   maxTokens: number | undefined, userText: string, fastConversation: boolean,
 ): string {
-  const nativeDiscovery = assembly.tools.some(tool => tool.name === 'tool_search')
-  if (!fastConversation && !nativeDiscovery && !hasFocusedPublicNavigation(assembly)
-    && contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow >= 32_768) {
-    const full = renderCacheFriendlyPrompt(assembly)
-    const estimate = Math.ceil(tokenInputInventory(full, assembly.tools, messages).approximateInputTokens * 4 / 3.5)
-    const output = Math.min(maxTokens ?? 2_048, Math.floor(contextWindow / 4))
-    if (estimate + output + 4_608 <= Math.floor(contextWindow * 0.9)) return full
-  }
+  if (fullLocalHarnessFits(assembly, messages, contextWindow, maxTokens)) return renderCacheFriendlyPrompt(assembly)
   return renderLocalHarnessPrompt(assembly, userText, fastConversation)
 }
 
@@ -195,7 +198,7 @@ const LOCAL_OVERVIEW_PLAYBOOKS = new Set([
   'agent-loop:first-pass-quality', 'tool:goal', 'tool:ralph', 'tool:jobs',
   'tool:glob', 'tool:edit', 'tool:bash', 'tool:read', 'tool:grep',
   'team:conversation', 'phoenix:windows-proprioception', 'phoenix:finix-companion',
-  'app:web-surface', 'hardness:reality-operating-protocol', 'hardness:connector-operating-protocol',
+  'app:web-surface', 'hardness:connector-operating-protocol',
   'hardness:assistant-mail-protocol', 'hardness:proactivity-protocol', 'hardness:wake-protocol',
   'hardness:capability-operating-protocol', 'hardness:human-presence-protocol',
 ])
@@ -1115,9 +1118,10 @@ export class ReactLoopAgent implements Agent {
       const capabilityOverview = isLocalCapabilityOverview(incomingUserText.normalize('NFD').replace(/\p{Diacritic}/gu, ''))
       const localContext = preparedCall?.context
       const capacity = localContext?.localToolCapacity
+      let localToolBudget: { maxTools: number; maxSchemaChars: number } | undefined
       // Only the freshly prepared route may authorize eager presentation. Keep
       // the ordinary deferred assembly if no calibrated profile is available.
-      if (!capabilityOverview && capacity !== undefined && localContext !== undefined && tools.some(tool => tool.name === 'tool_search')) {
+      if (capacity !== undefined && localContext !== undefined && tools.some(tool => tool.name === 'tool_search')) {
         const inventory = tokenInputInventory(system, [], boundaryMessages)
         const window = localContext.contextWindow
         const output = Math.min(config.maxTokens ?? 2048, Math.max(1, Math.floor(window / 4)))
@@ -1127,16 +1131,38 @@ export class ReactLoopAgent implements Agent {
         const schemaBudget = Math.max(0, Math.min(capacity.maxSchemaChars,
           Math.floor((window - reserve) * 1.6 - inventory.systemChars - inventory.historyChars - 2048)))
         if (schemaBudget > tokenInputInventory('', tools, []).schemaChars && capacity.maxTools >= tools.length) {
+          localToolBudget = { maxTools: capacity.maxTools, maxSchemaChars: schemaBudget }
           assembly = await this.loopCtx.systemPrompt.assemble({
             ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
-            localToolBudget: { maxTools: capacity.maxTools, maxSchemaChars: schemaBudget },
+            localToolBudget,
             ...(incomingUserText === '' ? {} : { incomingUserText }),
           })
           signal.throwIfAborted()
           tools = assembly.tools
         }
       }
-      if (tools.some(tool => tool.name === 'tool_search') && capabilityOverview) {
+      // The same authored persona as cloud is preferred when a complete
+      // local assembly fits. Scoped tool registration/permissions never change.
+      if (fullLocalHarnessFits(assembly, boundaryMessages, localContext?.contextWindow, config.maxTokens)) {
+        const input = {
+          ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
+          ...(localToolBudget === undefined ? {} : { localToolBudget }),
+          ...(incomingUserText === '' ? {} : { incomingUserText }),
+        }
+        const full = await this.loopCtx.systemPrompt.assemble({ ...input, preferFullLocalPersona: true })
+        signal.throwIfAborted()
+        if (fullLocalHarnessFits(full, boundaryMessages, localContext?.contextWindow, config.maxTokens)) {
+          assembly = full
+        } else {
+          // Re-establish the original scoped presentation after the full
+          // candidate, including any registry-owned discovery state.
+          assembly = await this.loopCtx.systemPrompt.assemble(input)
+          signal.throwIfAborted()
+        }
+        tools = assembly.tools
+      }
+      if (tools.some(tool => tool.name === 'tool_search') && capabilityOverview
+        && !fullLocalHarnessFits(assembly, boundaryMessages, localContext?.contextWindow, config.maxTokens)) {
         tools = tools.filter(tool => tool.name === 'tool_search' || tool.name === 'system_runtime_inspect')
         assembly = { ...assembly, tools }
       }
