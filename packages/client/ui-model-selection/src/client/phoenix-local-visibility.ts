@@ -61,7 +61,7 @@ export function projectPhoenixLocalAvailability(
 ): Pick<SessionModels, 'current' | 'routable' | 'groups' | 'failures'> {
   const currentIsLocal = directory.current.provider === PHOENIX_LOCAL_PROVIDER
   const localReady = isPhoenixLocalInstalled(state)
-  const groups: ModelProviderGroup[] = directory.groups.flatMap(group => {
+  const groups: ModelProviderGroup[] = directory.groups.flatMap((group) => {
     if (group.id !== PHOENIX_LOCAL_PROVIDER) return [group]
     if (state === undefined || state.mode === 'off') return []
     const name = group.name.replace(/^🔥\s*/u, '')
