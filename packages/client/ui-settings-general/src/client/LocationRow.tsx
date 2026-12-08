@@ -20,7 +20,7 @@ export function LocationRow({ t }: PropsRuntime<'settings.general.item'> & Props
       clearTimeout(watchdog)
       setStatus(next)
     }
-    const watchdog = setTimeout(() => finish('timeout'), 9_000)
+    const watchdog = setTimeout(() => { finish('timeout') }, 9_000)
     try {
       // Only this explicit button may cause a browser permission dialog.
       // No coordinates are kept by the settings component.
@@ -31,7 +31,7 @@ export function LocationRow({ t }: PropsRuntime<'settings.general.item'> & Props
             && Number.isFinite(longitude) && Math.abs(longitude) <= 180
             && Number.isFinite(accuracy) && accuracy > 0 ? 'ready' : 'unavailable')
         },
-        error => finish(error.code === 1 ? 'denied' : error.code === 3 ? 'timeout' : 'unavailable'),
+        error => { finish(error.code === 1 ? 'denied' : error.code === 3 ? 'timeout' : 'unavailable') },
         { enableHighAccuracy: true, maximumAge: 0, timeout: 8_000 },
       )
     } catch { finish('unavailable') }
