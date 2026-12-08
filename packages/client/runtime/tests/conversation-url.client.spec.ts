@@ -31,7 +31,7 @@ function navigate(url: string): void {
 }
 
 afterEach(async () => {
-  for (const ctx of contexts.splice(0)) await ctx.dispose()
+  for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
   window.sessionStorage.clear()
   window.history.replaceState(null, '', '/')
 })
