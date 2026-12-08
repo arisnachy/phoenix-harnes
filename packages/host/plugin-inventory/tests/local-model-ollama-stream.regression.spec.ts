@@ -974,6 +974,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
   it.each([
     { stream: false, interruption: 'memory' }, { stream: true, interruption: 'memory' },
     { stream: false, interruption: 'disabled' }, { stream: true, interruption: 'disabled' },
+    { stream: false, interruption: 'stopped' }, { stream: true, interruption: 'stopped' },
   ])('keeps verified output before optional continuation ($interruption, stream: $stream)', async ({ stream, interruption }) => {
     let freeBytes = 1_000_000
     const queue = createInferenceAdmission({
@@ -982,13 +983,13 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     })
     const admit = vi.spyOn(localInferenceAdmission, 'acquire').mockImplementation(request => queue.acquire(request))
     let calls = 0
-    let enabled = true
+    let stopped = false
     try {
       const ollama = await serve(async (request, response) => {
         await captureRequest(request)
         calls++
         if (interruption === 'memory') freeBytes = 1
-        else enabled = false
+        else stopped = true
         const chunk = {
           message: { role: 'assistant', content: calls === 1 ? 'Primera parte.' : 'No debió enviarse.' },
           done: true, done_reason: calls === 1 ? 'length' : 'stop',
@@ -999,7 +1000,8 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       })
       const runtime = manager(`http://127.0.0.1:${port(ollama)}/v1`)
       const initial = runtime.snapshot()
-      runtime.snapshot = () => enabled ? initial : { ...initial, mode: 'off', phase: 'ready' }
+      runtime.snapshot = () => stopped
+        ? { ...initial, mode: interruption === 'disabled' ? 'off' : 'on-demand', phase: 'ready' } : initial
       const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0, ollamaDeadlineMs: 2_000 })
       servers.push(proxy)
       const result = await fetch(route(proxy), {
