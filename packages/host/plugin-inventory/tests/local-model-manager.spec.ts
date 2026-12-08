@@ -544,7 +544,7 @@ describe('LocalModelRuntimeManager', () => {
     expect(manager.selectedModelMetadata?.()?.recoveryContextWindow).toBe(65536)
   })
 
-  it('prefers a 64K context while accepting a verified smaller request-sized allocation', async () => {
+  it('negotiates the request-sized allocation without forcing a 64K reload', async () => {
     const tag = 'fixture:intermediate-context'
     const id = 'ollama:' + tag
     const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
@@ -556,9 +556,35 @@ describe('LocalModelRuntimeManager', () => {
     const manager = await createLocalModelRuntimeManager(dependencies)
     const signal = new AbortController().signal
     await manager.negotiateOllamaContext?.(id, 12288, signal)
-    expect(warm).toHaveBeenCalledWith(expect.objectContaining({ id }), 65536, signal, 12288)
+    expect(warm).toHaveBeenCalledWith(expect.objectContaining({ id }), 12288, signal, 12288)
     expect(manager.snapshot().lastRequiredContext).toBe(12288)
     expect(manager.selectedModelMetadata?.()?.contextWindow).toBe(12288)
+  })
+
+  it('retains a sufficient resident window below an optimistic capacity estimate', async () => {
+    const tag = 'fixture:lightning-resident'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const initial = { tag, sizeBytes: 1_579_008_522, estimatedRamBytes: 3_000_000_000,
+      contextWindow: 77824, nativeContextWindow: 262144, maxTokens: 2048,
+      residentContextWindow: 20480, residentBytes: 2_367_663_634 }
+    dependencies.inspectOllamaModel = async () => initial
+    const warm = vi.fn(async () => ({ ...initial, residentContextWindow: 24576 }))
+    dependencies.warmOllamaContext = warm
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    try {
+      const signal = new AbortController().signal
+      expect(await manager.negotiateOllamaContext?.(id, 8192, signal)).toMatchObject({
+        status: 'confirmed', reason: 'already-resident',
+      })
+      expect(warm).not.toHaveBeenCalled()
+      expect(await manager.negotiateOllamaContext?.(id, 24576, signal)).toMatchObject({
+        status: 'confirmed', reason: 'resident-verified',
+      })
+      expect(warm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id }), 24576, signal, 24576)
+    } finally {
+      await manager.dispose()
+    }
   })
 
   it('does not reload a cold model repeatedly after a physical memory abort', async () => {
