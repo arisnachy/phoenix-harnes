@@ -213,6 +213,11 @@ describe('dsh-tool-skill', () => {
     const fast = await proposeStep(ctx, agent, [prompt], true)
     expect(fast).toEqual({ kind: 'enter', messages: [prompt] })
 
+    // Native local conversation keeps tools available but must not rebuild
+    // the skill catalog merely to discard it in the conversational projection.
+    const localFast = await proposeStep(ctx, agent, [prompt], true, false)
+    expect(localFast).toEqual({ kind: 'enter', messages: [prompt] })
+
     const normal = await proposeStep(ctx, agent, [prompt])
     expect(normal.kind).toBe('enter')
     if (normal.kind === 'reject') throw new Error('expected normal catalog step')
