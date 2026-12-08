@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
-import { LocalInferenceAdmissionError, localInferenceAdmission } from '../src/local-model/inference-admission.js'
+import { createInferenceAdmission, LocalInferenceAdmissionError, localInferenceAdmission } from '../src/local-model/inference-admission.js'
 import { getNativeLocalMetrics } from '../src/local-model/ollama-native-chat.ts'
 import { createOllamaToolFallback } from '../src/local-model/ollama-tool-fallback.ts'
 import { startPhoenixLocalProxy } from '../src/local-model/proxy.js'
@@ -857,6 +857,47 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         { role: 'user' },
       ],
     })
+  })
+
+  it.each([false, true])('keeps verified output when RAM drops before optional continuation (stream: %s)', async (stream) => {
+    let freeBytes = 1_000_000
+    const queue = createInferenceAdmission({
+      sampleMemory: () => ({ freeBytes, totalBytes: 2_000_000 }),
+      minFreeMemoryBytes: 100_000, reserveFraction: 0, memoryRetryMs: 0,
+    })
+    const admit = vi.spyOn(localInferenceAdmission, 'acquire').mockImplementation(request => queue.acquire(request))
+    let calls = 0
+    try {
+      const ollama = await serve(async (request, response) => {
+        await captureRequest(request)
+        calls++
+        freeBytes = 1
+        const chunk = {
+          message: { role: 'assistant', content: calls === 1 ? 'Primera parte.' : 'No debió enviarse.' },
+          done: true, done_reason: calls === 1 ? 'length' : 'stop',
+          prompt_eval_count: 10, eval_count: calls === 1 ? 768 : 5,
+        }
+        response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
+        response.end(JSON.stringify(chunk) + (stream ? '\n' : ''))
+      })
+      const proxy = await startProxy(ollama)
+      const result = await fetch(route(proxy), {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-phoenix-local-auto-continue': '1' },
+        body: JSON.stringify({ model: 'phoenix-local', stream, max_tokens: 768,
+          messages: [{ role: 'user', content: 'Explica esto' }],
+        }),
+      })
+      expect(result.status).toBe(200)
+      const output = await result.text()
+      expect(calls).toBe(1)
+      expect(output).toContain('Primera parte.')
+      expect(output).toContain('"finish_reason":"length"')
+      expect(output).toContain('"completion_tokens":768')
+      expect(output).not.toContain('No debió enviarse.')
+      if (stream) expect(output).toContain('data: [DONE]')
+    } finally {
+      admit.mockRestore()
+    }
   })
 
   it.each([false, true])('keeps an optional text continuation out of the tool channel (stream: %s)', async (stream) => {

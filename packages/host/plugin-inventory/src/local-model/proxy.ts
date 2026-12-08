@@ -522,14 +522,18 @@ async function forward(
     })
     markActivity()
     if (nativeChat !== undefined) {
-      await relayNativeOllamaChat(upstream, response, nativeChat, async payload => fetchPinnedLocal(
-        new URL('/api/chat', backendBaseUrl), {
+      await relayNativeOllamaChat(upstream, response, nativeChat, async (payload) => {
+        // A verified first pass may outlive the RAM sample used to admit it.
+        // The relay preserves that output if this optional second pass cannot start.
+        signal.throwIfAborted()
+        admission?.assertMemoryAvailable()
+        return fetchPinnedLocal(new URL('/api/chat', backendBaseUrl), {
           method: 'POST',
           headers: requestHeaders(request),
           body: JSON.stringify(payload),
           signal,
-        },
-      ), markActivity, signal, setDownstreamPaused, started, {
+        })
+      }, markActivity, signal, setDownstreamPaused, started, {
         gatewayQueueMs: admittedAt - queuedAt,
         gatewayRuntimeWaitMs,
         gatewayBeforeDispatchMs: started - queuedAt,
