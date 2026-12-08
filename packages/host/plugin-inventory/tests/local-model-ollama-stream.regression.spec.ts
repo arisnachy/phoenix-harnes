@@ -541,6 +541,27 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     await disconnected.promise
   })
 
+  it.each([false, true])('preserves the answer without publishing malformed token usage (stream: %s)', async (stream) => {
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
+      response.end(JSON.stringify({ done: true, done_reason: 'stop',
+        message: { role: 'assistant', content: 'Resultado local.' },
+        prompt_eval_count: '17', eval_count: -3,
+      }) + (stream ? '\n' : ''))
+    })
+    const proxy = await startProxy(ollama)
+    const response = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'hola' }], stream }),
+    })
+    expect(response.status).toBe(200)
+    const output = await response.text()
+    expect(output).toContain('Resultado local.')
+    expect(output).toContain('"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}')
+    if (stream) expect(output).toContain('data: [DONE]')
+  })
+
   it('translates a nonstreaming native reply into a complete OpenAI response', async () => {
     const ollama = await serve(async (request, response) => {
       await captureRequest(request)

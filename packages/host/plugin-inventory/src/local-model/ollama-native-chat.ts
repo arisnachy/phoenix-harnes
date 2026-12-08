@@ -439,6 +439,18 @@ function observeNativeMetrics(
   }
 }
 
+function isNativeTokenCount(count: unknown): count is number {
+  return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
+}
+
+// Apply the same optional-count rules before calibration and wire accounting.
+function normalizeNativeUsage(chunk: Record<string, unknown>): NativeChatChunk {
+  if (!isNativeTokenCount(chunk['prompt_eval_count'])) delete chunk['prompt_eval_count']
+  if (!isNativeTokenCount(chunk['eval_count'])) delete chunk['eval_count']
+  if (!isNativeTokenCount(chunk['prompt_eval_cached_count'])) delete chunk['prompt_eval_cached_count']
+  return chunk as NativeChatChunk
+}
+
 function usageOf(chunk: NativeChatChunk): Record<string, number> {
   const input = chunk.prompt_eval_count ?? 0
   const output = chunk.eval_count ?? 0
@@ -514,7 +526,7 @@ async function readBoundedNativeJson(response: Response, structured = false): Pr
   if (chunk['done'] !== true) {
     throw new NativeOllamaChatError('Ollama no confirmó que la respuesta terminó.', 502, 'ollama_incomplete_response')
   }
-  return chunk as NativeChatChunk
+  return normalizeNativeUsage(chunk)
 }
 
 function continuationPayload(
@@ -786,11 +798,11 @@ export async function relayNativeOllamaChat(
       } catch {
         throw new NativeOllamaChatError('Ollama devolvió un evento JSON inválido.', 502, 'invalid_ollama_event')
       }
-      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)
-        || ('done' in parsed && typeof parsed.done !== 'boolean')) {
+      const event = record(parsed)
+      if (event === undefined || ('done' in event && typeof event['done'] !== 'boolean')) {
         throw new NativeOllamaChatError('Ollama devolvió un evento inválido.', 502, 'invalid_ollama_event')
       }
-      const chunk = parsed as NativeChatChunk
+      const chunk = normalizeNativeUsage(event)
       if (pass > 0) outputToolCalls(chunk, NO_OFFERED_TOOLS)
       const message = chunk.message
       if ((typeof message?.thinking === 'string' && message.thinking.length > 0)
