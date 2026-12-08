@@ -41,7 +41,7 @@ import { joinContextSections, PHOENIX_ORIGIN_IDENTITY, renderCacheFriendlyPrompt
 import type { PromptAssembly } from '@phoenix-ai/dsh-system-prompt'
 import type { Context } from '@phoenix-ai/cordis'
 import { settingsNamespace } from '@phoenix-ai/dsh-settings'
-import { canPreserveLocalConversationHistory, projectRequestHistory } from './request-history.ts'
+import { projectRequestHistory } from './request-history.ts'
 import { tokenInputInventory } from './token-audit.ts'
 import { SystemPrefixObserver } from './cache-prefix.ts'
 import { randomUUID } from 'node:crypto'
@@ -808,13 +808,12 @@ export class ReactLoopAgent implements Agent {
           return false
         }
         signal.throwIfAborted()
-        // Preserve a bounded local text transcript so an ordinary greeting does not
-        // discard the warm prefix. Keep the recorded projection for tool-heavy history.
-        const projectConversation = decision.fastConversation && !canPreserveLocalConversationHistory(
-          [...this.session.deriveMessages(), ...decision.messages],
-          this.session.requestContext()?.provider ?? this.options.provider,
-          FAST_CONVERSATION_HISTORY_MAX_CHARS,
-        )
+        // Local history must reach the capacity-aware adapter intact. A fixed
+        // social-tail projection discards tool receipts and memory before the
+        // adapter can decide whether the full request fits. Cloud behavior stays
+        // unchanged; local pressure recovery still owns the final wire budget.
+        const requestProvider = this.session.requestContext()?.provider ?? this.options.provider
+        const projectConversation = decision.fastConversation && requestProvider !== 'phoenix-local'
         this.session.append('step/start', {
           turn, step,
           ...(projectConversation ? { historyProjection: {
