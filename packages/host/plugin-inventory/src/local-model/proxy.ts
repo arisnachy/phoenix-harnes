@@ -535,6 +535,9 @@ async function forward(
         // A verified first pass may outlive the RAM sample used to admit it.
         // The relay preserves that output if this optional second pass cannot start.
         signal.throwIfAborted()
+        if (manager.snapshot().mode === 'off') {
+          throw new NativeOllamaChatError('Phoenix Local está apagado.', 503, 'phoenix_local_disabled')
+        }
         admission?.assertMemoryAvailable()
         return fetchPinnedLocal(new URL('/api/chat', backendBaseUrl), {
           method: 'POST',

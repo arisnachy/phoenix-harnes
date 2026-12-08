@@ -971,7 +971,10 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     })
   })
 
-  it.each([false, true])('keeps verified output when RAM drops before optional continuation (stream: %s)', async (stream) => {
+  it.each([
+    { stream: false, interruption: 'memory' }, { stream: true, interruption: 'memory' },
+    { stream: false, interruption: 'disabled' }, { stream: true, interruption: 'disabled' },
+  ])('keeps verified output before optional continuation ($interruption, stream: $stream)', async ({ stream, interruption }) => {
     let freeBytes = 1_000_000
     const queue = createInferenceAdmission({
       sampleMemory: () => ({ freeBytes, totalBytes: 2_000_000 }),
@@ -979,11 +982,13 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     })
     const admit = vi.spyOn(localInferenceAdmission, 'acquire').mockImplementation(request => queue.acquire(request))
     let calls = 0
+    let enabled = true
     try {
       const ollama = await serve(async (request, response) => {
         await captureRequest(request)
         calls++
-        freeBytes = 1
+        if (interruption === 'memory') freeBytes = 1
+        else enabled = false
         const chunk = {
           message: { role: 'assistant', content: calls === 1 ? 'Primera parte.' : 'No debió enviarse.' },
           done: true, done_reason: calls === 1 ? 'length' : 'stop',
@@ -992,7 +997,11 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
         response.end(JSON.stringify(chunk) + (stream ? '\n' : ''))
       })
-      const proxy = await startProxy(ollama)
+      const runtime = manager(`http://127.0.0.1:${port(ollama)}/v1`)
+      const initial = runtime.snapshot()
+      runtime.snapshot = () => enabled ? initial : { ...initial, mode: 'off', phase: 'ready' }
+      const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0, ollamaDeadlineMs: 2_000 })
+      servers.push(proxy)
       const result = await fetch(route(proxy), {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-phoenix-local-auto-continue': '1' },
         body: JSON.stringify({ model: 'phoenix-local', stream, max_tokens: 768,
