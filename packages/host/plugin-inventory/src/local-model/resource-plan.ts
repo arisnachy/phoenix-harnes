@@ -193,10 +193,18 @@ export function retainMappedOllamaRunner(tag: string): void {
 /** Return a consistent low-buffer runner configuration for a verified model.
  * @param tag - Exact Ollama tag.
  * @param probing - True only during the guarded initial probe.
- * @returns Native runner options; ordinary models retain their backend defaults.
+ * @returns Native runner options; unselected models retain their backend defaults.
  */
-export function mappedOllamaRunnerOptions(tag: string, probing = false): { use_mmap?: true; num_batch?: number } {
-  return probing || mappedRunnerTags.has(tag) ? { use_mmap: true, num_batch: MAPPED_RECOVERY_BATCH } : {}
+export function mappedOllamaRunnerOptions(tag: string, probing = false): { use_mmap?: true; num_batch?: number; num_thread?: number } {
+  if (probing || mappedRunnerTags.has(tag)) return { use_mmap: true, num_batch: MAPPED_RECOVERY_BATCH }
+  // Explicitly selected CPU profile: Windows Xeon W-2145 / Bonsai 2 4B / Ollama 0.40.21.
+  // Keep the options identical for warmup, calibration and chat. Ollama maps
+  // num_batch to both logical and physical batch on the measured runner.
+  // Do not assume the result applies to a new GPU or another model.
+  if (tag === 'bonsai-2:4b' && process.env['PHOENIX_OLLAMA_BONSAI_CPU_PROFILE'] === '1') {
+    return { num_batch: 64, num_thread: 8 }
+  }
+  return {}
 }
 
 /** Decide when another cold attempt has materially different memory evidence.
