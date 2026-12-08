@@ -1071,6 +1071,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     { stream: false, interruption: 'endpoint' }, { stream: true, interruption: 'endpoint' },
     { stream: false, interruption: 'selection' }, { stream: true, interruption: 'selection' },
     { stream: false, interruption: 'context' }, { stream: true, interruption: 'context' },
+    { stream: false, interruption: 'tag' }, { stream: true, interruption: 'tag' },
   ])('keeps verified output before optional continuation ($interruption, stream: $stream)', async ({ stream, interruption }) => {
     let freeBytes = 1_000_000
     const queue = createInferenceAdmission({
@@ -1103,11 +1104,14 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       const model = getLocalModel('qwen3.5-2b-ollama-q4-k-m')
       if (model?.backend !== 'ollama') throw new Error('Expected an Ollama fixture')
       const runtime = manager(baseUrl)
-      runtime.selectedModelMetadata = () => changed && interruption === 'context'
-        ? { ...model, contextWindow: 2_048 } : model
+      runtime.selectedModelMetadata = () => {
+        if (changed && interruption === 'context') return { ...model, contextWindow: 2_048 }
+        if (changed && interruption === 'tag') return { ...model, ollamaModel: 'synthetic-replacement:latest' }
+        return model
+      }
       const initial = { ...runtime.snapshot(), baseUrl }
       runtime.snapshot = () => {
-        if (!changed || interruption === 'context') return initial
+        if (!changed || interruption === 'context' || interruption === 'tag') return initial
         if (interruption === 'endpoint') return { ...initial, baseUrl: `http://127.0.0.1:${port(replacement)}/v1` }
         if (interruption === 'selection') return { ...initial, selectedModelId: 'gemma-4-e2b-it-q4-0' }
         return { ...initial, mode: interruption === 'disabled' ? 'off' : 'on-demand', phase: 'ready' }

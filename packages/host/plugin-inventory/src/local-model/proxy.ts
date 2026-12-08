@@ -565,11 +565,15 @@ async function forward(
         if (current.baseUrl !== undefined && current.baseUrl !== backendBaseUrl) {
           throw new NativeOllamaChatError('El motor local cambió de endpoint.', 503, 'phoenix_local_endpoint_changed')
         }
+        const currentModel = currentOllamaModel()
+        if (payload['model'] !== currentModel.ollamaModel) {
+          throw new NativeOllamaChatError('Phoenix Local cambió de modelo.', 409, 'phoenix_local_model_mismatch')
+        }
         // A revised context limit also applies to optional passes. Do not
         // resize or clip a continuation fitted to the original request.
         const options = payload['options']
         if (options !== null && typeof options === 'object' && 'num_ctx' in options
-          && typeof options.num_ctx === 'number' && options.num_ctx > currentOllamaModel().contextWindow) {
+          && typeof options.num_ctx === 'number' && options.num_ctx > currentModel.contextWindow) {
           throw new NativeOllamaChatError('Phoenix Local redujo el contexto disponible.', 413, 'local_context_exceeded')
         }
         admission?.assertMemoryAvailable()
