@@ -268,34 +268,48 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     }
   })
 
-  it.each(['gemma-4-e2b-it-q4-0', 'qwen3.5-2b-ollama-q4-k-m'])(
-    'does not dispatch when local inference is switched off during startup (%s)', async (modelId) => {
-      let forwarded = 0
-      const backend = await serve((_request, response) => {
-        forwarded++
-        response.setHeader('content-type', 'application/json')
-        response.end('{"done":true,"message":{"role":"assistant","content":"ok"},"choices":[]}')
-      })
-      const base = `http://127.0.0.1:${port(backend)}/v1`
-      const runtime = manager(base, modelId)
-      const initial = runtime.snapshot()
-      let enabled = true
-      runtime.snapshot = () => enabled ? initial : { ...initial, mode: 'off', phase: 'ready' }
-      runtime.ensureRunning = async () => {
-        enabled = false
-        return base
-      }
-      const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0 })
-      servers.push(proxy)
-      const result = await fetch(route(proxy), {
-        method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(1_000),
-        body: JSON.stringify({ messages: [{ role: 'user', content: 'hola' }] }),
-      })
-      expect(result.status).toBe(503)
-      expect(await result.json()).toMatchObject({ error: { type: 'phoenix_local_disabled' } })
-      expect(forwarded).toBe(0)
-    },
-  )
+  it.each([
+    { modelId: 'gemma-4-e2b-it-q4-0', mode: 'off' },
+    { modelId: 'qwen3.5-2b-ollama-q4-k-m', mode: 'off' },
+    { modelId: 'gemma-4-e2b-it-q4-0', mode: 'on-demand' },
+    { modelId: 'qwen3.5-2b-ollama-q4-k-m', mode: 'on-demand' },
+  ] as const)('does not dispatch after local startup is interrupted ($modelId, $mode)', async ({ modelId, mode }) => {
+    let forwarded = 0
+    const backend = await serve((_request, response) => {
+      forwarded++
+      response.setHeader('content-type', 'application/json')
+      response.end('{"done":true,"message":{"role":"assistant","content":"ok"},"choices":[]}')
+    })
+    const base = `http://127.0.0.1:${port(backend)}/v1`
+    const runtime = manager(base, modelId)
+    const initial = runtime.snapshot()
+    let stopped = false
+    let interrupt = true
+    runtime.snapshot = () => stopped ? { ...initial, mode, phase: 'ready' } : initial
+    runtime.ensureRunning = async () => {
+      stopped = interrupt
+      return base
+    }
+    const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0 })
+    servers.push(proxy)
+    const send = () => fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(1_000),
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'hola' }] }),
+    })
+    const result = await send()
+    expect(result.status).toBe(503)
+    expect(await result.json()).toMatchObject({
+      error: { type: mode === 'off' ? 'phoenix_local_disabled' : 'phoenix_local_not_running' },
+    })
+    expect(forwarded).toBe(0)
+
+    interrupt = false
+    stopped = false
+    const retry = await send()
+    expect(retry.status).toBe(200)
+    await retry.text()
+    expect(forwarded).toBe(1)
+  })
 
   it.each(['/chat/completions', '/responses'])('rechecks a smaller GGUF window after startup for %s', async (suffix) => {
     const model = getLocalModel('gemma-4-e2b-it-q4-0')

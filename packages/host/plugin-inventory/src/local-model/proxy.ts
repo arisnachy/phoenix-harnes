@@ -439,14 +439,23 @@ async function forward(
       }
       releaseInference = manager.acquireInference?.(startedRuntime.selectedModelId)
     }
-    // A completed startup can race with turning the local model off. An
-    // external Ollama service may still be listening; do not send it this turn.
-    if (admission !== undefined && !isStrata && startedRuntime.mode === 'off') {
-      jsonResponse(response, 503, { error: {
-        message: 'Phoenix Local se apagó mientras se iniciaba. Actívalo en Settings para volver a intentarlo.',
-        type: 'phoenix_local_disabled',
-      } })
-      return
+    // Startup can finish just as the user stops or disables the local model.
+    // A user-owned Ollama service can still listen after PHOENIX disconnects.
+    if (admission !== undefined && !isStrata) {
+      if (startedRuntime.mode === 'off') {
+        jsonResponse(response, 503, { error: {
+          message: 'Phoenix Local se apagó mientras se iniciaba. Actívalo en Settings para volver a intentarlo.',
+          type: 'phoenix_local_disabled',
+        } })
+        return
+      }
+      if (startedRuntime.phase !== 'running') {
+        jsonResponse(response, 503, { error: {
+          message: 'Phoenix Local se detuvo durante el arranque. Reintenta con el modelo local seleccionado.',
+          type: 'phoenix_local_not_running',
+        } })
+        return
+      }
     }
     // Managed backends can reopen with a smaller context while the request
     // waits. Read their current limits before dispatching the previously fit turn.
