@@ -6,6 +6,7 @@ import { downloadVerifiedArtifact } from './download.js'
 import { extractArchiveWithTar } from './extract.js'
 import { assertManagedLocalModelPath, type LocalModelPaths } from './paths.js'
 import type { VerifiedLlamaAsset } from './llama-stable-release.js'
+import { candidateExecutableHash } from './llama-candidate-validation.js'
 
 const run = promisify(execFile)
 const GiB = 1024 ** 3
@@ -73,7 +74,8 @@ export async function stageLlamaCandidate(paths: LocalModelPaths, build: string,
     const help = await run(executable, ['--help'], opts)
     const moeFlags = hasMoeCacheFlags(help.stdout + '\n' + help.stderr)
     await writeFile(path.join(unpacked, 'phoenix-candidate.json'), JSON.stringify({
-      build, backend, assets, moeFlags, promoted: false, verifiedAt: new Date().toISOString(),
+      build, backend, assets, moeFlags, executableSha256: await candidateExecutableHash(executable),
+      promoted: false, verifiedAt: new Date().toISOString(),
     }), { flag: 'wx', mode: 0o600 })
     // Never replace any existing runtime directory, even on a concurrent stage.
     try { await rename(unpacked, directory) } catch (error) {

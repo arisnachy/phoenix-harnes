@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import { AttachmentId, ImageVariantId } from '@phoenix-ai/dsh-attachment'
 import type {
   AttachmentStore,
@@ -10,7 +11,7 @@ import type {
 } from '@phoenix-ai/dsh-attachment'
 import { CallId, createMessage, createUserMessage, OFFLOADED_IMAGE_TEXT } from '@phoenix-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, Message } from '@phoenix-ai/dsh-llm'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalRecoveryContext, minimumPhoenixLocalWorkingContext, toPiContext } from '../src/context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalRecoveryContext, minimumPhoenixLocalWorkingContext, recoverPhoenixLocalVirtualHistory, toPiContext } from '../src/context.ts'
 import { toPiAssistant } from '../src/replay.ts'
 
 describe('local recovery window sizing', () => {
@@ -1130,5 +1131,43 @@ describe('Phoenix Local calibrated admission regression', () => {
     for (const ratio of [NaN, Infinity, -1, 0]) {
       expect(fitPhoenixLocalTextTurn(options, 8192, 2048, ratio)).toEqual(baseline)
     }
+  })
+})
+
+describe('automatic local history paging', () => {
+  const old = createUserMessage({ content: [{ type: 'text', text: 'Inventory budget is 5000. ' + 'record '.repeat(2000) }], source: { kind: 'user' } })
+  const answer = createMessage({ role: 'assistant', content: [{ type: 'text', text: 'Budget recorded.' }],
+    source: { kind: 'model', provider: 'phoenix-local', model: 'phoenix-local' } })
+  const current = createUserMessage({ content: [{ type: 'text', text: 'What was the inventory budget?' }], source: { kind: 'user' } })
+  const original: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local', system: 'Always preserve permissions.',
+    messages: [old, answer, current], tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } }] }
+  const fitted = { options: { ...original, messages: [current] }, estimatedTokens: 100, inputBudgetTokens: 1792, compacted: true }
+  const receipt = (document: string) => ({ model: 'fixture', sourceSha256: createHash('sha256').update(document, 'utf8').digest('hex'),
+    coveredCodeUnits: document.length, pages: [{ start: 0, end: document.length }], answer: 'Budget is 5000.' })
+
+  it('pages only omitted text exchanges and keeps system, tools and latest human request intact', async () => {
+    const analyze = vi.fn(async (document: string, question: string) => {
+      expect(document).toContain('Inventory budget is 5000.')
+      expect(document).not.toContain('Always preserve permissions.')
+      expect(document).not.toContain('tool_search')
+      expect(question).toContain('What was the inventory budget?')
+      return receipt(document)
+    })
+    const result = await recoverPhoenixLocalVirtualHistory(original, fitted, 4096, 512, 'fixture', analyze)
+    expect(analyze).toHaveBeenCalledOnce()
+    expect(result.options.system).toBe(original.system)
+    expect(result.options.tools).toBe(original.tools)
+    expect(result.options.messages.at(-1)).toBe(current)
+    expect(JSON.stringify(result.options.messages)).toContain('Budget is 5000.')
+    expect(original.messages).toEqual([old, answer, current])
+  })
+
+  it('rejects partial coverage or the wrong model without admitting invented evidence', async () => {
+    const partial = await recoverPhoenixLocalVirtualHistory(original, fitted, 4096, 512, 'fixture',
+      async document => ({ ...receipt(document), pages: [{ start: 1, end: document.length }] }))
+    expect(partial).toBe(fitted)
+    const wrong = await recoverPhoenixLocalVirtualHistory(original, fitted, 4096, 512, 'fixture',
+      async document => ({ ...receipt(document), model: 'other' }))
+    expect(wrong).toBe(fitted)
   })
 })
