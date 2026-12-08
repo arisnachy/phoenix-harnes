@@ -819,6 +819,12 @@ export interface HardwareInventorySnapshot {
   readonly totalRamBytes: number
   readonly freeRamBytes: number
   readonly gpuNames: readonly string[] | null
+  /** NVIDIA driver readings; null means unavailable, not zero GPUs. */
+  readonly nvidiaGpus?: readonly {
+    readonly index: number
+    readonly totalVramBytes: number
+    readonly freeVramBytes: number
+  }[] | null
   readonly fixedDiskBytes: number | null
   readonly freeDiskBytes: number | null
 }
