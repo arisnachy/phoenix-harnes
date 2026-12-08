@@ -976,7 +976,7 @@ describe('Agent.cancel()', () => {
     ])
     const ctx = await harness(adapter)
     const agent = ctx.agentLoop.create(SessionId('stop-active-form-tool'), { provider: 'mock', model: 'mock' })
-    const toolStarted = Promise.withResolvers<void>()
+    const toolStarted = Promise.withResolvers<undefined>()
     let toolAborted = false
     ctx.tools.register(defineContentToolFixture({
       name: 'fill-form',
