@@ -10,11 +10,12 @@ import path from 'node:path'
 import net from 'node:net'
 import type { LocalModelCatalogEntry, LocalThinkingCapabilities } from './types.js'
 import { createLocalModelPaths } from './paths.js'
+import { findStagedCpuCandidate, probeLlamaCandidate } from './llama-candidate-validation.js'
 import { prepareWindowsVulkan } from './accelerator.js'
 import { planManagedContext } from './context-plan.js'
 import { prepareDflashDraft } from './dflash-draft.js'
 import { resolveLearnedAdapter, rejectLearnedAdapter, resolveLearnedThreads } from './learned-adapter.js'
-import { comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext, parseOllamaResidency, type OllamaDiscoveredModel } from './catalog.js'
+import { getRuntimeManifest, comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext, parseOllamaResidency, type OllamaDiscoveredModel } from './catalog.js'
 import { createLocalModelStateStore } from './state.js'
 import { downloadVerifiedArtifact } from './download.js'
 import { extractArchiveWithTar } from './extract.js'
@@ -673,6 +674,9 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     resolveLearnedThreads,
     rejectLearnedAdapter,
     probeHealth,
+    prepareStagedCpuRuntime: () => process.env['PHOENIX_TRY_STAGED_LLAMA'] === '1'
+      ? findStagedCpuCandidate(paths, getRuntimeManifest(process.platform, process.arch)?.version ?? '') : Promise.resolve(undefined),
+    probeStagedRuntime: probeLlamaCandidate,
     probeOllamaModel: probeInstalledOllamaModel,
     listOllamaModels: listInstalledOllamaModels,
     inspectOllamaModel: inspectSelectedOllamaModel,

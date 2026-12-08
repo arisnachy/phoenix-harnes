@@ -77,6 +77,24 @@ function harness(initial?: Partial<LocalModelPersistentState>) {
 }
 
 describe('LocalModelRuntimeManager', () => {
+  it('quarantines a healthy staged CPU runtime when functional inference fails and preserves the pinned fallback', async () => {
+    const id = 'gemma-4-e2b-it-q4-0'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.prepareStagedCpuRuntime = vi.fn(async () => 'staged-server.exe')
+    dependencies.probeStagedRuntime = vi.fn(async () => false)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    const calls = vi.mocked(dependencies.spawnServer).mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.[0]).toBe('staged-server.exe')
+    expect(calls[1]?.[0]).toContain('b10964')
+    expect(calls[0]?.[1]).toEqual(calls[1]?.[1])
+    expect(manager.snapshot().selectedModelId).toBe(id)
+    await manager.stop()
+    await manager.ensureRunning()
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[2]?.[0]).toContain('b10964')
+    await manager.stop()
+  })
   it('falls back to the base and rejects the promoted adapter after an unhealthy launch', async () => {
     const id = 'gemma-4-e2b-it-q4-0'
     const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
