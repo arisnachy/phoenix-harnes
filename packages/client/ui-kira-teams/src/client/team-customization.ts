@@ -267,6 +267,7 @@ export interface StudioMember {
 export interface StudioTeam {
   title: string
   direction: string
+  themed?: boolean
   members: StudioMember[]
 }
 const STUDIO_KEY = 'studio:collections:v1'
@@ -288,7 +289,7 @@ export function validateStudioTeam(team: StudioTeam): StudioTeam {
     if (member.portrait !== undefined && (member.portrait.type !== 'image/webp' || member.portrait.size === 0 || member.portrait.size > MAX_IMAGE)) throw new Error('Retrato inválido.')
     return { ...member, name, specialty }
   })
-  return { title, direction: team.direction, members }
+  return { title, direction: team.direction, themed: team.themed === true, members }
 }
 /** Read independently saved visual teams from local IndexedDB. */
 export async function readStudioTeams(): Promise<StudioTeam[]> {
