@@ -154,7 +154,11 @@ const VISION_TOKEN_RESERVE = 8192
  * @param budget - Per-request image limits shared across the history.
  * @returns Native user text and optional base64 image payloads.
  */
-function nativeUserContent(value: unknown, model: LocalModelCatalogEntry, budget: { count: number; chars: number }): Record<string, unknown> {
+function nativeUserContent(
+  value: unknown,
+  model: LocalModelCatalogEntry,
+  budget: { count: number; chars: number },
+): Record<string, unknown> {
   if (!Array.isArray(value)) return { content: textOf(value) }
   const parts: string[] = []
   const images: string[] = []
@@ -181,7 +185,7 @@ function nativeUserContent(value: unknown, model: LocalModelCatalogEntry, budget
     const bytes = Buffer.from(encoded, 'base64')
     const signature = mime === 'png' ? bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
       : mime === 'jpeg' ? bytes.subarray(0, 3).toString('hex') === 'ffd8ff'
-      : bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+        : bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP'
     if (!signature || bytes.toString('base64') !== encoded) {
       throw new NativeOllamaChatError('La imagen local no coincide con el formato declarado.', 400, 'invalid_local_image')
     }
@@ -332,14 +336,15 @@ export function toNativeOllamaChat(
     ? Math.min(model.maxTokens, Math.floor(requested))
     : model.maxTokens
   // Carry the fitted request minimum and the admitted model preference through to Ollama.
-  const textMessages = imageBudget.count === 0 ? messages : messages.map(message => {
+  const textMessages = imageBudget.count === 0 ? messages : messages.map((message) => {
     const { images: _images, ...textMessage } = message
     return textMessage
   })
   const promptChars = JSON.stringify(textMessages).length + (nativeTools === undefined ? 0 : JSON.stringify(nativeTools).length)
     + (format === undefined ? 0 : JSON.stringify(format).length)
   const framingReserve = Math.min(4_096, Math.floor(model.contextWindow / 8))
-  const promptReserve = estimateNativePromptTokens(model.ollamaModel, promptChars) + framingReserve + imageBudget.count * VISION_TOKEN_RESERVE
+  const promptReserve = estimateNativePromptTokens(model.ollamaModel, promptChars)
+    + framingReserve + imageBudget.count * VISION_TOKEN_RESERVE
   const nativeMinimum = promptReserve + planningOutput
   const requiredTokens = Math.max(nativeMinimum, Number.isSafeInteger(harnessMinimum) && harnessMinimum > 0 ? harnessMinimum : 0)
   if (requiredTokens > model.contextWindow) {
@@ -419,7 +424,10 @@ export function getNativeLocalMetrics(model: string): Record<string, number> | u
 }
 
 function observeNativeMetrics(request: NativeBridgeRequest, chunk: NativeChatChunk, timing?: {
-  firstNativeEventMs: number | undefined; firstVisibleMs: number | undefined; nativeRequestMs: number; nativePasses: number
+  firstNativeEventMs: number | undefined
+  firstVisibleMs: number | undefined
+  nativeRequestMs: number
+  nativePasses: number
 }): void {
   const model = request.model
   const metrics: Record<string, number> = { observedAtMs: Date.now(),
@@ -705,6 +713,7 @@ export async function relayNativeOllamaChat(
   }
 
   let started = false
+  const hasStarted = (): boolean => started
   let firstNativeEventMs: number | undefined
   let firstVisibleMs: number | undefined
   let firstPass: NativeChatChunk | undefined
@@ -825,7 +834,7 @@ export async function relayNativeOllamaChat(
     totalOutput += terminal.eval_count ?? 0
     const cached = nativeCacheCount(terminal)
     if (cached !== undefined) totalCached = (totalCached ?? 0) + cached
-    if (pass === 0 && !started && !visibleText.trim() && toolCalls.length === 0
+    if (pass === 0 && !hasStarted() && !visibleText.trim() && toolCalls.length === 0
       && !fallbackText.trim() && !downstream.destroyed) {
       onUpstreamActivity?.()
       const retry = await sendContinuation(emptyRecoveryPayload(request))
