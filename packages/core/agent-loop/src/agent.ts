@@ -112,7 +112,7 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
       if (section.name === 'hardness:reality-operating-protocol'
         && section.text.startsWith('<phoenix_reality_operating_protocol>')
         && !has(/reality|environment|calendar|weather|windows|network|quota/iu)) {
-        return { ...section, text: 'Use fresh evidence for time, location, weather, calendar, machine, network, authorization and model/quota decisions; never guess missing facts. Discover phoenix_reality_now or the appropriate authorized read tool when evidence is required. For location, distinguish Host from user, honor consent and accuracy, and never infer a city from timezone. Simulations need no external verification. Use ISO dates and monotonic durations; never repeat successful side effects to repair a display error. Full environment-specific instructions return when the relevant tool is selected.', interpolateVariables: false }
+        return { ...section, text: 'Before answering any factual question or reporting an action, compare material claims with the latest applicable trusted evidence. Fresh scoped observations and actual tool receipts outrank model guesses or old memory. Never contradict a known fact, invent missing facts, or call an unverified action successful. Recompute material numbers and check units; distinguish facts, inference, and unknowns. If evidence conflicts or is missing, use a relevant authorized read tool or state the uncertainty; do not repeat successful writes. Discover phoenix_reality_now or the appropriate authorized read tool when evidence is required. For location, distinguish Host from user, honor consent and accuracy, and never infer a city from timezone. Simulations need no external verification. Use ISO dates and monotonic durations; never repeat successful side effects to repair a display error. Full environment-specific instructions return when the relevant tool is selected.', interpolateVariables: false }
       }
       if (section.name === 'hardness:connector-operating-protocol'
         && section.text.startsWith('<phoenix_connector_protocol>')
@@ -202,7 +202,7 @@ const LOCAL_OVERVIEW_PLAYBOOKS = new Set([
   'agent-loop:first-pass-quality', 'tool:goal', 'tool:ralph', 'tool:jobs',
   'tool:glob', 'tool:edit', 'tool:bash', 'tool:read', 'tool:grep',
   'team:conversation', 'phoenix:windows-proprioception', 'phoenix:finix-companion',
-  'app:web-surface', 'hardness:reality-operating-protocol', 'hardness:connector-operating-protocol',
+  'app:web-surface', 'hardness:connector-operating-protocol',
   'hardness:assistant-mail-protocol', 'hardness:proactivity-protocol', 'hardness:wake-protocol',
   'hardness:capability-operating-protocol', 'hardness:human-presence-protocol',
 ])

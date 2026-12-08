@@ -1806,7 +1806,7 @@ export class RealityContextEngine {
   render(ctx: Context, assembly?: RealityAssemblyContext): string {
     return [
       '<phoenix_reality_context>',
-      'This is a fresh/best-effort machine snapshot. Every field carries its own provenance or an explicit unknown state. Treat stale/unknown fields as unavailable and verify them before environment-sensitive action.',
+      'This is a fresh/best-effort machine snapshot. Every field carries its own provenance or an explicit unknown state. Treat stale/unknown fields as unavailable and verify them before environment-sensitive action. When answering, use the relevant fresh fields as evidence, not as suggestions. Do not contradict them with model guesses or older conversation history; distinguish observed facts, inference and missing values.',
       JSON.stringify(this.snapshot(ctx, new Date(), assembly)),
       '</phoenix_reality_context>',
     ].join('\n')
