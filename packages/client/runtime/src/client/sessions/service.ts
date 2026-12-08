@@ -196,6 +196,10 @@ export class SessionRuntime implements ISessions {
    * resurfaces when its session returns.
    */
   private readonly selection: SnapshotStore<SessionSelection>
+  /** Browser navigation is optional (headless clients retain their tab-local selection). */
+  private readonly browser = typeof window === 'undefined' ? undefined : window
+  private pendingConversation: string | undefined
+  private restoreConversationUrl = false
 
   private readonly scopes = new Map<SessionId, ScopeRecord>()
   /** The provide channel (roster, materialization rules, current projection) — shared with the test runtime's double. */
@@ -235,6 +239,12 @@ export class SessionRuntime implements ISessions {
           storage: 'session',
         },
       })
+    const route = this.readConversationUrl()
+    this.pendingConversation = route ?? undefined
+    this.restoreConversationUrl = route === null
+    // An explicit link wins over a previously selected session in this tab.
+    // Defer resolution until the host has supplied its authorized session list.
+    if (route !== null) this.selection.set({})
     const restored = this.selection.getSnapshot()
     const conversationEvents = rootCtx.get('conversationEvents')
     const conversationViews = rootCtx.get('conversationViews')
@@ -296,6 +306,19 @@ export class SessionRuntime implements ISessions {
         }
       }, 'sessions: conversation registry rebuild')
     }
+    const browser = this.browser
+    if (browser !== undefined) {
+      rootCtx.effect(() => {
+        const navigate = (): void => {
+          this.restoreConversationUrl = false
+          this.pendingConversation = this.readConversationUrl() ?? undefined
+          this.selection.set({})
+          this.manager.clearSelection()
+        }
+        browser.addEventListener('popstate', navigate)
+        return () => { browser.removeEventListener('popstate', navigate) }
+      }, 'sessions: browser navigation')
+    }
     rootCtx.reflect.provide('sessions', this, undefined)
   }
 
@@ -325,7 +348,16 @@ export class SessionRuntime implements ISessions {
     // request. The stage follower intentionally skips unchanged ids, so simply
     // selecting the same sidebar row previously left the chat on its error view.
     const staged = this.watched === id
+    this.pendingConversation = undefined
+    this.restoreConversationUrl = false
     this.manager.select(id)
+    // Catalog-addressed children need their parent's authorization and address;
+    // do not expose a child id as a standalone conversation link.
+    const selected = this.list.getSnapshot()
+    this.writeConversationUrl(
+      selected.currentAddress === undefined && selected.byId[id]?.origin !== 'subagent' ? id : undefined,
+      'push',
+    )
     if (staged) {
       const session = this.scopes.get(id)?.session
       if (session?.getSnapshot().openState === 'error') void session.open()
@@ -337,7 +369,10 @@ export class SessionRuntime implements ISessions {
    * @param address - catalog-derived parent and child ids.
    */
   openSubagent(address: SubagentAddress): void {
+    this.pendingConversation = undefined
+    this.restoreConversationUrl = false
     this.manager.selectSubagent(address)
+    this.writeConversationUrl(undefined, 'push')
   }
 
   /**
@@ -382,8 +417,36 @@ export class SessionRuntime implements ISessions {
     // Explicit user/runtime clears are the only empty-state transition that
     // destroys durable tab-local navigation intent. Transient list gaps must
     // never erase the selection while a page is still hydrating.
+    this.pendingConversation = undefined
+    this.restoreConversationUrl = false
     this.selection.set({})
     this.manager.clearSelection()
+    this.writeConversationUrl(undefined, 'push')
+  }
+
+  /** Read only the session id; other URL parameters and fragments are untouched. */
+  private readConversationUrl(): string | null {
+    return this.browser === undefined
+      ? null
+      : new URL(this.browser.location.href).searchParams.get('conversation')
+  }
+
+  /** Update the URL without navigating the document or restarting the connection. */
+  private writeConversationUrl(id: SessionId | undefined, mode: 'push' | 'replace'): void {
+    const browser = this.browser
+    if (browser === undefined) return
+    const url = new URL(browser.location.href)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return
+    if (id === undefined) url.searchParams.delete('conversation')
+    else url.searchParams.set('conversation', id)
+    if (url.href === browser.location.href) return
+    // History is a convenience, never a prerequisite for opening a session.
+    try {
+      if (mode === 'push') browser.history.pushState(browser.history.state, '', url)
+      else browser.history.replaceState(browser.history.state, '', url)
+    } catch {
+      // Some embedded or restricted browser contexts disallow history writes.
+    }
   }
 
   /**
@@ -499,6 +562,10 @@ export class SessionRuntime implements ISessions {
     const result = await this.manager.delete(sessionId)
     if (result.ok && this.selection.getSnapshot().sessionId === sessionId) {
       this.selection.set({})
+    }
+    if (result.ok && this.readConversationUrl() === sessionId) {
+      this.pendingConversation = undefined
+      this.writeConversationUrl(undefined, 'replace')
     }
     return result
   }
@@ -633,6 +700,17 @@ export class SessionRuntime implements ISessions {
     const {
       items, current, phase, subagentsByParent, jobsBySession, currentAddress,
     } = this.manager.getListSnapshot()
+    // Resolve deep links only against the host's real list, never by minting
+    // a session or treating an arbitrary URL id as a subagent address.
+    if (phase === 'ready' && this.pendingConversation !== undefined) {
+      const target = this.pendingConversation
+      this.pendingConversation = undefined
+      const item = items.find(entry => entry.sessionId === target && entry.origin !== 'subagent')
+      if (item !== undefined && current !== item.sessionId) {
+        this.manager.select(item.sessionId)
+        return // select synchronously publishes the new manager snapshot
+      }
+    }
     const ids: SessionId[] = []
     const byId: Record<SessionId, SessionSummary> = {}
     for (const entry of items) {
@@ -700,6 +778,12 @@ export class SessionRuntime implements ISessions {
         sessionId: current,
         ...(currentAddress === undefined ? {} : { subagentAddress: currentAddress }),
       })
+    }
+    if (this.restoreConversationUrl && phase === 'ready' && current !== undefined) {
+      this.restoreConversationUrl = false
+      if (currentAddress === undefined && byId[current]?.origin !== 'subagent') {
+        this.writeConversationUrl(current, 'replace')
+      }
     }
     this.list.set({ ids, byId, current, phase, subagentsByParent, jobsBySession, currentAddress })
     this.pruneScopes()
