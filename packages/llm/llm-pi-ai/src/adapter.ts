@@ -74,7 +74,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { CODEX_PROVIDER } from './codex-live-catalog.ts'
 import { codexPlatformFallbackModel, isChatGptAccessJwt, isChatGptAccountJwt } from './codex-platform.ts'
 import { applyMondayCodexMembrane, normalizeCodexToolSchemas, recoverRejectedCodexFunctionSchema, scopeCodexToolsForPaint, normalizeOpenAiFunctionToolPayload, surfaceRejectedCodexSchemaEvent, requiresMondayCodexMembrane, requiresObjectRootFunctionSchemas } from './codex-tool-schema.ts'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, recoverPhoenixLocalVirtualHistory, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, measurePhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, recoverPhoenixLocalVirtualHistory, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
 import { toStreamChunks } from './stream.ts'
 import { isNonCodexRecoveryModel } from './provider-recovery.ts'
 
@@ -636,23 +636,24 @@ export class PiAiAdapter extends LlmAdapter {
         // the host reuse the native prompt cache. Negotiate only if the actual
         // request needs more space, fitting projected part of the context,
         // or the Host has not verified enough resident capacity for a cold load.
-        const originalInput = Math.ceil(estimateGenerateOptionsTokens(options) * 4 * (localModel.promptTokensPerChar ?? 1 / 3.5))
+        const originalInput = measurePhoenixLocalTextTurn(options, model.contextWindow, workingOutput, localModel.promptTokensPerChar).estimatedTokens
         const fullMinimum = minimumPhoenixLocalWorkingContext(originalInput, workingOutput, ceiling)
-        const required = workingMinimum !== undefined && workingMinimum <= ceiling
+        const needsWorkingAdmission = workingMinimum !== undefined && workingMinimum <= ceiling
           && (workingMinimum > model.contextWindow
-            || (fitted.compacted && (fullMinimum ?? 0) > model.contextWindow)
             || (localModel.recoveryContextWindow !== undefined && (localModel.residentContextWindow ?? 0) < workingMinimum))
-          ? workingMinimum : undefined
+        const required = fitted.compacted && fullMinimum !== undefined && fullMinimum > model.contextWindow
+          ? fullMinimum : needsWorkingAdmission ? workingMinimum : undefined
         let negotiated = required === undefined ? undefined
           : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
         options.signal?.throwIfAborted()
-        // After verified admission, try one larger allocation for the intact
-        // request. A failed optional expansion cannot erase a fitting budget.
-        if (negotiated !== undefined && negotiated.selectedModelId === localModel.selectedModelId
-          && negotiated.contextNegotiation?.status === 'confirmed'
-          && fullMinimum !== undefined && fullMinimum > negotiated.contextWindow) {
-          const expanded = await this.config.negotiateLocalContext(profile, localModel.selectedModelId, fullMinimum, options.signal)
-          if (expanded?.selectedModelId === localModel.selectedModelId && expanded.contextWindow > negotiated.contextWindow) negotiated = expanded
+        // If the intact request cannot be admitted, recover the viable projected
+        // minimum, including cold residency. Never discard a confirmed allocation.
+        if (required !== undefined && workingMinimum !== undefined && workingMinimum < required
+          && needsWorkingAdmission
+          && (negotiated?.selectedModelId !== localModel.selectedModelId
+            || negotiated.contextNegotiation?.status === 'blocked' || negotiated.contextWindow < workingMinimum)) {
+          const fallback = await this.config.negotiateLocalContext(profile, localModel.selectedModelId, workingMinimum, options.signal)
+          if (fallback?.selectedModelId === localModel.selectedModelId) negotiated = fallback
         }
         options.signal?.throwIfAborted()
         if (negotiated?.selectedModelId === localModel.selectedModelId) localNegotiation = negotiated.contextNegotiation

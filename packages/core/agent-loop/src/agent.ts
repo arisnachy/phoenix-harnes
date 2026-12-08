@@ -165,7 +165,7 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
 function fullLocalHarnessFits(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined, maxTokens: number | undefined,
 ): boolean {
-  if (hasFocusedPublicNavigation(assembly) || contextWindow === undefined || !Number.isFinite(contextWindow) || contextWindow < 32_768) return false
+  if (hasFocusedPublicNavigation(assembly) || contextWindow === undefined || !Number.isFinite(contextWindow) || contextWindow < 4096) return false
   const full = renderCacheFriendlyPrompt(assembly)
   const estimate = Math.ceil(tokenInputInventory(full, assembly.tools, messages).approximateInputTokens * 4 / 3.5)
   const output = Math.min(maxTokens ?? 2_048, Math.floor(contextWindow / 4))
@@ -185,6 +185,10 @@ export function renderAdaptiveLocalHarnessPrompt(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined,
   maxTokens: number | undefined, userText: string, fastConversation: boolean,
 ): string {
+  // A classified social turn can use the existing discovery path without expanding domain playbooks.
+  if (fastConversation && assembly.tools.some(tool => tool.name === 'tool_search')) {
+    return renderLocalHarnessPrompt(assembly, userText, true)
+  }
   if (fullLocalHarnessFits(assembly, messages, contextWindow, maxTokens)) return renderCacheFriendlyPrompt(assembly)
   return renderLocalHarnessPrompt(assembly, userText, fastConversation)
 }
@@ -1118,10 +1122,13 @@ export class ReactLoopAgent implements Agent {
       const capabilityOverview = isLocalCapabilityOverview(incomingUserText.normalize('NFD').replace(/\p{Diacritic}/gu, ''))
       const localContext = preparedCall?.context
       const capacity = localContext?.localToolCapacity
+      // Do not eagerly hydrate all schemas or the full persona for a social turn.
+      // The native gateway remains available; subsequent task steps can expand normally.
+      const deferConversation = fastConversation && tools.some(tool => tool.name === 'tool_search')
       let localToolBudget: { maxTools: number; maxSchemaChars: number } | undefined
       // Only the freshly prepared route may authorize eager presentation. Keep
       // the ordinary deferred assembly if no calibrated profile is available.
-      if (!capabilityOverview && capacity !== undefined && localContext !== undefined && tools.some(tool => tool.name === 'tool_search')) {
+      if (!deferConversation && capacity !== undefined && localContext !== undefined && tools.some(tool => tool.name === 'tool_search')) {
         const inventory = tokenInputInventory(system, [], boundaryMessages)
         const window = localContext.contextWindow
         const output = Math.min(config.maxTokens ?? 2048, Math.max(1, Math.floor(window / 4)))
@@ -1143,7 +1150,7 @@ export class ReactLoopAgent implements Agent {
       }
       // The same authored persona as cloud is preferred when a complete
       // local assembly fits. Scoped tool registration/permissions never change.
-      if (fullLocalHarnessFits(assembly, boundaryMessages, localContext?.contextWindow, config.maxTokens)) {
+      if (!deferConversation && fullLocalHarnessFits(assembly, boundaryMessages, localContext?.contextWindow, config.maxTokens)) {
         const input = {
           ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
           ...(localToolBudget === undefined ? {} : { localToolBudget }),
