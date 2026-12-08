@@ -148,9 +148,9 @@ export interface Config {
   maxParallelToolCalls?: number
   /** Maximum model/tool iterations in one turn; omission defaults to 64. */
   maxStepsPerTurn?: number
-  /** Output-limit continuations per human request (0 disables); default 3. */
+  /** Output-limit continuations per human request (-1 unlimited, 0 disables); default -1. */
   autoContinueMaxSegments?: number
-  /** Provider route IDs eligible for automatic output-limit continuation. */
+  /** Provider route IDs eligible for automatic output-limit continuation; * matches all. */
   autoContinueProviders?: string[]
   /** Agents created or resumed at plugin startup. */
   agents: (AgentOptions & {
@@ -245,7 +245,7 @@ export interface Config {
   maxStepsPerTurn?: AgentLoopConfig['maxStepsPerTurn']
   /** Number of automatic output-limit continuations allowed per human request. */
   autoContinueMaxSegments?: AgentLoopConfig['autoContinueMaxSegments']
-  /** Provider route IDs eligible for automatic output-limit continuation. */
+  /** Provider route IDs eligible for automatic output-limit continuation; * matches all. */
   autoContinueProviders?: AgentLoopConfig['autoContinueProviders']
   /** Allow the same user-requested conversation style as the system prompt. */
   matureConversation?: SystemPromptConfig['matureConversation']
