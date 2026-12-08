@@ -582,6 +582,10 @@ async function forward(
           && typeof options.num_ctx === 'number' && options.num_ctx > currentModel.contextWindow) {
           throw new NativeOllamaChatError('Phoenix Local redujo el contexto disponible.', 413, 'local_context_exceeded')
         }
+        if (options !== null && typeof options === 'object' && 'num_predict' in options
+          && typeof options.num_predict === 'number' && options.num_predict > currentModel.maxTokens) {
+          throw new NativeOllamaChatError('Phoenix Local redujo el límite de salida.', 413, 'local_output_limit_changed')
+        }
         admission?.assertMemoryAvailable()
         return fetchPinnedLocal(new URL('/api/chat', backendBaseUrl), {
           method: 'POST',

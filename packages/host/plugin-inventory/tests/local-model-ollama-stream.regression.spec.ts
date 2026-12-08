@@ -1073,6 +1073,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     { stream: false, interruption: 'context' }, { stream: true, interruption: 'context' },
     { stream: false, interruption: 'tag' }, { stream: true, interruption: 'tag' },
     { stream: false, interruption: 'thinking' }, { stream: true, interruption: 'thinking' },
+    { stream: false, interruption: 'output' }, { stream: true, interruption: 'output' },
   ])('keeps verified output before optional continuation ($interruption, stream: $stream)', async ({ stream, interruption }) => {
     let freeBytes = 1_000_000
     const queue = createInferenceAdmission({
@@ -1108,11 +1109,12 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       runtime.selectedModelMetadata = () => {
         if (changed && interruption === 'context') return { ...model, contextWindow: 2_048 }
         if (changed && interruption === 'tag') return { ...model, ollamaModel: 'synthetic-replacement:latest' }
+        if (changed && interruption === 'output') return { ...model, maxTokens: 512 }
         return model
       }
       const initial = { ...runtime.snapshot(), baseUrl }
       runtime.snapshot = () => {
-        if (!changed || interruption === 'context' || interruption === 'tag') return initial
+        if (!changed || interruption === 'context' || interruption === 'tag' || interruption === 'output') return initial
         if (interruption === 'endpoint') return { ...initial, baseUrl: `http://127.0.0.1:${port(replacement)}/v1` }
         if (interruption === 'selection') return { ...initial, selectedModelId: 'gemma-4-e2b-it-q4-0' }
         if (interruption === 'thinking') return { ...initial, thinking: true }
