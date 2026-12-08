@@ -517,6 +517,29 @@ describe('Phoenix Local universal discovery', () => {
     expect(hidden.isError).toBe(true)
   })
 
+  it('retains cloud code transport and SDK on full measured local admission in both mode', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(ToolRuntime, { mode: 'both', mcpToolLazyThreshold: 1 })
+    await ctx.plugin(TestCodeRuntime)
+    const local = await addAgent(ctx, 'local-full-both')
+    Object.assign(local, { options: { provider: 'phoenix-local' } })
+    const cloud = await addAgent(ctx, 'cloud-full-both')
+    ctx.tools.register(tool('file_read', 'Read a file'))
+    ctx.tools.register(tool('spreadsheet_edit', 'Edit cells'))
+    const cloudAssembly = await ctx.systemPrompt.assemble({ scope: cloud })
+    const full = await ctx.systemPrompt.assemble({ scope: local, requestProvider: 'phoenix-local',
+      localToolBudget: { maxTools: 16, maxSchemaChars: 20000 } })
+    expect(full.tools.map(item => item.name)).toEqual(expect.arrayContaining(cloudAssembly.tools.map(item => item.name)))
+    const sdk = full.sections.find(section => section.name === 'tools:sdk')?.text
+    expect(sdk).toContain('file_read:')
+    expect(sdk).toContain('spreadsheet_edit:')
+    const constrained = await ctx.systemPrompt.assemble({ scope: local, requestProvider: 'phoenix-local' })
+    expect(constrained.tools.map(item => item.name)).not.toContain('run_code')
+    expect(constrained.sections.find(section => section.name === 'tools:sdk')?.text).toBe('')
+  })
+
   it('discovers native tools and executes them without exposing the full catalog to local models', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })
