@@ -1,5 +1,18 @@
 /** Dedicated copy for Phoenix Local inside Settings → Models. */
 export const localEn = {
+  hardwarePerformance: "Last recorded Ollama pass",
+  hardwarePerformanceHint: "Historical native counters for the selected model tag, not a fresh benchmark or evidence of improvement. Missing counters remain unknown.",
+  hardwareFirstVisible: "First visible response",
+  hardwareDecodeRate: "Native generation rate",
+  hardwareLoad: "Model load",
+  hardwarePrefill: "Prompt processing",
+  hardwareCached: "Cached input",
+  hardwareInput: "Total input",
+  hardwareSamples: "Calibration samples",
+  hardwareSampleContext: "Context (tokens)",
+  hardwareSampleMemory: "Resident memory",
+  hardwareSampleVram: "Resident VRAM",
+  hardwareSampleFreeRam: "Free RAM",
   hardwareNav: "Hardware & optimization",
   hardwareIntro: "Read-only Host inventory and observed model calibration.",
   hardwareInventory: "Hardware inventory",
@@ -178,6 +191,19 @@ export type PhoenixLocalKey = keyof typeof localEn
 
 /** Spanish copy for Phoenix Local settings. */
 export const localEs: { [Key in PhoenixLocalKey]: string } = {
+  hardwarePerformance: "Última ejecución registrada de Ollama",
+  hardwarePerformanceHint: "Contadores históricos del modelo seleccionado; no son un benchmark nuevo ni evidencia de mejora. Los contadores ausentes quedan sin verificar.",
+  hardwareFirstVisible: "Primera respuesta visible",
+  hardwareDecodeRate: "Velocidad de generación nativa",
+  hardwareLoad: "Carga del modelo",
+  hardwarePrefill: "Procesamiento de entrada",
+  hardwareCached: "Entrada reutilizada",
+  hardwareInput: "Entrada total",
+  hardwareSamples: "Muestras de calibración",
+  hardwareSampleContext: "Contexto (tokens)",
+  hardwareSampleMemory: "Memoria residente",
+  hardwareSampleVram: "VRAM residente",
+  hardwareSampleFreeRam: "RAM libre",
   hardwareNav: "Hardware y optimización",
   hardwareIntro: "Inventario del Host y calibración observada. Solo lectura.",
   hardwareInventory: "Inventario de hardware",
@@ -353,6 +379,19 @@ export const localEs: { [Key in PhoenixLocalKey]: string } = {
 
 /** Simplified Chinese copy for Phoenix Local settings. */
 export const localZh: { [Key in PhoenixLocalKey]: string } = {
+  hardwarePerformance: "最近记录的 Ollama 推理",
+  hardwarePerformanceHint: "选定模型标签的历史原生计数，不代表新基准测试或性能提升。缺失数据保持未知。",
+  hardwareFirstVisible: "首次可见响应",
+  hardwareDecodeRate: "原生生成速率",
+  hardwareLoad: "模型加载",
+  hardwarePrefill: "提示词处理",
+  hardwareCached: "缓存输入",
+  hardwareInput: "总输入",
+  hardwareSamples: "校准样本",
+  hardwareSampleContext: "上下文（词元）",
+  hardwareSampleMemory: "驻留内存",
+  hardwareSampleVram: "驻留显存",
+  hardwareSampleFreeRam: "可用内存",
   hardwareNav: "硬件与优化",
   hardwareIntro: "只读 Host 清单与实测模型校准。",
   hardwareInventory: "硬件清单",
