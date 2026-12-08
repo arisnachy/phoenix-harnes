@@ -212,14 +212,16 @@ function fullLocalHarnessFits(
  * @param maxTokens - Prepared output budget.
  * @param userText - Current user request.
  * @param fastConversation - Lightweight conversation classification.
+ * @param preferResidentFull - Verified resident capacity can fit the complete scoped assembly.
  * @returns Full or compact prompt without modifying the prepared call.
  */
 export function renderAdaptiveLocalHarnessPrompt(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined,
-  maxTokens: number | undefined, userText: string, fastConversation: boolean,
+  maxTokens: number | undefined, userText: string, fastConversation: boolean, preferResidentFull = false,
 ): string {
-  // A classified social turn can use the existing discovery path without expanding domain playbooks.
-  if (fastConversation && assembly.tools.some(tool => tool.name === 'tool_search')) {
+  // Cold social turns retain deferred discovery. A verified fitting warm
+  // assembly need not change its cognitive prefix merely because intent changed.
+  if (fastConversation && !preferResidentFull && assembly.tools.some(tool => tool.name === 'tool_search')) {
     return renderLocalHarnessPrompt(assembly, userText, true)
   }
   if (fullLocalHarnessFits(assembly, messages, contextWindow, maxTokens)) return renderResidentLocalPrompt(assembly)
@@ -1179,9 +1181,13 @@ export class ReactLoopAgent implements Agent {
       const localContext = preparedCall?.context
       const capacity = localContext?.localToolCapacity
       const presentationWindow = localPresentationWindow(localContext, tools.some(tool => tool.name === 'tool_search'))
-      // Do not eagerly hydrate all schemas or the full persona for a social turn.
-      // The native gateway remains available; subsequent task steps can expand normally.
-      const deferConversation = fastConversation && tools.some(tool => tool.name === 'tool_search')
+      // Keep the same complete scoped presentation on fitting warm social and
+      // task turns. Never use a logical capacity claim as proof of residency.
+      const resident = localContext?.residentContextWindow
+      const preferResidentFull = resident !== undefined && Number.isSafeInteger(resident) && resident >= 4096
+        && presentationWindow !== undefined && presentationWindow <= resident
+        && fullLocalHarnessFits(assembly, boundaryMessages, presentationWindow, config.maxTokens)
+      const deferConversation = fastConversation && !preferResidentFull && tools.some(tool => tool.name === 'tool_search')
       let localToolBudget: { maxTools: number; maxSchemaChars: number } | undefined
       // Only the freshly prepared route may authorize eager presentation. Keep
       // the ordinary deferred assembly if no calibrated profile is available.
@@ -1231,7 +1237,7 @@ export class ReactLoopAgent implements Agent {
         assembly = { ...assembly, tools }
       }
       system = renderAdaptiveLocalHarnessPrompt(assembly, boundaryMessages, presentationWindow,
-        config.maxTokens, incomingUserText, fastConversation)
+        config.maxTokens, incomingUserText, fastConversation, preferResidentFull)
       const locale = this.loopCtx.get('settings')?.get(settingsNamespace('locale'))
       const preference = typeof locale === 'object' && locale !== null && 'preference' in locale ? locale.preference : undefined
       const language = preference === 'es' ? 'Spanish (Español)' : preference === 'en' ? 'English' : preference === 'zh' ? 'Chinese (中文)' : undefined
