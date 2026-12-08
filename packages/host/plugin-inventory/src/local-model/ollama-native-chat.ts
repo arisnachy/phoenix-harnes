@@ -125,6 +125,22 @@ function textOf(value: unknown): string {
   return parts.join('\n')
 }
 
+/** Map an explicit OpenAI structured output request to Ollama's native format.
+ * @param value - Untrusted response_format from the local request.
+ * @returns Native JSON constraint, or undefined for ordinary text.
+ */
+function nativeResponseFormat(value: unknown): 'json' | Record<string, unknown> | undefined {
+  if (value === undefined) return undefined
+  const format = record(value)
+  if (format?.['type'] === 'text') return undefined
+  if (format?.['type'] === 'json_object') return 'json'
+  if (format?.['type'] === 'json_schema') {
+    const schema = record(record(format['json_schema'])?.['schema'])
+    if (schema !== undefined && Object.keys(schema).length > 0 && JSON.stringify(schema).length <= 32_768) return schema
+  }
+  throw new NativeOllamaChatError('Formato de respuesta estructurada inválido o no admitido.', 400, 'invalid_response_format')
+}
+
 function toolCallsOf(value: unknown): Array<Record<string, unknown>> {
   if (value === undefined || value === null) return []
   if (!Array.isArray(value)) {
@@ -176,6 +192,7 @@ export function toNativeOllamaChat(
   if (request === undefined || !Array.isArray(request['messages'])) {
     throw new NativeOllamaChatError('Se requiere una lista de mensajes.', 400, 'invalid_request')
   }
+  const responseFormat = nativeResponseFormat(request['response_format'])
   const offeredTools = request['tools']
   const toolChoice = request['tool_choice']
   const toolsForbidden = toolChoice === 'none'
@@ -194,6 +211,10 @@ export function toNativeOllamaChat(
     && Array.isArray(offeredTools) && offeredTools.length > 0 && toolFallback === undefined) {
     throw new NativeOllamaChatError('Ningún esquema de herramienta ofrecido admite la ruta JSON estructurada.', 400, 'tool_fallback_schema_unsupported')
   }
+  if (responseFormat !== undefined && Array.isArray(offeredTools) && offeredTools.length > 0 && !toolsForbidden) {
+    throw new NativeOllamaChatError('Formato estructurado y herramientas simultáneas no admitidos en esta ruta local.', 400, 'response_format_tool_conflict')
+  }
+  const format = toolFallback?.format ?? responseFormat
   const toolIds = new Map<string, string>()
   const messages: Array<Record<string, unknown>> = []
   for (const item of request['messages']) {
@@ -251,6 +272,7 @@ export function toNativeOllamaChat(
     : model.maxTokens
   // Carry the fitted request minimum and the admitted model preference through to Ollama.
   const promptChars = JSON.stringify(messages).length + (nativeTools === undefined ? 0 : JSON.stringify(nativeTools).length)
+    + (format === undefined ? 0 : JSON.stringify(format).length)
   const framingReserve = Math.min(4_096, Math.floor(model.contextWindow / 8))
   const nativeMinimum = estimateNativePromptTokens(model.ollamaModel, promptChars) + outputTokens + framingReserve
   const requiredTokens = Math.max(nativeMinimum, Number.isSafeInteger(harnessMinimum) && harnessMinimum > 0 ? harnessMinimum : 0)
@@ -275,14 +297,14 @@ export function toNativeOllamaChat(
   return {
     model: model.ollamaModel,
     stream,
-    allowContinuation,
+    allowContinuation: allowContinuation && responseFormat === undefined,
     promptChars,
     ...(toolFallback === undefined ? {} : { toolFallback }),
     payload: {
       model: model.ollamaModel,
       messages,
       ...(nativeTools === undefined ? {} : { tools: nativeTools }),
-      ...(toolFallback === undefined ? {} : { format: toolFallback.format }),
+      ...(format === undefined ? {} : { format }),
       stream,
       ...(thinking === null ? {} : { think: thinking }),
       options,

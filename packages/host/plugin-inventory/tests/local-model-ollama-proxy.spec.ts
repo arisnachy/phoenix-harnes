@@ -123,3 +123,35 @@ it('calibrates native admission per exact tag using only real numeric usage', ()
   observeNativePromptTokens(tag, 10, 1)
   expect(estimateNativePromptTokens(tag, 3500)).toBeGreaterThanOrEqual(2300)
 })
+
+describe('native Ollama structured output', () => {
+  it('preserves explicit JSON constraints without changing normal text requests', () => {
+    if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
+    const model = { ...qwen, contextWindow: 32768, maxTokens: 2048 }
+    const messages = [{ role: 'user', content: 'Return JSON' }]
+    const request = (response_format?: unknown) => encode({ messages, response_format })
+    expect(toNativeOllamaChat(request(), model, true).payload).not.toHaveProperty('format')
+    expect(toNativeOllamaChat(request({ type: 'text' }), model, true).allowContinuation).toBe(true)
+    const json = toNativeOllamaChat(request({ type: 'json_object' }), model, true)
+    expect(json.payload.format).toBe('json')
+    expect(json.allowContinuation).toBe(false)
+    const schema = { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] }
+    const constrained = toNativeOllamaChat(request({ type: 'json_schema', json_schema: { name: 'answer', schema } }), model, true)
+    expect(constrained.payload.format).toEqual(schema)
+    expect(constrained.allowContinuation).toBe(false)
+    expect(constrained.promptChars).toBeGreaterThan(json.promptChars)
+  })
+  it('rejects malformed, oversized, or competing format constraints instead of silently ignoring them', () => {
+    if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
+    const model = { ...qwen, contextWindow: 32768, maxTokens: 2048, capabilities: ['completion'] }
+    const messages = [{ role: 'user', content: 'Return JSON' }]
+    for (const response_format of [null, { type: 'unknown' }, { type: 'json_schema' },
+      { type: 'json_schema', json_schema: { schema: {} } },
+      { type: 'json_schema', json_schema: { schema: { description: 'x'.repeat(33_000) } } }]) {
+      expect(() => toNativeOllamaChat(encode({ messages, response_format }), model)).toThrow(/Formato/)
+    }
+    const tools = [{ type: 'function', function: { name: 'example', parameters: { type: 'object', properties: {} } } }]
+    expect(() => toNativeOllamaChat(encode({ messages, tools, response_format: { type: 'json_object' } }), model)).toThrow()
+    expect(toNativeOllamaChat(encode({ messages, tools, tool_choice: 'none', response_format: { type: 'json_object' } }), model).payload.format).toBe('json')
+  })
+})
