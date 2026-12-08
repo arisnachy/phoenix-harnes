@@ -1324,7 +1324,7 @@ describe('local capability prompt hydration', () => {
     expect(wide).toContain('Preserve approval.')
     expect(wide).toContain('full SDK '.repeat(500))
     expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 8_192, 2048, 'realiza una investigación', false)).not.toContain('full SDK '.repeat(500))
-    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).toContain('full SDK '.repeat(500))
+    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).not.toContain('full SDK '.repeat(500))
     const social = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'hola', true)
     expect(social).toContain('External writes require approval; preserve this custom policy.')
     expect(social).toContain('tool_search')
