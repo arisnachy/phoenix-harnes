@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { SessionId } from '@phoenix-ai/dsh-session'
 import { COMPANION_LOCAL_MODEL, companionAvailableTools, COMPANION_LOCAL_PERSONA, companionGreeting, companionFailure, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionCompilePlan, companionEngineReceipts, companionEngineSummary, companionOperationalChecks, companionOperationalEngine, type CompanionOperationalResult } from './companion-local-policy.ts'
 import { latestFinixObservation } from './companion-resident.ts'
 import { AttentionStore, parseAttentionReceipt } from './proactivity-attention-store.ts'
@@ -776,7 +777,11 @@ function installProactivityRpc(connection: HostConnectionHandle,
       }
       if (endpoint === 'finix-output') {
         const sessionId = parseFinixFeedScope(input)
-        if (sessionId !== undefined && isDedicatedSession?.(sessionId)) return rpcFailure('Finix conversation not found')
+        if (sessionId !== undefined && isDedicatedSession?.(sessionId)) {
+          return { ok: false, error: {
+            code: 'session-not-found', message: 'Finix conversation not found', details: { sessionId: SessionId(sessionId) },
+          } }
+        }
         const scoped = tasks.filter(task => task.executionPolicy === 'companion-resident'
           || (sessionId !== undefined && task.executionPolicy === 'companion-local' && task.targetAgentId === sessionId))
         const observed = latestFinixObservation(scoped)

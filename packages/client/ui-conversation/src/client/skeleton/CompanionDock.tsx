@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { speakFinixPreview } from '../voice.ts'
 import { readCompanionName, saveCompanionName } from './companion-name.ts'
-import type { FinixOutput } from '../input/finix-channel.ts'
+import { FinixFeedUnavailableError, type FinixOutput } from '../input/finix-channel.ts'
 import type { ProactivityAttentionItem } from '../contract/slots.ts'
 import { MarkdownText } from '@phoenix-ai/dsh-client-ui-primitives'
 import { LivingMascot, type MascotPose } from '../chat/LivingMascot.tsx'
@@ -232,7 +232,8 @@ export function CompanionDock({
       } catch (cause) {
         if (!controller.signal.aborted) {
           const error = cause instanceof Error ? cause.message : String(cause)
-          setOutput(previous => previous !== undefined && previous.session === composerSession
+          setOutput(previous => !(cause instanceof FinixFeedUnavailableError)
+            && previous !== undefined && previous.session === composerSession
             ? { ...previous, error }
             : { session: composerSession, rows: EMPTY_FINIX_OUTPUT, loaded: false, error })
         }

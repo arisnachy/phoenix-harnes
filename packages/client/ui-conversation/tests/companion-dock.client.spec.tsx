@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { parseFinixOutput, type FinixOutput } from '../src/client/input/finix-channel.ts'
+import { loadFinixOutput, parseFinixOutput, type FinixOutput } from '../src/client/input/finix-channel.ts'
 import { CompanionDock } from '../src/client/skeleton/CompanionDock.tsx'
 import { configureVoiceAssistantRemote } from '../src/client/voice.ts'
 afterEach(cleanup)
@@ -621,6 +621,21 @@ it('does not send a pending Kokoro preview when the Finix feed loses its Host', 
   } finally {
     dispose()
   }
+})
+
+it('hides cached output when the Host says the conversation is no longer available', async () => {
+  const show = async () => [{ id: 'revoked-output', title: 'Nota', status: 'completed',
+    recentHistory: [{ status: 'completed', summary: 'Resultado sintético anterior.' }] }]
+  const call = vi.fn(async () => ({ ok: false, error: { code: 'session-not-found', message: 'Finix conversation not found' } }))
+  const connection = { rpc: { call } } as unknown as Parameters<typeof loadFinixOutput>[0]
+  const denied = (signal: AbortSignal) => loadFinixOutput(connection, signal, 'revoked-session')
+  const toggle = vi.fn()
+  const view = render(<CompanionDock open composerSession="revoked-session" onToggle={toggle} loadOutput={show} />)
+  expect(await view.findByText('Resultado sintético anterior.')).toBeTruthy()
+  view.rerender(<CompanionDock open composerSession="revoked-session" onToggle={toggle} loadOutput={denied} />)
+  expect(await view.findByRole('status')).toBeTruthy()
+  expect(view.queryByText('Resultado sintético anterior.')).toBeNull()
+  expect(view.queryByRole('button', { name: 'Escuchar extracto con Kokoro' })).toBeNull()
 })
 
 it('shows a distinct delivered occurrence even when both runs share a finish timestamp', async () => {

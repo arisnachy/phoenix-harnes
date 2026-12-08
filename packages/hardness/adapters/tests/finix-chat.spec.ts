@@ -796,7 +796,9 @@ it('keeps private-space tasks out of the old Finix feed and does not accept a re
   const stop = installProactivityRuntime(ctx, engine, 3_600_000, undefined, undefined, undefined, id => id === reserved)
   try {
     expect(await dispatch('finix-chat', { sessionId: reserved, instruction: 'Fixture second private task' })).toMatchObject({ ok: false })
-    expect(await dispatch('finix-output', { sessionId: reserved })).toMatchObject({ ok: false })
+    expect(await dispatch('finix-output', { sessionId: reserved })).toMatchObject({
+      ok: false, error: { code: 'session-not-found', details: { sessionId: reserved } },
+    })
     expect(await dispatch('run-now', { id: hidden.id })).toMatchObject({ ok: false })
     expect(await dispatch('list', {})).toMatchObject({ ok: true, value: [{ id: visible.id }] })
     expect(await dispatch('finix-output', { sessionId: ordinary })).toMatchObject({ ok: true, value: [{ id: visible.id }] })

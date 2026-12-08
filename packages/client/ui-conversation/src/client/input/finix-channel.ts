@@ -123,6 +123,9 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
     }
   }).reverse()
 }
+/** The Host no longer permits the requested conversation in this feed. */
+export class FinixFeedUnavailableError extends Error {}
+
 /** Fetch the companion feed.
  * @param connection - Host connection.
  * @param signal - Cancellation signal.
@@ -134,7 +137,10 @@ export async function loadFinixOutput(
 ): Promise<readonly FinixOutput[]> {
   if (!connection?.rpc) throw new Error('Host de PHOENIX desconectado')
   const result = await connection.rpc.call('/phoenix-tasks', 'finix-output', sessionId === undefined ? {} : { sessionId }, signal)
-  if (!result.ok) throw new Error(result.error.message)
+  if (!result.ok) {
+    if (result.error.code === 'session-not-found') throw new FinixFeedUnavailableError(result.error.message)
+    throw new Error(result.error.message)
+  }
   return parseFinixOutput(result.value)
 }
 
