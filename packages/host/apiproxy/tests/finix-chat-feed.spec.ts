@@ -76,7 +76,9 @@ it('redacts failures and distinguishes partial, unanswered, running and mixed tu
 it('caps rows, aggregate text and in-progress output', () => {
   const session = Session.create(SessionId('synthetic-finix-feed-bounds'))
   const pending = Array.from({ length: 50 }, (_, i) => prompt(String(i)))
-  expect(projectFinixChatFeed(session, pending)).toMatchObject({ truncated: true, rows: pending.slice(-40).map(message => ({ id: message.id })) })
+  expect(projectFinixChatFeed(session, pending)).toMatchObject({
+    truncated: true, rows: pending.slice(-40).map(message => ({ id: message.id })),
+  })
   const oversized = Array.from({ length: 10 }, () => prompt('x'.repeat(6000)))
   const view = projectFinixChatFeed(session, oversized)
   expect(view.truncated).toBe(true)
@@ -86,4 +88,20 @@ it('caps rows, aggregate text and in-progress output', () => {
   response(session, 1, 'y'.repeat(7000))
   const live = projectFinixChatFeed(session, [])
   expect(live).toMatchObject({ truncated: true, rows: [{ status: 'running', answer: 'y'.repeat(6000) }] })
+})
+
+it('keeps whole characters when clipping a local response at the feed limit', () => {
+  const session = Session.create(SessionId('synthetic-finix-feed-unicode'))
+  const split = enter(session, 1, 'Recorte de prueba')
+  const prefix = 'a'.repeat(5999)
+  response(session, 1, prefix + '🙂')
+  session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  const fits = enter(session, 2, 'Carácter que sí cabe')
+  const full = 'b'.repeat(5998) + '🙂'
+  response(session, 2, full)
+  session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+  expect(projectFinixChatFeed(session, [])).toEqual({ truncated: true, rows: [
+    { id: split.id, text: 'Recorte de prueba', status: 'completed', answer: prefix },
+    { id: fits.id, text: 'Carácter que sí cabe', status: 'completed', answer: full },
+  ] })
 })

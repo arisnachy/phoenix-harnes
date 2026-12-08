@@ -91,7 +91,15 @@ export function projectFinixChatFeed(
           if (block.type !== 'text' || block.text === '') continue
           const separator = active.answer === '' ? '' : '\n'
           const room = MAX_TEXT - active.answer.length - separator.length
-          if (room > 0) active.answer += separator + block.text.slice(0, room)
+          if (room > 0) {
+            // Keep the wire cap in UTF-16 units without leaving half an emoji
+            // (or any supplementary character) at the display or voice boundary.
+            const last = block.text.charCodeAt(room - 1)
+            const next = block.text.charCodeAt(room)
+            const splitsPair = last >= 0xD800 && last <= 0xDBFF && next >= 0xDC00 && next <= 0xDFFF
+            const retained = block.text.slice(0, splitsPair ? room - 1 : room)
+            if (retained !== '') active.answer += separator + retained
+          }
           active.clipped ||= block.text.length > room
         }
       }
