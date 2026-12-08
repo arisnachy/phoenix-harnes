@@ -170,6 +170,9 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(result.status).toBe(200)
     expect(result.headers.get('content-type')).toContain('text/event-stream')
     expect(result.headers.get('x-phoenix-local-backend')).toBe('ollama-native')
+    const firstVisibleHeader = result.headers.get('x-phoenix-local-first-visible-ms')
+    expect(firstVisibleHeader).not.toBeNull()
+    expect(Number(firstVisibleHeader)).toBeGreaterThanOrEqual(0)
     const sse = await result.text()
     expect(sse).toContain('¡Hola!')
     expect(sse).toContain('data: [DONE]')
@@ -186,13 +189,18 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       headers: { authorization: 'Bearer phoenix-local' },
     })
     expect(metadata.status).toBe(200)
-    expect(await metadata.json()).toMatchObject({
+    const measured = await metadata.json() as { lastNativePass: Record<string, number> }
+    expect(measured).toMatchObject({
       lastNativePass: {
+        firstNativeEventMs: expect.any(Number), firstVisibleMs: Number(firstVisibleHeader),
+        nativeRequestMs: expect.any(Number), nativePasses: 1,
         inputTokens: 18, outputTokens: 5, cachedPromptTokens: 12,
         loadMs: 10, prefillMs: 40, decodeMs: 200, totalMs: 250,
         decodeTokensPerSecond: 25,
       },
     })
+    expect(measured.lastNativePass.firstNativeEventMs).toBeLessThanOrEqual(Number(firstVisibleHeader))
+    expect(measured.lastNativePass.nativeRequestMs).toBeGreaterThanOrEqual(Number(firstVisibleHeader))
   })
 
   it('translates a nonstreaming native reply into a complete OpenAI response', async () => {
