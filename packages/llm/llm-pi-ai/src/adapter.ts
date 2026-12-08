@@ -428,6 +428,7 @@ export class PiAiAdapter extends LlmAdapter {
       name: resolvedModel.name,
       inputModalities: [...resolvedModel.input],
       context: { contextWindow: localModel?.contextWindow ?? resolvedModel.contextWindow,
+        ...(localModel?.residentContextWindow === undefined ? {} : { residentContextWindow: localModel.residentContextWindow }),
         ...(localModel?.localToolCapacity === undefined ? {} : { localToolCapacity: localModel.localToolCapacity }) },
       ...configuredMaxTokens === undefined ? {} : { defaultMaxTokens: configuredMaxTokens },
       ...liveReasoning === undefined
