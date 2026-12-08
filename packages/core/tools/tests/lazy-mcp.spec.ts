@@ -10,7 +10,7 @@ import type { CodeRunRequest, CodeRunResult } from '@phoenix-ai/dsh-code-runtime
 import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
 import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
 import ToolRuntime, { type ToolDefinition } from '@phoenix-ai/dsh-tools'
-import { parsePublicReading } from '../src/public-navigation.ts'
+import { parsePublicNavigation, parsePublicReading } from '../src/public-navigation.ts'
 
 const signal = new AbortController().signal
 
@@ -670,10 +670,21 @@ describe('PHOENIX Local capability-aware discovery', () => {
 })
 
 describe('PHOENIX Local public-navigation focus', () => {
-  const knownRequests = ['puedes navegar a listin diario', 'entra a listin giario']
-  it.each(knownRequests)('opens a known URL without a local LLM adapter for %s', async (request) => {
+  it('recognizes exact YouTube navigation without collapsing compound requests', () => {
+    expect(parsePublicNavigation('Open YouTube')).toEqual({ url: 'https://www.youtube.com/', language: 'en' })
+    expect(parsePublicNavigation('entra a YouTube y busca música')).toBeUndefined()
+    expect(parsePublicNavigation('abre YouTube Studio')).toBeUndefined()
+    expect(parsePublicNavigation('entra a YouTube y sube un video')).toBeUndefined()
+  })
+
+  const knownRequests = [
+    ['puedes navegar a listin diario', 'https://listindiario.com/'],
+    ['entra a listin giario', 'https://listindiario.com/'],
+    ['entra a youtube', 'https://www.youtube.com/'],
+    ['entra en YouTube', 'https://www.youtube.com/'],
+  ] as const
+  it.each(knownRequests)('opens a known URL without a local LLM adapter for %s', async (request, requestedUrl) => {
     const navigateName = 'mcp__phoenix_browser__navigate'
-    const requestedUrl = 'https://listindiario.com/'
     const ctx = await mountAgentLoop()
     const calls: string[] = []
     const agent = ctx.agentLoop.create(SessionId('known-public-navigation-direct'), {
@@ -685,7 +696,7 @@ describe('PHOENIX Local public-navigation focus', () => {
       parameters: { type: 'object', properties: { url: { type: 'string' } } },
       execute: (args) => {
         const url = typeof args === 'object' && args !== null && 'url' in args ? args.url : undefined
-        if (url !== requestedUrl) throw new Error('unexpected browser URL')
+        if (typeof url !== 'string' || url !== requestedUrl) throw new Error('unexpected browser URL')
         calls.push(url)
         const timeText = 'Current time: 12:00 PM'
         agent.inject(createUserMessage({
@@ -711,7 +722,7 @@ describe('PHOENIX Local public-navigation focus', () => {
         .toMatchObject({ type: 'tool-result', isError: false })
       const final = agent.session.events.findLast(event => event.type === 'assistant/message')
       expect(final?.type === 'assistant/message' && final.data.message.content).toEqual([{
-        type: 'text', text: 'Abrí la página en el navegador y confirmé que cargó. <https://listindiario.com/>',
+        type: 'text', text: 'Abrí la página en el navegador y confirmé que cargó. <' + requestedUrl + '>',
       }])
       expect(final?.type === 'assistant/message' && final.data.message.source)
         .toMatchObject({ provider: 'phoenix-host', model: 'browser-navigation' })
