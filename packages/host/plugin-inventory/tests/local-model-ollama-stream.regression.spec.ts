@@ -851,6 +851,37 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(sse).toContain('data: [DONE]')
   })
 
+  it.each([
+    { indices: [0, 0], expected: 1 },
+    { indices: [0, 1], expected: 2 },
+    { indices: [undefined, undefined], expected: 2 },
+  ])('deduplicates only repeated explicitly indexed native stream calls (%j)', async ({ indices, expected }) => {
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      for (const index of indices) {
+        response.write(JSON.stringify({
+          message: { tool_calls: [{ function: { name: 'sumar', index, arguments: { a: 17, b: 25 } } }] }, done: false,
+        }) + '\n')
+      }
+      response.end(JSON.stringify({ message: { content: '' }, done: true }) + '\n')
+    })
+    const proxy = await startProxy(ollama)
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: true,
+        messages: [{ role: 'user', content: 'Usa sumar.' }],
+        tools: [{ type: 'function', function: { name: 'sumar', parameters: { type: 'object' } } }],
+      }),
+    })
+    expect(result.status).toBe(200)
+    const sse = await result.text()
+    expect(sse.match(/"name":"sumar"/gu)).toHaveLength(expected)
+    expect(new Set(sse.match(/call_[a-f0-9]{24}/gu)).size).toBe(expected)
+    expect(sse).toContain('data: [DONE]')
+  })
+
   it('buffers a constrained fallback and emits only a schema-valid offered tool call', async () => {
     let forwarded: Record<string, unknown> | undefined
     const ollama = await serve(async (request, response) => {

@@ -345,6 +345,7 @@ const NO_OFFERED_TOOLS: ReadonlySet<string> = new Set<string>()
 interface OutputToolCall {
   readonly name: string
   readonly arguments: string
+  readonly nativeIndex?: number
 }
 
 function offeredOutputTools(request: NativeBridgeRequest): ReadonlySet<string> {
@@ -375,7 +376,9 @@ function outputToolCalls(chunk: NativeChatChunk, offered: ReadonlySet<string>): 
     }
     const objectArgs = record(args)
     if (objectArgs === undefined) return invalidToolOutput()
-    return { name, arguments: JSON.stringify(objectArgs) }
+    const nativeIndex = fn?.['index']
+    return { name, arguments: JSON.stringify(objectArgs),
+      ...(isNativeTokenCount(nativeIndex) ? { nativeIndex } : {}) }
   })
 }
 
@@ -751,6 +754,7 @@ export async function relayNativeOllamaChat(
   let fallbackText = ''
   let fallbackBytes = 0
   const toolCalls: OutputToolCall[] = []
+  const seenIndexedCalls = new Set<string>()
   let toolBytes = 0
   let terminal: NativeChatChunk | undefined
   const resetTerminal = (): void => { terminal = undefined }
@@ -778,8 +782,13 @@ export async function relayNativeOllamaChat(
     // Expose tool calls only after the complete batch and its stream terminator
     // have been validated. A later invalid frame must not release a valid prefix.
     for (const call of outputToolCalls(chunk, offered)) {
+      // An exactly repeated indexed call can appear in another native frame.
+      // Without an index (or with a different index), keep each operation.
+      const key = call.nativeIndex === undefined ? undefined : JSON.stringify([call.nativeIndex, call.name, call.arguments])
+      if (key !== undefined && seenIndexedCalls.has(key)) continue
       toolBytes += Buffer.byteLength(call.name, 'utf8') + Buffer.byteLength(call.arguments, 'utf8')
       if (toolBytes > 1_048_576) return invalidToolOutput()
+      if (key !== undefined) seenIndexedCalls.add(key)
       toolCalls.push(call)
     }
     if (chunk.done) terminal = chunk
