@@ -906,7 +906,7 @@ Reject a proposed step or replace the messages that enter it. Calling `next()` p
  * @param payload.turn - the turn that will own the step.
  * @param payload.step - the step proposed by the loop.
  * @param payload.signal - the current turn's cancellation signal.
- * @param payload.fastConversation - true only for strict small talk that omits tools, runtime context, and refresh work.
+ * @param payload.fastConversation - true for strict small talk that omits runtime context and auxiliary refresh; local tool discovery may remain available.
  * @param payload.toolFreeConversation - true for any low-latency conversational turn that must not expose tools; contextual openers may still retain memory/runtime context.
  * Scope-filtered dispatch (`@phoenix-ai/dsh-scope`): agent-scoped listeners receive only that agent.
  * @mode waterfall
