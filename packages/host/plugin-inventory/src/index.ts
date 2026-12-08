@@ -3,6 +3,7 @@ import { applyLocalContextPreference } from './local-model/context-preference.js
 
 import { join } from 'node:path'
 import { readHardwareInventory } from './hardware-inventory.ts'
+import { getNativeLocalMetrics } from './local-model/ollama-native-chat.js'
 import type { HardwareInventorySnapshot } from './types.ts'
 import type { Context, FiberState } from '@phoenix-ai/cordis'
 import { credentialRef, type CredentialRef } from '@phoenix-ai/dsh-credentials'
@@ -137,7 +138,10 @@ const FIBER_PHASE = {
 
 /** Strip process/filesystem-only details before local runtime state crosses the Host boundary. */
 function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalModelSnapshot {
+  const selected = getLocalModelCatalog().find(entry => entry.id === snapshot.selectedModelId)
+  const lastNativePass = selected?.backend === 'ollama' ? getNativeLocalMetrics(selected.ollamaModel) : undefined
   return {
+    ...(lastNativePass === undefined ? {} : { lastNativePass }),
     mode: snapshot.mode,
     selectedModelId: snapshot.selectedModelId,
     installedModelIds: [...snapshot.installedModelIds],
