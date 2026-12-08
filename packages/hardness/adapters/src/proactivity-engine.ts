@@ -870,16 +870,21 @@ export class ProactivityEngine {
     signal.throwIfAborted()
     const { tasks } = await this.snapshot()
     signal.throwIfAborted()
-    const rows: FinixHandoffStatusRow[] = []
-    for (let i = tasks.length - 1; i >= 0 && rows.length < FINIX_HANDOFF_STATUS_LIMIT; i--) {
+    const active: FinixHandoffStatusRow[] = []
+    const recent: FinixHandoffStatusRow[] = []
+    // Keep pending work visible ahead of history, without increasing the
+    // projection bound or exposing another workspace's handoffs.
+    for (let i = tasks.length - 1; i >= 0 && active.length < FINIX_HANDOFF_STATUS_LIMIT; i--) {
       const task = tasks[i]
       if (task?.finixHandoff !== true || task.targetAgentId === undefined || !origins.has(task.targetAgentId)
         || task.visibility !== 'visible' || task.id.length > 128) continue
+      const rows = task.status === 'running' || task.status === 'scheduled' ? active : recent
+      if (rows.length >= FINIX_HANDOFF_STATUS_LIMIT) continue
       const resultAt = latestFinixDelivery(task)?.finishedAt
       rows.push({ originSessionId: task.targetAgentId, id: task.id, title: task.title.slice(0, 120),
         status: task.status, nextRunAt: task.nextRunAt, ...(resultAt === undefined ? {} : { resultAt }) })
     }
-    return rows
+    return [...active, ...recent.slice(0, FINIX_HANDOFF_STATUS_LIMIT - active.length)]
   })
 
   /** Return a bounded receipt for the requested successful delivery, with no private history. */

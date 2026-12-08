@@ -39,3 +39,32 @@ it.each(['failed', 'quiet'] as const)('keeps the previous useful Kira result aft
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('keeps an older scheduled Kira handoff visible when newer completed ones fill the status list', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'finix-active-receipts-'))
+  try {
+    const signal = new AbortController().signal
+    const origin = 'kira-receipt-fixture'
+    const execute = vi.fn(async () => ({ summary: 'Resultado sintético' }))
+    const open = () => new ProactivityEngine(new JsonProactivityStore(join(root, 'tasks.json')), { execute })
+    const engine = open()
+    const delegate = createFinixDelegateTool(engine)
+    const context = { agent: { id: origin }, signal } as never
+    const older = await delegate.execute(
+      { title: 'Encargo periódico antiguo', instruction: 'Datos sintéticos', everyHours: 1 }, context,
+    ) as { id: string }
+    await engine.runDue(new Date())
+    for (let ii = 0; ii < 12; ii++) {
+      await delegate.execute({ title: `Encargo sintético ${ii}`, instruction: 'Datos sintéticos' }, context)
+    }
+    await engine.runDue(new Date())
+    const rows = await open().finixHandoffStatuses(new Set([origin]), signal)
+    expect(rows).toHaveLength(12)
+    expect(rows[0]).toMatchObject({ id: older.id, status: 'scheduled' })
+    expect(rows.slice(1).map(row => row.title)).toEqual(Array.from({ length: 11 }, (_, ii) => `Encargo sintético ${11 - ii}`))
+    expect(rows.slice(1).every(row => row.status === 'completed')).toBe(true)
+    expect(execute).toHaveBeenCalledTimes(13)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
