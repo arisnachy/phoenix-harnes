@@ -590,6 +590,7 @@ export class ReactLoopAgent implements Agent {
     /* v8 ignore next -- private callers establish the running phase before proposing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": pre-step outside running phase`)
     const signal = this.phase.abort.signal
+    const preStepStartedAt = Date.now()
     const claimed = this.inbox.claim(target, position.turn)
     const resumeInterruptedWork = this.resumeInterruptedWorkAfterSteer
       && claimed.some(message => message.source.kind === 'user')
@@ -647,7 +648,8 @@ export class ReactLoopAgent implements Agent {
         messages: entering,
         ...position,
         signal,
-        ...fastConversation && toolFreeConversation ? { fastConversation: true } : {},
+        // Fast conversation defers auxiliary refresh, not tool authorization.
+        ...fastConversation ? { fastConversation: true } : {},
         ...toolFreeConversation ? { toolFreeConversation: true } : {},
       },
       (): Promise<PreStepDecision> => Promise.resolve<PreStepDecision>({
@@ -656,6 +658,10 @@ export class ReactLoopAgent implements Agent {
       }),
     )
     signal.throwIfAborted()
+    if (requestProvider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1') {
+      console.info('[PHOENIX LOCAL LATENCY] ' + JSON.stringify({ ...position, phase: 'pre-step',
+        elapsedMs: Date.now() - preStepStartedAt, fastConversation, rejected: decision.kind === 'reject' }))
+    }
     if (decision.kind === 'reject') return decision
     const focused = localNavigation !== undefined && this.inbox.nextStep.length === 0 && hasFocusedPublicNavigation(assembly)
     const admittedNavigation = focused ? knownLocalNavigation(decision.messages) : undefined
@@ -897,12 +903,16 @@ export class ReactLoopAgent implements Agent {
     }
 
     while (true) {
+      const requestStartedAt = Date.now()
       const derived = this.session.deriveMessages()
       const boundaryMessages = projectRequestHistory(derived, this.session.events.findLast(event => event.type === 'step/start')?.data.historyProjection)
       const auditId = randomUUID()
       const { request, preparedCall } = await this.buildRequest(
         turn, step, assembly.tools, system, boundaryMessages, signal, auditId, assembly, fastConversation,
       )
+      const streamStartedAt = Date.now()
+      const traceLocalLatency = request.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1'
+      let firstChunkMs: number | undefined
       const assembler = new BlockAssembler()
       const chunkSeqs: number[] = []
       this.modelBoundaryActive = true
@@ -911,6 +921,7 @@ export class ReactLoopAgent implements Agent {
         signal.throwIfAborted()
         for await (const chunk of stream) {
           signal.throwIfAborted()
+          if (traceLocalLatency && firstChunkMs === undefined) firstChunkMs = Date.now() - streamStartedAt
           chunkSeqs.push(this.session.append('assistant/chunk', { turn, step, chunk }).seq)
           assembler.push(chunk)
         }
@@ -934,6 +945,11 @@ export class ReactLoopAgent implements Agent {
         throw error
       } finally {
         this.modelBoundaryActive = false
+        if (traceLocalLatency) {
+          console.info('[PHOENIX LOCAL LATENCY] ' + JSON.stringify({ id: auditId, turn, step,
+            phase: 'model-stream', requestBuildMs: streamStartedAt - requestStartedAt,
+            firstChunkMs: firstChunkMs ?? null, streamMs: Date.now() - streamStartedAt, aborted: signal.aborted }))
+        }
       }
       const finish = assembler.finish
       if (finish.kind === 'error' || finish.kind === 'aborted') {
