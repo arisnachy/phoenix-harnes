@@ -27,6 +27,41 @@ export function parseWindowsHardware(value: unknown): WindowsInventory {
   }
 }
 
+/** Parse bounded numerical NVIDIA driver readings without trusting device labels.
+ * @param stdout - CSV with GPU index, total MiB and free MiB.
+ * @returns Valid readings, or null for an unavailable or invalid probe.
+ */
+export function parseNvidiaMemory(stdout: string): NonNullable<HardwareInventorySnapshot['nvidiaGpus']> | null {
+  const rows = stdout.trim().split(/\r?\n/u)
+  if (rows.length > 32) return null
+  const result: { index: number; totalVramBytes: number; freeVramBytes: number }[] = []
+  const seen = new Set<number>()
+  for (const row of rows) {
+    const match = /^(\d+)\s*,\s*(\d+)\s*,\s*(\d+)$/u.exec(row.trim())
+    if (match === null) return null
+    const index = Number(match[1])
+    const total = Number(match[2]) * 1024 ** 2
+    const free = Number(match[3]) * 1024 ** 2
+    if (!Number.isSafeInteger(index) || seen.has(index) || !Number.isSafeInteger(total)
+      || !Number.isSafeInteger(free) || total <= 0 || free > total) return null
+    seen.add(index)
+    result.push({ index, totalVramBytes: total, freeVramBytes: free })
+  }
+  return result
+}
+
+async function readNvidiaMemory(): Promise<HardwareInventorySnapshot['nvidiaGpus']> {
+  if (process.platform !== 'win32' && process.platform !== 'linux') return null
+  try {
+    const { stdout } = await promisify(execFile)(process.platform === 'win32' ? 'nvidia-smi.exe' : 'nvidia-smi', [
+      '--query-gpu=index,memory.total,memory.free', '--format=csv,noheader,nounits',
+    ], { windowsHide: true, timeout: 1500, maxBuffer: 32768 })
+    return parseNvidiaMemory(stdout)
+  } catch {
+    return null
+  }
+}
+
 /** Read hardware without changing settings or starting inference.
  * @returns Sanitized inventory with unsupported measurements marked unknown.
  */
@@ -44,11 +79,13 @@ export async function readHardwareInventory(): Promise<HardwareInventorySnapshot
       // Missing CIM is unknown, not evidence of absent hardware.
     }
   }
+  const nvidiaGpus = await readNvidiaMemory()
   const processors = cpus()
   return {
     observedAt: new Date().toISOString(), platform: process.platform, architecture: process.arch,
     cpuModel: processors[0]?.model ?? null, logicalCores: processors.length,
     availableParallelism: availableParallelism(), totalRamBytes: totalmem(), freeRamBytes: freemem(),
     ...windows,
+    nvidiaGpus,
   }
 }
