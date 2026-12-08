@@ -798,7 +798,7 @@ export class ProactivityEngine {
               // Old one-shot receipts carried this signature, not a marker.
               // Reuse on retry, but do not assert provenance on an old row.
               || (candidate.senderIdentity === 'auto' && candidate.attentionMode === 'result'
-                && candidate.preparationInstruction === undefined))
+                && candidate.preparationInstruction === undefined && candidate.recipient === undefined))
             : task.recurrence.kind === 'interval' && candidate.finixDelegatedInterval === true
               && candidate.recurrence.kind === 'interval' && candidate.recurrence.everyMs === task.recurrence.everyMs)
           && (candidate.status === 'scheduled' || candidate.status === 'running'

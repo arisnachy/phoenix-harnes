@@ -836,6 +836,22 @@ it('does not acknowledge an ordinary scheduled task as a one-time Kira handoff',
 })
 
 
+it('does not reuse a scheduled receipt with a recipient as a private Kira handoff', async () => {
+  const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
+  const targetAgentId = 'kira-route-fixture'
+  const args = { title: 'Revisión del fixture', instruction: 'Verifica el dato sintético' }
+  const ordinary = await engine.create({
+    ...args, delivery: 'work', recipient: 'synthetic-recipient', runAt: new Date(Date.now() + 3600_000).toISOString(), createdBy: 'user',
+    targetAgentId, executionPolicy: 'companion-local', senderIdentity: 'auto', attentionMode: 'result',
+  })
+  const context = { agent: { id: targetAgentId }, signal: new AbortController().signal } as never
+  const handoff = await createFinixDelegateTool(engine).execute(args, context) as { id: string }
+  expect(handoff.id).not.toBe(ordinary.id)
+  expect(await engine.get(handoff.id)).toMatchObject({ finixHandoff: true, delivery: 'work' })
+  expect(await createFinixDelegateTool(engine).execute(args, context)).toEqual(handoff)
+  expect(await engine.list()).toHaveLength(2)
+})
+
 it('still recognizes a retry of a legacy Kira one-shot without asserting its provenance', async () => {
   const root = await mkdtemp(join(tmpdir(), 'finix-legacy-origin-'))
   try {
