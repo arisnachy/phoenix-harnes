@@ -77,8 +77,8 @@ export async function readTeamNames(): Promise<TeamDisplayNames> {
   const db = await openDatabase()
   try {
     const store = db.transaction(STORE, 'readonly').objectStore(STORE)
-    const pairs = await Promise.all(LIVING_TEAM_KINDS.map(async kind => {
-      const value = await resultOf(store.get(kind + ':name'))
+    const pairs = await Promise.all(LIVING_TEAM_KINDS.map(async (kind) => {
+      const value: unknown = await resultOf(store.get(kind + ':name'))
       return [kind, typeof value === 'string' ? value : undefined] as const
     }))
     return Object.fromEntries(pairs.filter((pair): pair is readonly [LivingTeamKind, string] => pair[1] !== undefined))
@@ -206,7 +206,10 @@ export async function normalizeTeamPortrait(image: Blob): Promise<Blob> {
     const side = Math.min(bitmap.width, bitmap.height)
     context.drawImage(bitmap, (bitmap.width-side)/2, (bitmap.height-side)/2, side, side, 0, 0, 512, 512)
     return await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(blob => blob === null ? reject(new Error('No se pudo preparar el avatar.')) : resolve(blob), 'image/webp', .88)
+      canvas.toBlob((blob) => {
+        if (blob === null) reject(new Error('No se pudo preparar el avatar.'))
+        else resolve(blob)
+      }, 'image/webp', .88)
     })
   } finally { bitmap.close() }
 }
@@ -242,7 +245,12 @@ export async function importTeamComicAtlas(file: Blob): Promise<void> {
     for (let index = 0; index < LIVING_TEAM_KINDS.length; index++) {
       context.clearRect(0, 0, 256, 256)
       context.drawImage(bitmap, (index % 7) * size, Math.floor(index / 7) * size, size, size, 0, 0, 256, 256)
-      const portrait = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob !== null && blob.type === 'image/webp' && blob.size > 0 ? resolve(blob) : reject(new Error('No se pudo preparar el avatar.')), 'image/webp', .9))
+      const portrait = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob !== null && blob.type === 'image/webp' && blob.size > 0) resolve(blob)
+          else reject(new Error('No se pudo preparar el avatar.'))
+        }, 'image/webp', .9)
+      })
       portraits.push(portrait)
     }
   } finally { bitmap.close() }
@@ -278,7 +286,7 @@ export function validateStudioTeam(team: StudioTeam): StudioTeam {
   if (team.members.length < 2 || team.members.length > LIVING_TEAM_KINDS.length || team.direction.length > 180 || !team.members.some(member => member.kind === 'kira')) throw new Error('Incluye un líder y entre uno y veinte especialistas.')
   const slots = new Set<LivingTeamKind>()
   const labels = new Set<string>()
-  const members = team.members.map(member => {
+  const members = team.members.map((member) => {
     validKind(member.kind)
     const name = normalizeTeamName(member.name)
     const specialty = member.specialty.trim()
@@ -321,7 +329,7 @@ export async function applyStudioAppearance(team: StudioTeam): Promise<void> {
   try {
     const tx = db.transaction(STORE, 'readwrite')
     const store = tx.objectStore(STORE)
-    const current = await Promise.all(LIVING_TEAM_KINDS.map(async kind => {
+    const current = await Promise.all(LIVING_TEAM_KINDS.map(async (kind) => {
       const value: unknown = await resultOf(store.get(kind + ':name'))
       return [kind, typeof value === 'string' ? value : DEFAULT_TEAM_NAMES[kind]] as const
     }))
