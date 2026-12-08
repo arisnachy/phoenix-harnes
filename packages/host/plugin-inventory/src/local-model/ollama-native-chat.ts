@@ -842,15 +842,14 @@ export async function relayNativeOllamaChat(
       validateNativeMessage(event)
       const chunk = normalizeNativeUsage(event)
       if (pass > 0) outputToolCalls(chunk, NO_OFFERED_TOOLS)
-      // Empty transport bytes are not evidence of a responsive model.
-      // Only a parsed native event renews the streaming idle deadline.
-      onUpstreamActivity?.()
       const message = chunk.message
-      if ((typeof message?.thinking === 'string' && message.thinking.length > 0)
+      const hasGenerated = (typeof message?.thinking === 'string' && message.thinking.length > 0)
         || (typeof message?.content === 'string' && message.content.length > 0)
-        || (Array.isArray(message?.tool_calls) && message.tool_calls.length > 0)) {
-        firstGeneratedMs ??= sinceDispatch()
-      }
+        || (Array.isArray(message?.tool_calls) && message.tool_calls.length > 0)
+      // Framing, or a parsed event with no model output, is not progress.
+      // Real reasoning counts, even when kept private, and so does completion.
+      if (hasGenerated || chunk.done === true) onUpstreamActivity?.()
+      if (hasGenerated) firstGeneratedMs ??= sinceDispatch()
       const content = message?.content
       if (pass > 0 && !continuationTextStarted && typeof content === 'string' && content.length > 0) {
         // Whitespace alone does not commit an optional pass. Retain formatting

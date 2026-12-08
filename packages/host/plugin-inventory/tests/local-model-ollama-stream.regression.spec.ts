@@ -1635,7 +1635,10 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(lastNativePass['completedFromQueueMs']).toBe(firstDeliveredFromQueueMs)
   })
 
-  it('releases the local slot when Ollama sends only blank stream bytes', async () => {
+  it.each([
+    ['blank bytes', ' \n'],
+    ['empty native events', JSON.stringify({ message: { content: '', thinking: '', tool_calls: [] }, done: false }) + '\n'],
+  ] as const)('releases the local slot when Ollama sends only %s', async (_kind, heartbeat) => {
     let calls = 0
     const closed = Promise.withResolvers<boolean>()
     const ollama = await serve(async (request, response) => {
@@ -1643,8 +1646,8 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       calls++
       response.writeHead(200, { 'content-type': 'application/x-ndjson' })
       if (calls === 1) {
-        response.write(' \n')
-        const timer = setInterval(() => { response.write(' \n') }, 15)
+        response.write(heartbeat)
+        const timer = setInterval(() => { response.write(heartbeat) }, 15)
         response.once('close', () => { clearInterval(timer); closed.resolve(true) })
         return
       }
