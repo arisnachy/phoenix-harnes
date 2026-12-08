@@ -138,7 +138,11 @@ export async function loadFinixOutput(
   if (!connection?.rpc) throw new Error('Host de PHOENIX desconectado')
   const result = await connection.rpc.call('/phoenix-tasks', 'finix-output', sessionId === undefined ? {} : { sessionId }, signal)
   if (!result.ok) {
-    if (result.error.code === 'session-not-found') throw new FinixFeedUnavailableError(result.error.message)
+    const { code, message } = result.error
+    // A rolling update can still pair the new client with the older Host.
+    if (code === 'session-not-found' || (code === 'internal' && message === 'Finix conversation not found')) {
+      throw new FinixFeedUnavailableError(message)
+    }
     throw new Error(result.error.message)
   }
   return parseFinixOutput(result.value)

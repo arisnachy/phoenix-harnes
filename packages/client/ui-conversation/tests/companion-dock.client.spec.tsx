@@ -623,10 +623,14 @@ it('does not send a pending Kokoro preview when the Finix feed loses its Host', 
   }
 })
 
-it('hides cached output when the Host says the conversation is no longer available', async () => {
+it.each([
+  { code: 'session-not-found', message: 'Conversation unavailable', hide: true },
+  { code: 'internal', message: 'Finix conversation not found', hide: true },
+  { code: 'internal', message: 'Host temporarily unavailable', hide: false },
+] as const)('shows no cached output after an explicit Host denial ($message)', async ({ code, message, hide }) => {
   const show = async () => [{ id: 'revoked-output', title: 'Nota', status: 'completed',
     recentHistory: [{ status: 'completed', summary: 'Resultado sintético anterior.' }] }]
-  const call = vi.fn(async () => ({ ok: false, error: { code: 'session-not-found', message: 'Finix conversation not found' } }))
+  const call = vi.fn(async () => ({ ok: false, error: { code, message } }))
   const connection = { rpc: { call } } as unknown as Parameters<typeof loadFinixOutput>[0]
   const denied = (signal: AbortSignal) => loadFinixOutput(connection, signal, 'revoked-session')
   const toggle = vi.fn()
@@ -634,7 +638,7 @@ it('hides cached output when the Host says the conversation is no longer availab
   expect(await view.findByText('Resultado sintético anterior.')).toBeTruthy()
   view.rerender(<CompanionDock open composerSession="revoked-session" onToggle={toggle} loadOutput={denied} />)
   expect(await view.findByRole('status')).toBeTruthy()
-  expect(view.queryByText('Resultado sintético anterior.')).toBeNull()
+  expect(view.queryByText('Resultado sintético anterior.') === null).toBe(hide)
   expect(view.queryByRole('button', { name: 'Escuchar extracto con Kokoro' })).toBeNull()
 })
 
