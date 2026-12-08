@@ -6,7 +6,7 @@ import { createSnapshotStore } from '@phoenix-ai/dsh-client-runtime/client'
 import type { ComponentProps } from 'react'
 import type { ModelDirectoryState } from '../src/client/directory.ts'
 import { ModelSelect } from '../src/client/ModelSelect.tsx'
-import { isPhoenixAutoRouting, localModelBrandMark } from '../src/client/presentation.ts'
+import { isPhoenixAutoRouting, localModelBrandMark, modelBrandMark } from '../src/client/presentation.ts'
 import { en, es, zh } from '../src/client/locales.ts'
 import { zh as commonZh } from '@phoenix-ai/dsh-client-locale/src/locales/zh.ts'
 
@@ -813,5 +813,38 @@ describe('ORIÓN exit to other providers', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /DeepSeek.*Flash/i }))
     await waitFor(() => expect(select).toHaveBeenCalledWith({ provider: 'deepseek-official', model: 'deepseek-v4-flash' }))
+  })
+})
+
+
+describe('universal premium selector', () => {
+  it('uses the actual family mark for a model served by a multi-vendor gateway', () => {
+    expect(modelBrandMark('openrouter', 'OpenRouter', 'qwen/qwen3.5', 'Qwen 3.5')?.slug).toBe('qwen')
+    expect(modelBrandMark('ollama', 'Ollama', 'kimi-k3.1:cloud', 'Kimi')?.slug).toBe('kimi')
+    expect(modelBrandMark('ollama', 'Ollama', 'glm-5.3:cloud', 'GLM')?.slug).toBe('zdotai')
+    expect(modelBrandMark('ollama', 'Ollama', 'deepseek-v4:cloud', 'DeepSeek')?.slug).toBe('deepseek')
+  })
+
+  it('uses the same native slider for local binary thinking, committing only on release', async () => {
+    const directory = createSnapshotStore(state({
+      current: { provider: 'phoenix-local', model: 'ollama:qwen3.5:2b', reasoningEffort: 'local:off' },
+      groups: [{ id: 'phoenix-local', name: 'PHOENIX Local', models: [{
+        id: 'ollama:qwen3.5:2b', name: 'Qwen 3.5', reasoning: {
+          efforts: [{ id: 'local:off', name: 'Instant' }, { id: 'local:on', name: 'Think' }],
+        },
+      }] }],
+    }))
+    const select = vi.fn().mockResolvedValue(true)
+    render(<ModelSelect locked={false} available directory={directory} load={vi.fn()} select={select} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: /Qwen 3.5/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /推理等级/ }))
+    const slider = screen.getByRole('slider')
+    expect(slider.getAttribute('max')).toBe('2')
+    fireEvent.change(slider, { target: { value: '2' } })
+    expect(select).not.toHaveBeenCalled()
+    fireEvent.pointerUp(slider)
+    await waitFor(() => { expect(select).toHaveBeenCalledWith({
+      provider: 'phoenix-local', model: 'ollama:qwen3.5:2b', reasoningEffort: 'local:on',
+    }) })
   })
 })

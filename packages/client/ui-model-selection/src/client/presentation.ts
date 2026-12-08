@@ -204,6 +204,21 @@ export function localModelBrandMark(modelId: string, modelName: string): Provide
   if (/qwen/u.test(label)) return providerMark(['qwen'], siQwen)
   if (/deepseek/u.test(label)) return providerMark(['deepseek'], siDeepseek)
   if (/llama/u.test(label)) return providerMark(['llama'], siMeta)
-  if (/mistral|mixtral/u.test(label)) return providerMark(['mistral'], siMistralai)
+  if (/mistral|mixtral|codestral|pixtral/u.test(label)) return providerMark(['mistral'], siMistralai)
+  if (/\bkimi|moonshot/u.test(label)) return providerMark(['kimi'], siKimi)
+  if (/\bglm(?:[-.\d]|\b)|\bchatglm|\bzai\b|\bz\.ai\b/u.test(label)) return providerMark(['glm'], siZdotai)
+  if (/\bclaude/u.test(label)) return providerMark(['claude'], siAnthropic)
+  if (/\bminimax/u.test(label)) return providerMark(['minimax'], siMinimax)
+  if (/\bnemotron/u.test(label)) return providerMark(['nvidia'], siNvidia)
+  if (/\bgpt(?:[-.\d]|\b)/u.test(label)) return openAiMark
+  if (/\bperplexity|\bsonar(?:[-:]|\b)/u.test(label)) return providerMark(['perplexity'], siPerplexity)
+  if (/\bmimo(?:[-.\d]|\b)/u.test(label)) return providerMark(['xiaomi'], siXiaomi)
   return undefined
+}
+
+/** Resolve model family independently of the execution provider; provider marks are fallback only. */
+export function modelBrandMark(providerId: string, providerName: string, modelId: string, modelName: string): ProviderMark | undefined {
+  return localModelBrandMark(modelId, modelName) ?? (providerId === 'phoenix-local'
+    ? (/^ollama:/iu.test(modelId) ? providerBrandMark('ollama', 'Ollama') : undefined)
+    : providerBrandMark(providerId, providerName))
 }
