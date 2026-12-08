@@ -5,9 +5,9 @@ import { getVoiceAssistantSnapshot } from '../voice.ts'
 import css from './PrivateFinixPane.module.css'
 
 const FINIX_SEND_ACK_DEADLINE_MS = 30_000
-const FINIX_PRIVATE_POLL_DEADLINE_MS = 12_000
+const FINIX_PRIVATE_READ_DEADLINE_MS = 12_000
 
-async function readPrivatePollWithDeadline<T>(read: (signal: AbortSignal) => Promise<T>, lifetime: AbortSignal): Promise<T> {
+async function readPrivateWithDeadline<T>(read: (signal: AbortSignal) => Promise<T>, lifetime: AbortSignal): Promise<T> {
   lifetime.throwIfAborted()
   const controller = new AbortController()
   const cancel = (): void => { controller.abort(lifetime.reason) }
@@ -15,7 +15,7 @@ async function readPrivatePollWithDeadline<T>(read: (signal: AbortSignal) => Pro
   const reject = (): void => { cancelled.reject(controller.signal.reason) }
   lifetime.addEventListener('abort', cancel, { once: true })
   controller.signal.addEventListener('abort', reject, { once: true })
-  const timer = setTimeout(() => { controller.abort(new Error('Finix private read timed out')) }, FINIX_PRIVATE_POLL_DEADLINE_MS)
+  const timer = setTimeout(() => { controller.abort(new Error('Finix private read timed out')) }, FINIX_PRIVATE_READ_DEADLINE_MS)
   try {
     return await Promise.race([Promise.resolve().then(() => {
       controller.signal.throwIfAborted()
@@ -63,7 +63,7 @@ function HandoffResult({ read, workspaceId, id, finishedAt, onAccessDenied }: {
     pending.current = controller
     setView('loading')
     try {
-      const result = await read(workspaceId, id, finishedAt, controller.signal)
+      const result = await readPrivateWithDeadline(signal => read(workspaceId, id, finishedAt, signal), controller.signal)
       if (!controller.signal.aborted) setView(result ?? 'unavailable')
     } catch (error: unknown) {
       if (!controller.signal.aborted) {
@@ -283,7 +283,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     const poll = async (): Promise<void> => {
       if (!isCurrent()) return
       try {
-        const next = await readPrivatePollWithDeadline(signal => channel.feed(workspaceId, signal), controller.signal)
+        const next = await readPrivateWithDeadline(signal => channel.feed(workspaceId, signal), controller.signal)
         if (isCurrent()) {
           setFeed(next)
           setFeedFailed(false)
@@ -312,7 +312,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     const poll = async (): Promise<void> => {
       if (!current()) return
       try {
-        const rows = await readPrivatePollWithDeadline(signal => load(workspaceId, signal), controller.signal)
+        const rows = await readPrivateWithDeadline(signal => load(workspaceId, signal), controller.signal)
         if (current()) {
           setHandoffs(rows)
           setHandoffsFailed(false)
