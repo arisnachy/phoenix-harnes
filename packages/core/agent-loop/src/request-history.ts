@@ -59,9 +59,9 @@ export function projectRequestHistory(
   return selected.reverse()
 }
 
-/** Preserve the exact ordinary text transcript on local conversational turns
- * while it remains bounded. Complex tool traces and internal control notices
- * still use the existing conversational projection.
+/** Preserve bounded local transcripts and complete text-only tool rounds.
+ * Keep incomplete calls, failed results, rich content and internal notices on
+ * the existing projection path. Retaining a result never re-executes a tool.
  * @param messages - Current transcript including newly admitted messages.
  * @param provider - Resolved or currently selected provider.
  * @param maxChars - Existing conversational character budget.
@@ -72,13 +72,35 @@ export function canPreserveLocalConversationHistory(
 ): boolean {
   if (provider !== 'phoenix-local') return false
   let chars = 0
+  const pending = new Set<string>()
+  const seen = new Set<string>()
   for (const message of messages) {
-    if (message.source.kind !== 'user' && message.source.kind !== 'model') return false
-    for (const block of message.content) {
-      if (block.type !== 'text') return false
-      chars += block.text.length
-      if (chars > maxChars) return false
+    if (message.source.kind === 'tool') {
+      const block = message.content[0]
+      if (message.content.length !== 1 || block?.type !== 'tool-result'
+        || block.isError === true || block.toolCallId !== message.source.callId
+        || !pending.delete(block.toolCallId)) return false
+      for (const result of block.content) {
+        if (result.type !== 'text') return false
+        chars += result.text.length
+      }
+      chars += block.toolCallId.length
+    } else {
+      if (pending.size > 0 || (message.source.kind !== 'user' && message.source.kind !== 'model')) return false
+      for (const block of message.content) {
+        if (block.type === 'text') {
+          chars += block.text.length
+        } else if (block.type === 'tool-call' && message.source.kind === 'model') {
+          if (seen.has(block.id)) return false
+          seen.add(block.id)
+          pending.add(block.id)
+          chars += block.id.length + block.name.length + block.arguments.length
+        } else {
+          return false
+        }
+      }
     }
+    if (chars > maxChars) return false
   }
-  return true
+  return pending.size === 0
 }
