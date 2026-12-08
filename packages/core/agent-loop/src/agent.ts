@@ -1250,6 +1250,10 @@ export class ReactLoopAgent implements Agent {
           + ' Discover authorized memory, skills, files and other capabilities using tool_search when needed.'
           + ' For prior facts discover memory_search; for earlier conversations discover session_search or session_event_search.'
           + ' A compact prompt is not loss of access. Never claim an unavailable capability or bypass permissions.'
+          + ' Skills are procedures, not encyclopedias. For general educational questions answer directly when no tool is needed.'
+          + ' Correct obvious typos from context; do not invent a condition. For specialized work use exact skill names when known.'
+          + ' An empty skill search is not a reason to stop: broaden the query once, discover relevant tools, or answer safely.'
+          + ' If a tool search is empty, try a shorter capability keyword or a known exact name; never fabricate a result.'
       }
     }
     const header = canonicalHeader({
