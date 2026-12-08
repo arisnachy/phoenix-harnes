@@ -8,7 +8,11 @@ import css from './TeamProfileEditor.module.css'
 
 /** A user-controlled editor: Codex only proposes; nothing overwrites a portrait without approval. */
 export function TeamProfileEditor({ kind, name, specialty, originalName, rpc }: {
-  kind: LivingTeamKind; name: string; specialty: string; originalName: string; rpc: LivingTeamRpc
+  kind: LivingTeamKind
+  name: string
+  specialty: string
+  originalName: string
+  rpc: LivingTeamRpc
 }) {
   const [draft, setDraft] = useState(name)
   const [style, setStyle] = useState('')
@@ -53,7 +57,7 @@ export function TeamProfileEditor({ kind, name, specialty, originalName, rpc }: 
   return <div className={css.editor} aria-label={'Personalizar ' + name} data-team-profile-editor>
     <label className={css.field}>Nombre visible
       <input value={draft} maxLength={48} disabled={busy}
-        onChange={event => { setDraft(event.currentTarget.value) }} aria-label="Nombre del agente" />
+        onChange={(event) => { setDraft(event.currentTarget.value) }} aria-label="Nombre del agente" />
     </label>
     <div className={css.actions}>
       <button disabled={busy || draft === name} type="button"
@@ -72,12 +76,12 @@ export function TeamProfileEditor({ kind, name, specialty, originalName, rpc }: 
     </div>
     <label className={css.field}>Estilo o instrucciones para la IA (opcional)
       <input value={style} maxLength={180} disabled={busy}
-        onChange={event => { setStyle(event.currentTarget.value) }}
+        onChange={(event) => { setStyle(event.currentTarget.value) }}
         placeholder="Por ejemplo: futurista, cinematográfico, elegante" />
     </label>
     <label className={css.upload}>Subir avatar propio
       <input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy}
-        onChange={event => { upload(event.currentTarget.files?.[0]); event.currentTarget.value = '' }} />
+        onChange={(event) => { upload(event.currentTarget.files?.[0]); event.currentTarget.value = '' }} />
     </label>
     <div className={css.actions}>
       <button type="button" disabled={busy} onClick={() => { generate(false) }}>
@@ -99,7 +103,10 @@ export function TeamProfileEditor({ kind, name, specialty, originalName, rpc }: 
     </div>}
     {error && <p role="alert" className={css.error}>{error}</p>}
     {message && <p role="status" className={css.message}>{message}</p>}
-    <p className={css.hint}>Los nombres y retratos se conservan en este navegador. Las imágenes solo se envían a Codex cuando pulsas Generar o Mejorar. La identidad operativa de cada agente permanece intacta.</p>
+    <p className={css.hint}>
+      Los nombres y retratos se conservan en este navegador. Las imágenes solo se envían a Codex cuando pulsas Generar o Mejorar.
+      La identidad operativa de cada agente permanece intacta.
+    </p>
   </div>
 }
 
@@ -116,12 +123,12 @@ export function TeamBulkNames({ members, rpc }: {
     <strong>Personalizar nombres de todo el equipo con IA</strong>
     <input aria-label="Estilo de nombres del equipo" maxLength={180} value={direction}
       placeholder="Estilo opcional: científico, espacial, creativo…"
-      onChange={event => { setDirection(event.currentTarget.value) }} disabled={busy} />
+      onChange={(event) => { setDirection(event.currentTarget.value) }} disabled={busy} />
     <div className={css.actions}>
       <button type="button" disabled={busy} onClick={() => {
         setBusy(true); setError('')
         void suggestTeamNames(rpc, members, direction)
-          .then(names => { setProposed(names) })
+          .then((names) => { setProposed(names) })
           .catch((cause: unknown) => { setError(cause instanceof Error ? cause.message : 'La IA no pudo proponer nombres.') })
           .finally(() => { setBusy(false) })
       }}>{busy ? 'Generando…' : 'Proponer 21 nombres'}</button>
@@ -136,7 +143,9 @@ export function TeamBulkNames({ members, rpc }: {
       </>}
     </div>
     {Object.keys(proposed).length > 0 && <div className={css.proposals}>
-      {members.map(member => <div key={member.kind}><span>{member.name}</span><strong>{proposed[member.kind] ?? member.name}</strong></div>)}
+      {members.map(member => <div key={member.kind}>
+        <span>{member.name}</span><strong>{proposed[member.kind] ?? member.name}</strong>
+      </div>)}
     </div>}
     {error && <p role="alert" className={css.error}>{error}</p>}
   </div>

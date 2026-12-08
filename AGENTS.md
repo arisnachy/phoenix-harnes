@@ -59,7 +59,7 @@ Package groups: [packages/README.md](packages/README.md).
 
 ### Protected branch parity
 
-MAIN is the integration source; promote its reviewed tree to STABLE through a pull request. Do not maintain independent feature patches on STABLE. Preserve both histories during reconciliation. Compare Git tree IDs, not commit counts, and do not bypass the branch guardian, required checks or release gates. See the [Branch Guardian decision](.agents/notes/implemented/process/2026-12-07-branch-guardian.md).
+Reconcile both histories in MAIN, then promote its reviewed tree to STABLE by PR. Compare tree IDs, not commit counts; no independent STABLE patches or gate bypasses. See [Branch Guardian](.agents/notes/implemented/process/2026-12-07-branch-guardian.md).
 
 ## Commands
 
@@ -86,7 +86,7 @@ pnpm run demo:acp       # ACP automation server (needs DEEPSEEK_API_KEY)
 
 ### Host sandbox failures
 
-When required `gh`, `pnpm`, build, test, or generator commands fail because the agent sandbox blocks credentials, network, IPC, file watching, or nested `sandbox-exec`, retry unchanged with the narrowest host escalation before diagnosing authentication or project failure. Require sandbox evidence; never bypass genuine test failures or the product sandbox under test.
+If sandbox evidence shows a required command was blocked, retry unchanged with the narrowest host escalation before diagnosing authentication or project failure. Never bypass a genuine failure or the product sandbox under test.
 
 ### Run relevant checks locally
 
@@ -147,7 +147,7 @@ Use direct, concrete prose without metaphors or reasoning transcripts. Reserve `
 
 Docs accompany every code change: update affected README and JSDoc contracts together. Routine bilingual work follows [docs/AGENTS.md](docs/AGENTS.md); only explicit user invocation may run `dsh-translate-docs`. Current-state prose, one physical line per paragraph, one home per fact, and word budgets live there.
 
-Merge CI reports translation pairing, exported API JSDoc completeness, and Markdown paragraph wrapping as non-blocking editorial findings. Explicit `pnpm run doc-sync` and `pnpm run check-all` remain strict. Do not relax runtime, security, type, build, test, event, tool, configuration, or persistence contract gates to resolve documentation debt; keep generated metadata and translation tooling correctness checks enforced. Fix editorial findings separately without concealing them.
+Merge CI reports translation pairing, exported JSDoc, and paragraph wrapping as non-blocking. Fix those separately; `doc-sync` and `check-all` stay strict. Keep runtime, security, type, build, test, event, tool, config, persistence, generated metadata, and translation tooling checks enforced.
 
 ## Editing these instructions
 

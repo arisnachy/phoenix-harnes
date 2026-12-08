@@ -238,10 +238,10 @@ export function AgentPresetSection(props: AgentPresetSectionProps): ReactNode {
       <h2 className={css.title}>{t('nav')}</h2>
       <p className={css.intro}>{t('sectionIntro')}</p>
       <div className={css.searchBar}>
-        <input type="search" className={css.input} aria-label={t('searchProfiles')} placeholder={t('searchProfiles')} value={search} onChange={event => setSearch(event.target.value)} />
+        <input type="search" className={css.input} aria-label={t('searchProfiles')} placeholder={t('searchProfiles')} value={search} onChange={(event) => { setSearch(event.target.value) }} />
         <button type="button" className={css.secondaryButton} onClick={() => { void load() }}>{t('refreshProfiles')}</button>
       </div>
-      {query !== '' && !state.rows.some(row => { const text = presetDisplayText(row, t); return `${row.id} ${text.name} ${text.description ?? ''}`.toLocaleLowerCase().includes(query) }) ? <p role="status">{t('noProfilesFound')}</p> : null}
+      {query !== '' && !state.rows.some((row) => { const text = presetDisplayText(row, t); return `${row.id} ${text.name} ${text.description ?? ''}`.toLocaleLowerCase().includes(query) }) ? <p role="status">{t('noProfilesFound')}</p> : null}
       {state.error === null ? null : <p className={css.error} role="alert">{state.error}</p>}
       {([['system', t('builtInGroup')], ['user', t('customGroup')]] as const).map(([trust, heading]) => {
         const group = state.rows
@@ -402,9 +402,9 @@ export function AgentPresetSection(props: AgentPresetSectionProps): ReactNode {
             <div className={css.viewerPanel}>
               <div className={css.viewerTabs} role="tablist">
                 <button type="button" role="tab" aria-selected={sourceViewId !== state.view.id}
-                  onClick={() => setSourceViewId(null)}>{t('viewerOverview')}</button>
+                  onClick={() => { setSourceViewId(null) }}>{t('viewerOverview')}</button>
                 <button type="button" role="tab" aria-selected={sourceViewId === state.view.id}
-                  onClick={() => setSourceViewId(state.view?.id ?? null)}>{t('viewerSource')}</button>
+                  onClick={() => { setSourceViewId(state.view?.id ?? null) }}>{t('viewerSource')}</button>
               </div>
               {sourceViewId === state.view.id
                 ? (
@@ -414,8 +414,8 @@ export function AgentPresetSection(props: AgentPresetSectionProps): ReactNode {
                   </div>
                 )
                 : <div role="tabpanel" className={css.viewerContent}>
-                    <CompositionOverview content={state.view.content} t={t} />
-                  </div>}
+                  <CompositionOverview content={state.view.content} t={t} />
+                </div>}
             </div>
           )}
       </Modal>

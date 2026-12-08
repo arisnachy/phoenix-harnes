@@ -191,10 +191,10 @@ describe('CognitiveMemoryLedger', () => {
 
   it('does not inflate storage when reinforced events replay concurrently or after restart', async () => {
     const value = await ledger()
-    const initial = await Promise.all(Array.from({length: 12}, () => value.remember(input())))
+    const initial = await Promise.all(Array.from({ length: 12 }, () => value.remember(input())))
     expect(new Set(initial.map(record => record.id)).size).toBe(1)
     const repeated = input({ sessionId: 'session-2', eventSeq: 4, occurredAt: 400 })
-    await Promise.all(Array.from({length: 12}, () => value.remember(repeated)))
+    await Promise.all(Array.from({ length: 12 }, () => value.remember(repeated)))
     expect(value.allRecords()[0]?.frequency).toBe(2)
     const before = await readFile(value.path, 'utf8')
     expect(before.trim().split('\n')).toHaveLength(2)

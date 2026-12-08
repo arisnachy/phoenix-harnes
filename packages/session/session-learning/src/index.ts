@@ -81,7 +81,7 @@ export class LearningMemoryService extends Service {
   }
 
   /** Load memory without holding Phoenix boot on large historical ledgers. */
-  protected async [Service.init](): Promise<void> {
+  protected [Service.init](): void {
     for (const session of this.ctx.sessions.list()) this.setCurrentSession(session)
 
     const loading = Promise.all([this.ledger.load(), this.cognitive.load()])
@@ -401,6 +401,7 @@ export class LearningMemoryService extends Service {
 }
 
 const RUNTIME_CONTEXT_PLUGIN = '@phoenix-ai/dsh-system-prompt'
+const PROCEDURAL_EVENTS: ReadonlySet<string> = new Set(['goal/false-pass'])
 
 function isDerivedRuntimeContextEvent(event: SessionEvent): boolean {
   return event.type === 'user/message'
@@ -429,7 +430,7 @@ function cognitiveObservationFor(session: Session, event: SessionEvent): Cogniti
   const error = isErrorEvent(event, content)
   const success = isSuccessEvent(event)
   const prospective = /\b(?:goal|mission|pending|blocked|blocker|unfinished|follow[- ]?up|pendiente|misión|bloqueo)\b/iu.test(content)
-  const procedural = String(event.type) === 'goal/false-pass'
+  const procedural = PROCEDURAL_EVENTS.has(event.type)
     || event.type.startsWith('tool/')
     || error
     || /\b(?:strategy|workflow|skill|estrategia|flujo|habilidad)\b/iu.test(content)
@@ -502,9 +503,11 @@ function assistantDecisionObservationFor(session: Session, event: SessionEvent):
 
 function isExplicitAssistantDecision(text: string): boolean {
   const normalized = text.normalize('NFKD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase()
-  if (/\b(?:no tengo (?:un |una )?(?:favorito|pronostico|seleccion)|no puedo elegir|sin (?:favorito|seleccion))\b/u.test(normalized)) return false
-  return /\b(?:mi|nuestro|nuestra|el|la)\s+(?:favorito|pronostico|pick|seleccion|eleccion)\s*(?:es\b|sera\b|para\b|del\b|:)/u.test(normalized)
-    || /\b(?:elijo|elegimos|escogi|escogimos|selecciono|seleccionamos|me inclino por|nos quedamos con|voy con|vamos con)\b/u.test(normalized)
+  const noPick = /\b(?:no tengo (?:un |una )?(?:favorito|pronostico|seleccion)|no puedo elegir|sin (?:favorito|seleccion))\b/u
+  if (noPick.test(normalized)) return false
+  const declared = /\b(?:mi|nuestro|nuestra|el|la)\s+(?:favorito|pronostico|pick|seleccion|eleccion)\s*(?:es\b|sera\b|para\b|del\b|:)/u
+  const chosen = /\b(?:elijo|elegimos|escogi|escogimos|selecciono|seleccionamos|me inclino por|nos quedamos con|voy con|vamos con)\b/u
+  return declared.test(normalized) || chosen.test(normalized)
 }
 
 function explicitCognitiveInput(input: MemoryRecordInput, projectId: string | undefined): CognitiveMemoryInput {

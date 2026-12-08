@@ -160,8 +160,8 @@ describe('LearningMemoryService', () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(LearningMemoryService, { path: join(root, 'memory.jsonl') })
-    const alpha = ctx.sessions.create(SessionId('cognitive-alpha'), { meta: { cwd: 'C:\\workspace\\alpha' } })
-    const beta = ctx.sessions.create(SessionId('cognitive-beta'), { meta: { cwd: 'C:\\workspace\\beta' } })
+    const alpha = ctx.sessions.create(SessionId('cognitive-alpha'), { meta: { cwd: join(root, 'alpha') } })
+    const beta = ctx.sessions.create(SessionId('cognitive-beta'), { meta: { cwd: join(root, 'beta') } })
     alpha.append('turn/start', { turn: 1 })
     alpha.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'Remember the alpha sandbox decision.' }],
@@ -175,9 +175,13 @@ describe('LearningMemoryService', () => {
 
     await ctx.learningMemory.ready()
     expect(ctx.learningMemory.allCognitiveRecords().length).toBeGreaterThanOrEqual(4)
-    expect(ctx.learningMemory.searchCognitive('alpha decision', 10, { projectId: 'alpha' }).every(hit => hit.record.projectId === 'alpha')).toBe(true)
+    const alphaHits = ctx.learningMemory.searchCognitive('alpha decision', 10, { projectId: 'alpha' })
+    expect(alphaHits.length).toBeGreaterThan(0)
+    expect(alphaHits.every(hit => hit.record.projectId === 'alpha')).toBe(true)
     expect(ctx.learningMemory.searchCognitive('beta', 10, { projectId: 'alpha' })).toEqual([])
-    expect(ctx.learningMemory.timeline({ projectId: 'beta' }).every(record => record.provenance.projectId === 'beta')).toBe(true)
+    const betaTimeline = ctx.learningMemory.timeline({ projectId: 'beta' })
+    expect(betaTimeline.length).toBeGreaterThan(0)
+    expect(betaTimeline.every(record => record.provenance.projectId === 'beta')).toBe(true)
   })
 
   it('reads only active cognitive records for one session in bounded chronological order', async () => {
