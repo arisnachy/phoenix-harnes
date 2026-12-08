@@ -666,6 +666,17 @@ describe('installModelSelection()', () => {
 
   it('classifies narrow social, runtime-meta, and casual-reaction turns for the low-latency path', () => {
     expect(isConversationalFastPathText('hola')).toBe(true)
+    for (const greeting of [
+      'como va tu dia', '¿Cómo va tu día?', 'Hola, ¿cómo va tu día?',
+      'Kira, ¿qué tal tu día?', 'cómo te ha ido hoy', 'cómo ha ido tu día',
+      "How's your day going?", 'How is your day?',
+    ]) expect(isConversationalFastPathText(greeting), greeting).toBe(true)
+    for (const task of [
+      'cómo va tu día y revisa el repositorio',
+      'cómo va tu día de trabajo en el PR',
+      'cómo va la calibración hoy',
+      'cómo va tu día y busca las noticias',
+    ]) expect(isConversationalFastPathText(task), task).toBe(false)
     expect(isConversationalFastPathText('hola kira')).toBe(true)
     expect(isConversationalFastPathText('¡Hola, Kira!')).toBe(true)
     expect(isConversationalFastPathText('Kira, hola')).toBe(true)
