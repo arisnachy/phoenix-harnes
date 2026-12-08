@@ -108,7 +108,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
   const pending = useRef<{ readonly text: string; readonly id: string }>()
   const activeSend = useRef<AbortController>()
   const [voiceAvailable, setVoiceAvailable] = useState(false)
-  const [audio, setAudio] = useState<{ id: string; playing: boolean }>()
+  const [audio, setAudio] = useState<{ id: string; answer: string; playing: boolean }>()
   const activeAudio = useRef<AbortController>()
   const interruptSend = useCallback((): void => {
     // No acknowledgement after interruption proves either acceptance or rejection.
@@ -180,29 +180,33 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     }, () => {})
     return () => { controller.abort() }
   }, [canPlay, channel, connectionEpoch, workspaceId])
-  const playReply = async (id: string): Promise<void> => {
+  const playReply = async (id: string, answer: string | undefined): Promise<void> => {
     if (latestEpoch.current !== connectionEpoch || accessDeniedRef.current || !canPlay || !voiceAvailable
-      || channel.play === undefined || activeAudio.current !== undefined) return
+      || answer === undefined || channel.play === undefined || activeAudio.current !== undefined) return
     const controller = new AbortController()
     activeAudio.current = controller
-    setAudio({ id, playing: true })
+    setAudio({ id, answer, playing: true })
     try {
       const played = !getVoiceAssistantSnapshot().active && await channel.play(workspaceId, id, controller.signal)
-      if (!controller.signal.aborted) setAudio(played ? undefined : { id, playing: false })
+      if (!controller.signal.aborted) setAudio(played ? undefined : { id, answer, playing: false })
     } catch (error: unknown) {
       if (!controller.signal.aborted) {
         if (error instanceof FinixWorkspaceUnavailableError) revokeAccess()
-        else setAudio({ id, playing: false })
+        else setAudio({ id, answer, playing: false })
       }
     } finally {
       if (activeAudio.current === controller) activeAudio.current = undefined
     }
   }
-  const stopAudio = (): void => {
+  const stopAudio = useCallback((): void => {
     activeAudio.current?.abort()
     activeAudio.current = undefined
     setAudio(undefined)
-  }
+  }, [])
+  useLayoutEffect(() => {
+    if (audio !== undefined && !feed?.rows.some(row =>
+      row.id === audio.id && row.status === 'completed' && row.answer === audio.answer)) stopAudio()
+  }, [audio, feed, stopAudio])
 
   useLayoutEffect(() => {
     if (!visible) return
@@ -340,7 +344,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
         {voiceAvailable && row.status === 'completed' && row.answer !== undefined && (
           audio?.id === row.id && audio.playing
             ? <button type="button" onClick={stopAudio}>Detener voz de Finix</button>
-            : <button type="button" disabled={audio?.playing === true} onClick={() => { void playReply(row.id) }}>
+            : <button type="button" disabled={audio?.playing === true} onClick={() => { void playReply(row.id, row.answer) }}>
               Escuchar respuesta con Kokoro
             </button>
         )}

@@ -112,6 +112,35 @@ it('plays only on click and sends the private receipt ID, never the answer, to t
 })
 
 
+it.each(['removed', 'replaced'] as const)('stops private voice when its verified answer is %s', async (change) => {
+  const oldRow = { id: 'a', text: 'Encargo de ejemplo', status: 'completed' as const, answer: 'Respuesta anterior' }
+  const began = Promise.withResolvers<AbortSignal>()
+  const play = vi.fn(async (_workspace: string, _id: string, signal: AbortSignal) => {
+    began.resolve(signal)
+    await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    return false
+  })
+  const channel = {
+    available: vi.fn(async () => true),
+    voiceAvailable: vi.fn(async () => true),
+    feed: vi.fn(async () => ({ rows: change === 'removed' ? [] : [{ ...oldRow, answer: 'Respuesta nueva' }], truncated: false }))
+      .mockResolvedValueOnce({ rows: [oldRow], truncated: false }),
+    send: vi.fn(async () => 'new-receipt'),
+    play,
+  }
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  fireEvent.click(await view.findByRole('button', { name: openName }))
+  fireEvent.click(await view.findByRole('button', { name: 'Escuchar respuesta con Kokoro' }))
+  const signal = await began.promise
+  expect(signal.aborted).toBe(false)
+  fireEvent.change(view.getByRole('textbox', { name: 'Mensaje privado para Finix' }), { target: { value: 'Prueba del historial' } })
+  fireEvent.click(view.getByRole('button', { name: confirmName }))
+  await waitFor(() => { expect(view.queryByText(oldRow.answer)).toBeNull() })
+  expect(signal.aborted).toBe(true)
+  expect(view.queryByRole('button', { name: 'Detener voz de Finix' })).toBeNull()
+  expect(play).toHaveBeenCalledOnce()
+})
+
 it('rechecks a reset connection and retries an interrupted send with the original receipt identity', async () => {
   const stale = Promise.withResolvers<string>()
   let reset: (() => void) | undefined
