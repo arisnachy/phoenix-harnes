@@ -712,6 +712,9 @@ export class LlmRuntime extends Service {
         'INVALID_MODEL_MAX_TOKENS',
       )
     }
+    const resident = provider === 'phoenix-local' ? context?.residentContextWindow : undefined
+    const residentContextWindow = resident !== undefined && Number.isSafeInteger(resident) && resident >= 4096
+      ? resident : undefined
     const localToolCapacity = provider === 'phoenix-local' ? context?.localToolCapacity : undefined
     const validToolCapacity = localToolCapacity !== undefined && Number.isSafeInteger(localToolCapacity.maxTools)
       && localToolCapacity.maxTools > 0 && localToolCapacity.maxTools <= 512
@@ -724,6 +727,7 @@ export class LlmRuntime extends Service {
       ...resolved.description === undefined ? {} : { description: resolved.description },
       ...inputModalities === undefined ? {} : { inputModalities },
       ...context === undefined ? {} : { context: { contextWindow: context.contextWindow,
+        ...(residentContextWindow === undefined ? {} : { residentContextWindow }),
         ...(validToolCapacity ? { localToolCapacity: { ...localToolCapacity } } : {}) } },
       ...defaultMaxTokens === undefined ? {} : { defaultMaxTokens },
     }
