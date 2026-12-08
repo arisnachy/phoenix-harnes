@@ -77,6 +77,24 @@ function harness(initial?: Partial<LocalModelPersistentState>) {
 }
 
 describe('LocalModelRuntimeManager', () => {
+  it('quarantines a healthy staged CPU runtime when functional inference fails and preserves the pinned fallback', async () => {
+    const id = 'gemma-4-e2b-it-q4-0'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.prepareStagedCpuRuntime = vi.fn(async () => 'staged-server.exe')
+    dependencies.probeStagedRuntime = vi.fn(async () => false)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.ensureRunning()
+    const calls = vi.mocked(dependencies.spawnServer).mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.[0]).toBe('staged-server.exe')
+    expect(calls[1]?.[0]).toContain('b10964')
+    expect(calls[0]?.[1]).toEqual(calls[1]?.[1])
+    expect(manager.snapshot().selectedModelId).toBe(id)
+    await manager.stop()
+    await manager.ensureRunning()
+    expect(vi.mocked(dependencies.spawnServer).mock.calls[2]?.[0]).toContain('b10964')
+    await manager.stop()
+  })
   it('falls back to the base and rejects the promoted adapter after an unhealthy launch', async () => {
     const id = 'gemma-4-e2b-it-q4-0'
     const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
@@ -417,6 +435,38 @@ describe('LocalModelRuntimeManager', () => {
     } finally {
       await manager.dispose()
       await calibration
+    }
+  })
+
+  it('cancels an interactive wait without releasing a still-running calibration', async () => {
+    const id = 'qwen3.5-2b-ollama-q4-k-m'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.contextCalibrationKey = async () => 'b'.repeat(64)
+    const entered = Promise.withResolvers<AbortSignal>()
+    const cleanup = Promise.withResolvers<void>()
+    dependencies.calibrateOllamaContext = async (_model, _key, signal) => {
+      entered.resolve(signal)
+      await cleanup.promise
+      return undefined
+    }
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const calibration = manager.refreshContextCalibration?.()
+    try {
+      const benchmark = await entered.promise
+      const caller = new AbortController()
+      const wait = manager.interruptAutomaticCalibration?.(caller.signal)
+      expect(benchmark.aborted).toBe(true)
+      caller.abort(new Error('interactive request cancelled'))
+      await expect(wait).rejects.toThrow('interactive request cancelled')
+      expect(() => manager.acquireInference?.(id)).toThrow()
+      cleanup.resolve()
+      await calibration
+      const release = manager.acquireInference?.(id)
+      release?.()
+    } finally {
+      cleanup.resolve()
+      await calibration
+      await manager.dispose()
     }
   })
 

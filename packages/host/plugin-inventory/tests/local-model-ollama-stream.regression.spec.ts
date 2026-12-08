@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
-import { createOllamaToolFallback } from '../src/local-model/ollama-tool-fallback.ts'
+import { createOllamaToolFallback, parseOllamaToolFallback } from '../src/local-model/ollama-tool-fallback.ts'
 import { startPhoenixLocalProxy } from '../src/local-model/proxy.js'
 import type { LocalModelRuntimeManager } from '../src/local-model/manager.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
@@ -98,6 +98,27 @@ describe('Phoenix Local constrained tool schema eligibility', () => {
       .toHaveLength(4)
   })
 
+  it('reuses exact compiled validators without reusing tool scope or stale schemas', () => {
+    const offer = (name: string, minimum: number) => [{
+      type: 'function', function: { name, parameters: {
+        type: 'object', properties: { amount: { type: 'integer', minimum } },
+        required: ['amount'], additionalProperties: false,
+      } },
+    }]
+    const first = createOllamaToolFallback(offer('lightning_first', 3))!
+    const next = createOllamaToolFallback(offer('lightning_second', 3))!
+    const changed = createOllamaToolFallback(offer('lightning_second', 8))!
+    expect(first.tools[0]?.validator).toBe(next.tools[0]?.validator)
+    expect(changed.tools[0]?.validator).not.toBe(next.tools[0]?.validator)
+    const call = (name: string, amount: number) => JSON.stringify({
+      kind: 'tools', calls: [{ name, arguments: { amount } }],
+    })
+    expect(parseOllamaToolFallback(call('lightning_first', 4), next)).toBeUndefined()
+    expect(parseOllamaToolFallback(call('lightning_second', 4), next)).toMatchObject({ kind: 'tools' })
+    expect(parseOllamaToolFallback(call('lightning_second', 4), changed)).toBeUndefined()
+    expect(parseOllamaToolFallback(call('lightning_second', 9), changed)).toMatchObject({ kind: 'tools' })
+  })
+
   it('excludes one unsupported tool schema while keeping other safe tools', () => {
     const fallback = createOllamaToolFallback([
       { type: 'function', function: { name: 'safe_tool', parameters: { type: 'object', properties: { query: { type: 'string' } } } } },
@@ -170,6 +191,9 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(result.status).toBe(200)
     expect(result.headers.get('content-type')).toContain('text/event-stream')
     expect(result.headers.get('x-phoenix-local-backend')).toBe('ollama-native')
+    const firstVisibleHeader = result.headers.get('x-phoenix-local-first-visible-ms')
+    expect(firstVisibleHeader).not.toBeNull()
+    expect(Number(firstVisibleHeader)).toBeGreaterThanOrEqual(0)
     const sse = await result.text()
     expect(sse).toContain('¡Hola!')
     expect(sse).toContain('data: [DONE]')
@@ -186,13 +210,18 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       headers: { authorization: 'Bearer phoenix-local' },
     })
     expect(metadata.status).toBe(200)
-    expect(await metadata.json()).toMatchObject({
+    const measured = await metadata.json() as { lastNativePass: Record<string, number> }
+    expect(measured).toMatchObject({
       lastNativePass: {
+        firstNativeEventMs: expect.any(Number), firstVisibleMs: Number(firstVisibleHeader),
+        nativeRequestMs: expect.any(Number), nativePasses: 1,
         inputTokens: 18, outputTokens: 5, cachedPromptTokens: 12,
         loadMs: 10, prefillMs: 40, decodeMs: 200, totalMs: 250,
         decodeTokensPerSecond: 25,
       },
     })
+    expect(measured.lastNativePass.firstNativeEventMs).toBeLessThanOrEqual(Number(firstVisibleHeader))
+    expect(measured.lastNativePass.nativeRequestMs).toBeGreaterThanOrEqual(Number(firstVisibleHeader))
   })
 
   it('translates a nonstreaming native reply into a complete OpenAI response', async () => {
@@ -280,6 +309,19 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(text).toContain('tool_search')
     expect(text).not.toContain('PRIVATE_ANALYSIS')
     expect(text).toContain('"completion_tokens":72')
+    if (stream) {
+      const header = result.headers.get('x-phoenix-local-first-visible-ms')
+      expect(header).not.toBeNull()
+      const metadata = await fetch(`http://127.0.0.1:${port(proxy)}/phoenix-local/metadata`, {
+        headers: { authorization: 'Bearer phoenix-local' },
+      })
+      const measured = await metadata.json() as { lastNativePass: Record<string, number> }
+      expect(measured.lastNativePass).toMatchObject({
+        nativePasses: 2, firstVisibleMs: Number(header),
+        inputTokens: 20, outputTokens: 64,
+      })
+      expect(measured.lastNativePass.firstNativeEventMs).toBeLessThanOrEqual(Number(header))
+    }
     expect(seen).toHaveLength(2)
     expect(seen[1]).toMatchObject({ model: seen[0]?.['model'], think: false, tools, options: seen[0]?.['options'] })
     expect((seen[1]?.['messages'] as unknown[]).at(-1)).toEqual({ role: 'user', content: 'crea un diagrama de flujo' })

@@ -428,6 +428,7 @@ export class PiAiAdapter extends LlmAdapter {
       name: resolvedModel.name,
       inputModalities: [...resolvedModel.input],
       context: { contextWindow: localModel?.contextWindow ?? resolvedModel.contextWindow,
+        ...(localModel?.residentContextWindow === undefined ? {} : { residentContextWindow: localModel.residentContextWindow }),
         ...(localModel?.localToolCapacity === undefined ? {} : { localToolCapacity: localModel.localToolCapacity }) },
       ...configuredMaxTokens === undefined ? {} : { defaultMaxTokens: configuredMaxTokens },
       ...liveReasoning === undefined
@@ -638,23 +639,20 @@ export class PiAiAdapter extends LlmAdapter {
         // or the Host has not verified enough resident capacity for a cold load.
         const originalInput = measurePhoenixLocalTextTurn(options, model.contextWindow, workingOutput, localModel.promptTokensPerChar).estimatedTokens
         const fullMinimum = minimumPhoenixLocalWorkingContext(originalInput, workingOutput, ceiling)
+        const needsWorkingAdmission = workingMinimum !== undefined && workingMinimum <= ceiling
+          && (workingMinimum > model.contextWindow
+            || (localModel.recoveryContextWindow !== undefined && (localModel.residentContextWindow ?? 0) < workingMinimum))
         const required = fitted.compacted && fullMinimum !== undefined && fullMinimum > model.contextWindow
-          ? fullMinimum
-          : workingMinimum !== undefined && workingMinimum <= ceiling
-            && (workingMinimum > model.contextWindow
-              || (localModel.recoveryContextWindow !== undefined && (localModel.residentContextWindow ?? 0) < workingMinimum))
-            ? workingMinimum : undefined
+          ? fullMinimum : needsWorkingAdmission ? workingMinimum : undefined
         let negotiated = required === undefined ? undefined
           : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
         options.signal?.throwIfAborted()
-        // If full admission failed, try the smaller viable request once.
-        // A cold allocation still needs verified residency.
+        // If the intact request cannot be admitted, recover the viable projected
+        // minimum, including cold residency. Never discard a confirmed allocation.
         if (required !== undefined && workingMinimum !== undefined && workingMinimum < required
-          && (workingMinimum > model.contextWindow
-            || (localModel.recoveryContextWindow !== undefined && (localModel.residentContextWindow ?? 0) < workingMinimum))
+          && needsWorkingAdmission
           && (negotiated?.selectedModelId !== localModel.selectedModelId
-            || negotiated.contextWindow < workingMinimum
-            || negotiated.contextNegotiation?.status === 'blocked')) {
+            || negotiated.contextNegotiation?.status === 'blocked' || negotiated.contextWindow < workingMinimum)) {
           const fallback = await this.config.negotiateLocalContext(profile, localModel.selectedModelId, workingMinimum, options.signal)
           if (fallback?.selectedModelId === localModel.selectedModelId) negotiated = fallback
         }
