@@ -1826,6 +1826,39 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     }
   })
 
+  it('uses a proxy-owned dispatcher for a slow native stream, but not for an ordinary request', async () => {
+    const backend = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      response.end(JSON.stringify({ message: { role: 'assistant', content: 'Respuesta comprobada' }, done: true }) + '\n')
+    })
+    const proxy = await startProxy(backend, 1000)
+    const endpoint = `http://127.0.0.1:${String(port(backend))}/api/chat`
+    const originalFetch = globalThis.fetch
+    const dispatchers: Array<unknown> = []
+    const request = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      if (String(input) !== endpoint) return originalFetch(input, init)
+      dispatchers.push(init === undefined || !('dispatcher' in init) ? undefined : init.dispatcher)
+      return originalFetch(input, init)
+    })
+    const send = (stream: boolean) => fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(1000),
+      body: JSON.stringify({ stream, messages: [{ role: 'user', content: 'hola' }] }),
+    })
+    try {
+      const streaming = await send(true)
+      expect(streaming.status).toBe(200)
+      expect(await streaming.text()).toContain('Respuesta comprobada')
+      const nonstreaming = await send(false)
+      await nonstreaming.text()
+      expect(dispatchers).toHaveLength(2)
+      expect(dispatchers[0]).toHaveProperty('dispatch', expect.any(Function) as unknown)
+      expect(dispatchers[1]).toBeUndefined()
+    } finally {
+      request.mockRestore()
+    }
+  })
+
   it.each([['UND_ERR_HEADERS_TIMEOUT', 504], ['ECONNRESET', 503]] as const)(
     'classifies native transport %s with HTTP %s without exposing the cause',
     async (code, status) => {

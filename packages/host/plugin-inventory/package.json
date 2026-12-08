@@ -53,6 +53,7 @@
   ],
   "license": "MIT",
   "dependencies": {
+    "undici": "^7.28.0",
     "zod": "^4.4.3",
     "@phoenix-ai/dsh-agent": "workspace:^",
     "@phoenix-ai/dsh-credentials": "workspace:^",

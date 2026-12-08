@@ -1,5 +1,6 @@
 import { addAbortListener, once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { Agent as LocalTransportAgent } from 'undici'
 import type { LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
 import { LocalInferenceAdmissionError, localInferenceAdmission, type InferenceAdmissionLease } from './inference-admission.js'
@@ -193,8 +194,15 @@ async function waitForRuntimeStartup(manager: LocalModelRuntimeManager, signal: 
 }
 
 /** Keep model requests on the endpoint selected by the Host, including follow-ups. */
-async function fetchPinnedLocal(endpoint: string | URL, options: RequestInit): Promise<Response> {
-  const response = await fetch(endpoint, { ...options, redirect: 'manual' })
+async function fetchPinnedLocal(
+  endpoint: string | URL,
+  options: RequestInit,
+  dispatcher?: LocalTransportAgent,
+): Promise<Response> {
+  const init: RequestInit & { dispatcher?: LocalTransportAgent } = {
+    ...options, redirect: 'manual', ...(dispatcher === undefined ? {} : { dispatcher }),
+  }
+  const response = await fetch(endpoint, init)
   if (response.status >= 300 && response.status < 400) {
     void response.body?.cancel().catch(() => undefined)
     throw new NativeOllamaChatError(
@@ -211,6 +219,7 @@ async function forward(
   request: IncomingMessage,
   response: ServerResponse,
   options: LocalProxyOptions,
+  nativeStreamTransport: LocalTransportAgent,
 ): Promise<void> {
   let admission: InferenceAdmissionLease | undefined
   let releaseInference: (() => void) | undefined
@@ -549,7 +558,7 @@ async function forward(
       headers: requestHeaders(request),
       ...(forwardedBody === undefined ? {} : { body: forwardedBody }),
       signal,
-    })
+    }, nativeChat?.stream === true ? nativeStreamTransport : undefined)
     awaitingBackendHeaders = false
     markActivity()
     if (nativeChat !== undefined) {
@@ -693,16 +702,26 @@ export async function startPhoenixLocalProxy(
   options: LocalProxyOptions = {},
 ): Promise<Server> {
   const manager = await managerPromise
+  // Cold CPU prefill may outlive fetch's default 300 s header timer. The
+  // proxy's existing idle/client/lifetime signals still bound native streams.
+  const nativeStreamTransport = new LocalTransportAgent({ headersTimeout: LOCAL_REQUEST_MAX_MS })
+  const closeTransport = (): void => { void nativeStreamTransport.destroy().catch(() => undefined) }
   const server = createServer((request, response) => {
-    void forward(manager, request, response, options)
+    void forward(manager, request, response, options, nativeStreamTransport)
   })
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(options.port ?? PHOENIX_LOCAL_PROXY_PORT, '127.0.0.1', () => {
-      server.off('error', reject)
-      resolve()
+  server.once('close', closeTransport)
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(options.port ?? PHOENIX_LOCAL_PROXY_PORT, '127.0.0.1', () => {
+        server.off('error', reject)
+        resolve()
+      })
     })
-  })
+  } catch (error: unknown) {
+    closeTransport()
+    throw error
+  }
   server.unref()
   return server
 }
