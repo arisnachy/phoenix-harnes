@@ -1344,3 +1344,28 @@ it('searches a bounded page of scoped model-invocable skills without loading the
   expect(result.value).toContain('browser-example')
   expect(result.value).not.toContain('PRIVATE FULL BODY')
 })
+
+
+it('recovers Spanish local skill queries without expanding scope or changing cloud search', async () => {
+  const home = await tempDir('local-skill-domain')
+  const ctx = await setup(home)
+  ctx.skills.register({
+    name: 'clinical-guidance', description: 'Clinical questions and treatment',
+    source: 'runtime', content: 'PRIVATE CLINICAL BODY',
+  })
+  const local: Agent = { ...agentForCwd(home), options: { provider: 'phoenix-local' } }
+  const cloud = agentForCwd(home)
+  const search = (agent: Agent, query: string) => ctx.tools.execute({
+    signal: testToolSignal, callId: CallId('skill-domain-' + query), name: 'skill_search', agent,
+    arguments: { query },
+  })
+  const hit = await search(local, 'tiroides')
+  expect(hit.isError).toBe(false)
+  expect(hit.value).toContain('clinical-guidance')
+  expect(hit.value).not.toContain('PRIVATE CLINICAL BODY')
+  const miss = await search(local, 'zzzzunknown')
+  expect(miss.value).toContain('No matching skill')
+  const cloudMiss = await search(cloud, 'tiroides')
+  expect(cloudMiss.value).not.toContain('clinical-guidance')
+  expect(cloudMiss.value).not.toContain('guidance')
+})
