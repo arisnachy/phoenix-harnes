@@ -20,7 +20,11 @@ export function parseWindowsHardware(value: unknown): WindowsInventory {
     names.every((name: unknown) => typeof name === 'string' && name.length > 0 && name.length <= 256)
   const validDisks = typeof size === 'number' && typeof free === 'number' &&
     Number.isSafeInteger(size) && Number.isSafeInteger(free) && size >= 0 && free >= 0 && free <= size
-  return { gpuNames: validNames ? names as string[] : null, fixedDiskBytes: validDisks ? size : null, freeDiskBytes: validDisks ? free : null }
+  return {
+    gpuNames: validNames ? names as string[] : null,
+    fixedDiskBytes: validDisks ? size : null,
+    freeDiskBytes: validDisks ? free : null,
+  }
 }
 
 /** Read hardware without changing settings or starting inference.
