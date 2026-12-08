@@ -11,7 +11,48 @@ export const FRIENDS = [
 ] as const
 type Friend = typeof FRIENDS[number]
 export type FriendId = Friend['id']
-export const FRIEND_GESTURES = [["idle","Disponible"],["greet","Saludar"],["listen","Escuchar"],["think","Pensar"],["work","Trabajar"],["success","Celebrar"],["error","Preocupación"],["sleep","Descansar"],["blink","Parpadear"],["wink","Guiñar"],["look-left","Mirar a la izquierda"],["look-right","Mirar a la derecha"],["look-up","Mirar arriba"],["look-down","Mirar abajo"],["nod","Asentir"],["disagree","Disentir"],["curious","Curiosidad"],["surprise","Sorpresa"],["focus","Concentración"],["relief","Alivio"],["wave","Saludo con patita"],["stretch","Estirar extremidades"],["ears","Mover orejas"],["tail","Mover cola"],["point","Señalar"],["read","Leer"],["page","Pasar página"],["type","Teclear"],["repair","Reparar"],["calculate","Calcular"],["compare","Comparar"],["inspect","Inspeccionar"],["scan","Escanear"],["paint","Pintar"],["sketch","Bocetar"],["idea","Descubrimiento"],["question","Preguntar"],["explain","Explicar"],["laugh","Reír"],["thanks","Agradecer"]] as const
+export const FRIEND_GESTURES = [
+  ['idle','Disponible'],
+  ['greet','Saludar'],
+  ['listen','Escuchar'],
+  ['think','Pensar'],
+  ['work','Trabajar'],
+  ['success','Celebrar'],
+  ['error','Preocupación'],
+  ['sleep','Descansar'],
+  ['blink','Parpadear'],
+  ['wink','Guiñar'],
+  ['look-left','Mirar a la izquierda'],
+  ['look-right','Mirar a la derecha'],
+  ['look-up','Mirar arriba'],
+  ['look-down','Mirar abajo'],
+  ['nod','Asentir'],
+  ['disagree','Disentir'],
+  ['curious','Curiosidad'],
+  ['surprise','Sorpresa'],
+  ['focus','Concentración'],
+  ['relief','Alivio'],
+  ['wave','Saludo con patita'],
+  ['stretch','Estirar extremidades'],
+  ['ears','Mover orejas'],
+  ['tail','Mover cola'],
+  ['point','Señalar'],
+  ['read','Leer'],
+  ['page','Pasar página'],
+  ['type','Teclear'],
+  ['repair','Reparar'],
+  ['calculate','Calcular'],
+  ['compare','Comparar'],
+  ['inspect','Inspeccionar'],
+  ['scan','Escanear'],
+  ['paint','Pintar'],
+  ['sketch','Bocetar'],
+  ['idea','Descubrimiento'],
+  ['question','Preguntar'],
+  ['explain','Explicar'],
+  ['laugh','Reír'],
+  ['thanks','Agradecer'],
+] as const
 export type FriendState = typeof FRIEND_GESTURES[number][0]
 const KEY = 'phoenix.team.avatar-style.v2:'
 const DEFAULT_KEY = 'phoenix.team.avatar-style.default.v1'
@@ -76,7 +117,14 @@ export function friendFor(kind: string): FriendId {
   if (['prisma','vega','lyra','solaria'].includes(kind)) return 'milo'
   return 'pipa'
 }
-export function friendState(input: { running: boolean; pending: boolean; phase: string; emotion?: string | undefined; speaking?: boolean | undefined; listening?: boolean | undefined }): FriendState {
+export function friendState(input: {
+  running: boolean
+  pending: boolean
+  phase: string
+  emotion?: string | undefined
+  speaking?: boolean | undefined
+  listening?: boolean | undefined
+}): FriendState {
   if (!input.running && !input.pending && !input.speaking && !input.listening) return 'idle'
   if (input.emotion === 'concerned' && !input.pending) return 'error'
   if (input.pending) return 'listen'
@@ -94,8 +142,8 @@ export function FinixFriend({ id, state = 'idle', motion = true }: { id: FriendI
     const element = node.current
     if (element === null || typeof document === 'undefined') return
     let intersecting = typeof IntersectionObserver === 'undefined'
-    const refresh = () => setVisible(intersecting && !document.hidden)
-    const observer = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver(entries => {
+    const refresh = () => { setVisible(intersecting && !document.hidden) }
+    const observer = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver((entries) => {
       intersecting = entries.some(entry => entry.isIntersecting)
       refresh()
     })
