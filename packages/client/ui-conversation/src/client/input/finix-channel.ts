@@ -86,7 +86,7 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
       && latest?.status === 'completed' && typeof latest.summary === 'string'
       ? residentInitiative(latest.summary) : undefined
     const recurring = !resident && record(row.recurrence) && row.recurrence.kind !== 'once'
-    const scheduledAt = row.next_run_at
+    const scheduledAt = Object.hasOwn(row, 'nextRunAt') ? row.nextRunAt : row.next_run_at
     const timestamp = typeof scheduledAt === 'string' && scheduledAt.length === 24 ? Date.parse(scheduledAt) : NaN
     const nextRunAt = recurring && row.status === 'scheduled' && Number.isFinite(timestamp)
       && new Date(timestamp).toISOString() === scheduledAt ? scheduledAt : undefined

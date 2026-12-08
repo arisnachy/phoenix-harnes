@@ -162,3 +162,23 @@ it('uses a canonical scheduled time from the Host, not a stale or malformed valu
   expect(rows.find(row => row.id === 'paused')?.nextRunAt).toBeUndefined()
   expect(rows.find(row => row.id === 'bad')?.nextRunAt).toBeUndefined()
 })
+
+it('shows the next scheduled run from the camel-case Finix Host response', async () => {
+  const nextRunAt = '2026-12-12T16:30:00.000Z'
+  const base = { executionPolicy: 'companion-local', title: 'Mission',
+    recurrence: { kind: 'interval', everyMs: 3600_000 }, recentHistory: [] }
+  const call = vi.fn(async () => ({ ok: true, value: [
+    { ...base, id: 'scheduled', status: 'scheduled', nextRunAt },
+    { ...base, id: 'conflicting', status: 'scheduled', nextRunAt, next_run_at: '2026-12-13T16:30:00.000Z' },
+    { ...base, id: 'malformed', status: 'scheduled', nextRunAt: 'tomorrow', next_run_at: nextRunAt },
+    { ...base, id: 'running', status: 'running', nextRunAt },
+    { ...base, id: 'immediate', status: 'scheduled', recurrence: { kind: 'once' }, nextRunAt },
+  ] }))
+  const connection = { rpc: { call } } as unknown as Parameters<typeof loadFinixOutput>[0]
+  const rows = await loadFinixOutput(connection, new AbortController().signal, 'scheduled-mission')
+  expect(rows.find(row => row.id === 'scheduled')?.nextRunAt).toBe(nextRunAt)
+  expect(rows.find(row => row.id === 'conflicting')?.nextRunAt).toBe(nextRunAt)
+  expect(rows.find(row => row.id === 'malformed')?.nextRunAt).toBeUndefined()
+  expect(rows.find(row => row.id === 'running')?.nextRunAt).toBeUndefined()
+  expect(rows.find(row => row.id === 'immediate')?.nextRunAt).toBeUndefined()
+})
