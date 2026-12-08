@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { JsonProactivityStore, MemoryProactivityStore, ProactivityDeferredError, ProactivityEngine } from '../src/proactivity-engine.ts'
+import { ensureFinixResident } from '../src/companion-resident.ts'
 import { createFinixDelegateTool } from '../src/proactivity-tools.ts'
 import { parseFinixChat } from '../src/proactivity-rpc-input.ts'
 import { finixConversationContext, installProactivityRuntime } from '../src/proactivity-runtime.ts'
@@ -436,6 +437,44 @@ it('admits concurrent browser retries as one Finix message without merging sessi
     expect(feed.value.find(row => row.id === originalId)).not.toHaveProperty('editable')
     expect(await dispatch('update', { id: original.value.id, instruction: 'Otro encargo' })).toMatchObject({ ok: false })
   } finally {
+    stop()
+  }
+})
+
+it('confirms observation freshness on the host without removing its history', async () => {
+  const store = new MemoryProactivityStore()
+  const now = new Date()
+  await ensureFinixResident(new ProactivityEngine(store, { execute: async () => ({}) }), now)
+  const snapshot = await store.load()
+  const task = snapshot.tasks[0]
+  if (task === undefined) throw new Error('Missing resident task')
+  const summary = JSON.stringify({ identity: 'finix', tools: 3, capabilities: 4, degraded: 0,
+    failed: 0, repeated: 0, due: 0, running: 0, memory: 'pressure', next: 'resources' })
+  const row = { status: 'completed' as const, phase: 'deliver' as const, idempotencyKey: 'resident-check',
+    scheduledFor: now.toISOString(), startedAt: now.toISOString(), finishedAt: now.toISOString(), summary }
+  await store.save({ ...snapshot, tasks: [{ ...task, history: [row] }] })
+  const engine = new ProactivityEngine(store, { execute: async () => ({}) })
+  type Dispatch = (endpoint: string, input: unknown) => Promise<unknown>
+  let dispatch: Dispatch = async () => { throw new Error('Finix RPC handler not registered') }
+  const connection = { rpc: { handle: (_route: string, handler: Dispatch) => {
+    dispatch = handler
+    return async () => {}
+  } } }
+  const ctx = { get: (key: string) => key === 'connection' ? connection : undefined,
+    on: () => () => {}, logger: { warn: () => {} } } as never
+  vi.spyOn(engine, 'runDue').mockResolvedValue(undefined)
+  const stop = installProactivityRuntime(ctx, engine, 60_000)
+  try {
+    expect(await dispatch('finix-output', {})).toMatchObject({
+      value: [{ residentObservationCurrent: true, recentHistory: [{ summary }] }],
+    })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(now.getTime() + 60 * 60_000 + 1)
+    const expired = await dispatch('finix-output', {})
+    expect(expired).toMatchObject({ value: [{ recentHistory: [{ summary }] }] })
+    expect(expired).not.toMatchObject({ value: [{ residentObservationCurrent: true }] })
+  } finally {
+    vi.useRealTimers()
     stop()
   }
 })

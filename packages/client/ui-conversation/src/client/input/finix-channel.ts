@@ -82,7 +82,9 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
         scheduledFor: item.scheduledFor, phase: item.phase }
     })
     const latest = history.at(-1)
-    const initiative = resident && latest?.status === 'completed' && typeof latest.summary === 'string' ? residentInitiative(latest.summary) : undefined
+    const initiative = resident && row.residentObservationCurrent === true
+      && latest?.status === 'completed' && typeof latest.summary === 'string'
+      ? residentInitiative(latest.summary) : undefined
     const recurring = !resident && record(row.recurrence) && row.recurrence.kind !== 'once'
     const scheduledAt = row.next_run_at
     const timestamp = typeof scheduledAt === 'string' && scheduledAt.length === 24 ? Date.parse(scheduledAt) : NaN

@@ -48,11 +48,22 @@ it.each(['normal', 'unknown', 'pressure'])('announces memory pressure only with 
   })
   const rows = parseFinixOutput([{
     id: 'monitor', title: 'Monitor', status: 'scheduled', executionPolicy: 'companion-resident',
-    recentHistory: [{ status: 'completed', summary }],
+    residentObservationCurrent: true, recentHistory: [{ status: 'completed', summary }],
   }])
   expect(rows[0]?.recentHistory[0]?.summary).toContain('Observación del sistema')
   if (memory === 'pressure') expect(rows[0]?.initiative).toContain('presión de memoria')
   else expect(rows[0]?.initiative).toBeUndefined()
+})
+
+it.each([false, undefined])('keeps unverified resident observations in history without a new notice (%s)', (residentObservationCurrent) => {
+  const summary = JSON.stringify({ identity: 'finix', tools: 3, capabilities: 4, degraded: 0,
+    failed: 0, repeated: 0, due: 0, running: 0, memory: 'pressure', next: 'resources' })
+  const rows = parseFinixOutput([{
+    id: 'monitor', title: 'Monitor', status: 'scheduled', executionPolicy: 'companion-resident',
+    residentObservationCurrent, recentHistory: [{ status: 'completed', summary }],
+  }])
+  expect(rows[0]?.recentHistory[0]?.summary).toContain('Observación del sistema')
+  expect(rows[0]?.initiative).toBeUndefined()
 })
 
 it('uses the same resident RPC without switching the selected main recipient', async () => {

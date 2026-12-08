@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { COMPANION_LOCAL_MODEL, companionAvailableTools, COMPANION_LOCAL_PERSONA, companionGreeting, companionFailure, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionCompilePlan, companionEngineReceipts, companionEngineSummary, companionOperationalChecks, companionOperationalEngine, type CompanionOperationalResult } from './companion-local-policy.ts'
+import { latestFinixObservation } from './companion-resident.ts'
 import { AttentionStore, parseAttentionReceipt } from './proactivity-attention-store.ts'
 import { parseFinixChat, parseFinixFeedScope, parseScheduledTaskCreation, parseScheduledTaskId, parseScheduledTaskUpdate } from './proactivity-rpc-input.ts'
 import { scheduledMissionScopeActive } from './mission-scope.ts'
@@ -87,6 +88,8 @@ export interface ProactivityTaskView {
   readonly instruction?: string
   /** Original direct message, projected only in its own scoped Finix feed. */
   readonly requestText?: string
+  /** The Host verified that the latest resident observation is still current. */
+  readonly residentObservationCurrent?: true
   readonly status: ProactivityTask['status']
   readonly nextRunAt: string
   readonly recurrence: ProactivityTask['recurrence']
@@ -776,8 +779,11 @@ function installProactivityRpc(connection: HostConnectionHandle,
         if (sessionId !== undefined && isDedicatedSession?.(sessionId)) return rpcFailure('Finix conversation not found')
         const scoped = tasks.filter(task => task.executionPolicy === 'companion-resident'
           || (sessionId !== undefined && task.executionPolicy === 'companion-local' && task.targetAgentId === sessionId))
+        const observed = latestFinixObservation(scoped)
+        const currentId = observed?.task.history.at(-1)?.phase === 'deliver' ? observed.task.id : undefined
         return { ok: true, value: scoped.map(task => ({
           ...finixResultView(task),
+          ...(task.id === currentId ? { residentObservationCurrent: true as const } : {}),
           ...(sessionId === undefined || task.targetAgentId !== sessionId || task.finixRequestText === undefined
             ? {} : { requestText: task.finixRequestText }),
         })) }
