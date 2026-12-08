@@ -506,7 +506,7 @@ const AUTO_VISIBLE_PLAN_HANDOFF =
   'wait for genuine evidence and complete the demonstration. The actual Team conversation must be real, ' +
   'natural, concise and useful, not a scripted imitation.'
 
-const FAST_SOCIAL_ATOM = String.raw`(?:hola|hello|hi|hey|buenas|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|qu[eé]\s+tal|c[oó]mo\s+est[aá]s|c[oó]mo\s+te\s+va|c[oó]mo\s+va\s+todo|qu[eé]\s+cuentas|qu[eé]\s+se\s+cuenta|how\s+are\s+you|how(?:'|’)s\s+it\s+going|what(?:'|’)s\s+up|gracias|thanks|thank\s+you)`
+const FAST_SOCIAL_ATOM = String.raw`(?:hola|hello|hi|hey|buenas|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|qu[eé]\s+tal|c[oó]mo\s+est[aá]s|c[oó]mo\s+te\s+va|c[oó]mo\s+va\s+todo|c[oó]mo\s+(?:va|ha\s+ido|est[aá])\s+tu\s+d[ií]a|c[oó]mo\s+te\s+ha\s+ido(?:\s+hoy)?|qu[eé]\s+tal\s+tu\s+d[ií]a|how(?:'|’)s\s+your\s+day(?:\s+going)?|how\s+is\s+your\s+day(?:\s+going)?|qu[eé]\s+cuentas|qu[eé]\s+se\s+cuenta|how\s+are\s+you|how(?:'|’)s\s+it\s+going|what(?:'|’)s\s+up|gracias|thanks|thank\s+you)`
 const FAST_SOCIAL_SEQUENCE = new RegExp(`^${FAST_SOCIAL_ATOM}(?:\\s+(?:y\\s+)?${FAST_SOCIAL_ATOM})*$`, 'iu')
 /** Treat the default Lead's name as a vocative, not substantive task text. */
 const FAST_KIRA_VOCATIVE = /^(?:kira|f[eé]nix)\s+|\s+(?:kira|f[eé]nix)$/giu
