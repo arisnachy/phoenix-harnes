@@ -13,7 +13,7 @@ import { LocalInferenceAdmissionError, localInferenceAdmission, type InferenceAd
   type InferenceAdmission } from './inference-admission.js'
 import { getStrataRuntimeStatus, runStrataBenchmark } from './strata-runtime.ts'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
-import { NativeOllamaChatError, nativePromptTokensPerChar, relayNativeOllamaChat, toNativeOllamaChat, getNativeLocalMetrics } from './ollama-native-chat.js'
+import { NativeOllamaChatError, nativePromptTokensPerChar, relayNativeOllamaChat, toNativeOllamaChat, getNativeLocalMetrics, getNativeLocalRequestMetrics } from './ollama-native-chat.js'
 
 /** Stable loopback port exposed to the normal Phoenix LLM provider. */
 export const PHOENIX_LOCAL_PROXY_PORT = 17_842
@@ -237,6 +237,7 @@ async function forward(
           ...(selected.residentVramBytes === undefined ? {} : { residentVramBytes: selected.residentVramBytes }),
           ...(selected.residentContextWindow === undefined ? {} : { residentContextWindow: selected.residentContextWindow }),
           lastNativePass: getNativeLocalMetrics(selected.ollamaModel),
+          lastNativeRequest: getNativeLocalRequestMetrics(selected.ollamaModel),
         } : {}),
         nativeContextWindow: selected.nativeContextWindow,
         ...(selected.recoveryContextWindow === undefined ? {} : { recoveryContextWindow: selected.recoveryContextWindow }),
