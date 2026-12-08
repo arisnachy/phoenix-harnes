@@ -828,6 +828,9 @@ export async function relayNativeOllamaChat(
       validateNativeMessage(event)
       const chunk = normalizeNativeUsage(event)
       if (pass > 0) outputToolCalls(chunk, NO_OFFERED_TOOLS)
+      // Empty transport bytes are not evidence of a responsive model.
+      // Only a parsed native event renews the streaming idle deadline.
+      onUpstreamActivity?.()
       const message = chunk.message
       if ((typeof message?.thinking === 'string' && message.thinking.length > 0)
         || (typeof message?.content === 'string' && message.content.length > 0)
@@ -883,7 +886,6 @@ export async function relayNativeOllamaChat(
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
-        if (value.byteLength > 0) onUpstreamActivity?.()
         await acceptDecoded(decoder.decode(value, { stream: true }))
       }
       await acceptDecoded(decoder.decode())

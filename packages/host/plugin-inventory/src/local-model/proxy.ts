@@ -509,7 +509,7 @@ async function forward(
         return copy
       })()
     // Larger GGUF prompts need time for CPU prefill. Renew the idle deadline
-    // on each nonempty upstream chunk. Nonstreaming cannot report progress.
+    // on a native event or GGUF bytes. Nonstreaming cannot report progress.
     const idleMs = nativeChat?.stream === true ? (options.ollamaDeadlineMs ?? OLLAMA_STREAM_IDLE_TIMEOUT_MS)
       : ggufStreaming ? (options.ggufDeadlineMs ?? Math.min(OLLAMA_STREAM_IDLE_TIMEOUT_MS, 45_000 + (body?.byteLength ?? 0) * 4))
         : undefined

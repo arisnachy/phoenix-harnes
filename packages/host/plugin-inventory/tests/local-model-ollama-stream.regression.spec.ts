@@ -1580,6 +1580,36 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(lastNativePass['completedFromQueueMs']).toBe(firstDeliveredFromQueueMs)
   })
 
+  it('releases the local slot when Ollama sends only blank stream bytes', async () => {
+    let calls = 0
+    const closed = Promise.withResolvers<boolean>()
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      calls++
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      if (calls === 1) {
+        response.write(' \n')
+        const timer = setInterval(() => { response.write(' \n') }, 15)
+        response.once('close', () => { clearInterval(timer); closed.resolve(true) })
+        return
+      }
+      response.end(JSON.stringify({ message: { content: 'Siguiente respuesta.' }, done: true }) + '\n')
+    })
+    const proxy = await startProxy(ollama, 150)
+    const ask = (timeout: number) => fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(timeout),
+      body: JSON.stringify({ stream: true, messages: [{ role: 'user', content: 'Consulta sintética.' }] }),
+    })
+    const result = await ask(1_100)
+    expect(result.status).toBe(504)
+    expect(await result.json()).toMatchObject({ error: { type: 'phoenix_local_timeout' } })
+    await closed.promise
+    const next = await ask(1_100)
+    expect(next.status).toBe(200)
+    expect(await next.text()).toContain('Siguiente respuesta.')
+    expect(calls).toBe(2)
+  })
+
   it('cancels the live Ollama stream after receiving malformed NDJSON', async () => {
     let upstreamClosed = false
     const ollama = await serve(async (request, response) => {
