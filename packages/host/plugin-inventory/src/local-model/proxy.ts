@@ -441,10 +441,10 @@ async function forward(
     }
     // Managed backends can reopen with a smaller context while the request
     // waits. Read their current limits before dispatching the previously fit turn.
-    const managedChat = (selected.backend === 'llama-server' || isStrata)
-      && request.method === 'POST' && route === '/chat/completions'
-    const startedModel = managedChat ? manager.selectedModelMetadata?.() ?? getLocalModel(startedRuntime.selectedModelId) : selected
-    if (managedChat && (startedModel?.id !== selected.id || startedModel.backend !== selected.backend)) {
+    const managedInference = (selected.backend === 'llama-server' || isStrata)
+      && request.method === 'POST' && (route === '/chat/completions' || route === '/responses')
+    const startedModel = managedInference ? manager.selectedModelMetadata?.() ?? getLocalModel(startedRuntime.selectedModelId) : selected
+    if (managedInference && (startedModel?.id !== selected.id || startedModel.backend !== selected.backend)) {
       jsonResponse(response, 409, { error: {
         message: 'Phoenix Local cambió de modelo mientras se iniciaba. Reintenta la solicitud.',
         type: 'phoenix_local_model_mismatch',
@@ -452,7 +452,7 @@ async function forward(
       return
     }
     const fittedContextHeader = request.headers[PHOENIX_LOCAL_CONTEXT_WINDOW_HEADER]
-    if (managedChat && startedModel !== undefined
+    if (managedInference && startedModel !== undefined
       && typeof fittedContextHeader === 'string' && /^\d+$/u.test(fittedContextHeader)) {
       const fittedContextWindow = Number(fittedContextHeader)
       if (Number.isSafeInteger(fittedContextWindow) && fittedContextWindow > startedModel.contextWindow) {

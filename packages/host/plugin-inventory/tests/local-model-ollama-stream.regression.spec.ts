@@ -268,6 +268,39 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     }
   })
 
+  it.each(['/chat/completions', '/responses'])('rechecks a smaller GGUF window after startup for %s', async (suffix) => {
+    const model = getLocalModel('gemma-4-e2b-it-q4-0')
+    if (model?.backend !== 'llama-server') throw new Error('Expected a GGUF fixture')
+    let metadata = { ...model, contextWindow: 8192 }
+    const seen: Array<{ url: string | undefined; budget: string | string[] | undefined }> = []
+    const backend = await serve((request, response) => {
+      seen.push({ url: request.url, budget: request.headers['x-phoenix-local-context-window'] })
+      response.end('{}')
+    })
+    const base = `http://127.0.0.1:${port(backend)}/v1`
+    const runtime = manager(base, model.id, model)
+    runtime.selectedModelMetadata = () => metadata
+    runtime.ensureRunning = async () => {
+      metadata = { ...metadata, contextWindow: 4096 }
+      return base
+    }
+    const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0 })
+    servers.push(proxy)
+    const send = (budget: string) => fetch(`http://127.0.0.1:${port(proxy)}/v1${suffix}`, {
+      method: 'POST', signal: AbortSignal.timeout(1000),
+      headers: { 'content-type': 'application/json', 'x-phoenix-local-context-window': budget },
+      body: JSON.stringify(suffix === '/responses' ? { input: 'hola' } : { messages: [{ role: 'user', content: 'hola' }] }),
+    })
+    const stale = await send('8192')
+    expect(stale.status).toBe(413)
+    expect(await stale.json()).toMatchObject({ error: { type: 'local_context_exceeded' } })
+    expect(seen).toEqual([])
+    const fitted = await send('4096')
+    expect(fitted.status).toBe(200)
+    await fitted.text()
+    expect(seen).toEqual([{ url: `/v1${suffix}`, budget: undefined }])
+  })
+
   it.each([false, true])('keeps a GGUF stream alive during downstream pause (stall: %s)', async (stallAfterResume) => {
     let backendResponse: ServerResponse | undefined
     const llama = await serve(async (request, response) => {
