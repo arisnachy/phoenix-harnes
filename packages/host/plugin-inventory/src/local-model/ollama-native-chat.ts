@@ -426,10 +426,22 @@ function observeNativeMetrics(model: string, chunk: NativeChatChunk, timing?: {
   }
 }
 
-function usageOf(chunk: NativeChatChunk): Record<string, number> {
+// Ollama prompt_eval_count includes cached input. Do not add cache hits to
+// the total, and do not invent a hit when the native counter is unavailable.
+function nativeCacheCount(chunk: NativeChatChunk): number | undefined {
+  const cached = chunk.prompt_eval_cached_count
+  const input = chunk.prompt_eval_count
+  return typeof cached === 'number' && Number.isSafeInteger(cached) && cached >= 0
+    && typeof input === 'number' && Number.isSafeInteger(input) && cached <= input ? cached : undefined
+}
+
+function usageOf(chunk: NativeChatChunk): Record<string, unknown> {
   const input = chunk.prompt_eval_count ?? 0
   const output = chunk.eval_count ?? 0
-  return { prompt_tokens: input, completion_tokens: output, total_tokens: input + output }
+  const cached = nativeCacheCount(chunk)
+  return { prompt_tokens: input, completion_tokens: output, total_tokens: input + output,
+    ...(cached === undefined ? {} : { prompt_tokens_details: { cached_tokens: cached } }),
+  }
 }
 
 async function readBoundedNativeJson(response: Response, maxBytes: number): Promise<NativeChatChunk> {
@@ -588,11 +600,11 @@ export async function relayNativeOllamaChat(
       ? await upstream.json() as NativeChatChunk
       : await readBoundedNativeJson(upstream, 128 * 1024)
     let recovered = false
-    let initialUsage: { input: number; output: number } | undefined
+    let initialUsage: { input: number; output: number; cached: number | undefined } | undefined
     if (initial.done === true && !hasNativeOutput(initial) && !downstream.destroyed) {
       observeNativePromptTokens(request.model, request.promptChars, initial.prompt_eval_count)
       observeNativeMetrics(request.model, initial)
-      initialUsage = { input: initial.prompt_eval_count ?? 0, output: initial.eval_count ?? 0 }
+      initialUsage = { input: initial.prompt_eval_count ?? 0, output: initial.eval_count ?? 0, cached: nativeCacheCount(initial) }
       onUpstreamActivity?.()
       const retry = await sendContinuation(emptyRecoveryPayload(request))
       downstream.setHeader('x-phoenix-local-recovery', 'empty-output')
@@ -620,6 +632,9 @@ export async function relayNativeOllamaChat(
     let raw = initialUsage === undefined ? initial : { ...initial,
       prompt_eval_count: initialUsage.input + (initial.prompt_eval_count ?? 0),
       eval_count: initialUsage.output + (initial.eval_count ?? 0),
+      ...(initialUsage.cached === undefined && nativeCacheCount(initial) === undefined ? {} : {
+        prompt_eval_cached_count: (initialUsage.cached ?? 0) + (nativeCacheCount(initial) ?? 0),
+      }),
     }
     if (!recovered && request.toolFallback === undefined && request.allowContinuation && initial.done_reason === 'length'
       && (initial.message?.content ?? '').trim()
@@ -637,6 +652,9 @@ export async function relayNativeOllamaChat(
               },
               prompt_eval_count: (initial.prompt_eval_count ?? 0) + (next.prompt_eval_count ?? 0),
               eval_count: (initial.eval_count ?? 0) + (next.eval_count ?? 0),
+              ...(nativeCacheCount(initial) === undefined && nativeCacheCount(next) === undefined ? {} : {
+                prompt_eval_cached_count: (nativeCacheCount(initial) ?? 0) + (nativeCacheCount(next) ?? 0),
+              }),
             }
           }
         }
@@ -731,6 +749,7 @@ export async function relayNativeOllamaChat(
   let nativeResponse = upstream
   let totalInput = 0
   let totalOutput = 0
+  let totalCached: number | undefined
   for (let pass = 0; pass < 2; pass++) {
     const reader = nativeResponse.body?.getReader()
     if (reader === undefined) {
@@ -772,6 +791,8 @@ export async function relayNativeOllamaChat(
     }
     totalInput += terminal.prompt_eval_count ?? 0
     totalOutput += terminal.eval_count ?? 0
+    const cached = nativeCacheCount(terminal)
+    if (cached !== undefined) totalCached = (totalCached ?? 0) + cached
     if (pass === 0 && !started && !visibleText.trim() && toolCalls.length === 0
       && !fallbackText.trim() && !downstream.destroyed) {
       onUpstreamActivity?.()
@@ -829,7 +850,9 @@ export async function relayNativeOllamaChat(
     created,
     model: request.model,
     choices: [],
-    usage: { prompt_tokens: totalInput, completion_tokens: totalOutput, total_tokens: totalInput + totalOutput },
+    usage: { prompt_tokens: totalInput, completion_tokens: totalOutput, total_tokens: totalInput + totalOutput,
+      ...(totalCached === undefined ? {} : { prompt_tokens_details: { cached_tokens: totalCached } }),
+    },
   })
   downstream.end('data: [DONE]\n\n')
 }
