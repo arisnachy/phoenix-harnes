@@ -344,8 +344,10 @@ export function toNativeOllamaChat(
     const { images: _images, ...textMessage } = message
     return textMessage
   })
-  const promptChars = JSON.stringify(textMessages).length + (nativeTools === undefined ? 0 : JSON.stringify(nativeTools).length)
-    + (format === undefined ? 0 : JSON.stringify(format).length)
+  const messageChars = JSON.stringify(textMessages).length
+  const toolSchemaChars = nativeTools === undefined ? 0 : JSON.stringify(nativeTools).length
+  const formatChars = format === undefined ? 0 : JSON.stringify(format).length
+  const promptChars = messageChars + toolSchemaChars + formatChars
   const framingReserve = Math.min(4_096, Math.floor(model.contextWindow / 8))
   const promptReserve = estimateNativePromptTokens(model.ollamaModel, promptChars)
     + framingReserve + imageBudget.count * VISION_TOKEN_RESERVE
@@ -376,6 +378,22 @@ export function toNativeOllamaChat(
     options['top_p'] = request['top_p']
   }
   const stream = request['stream'] !== false
+  // Record the fitted wire sizes before dispatch so a silent/aborted runner
+  // does not erase the evidence needed to diagnose a slow first token.
+  const systemChars = textMessages.reduce((sum, message) =>
+    sum + (message['role'] === 'system' ? JSON.stringify(message).length : 0), 0)
+  observeNativeRequest(model.ollamaModel, {
+    observedAtMs: Date.now(),
+    messageChars,
+    systemChars,
+    toolSchemaChars,
+    formatChars,
+    promptChars,
+    messageCount: textMessages.length,
+    imageCount: imageBudget.count,
+    estimatedPromptTokens: estimateNativePromptTokens(model.ollamaModel, promptChars),
+    requestContextTokens: resourcePlan.contextTokens,
+  })
   return {
     model: model.ollamaModel,
     stream,
@@ -421,6 +439,27 @@ function openAiTools(calls: NativeToolCall[]): Array<Record<string, unknown>> {
     },
     index,
   }))
+}
+
+// Keep the latest prepared request independent of the latest completed pass.
+const nativeRequests = new Map<string, Record<string, number>>()
+
+function observeNativeRequest(model: string, metrics: Record<string, number>): void {
+  nativeRequests.delete(model)
+  nativeRequests.set(model, metrics)
+  if (nativeRequests.size > 128) {
+    const oldest = nativeRequests.keys().next().value
+    if (oldest !== undefined) nativeRequests.delete(oldest)
+  }
+}
+
+/** Read numeric input sizes from the latest prepared native request.
+ * @param model - Exact Ollama model tag.
+ * @returns A copy of the latest input measurements, if available.
+ */
+export function getNativeLocalRequestMetrics(model: string): Record<string, number> | undefined {
+  const metrics = nativeRequests.get(model)
+  return metrics === undefined ? undefined : { ...metrics }
 }
 
 /** Most recent completed native pass, containing numeric timings only. */
