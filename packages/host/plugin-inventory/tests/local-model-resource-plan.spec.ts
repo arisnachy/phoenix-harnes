@@ -27,10 +27,12 @@ describe('local resource plan', () => {
     })
     expect(planLocalOllamaResources(resident, 5000, 4 * GiB, 32 * GiB).keepAlive).toBe('10m')
   })
-  it('honors the highest admitted target until memory pressure requires a smaller window', () => {
+  it('keeps warm residency despite a larger preferred context and grows only on demand', () => {
     const preferred = { ...resident, contextWindow: 65536, preferredContextWindow: 65536 }
-    expect(planLocalOllamaResources(preferred, 5000, 3.5 * GiB, 32 * GiB).contextTokens).toBe(65536)
+    expect(planLocalOllamaResources(preferred, 5000, 3.5 * GiB, 32 * GiB).contextTokens).toBe(16384)
     expect(planLocalOllamaResources(preferred, 5000, GiB, 32 * GiB).contextTokens).toBe(16384)
+    expect(planLocalOllamaResources(preferred, 18000, 12 * GiB, 32 * GiB).contextTokens).toBe(20480)
+    expect(planLocalOllamaResources({ ...preferred, residentBytes: 0 }, 5000, 12 * GiB, 32 * GiB).contextTokens).toBe(65536)
   })
 
   it('does not reuse an allocation beyond the admitted cap or without residency evidence', () => {

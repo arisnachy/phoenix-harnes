@@ -503,8 +503,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (model?.backend !== 'ollama' || model.id !== modelId) return outcome('not-ollama')
       const ceiling = model.recoveryContextWindow ?? model.contextWindow
       if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling) return outcome('outside-context-ceiling')
-      const preferredFloor = Math.min(65_536, ceiling)
-      const target = Math.min(ceiling, Math.max(preferredFloor, model.contextWindow, Math.ceil(minimum / 4096) * 4096))
+      // Interactive admission proves only the allocation this turn needs.
+      // Idle calibration owns the preferred 64K+ capacity; do not reload a
+      // warm runner to chase an estimated ceiling or optional preference.
+      const target = Math.min(ceiling, Math.ceil(minimum / 4096) * 4096)
       if ((model.residentContextWindow ?? 0) >= 4096) this.coldMemoryFailures.delete(modelId)
       else {
         coldAttemptFree = this.dependencies.freeMemoryBytes()
@@ -513,7 +515,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
           return outcome('context-recovery-memory-pressure', 'blocked', 'Cold recovery already reached the RAM reserve; waiting for fresh headroom.')
         }
       }
-      if (model.contextWindow >= target && (model.residentContextWindow ?? 0) >= target) return outcome('already-resident', 'confirmed')
+      if (model.contextWindow >= minimum && (model.residentContextWindow ?? 0) >= minimum
+        && (model.residentBytes ?? 0) > 0) return outcome('already-resident', 'confirmed')
       if (this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return outcome('metadata-unavailable')
       const observed = await this.dependencies.warmOllamaContext(model, target, signal, minimum)
       signal.throwIfAborted()
