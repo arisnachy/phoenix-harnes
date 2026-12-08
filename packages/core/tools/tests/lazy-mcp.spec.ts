@@ -492,6 +492,30 @@ describe('lazy MCP tool presentation', () => {
 
 
 describe('Phoenix Local universal discovery', () => {
+  it('offers the same measured native schema sequence regardless of registration order', async () => {
+    const first = await mount()
+    const second = await mount()
+    const names = ['zeta_read', 'alpha_read', 'middle_read']
+    for (const fixture of [first, second]) {
+      Object.assign(fixture.agent, { options: { provider: 'phoenix-local' } })
+      for (const name of fixture === first ? names : [...names].reverse()) {
+        fixture.ctx.tools.register(tool(name, 'Read ' + name))
+      }
+    }
+    const budget = { maxTools: 16, maxSchemaChars: 20_000 }
+    const a = await first.ctx.systemPrompt.assemble({
+      scope: first.agent, requestProvider: 'phoenix-local', localToolBudget: budget,
+    })
+    const b = await second.ctx.systemPrompt.assemble({
+      scope: second.agent, requestProvider: 'phoenix-local', localToolBudget: budget,
+    })
+    expect(a.tools.map(item => item.name)).toEqual(['alpha_read', 'middle_read', 'tool_search', 'zeta_read'])
+    expect(b.tools).toEqual(a.tools)
+    expect((await first.ctx.systemPrompt.assemble({
+      scope: first.agent, requestProvider: 'phoenix-local',
+    })).tools.map(item => item.name)).toEqual(['tool_search'])
+  })
+
   it('eagerly offers only scope-admitted tools inside a measured local budget and restores deferred discovery', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })
