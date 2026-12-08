@@ -84,3 +84,23 @@ describe('local resource plan', () => {
     expect(retainResidentContext(4096, 32768, resident, 6 * GiB, Number.NaN)).toBe(4096)
   })
 })
+
+describe('bounded physical context for interactive local inference', () => {
+  const large = { ...resident, contextWindow: 86_016, preferredContextWindow: 86_016,
+    residentContextWindow: 86_016, residentVramBytes: 0 }
+
+  it('reclaims an oversized CPU allocation under pressure without lowering the admitted ceiling', () => {
+    expect(planLocalOllamaResources(large, 5000, 1.84 * GiB, 15.73 * GiB).contextTokens).toBe(12_288)
+    expect(planLocalOllamaResources(large, 60_000, 1.84 * GiB, 15.73 * GiB).contextTokens).toBe(86_016)
+    expect(planLocalOllamaResources(large, 5000, 5 * GiB, 15.73 * GiB).contextTokens).toBe(86_016)
+    expect(planLocalOllamaResources({ ...large, residentVramBytes: GiB }, 5000, 1.84 * GiB, 15.73 * GiB).contextTokens).toBe(86_016)
+    expect(large.contextWindow).toBe(86_016)
+  })
+
+  it('starts modestly on constrained hosts and still honors the actual request minimum', () => {
+    const cold = { ...large, residentBytes: 0 }
+    expect(planLocalOllamaResources(cold, 5000, 5 * GiB, 15.73 * GiB).contextTokens).toBe(12_288)
+    expect(planLocalOllamaResources(cold, 32_000, 5 * GiB, 15.73 * GiB).contextTokens).toBe(32_768)
+    expect(planLocalOllamaResources(cold, 5000, 12 * GiB, 32 * GiB).contextTokens).toBe(86_016)
+  })
+})
