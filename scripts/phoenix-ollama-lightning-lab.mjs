@@ -194,8 +194,11 @@ async function main() {
           tools: [...prefix.tools, tool], options: { ...options, num_predict: 128 }, keep_alive: '30m' }
         const first = await runNative(toolPayload, supportsThinking)
         const call = first.calls[0]
-        const args = typeof call?.function?.arguments === 'string' ? JSON.parse(call.function.arguments) : call?.function?.arguments
-        const valid = first.calls.length === 1 && call.function?.name === probeName && args?.value === 7
+        let args = call?.function?.arguments
+        if (typeof args === 'string') {
+          try { args = JSON.parse(args) } catch { args = undefined }
+        }
+        const valid = first.calls.length === 1 && call?.function?.name === probeName && args?.value === 7
         result.samples.push({ label: 'tool-request', ...first.metrics, pass: valid })
         if (valid) {
           const receipt = 'PHOENIX_RECEIPT_731'
@@ -206,6 +209,17 @@ async function main() {
           const ok = second.calls.length === 0 && second.content.includes(receipt)
           result.samples.push({ label: 'tool-result', ...second.metrics, pass: ok })
           result.toolRoundTrip = ok
+          if (ok) {
+            const follow = await runNative({ ...toolPayload, messages: [...toolPayload.messages,
+              { role: 'assistant', content: first.content, tool_calls: [call] },
+              { role: 'tool', tool_name: probeName, content: receipt },
+              { role: 'assistant', content: second.content },
+              { role: 'user', content: 'Responde únicamente el resultado de 21 + 21.' },
+            ] }, supportsThinking)
+            const resumed = follow.calls.length === 0 && follow.content.trim() === '42'
+            result.samples.push({ label: 'chat-after-tool', ...follow.metrics, pass: resumed })
+            result.toolRoundTrip = resumed
+          }
         } else result.toolRoundTrip = false
       } else result.toolRoundTrip = null
       const resident = await ensureExclusive(values.model)
