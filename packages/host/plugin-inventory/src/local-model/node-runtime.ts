@@ -370,8 +370,9 @@ async function inspectOllamaModels(
 // cause another benchmark. Windows uses physical GPU inventory, including old
 // adapters not visible to CUDA. Unsupported platforms retain the previous path.
 let hardwareCalibrationCache: { at: number; value: string } | undefined
-async function ollamaCalibrationKey(tag: string): Promise<string | undefined> {
+async function ollamaCalibrationKey(tag: string, signal?: AbortSignal): Promise<string | undefined> {
   try {
+    signal?.throwIfAborted()
     if (process.platform !== 'win32') return undefined
     const now = Date.now()
     let hardware = hardwareCalibrationCache?.value
@@ -379,22 +380,25 @@ async function ollamaCalibrationKey(tag: string): Promise<string | undefined> {
       const gpu = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
         ('Get-CimInstance Win32_VideoController | Select-Object Name,PNPDeviceID,AdapterRAM,DriverVersion'
           + ' | ConvertTo-Json -Compress')],
-      { windowsHide: true, timeout: 5000, maxBuffer: 65536 })
+      { windowsHide: true, timeout: 5000, maxBuffer: 65536, ...(signal === undefined ? {} : { signal }) })
       if (gpu.stdout.trim() === '') return undefined
       const parsed: unknown = JSON.parse(gpu.stdout)
       const devices = (Array.isArray(parsed) ? parsed : [parsed]).map(item => JSON.stringify(item)).sort()
       hardware = JSON.stringify([process.platform, process.arch, totalmem(), cpus().map(cpu => cpu.model), devices])
       hardwareCalibrationCache = { at: now, value: hardware }
     }
-    const tags = await fetch('http://127.0.0.1:11434/api/tags', { redirect: 'error', signal: AbortSignal.timeout(3000) })
+    const deadline = (): AbortSignal => signal === undefined ? AbortSignal.timeout(3000)
+      : AbortSignal.any([signal, AbortSignal.timeout(3000)])
+    const tags = await fetch('http://127.0.0.1:11434/api/tags', { redirect: 'error', signal: deadline() })
     if (!tags.ok) return undefined
     const payload = await tags.json() as { models?: { name?: string; digest?: string }[] }
     const exact = payload.models?.find(item => typeof item.name === 'string' && comparableOllamaTag(item.name) === comparableOllamaTag(tag))
     if (typeof exact?.digest !== 'string' || !exact.digest) return undefined
-    const runtime = await fetch('http://127.0.0.1:11434/api/version', { redirect: 'error', signal: AbortSignal.timeout(3000) })
+    const runtime = await fetch('http://127.0.0.1:11434/api/version', { redirect: 'error', signal: deadline() })
     if (!runtime.ok) return undefined
     const version = (await runtime.json() as { version?: unknown }).version
     if (typeof version !== 'string' || version.length === 0) return undefined
+    signal?.throwIfAborted()
     return createHash('sha256').update(JSON.stringify([3, hardware, exact.digest, version])).digest('hex')
   } catch {
     return undefined
