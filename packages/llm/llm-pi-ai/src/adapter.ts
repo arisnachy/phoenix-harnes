@@ -91,6 +91,8 @@ export interface PhoenixLocalModelMetadata {
   selectedModelId: string
   contextWindow: number
   maxTokens: number
+  /** Initial admission reserve, not a generation ceiling. Also negotiates adaptive Host support. */
+  outputPlanningTokens?: number
   /** Exact live Ollama residency, distinct from its candidate context. */
   residentContextWindow?: number
   /** Host supports encrypted ephemeral paging on the same resident model. */
@@ -421,7 +423,8 @@ export class PiAiAdapter extends LlmAdapter {
     const defaultLevel = describableReasoningLevel(resolvedModel, profile.reasoning)
     // Only a cap the deployment configured is a request default; the
     // catalog's `maxTokens` sizes the model and stops there.
-    const configuredMaxTokens = localModel?.maxTokens ?? profile.configuredMaxTokens.get(model)
+    const configuredMaxTokens = localModel?.outputPlanningTokens !== undefined
+      ? undefined : localModel?.maxTokens ?? profile.configuredMaxTokens.get(model)
     return {
       provider,
       id: model,
@@ -590,8 +593,9 @@ export class PiAiAdapter extends LlmAdapter {
 
     try {
       const localCompletions = options.provider === 'phoenix-local' && wireModel.api === 'openai-completions'
+      const adaptiveOutput = localCompletions && localModel?.outputPlanningTokens !== undefined && options.maxTokens === undefined
       let desiredMaxOutput = localCompletions
-        ? Math.min(options.maxTokens ?? model.maxTokens, model.maxTokens)
+        ? Math.min(options.maxTokens ?? localModel?.outputPlanningTokens ?? model.maxTokens, model.maxTokens)
         : options.maxTokens ?? model.maxTokens
       let fitted = localCompletions
         ? fitPhoenixLocalTextTurn(options, model.contextWindow, desiredMaxOutput, localModel?.promptTokensPerChar)
@@ -828,6 +832,7 @@ export class PiAiAdapter extends LlmAdapter {
         headers: {
           ...requestHeaders(profile.provider, profile.headers),
           ...localModel == null ? {} : { 'x-phoenix-local-model-id': localModel.selectedModelId },
+          ...(adaptiveOutput ? { 'x-phoenix-local-adaptive-output': '1' } : {}),
           ...(localCompletions && workingMinimum !== undefined && workingMinimum <= model.contextWindow
             ? { 'x-phoenix-local-required-context': String(workingMinimum) } : {}),
           // Only Phoenix Local gets one native Ollama length continuation.
