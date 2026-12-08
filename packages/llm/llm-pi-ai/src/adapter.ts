@@ -71,7 +71,7 @@ import {
   CHATGPT_WEB_PROVIDER,
 } from './config.ts'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
-import { CODEX_PROVIDER } from './codex-live-catalog.ts'
+import { CODEX_PROVIDER, isForeignCodexModel } from './codex-live-catalog.ts'
 import { codexPlatformFallbackModel, isChatGptAccessJwt, isChatGptAccountJwt } from './codex-platform.ts'
 import { applyMondayCodexMembrane, normalizeCodexToolSchemas, recoverRejectedCodexFunctionSchema, scopeCodexToolsForPaint, normalizeOpenAiFunctionToolPayload, surfaceRejectedCodexSchemaEvent, requiresMondayCodexMembrane, requiresObjectRootFunctionSchemas } from './codex-tool-schema.ts'
 import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, measurePhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, recoverPhoenixLocalVirtualHistory, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
@@ -338,6 +338,9 @@ export class PiAiAdapter extends LlmAdapter {
   /** The configured descriptor for one exact route/model pair within one snapshot. */
   private modelOf(snapshot: PiAiSnapshot, provider: string, model: string): Model<Api> {
     this.profileOf(snapshot, provider)
+    if (provider === CODEX_PROVIDER && isForeignCodexModel(model)) {
+      throw new LlmError(`Model "${model}" cannot execute with a ChatGPT Codex account. Select its actual provider in the model picker.`, 'UNKNOWN_MODEL')
+    }
     const resolved = snapshot.models.getModel(provider, model)
     if (resolved === undefined) {
       throw new LlmError(`pi-ai provider "${provider}" has no configured model "${model}"`, 'UNKNOWN_MODEL')
@@ -381,7 +384,7 @@ export class PiAiAdapter extends LlmAdapter {
         const model = available.find(candidate => candidate.id === id)
         return model === undefined ? [] : [model]
       })
-    return ordered.map(model => ({
+    return ordered.filter(model => provider !== CODEX_PROVIDER || !isForeignCodexModel(model.id)).map(model => ({
       provider,
       id: model.id,
       name: model.name,
