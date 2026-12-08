@@ -41,7 +41,7 @@ import { joinContextSections, PHOENIX_ORIGIN_IDENTITY, renderCacheFriendlyPrompt
 import type { PromptAssembly } from '@phoenix-ai/dsh-system-prompt'
 import type { Context } from '@phoenix-ai/cordis'
 import { settingsNamespace } from '@phoenix-ai/dsh-settings'
-import { projectRequestHistory } from './request-history.ts'
+import { canPreserveLocalConversationHistory, projectRequestHistory } from './request-history.ts'
 import { tokenInputInventory } from './token-audit.ts'
 import { SystemPrefixObserver } from './cache-prefix.ts'
 import { randomUUID } from 'node:crypto'
@@ -159,7 +159,25 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
   }
   if (capabilityOverview) sections.push({ name: 'phoenix:local-capability-overview',
     text: 'The user is asking about tool availability. Use system_runtime_inspect with limit 6, or tool_search, to verify what is registered in this scope. Give a few useful examples without executing those example tools. Registration alone does not prove account access, authorization, or successful execution.' })
-  return renderCacheFriendlyPrompt({ ...assembly, sections })
+  return renderResidentLocalPrompt({ ...assembly, sections })
+}
+
+/**
+ * Keep task-dependent built-in guidance behind the stable scoped instructions.
+ * Render current values on every call: no cached permissions, stale private
+ * content, or shared conversation history. The engine owns actual KV reuse.
+ * @param assembly - Current authorized and already projected assembly.
+ * @returns Complete rendered text in cache-friendly local order.
+ */
+export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
+  const dynamic = new Set([
+    'agent-loop:first-pass-quality', 'tools:local-public-navigation',
+    'phoenix:local-capability-overview', 'tools:sdk',
+    ...LOCAL_GUIDANCE_DOMAINS.flatMap(domain => domain.sections),
+  ])
+  const stable = assembly.sections.filter(section => !dynamic.has(section.name))
+  const tail = assembly.sections.filter(section => dynamic.has(section.name))
+  return renderCacheFriendlyPrompt({ ...assembly, sections: [...stable, ...tail] })
 }
 
 /**
@@ -180,7 +198,8 @@ export function localPresentationWindow(context: LlmModelContext | undefined, di
 function fullLocalHarnessFits(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined, maxTokens: number | undefined,
 ): boolean {
-  if (hasFocusedPublicNavigation(assembly) || contextWindow === undefined || !Number.isFinite(contextWindow) || contextWindow < 4096) return false
+  if (hasFocusedPublicNavigation(assembly) || contextWindow === undefined
+    || !Number.isFinite(contextWindow) || contextWindow < 4096) return false
   const full = renderCacheFriendlyPrompt(assembly)
   const estimate = Math.ceil(tokenInputInventory(full, assembly.tools, messages).approximateInputTokens * 4 / 3.5)
   const output = Math.min(maxTokens ?? 2_048, Math.floor(contextWindow / 4))
@@ -204,7 +223,7 @@ export function renderAdaptiveLocalHarnessPrompt(
   if (fastConversation && assembly.tools.some(tool => tool.name === 'tool_search')) {
     return renderLocalHarnessPrompt(assembly, userText, true)
   }
-  if (fullLocalHarnessFits(assembly, messages, contextWindow, maxTokens)) return renderCacheFriendlyPrompt(assembly)
+  if (fullLocalHarnessFits(assembly, messages, contextWindow, maxTokens)) return renderResidentLocalPrompt(assembly)
   return renderLocalHarnessPrompt(assembly, userText, fastConversation)
 }
 
@@ -784,9 +803,16 @@ export class ReactLoopAgent implements Agent {
           return false
         }
         signal.throwIfAborted()
+        // Preserve a bounded local text transcript so an ordinary greeting does not
+        // discard the warm prefix. Keep the recorded projection for tool-heavy history.
+        const projectConversation = decision.fastConversation && !canPreserveLocalConversationHistory(
+          [...this.session.deriveMessages(), ...decision.messages],
+          this.session.requestContext()?.provider ?? this.options.provider,
+          FAST_CONVERSATION_HISTORY_MAX_CHARS,
+        )
         this.session.append('step/start', {
           turn, step,
-          ...(decision.fastConversation ? { historyProjection: {
+          ...(projectConversation ? { historyProjection: {
             kind: 'conversational-tail' as const,
             maxMessages: FAST_CONVERSATION_HISTORY_MAX_MESSAGES,
             maxChars: FAST_CONVERSATION_HISTORY_MAX_CHARS,

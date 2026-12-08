@@ -1820,6 +1820,14 @@ export class ToolRuntime extends Service {
       definitions = definitions.filter(definition => definition.name !== NATIVE_IMAGE_GENERATION_TOOL)
     }
     const visible = this.modelVisibleDefinitions(definitions, agent)
+    // The measured resident catalog is selected afresh from the current scope.
+    // Canonical wire order avoids invalidating a native prefix just because
+    // registration or intent ranking returned the same admitted set differently.
+    // No schema or permission is cached; focused navigation remains separate.
+    if (scope !== undefined && mode !== 'code' && requestProvider === 'phoenix-local'
+      && localToolBudget !== undefined && view.visible.has(TOOL_SEARCH_NAME)) {
+      visible.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+    }
     if (mode === 'native') {
       const schemas = visible.map(definition => this.schemaOf(definition, false))
       return { schemas, knownNames: [...view.knownNames] }

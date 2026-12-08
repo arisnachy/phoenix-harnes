@@ -152,6 +152,33 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(payload.error.message).toContain('llama-server')
   })
 
+  it('uses the warm physical context for automatic output instead of the old 2048-token planning reserve', async () => {
+    const model = { ...explicitlyNonToolOllama(), contextWindow: 49_152, residentContextWindow: 49_152,
+      residentBytes: 3_600_000_000, maxTokens: 2048 }
+    const requests: Record<string, unknown>[] = []
+    const ollama = await serve(async (request, response) => {
+      requests.push(await captureRequest(request))
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ message: { role: 'assistant', content: 'Hola' },
+        done: true, done_reason: 'stop', prompt_eval_count: 12, eval_count: 2 }))
+    })
+    const proxy = await startProxy(ollama, 2_000, model)
+    const body = JSON.stringify({ model: 'phoenix-local', messages: [{ role: 'user', content: 'Hola' }],
+      max_tokens: 2048, stream: false })
+    for (const automatic of [true, false]) {
+      const response = await fetch(route(proxy), { method: 'POST',
+        headers: { 'content-type': 'application/json', ...(automatic ? { 'x-phoenix-local-adaptive-output': '1' } : {}) },
+        body })
+      expect(response.status).toBe(200)
+      await response.json()
+    }
+    const options = requests[0]?.['options'] as { num_ctx: number; num_predict: number }
+    expect(options.num_ctx).toBe(49_152)
+    expect(options.num_predict).toBeGreaterThan(2048)
+    expect(options.num_predict).toBeLessThan(options.num_ctx)
+    expect(requests[1]).toMatchObject({ options: { num_predict: 2048 } })
+  })
+
   it('streams a visible hola from native Ollama and never spends 64 tokens on hidden thinking', async () => {
     let forwarded: Record<string, unknown> | undefined
     let path: string | undefined

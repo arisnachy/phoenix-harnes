@@ -10,7 +10,7 @@ export interface PublicNavigationRequest {
 }
 
 const spanishModal = /^(?:puedes|podr[ií]as|puede|podr[ií]a)\s+/iu
-const spanishNavigation = /^(?:(?:entr(?:a|ar)|ingres(?:a|ar)|ve|ir|naveg(?:a|ar))\s+al?|abre|abrir|visit(?:a|ar))\s+([^\r\n]+)$/iu
+const spanishNavigation = /^(?:(?:entr(?:a|ar)|ingres(?:a|ar)|ve|ir|naveg(?:a|ar))\s+(?:al?|en)|abre|abrir|visit(?:a|ar))\s+([^\r\n]+)$/iu
 const englishModal = /^(?:can|could|would)\s+you\s+/iu
 const englishNavigation = /^(?:(?:go|navigate)\s+to|open|visit)\s+([^\r\n]+)$/iu
 
@@ -32,6 +32,11 @@ export function parsePublicNavigation(text: string): PublicNavigationRequest | u
   }
   if (/^(?:(?:el|la|the) )?(?:(?:periodico|pagina web|sitio web|website) )?diario libre$/u.test(label)) {
     return { url: 'https://www.diariolibre.com/', language }
+  }
+  // Exact public destinations only: never treat a search, playback, account
+  // action or compound instruction as a standalone navigation.
+  if (/^(?:(?:el|la|the) )?(?:(?:pagina web|sitio web|website) )?you\s*tube$/u.test(label)) {
+    return { url: 'https://www.youtube.com/', language }
   }
   const question = spanishModal.test(request) || englishModal.test(request) || text.trimStart().startsWith('¿')
   const address = question ? target.replace(/\?$/u, '') : target

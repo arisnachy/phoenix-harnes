@@ -12,7 +12,7 @@ import { scopeOf } from '@phoenix-ai/dsh-scope'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
-import { isLocalGreetingWithObservations, localPresentationWindow, renderAdaptiveLocalHarnessPrompt, renderLocalHarnessPrompt } from '../src/agent.ts'
+import { isLocalGreetingWithObservations, localPresentationWindow, renderAdaptiveLocalHarnessPrompt, renderLocalHarnessPrompt, renderResidentLocalPrompt } from '../src/agent.ts'
 
 async function harnessWithLoop(adapter: MockAdapter = new MockAdapter([textResponse('ok')])): Promise<{ ctx: Context; loopFiber: Fiber }> {
   const ctx = new Context()
@@ -1211,6 +1211,30 @@ describe('local capability prompt hydration', () => {
       .toContain(bulk + 'tool:research_search')
   })
 
+  it('keeps the common local instruction prefix stable while refreshing task guidance and permissions', () => {
+    const assembly = (task: string, approval: string) => ({
+      sections: [
+        { name: 'harness:identity', text: 'Stable identity' },
+        { name: 'agent-loop:first-pass-quality', text: task },
+        { name: 'custom:approval', text: approval },
+        { name: 'tool:read', text: 'Current read guidance' },
+        { name: 'custom:persona', text: 'Stable authored persona' },
+      ],
+      contexts: [], variables: {}, tools: [],
+    })
+    const a = assembly('Task A', 'Require approval')
+    const b = assembly('Task B', 'Require approval')
+    const original = structuredClone(a)
+    const prefix = 'Stable identity\n\nRequire approval\n\nStable authored persona\n\n'
+    expect(renderResidentLocalPrompt(a)).toBe(prefix + 'Task A\n\nCurrent read guidance')
+    expect(renderResidentLocalPrompt(b)).toBe(prefix + 'Task B\n\nCurrent read guidance')
+    expect(renderResidentLocalPrompt(assembly('Task B', 'Deny external writes')))
+      .toContain('Deny external writes')
+    expect(renderResidentLocalPrompt(assembly('Task B', 'Deny external writes')))
+      .not.toContain('Require approval')
+    expect(a).toEqual(original)
+  })
+
   it('preserves universal evidence checks even in compact and fast local prompts', () => {
     const protocol = '<phoenix_reality_operating_protocol>\nFull evidence policy.'
     const assembly = {
@@ -1300,7 +1324,7 @@ describe('local capability prompt hydration', () => {
     expect(wide).toContain('Preserve approval.')
     expect(wide).toContain('full SDK '.repeat(500))
     expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 8_192, 2048, 'realiza una investigación', false)).not.toContain('full SDK '.repeat(500))
-    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).toContain('full SDK '.repeat(500))
+    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).not.toContain('full SDK '.repeat(500))
     const social = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'hola', true)
     expect(social).toContain('External writes require approval; preserve this custom policy.')
     expect(social).toContain('tool_search')

@@ -285,7 +285,8 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     await expect(response.json()).resolves.toMatchObject({
       selectedModelId: QWEN_ID,
       contextWindow: getLocalModel(QWEN_ID)?.contextWindow,
-      maxTokens: getLocalModel(QWEN_ID)?.maxTokens,
+      maxTokens: Math.max(1, (getLocalModel(QWEN_ID)?.contextWindow ?? 0) - 1),
+      outputPlanningTokens: getLocalModel(QWEN_ID)?.maxTokens,
     })
     expect(startCalls).toBe(0)
   })

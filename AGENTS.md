@@ -8,7 +8,58 @@ PHOENIX is a plugin-based agent harness on vendored Cordis: **everything is a pl
 
 ## Repository layout
 
-Workspaces live in `packages/<group>/<pkg>/`; see [package groups](packages/README.md) and [architecture](docs/architecture.md) for capability and ownership details. [vendor/README.md](vendor/README.md) owns vendored Cordis; [python/README.md](python/README.md) owns the Python SDK and runtime. `native/` holds native addon sources; `examples/` runnable configurations ([instructions](examples/AGENTS.md)); `.agents/` workflows and notes; `docs/` architecture and catalogs; `scripts/` gates and generators; `website/` the VitePress projection. Private experimental packages stay outside official releases.
+```
+vendor/      Vendored Cordis source — manifest + sync procedure in vendor/README.md
+packages/    @phoenix-ai/dsh-<pkg> workspaces at packages/<group>/<pkg>/
+  core/        product API spine: session, system-prompt, tools, agent, agent-loop
+  api/         Remote BFF assembly and Typert RPC gateway
+  typert/      type graph generator, loader, and runtime registry
+  llm/         LLM capability: Service Definition/Consumer + DeepSeek providers
+  e2b/         E2B POC: sandbox + FS/subprocess adapters
+  shell/        bash capability: Service Definition + local/pwsh providers + shell Consumers
+  subprocess/  subprocess capability + local process-tree provider
+  terminal/         persistent sessions
+  fs/          filesystem capability + policy
+  lsp/         language-server capability
+  skill/       skill provider registry + local impl + catalog/loader tool
+  web/         web capability: Service Definition + search/fetch providers + tool Consumer
+  compaction/     compaction capability + basic provider
+  context/     request-context plugins
+  subagent/    subagent capability: Service Definition + providers + delegation Consumers
+  bundle/      installable dsh --profile patch-layer bundles
+  workflow/    workflow capability + worker-thread provider + tool Consumer
+  todo/        todo_write tool
+  plan/        plan mode as logged state
+  preset/      per-session agent composition from preset cordis.yml files
+  guard/       loop-hygiene + tool-timeout plugins
+  self-modification/  the agent inspects/mounts its own plugins
+  hooks/       Claude Code/Codex hook bridges + wire-protocol library
+  session/     durable session data: persistence, projection, titles, telemetry
+  identity/    anonymous identity
+  settings/    user-settings capability + file provider
+  credentials/ credential/authorization capabilities + env/.env provider
+  acp/         automation-only Agent Client Protocol server
+  interaction/ approval/interaction capabilities, permission, commands, ask-user
+  boot/        shared app-bin glue
+  sdk/         JSON-RPC protocol, server, and TypeScript client
+  examples/    demo bundles (agent-spine + CLI/ACP/JSON-RPC bins)
+  experimental/ private prototypes excluded from official releases
+  support/     dev/test infrastructure
+  util/        zero-dependency utilities
+python/      Python SDK and bundled runtime (see python/README.md)
+native/      @phoenix-ai/node-addon-landlock-run source of record (see native/README.md)
+examples/    Runnable cordis.yml leaves over packages/examples bundles (see examples/AGENTS.md)
+.agents/     Agent workflows and Agent Notes (`notes/`)
+docs/        architecture, generated catalogs, postmortems, cookbook (see docs/AGENTS.md)
+scripts/     repo gates and generators
+website/     VitePress projection of selected bilingual docs/ sources
+```
+
+Package groups: [packages/README.md](packages/README.md).
+
+### Protected branch parity
+
+MAIN is the integration source; promote its reviewed tree to STABLE through a pull request. Do not maintain independent feature patches on STABLE. Preserve both histories during reconciliation. Compare Git tree IDs, not commit counts, and do not bypass the branch guardian, required checks or release gates. See the [Branch Guardian decision](.agents/notes/implemented/process/2026-12-07-branch-guardian.md).
 
 ## Commands
 
@@ -36,10 +87,6 @@ pnpm run demo:acp       # ACP automation server (needs DEEPSEEK_API_KEY)
 ### Host sandbox failures
 
 When required `gh`, `pnpm`, build, test, or generator commands fail because the agent sandbox blocks credentials, network, IPC, file watching, or nested `sandbox-exec`, retry unchanged with the narrowest host escalation before diagnosing authentication or project failure. Require sandbox evidence; never bypass genuine test failures or the product sandbox under test.
-
-### Protected branch parity
-
-MAIN is the integration source; promote its reviewed tree to STABLE through a pull request. Do not maintain independent feature patches on STABLE. Preserve both histories during reconciliation. Compare Git tree IDs, not commit counts, and do not bypass the branch guardian, required checks or release gates. See the [Branch Guardian decision](.agents/notes/implemented/process/2026-12-07-branch-guardian.md).
 
 ### Run relevant checks locally
 
@@ -96,7 +143,7 @@ Read [docs/defensive-patterns.md](docs/defensive-patterns.md) before lifecycle, 
 
 Everything compiles under `strict: true` with `noImplicitAny`; every remaining `any` explains why narrowing is infeasible. Every module and export has concise JSDoc for its non-obvious contract; function-like exports include `@param`/`@returns`, as enforced by `verify-export-jsdoc`. Heritage-declared members, plugin-protocol slots, and constructors keep their docs at the declaring Service Definition, protocol, or class.
 
-Comments and docs state complete contracts and context, not reasoning transcripts. Use direct, concrete terms. Do not use metaphors. Before writing `contract`, `boundary`, or `shape`, ask whether a more exact term names the subject: write `response fields`, `JSON validation`, or `ESM exports` instead of `response shape`, `validation boundary`, or `module shape`. Keep `contract` for preconditions, postconditions, invariants, compatibility promises, and other obligations that callers, callees, implementers, providers, producers, or consumers rely on. Keep a literal process, wire, security, transaction, or lifecycle boundary. Do not narrate control flow or tests, preserve review history, or restate code. Keep behavior, failure, timing, ownership, and safe-use facts; link the rationale. Use [dsh-prose-standard](.agents/skills/dsh-prose-standard/SKILL.md) for decisions. Wire mechanically checkable invariants into an executed top-level gate and prove each changed acceptance path rejects an invalid case. Use narrow, justified exceptions instead of disabling a rule globally.
+Use direct, concrete prose without metaphors or reasoning transcripts. Reserve `contract` for obligations and `boundary` for literal process, wire, security, transaction, or lifecycle boundaries; prefer precise terms such as `response fields`, `JSON validation`, and `ESM exports`. Document behavior, failures, timing, ownership and safe use; link rationale instead of narrating code, tests or review history. Follow [dsh-prose-standard](.agents/skills/dsh-prose-standard/SKILL.md). Enforce mechanical invariants in executed top-level gates and test rejection of invalid cases; justify narrow exceptions rather than disabling rules globally.
 
 Docs accompany every code change: update affected README and JSDoc contracts together. Routine bilingual work follows [docs/AGENTS.md](docs/AGENTS.md); only explicit user invocation may run `dsh-translate-docs`. Current-state prose, one physical line per paragraph, one home per fact, and word budgets live there.
 
