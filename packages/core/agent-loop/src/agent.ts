@@ -159,7 +159,25 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
   }
   if (capabilityOverview) sections.push({ name: 'phoenix:local-capability-overview',
     text: 'The user is asking about tool availability. Use system_runtime_inspect with limit 6, or tool_search, to verify what is registered in this scope. Give a few useful examples without executing those example tools. Registration alone does not prove account access, authorization, or successful execution.' })
-  return renderCacheFriendlyPrompt({ ...assembly, sections })
+  return renderResidentLocalPrompt({ ...assembly, sections })
+}
+
+/**
+ * Keep task-dependent built-in guidance behind the stable scoped instructions.
+ * Render current values on every call: no cached permissions, stale private
+ * content, or shared conversation history. The engine owns actual KV reuse.
+ * @param assembly - Current authorized and already projected assembly.
+ * @returns Complete rendered text in cache-friendly local order.
+ */
+export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
+  const dynamic = new Set([
+    'agent-loop:first-pass-quality', 'tools:local-public-navigation',
+    'phoenix:local-capability-overview', 'tools:sdk',
+    ...LOCAL_GUIDANCE_DOMAINS.flatMap(domain => domain.sections),
+  ])
+  const stable = assembly.sections.filter(section => !dynamic.has(section.name))
+  const tail = assembly.sections.filter(section => dynamic.has(section.name))
+  return renderCacheFriendlyPrompt({ ...assembly, sections: [...stable, ...tail] })
 }
 
 /**
@@ -204,7 +222,7 @@ export function renderAdaptiveLocalHarnessPrompt(
   if (fastConversation && assembly.tools.some(tool => tool.name === 'tool_search')) {
     return renderLocalHarnessPrompt(assembly, userText, true)
   }
-  if (fullLocalHarnessFits(assembly, messages, contextWindow, maxTokens)) return renderCacheFriendlyPrompt(assembly)
+  if (fullLocalHarnessFits(assembly, messages, contextWindow, maxTokens)) return renderResidentLocalPrompt(assembly)
   return renderLocalHarnessPrompt(assembly, userText, fastConversation)
 }
 
