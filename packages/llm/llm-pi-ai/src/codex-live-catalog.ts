@@ -20,6 +20,17 @@ import type { CodexDiscoveredModel, CodexModelListTransport } from './codex-disc
 /** Provider route whose account-scoped catalog is owned by Codex app-server. */
 export const CODEX_PROVIDER = 'openai-codex'
 
+/**
+ * Identify explicitly foreign model families accidentally saved under the native
+ * ChatGPT/Codex route. Unknown future Codex IDs remain valid; this guard never
+ * guesses a replacement provider or transfers account credentials.
+ * @param id - Exact model ID from configuration or discovery.
+ * @returns Whether the ID identifies an incompatible non-Codex model family.
+ */
+export function isForeignCodexModel(id: string): boolean {
+  return /^(?:(?:ollama|strata|qwen|gemma|gemini|deepseek|kimi|moonshot|glm|chatglm|claude|llama|mistral|mixtral|bonsai|nemotron|minimax)(?=$|[\d._:/-])|(?:google|anthropic|meta-llama|qwenlm|deepseek-ai|moonshotai|zai-org|mistralai)\/)/iu.test(id.trim())
+}
+
 /** Avoid repeatedly spawning Codex while keeping selector data reasonably fresh. */
 export const CODEX_MODEL_REFRESH_INTERVAL_MS = 60_000
 /** A disconnected Codex catalog must not spawn another 45-second probe every minute. */
@@ -270,7 +281,7 @@ export class CodexLiveCatalog {
    */
   private advertisedIds(profile: PiAiProviderProfile): readonly string[] | undefined {
     return this.visibleIds()
-      ?? (codexCatalogIsAutomatic(profile) ? undefined : profile.models?.map(model => model.id))
+      ?? (codexCatalogIsAutomatic(profile) ? undefined : profile.models?.map(model => model.id).filter(id => !isForeignCodexModel(id)))
   }
 
   /**
@@ -336,7 +347,7 @@ export class CodexLiveCatalog {
 
   private async refreshOnce(): Promise<void> {
     try {
-      const discovered = await this.transport.list()
+      const discovered = (await this.transport.list()).filter(model => !isForeignCodexModel(model.id))
       const next = codexModelsToProfiles(discovered)
       if (next.length === 0) {
         this.report('Codex returned an empty live model catalog; keeping the last good/static catalog')
