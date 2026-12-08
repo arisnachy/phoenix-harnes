@@ -270,7 +270,7 @@ it('does not poll an invisible tab and refreshes immediately on return', async (
 })
 
 it('reads a Finix preview only after an explicit click and only through Host Kokoro', async () => {
-  const speak = vi.fn(async (_input: { key: string; text: string; final: boolean }) => ({ ok: true as const, value: { accepted: true, provider: 'kokoro' } }))
+  const speak = vi.fn(async (_input: { key: string; text: string; final?: boolean }) => ({ ok: true as const, value: { accepted: true, provider: 'kokoro' } }))
   const dispose = configureVoiceAssistantRemote({
     conversationStatus: vi.fn(async () => ({ ok: true as const, value: { enabled: true, natural: true, finixKokoro: true as const } })),
     conversationSpeak: speak,
