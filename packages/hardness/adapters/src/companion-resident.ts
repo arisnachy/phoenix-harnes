@@ -114,7 +114,9 @@ export function latestFinixObservation(
     && (item.status === 'scheduled' || item.status === 'running'))
   if (task === undefined) return undefined
   const row = task.history.at(-1)
-  if (row?.status !== 'completed' || row.summary === undefined || now.getTime() - Date.parse(row.finishedAt) > 2 * PERIOD_MS) return undefined
+  if (row?.status !== 'completed' || row.summary === undefined) return undefined
+  const age = now.getTime() - Date.parse(row.finishedAt)
+  if (!Number.isFinite(age) || age < 0 || age > 2 * PERIOD_MS) return undefined
   try {
     const parsed: unknown = JSON.parse(row.summary)
     if (typeof parsed !== 'object' || parsed === null) return undefined

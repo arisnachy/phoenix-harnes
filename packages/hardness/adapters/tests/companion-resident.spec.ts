@@ -52,6 +52,22 @@ describe('Finix resident', () => {
     }] }]
     expect(finixAttention(tasks, now)).toHaveLength(memory === 'pressure' ? 1 : 0)
   })
+  it.each([
+    ['not a timestamp', false], ['2026-11-27T12:00:01Z', false],
+    ['2026-11-27T09:00:00Z', false], ['2026-11-27T11:59:59Z', true], [now.toISOString(), true],
+  ])('only uses observations with a valid recent completion time (%s)', async (finishedAt, accepted) => {
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
+    await ensureFinixResident(engine, now)
+    const resident = (await engine.list())[0]
+    if (resident === undefined) throw new Error('Missing Finix resident')
+    const tasks = [{ ...resident, history: [{
+      status: 'completed' as const, phase: 'deliver' as const, idempotencyKey: 'time-receipt',
+      scheduledFor: now.toISOString(), startedAt: now.toISOString(), finishedAt,
+      summary: JSON.stringify(observeFinix([], hardness, 4, now, { free: 5, total: 100 })),
+    }] }]
+    expect(latestFinixObservation(tasks, now) !== undefined).toBe(accepted)
+    expect(finixAttention(tasks, now)).toHaveLength(accepted ? 1 : 0)
+  })
   it('keeps old and explicitly aborted failures in history without letting them block other notices', async () => {
     const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
     const task = await engine.create({ title: 'Task', instruction: 'Inspect', runAt: now.toISOString(), createdBy: 'user', delivery: 'work' })
