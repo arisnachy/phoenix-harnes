@@ -58,3 +58,27 @@ export function projectRequestHistory(
   }
   return selected.reverse()
 }
+
+/** Preserve the exact ordinary text transcript on local conversational turns
+ * while it remains bounded. Complex tool traces and internal control notices
+ * still use the existing conversational projection.
+ * @param messages - Current transcript including newly admitted messages.
+ * @param provider - Resolved or currently selected provider.
+ * @param maxChars - Existing conversational character budget.
+ * @returns Whether the transcript can retain its existing prefix.
+ */
+export function canPreserveLocalConversationHistory(
+  messages: readonly Message[], provider: string | undefined, maxChars: number,
+): boolean {
+  if (provider !== 'phoenix-local') return false
+  let chars = 0
+  for (const message of messages) {
+    if (message.source.kind !== 'user' && message.source.kind !== 'model') return false
+    for (const block of message.content) {
+      if (block.type !== 'text') return false
+      chars += block.text.length
+      if (chars > maxChars) return false
+    }
+  }
+  return true
+}

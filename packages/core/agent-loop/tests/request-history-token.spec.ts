@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createUserMessage } from '@phoenix-ai/dsh-llm'
-import { projectRequestHistory } from '../src/request-history.ts'
+import { canPreserveLocalConversationHistory, projectRequestHistory } from '../src/request-history.ts'
 
 const message = (text: string, plugin: string) => createUserMessage({
   content: [{ type: 'text', text }],
@@ -42,5 +42,25 @@ describe('lossless Phoenix control notice deduplication', () => {
       maxMessages: 8,
       maxChars: 12_000,
     })).toEqual([human])
+  })
+})
+
+describe('resident local conversation history', () => {
+  it('keeps more than eight ordinary turns without shifting their prefix', () => {
+    const history = Array.from({ length: 12 }, (_, i) => createUserMessage({
+      content: [{ type: 'text', text: `Human turn ${i}` }], source: { kind: 'user' },
+    }))
+    expect(canPreserveLocalConversationHistory(history, 'phoenix-local', 12_000)).toBe(true)
+    expect(projectRequestHistory(history, undefined)).toEqual(history)
+    expect(canPreserveLocalConversationHistory(history, 'openai', 12_000)).toBe(false)
+    expect(canPreserveLocalConversationHistory(history, undefined, 12_000)).toBe(false)
+  })
+
+  it('retains bounded projection for large transcripts and internal notices', () => {
+    const long = createUserMessage({
+      content: [{ type: 'text', text: 'x'.repeat(12_001) }], source: { kind: 'user' },
+    })
+    expect(canPreserveLocalConversationHistory([long], 'phoenix-local', 12_000)).toBe(false)
+    expect(canPreserveLocalConversationHistory([message('Continue work', 'model-selection')], 'phoenix-local', 12_000)).toBe(false)
   })
 })
