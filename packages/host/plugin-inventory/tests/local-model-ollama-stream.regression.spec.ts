@@ -814,12 +814,29 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        model: 'phoenix-local', messages: [{ role: 'user', content: 'hola' }],
+        model: 'phoenix-local', messages: [
+          { role: 'system', content: 'PRIVATE_SYSTEM_FIXTURE' }, { role: 'user', content: 'hola' },
+        ],
       }),
     })
     expect(result.status).toBe(504)
     const error = await result.json() as { error: { type: string } }
     expect(error.error.type).toBe('phoenix_local_timeout')
     expect(attempts).toBe(2)
+    const metadata = await fetch(`http://127.0.0.1:${port(proxy)}/phoenix-local/metadata`, {
+      headers: { authorization: 'Bearer phoenix-local' },
+    })
+    const payload = await metadata.json() as { lastNativeRequest: Record<string, number> }
+    const expectedMessages = [
+      { role: 'system', content: 'PRIVATE_SYSTEM_FIXTURE' }, { role: 'user', content: 'hola' },
+    ]
+    expect(payload.lastNativeRequest).toMatchObject({
+      messageCount: 2, imageCount: 0, toolSchemaChars: 0, formatChars: 0,
+      systemChars: JSON.stringify(expectedMessages[0]).length,
+      messageChars: JSON.stringify(expectedMessages).length,
+      promptChars: JSON.stringify(expectedMessages).length,
+    })
+    expect(payload.lastNativeRequest.estimatedPromptTokens).toBeGreaterThan(0)
+    expect(JSON.stringify(payload.lastNativeRequest)).not.toContain('PRIVATE_SYSTEM_FIXTURE')
   })
 })
