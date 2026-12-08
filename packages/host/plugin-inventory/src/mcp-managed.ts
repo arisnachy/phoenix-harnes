@@ -1307,13 +1307,13 @@ export class ManagedMcpController {
   async repairBinanceAgentOs(): Promise<McpRegistryInstallReceipt> {
     const matches = (await readManagedRows(this.path)).filter(isBinanceAgentOsManagedRow)
     if (matches.length === 0) return this.installBinanceAgentOs()
-    if (matches.length !== 1 || matches[0]?.config.serverName !== BINANCE_AGENT_OS_SERVER_NAME
-      || matches[0]?.config.transport !== 'streamable-http'
-      || matches[0]?.config.url !== BINANCE_AGENT_OS_URL) {
+    const [previous] = matches
+    if (matches.length !== 1 || previous === undefined
+      || previous.config.serverName !== BINANCE_AGENT_OS_SERVER_NAME
+      || previous.config.transport !== 'streamable-http'
+      || previous.config.url !== BINANCE_AGENT_OS_URL) {
       throw new Error('Conflicting Binance MCP entries: remove duplicate connections before repair')
     }
-    const previous = matches[0]
-    if (previous === undefined) throw new Error('Binance MCP entry unavailable')
     const removed = await this.removeManagedRowsReceipt(row => row.id === previous.id)
     if (!removed.removed || !removed.liveUnloaded) {
       await this.restoreRemovedManagedRow(previous)
