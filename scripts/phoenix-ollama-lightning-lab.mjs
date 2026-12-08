@@ -10,7 +10,7 @@ const { values } = parseArgs({ options: {
   model: { type: 'string' }, context: { type: 'string' },
   session: { type: 'string' }, wire: { type: 'string' },
   batches: { type: 'string', default: 'default' },
-  exclusive: { type: 'boolean' }, reset: { type: 'boolean' },
+  exclusive: { type: 'boolean' }, reset: { type: 'boolean' }, 'prewarm-only': { type: 'boolean' },
   timeout: { type: 'string', default: '1800' },
   report: { type: 'string', default: 'phoenix-lightning-report.json' },
   help: { type: 'boolean' },
@@ -47,7 +47,7 @@ async function inputPrefix() {
     const boundary = wire.messages.findIndex(message => !['system', 'developer'].includes(message.role))
     const messages = wire.messages.slice(0, boundary < 0 ? undefined : boundary)
     if (!messages.length) throw new Error('Wire has no leading system instructions')
-    return { messages, tools: wire.tools ?? [], format: wire.format, source: 'native-wire-prefix' }
+    return { messages, tools: wire.tools ?? [], format: wire.format, wireOptions: wire.options ?? {}, source: 'native-wire-prefix' }
   }
   if (values.session) {
     const lines = (await readInput(values.session)).split(/\r?\n/).filter(Boolean)
@@ -121,7 +121,7 @@ async function runNative(payload, thinkingSupported) {
 }
 async function main() {
   if (values.help) {
-    console.log('node scripts/phoenix-ollama-lightning-lab.mjs --model TAG --exclusive [--session FILE | --wire FILE] [--context N] [--batches default,64,128,256 --reset] [--report FILE]')
+    console.log('node scripts/phoenix-ollama-lightning-lab.mjs --model TAG --exclusive [--session FILE | --wire FILE] [--context N] [--prewarm-only | --batches default,64,128,256 --reset] [--report FILE]')
     return
   }
   if (!values.exclusive || !values.model || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 3_600_000) {
@@ -131,6 +131,9 @@ async function main() {
   if (batches.length > 8 || batches.some(x => x !== null && (!Number.isSafeInteger(x) || x < 16 || x > 2048))
     || batches[0] !== null || new Set(batches).size !== batches.length || (batches.length > 1 && !values.reset)) {
     throw new Error('Use default first, unique batch values 16..2048, and --reset for a controlled comparison')
+  }
+  if (values['prewarm-only'] && ((!values.session && !values.wire) || values.reset || batches.length !== 1)) {
+    throw new Error('Prewarm-only requires a real session or wire prefix and no reset or tuning')
   }
   const version = await json('/api/version')
   const tags = await json('/api/tags')
@@ -161,7 +164,7 @@ async function main() {
         await json('/api/generate', { model: values.model, keep_alive: 0 }, AbortSignal.timeout(60_000))
         if (await ensureExclusive(values.model)) throw new Error('Cold reset not confirmed')
       }
-      const options = { num_ctx: context, ...(batch === null ? {} : { num_batch: batch }), temperature: 0, seed: 42 }
+      const options = { ...prefix.wireOptions, num_ctx: context, ...(batch === null ? {} : { num_batch: batch }), temperature: 0, seed: 42 }
       const request = (user, numPredict = 96) => ({
         model: values.model, messages: [...prefix.messages, { role: 'user', content: user }],
         ...(prefix.tools.length ? { tools: prefix.tools } : {}),
@@ -174,7 +177,7 @@ async function main() {
         ['warm2', 'Responde únicamente el resultado de 600 - 17.', '583', 96],
         ['warm3', 'Un precio de 1000 sube 20%, baja 20% y luego sube 25%. Responde únicamente el precio final sin separadores.', '1200', 96],
       ]
-      for (const [label, question, expected, limit] of cases) {
+      for (const [label, question, expected, limit] of (values['prewarm-only'] ? cases.slice(0, 1) : cases)) {
         const response = await runNative(request(question, limit), supportsThinking)
         const pass = expected === null ? null : response.content.trim() === expected && response.calls.length === 0
         const sample = { label, ...response.metrics, pass, proposedToolCalls: response.calls.length }
@@ -182,17 +185,40 @@ async function main() {
         console.log(JSON.stringify({ batch: result.batch, ...sample }))
         await persist()
       }
+      if (!values['prewarm-only'] && show.capabilities?.includes('tools') === true && prefix.format === undefined) {
+        const probeName = 'phoenix_lightning_probe_' + runId.replaceAll('-', '').slice(0, 12)
+        const tool = { type: 'function', function: { name: probeName, description: 'Return a synthetic verification receipt',
+          parameters: { type: 'object', properties: { value: { type: 'integer' } }, required: ['value'] } } }
+        const user = { role: 'user', content: 'Call ' + probeName + ' with value 7, then report the exact receipt.' }
+        const toolPayload = { model: values.model, messages: [...prefix.messages, user],
+          tools: [...prefix.tools, tool], options: { ...options, num_predict: 128 }, keep_alive: '30m' }
+        const first = await runNative(toolPayload, supportsThinking)
+        const call = first.calls[0]
+        const args = typeof call?.function?.arguments === 'string' ? JSON.parse(call.function.arguments) : call?.function?.arguments
+        const valid = first.calls.length === 1 && call.function?.name === probeName && args?.value === 7
+        result.samples.push({ label: 'tool-request', ...first.metrics, pass: valid })
+        if (valid) {
+          const receipt = 'PHOENIX_RECEIPT_731'
+          const second = await runNative({ ...toolPayload, messages: [...toolPayload.messages,
+            { role: 'assistant', content: first.content, tool_calls: [call] },
+            { role: 'tool', tool_name: probeName, content: receipt },
+          ] }, supportsThinking)
+          const ok = second.calls.length === 0 && second.content.includes(receipt)
+          result.samples.push({ label: 'tool-result', ...second.metrics, pass: ok })
+          result.toolRoundTrip = ok
+        } else result.toolRoundTrip = false
+      } else result.toolRoundTrip = null
       const resident = await ensureExclusive(values.model)
       result.residencyVerified = resident?.context_length === context
-      result.quality = result.samples.filter(x => x.pass !== null).every(x => x.pass === true)
+      result.quality = !values['prewarm-only'] && result.samples.filter(x => x.pass !== null).every(x => x.pass === true)
       const warm = result.samples.filter(x => x.label.startsWith('warm')).map(x => x.ttftMs)
-      result.warmMedianMs = warm.every(x => x !== null) ? warm.sort((a, b) => a - b)[1] : null
+      result.warmMedianMs = warm.length === 3 && warm.every(x => x !== null) ? warm.sort((a, b) => a - b)[1] : null
       result.prefillMs = result.samples[0]?.prefillMs ?? null
       await persist()
     }
     const baseline = report.candidates[0]
-    if (values.reset && baseline?.quality && baseline.residencyVerified && baseline.prefillMs > 0 && baseline.warmMedianMs > 0) {
-      const candidates = report.candidates.filter(x => x.quality && x.residencyVerified && x.prefillMs > 0 && x.warmMedianMs > 0
+    if (values.reset && baseline?.quality && baseline.toolRoundTrip === true && baseline.residencyVerified && baseline.prefillMs > 0 && baseline.warmMedianMs > 0) {
+      const candidates = report.candidates.filter(x => x.quality && x.toolRoundTrip === true && x.residencyVerified && x.prefillMs > 0 && x.warmMedianMs > 0
         && x.prefillMs <= baseline.prefillMs * 0.95 && x.warmMedianMs <= baseline.warmMedianMs * 1.05)
       candidates.sort((a, b) => a.prefillMs - b.prefillMs)
       if (candidates.length) report.recommendation = { batch: candidates[0].batch, provisional: true, applied: false }
