@@ -22,7 +22,7 @@ import {
   isContextualConversationFastPathText,
   isConversationalFastPathText,
 } from '@phoenix-ai/dsh-agent'
-import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@phoenix-ai/dsh-llm'
+import type { GenerateOptions, LlmCallConfig, LlmModelContext, Message, PreparedLlmCall } from '@phoenix-ai/dsh-llm'
 import {
   BlockAssembler,
   LlmError,
@@ -160,6 +160,21 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
   if (capabilityOverview) sections.push({ name: 'phoenix:local-capability-overview',
     text: 'The user is asking about tool availability. Use system_runtime_inspect with limit 6, or tool_search, to verify what is registered in this scope. Give a few useful examples without executing those example tools. Registration alone does not prove account access, authorization, or successful execution.' })
   return renderCacheFriendlyPrompt({ ...assembly, sections })
+}
+
+/**
+ * Prefer the observed warm allocation for optional cognitive presentation.
+ * The adapter still owns actual admission, recovery, and logical capacity.
+ * Without a discovery gateway, retain the existing complete presentation.
+ * @param context - Exact prepared model context.
+ * @param discovery - Whether authorized native discovery is offered.
+ * @returns Presentation budget, not a generation limit.
+ */
+export function localPresentationWindow(context: LlmModelContext | undefined, discovery: boolean): number | undefined {
+  if (context === undefined) return undefined
+  const resident = context.residentContextWindow
+  return discovery && resident !== undefined && Number.isSafeInteger(resident) && resident >= 4096
+    ? Math.min(context.contextWindow, resident) : context.contextWindow
 }
 
 function fullLocalHarnessFits(
@@ -1138,15 +1153,16 @@ export class ReactLoopAgent implements Agent {
       const capabilityOverview = isLocalCapabilityOverview(incomingUserText.normalize('NFD').replace(/\p{Diacritic}/gu, ''))
       const localContext = preparedCall?.context
       const capacity = localContext?.localToolCapacity
+      const presentationWindow = localPresentationWindow(localContext, tools.some(tool => tool.name === 'tool_search'))
       // Do not eagerly hydrate all schemas or the full persona for a social turn.
       // The native gateway remains available; subsequent task steps can expand normally.
       const deferConversation = fastConversation && tools.some(tool => tool.name === 'tool_search')
       let localToolBudget: { maxTools: number; maxSchemaChars: number } | undefined
       // Only the freshly prepared route may authorize eager presentation. Keep
       // the ordinary deferred assembly if no calibrated profile is available.
-      if (!deferConversation && capacity !== undefined && localContext !== undefined && tools.some(tool => tool.name === 'tool_search')) {
+      if (!deferConversation && capacity !== undefined && presentationWindow !== undefined && tools.some(tool => tool.name === 'tool_search')) {
         const inventory = tokenInputInventory(system, [], boundaryMessages)
-        const window = localContext.contextWindow
+        const window = presentationWindow
         const output = Math.min(config.maxTokens ?? 2048, Math.max(1, Math.floor(window / 4)))
         const reserve = Math.min(4096, Math.floor(window / 4)) + Math.min(512, Math.floor(window / 8)) + output
         // Two chars/token is deliberately conservative; retain the adapter's
@@ -1166,7 +1182,7 @@ export class ReactLoopAgent implements Agent {
       }
       // The same authored persona as cloud is preferred when a complete
       // local assembly fits. Scoped tool registration/permissions never change.
-      if (!deferConversation && fullLocalHarnessFits(assembly, boundaryMessages, localContext?.contextWindow, config.maxTokens)) {
+      if (!deferConversation && fullLocalHarnessFits(assembly, boundaryMessages, presentationWindow, config.maxTokens)) {
         const input = {
           ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
           ...(localToolBudget === undefined ? {} : { localToolBudget }),
@@ -1174,7 +1190,7 @@ export class ReactLoopAgent implements Agent {
         }
         const full = await this.loopCtx.systemPrompt.assemble({ ...input, preferFullLocalPersona: true })
         signal.throwIfAborted()
-        if (fullLocalHarnessFits(full, boundaryMessages, localContext?.contextWindow, config.maxTokens)) {
+        if (fullLocalHarnessFits(full, boundaryMessages, presentationWindow, config.maxTokens)) {
           assembly = full
         } else {
           // Re-establish the original scoped presentation after the full
@@ -1185,11 +1201,11 @@ export class ReactLoopAgent implements Agent {
         tools = assembly.tools
       }
       if (tools.some(tool => tool.name === 'tool_search') && capabilityOverview
-        && !fullLocalHarnessFits(assembly, boundaryMessages, localContext?.contextWindow, config.maxTokens)) {
+        && !fullLocalHarnessFits(assembly, boundaryMessages, presentationWindow, config.maxTokens)) {
         tools = tools.filter(tool => tool.name === 'tool_search' || tool.name === 'system_runtime_inspect')
         assembly = { ...assembly, tools }
       }
-      system = renderAdaptiveLocalHarnessPrompt(assembly, boundaryMessages, preparedCall?.context?.contextWindow,
+      system = renderAdaptiveLocalHarnessPrompt(assembly, boundaryMessages, presentationWindow,
         config.maxTokens, incomingUserText, fastConversation)
       const locale = this.loopCtx.get('settings')?.get(settingsNamespace('locale'))
       const preference = typeof locale === 'object' && locale !== null && 'preference' in locale ? locale.preference : undefined
