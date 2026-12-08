@@ -135,7 +135,7 @@ export function finixAttention(tasks: readonly ProactivityTask[], now = new Date
   const latest = latestFinixObservation(tasks, now)
   if (latest === undefined) return []
   const { task, observation: o, at } = latest
-  if (o.next === 'observe') return []
+  if (o.next === 'observe' || (o.next === 'resources' && o.memory !== 'pressure')) return []
   const details = {
     diagnose: `Detecté ${o.failed} tareas fallidas recientes (${o.repeated} con fallos repetidos). Propongo revisar su causa con Kira.`,
     resources: 'La memoria libre del sistema es inferior al 10%. Propongo revisar el consumo antes de iniciar más trabajo.',

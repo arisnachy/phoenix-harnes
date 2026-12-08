@@ -53,10 +53,11 @@ function residentSummary(summary: string): string | undefined {
 /** An unsolicited speech bubble requires a validated material resident observation. */
 function residentInitiative(summary: string): string | undefined {
   if (residentSummary(summary) === undefined) return undefined
-  const snapshot = JSON.parse(summary) as { next: string; failed: number; repeated: number; due: number; degraded: number }
+  const snapshot = JSON.parse(summary) as { next: string; failed: number; repeated: number; due: number; degraded: number; memory: unknown }
   switch (snapshot.next) {
     case 'diagnose': return snapshot.failed > 0 ? `Detecté ${snapshot.failed} tareas con fallos recientes. Revisemos su causa.` : undefined
-    case 'resources': return 'Detecté presión de memoria. Propongo revisar los recursos del equipo.'
+    case 'resources': return snapshot.memory === 'pressure'
+      ? 'Detecté presión de memoria. Propongo revisar los recursos del equipo.' : undefined
     case 'review-due': return snapshot.due > 0 ? `Hay ${snapshot.due} tareas vencidas. Propongo revisar el planificador.` : undefined
     case 'verify': return snapshot.degraded > 0 ? `Detecté ${snapshot.degraded} capacidades degradadas. Propongo verificarlas.` : undefined
     default: return undefined

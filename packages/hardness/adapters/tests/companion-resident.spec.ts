@@ -38,6 +38,20 @@ describe('Finix resident', () => {
     expect(alert?.title).toContain('Finix')
     expect(latestFinixObservation(rows, new Date(Date.now() + 4 * 3600_000))).toBeUndefined()
   })
+  it.each(['normal', 'unknown', 'pressure'])('does not alert without matching memory evidence (%s)', async (memory) => {
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
+    await ensureFinixResident(engine, now)
+    const resident = (await engine.list())[0]
+    if (resident === undefined) throw new Error('Missing Finix resident')
+    const summary = JSON.stringify({
+      ...observeFinix([], hardness, 4, now, { free: 5, total: 100 }), memory,
+    })
+    const tasks = [{ ...resident, history: [{
+      status: 'completed' as const, phase: 'deliver' as const, idempotencyKey: 'memory-receipt',
+      scheduledFor: now.toISOString(), startedAt: now.toISOString(), finishedAt: now.toISOString(), summary,
+    }] }]
+    expect(finixAttention(tasks, now)).toHaveLength(memory === 'pressure' ? 1 : 0)
+  })
   it('keeps old and explicitly aborted failures in history without letting them block other notices', async () => {
     const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
     const task = await engine.create({ title: 'Task', instruction: 'Inspect', runAt: now.toISOString(), createdBy: 'user', delivery: 'work' })
