@@ -522,6 +522,25 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     await disconnected.promise
   })
 
+  it('returns a known Ollama rejection when the optional short error body stalls', async () => {
+    const disconnected = Promise.withResolvers<undefined>()
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.once('close', () => { disconnected.resolve(undefined) })
+      response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+      response.write('Opción inválida')
+    })
+    const proxy = await startProxy(ollama)
+    const response = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'hola' }], stream: false }),
+      signal: AbortSignal.timeout(1_000),
+    })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({ error: { message: 'Ollama rechazó la solicitud (HTTP 400): Opción inválida' } })
+    await disconnected.promise
+  })
+
   it('translates a nonstreaming native reply into a complete OpenAI response', async () => {
     const ollama = await serve(async (request, response) => {
       await captureRequest(request)

@@ -454,6 +454,11 @@ async function readNativeErrorPreview(response: Response): Promise<string> {
   const decoder = new TextDecoder()
   let remaining = 800
   let preview = ''
+  const cancel = (): void => { void reader.cancel().catch(() => undefined) }
+  // The rejection status is already known; optional text cannot hold the
+  // inference slot open until the generation deadline.
+  const previewDeadline = setTimeout(cancel, 250)
+  previewDeadline.unref()
   try {
     while (remaining > 0) {
       const { done, value } = await reader.read()
@@ -463,13 +468,16 @@ async function readNativeErrorPreview(response: Response): Promise<string> {
       remaining -= slice.byteLength
     }
     // Keep the HTTP rejection, but do not wait for an arbitrarily long body.
-    void reader.cancel().catch(() => undefined)
+    cancel()
     return preview
   } catch {
     // Headers already confirmed the rejection. Reading auxiliary detail must
     // not replace that status with a generic transport failure.
     return preview + decoder.decode()
-  } finally { reader.releaseLock() }
+  } finally {
+    clearTimeout(previewDeadline)
+    reader.releaseLock()
+  }
 }
 
 async function readBoundedNativeJson(response: Response, structured = false): Promise<NativeChatChunk> {
