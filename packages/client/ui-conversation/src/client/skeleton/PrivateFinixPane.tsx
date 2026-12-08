@@ -1,6 +1,6 @@
 /** Independent Finix text pane. The regular conversation and mission pane stay separate. */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { FinixPendingSendError, type connectPrivateFinix } from '../input/finix-private-channel.ts'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { FinixPendingSendError, FinixWorkspaceUnavailableError, type connectPrivateFinix } from '../input/finix-private-channel.ts'
 import { getVoiceAssistantSnapshot } from '../voice.ts'
 import css from './PrivateFinixPane.module.css'
 
@@ -80,6 +80,9 @@ function HandoffDisclosure({ rows, read, workspaceId }: {
 
 function WorkspacePane({ channel, workspaceId, visible }: Props) {
   const [available, setAvailable] = useState(false)
+  const [accessDenied, setAccessDenied] = useState(false)
+  const [accessCheck, setAccessCheck] = useState(0)
+  const accessDeniedRef = useRef(false)
   const [open, setOpen] = useState(false)
   const [feed, setFeed] = useState<Feed>()
   const [feedFailed, setFeedFailed] = useState(false)
@@ -97,6 +100,15 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
   const [voiceAvailable, setVoiceAvailable] = useState(false)
   const [audio, setAudio] = useState<{ id: string; playing: boolean }>()
   const activeAudio = useRef<AbortController>()
+  const revokeAccess = useCallback((): void => {
+    accessDeniedRef.current = true
+    setAccessDenied(true)
+    setAvailable(false)
+    setFeed(undefined)
+    setHandoffs(undefined)
+    setFeedFailed(false)
+    setHandoffsFailed(false)
+  }, [])
   useLayoutEffect(() => {
     const reset = (): void => {
       // An interrupted acknowledgement is not proof of rejection. Keep the
@@ -180,18 +192,23 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     if (!visible) return
     const controller = new AbortController()
     void channel.available(workspaceId, controller.signal).then((granted) => {
-      if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setAvailable(granted)
+      if (controller.signal.aborted || latestEpoch.current !== connectionEpoch) return
+      if (granted) {
+        accessDeniedRef.current = false
+        setAccessDenied(false)
+      }
+      setAvailable(granted)
     }, () => {
       if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setAvailable(false)
     })
     return () => controller.abort()
-  }, [channel, connectionEpoch, visible, workspaceId])
+  }, [accessCheck, channel, connectionEpoch, visible, workspaceId])
 
   useLayoutEffect(() => {
     if (!visible || !available || !open) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
-    const isCurrent = (): boolean => !controller.signal.aborted && latestEpoch.current === connectionEpoch
+    const isCurrent = (): boolean => !controller.signal.aborted && !accessDeniedRef.current && latestEpoch.current === connectionEpoch
     const poll = async (): Promise<void> => {
       if (!isCurrent()) return
       try {
@@ -200,8 +217,11 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
           setFeed(next)
           setFeedFailed(false)
         }
-      } catch {
-        if (isCurrent()) setFeedFailed(true)
+      } catch (error: unknown) {
+        if (isCurrent()) {
+          if (error instanceof FinixWorkspaceUnavailableError) revokeAccess()
+          else setFeedFailed(true)
+        }
       } finally {
         // A slow read never overlaps the next polling request.
         if (isCurrent()) timer = setTimeout(() => { void poll() }, 4000)
@@ -209,14 +229,14 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     }
     void poll()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [available, channel, connectionEpoch, open, refresh, visible, workspaceId])
+  }, [available, channel, connectionEpoch, open, refresh, revokeAccess, visible, workspaceId])
 
   useLayoutEffect(() => {
     if (!visible || !available || !open || channel.handoffs === undefined) return
     const load = channel.handoffs
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
-    const current = (): boolean => !controller.signal.aborted && latestEpoch.current === connectionEpoch
+    const current = (): boolean => !controller.signal.aborted && !accessDeniedRef.current && latestEpoch.current === connectionEpoch
     const poll = async (): Promise<void> => {
       if (!current()) return
       try {
@@ -225,11 +245,14 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
           setHandoffs(rows)
           setHandoffsFailed(false)
         }
-      } catch {
+      } catch (error: unknown) {
         // Do not display potentially revoked handoffs on an uncertain read.
         if (current()) {
-          setHandoffs(undefined)
-          setHandoffsFailed(true)
+          if (error instanceof FinixWorkspaceUnavailableError) revokeAccess()
+          else {
+            setHandoffs(undefined)
+            setHandoffsFailed(true)
+          }
         }
       } finally {
         if (current()) timer = setTimeout(() => { void poll() }, 6000)
@@ -237,11 +260,11 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     }
     void poll()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [available, channel, connectionEpoch, open, visible, workspaceId])
+  }, [available, channel, connectionEpoch, open, revokeAccess, visible, workspaceId])
 
   const send = async (): Promise<void> => {
     const text = draft.trim()
-    if (latestEpoch.current !== connectionEpoch || !visible || !available || !open || text === '' || activeSend.current !== undefined) return
+    if (latestEpoch.current !== connectionEpoch || accessDeniedRef.current || !visible || !available || !open || text === '' || activeSend.current !== undefined) return
     const previous = pending.current
     const attempt = previous?.text === text ? previous.id
       : Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -271,7 +294,12 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     }
   }
 
-  if (!available || !visible) return null
+  if (!visible) return null
+  if (accessDenied) return <section className={css.pane} aria-label="Chat privado de Finix">
+    <p role="status">El espacio privado de Finix no está disponible.</p>
+    <button type="button" onClick={() => { setAccessCheck(value => value + 1) }}>Comprobar acceso a Finix</button>
+  </section>
+  if (!available) return null
   if (!open) return <button className={css.toggle} type="button" onClick={() => setOpen(true)}>Abrir chat privado de Finix</button>
   const inFeed = receipt?.id !== undefined && feed?.rows.some(row => row.id === receipt.id)
   return <section className={css.pane} data-finix-private-open="" aria-label="Chat privado de Finix">

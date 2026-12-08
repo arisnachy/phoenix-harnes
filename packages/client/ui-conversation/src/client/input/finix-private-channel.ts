@@ -78,7 +78,7 @@ function parseHandoffs(value: unknown): readonly HandoffRow[] | undefined {
     throw new Error('No se pudieron verificar los encargos de Finix.')
   }
   const ids = new Set<string>()
-  return (value.rows as unknown[]).map(item => {
+  return (value.rows as unknown[]).map((item) => {
     if (!record(item)) throw new Error('Encargo de Finix no válido.')
     const { id, title, nextRunAt, resultAt } = item
     const status = handoffStatuses.find(value => value === item['status'])
@@ -94,6 +94,9 @@ function parseHandoffs(value: unknown): readonly HandoffRow[] | undefined {
 
 /** The Host explicitly refused this draft before committing it. */
 export class FinixPendingSendError extends Error {}
+
+/** The Host no longer confirms this private workspace. */
+export class FinixWorkspaceUnavailableError extends Error {}
 
 interface FinixChannel {
   handoffResult?(workspaceId: string, taskId: string, finishedAt: string, signal: AbortSignal): Promise<HandoffResult | undefined>
@@ -116,8 +119,11 @@ export function connectPrivateFinix(
   subscribeReset?: NonNullable<FinixChannel['subscribeReset']>,
 ): FinixChannel {
   const request = async (
-    endpoint: 'availability' | 'feed' | 'send' | 'voice-availability' | 'speak' | 'handoffs' | 'handoff-result', workspaceId: string, signal: AbortSignal,
-    message?: { readonly text: string; readonly attempt: string } | { readonly messageId: string } | { readonly taskId: string; readonly finishedAt: string },
+    endpoint: 'availability' | 'feed' | 'send' | 'voice-availability' | 'speak' | 'handoffs' | 'handoff-result',
+    workspaceId: string, signal: AbortSignal,
+    message?: { readonly text: string; readonly attempt: string }
+      | { readonly messageId: string }
+      | { readonly taskId: string; readonly finishedAt: string },
   ): Promise<unknown> => {
     signal.throwIfAborted()
     if (!uuid.test(workspaceId)) throw new Error('Elige un espacio para Finix.')
@@ -129,6 +135,9 @@ export function connectPrivateFinix(
       if (endpoint === 'send' && response.error.code === 'agent-busy'
         && response.error.details.reason === 'finix-pending-turn') {
         throw new FinixPendingSendError('Finix tiene un mensaje pendiente.')
+      }
+      if (response.error.code === 'workspace-not-found') {
+        throw new FinixWorkspaceUnavailableError('El espacio de Finix no está disponible.')
       }
       throw new Error('Finix no confirmó la operación.')
     }

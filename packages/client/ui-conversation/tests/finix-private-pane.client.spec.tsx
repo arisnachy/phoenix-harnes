@@ -304,3 +304,39 @@ it('discards a previous handoff result when its disclosure is closed', async () 
   await act(async () => { response.resolve({ text: 'Entrega tardía', truncated: false }) })
   expect(view.queryByText('Entrega tardía')).toBeNull()
 })
+
+it('hides private projections on explicit workspace denial and rechecks before reopening', async () => {
+  const denied = { ok: false, error: { code: 'workspace-not-found', message: 'Synthetic denial', details: { workspaceId: first } } } as const
+  const nextRead = Promise.withResolvers<typeof denied>()
+  let reads = 0
+  const call = vi.fn(async (_channel: string, endpoint: string) => {
+    if (endpoint === 'availability') return { ok: true, value: { available: true } } as const
+    if (endpoint === 'voice-availability') return { ok: true, value: { available: false } } as const
+    if (endpoint === 'handoffs') return { ok: true, value: null } as const
+    if (endpoint === 'send') return { ok: true, value: { accepted: true, messageId: 'new' } } as const
+    if (endpoint === 'feed') {
+      reads += 1
+      if (reads === 2) return nextRead.promise
+      return { ok: true, value: reads === 1 ? { truncated: false, rows: [
+        { id: 'old', text: 'Solicitud anterior', status: 'completed', answer: 'Respuesta privada anterior' },
+      ] } : empty } as const
+    }
+    throw new Error('Unexpected endpoint')
+  })
+  const channel = connectPrivateFinix(() => ({ rpc: { call } }))
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  fireEvent.click(await view.findByRole('button', { name: openName }))
+  expect(await view.findByText('Respuesta privada anterior')).toBeTruthy()
+  fireEvent.change(view.getByRole('textbox'), { target: { value: 'Turno nuevo' } })
+  fireEvent.click(view.getByRole('button', { name: confirmName }))
+  await view.findByText('Mensaje recibido. Esperando respuesta.')
+  fireEvent.change(view.getByRole('textbox'), { target: { value: 'Borrador en curso' } })
+  await act(async () => { nextRead.resolve(denied); await nextRead.promise })
+  expect(view.queryByText('Respuesta privada anterior')).toBeNull()
+  expect(view.queryByRole('textbox')).toBeNull()
+  fireEvent.click(await view.findByRole('button', { name: 'Comprobar acceso a Finix' }))
+  expect(await view.findByText('Aún no hay mensajes privados.')).toBeTruthy()
+  expect(view.queryByText('Respuesta privada anterior')).toBeNull()
+  expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Borrador en curso')
+  expect(call.mock.calls.filter(([, endpoint]) => endpoint === 'send')).toHaveLength(1)
+})
