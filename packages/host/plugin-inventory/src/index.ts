@@ -26,6 +26,8 @@ import { resolvePhoenixHome } from './local-model/node-runtime.ts'
 import type { StrataOperation, StrataJob } from './types.ts'
 import { startStrataOperation, strataJobState } from './local-model/strata-manager.ts'
 import { startEngineMaintenance } from './local-model/engine-maintenance.ts'
+import { createLocalModelPaths } from './local-model/paths.ts'
+import { join as joinEnginePath } from 'node:path'
 import { searchOfficialMcpRegistry } from './mcp-registry.ts'
 import { readBlenderLocalState } from './blender-local.ts'
 import { readAnatomyConnectors, installAnatomyConnector } from './anatomy-connectors.ts'
@@ -244,7 +246,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
       if (agents === undefined || agents.list().some(agent => agent.status !== 'idle')) return false
       const local = (await this.localModel).snapshot()
       return (local.activeRequests ?? 0) === 0 && (local.phase === 'ready' || local.phase === 'not-installed' || local.phase === 'error')
-    }, message => { ctx.logger.warn(message) }), 'idle local engine maintenance')
+    }, message => { ctx.logger.warn(message) }, createLocalModelPaths(joinEnginePath(resolvePhoenixHome(), 'local-models'))), 'idle local engine maintenance')
     void ctx.effect(() => {
       this.schedulePluginRestore()
       return () => undefined
