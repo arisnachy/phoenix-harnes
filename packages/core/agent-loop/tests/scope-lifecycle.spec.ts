@@ -1235,6 +1235,29 @@ describe('local capability prompt hydration', () => {
     expect(a).toEqual(original)
   })
 
+  it('keeps stable local instructions ahead of changing tool-domain protocols without removing content', () => {
+    const assembly = (guidance: string) => ({
+      sections: [
+        { name: 'harness:identity', text: 'Identity' },
+        { name: 'hardness:reality-operating-protocol', text: guidance },
+        { name: 'custom:approval', text: 'Require authorization' },
+        { name: 'team:policy', text: 'Team policy' },
+        { name: 'custom:persona', text: 'Authored persona' },
+        { name: 'hardness:connector-operating-protocol', text: 'Connector policy' },
+        { name: 'tools:sdk', text: 'Current SDK' },
+      ],
+      contexts: [], variables: {}, tools: [],
+    })
+    const first = assembly('Full evidence instructions')
+    const original = structuredClone(first)
+    const second = assembly('Refreshed evidence instructions')
+    const prefix = 'Identity\n\nRequire authorization\n\nAuthored persona\n\n'
+    const tail = '\n\nTeam policy\n\nConnector policy\n\nCurrent SDK'
+    expect(renderResidentLocalPrompt(first)).toBe(prefix + 'Full evidence instructions' + tail)
+    expect(renderResidentLocalPrompt(second)).toBe(prefix + 'Refreshed evidence instructions' + tail)
+    expect(first).toEqual(original)
+  })
+
   it('preserves universal evidence checks even in compact and fast local prompts', () => {
     const protocol = '<phoenix_reality_operating_protocol>\nFull evidence policy.'
     const assembly = {
