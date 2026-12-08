@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createUserMessage } from '@phoenix-ai/dsh-llm'
+import { CallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@phoenix-ai/dsh-llm'
 import { canPreserveLocalConversationHistory, projectRequestHistory } from '../src/request-history.ts'
 
 const message = (text: string, plugin: string) => createUserMessage({
@@ -62,5 +62,42 @@ describe('resident local conversation history', () => {
     })
     expect(canPreserveLocalConversationHistory([long], 'phoenix-local', 12_000)).toBe(false)
     expect(canPreserveLocalConversationHistory([message('Continue work', 'model-selection')], 'phoenix-local', 12_000)).toBe(false)
+  })
+})
+
+describe('resident local completed tool history', () => {
+  const callId = CallId('inventory-call')
+  const call = createAssistantMessage({
+    source: { provider: 'phoenix-local', model: 'phoenix-local' },
+    content: [{ type: 'tool-call', id: callId, name: 'inventory', arguments: '{"box":"orange"}' }],
+  })
+  const result = createToolResultMessage({
+    callId, content: [{ type: 'text', text: '417 pieces' }], isError: false,
+  })
+  const answer = createAssistantMessage({
+    source: { provider: 'phoenix-local', model: 'phoenix-local' },
+    content: [{ type: 'text', text: '417 pieces' }],
+  })
+  const next = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'hola' }] })
+
+  it('retains the original completed tool round and its evidence on local followups', () => {
+    const history = [call, result, answer, next]
+    expect(canPreserveLocalConversationHistory(history, 'phoenix-local', 12_000)).toBe(true)
+    expect(projectRequestHistory(history, undefined)).toEqual(history)
+    expect(canPreserveLocalConversationHistory(history, 'openai', 12_000)).toBe(false)
+  })
+
+  it('rejects incomplete, mismatched, duplicate, failed and oversized tool traces', () => {
+    const wrong = createToolResultMessage({
+      callId: CallId('other'), content: [{ type: 'text', text: 'wrong' }], isError: false,
+    })
+    const failed = createToolResultMessage({
+      callId, content: [{ type: 'text', text: 'failed' }], isError: true,
+    })
+    for (const history of [[call], [result], [call, next], [call, wrong], [call, failed],
+      [call, result, result], [call, result, call, result]]) {
+      expect(canPreserveLocalConversationHistory(history, 'phoenix-local', 12_000)).toBe(false)
+    }
+    expect(canPreserveLocalConversationHistory([call, result, answer, next], 'phoenix-local', 10)).toBe(false)
   })
 })

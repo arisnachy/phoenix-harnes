@@ -805,8 +805,8 @@ export class ReactLoopAgent implements Agent {
           return false
         }
         signal.throwIfAborted()
-        // Preserve a bounded local text transcript so an ordinary greeting does not
-        // discard the warm prefix. Keep the recorded projection for tool-heavy history.
+        // Preserve bounded local transcripts and complete small tool rounds.
+        // Incomplete, oversized or internal traces still use the recorded projection.
         const projectConversation = decision.fastConversation && !canPreserveLocalConversationHistory(
           [...this.session.deriveMessages(), ...decision.messages],
           this.session.requestContext()?.provider ?? this.options.provider,
