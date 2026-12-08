@@ -1,5 +1,6 @@
 import { getRuntimeManifest } from './catalog.js'
 import { refreshStrataFeedIfDue } from './strata-manager.js'
+import { stableLlamaBuild, stableLlamaAssets } from './llama-stable-release.js'
 
 const sixHours = 6 * 60 * 60_000
 const intervalMs = 15 * 60_000
@@ -59,9 +60,16 @@ async function readObject(url: string, fetcher: typeof fetch): Promise<Record<st
  */
 export async function discoverEngineUpdate(engine: keyof typeof releases, installed: string, fetcher = fetch): Promise<string | undefined> {
   const row = await readObject(releases[engine], fetcher)
-  const tag = row['tag_name']
-  return row['draft'] === false && row['prerelease'] === false && typeof tag === 'string'
-    && isNewEngineVersion(installed, tag, engine) ? tag : undefined
+  const tag = engine === 'llama' ? await stableLlamaBuild(row, fetcher) : row['tag_name']
+  if (row['draft'] !== false || row['prerelease'] !== false || typeof tag !== 'string'
+    || !isNewEngineVersion(installed, tag, engine)) return undefined
+  // Stable semantic releases point to a build archive tagged prerelease.
+  // Only follow the digest-verified stable marker, never arbitrary nightly builds.
+  if (engine === 'llama' && row['tag_name'] !== tag) {
+    const build = await readObject('https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/' + tag, fetcher)
+    if (stableLlamaAssets(tag, build, 'cpu') === undefined) return undefined
+  }
+  return tag
 }
 
 /** Periodic Host-owned maintenance: existing signed Strata updater plus read-only
