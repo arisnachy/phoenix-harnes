@@ -100,7 +100,7 @@ it.each([
   { status: 'scheduled', executionPolicy: 'companion-local' },
   { id: 'task', status: 'unexpected', executionPolicy: 'companion-local' },
   { id: 'task', status: 'scheduled', executionPolicy: 'companion-resident' },
-])('keeps an unconfirmed Finix submission retryable: %j', async value => {
+])('keeps an unconfirmed Finix submission retryable: %j', async (value) => {
   const call = vi.fn(async () => ({ ok: true, value }))
   const connection = { rpc: { call } } as unknown as Parameters<typeof sendFinixMessage>[0]
   const attemptId = 'd'.repeat(32)

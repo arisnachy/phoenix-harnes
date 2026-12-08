@@ -32,13 +32,18 @@ export interface FinixOutput {
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
+function isObservationCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
 /** Translate verified resident snapshots, not arbitrary model text. */
 function residentSummary(summary: string): string | undefined {
   try {
     const value: unknown = JSON.parse(summary)
     if (!record(value) || value.identity !== 'finix') return undefined
     const { tools, capabilities, degraded, failed, repeated, due, running, memory, next } = value
-    if (![tools, capabilities, degraded, failed, repeated, due, running].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)) return undefined
+    if (!isObservationCount(tools) || !isObservationCount(capabilities) || !isObservationCount(degraded)
+      || !isObservationCount(failed) || !isObservationCount(repeated) || !isObservationCount(due)
+      || !isObservationCount(running)) return undefined
     if (memory !== 'normal' && memory !== 'pressure' && memory !== 'unknown') return undefined
     const actions = { diagnose: 'Investigar tareas fallidas', resources: 'Revisar recursos del equipo', 'review-due': 'Revisar el planificador', verify: 'Verificar capacidades degradadas', observe: 'Continuar observando' }
     if (typeof next !== 'string' || !Object.hasOwn(actions, next)) return undefined

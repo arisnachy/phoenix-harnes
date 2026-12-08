@@ -50,7 +50,7 @@ function useSiteIcon(observedUrl: string | undefined): string | undefined {
   useEffect(() => {
     if (source === undefined) return
     let active = true
-    void faviconData(source).then(data => { if (active && data !== undefined) setLoaded({ source, data }) })
+    void faviconData(source).then((data) => { if (active && data !== undefined) setLoaded({ source, data }) })
     return () => { active = false }
   }, [source])
   return loaded?.source === source ? loaded?.data : undefined
@@ -96,7 +96,7 @@ export function FinixScreen({ scene, observedUrl }: { readonly scene: ScreenScen
     {observedUrl !== undefined && <g key={observedUrl} className={css.finixSiteFlight}>
       <rect x="94" y="7" width="24" height="24" rx="5" fill="#fff" stroke="#9fb6c0"/>
       {icon !== undefined && broken !== icon
-        ? <image href={icon} x="98" y="11" width="16" height="16" onError={() => setBroken(icon)}/>
+        ? <image href={icon} x="98" y="11" width="16" height="16" onError={() => { setBroken(icon) }}/>
         : <g transform="translate(97 10) scale(.75)"><ScreenGlyph scene="screen-page"/></g>}
     </g>}
   </g>
