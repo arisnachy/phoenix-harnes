@@ -1072,6 +1072,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     { stream: false, interruption: 'selection' }, { stream: true, interruption: 'selection' },
     { stream: false, interruption: 'context' }, { stream: true, interruption: 'context' },
     { stream: false, interruption: 'tag' }, { stream: true, interruption: 'tag' },
+    { stream: false, interruption: 'thinking' }, { stream: true, interruption: 'thinking' },
   ])('keeps verified output before optional continuation ($interruption, stream: $stream)', async ({ stream, interruption }) => {
     let freeBytes = 1_000_000
     const queue = createInferenceAdmission({
@@ -1114,6 +1115,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         if (!changed || interruption === 'context' || interruption === 'tag') return initial
         if (interruption === 'endpoint') return { ...initial, baseUrl: `http://127.0.0.1:${port(replacement)}/v1` }
         if (interruption === 'selection') return { ...initial, selectedModelId: 'gemma-4-e2b-it-q4-0' }
+        if (interruption === 'thinking') return { ...initial, thinking: true }
         return { ...initial, mode: interruption === 'disabled' ? 'off' : 'on-demand', phase: 'ready' }
       }
       const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0, ollamaDeadlineMs: 2_000 })

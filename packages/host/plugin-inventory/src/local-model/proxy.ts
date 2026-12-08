@@ -565,6 +565,12 @@ async function forward(
         if (current.baseUrl !== undefined && current.baseUrl !== backendBaseUrl) {
           throw new NativeOllamaChatError('El motor local cambió de endpoint.', 503, 'phoenix_local_endpoint_changed')
         }
+        // Do not start another pass with a reasoning mode the user has
+        // since changed. The next explicit turn uses the new setting.
+        const currentThinking = current.thinking === undefined ? false : current.thinking
+        if (currentThinking !== thinking) {
+          throw new NativeOllamaChatError('Phoenix Local cambió el modo de razonamiento.', 409, 'phoenix_local_thinking_changed')
+        }
         const currentModel = currentOllamaModel()
         if (payload['model'] !== currentModel.ollamaModel) {
           throw new NativeOllamaChatError('Phoenix Local cambió de modelo.', 409, 'phoenix_local_model_mismatch')
