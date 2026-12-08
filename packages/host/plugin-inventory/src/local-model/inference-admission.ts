@@ -69,6 +69,7 @@ export class LocalInferenceAdmissionError extends Error {
 interface MemorySnapshot {
   readonly pressureSafe: boolean
   readonly capacityBytes: number
+  readonly maximumHostReservationBytes?: number
   readonly freeBytes?: number
   readonly floorBytes?: number
 }
@@ -204,6 +205,7 @@ export class InferenceAdmission {
       return {
         pressureSafe: sample.freeBytes >= floorBytes,
         capacityBytes: Math.max(0, sample.freeBytes - floorBytes),
+        maximumHostReservationBytes: Math.max(0, sample.totalBytes - floorBytes),
         freeBytes: sample.freeBytes,
         floorBytes,
       }
@@ -252,6 +254,13 @@ export class InferenceAdmission {
         continue
       }
       const reservationBytes = waiter.reservationBytes
+      if (batchMemory.maximumHostReservationBytes !== undefined && reservationBytes > batchMemory.maximumHostReservationBytes) {
+        // Free RAM can recover; the installed RAM ceiling cannot admit this
+        // request even on an idle host. Don't stall following FIFO entries.
+        this.#queue.shift()
+        this.#settleRejected(waiter, this.#pressureError(waiter, batchMemory))
+        continue
+      }
       if (!batchMemory.pressureSafe || reservationBytes > batchMemory.capacityBytes) {
         if (this.#memoryRetryMs > 0) {
           // Never dispatch on stale or unsafe evidence. Let an active batch release

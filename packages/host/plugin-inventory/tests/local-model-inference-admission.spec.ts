@@ -135,6 +135,27 @@ describe('local inference admission', () => {
     small.release()
   })
 
+  it('rejects a physically impossible reservation without delaying the next FIFO turn', async () => {
+    vi.useFakeTimers()
+    const admission = createInferenceAdmission({
+      maxActive: 1, sampleMemory: () => memory(45, 100),
+      minFreeMemoryBytes: 20, reserveFraction: 0, queueTimeoutMs: 30_000, memoryRetryMs: 500,
+    })
+    const signal = new AbortController().signal
+    const active = await admission.acquire({ profile: profile('active', 10), signal })
+    const impossible = admission.acquire({ profile: profile('impossible', 81), signal })
+    const recovered = admission.acquire({ profile: profile('recovered', 20), signal })
+    const outcome = vi.fn()
+    const settled = impossible.catch((error: unknown) => { outcome(error) })
+    active.release()
+    await Promise.resolve()
+    expect(outcome).toHaveBeenCalledWith(expect.objectContaining({ code: 'memory-pressure' }))
+    await settled
+    const next = await recovered
+    next.release()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('bounds the waiting queue and reports queue saturation with a typed error', async () => {
     const admission = createInferenceAdmission({
       maxActive: 1,
