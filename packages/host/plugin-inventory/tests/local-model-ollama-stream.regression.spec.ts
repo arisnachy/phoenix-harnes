@@ -627,6 +627,30 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     else expect(metrics).not.toHaveProperty('cachedPromptTokens')
   })
 
+  it.each([false, true])('ignores malformed native timing without changing valid reply usage (stream=%s)', async (stream) => {
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
+      response.end(JSON.stringify({
+        message: { content: 'Respuesta de prueba.' }, done: true, prompt_eval_count: 18, eval_count: 4,
+        load_duration: 0, prompt_eval_duration: '2000000', eval_duration: 4_000_000, total_duration: null,
+      }) + (stream ? '\n' : ''))
+    })
+    const proxy = await startProxy(ollama)
+    const answer = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ stream, messages: [{ role: 'user', content: 'Consulta sintética.' }] }),
+    })
+    expect(answer.status).toBe(200)
+    const output = await answer.text()
+    expect(output).toContain('Respuesta de prueba.')
+    expect(output).toContain('"prompt_tokens":18')
+    const metrics = getNativeLocalMetrics('qwen3.5:2b-q4_K_M')
+    expect(metrics).toMatchObject({ inputTokens: 18, outputTokens: 4, loadMs: 0, decodeMs: 4, decodeTokensPerSecond: 1000 })
+    expect(metrics).not.toHaveProperty('prefillMs')
+    expect(metrics).not.toHaveProperty('totalMs')
+  })
+
   it('translates a nonstreaming native reply into a complete OpenAI response', async () => {
     const ollama = await serve(async (request, response) => {
       await captureRequest(request)

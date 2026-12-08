@@ -401,6 +401,11 @@ interface GatewayTimings {
   readonly gatewayBeforeDispatchMs: number
 }
 
+function nativeMilliseconds(duration: unknown): number | undefined {
+  // Do not coerce untrusted JSON strings or null into measured durations.
+  return typeof duration === 'number' && Number.isFinite(duration) && duration >= 0 ? duration / 1e6 : undefined
+}
+
 function observeNativeMetrics(
   model: string,
   chunk: NativeChatChunk,
@@ -420,10 +425,10 @@ function observeNativeMetrics(
       ? undefined : gateway.gatewayBeforeDispatchMs + firstDeliveredMs],
     ['inputTokens', chunk.prompt_eval_count], ['outputTokens', chunk.eval_count],
     ['cachedPromptTokens', chunk.prompt_eval_cached_count],
-    ['loadMs', chunk.load_duration === undefined ? undefined : chunk.load_duration / 1e6],
-    ['prefillMs', chunk.prompt_eval_duration === undefined ? undefined : chunk.prompt_eval_duration / 1e6],
-    ['decodeMs', chunk.eval_duration === undefined ? undefined : chunk.eval_duration / 1e6],
-    ['totalMs', chunk.total_duration === undefined ? undefined : chunk.total_duration / 1e6],
+    ['loadMs', nativeMilliseconds(chunk.load_duration)],
+    ['prefillMs', nativeMilliseconds(chunk.prompt_eval_duration)],
+    ['decodeMs', nativeMilliseconds(chunk.eval_duration)],
+    ['totalMs', nativeMilliseconds(chunk.total_duration)],
   ] as const
   for (const [key, value] of fields) {
     if (typeof value === 'number' && Number.isFinite(value) && value >= 0) metrics[key] = value
