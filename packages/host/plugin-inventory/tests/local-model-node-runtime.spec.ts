@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { readOllamaThinkingCapabilities, resolvePhoenixHome } from '../src/local-model/node-runtime.js'
+import { listInstalledOllamaModels, readOllamaThinkingCapabilities, resolvePhoenixHome } from '../src/local-model/node-runtime.js'
 
 describe('resolvePhoenixHome', () => {
   it('uses PHOENIX_HOME when Phoenix storage is explicitly configured', () => {
@@ -31,4 +31,46 @@ describe('Ollama thinking controls', () => {
       fetch.mockRestore()
     }
   })
+})
+
+describe('Ollama artifact metadata reuse', () => {
+  it('reuses verified digest metadata while refreshing residency and invalidates on replacement', async () => {
+    const name = 'fixture:lightning-artifact-cache'
+    let digest: string | undefined = 'a'.repeat(64)
+    let residentContext = 4096
+    let showReads = 0
+    let residencyReads = 0
+    let nativeContext = 65536
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/tags')) return Response.json({ models: [{ name, size: 1_000_000_000, digest }] })
+      if (url.endsWith('/api/ps')) {
+        residencyReads++
+        return Response.json({ models: [{ name, size: 2_000_000_000, size_vram: 0, context_length: residentContext }] })
+      }
+      if (url.endsWith('/api/show')) {
+        showReads++
+        return Response.json({ model_info: { 'general.architecture': 'llama', 'llama.context_length': nativeContext },
+          capabilities: ['completion', 'tools'] })
+      }
+      throw new Error('Unexpected Ollama endpoint: ' + url)
+    })
+    try {
+      expect((await listInstalledOllamaModels())[0]).toMatchObject({ nativeContextWindow: 65536, residentContextWindow: 4096 })
+      residentContext = 8192
+      expect((await listInstalledOllamaModels())[0]).toMatchObject({ nativeContextWindow: 65536, residentContextWindow: 8192 })
+      expect(showReads).toBe(1)
+      expect(residencyReads).toBe(2)
+      digest = 'b'.repeat(64)
+      nativeContext = 131072
+      expect((await listInstalledOllamaModels())[0]).toMatchObject({ nativeContextWindow: 131072 })
+      digest = undefined
+      await listInstalledOllamaModels()
+      await listInstalledOllamaModels()
+      expect(showReads).toBe(4)
+      expect(residencyReads).toBe(5)
+    } finally {
+      fetch.mockRestore()
+    }
+  }, 15_000)
 })
