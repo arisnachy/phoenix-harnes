@@ -1287,6 +1287,44 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(payload).not.toContain('Borrador sin terminar')
   })
 
+  it('returns the first nonstreaming answer when only its optional continuation stalls', async () => {
+    const optionalClosed = Promise.withResolvers<undefined>()
+    let calls = 0
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      calls++
+      response.writeHead(200, { 'content-type': 'application/json' })
+      if (calls === 2) {
+        response.on('close', () => { optionalClosed.resolve(undefined) })
+        response.write('{"message":{"content":"respu')
+        return
+      }
+      response.end(JSON.stringify({
+        done: true, done_reason: 'length', message: { role: 'assistant', content: 'Primera parte.' },
+        prompt_eval_count: 10, eval_count: 768,
+      }))
+    })
+    const runtime = manager(`http://127.0.0.1:${port(ollama)}/v1`)
+    const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0, ollamaDeadlineMs: 60 })
+    servers.push(proxy)
+    const result = await fetch(route(proxy), {
+      method: 'POST', signal: AbortSignal.timeout(1_000),
+      headers: { 'content-type': 'application/json', 'x-phoenix-local-auto-continue': '1' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: false, max_tokens: 768,
+        messages: [{ role: 'user', content: 'Explica esto' }],
+      }),
+    })
+    expect(result.status).toBe(200)
+    const payload: unknown = await result.json()
+    expect(payload).toMatchObject({
+      choices: [{ message: { content: 'Primera parte.' }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 10, completion_tokens: 768 },
+    })
+    await optionalClosed.promise
+    expect(calls).toBe(2)
+  })
+
   it.each(['valid', 'oversized', 'incomplete'] as const)('handles nonstreaming continuation (%s) without losing first-pass usage', async (continuation) => {
     let calls = 0
     const ollama = await serve(async (request, response) => {

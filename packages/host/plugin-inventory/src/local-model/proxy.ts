@@ -28,6 +28,8 @@ export const PHOENIX_LOCAL_PROXY_AUTHORIZATION = 'Bearer phoenix-local'
 const MAX_REQUEST_BYTES = 16 * 1024 * 1024
 /** Abort a silent streaming Ollama connection, not an actively generating CPU model. */
 const OLLAMA_STREAM_IDLE_TIMEOUT_MS = 8 * 60_000
+/** A silent optional JSON pass cannot hold an already verified answer indefinitely. */
+const OLLAMA_JSON_CONTINUATION_MAX_MS = 90_000
 /** Bound admitted local requests from queue entry through the final response. */
 const LOCAL_REQUEST_MAX_MS = 10 * 60_000
 
@@ -577,21 +579,26 @@ async function forward(
         }
         // A revised context limit also applies to optional passes. Do not
         // resize or clip a continuation fitted to the original request.
-        const options = payload['options']
-        if (options !== null && typeof options === 'object' && 'num_ctx' in options
-          && typeof options.num_ctx === 'number' && options.num_ctx > currentModel.contextWindow) {
+        const payloadOptions = payload['options']
+        if (payloadOptions !== null && typeof payloadOptions === 'object' && 'num_ctx' in payloadOptions
+          && typeof payloadOptions.num_ctx === 'number' && payloadOptions.num_ctx > currentModel.contextWindow) {
           throw new NativeOllamaChatError('Phoenix Local redujo el contexto disponible.', 413, 'local_context_exceeded')
         }
-        if (options !== null && typeof options === 'object' && 'num_predict' in options
-          && typeof options.num_predict === 'number' && options.num_predict > currentModel.maxTokens) {
+        if (payloadOptions !== null && typeof payloadOptions === 'object' && 'num_predict' in payloadOptions
+          && typeof payloadOptions.num_predict === 'number' && payloadOptions.num_predict > currentModel.maxTokens) {
           throw new NativeOllamaChatError('Phoenix Local redujo el límite de salida.', 413, 'local_output_limit_changed')
         }
         admission?.assertMemoryAvailable()
+        // Keep the main request alive so a timeout here can return its first
+        // result. Streaming already has an idle timer driven by progress.
+        const continuationSignal = idleMs !== undefined ? signal : AbortSignal.any([
+          signal, AbortSignal.timeout(options.ollamaDeadlineMs ?? OLLAMA_JSON_CONTINUATION_MAX_MS),
+        ])
         return fetchPinnedLocal(new URL('/api/chat', backendBaseUrl), {
           method: 'POST',
           headers: requestHeaders(request),
           body: JSON.stringify(payload),
-          signal,
+          signal: continuationSignal,
         })
       }, markActivity, signal, setDownstreamPaused, started, {
         gatewayQueueMs: admittedAt - queuedAt,
