@@ -1,6 +1,9 @@
 import { addAbortListener, once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { freemem, totalmem } from 'node:os'
+import { randomBytes } from 'node:crypto'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { LocalContextNegotiation, LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
 import { describeLocalContextPolicy } from './virtual-context.js'
@@ -35,6 +38,7 @@ const OLLAMA_STREAM_IDLE_TIMEOUT_MS = 8 * 60_000
 /** Bound entire local requests, including non-streaming CPU inference. */
 const LOCAL_REQUEST_MAX_MS = 10 * 60_000
 const VIRTUAL_CHECKPOINT_HEADER = 'x-phoenix-local-checkpoint'
+const VIRTUAL_HISTORY_HEADER = 'x-phoenix-local-ephemeral-history'
 
 interface LocalProxyOptions {
   port?: number
@@ -69,6 +73,7 @@ function requestHeaders(request: IncomingMessage): Headers {
     if (name.toLowerCase() === 'host' || name.toLowerCase() === 'content-length'
       || name.toLowerCase() === 'x-phoenix-local-auto-continue'
       || name.toLowerCase() === 'x-phoenix-local-required-context'
+      || name.toLowerCase() === VIRTUAL_HISTORY_HEADER
       || name.toLowerCase() === VIRTUAL_CHECKPOINT_HEADER
       || name.toLowerCase() === PHOENIX_LOCAL_MODEL_HEADER) continue
     if (Array.isArray(value)) value.forEach((item) =>{  headers.append(name, item) })
@@ -194,6 +199,7 @@ async function forward(
   let admission: InferenceAdmissionLease | undefined
   let releaseInference: (() => void) | undefined
   let clearIdleTimer: (() => void) | undefined
+  let ephemeralHistoryRoot: string | undefined
   let backendName = 'motor local'
   const queue = options.admission ?? localInferenceAdmission
   const clientClosed = new AbortController()
@@ -238,6 +244,7 @@ async function forward(
         selectedModelId: selected.id,
         contextWindow: selected.contextWindow,
         contextPolicy: describeLocalContextPolicy(selected.contextWindow, selected.recoveryContextWindow ?? selected.nativeContextWindow),
+        virtualHistorySupported: selected.backend === 'ollama' && options.virtualCheckpointRoot !== undefined,
         maxTokens: selected.maxTokens,
         ...(selected.localToolCapacity === undefined ? {} : { localToolCapacity: selected.localToolCapacity }),
         ...(selected.backend === 'ollama' ? {
@@ -310,7 +317,12 @@ async function forward(
       if (!response.destroyed) jsonResponse(response, 200, measurement)
       return
     }
+    const ephemeralHistory = isVirtualDocument && request.headers[VIRTUAL_HISTORY_HEADER] === '1'
     const checkpointKey = isVirtualDocument ? request.headers[VIRTUAL_CHECKPOINT_HEADER] : undefined
+    if (ephemeralHistory && (checkpointKey !== undefined || options.virtualCheckpointRoot === undefined)) {
+      jsonResponse(response, 400, { error: { type: 'phoenix_local_invalid_virtual_checkpoint' } })
+      return
+    }
     if (checkpointKey !== undefined && (typeof checkpointKey !== 'string' || !/^[0-9a-f]{64}$/u.test(checkpointKey)
       || options.virtualCheckpointRoot === undefined)) {
       jsonResponse(response, 400, { error: { type: 'phoenix_local_invalid_virtual_checkpoint' } })
@@ -398,16 +410,38 @@ async function forward(
     }
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
     if (document !== undefined) {
+      if (ephemeralHistory) await manager.refreshSelectedOllamaContext()
       const currentModel = (): LocalModelCatalogEntry | undefined => {
         if (manager.snapshot().selectedModelId !== selected.id) return undefined
-        return manager.selectedModelMetadata?.() ?? getLocalModel(selected.id)
+        const live = manager.selectedModelMetadata?.() ?? getLocalModel(selected.id)
+        if (!ephemeralHistory || live?.backend !== 'ollama') return live
+        const physical = Math.min(live.contextWindow, live.residentContextWindow ?? 0)
+        if (physical < 4096) return undefined
+        return { ...live, contextWindow: physical, maxTokens: Math.min(live.maxTokens, Math.max(1, Math.floor(physical / 8))) }
       }
-      const model = currentModel()
-      if (model?.backend !== 'ollama' || model.id !== selected.id) {
+      const liveModel = currentModel()
+      if (liveModel?.backend !== 'ollama' || liveModel.id !== selected.id) {
         jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
         return
       }
+      // Automatic history recovery never advertises a guessed cold window.
+      // It must use the same already-resident model with a verified allocation.
+      const resident = liveModel.residentContextWindow ?? 0
+      if (ephemeralHistory && resident < 4096) {
+        jsonResponse(response, 409, { error: { type: 'phoenix_local_virtual_residency_required' } })
+        return
+      }
+      const physical = Math.min(liveModel.contextWindow, resident)
+      const model = ephemeralHistory ? { ...liveModel, contextWindow: physical,
+        maxTokens: Math.min(liveModel.maxTokens, Math.max(1, Math.floor(physical / 8))) } : liveModel
       const root = options.virtualCheckpointRoot
+      if (ephemeralHistory && root !== undefined) {
+        await mkdir(root, { recursive: true, mode: 0o700 })
+        ephemeralHistoryRoot = await mkdtemp(join(root, 'history-'))
+      }
+      const checkpoint = ephemeralHistoryRoot === undefined
+        ? typeof checkpointKey === 'string' && root !== undefined ? { root, secret: checkpointKey } : undefined
+        : { root: ephemeralHistoryRoot, secret: randomBytes(32).toString('hex') }
       const governor = root === undefined ? undefined : new VirtualMemoryGovernor({
         ...(options.virtualMemory ?? {
           freeBytes: freemem, reserveBytes: Math.max(2 * 1024 ** 3, totalmem() * 0.1), sampleMs: 250,
@@ -430,10 +464,11 @@ async function forward(
           await manager.refreshSelectedOllamaContext()
         },
       })
-      const measurement = await analyzeLocalDocument(document, model, backendBaseUrl, currentModel, requestSignal, {
-        ...(governor === undefined ? {} : { governor }),
-        ...(typeof checkpointKey !== 'string' || root === undefined ? {} : { checkpoint: { root, secret: checkpointKey } }),
-      })
+      const measurement = await analyzeLocalDocument(document, model, backendBaseUrl, currentModel,
+        requestSignal, {
+          ...(governor === undefined ? {} : { governor }),
+          ...(checkpoint === undefined ? {} : { checkpoint }),
+        })
       if (!clientClosed.signal.aborted) jsonResponse(response, 200, measurement)
       return
     }
@@ -551,6 +586,7 @@ async function forward(
     clearIdleTimer?.()
     releaseInference?.()
     admission?.release()
+    if (ephemeralHistoryRoot !== undefined) await rm(ephemeralHistoryRoot, { recursive: true, force: true }).catch(() => undefined)
   }
 }
 
