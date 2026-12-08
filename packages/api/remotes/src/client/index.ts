@@ -21,6 +21,7 @@ export type {
   ChatGptWebSnapshot,
   PhoenixUpdateRestartReceipt,
   PhoenixUpdateSnapshot,
+  HardwareInventorySnapshot,
   TokenTelemetrySnapshot,
   TokenTelemetryRecord,
   PluginInventorySnapshot,
