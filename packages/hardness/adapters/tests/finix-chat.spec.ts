@@ -134,7 +134,8 @@ it.each([false, true])('keeps direct chat and an identical Kira handoff separate
   const title = 'Revisar el estado sintético'
   const sessionId = 'kira-with-finix'
   const direct = () => engine.create(parseFinixChat({ sessionId, instruction: title }), { browserAdmission: 'finix-chat' })
-  const delegate = () => createFinixDelegateTool(engine).execute({ title, instruction: title }, { agent: { id: sessionId }, signal: new AbortController().signal } as never)
+  const delegate = () => createFinixDelegateTool(engine).execute({ title, instruction: title },
+    { agent: { id: sessionId }, signal: new AbortController().signal } as never)
   let handoff: unknown
   let message: Awaited<ReturnType<typeof direct>>
   if (kiraFirst) {
@@ -298,9 +299,9 @@ it.each([
 
 it('wakes due Finix background work only when its originating session becomes idle', async () => {
   let busy = true
-  const attempted = Promise.withResolvers<void>()
+  const attempted = Promise.withResolvers<undefined>()
   const execute = vi.fn(async () => {
-    attempted.resolve()
+    attempted.resolve(undefined)
     if (busy) throw new ProactivityDeferredError('origin is busy')
     return { summary: 'Resultado sintético' }
   })
@@ -386,16 +387,18 @@ it('admits concurrent browser retries as one Finix message without merging sessi
     await engine.pause(recurring.value.id)
     expect(await send('session-a', 'misión: ' + message)).toMatchObject({ ok: true, value: { id: recurring.value.id } })
     expect((await store.load()).tasks).toHaveLength(3)
-    if (!original.ok || !other.ok) throw new Error('Missing conversation receipts')
+    if (!original.ok || Array.isArray(original.value) || !other.ok) throw new Error('Missing conversation receipts')
     expect(await dispatch('finix-output', { sessionId: 'session-a' })).toMatchObject({
       ok: true, value: [expect.objectContaining({ ...original.value, requestText: message }),
         expect.objectContaining({ id: recurring.value.id })],
     })
     expect(await dispatch('list', {})).not.toEqual(expect.objectContaining({
-      value: expect.arrayContaining([expect.objectContaining({ requestText: expect.any(String) })]),
+      value: expect.arrayContaining([expect.objectContaining({ requestText: expect.any(String) as unknown })]) as unknown,
     }))
     expect(await dispatch('finix-output', { sessionId: 'session-a' })).not.toEqual(expect.objectContaining({
-      value: expect.arrayContaining([expect.objectContaining({ id: recurring.value.id, requestText: expect.any(String) })]),
+      value: expect.arrayContaining([
+        expect.objectContaining({ id: recurring.value.id, requestText: expect.any(String) as unknown }),
+      ]) as unknown,
     }))
     expect(await dispatch('finix-output', { sessionId: 'session-b' })).toMatchObject({ ok: true, value: [other.value] })
     expect(await dispatch('finix-output', {})).toEqual({ ok: true, value: [] })
@@ -412,7 +415,7 @@ it('admits concurrent browser retries as one Finix message without merging sessi
       ok: true, value: [expect.objectContaining({ id: recurring.value.id }), unbound.ok ? unbound.value : null],
     })
     for (let i = 0; i < 195; i++) {
-      await engine.create(parseFinixChat({ sessionId: 'session-a', instruction: 'Tarea de prueba ' + i }))
+      await engine.create(parseFinixChat({ sessionId: 'session-a', instruction: `Tarea de prueba ${i}` }))
     }
     const ordinary = () => dispatch('create', {
       title: 'Última tarea convencional', instruction: 'Verificar el contador sin ejecutar esta tarea',
@@ -422,14 +425,13 @@ it('admits concurrent browser retries as one Finix message without merging sessi
     expect(lastSlots.filter(result => result.ok)).toHaveLength(1)
     expect((await store.load()).tasks).toHaveLength(200)
     expect(await send('session-a', message)).toEqual(original)
-    if (Array.isArray(original.value)) throw new Error('Missing direct receipt')
     const originalId = original.value.id
     await engine.pause(originalId)
     const feed = await dispatch('finix-output', { sessionId: 'session-a' })
     expect(feed).toMatchObject({ ok: true, value: expect.arrayContaining([
       expect.objectContaining({ id: original.value.id, status: 'paused', requestText: message }),
       expect.objectContaining({ id: recurring.value.id, status: 'paused', editable: true }),
-    ]) })
+    ]) as unknown })
     if (!feed.ok || !Array.isArray(feed.value)) throw new Error('Missing feed')
     expect(feed.value.find(row => row.id === originalId)).not.toHaveProperty('editable')
     expect(await dispatch('update', { id: original.value.id, instruction: 'Otro encargo' })).toMatchObject({ ok: false })
@@ -595,12 +597,11 @@ it.each([
     on: () => () => {},
     logger: { warn: () => {} },
   } as never
-  const scanFinished = Promise.withResolvers<void>()
+  const scanFinished = Promise.withResolvers<undefined>()
   const originalRunDue = engine.runDue.bind(engine)
-  vi.spyOn(engine, 'runDue').mockImplementationOnce(async now => {
-    const result = await originalRunDue(now)
-    scanFinished.resolve()
-    return result
+  vi.spyOn(engine, 'runDue').mockImplementationOnce(async (now) => {
+    await originalRunDue(now)
+    scanFinished.resolve(undefined)
   })
   const dispose = installProactivityRuntime(ctx, engine, 3_600_000)
   try {
@@ -614,7 +615,7 @@ it.each([
     }, { timeout: 250, interval: 5 })
     expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       instruction: 'Revisar notas sintéticas',
-      task: expect.objectContaining({ id: task.id }),
+      task: expect.objectContaining({ id: task.id }) as unknown,
       scheduledFor: task.nextRunAt,
     }))
     expect((await engine.get(task.id))?.history.filter(row => row.status === 'completed')).toHaveLength(1)
@@ -647,12 +648,11 @@ it('wakes a persisted Finix mission when the owner selects Run now', async () =>
     on: () => () => {},
     logger: { warn: () => {} },
   } as never
-  const scanFinished = Promise.withResolvers<void>()
+  const scanFinished = Promise.withResolvers<undefined>()
   const originalRunDue = engine.runDue.bind(engine)
-  vi.spyOn(engine, 'runDue').mockImplementationOnce(async now => {
-    const result = await originalRunDue(now)
-    scanFinished.resolve()
-    return result
+  vi.spyOn(engine, 'runDue').mockImplementationOnce(async (now) => {
+    await originalRunDue(now)
+    scanFinished.resolve(undefined)
   })
   const dispose = installProactivityRuntime(ctx, engine, 3_600_000)
   try {
@@ -665,7 +665,7 @@ it('wakes a persisted Finix mission when the owner selects Run now', async () =>
     }, { timeout: 250, interval: 5 })
     expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       instruction: 'Revisar notas sintéticas',
-      task: expect.objectContaining({ id: task.id, targetAgentId: 'kira-run-now' }),
+      task: expect.objectContaining({ id: task.id, targetAgentId: 'kira-run-now' }) as unknown,
     }))
     expect((await engine.get(task.id))?.status).toBe('scheduled')
     expect((await engine.get(task.id))?.history[0]).toMatchObject({ status: 'completed', summary: 'Respuesta sintética' })
@@ -839,7 +839,7 @@ it('projects durable marked receipts only for authorized exact sessions after re
     const rows = await open().finixHandoffStatuses(new Set([origin]), new AbortController().signal)
     expect(rows).toEqual([{
       originSessionId: origin, id: one.id, title: args.title, status: 'completed',
-      nextRunAt: expect.any(String), resultAt: expect.any(String),
+      nextRunAt: expect.any(String) as unknown, resultAt: expect.any(String) as unknown,
     }])
     const resultAt = rows[0]?.resultAt
     if (resultAt === undefined) throw new Error('Missing durable result revision')

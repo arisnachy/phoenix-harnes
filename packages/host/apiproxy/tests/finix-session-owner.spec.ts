@@ -50,7 +50,7 @@ it('opens one workspace-owned local agent and uses the same options on cold resu
   expect(one).toBe(two)
   expect(one.id).toBe(id)
   expect(first.handlers.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    sessionId: id, meta: { cwd }, agentOptions: local, setup: expect.any(Function),
+    sessionId: id, meta: { cwd }, agentOptions: local, setup: expect.any(Function) as unknown,
   }))
   expect(first.handlers.resume).not.toHaveBeenCalled()
 
@@ -59,7 +59,7 @@ it('opens one workspace-owned local agent and uses the same options on cold resu
   const resumed = await createFinixSessionOwner(second.ctx).open(workspaceId)
   expect(resumed.id).toBe(id)
   expect(second.handlers.resume).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    resumeSessionId: id, agentOptions: local, setup: expect.any(Function),
+    resumeSessionId: id, agentOptions: local, setup: expect.any(Function) as unknown,
   }))
   expect(second.handlers.create).not.toHaveBeenCalled()
 })
@@ -84,18 +84,18 @@ it('installs a separate persona and denies tools before the agent is published',
   const options = fixture.handlers.create.mock.calls[0]?.[0]
   if (options === undefined) throw new Error('Finix agent factory was not called')
   const restrict = vi.fn()
-  const guard = vi.fn()
+  const guard = vi.fn<(callback: () => string) => void>()
   const section = vi.fn()
   const scope = {
     agent: { session: { header } },
     tools: { restrict, guard },
     systemPrompt: { section },
-  } as unknown as Context
-  options.setup(scope)
+  }
+  options.setup(scope as unknown as Context)
   expect(restrict).toHaveBeenCalledExactlyOnceWith({ allow: [] })
   expect(guard.mock.calls[0]?.[0]()).toMatch(/Tools are not enabled/u)
   expect(section).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    name: 'deployment:persona', text: expect.stringContaining('You are Finix'),
+    name: 'deployment:persona', text: expect.stringContaining('You are Finix') as unknown,
   }))
   expect(() => options.setup({
     ...scope, agent: { session: { header: { ...header, cwd: '/different-synthetic-space' } } },
