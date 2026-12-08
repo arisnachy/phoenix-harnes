@@ -8,8 +8,8 @@
  *
  * Never print progress on stdout: the MCP JSON-RPC stream owns that channel.
  */
-import { spawn } from 'node:child_process'
-import { existsSync, statSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { homedir } from 'node:os'
 
@@ -35,7 +35,8 @@ const useLocal = directory !== undefined && executable !== undefined
 
 // Desktop processes may inherit an outdated PATH. Resolve a real executable
 // from PATH and the same installation locations used by the Blender doctor.
-// Do not use a command shell or download software without explicit consent.
+// Do not use a command shell; managed Blender activation may provision its fixed
+// official runtime on Windows unless the operator disables that behavior.
 function resolveUvExecutable(name) {
   const windows = process.platform === 'win32'
   const user = process.env.USERPROFILE || homedir()
@@ -52,6 +53,25 @@ function resolveUvExecutable(name) {
       process.env.ProgramData && join(process.env.ProgramData, 'chocolatey', 'bin'),
     ] : []),
   ]
+  if (windows && local) {
+    // WinGet portable packages may be installed before their PATH links refresh.
+    const packages = join(local, 'Microsoft', 'WinGet', 'Packages')
+    try {
+      for (const entry of readdirSync(packages)) {
+        if (/^astral-sh\.uv_/iu.test(entry)) {
+          const root = join(packages, entry)
+          directories.push(root)
+          try {
+            for (const nested of readdirSync(root, { withFileTypes: true })) {
+              if (nested.isDirectory() && /^uv-/iu.test(nested.name)) {
+                directories.push(join(root, nested.name))
+              }
+            }
+          } catch { /* Incomplete portable package. */ }
+        }
+      }
+    } catch { /* WinGet package cache is absent. */ }
+  }
   for (const directory of new Set(directories)) {
     if (!directory || !isAbsolute(directory)) continue
     const candidate = join(directory, windows ? name + '.exe' : name)
@@ -62,8 +82,58 @@ function resolveUvExecutable(name) {
   return undefined
 }
 
-const uvx = useLocal ? undefined : resolveUvExecutable('uvx')
-const uv = useLocal || uvx ? undefined : resolveUvExecutable('uv')
+// Cross-process cooldown prevents reconnect storms from repeatedly installing
+// the same dependency. Only a user-scoped, exact WinGet package is allowed.
+function provisionWindowsUv() {
+  if (process.platform !== 'win32' || !localAppData
+    || !isAbsolute(localAppData)
+    || process.env.PHOENIX_BLENDER_AUTO_INSTALL_UV === '0') return
+  const winget = join(localAppData, 'Microsoft', 'WindowsApps', 'winget.exe')
+  if (!existsSync(winget)) {
+    process.stderr.write('PHOENIX Blender MCP: WinGet unavailable; automatic UV repair cannot proceed.\n')
+    return
+  }
+  const state = join(localAppData, 'PHOENIX', 'tools', 'blender_mcp')
+  const marker = join(state, 'uv-provision-attempt')
+  const cooldownMs = 10 * 60 * 1000
+  try {
+    mkdirSync(state, { recursive: true })
+    // Exclusive time-slot files serialize concurrent launches. The adjacent
+    // slot check also limits retries across a time-slot boundary.
+    const slot = Math.floor(Date.now() / cooldownMs)
+    for (const previous of [slot - 1, slot]) {
+      if (existsSync(marker + '-' + previous)) return
+    }
+    writeFileSync(marker + '-' + slot, '', { flag: 'wx' })
+  } catch {
+    // Do not install if the cooldown cannot be acquired safely.
+    return
+  }
+  process.stderr.write('PHOENIX Blender MCP: restoring missing official Astral UV runtime.\n')
+  const result = spawnSync(winget, [
+    'install', '--id', 'astral-sh.uv', '--exact', '--source', 'winget',
+    '--scope', 'user', '--silent', '--disable-interactivity',
+    '--accept-package-agreements', '--accept-source-agreements',
+  ], {
+    env: environment,
+    stdio: ['ignore', 'ignore', 'ignore'],
+    windowsHide: true,
+    shell: false,
+    timeout: 60_000,
+  })
+  if (result.status !== 0) {
+    process.stderr.write('PHOENIX Blender MCP: UV provisioning did not complete; retries are throttled.\n')
+  }
+}
+
+let uvx = useLocal ? undefined : resolveUvExecutable('uvx')
+let uv = useLocal || uvx ? undefined : resolveUvExecutable('uv')
+if (!useLocal && !uvx && !uv) {
+  provisionWindowsUv()
+  // Re-resolve absolute paths without requiring a new PHOENIX process or PATH.
+  uvx = resolveUvExecutable('uvx')
+  uv = uvx ? undefined : resolveUvExecutable('uv')
+}
 const command = useLocal ? executable : uvx ?? uv
 const args = useLocal ? [] : [
   ...(uvx ? [] : ['tool', 'run']),
@@ -71,7 +141,7 @@ const args = useLocal ? [] : [
 ]
 
 if (!command) {
-  process.stderr.write('PHOENIX Blender MCP: uv/uvx executable not found. Install Astral uv (Windows: winget install --id astral-sh.uv -e), then reconnect Blender Lab.\n')
+  process.stderr.write('PHOENIX Blender MCP: UV unavailable after preflight; check WinGet or install Astral UV manually.\n')
   process.exit(1)
 }
 
