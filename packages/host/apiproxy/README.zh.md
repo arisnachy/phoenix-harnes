@@ -22,6 +22,10 @@ Settings 分节中的 `reasoningEffort` 在 agent-default-model 插件配置中�
 
 OpenAI Codex 模型选择器以持久标识 `phoenix-auto` 显示 Fénix Eclipse：Sol 负责规划与解困，Kira 和专家使用 Luna Max 执行。选择具体 Codex 模型时，该模型负责规划与解困，后续执行步骤交给 Luna Max；其他提供商始终使用选定模型。
 
+## Finix 私有宿主回调
+
+Finix 私有面板需要显式启用，与普通聊天分开。仅限所有者使用的本地传输层在验证当前工作区访问权限后，才会调用 `ctx.finixPrivateChat`。处理程序通过 `ctx.finixHandoffStatus` 读取有界的交接状态；`ctx.finixHandoffResult` 仅针对已授权的规范来源，读取显式请求的单个结果版本。这些宿主回调不供模型调用，不暴露会话记录，也不授予新的工作区访问权限。
+
 ## 约定层（`/api`）
 
 协议消息组成一个四象限可辨识联合：发起方 × 请求／响应，与物理通道解耦。四种消息分别是 `ClientRequest`（POST `/api/<method>` 的请求体）、`ServerResponse`（该 POST 的响应体）、`ServerRequest`（SSE（Server-Sent Events）帧）和 `ClientResponse`（POST `/api/respond` 的请求体）。响应始终回显对应请求的 `rpcId`，绝不签发新值。方法的参数与返回值结构只存在于领域接口签名（`SessionsApi`、`HostApi`、`EventsApi`）中；`RpcMethodMap` 注册方法，其他所有位置均通过 `RequestPayload<K>`／`ResponseValue<K>` 派生。Zod schema 以 `satisfies z.ZodType<Wire<T>>` 锚定类型，并分两层解析：先解析信封，再解析业务载荷，随后按方法分发。业务错误由 `RpcResult` 的错误分支承载（`RpcErrorDetailsMap` 封闭错误码集合）；HTTP 状态只表达载体层结果。每个 `/api` POST 都必须声明 `application/json` 媒体类型——否则在分发前即以 415 拒绝，因此跨站「简单请求」（浏览器不经 CORS 预检就会发出）永远无法盲目执行有副作用的方法。

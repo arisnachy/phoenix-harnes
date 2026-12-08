@@ -13,9 +13,10 @@ export type FinixHandoffStatusProvider = (
   origins: ReadonlySet<string>, signal: AbortSignal,
 ) => Promise<readonly FinixHandoffStatusRow[]>
 
+/** Maximum authorized handoff rows returned by a single private view. */
 export const FINIX_HANDOFF_STATUS_LIMIT = 12
 
-
+/** One bounded result revision tied to a canonical origin and completion timestamp. */
 export interface FinixHandoffResultRow {
   readonly originSessionId: string
   readonly id: string

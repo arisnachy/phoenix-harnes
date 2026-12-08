@@ -7,11 +7,13 @@ import type { Context } from '@phoenix-ai/cordis'
 interface VoiceHost {
   conversationStatus(): Promise<{ readonly enabled: boolean; readonly finixKokoro?: true }>
   conversationSpeak(request: { key: string; sequence: number; text: string; final: true }): Promise<{
-    readonly accepted: boolean; readonly provider?: string
+    readonly accepted: boolean
+    readonly provider?: string
   }>
   conversationCancel(request: { key: string }): Promise<unknown>
 }
 
+/** Optional local playback adapter for a reply already verified by the Host. */
 export interface FinixKokoro {
   available(): Promise<boolean>
   play(answer: string, signal: AbortSignal, stillAllowed: () => boolean): Promise<boolean>

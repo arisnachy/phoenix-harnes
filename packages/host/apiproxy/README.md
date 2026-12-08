@@ -22,6 +22,10 @@ The stored selection is independent of catalog membership. A default naming an u
 
 When the optional `user-profile` service has a saved `modelProviderOrder`, the gateway sorts the advisory groups by that preference and appends unlisted providers in their native order. This changes presentation only; all registered routes remain routable candidates.
 
+## Private Finix Host callbacks
+
+The opt-in Finix pane is separate from the regular chat. The owner-scoped local carrier calls `ctx.finixPrivateChat` only after verifying current workspace access. The handler reads bounded status via `ctx.finixHandoffStatus`; `ctx.finixHandoffResult` reads one explicitly requested result revision for a canonical authorized origin. These Host callbacks are not model-callable services and do not expose a conversation transcript or grant new workspace access.
+
 ## Contract layer (`/api`)
 
 Wire messages form a four-quadrant discriminated union — who initiates × request/response — decoupled from the physical channel: `ClientRequest` (POST `/api/<method>` body), `ServerResponse` (that POST's response body), `ServerRequest` (SSE frame), `ClientResponse` (POST `/api/respond` body). Responses always echo the matching request's `rpcId` and never mint a new one. Method parameter/return structures live only in the domain interface signatures (`SessionsApi`, `HostApi`, `EventsApi`); `RpcMethodMap` registers the methods and every other position derives via `RequestPayload<K>`/`ResponseValue<K>`. Zod schemas anchor `satisfies z.ZodType<Wire<T>>` and parse at two levels: envelope first, business payload second, dispatched per method. Business errors ride `RpcResult`'s error branch (`RpcErrorDetailsMap` closes the code set); HTTP status expresses only the carrier. Every `/api` POST must declare the `application/json` media type — anything else is refused with 415 before dispatch, so cross-site "simple" requests (which browsers send without a CORS preflight) can never execute a side-effectful method blind.
