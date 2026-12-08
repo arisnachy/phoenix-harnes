@@ -38,6 +38,11 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
   const bytes = (value: number | null | undefined): string => value == null ? unknown : (value / 1024 ** 3).toFixed(2) + ' GiB'
   const count = (value: number | undefined): string => value === undefined ? unknown : value.toLocaleString()
   const probe = calibration?.workingProbe
+  const metrics = runtime?.lastNativePass
+  const metric = (key: string, suffix: string): string => {
+    const value = metrics?.[key]
+    return value === undefined || !Number.isFinite(value) ? unknown : value.toLocaleString(undefined, { maximumFractionDigits: 2 }) + suffix
+  }
   return (
     <section className={styles.panel} aria-busy={busy}>
       <div className={styles.header}>
@@ -73,6 +78,30 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
           </dl>
           {runtime.calibratingContext === true ? <p role="status">{t('hardwareCalibrating')}</p> : calibration === undefined && <p>{t('hardwareNoProfile')}</p>}
         </>
+      )}
+      <h3 className={styles.title}>{t('hardwarePerformance')}</h3>
+      <p className={styles.muted}>{t('hardwarePerformanceHint')}</p>
+      {metrics === undefined ? <p>{unknown}</p> : (
+        <dl className={styles.facts}>
+          <div><dt>{t('hardwareFirstVisible')}</dt><dd>{metric('firstVisibleMs', ' ms')}</dd></div>
+          <div><dt>{t('hardwareDecodeRate')}</dt><dd>{metric('decodeTokensPerSecond', ' tok/s')}</dd></div>
+          <div><dt>{t('hardwareLoad')}</dt><dd>{metric('loadMs', ' ms')}</dd></div>
+          <div><dt>{t('hardwarePrefill')}</dt><dd>{metric('prefillMs', ' ms')}</dd></div>
+          <div><dt>{t('hardwareCached')}</dt><dd>{metric('cachedPromptTokens', ' tokens')}</dd></div>
+          <div><dt>{t('hardwareInput')}</dt><dd>{metric('inputTokens', ' tokens')}</dd></div>
+          <div><dt>{t('hardwareTime')}</dt><dd>{metrics['observedAtMs'] === undefined ? unknown : new Date(metrics['observedAtMs']).toLocaleString()}</dd></div>
+        </dl>
+      )}
+      {calibration !== undefined && calibration.samples.length > 0 && (
+        <details>
+          <summary>{t('hardwareSamples')} · {calibration.samples.length}</summary>
+          <table>
+            <thead><tr><th scope="col">{t('hardwareSampleContext')}</th><th scope="col">{t('hardwareSampleMemory')}</th><th scope="col">{t('hardwareSampleVram')}</th><th scope="col">{t('hardwareSampleFreeRam')}</th></tr></thead>
+            <tbody>{calibration.samples.map(sample => (
+              <tr key={sample.context}><td>{count(sample.context)}</td><td>{bytes(sample.bytes)}</td><td>{bytes(sample.vramBytes)}</td><td>{bytes(sample.freeRam)}</td></tr>
+            ))}</tbody>
+          </table>
+        </details>
       )}
       <p className={styles.muted}>{t('hardwareLimits')}</p>
       <button type="button" className={styles.secondary} onClick={() => {
