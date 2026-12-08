@@ -22,6 +22,10 @@ const positive = (value: unknown): value is number => typeof value === 'number' 
 const nonnegative = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const WORKING_REPLY_RESERVE = 2048
 
+function isCalibrationAborted(signal: AbortSignal): boolean {
+  return signal.aborted
+}
+
 function validWorkingProbe(value: unknown, safeContext: number): boolean {
   if (typeof value !== 'object' || value === null) return false
   const p = value as Partial<NonNullable<LocalContextCalibration['workingProbe']>>
@@ -46,9 +50,13 @@ export function isContextCalibration(value: unknown): value is LocalContextCalib
     && typeof p.checkedAt === 'string' && Number.isFinite(Date.parse(p.checkedAt))
     && ['native', 'memory', 'unverified', 'budget', 'other-resident'].includes(p.stopReason ?? '')
     && Array.isArray(p.samples) && p.samples.length <= 12
-    && p.samples.every(s => s !== null && typeof s === 'object' && positive(s.context) && positive(s.bytes)
-      && nonnegative(s.vramBytes) && s.vramBytes <= s.bytes && nonnegative(s.freeRam)
-      && s.context <= (p.nativeContext ?? 0))
+    && p.samples.every((sample: unknown) => {
+      if (typeof sample !== 'object' || sample === null) return false
+      const s = sample as Partial<Sample>
+      return positive(s.context) && positive(s.bytes)
+        && nonnegative(s.vramBytes) && s.vramBytes <= s.bytes && nonnegative(s.freeRam)
+        && s.context <= (p.nativeContext ?? 0)
+    })
     && (p.tools === undefined || isToolCalibration(p.tools))
     && (p.workingProbe === undefined || validWorkingProbe(p.workingProbe, p.safeContext))
     && (p.maxAllocated === 0 || p.samples.some(s => s.context === p.maxAllocated))
@@ -417,5 +425,7 @@ export async function runContextCalibration(
   // Small functional probes must not leave a larger safe allocation stranded.
   // Restoration is best effort and cannot turn a historical receipt into a live guarantee.
   await restoreCalibratedResidency(model, profile, signal, io)
-  return signal.aborted ? undefined : { ...profile, workingProbe, checkedAt: new Date().toISOString() }
+  // Cancellation may arrive during either asynchronous probe despite the earlier check.
+  if (isCalibrationAborted(signal)) return undefined
+  return { ...profile, workingProbe, checkedAt: new Date().toISOString() }
 }
