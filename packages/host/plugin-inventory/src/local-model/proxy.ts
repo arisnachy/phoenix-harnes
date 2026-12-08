@@ -565,6 +565,13 @@ async function forward(
         if (current.baseUrl !== undefined && current.baseUrl !== backendBaseUrl) {
           throw new NativeOllamaChatError('El motor local cambió de endpoint.', 503, 'phoenix_local_endpoint_changed')
         }
+        // A revised context limit also applies to optional passes. Do not
+        // resize or clip a continuation fitted to the original request.
+        const options = payload['options']
+        if (options !== null && typeof options === 'object' && 'num_ctx' in options
+          && typeof options.num_ctx === 'number' && options.num_ctx > currentOllamaModel().contextWindow) {
+          throw new NativeOllamaChatError('Phoenix Local redujo el contexto disponible.', 413, 'local_context_exceeded')
+        }
         admission?.assertMemoryAvailable()
         return fetchPinnedLocal(new URL('/api/chat', backendBaseUrl), {
           method: 'POST',
