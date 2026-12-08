@@ -2,6 +2,8 @@ import { applyLocalContextPreference } from './local-model/context-preference.js
 /** Read-only Loader inventory plus trusted PHOENIX update and local-model controls. */
 
 import { join } from 'node:path'
+import { readHardwareInventory } from './hardware-inventory.ts'
+import type { HardwareInventorySnapshot } from './types.ts'
 import type { Context, FiberState } from '@phoenix-ai/cordis'
 import { credentialRef, type CredentialRef } from '@phoenix-ai/dsh-credentials'
 import type {} from '@phoenix-ai/cordis-plugin-loader'
@@ -469,6 +471,14 @@ export class PluginInventoryGateway extends TypertRemoteService {
    */
   @Remote('strataMaintenance')
   strataMaintenance(request: { action: StrataOperation }): StrataJob { return startStrataOperation(request.action) }
+
+  /** Read the local Host hardware without changing configuration.
+   * @returns Sanitized hardware inventory.
+   */
+  @Remote('hardwareState')
+  async hardwareState(): Promise<HardwareInventorySnapshot> {
+    return readHardwareInventory()
+  }
 
   /**
    * Refresh the local model catalog and thinking capabilities when the runtime is idle.
