@@ -688,7 +688,6 @@ export async function relayNativeOllamaChat(
         ? { ...initial, message: { role: 'assistant', content: decoded.text } }
         : { ...initial, message: { role: 'assistant', content: '', tool_calls: decoded.calls.map(call => ({ function: { name: call.name, arguments: call.arguments } })) } }
     }
-    observeNativePromptTokens(request.model, request.promptChars, initial.prompt_eval_count)
     let raw = initial
     if (request.toolFallback === undefined && request.allowContinuation && initial.done_reason === 'length'
       && (initial.message?.content ?? '').trim()
@@ -723,6 +722,7 @@ export async function relayNativeOllamaChat(
     // observable here, but the backend's first generated token is not.
     const deliveredMs = performance.now() - upstreamStartedAt
     downstream.end(result)
+    observeNativePromptTokens(request.model, request.promptChars, initial.prompt_eval_count)
     observeNativeMetrics(request.model, initial, { firstDeliveredMs: deliveredMs, completedMs: deliveredMs }, gatewayTimings)
     return
   }
@@ -910,10 +910,7 @@ export async function relayNativeOllamaChat(
       terminal = previousTerminal
       break
     }
-    if (pass === 0) {
-      observeNativePromptTokens(request.model, request.promptChars, terminal.prompt_eval_count)
-      firstPass = terminal
-    }
+    if (pass === 0) firstPass = terminal
     totalInput += terminal.prompt_eval_count ?? 0
     totalOutput += terminal.eval_count ?? 0
     if (pass === 0 && request.toolFallback === undefined && request.allowContinuation && terminal.done_reason === 'length'
@@ -968,6 +965,8 @@ export async function relayNativeOllamaChat(
   const completedMs = sinceDispatch()
   downstream.end('data: [DONE]\n\n')
   if (firstPass !== undefined) {
+    // A terminal token count is evidence only after the reply passes validation.
+    observeNativePromptTokens(request.model, request.promptChars, firstPass.prompt_eval_count)
     observeNativeMetrics(request.model, firstPass, { firstGeneratedMs, firstDeliveredMs, completedMs }, gatewayTimings)
   }
 }

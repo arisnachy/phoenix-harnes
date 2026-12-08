@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
 import { createInferenceAdmission, LocalInferenceAdmissionError, localInferenceAdmission } from '../src/local-model/inference-admission.js'
-import { getNativeLocalMetrics } from '../src/local-model/ollama-native-chat.ts'
+import { forgetNativePromptCalibration, getNativeLocalMetrics, nativePromptTokensPerChar } from '../src/local-model/ollama-native-chat.ts'
 import { createOllamaToolFallback } from '../src/local-model/ollama-tool-fallback.ts'
 import { startPhoenixLocalProxy } from '../src/local-model/proxy.js'
 import type { LocalModelRuntimeManager } from '../src/local-model/manager.js'
@@ -1270,6 +1270,39 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       expect(calls).toBe(2)
     },
   )
+
+  it.each([false, true])('learns context only from an accepted native result (stream: %s)', async (stream) => {
+    const model = 'qwen3.5:2b-q4_K_M'
+    forgetNativePromptCalibration(model)
+    try {
+      let answer = ''
+      const ollama = await serve(async (request, response) => {
+        await captureRequest(request)
+        response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
+        response.end(JSON.stringify({
+          message: { content: answer }, done: true, prompt_eval_count: 800, eval_count: 4,
+        }) + (stream ? '\n' : ''))
+      })
+      const proxy = await startProxy(ollama)
+      const baseline = nativePromptTokensPerChar(model)
+      const send = () => fetch(route(proxy), {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'phoenix-local', stream, messages: [{ role: 'user', content: 'fixture '.repeat(90) }] }),
+      })
+      const failed = await send()
+      expect(failed.status).toBe(502)
+      expect(await failed.json()).toMatchObject({ error: { type: 'ollama_no_visible_output' } })
+      expect(nativePromptTokensPerChar(model)).toBe(baseline)
+
+      answer = 'Resultado comprobado.'
+      const success = await send()
+      expect(success.status).toBe(200)
+      expect(await success.text()).toContain(answer)
+      expect(nativePromptTokensPerChar(model)).toBeGreaterThan(baseline)
+    } finally {
+      forgetNativePromptCalibration(model)
+    }
+  })
 
   it.each([false, true])('rejects malformed native response text without leaking backend data (stream: %s)', async (stream) => {
     const ollama = await serve(async (request, response) => {
