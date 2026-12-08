@@ -6,6 +6,7 @@ import { applyLocalContextPreference, isLocalContextPreference } from './context
 import { admitCalibratedContext, isContextCalibration, needsContextCalibration } from './context-calibration.js'
 import { attemptedToolCalibration, isToolCalibration } from './tool-calibration.js'
 import { availableParallelism } from 'node:os'
+import { canRetryColdMemory } from './resource-plan.js'
 import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, validOllamaTag, type OllamaDiscoveredModel } from './catalog.js'
 import {
   LocalModelRuntimeFault,
@@ -169,6 +170,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private startJob: Promise<LocalModelRuntimeSnapshot> | undefined
   private inferenceCount = 0
   private readonly requestedContextByModel = new Map<string, number>()
+  private readonly coldMemoryFailures = new Map<string, { freeBytes: number; atMs: number }>()
   private contextCalibrationController: AbortController | undefined
   private automaticCalibrationDone: Promise<void> | undefined
   private activeCalibration: { modelId: string; key: string } | undefined
@@ -312,6 +314,21 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
   }
 
+  // Background calibration is subordinate to the selected model. A second
+  // runner must not consume the RAM needed for the next conversational turn.
+  private canCalibrateUnselected(model: LocalModelCatalogEntry): boolean {
+    const selected = this.selectedModelMetadata()
+    if (selected === undefined || selected.id === model.id
+      || !this.persistent.installedModelIds.includes(selected.id)) return true
+    if ((selected.residentContextWindow ?? 0) > 0 || this.server !== undefined) return false
+    const free = this.dependencies.freeMemoryBytes()
+    const selectedBytes = Math.max(selected.sizeBytes, selected.estimatedRamBytes)
+    const candidateBytes = Math.max(model.sizeBytes, model.estimatedRamBytes)
+    return Number.isFinite(free) && Number.isFinite(selectedBytes) && selectedBytes > 0
+      && Number.isFinite(candidateBytes) && candidateBytes > 0
+      && free >= selectedBytes + candidateBytes + 2 * 1024 ** 3
+  }
+
   /** Reuse one durable profile per exact model/hardware, or explicitly recalibrate.
    * @param force - Explicit user request to rerun a completed calibration.
    * @param modelId - Expected selected model, if supplied by Settings.
@@ -341,6 +358,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       model = getLocalModel(modelId)
       if (model?.backend !== 'ollama') return this.snapshot()
     }
+    if (!selected && !this.canCalibrateUnselected(model)) return this.snapshot()
     // Read-only fingerprint checks do not fence ordinary inference. Recheck
     // the selected model and ownership after the await before any allocation.
     const key = await keyFor(model.ollamaModel).catch(() => undefined)
@@ -364,6 +382,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       || saved.stopReason === 'other-resident' || saved.stopReason === 'unverified' || saved.stopReason === 'budget'
       || !selected || this.dependencies.calibrateOllamaTools === undefined)) return this.snapshot()
     if (busy()) return busyResult()
+    if (!selected && !this.canCalibrateUnselected(model)) return this.snapshot()
     const controller = new AbortController()
     const settled = Promise.withResolvers<void>()
     this.contextCalibrationController = controller
@@ -476,6 +495,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if ((this.installJob !== undefined && !this.backgroundOllamaInstall) || this.selectedRemoval
       || ['installing', 'starting', 'stopping'].includes(this.current.phase)) return outcome('lifecycle-busy')
     const release = this.acquireInference(modelId)
+    let coldAttemptFree: number | undefined
     try {
       await this.refreshSelectedOllamaContext()
       signal.throwIfAborted()
@@ -483,21 +503,39 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (model?.backend !== 'ollama' || model.id !== modelId) return outcome('not-ollama')
       const ceiling = model.recoveryContextWindow ?? model.contextWindow
       if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling) return outcome('outside-context-ceiling')
-      const preferredFloor = Math.min(32_768, ceiling)
+      const preferredFloor = Math.min(65_536, ceiling)
       const target = Math.min(ceiling, Math.max(preferredFloor, model.contextWindow, Math.ceil(minimum / 4096) * 4096))
+      if ((model.residentContextWindow ?? 0) >= 4096) this.coldMemoryFailures.delete(modelId)
+      else {
+        coldAttemptFree = this.dependencies.freeMemoryBytes()
+        const prior = this.coldMemoryFailures.get(modelId)
+        if (prior !== undefined && !canRetryColdMemory(prior.freeBytes, coldAttemptFree, prior.atMs, Date.now())) {
+          return outcome('context-recovery-memory-pressure', 'blocked', 'Cold recovery already reached the RAM reserve; waiting for fresh headroom.')
+        }
+      }
       if (model.contextWindow >= target && (model.residentContextWindow ?? 0) >= target) return outcome('already-resident', 'confirmed')
       if (this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return outcome('metadata-unavailable')
       const observed = await this.dependencies.warmOllamaContext(model, target, signal, minimum)
       signal.throwIfAborted()
       if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== modelId
         || comparableOllamaTag(observed.tag) !== comparableOllamaTag(model.ollamaModel)
-        || (observed.residentContextWindow ?? 0) < minimum) return outcome('allocation-unverified')
-      registerOllamaCandidate(model.ollamaModel, observed)
+        || (observed.residentContextWindow ?? 0) < 4096) return outcome('allocation-unverified')
+      // A smaller real allocation is valuable even when it cannot satisfy the
+      // original request. Publish it so the adapter can refit without fiction.
+      const resident = observed.residentContextWindow ?? 0
+      this.coldMemoryFailures.delete(modelId)
+      registerOllamaCandidate(model.ollamaModel, resident < minimum
+        ? { ...observed, contextWindow: resident, maxTokens: Math.min(observed.maxTokens, Math.max(1, Math.floor(resident / 8))) }
+        : observed)
       this.publish(this.current)
-      return outcome('resident-verified', 'confirmed')
+      return resident < minimum ? outcome('resident-below-request') : outcome('resident-verified', 'confirmed')
     } catch (error) {
       signal.throwIfAborted()
       if (error instanceof LocalModelRuntimeFault && error.code.startsWith('context-recovery-')) {
+        if (error.code === 'context-recovery-memory-pressure' && coldAttemptFree !== undefined) {
+          if (this.coldMemoryFailures.size >= 128) this.coldMemoryFailures.clear()
+          this.coldMemoryFailures.set(modelId, { freeBytes: coldAttemptFree, atMs: Date.now() })
+        }
         return outcome(error.code, 'blocked', error.message)
       }
       return outcome('negotiation-failed')
