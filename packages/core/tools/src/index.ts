@@ -1761,20 +1761,38 @@ export class ToolRuntime extends Service {
       const currentText = this.localHumanText.get(scope) ?? incomingUserText
       const all = [...view.visible.values()].filter(definition => definition.name !== RUN_CODE_NAME
         && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || localExplicitImageIntent(currentText)))
-      const cost = (definition: ToolDefinition): number => JSON.stringify(this.schemaOf(definition, false)).length + 64
+      // This memo belongs to this assembly only: permissions and dynamic
+      // schemas are always resolved again on the next request.
+      const costs = new Map<ToolDefinition, number>()
+      const cost = (definition: ToolDefinition): number => {
+        const cached = costs.get(definition)
+        if (cached !== undefined) return cached
+        const measured = JSON.stringify(this.schemaOf(definition, false)).length + 64
+        costs.set(definition, measured)
+        return measured
+      }
       const base = definitions.filter(definition => definition.name !== RUN_CODE_NAME
         && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || localExplicitImageIntent(currentText)))
       const maxTools = Math.min(512, localToolBudget.maxTools)
       const maxChars = localToolBudget.maxSchemaChars
       // FULL only when all scoped definitions fit BOTH measured bounds. Otherwise
       // HYBRID adds relevant registered schemas to the existing discovery set.
-      const wholeCost = all.reduce((sum, definition) => sum + cost(definition), 0)
-      if (all.length <= maxTools && wholeCost <= maxChars) definitions = all
+      let wholeCost = 0
+      const fitsWholeCatalog = all.length <= maxTools && all.every(definition => {
+        wholeCost += cost(definition)
+        return wholeCost <= maxChars
+      })
+      if (fitsWholeCatalog) definitions = all
       else {
         const chosen = new Set(base.map(definition => definition.name))
         let used = base.reduce((sum, definition) => sum + cost(definition), 0)
         const selected = [...base]
-        for (const definition of rankLocalDiscovery(all.filter(candidate => !chosen.has(candidate.name)), incomingUserText ?? '')) {
+        // Do not rank the entire catalog when the existing gateway already
+        // consumes the measured count or character allowance.
+        const candidates = selected.length < maxTools && used < maxChars
+          ? rankLocalDiscovery(all.filter(candidate => !chosen.has(candidate.name)), incomingUserText ?? '')
+          : []
+        for (const definition of candidates) {
           if (selected.length >= maxTools) break
           const next = cost(definition)
           if (used + next > maxChars) continue
