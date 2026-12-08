@@ -439,6 +439,15 @@ async function forward(
       }
       releaseInference = manager.acquireInference?.(startedRuntime.selectedModelId)
     }
+    // A completed startup can race with turning the local model off. An
+    // external Ollama service may still be listening; do not send it this turn.
+    if (admission !== undefined && !isStrata && startedRuntime.mode === 'off') {
+      jsonResponse(response, 503, { error: {
+        message: 'Phoenix Local se apagó mientras se iniciaba. Actívalo en Settings para volver a intentarlo.',
+        type: 'phoenix_local_disabled',
+      } })
+      return
+    }
     // Managed backends can reopen with a smaller context while the request
     // waits. Read their current limits before dispatching the previously fit turn.
     const managedInference = (selected.backend === 'llama-server' || isStrata)
