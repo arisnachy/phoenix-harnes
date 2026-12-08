@@ -97,6 +97,21 @@ describe('bounded physical context for interactive local inference', () => {
     expect(large.contextWindow).toBe(86_016)
   })
 
+  it('preserves a warm CPU context across tool-sized and short requests under moderate pressure', () => {
+    const free = 3 * GiB
+    const total = 32 * GiB
+    expect(planLocalOllamaResources(large, 60_000, free, total)).toEqual({
+      contextTokens: 86_016, keepAlive: '10m',
+    })
+    expect(planLocalOllamaResources(large, 5_000, free, total)).toEqual({
+      contextTokens: 86_016, keepAlive: '10m',
+    })
+    // Critical pressure may still reclaim the allocation safely.
+    expect(planLocalOllamaResources(large, 5_000, 1.84 * GiB, total)).toEqual({
+      contextTokens: 12_288, keepAlive: '2m',
+    })
+  })
+
   it('starts modestly on constrained hosts and still honors the actual request minimum', () => {
     const cold = { ...large, residentBytes: 0 }
     expect(planLocalOllamaResources(cold, 5000, 5 * GiB, 15.73 * GiB).contextTokens).toBe(12_288)
