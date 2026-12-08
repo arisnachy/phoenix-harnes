@@ -174,6 +174,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private ensureRunningPromise: Promise<string> | undefined
   private startJob: Promise<LocalModelRuntimeSnapshot> | undefined
   private inferenceCount = 0
+  private lastInteractiveOllamaUseAt: number | undefined
   private readonly requestedContextByModel = new Map<string, number>()
   private readonly coldMemoryFailures = new Map<string, { freeBytes: number; atMs: number }>()
   private contextCalibrationController: AbortController | undefined
@@ -291,9 +292,21 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
   }
 
+  /**
+   * Keep recently used Ollama runners available between chats. An idle
+   * calibration may resize or replace a runner and invalidate its prefix.
+   * Manual recalibration and live memory admission retain their own guards.
+   * @returns Whether the production idle scheduler should defer its benchmark.
+   */
+  private protectRecentOllamaPrefix(): boolean {
+    const last = this.lastInteractiveOllamaUseAt
+    return this.dependencies.automaticContextCalibration === true && last !== undefined
+      && Date.now() - last < 5 * 60_000
+  }
+
   /** Inspect all linked models in rotation; never switch the user's selected model. */
   async scanContextCalibrations(): Promise<void> {
-    if (this.disposed || this.calibrationScanRunning || this.persistent.mode === 'off'
+    if (this.disposed || this.calibrationScanRunning || this.protectRecentOllamaPrefix() || this.persistent.mode === 'off'
       || this.contextCalibrationController !== undefined || this.inferenceCount > 0
       || this.installJob !== undefined || this.startJob !== undefined || this.ensureRunningPromise !== undefined
       || this.removalInProgress || this.strataInstallPromise !== undefined) return
@@ -350,7 +363,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
       || this.persistent.mode === 'off' || !this.persistent.installedModelIds.includes(modelId)) return this.snapshot()
     const selectedId = this.persistent.selectedModelId
     const selected = modelId === selectedId
-    const busy = (): boolean => this.disposed || this.persistent.selectedModelId !== selectedId || this.persistent.mode === 'off'
+    const busy = (): boolean => this.disposed || (!force && this.protectRecentOllamaPrefix())
+      || this.persistent.selectedModelId !== selectedId || this.persistent.mode === 'off'
       || this.contextCalibrationController !== undefined || this.inferenceCount > 0 || this.strataInstallPromise !== undefined
       || this.installJob !== undefined || this.removalInProgress || this.ensureRunningPromise !== undefined
       || ['installing', 'starting', 'stopping'].includes(this.current.phase)
@@ -1274,8 +1288,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está cambiando. Reintenta la solicitud.')
     }
     this.inferenceCount++
+    const ollama = getLocalModel(modelId)?.backend === 'ollama'
+    if (ollama) this.lastInteractiveOllamaUseAt = Date.now()
     let released = false
-    return () => { if (!released) { released = true; this.inferenceCount-- } }
+    return () => {
+      if (released) return
+      released = true
+      this.inferenceCount--
+      if (ollama) this.lastInteractiveOllamaUseAt = Date.now()
+    }
   }
 
   private assertNoRemoval(): void {
