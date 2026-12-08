@@ -486,11 +486,12 @@ it('does not send a preview after switching Finix conversations during the Kokor
   }
 })
 
-it('cancels only the exact Finix playback key when the panel closes', async () => {
+it.each(['close', 'clear'] as const)('cancels only the exact Finix playback key on %s', async (action) => {
   type Reply = { ok: true; value: { accepted: true; provider: 'kokoro' } }
   let finishSpeech: (reply: Reply) => void = () => {}
   const speak = vi.fn((_request: { key: string }) => new Promise<Reply>((resolveSpeech) => { finishSpeech = resolveSpeech }))
   const cancel = vi.fn(async () => ({ ok: true as const, value: { cancelled: 1 } }))
+  window.localStorage.removeItem('phoenix.finix.feed-cleared.v1')
   const dispose = configureVoiceAssistantRemote({
     conversationStatus: vi.fn(async () => ({ ok: true as const, value: { enabled: true, natural: true, finixKokoro: true as const } })),
     conversationSpeak: speak, conversationCancel: cancel,
@@ -503,11 +504,17 @@ it('cancels only the exact Finix playback key when the panel closes', async () =
     await waitFor(() => { expect(speak).toHaveBeenCalledOnce() })
     const key = speak.mock.calls[0]?.[0].key
     expect(key).toMatch(/^phoenix:finix-kokoro:/u)
-    view.rerender(<CompanionDock open={false} composerSession="a" onToggle={() => {}} loadOutput={loadOutput} />)
+    if (action === 'clear') {
+      fireEvent.click(view.getByRole('button', { name: 'Limpiar conversación de Finix' }))
+      expect(view.queryByText('Extracto local.')).toBeNull()
+    } else {
+      view.rerender(<CompanionDock open={false} composerSession="a" onToggle={() => {}} loadOutput={loadOutput} />)
+    }
     expect(cancel).toHaveBeenCalledExactlyOnceWith({ key })
     await act(async () => { finishSpeech({ ok: true, value: { accepted: true, provider: 'kokoro' } }) })
     expect(view.queryByText('Kokoro no pudo reproducir el extracto.')).toBeNull()
   } finally {
+    window.localStorage.removeItem('phoenix.finix.feed-cleared.v1')
     dispose()
   }
 })
@@ -553,7 +560,7 @@ it('reuses an uncertain receipt identity after editing and restoring the instruc
 })
 
 it('keeps the draft when an old attempt is cancelled and waits for an explicit new send', async () => {
-  const submitMessage = vi.fn(async (_text: string, _signal: AbortSignal, _id: string): Promise<void | 'cancelled'> => {})
+  const submitMessage = vi.fn(async (_text: string, _signal: AbortSignal, _id: string): Promise<undefined | 'cancelled'> => undefined)
     .mockResolvedValueOnce('cancelled')
   const view = render(<CompanionDock open onToggle={vi.fn()} composerSession="cancelled-session" submitMessage={submitMessage} />)
   const input = view.getByRole('textbox', { name: 'Mensaje para Finix' }) as HTMLTextAreaElement

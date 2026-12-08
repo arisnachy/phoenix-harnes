@@ -42,7 +42,9 @@ function readCleared(): Map<string, string> {
   } catch { return new Map() }
 }
 function outputRevision(row: FinixOutput): string { return row.revision ?? row.status }
-export function CompanionDock({ open, hero = false, available = true, team, onToggle, loadOutput, composerSession, submitMessage, privateChat }: Props) {
+export function CompanionDock({
+  open, hero = false, available = true, team, onToggle, loadOutput, composerSession, submitMessage, privateChat,
+}: Props) {
   const id = useId()
   const launcher = useRef<HTMLButtonElement>(null)
   const close = useRef<HTMLButtonElement>(null)
@@ -93,13 +95,6 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const visibleRows = rows.filter(row => row.resident
     ? !isCleared(row) && row.initiative !== undefined
     : !isCleared(row) || (error === undefined && (row.status === 'running' || row.status === 'scheduled')))
-  const clearConversation = (): void => {
-    const next = new Map(cleared)
-    for (const row of rows) { next.delete(row.id); next.set(row.id, outputRevision(row)) }
-    const bounded = new Map([...next].slice(-500))
-    setCleared(bounded)
-    try { window.localStorage.setItem(CLEAR_KEY, JSON.stringify([...bounded])) } catch { /* Current view still clears. */ }
-  }
   useEffect(() => {
     if (open && follow.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight
   }, [open, rows])
@@ -160,6 +155,19 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         setPlayingPreview(undefined)
       }
     }
+  }
+  const clearConversation = (): void => {
+    // Clearing the local view also stops speech tied to the removed result.
+    const controller = previewController.current
+    previewController.current = undefined
+    controller?.abort()
+    setPlayingPreview(undefined)
+    setPreviewFailed(undefined)
+    const next = new Map(cleared)
+    for (const row of rows) { next.delete(row.id); next.set(row.id, outputRevision(row)) }
+    const bounded = new Map([...next].slice(-500))
+    setCleared(bounded)
+    try { window.localStorage.setItem(CLEAR_KEY, JSON.stringify([...bounded])) } catch { /* Current view still clears. */ }
   }
   const draft = composerSession === undefined ? '' : drafts.get(composerSession) ?? ''
   const setDraft = (value: string): void => {
@@ -297,7 +305,9 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
               || row.status === 'cancelled') &&
               <span className={css.state}>{error ? 'Estado anterior · sin conexión actual' : liveStatus(row)}</span>}
             {error === undefined && row.recurring && row.status === 'scheduled' && row.nextRunAt !== undefined &&
-              <span className={css.state}>Programada para <time dateTime={row.nextRunAt}>{scheduledTime.format(new Date(row.nextRunAt))}</time></span>}
+              <span className={css.state}>
+                {'Programada para '}<time dateTime={row.nextRunAt}>{scheduledTime.format(new Date(row.nextRunAt))}</time>
+              </span>}
           </article>)}
         </div>
         <form className={css.composer} aria-label="Enviar mensaje directo a Finix" onSubmit={(event) => { event.preventDefault(); void sendMessage() }}>
