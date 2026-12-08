@@ -1,6 +1,7 @@
 /** Business handler for a locally authorized Finix text conversation. */
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { Context } from '@phoenix-ai/cordis'
+import type { MessageId } from '@phoenix-ai/dsh-llm'
 import { WorkspaceId } from '@phoenix-ai/dsh-workspace'
 import { z } from 'zod'
 import type { RpcResult } from './api/rpc.ts'
@@ -40,7 +41,7 @@ export function createFinixPrivateChat(
   ctx: Context, owner = createFinixSessionOwner(ctx), voice: FinixKokoro = createFinixKokoro(ctx),
 ): HandleFinixChat {
   const playing = new Set<WorkspaceId>()
-  const checkedRecovery = new WeakSet<Agent>()
+  const retainedRecovery = new WeakMap<Agent, MessageId | null>()
   return async (endpoint, payload, signal, allows) => {
     try {
       if (endpoint !== 'send' && endpoint !== 'feed' && endpoint !== 'availability' && endpoint !== 'voice-availability' && endpoint !== 'speak' && endpoint !== 'handoffs' && endpoint !== 'handoff-result') {
@@ -105,13 +106,19 @@ export function createFinixPrivateChat(
       const agent = await owner.open(id)
       signal.throwIfAborted()
       if (!allows(id)) return unavailable(id)
-      // Only the first authorized open of a live owner may release previously
-      // accepted, unclaimed text. Availability probes and ordinary session
-      // routes never wake it, and a claimed interrupted turn is never replayed.
-      if (call.endpoint !== 'speak' && !checkedRecovery.has(agent)) {
-        checkedRecovery.add(agent)
+      // Recovery is limited to the exact draft found on the first authorized
+      // open. If the driver is busy, an authorized follow-up read may retry
+      // that same draft, never a newer or previously claimed turn.
+      const retainedId = retainedRecovery.get(agent)
+      if (call.endpoint !== 'speak' && retainedId !== null) {
         const queued = agent.inbox.nextTurn[0]
-        if (queued !== undefined && finixDirectText(queued) !== undefined) agent.wakeRetainedFollowup?.(queued.id)
+        if (queued === undefined || agent.inbox.nextTurn.length !== 1 || agent.inbox.nextStep.length !== 0
+          || (retainedId !== undefined && retainedId !== queued.id) || finixDirectText(queued) === undefined) {
+          retainedRecovery.set(agent, null)
+        } else {
+          const woke = agent.wakeRetainedFollowup?.(queued.id)
+          retainedRecovery.set(agent, woke === false ? queued.id : null)
+        }
       }
       if (call.endpoint === 'send') {
         const { text, attempt } = call.parsed.data

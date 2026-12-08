@@ -1,10 +1,11 @@
 import { Context } from '@phoenix-ai/cordis'
 import type { Agent } from '@phoenix-ai/dsh-agent'
-import { createAssistantMessage } from '@phoenix-ai/dsh-llm'
+import { createAssistantMessage, createUserMessage } from '@phoenix-ai/dsh-llm'
 import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
 import type { Session, UserMessage } from '@phoenix-ai/dsh-session'
 import { WorkspaceId } from '@phoenix-ai/dsh-workspace'
 import { expect, it, vi } from 'vitest'
+import { RpcId } from '../src/api/rpc.ts'
 import { createFinixPrivateChat } from '../src/finix-private-chat.ts'
 
 const workspaceId = WorkspaceId('13db67e1-bccf-4adb-9125-c87c8ba34832')
@@ -55,6 +56,38 @@ it('composes receipt, queue and local answer for the authorized workspace', asyn
     expect(await f.chat('feed', { workspaceId }, f.signal, allow)).toEqual({
       ok: true, value: { truncated: false, rows: [{ id: message.id, text: draft.text, status: 'completed', answer: 'Hola' }] },
     })
+  } finally {
+    await f.ctx.fiber.dispose()
+  }
+})
+
+it.each([false, true])('retries recovery after a busy owner only for the same queued draft (replaced=%s)', async (replaced) => {
+  const f = await fixture()
+  try {
+    const retained = createUserMessage({
+      source: { kind: 'user', rpcId: RpcId('finix-direct:' + attempt) },
+      content: [{ type: 'text', text: 'Borrador retenido sintético' }],
+    })
+    f.queued.push(retained)
+    const wake = vi.fn((_id: typeof retained.id) => true).mockReturnValueOnce(false)
+    Object.assign(f.agent, { wakeRetainedFollowup: wake })
+    const allow = (id: typeof workspaceId) => id === workspaceId
+    const feed = () => f.chat('feed', { workspaceId }, f.signal, allow)
+    expect((await f.chat('availability', { workspaceId }, f.signal, allow)).ok).toBe(true)
+    expect((await f.chat('feed', { workspaceId }, f.signal, () => false)).ok).toBe(false)
+    expect(wake).not.toHaveBeenCalled()
+    expect((await feed()).ok).toBe(true)
+    expect(wake).toHaveBeenCalledExactlyOnceWith(retained.id)
+    if (replaced) {
+      f.queued[0] = createUserMessage({
+        source: { kind: 'user', rpcId: RpcId('finix-direct:' + '4'.repeat(32)) },
+        content: [{ type: 'text', text: 'Borrador diferente sintético' }],
+      })
+    }
+    expect((await feed()).ok).toBe(true)
+    expect((await feed()).ok).toBe(true)
+    expect(wake.mock.calls).toEqual(replaced ? [[retained.id]] : [[retained.id], [retained.id]])
+    expect(f.followup).not.toHaveBeenCalled()
   } finally {
     await f.ctx.fiber.dispose()
   }
