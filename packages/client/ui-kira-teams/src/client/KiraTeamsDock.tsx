@@ -16,6 +16,7 @@ import directoryCss from './KiraTeamDirectory.module.css'
 import { readTeamNames, subscribeTeamProfiles, type LivingTeamKind, type TeamDisplayNames } from './team-customization.ts'
 import { TeamProfileEditor, TeamBulkNames } from './TeamProfileEditor.tsx'
 import type { LivingTeamRpc } from './team-avatar-rpc.ts'
+import { TeamStudio } from './TeamStudio.tsx'
 
 /** Sessions face plus business actions supplied by the slot registration. */
 export interface KiraTeamsInjected {
@@ -413,6 +414,7 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
   const cards = liveCardsOf(rows, root?.projectionValues?.teamChatParticipants)
   const [selectedId, setSelectedId] = useState<string>()
   const [teamOpen, setTeamOpen] = useState(false)
+  const [studioOpen, setStudioOpen] = useState(false)
   const teamSessionId = root?.id ?? state.current
   const avatarStyle = useTeamAvatarStyle(teamSessionId === undefined ? undefined : String(teamSessionId))
   const finixStyle = avatarStyle === 'finix'
@@ -488,7 +490,10 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
         <button type="button" aria-pressed={avatarStyle === 'aurora'}
           onClick={() => setTeamAvatarStyle('aurora', teamSessionId === undefined ? undefined : String(teamSessionId))}>Kira Team Aurora</button>
       </div>
-      {(avatarStyle === 'comic' || avatarStyle === 'aurora') && <section className={`${directoryCss.comicGallery} ${avatarStyle === 'aurora' ? directoryCss.auroraGallery : ''}`} aria-label={avatarStyle === 'aurora' ? 'Avatares Aurora · 21 integrantes' : 'Avatares cómic · 21 integrantes'} data-kira-comic-gallery={avatarStyle === 'comic' ? true : undefined} data-kira-aurora-gallery={avatarStyle === 'aurora' ? true : undefined} role="list">
+      <button type="button" className={directoryCss.studioToggle} aria-expanded={studioOpen}
+        onClick={() => setStudioOpen(value => !value)}>{studioOpen ? 'Cerrar Team Studio' : '✦ Crear equipo personalizado'}</button>
+      {studioOpen && <TeamStudio rpc={teamRpc} onApply={() => { setTeamAvatarStyle('kira', teamSessionId === undefined ? undefined : String(teamSessionId)); setStudioOpen(false) }} />}
+      {!studioOpen && (avatarStyle === 'comic' || avatarStyle === 'aurora') && <section className={`${directoryCss.comicGallery} ${avatarStyle === 'aurora' ? directoryCss.auroraGallery : ''}`} aria-label={avatarStyle === 'aurora' ? 'Avatares Aurora · 21 integrantes' : 'Avatares cómic · 21 integrantes'} data-kira-comic-gallery={avatarStyle === 'comic' ? true : undefined} data-kira-aurora-gallery={avatarStyle === 'aurora' ? true : undefined} role="list">
         {memberNames.map(member => {
           const summary = member.kind === 'kira' ? root : cards.find(card => card.kind === member.kind)?.summary
           const running = summary?.running ?? false
@@ -501,7 +506,7 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
           </div>
         })}
       </section>}
-      {finixStyle && <section className={directoryCss.friendsSection} aria-label="Finix & Friends">
+      {!studioOpen && finixStyle && <section className={directoryCss.friendsSection} aria-label="Finix & Friends">
         <div className={directoryCss.sectionHeading}><strong>Integrantes</strong><span>{FRIENDS.length} perfiles</span></div>
         <div className={`${friendCss.gallery} ${directoryCss.friendsGrid}`} role="group" aria-label="Seleccionar personaje">
           {FRIENDS.map(friend => <button type="button" key={friend.id} className={`${friendCss.tile} ${directoryCss.friendTile}`}
@@ -531,7 +536,7 @@ export function KiraTeamsDock({ useList, openChild, t, layout, teamRpc }: KiraTe
           <small className={directoryCss.gestureHint}>Selecciona un personaje para probar sus expresiones.</small>
         </div>
       </section>}
-      {avatarStyle === 'kira' && <>
+      {!studioOpen && avatarStyle === 'kira' && <>
       <div className={directoryCss.profile} data-team-profile={selectedPersona}>
         <ModelActivityAvatar kind={selectedPersona}
           model={actual === undefined ? undefined : root?.projectionValues?.teamChatParticipants?.[actual.id]?.model}
