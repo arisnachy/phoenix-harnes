@@ -231,6 +231,32 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(measured.lastNativePass.nativeRequestMs).toBeGreaterThanOrEqual(Number(firstVisibleHeader))
   })
 
+  it.each([true, false])('forwards explicit thinking without changing later requests (stream=%s)', async (stream) => {
+    const seen: unknown[] = []
+    const ollama = await serve(async (request, response) => {
+      const forwarded = await captureRequest(request)
+      seen.push(forwarded['think'])
+      response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
+      response.end(JSON.stringify({
+        message: { role: 'assistant', content: '417', thinking: forwarded['think'] === true ? 'PRIVATE_ANALYSIS' : '' },
+        done: true, done_reason: 'stop', prompt_eval_count: 49, eval_count: forwarded['think'] === true ? 197 : 4,
+      }) + (stream ? '\n' : ''))
+    })
+    const proxy = await startProxy(ollama)
+    for (const think of [true, false, undefined]) {
+      const result = await fetch(route(proxy), {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'phoenix-local', stream, think, max_tokens: 512,
+          messages: [{ role: 'user', content: 'Return exactly 417.' }] }),
+      })
+      expect(result.status).toBe(200)
+      const body = await result.text()
+      expect(body).toContain('417')
+      expect(body).not.toContain('PRIVATE_ANALYSIS')
+    }
+    expect(seen).toEqual([true, false, false])
+  })
+
   it('translates a nonstreaming native reply into a complete OpenAI response', async () => {
     const ollama = await serve(async (request, response) => {
       await captureRequest(request)
