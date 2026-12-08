@@ -298,45 +298,47 @@ async function inspectOllamaModels(
       let capabilities = fresh?.capabilities
       let quantization = fresh?.quantization
       let parameterSize = fresh?.parameterSize
-      if (fresh === undefined) try {
-        const response = await fetch('http://127.0.0.1:11434/api/show', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ model: entry.name }),
-          signal: AbortSignal.timeout(showTimeoutMs),
-        })
-        if (response.ok) {
-          const metadata = await response.json() as {
-            model_info?: Record<string, unknown>
-            capabilities?: unknown
-            details?: { quantization_level?: unknown; parameter_size?: unknown }
-          }
-          if (Array.isArray(metadata.capabilities)) capabilities = metadata.capabilities.filter((value): value is string => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,40}$/u.test(value)).slice(0, 20)
-          if (typeof metadata.details?.quantization_level === 'string') quantization = metadata.details.quantization_level.slice(0, 40)
-          if (typeof metadata.details?.parameter_size === 'string') parameterSize = metadata.details.parameter_size.slice(0, 40)
-          const capacities = Object.entries(metadata.model_info ?? {})
-            .filter(([key, value]) => key.endsWith('.context_length')
-              && typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
-            .map(([, value]) => value as number)
-          const info = metadata.model_info ?? {}
-          const architecture = info['general.architecture']
-          const exact = typeof architecture === 'string' ? info[architecture + '.context_length'] : undefined
-          if (typeof exact === 'number' && Number.isSafeInteger(exact) && exact > 0) nativeContextWindow = exact
-          else if (capacities.length === 1) nativeContextWindow = capacities[0]
-          kvBytesPerToken = estimateLocalKvBytesPerToken(info)
-          if (key !== undefined && nativeContextWindow !== undefined) {
-            ollamaArtifactMetadata.delete(key)
-            ollamaArtifactMetadata.set(key, { at: Date.now(), metadata: {
-              nativeContextWindow, kvBytesPerToken, capabilities, quantization, parameterSize,
-            } })
-            if (ollamaArtifactMetadata.size > 128) {
-              const oldest = ollamaArtifactMetadata.keys().next().value
-              if (oldest !== undefined) ollamaArtifactMetadata.delete(oldest)
+      if (fresh === undefined) {
+        try {
+          const response = await fetch('http://127.0.0.1:11434/api/show', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ model: entry.name }),
+            signal: AbortSignal.timeout(showTimeoutMs),
+          })
+          if (response.ok) {
+            const metadata = await response.json() as {
+              model_info?: Record<string, unknown>
+              capabilities?: unknown
+              details?: { quantization_level?: unknown; parameter_size?: unknown }
+            }
+            if (Array.isArray(metadata.capabilities)) capabilities = metadata.capabilities.filter((value): value is string => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,40}$/u.test(value)).slice(0, 20)
+            if (typeof metadata.details?.quantization_level === 'string') quantization = metadata.details.quantization_level.slice(0, 40)
+            if (typeof metadata.details?.parameter_size === 'string') parameterSize = metadata.details.parameter_size.slice(0, 40)
+            const capacities = Object.entries(metadata.model_info ?? {})
+              .filter(([key, value]) => key.endsWith('.context_length')
+                && typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
+              .map(([, value]) => value as number)
+            const info = metadata.model_info ?? {}
+            const architecture = info['general.architecture']
+            const exact = typeof architecture === 'string' ? info[architecture + '.context_length'] : undefined
+            if (typeof exact === 'number' && Number.isSafeInteger(exact) && exact > 0) nativeContextWindow = exact
+            else if (capacities.length === 1) nativeContextWindow = capacities[0]
+            kvBytesPerToken = estimateLocalKvBytesPerToken(info)
+            if (key !== undefined && nativeContextWindow !== undefined) {
+              ollamaArtifactMetadata.delete(key)
+              ollamaArtifactMetadata.set(key, { at: Date.now(), metadata: {
+                nativeContextWindow, kvBytesPerToken, capabilities, quantization, parameterSize,
+              } })
+              if (ollamaArtifactMetadata.size > 128) {
+                const oldest = ollamaArtifactMetadata.keys().next().value
+                if (oldest !== undefined) ollamaArtifactMetadata.delete(oldest)
+              }
             }
           }
+        } catch {
+          // Context metadata is optional; never claim an unknown native maximum.
         }
-      } catch {
-        // Context metadata is optional; never claim an unknown native maximum.
       }
       const resident = (await residency).get(comparableOllamaTag(entry.name))
       const memory = freemem()
