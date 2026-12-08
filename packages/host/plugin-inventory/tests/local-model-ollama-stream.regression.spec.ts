@@ -1287,13 +1287,13 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(payload).not.toContain('Borrador sin terminar')
   })
 
-  it('returns the first nonstreaming answer when only its optional continuation stalls', async () => {
+  it.each([false, true])('returns the first answer when only its optional continuation stalls (stream: %s)', async (stream) => {
     const optionalClosed = Promise.withResolvers<undefined>()
     let calls = 0
     const ollama = await serve(async (request, response) => {
       await captureRequest(request)
       calls++
-      response.writeHead(200, { 'content-type': 'application/json' })
+      response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
       if (calls === 2) {
         response.on('close', () => { optionalClosed.resolve(undefined) })
         response.write('{"message":{"content":"respu')
@@ -1302,7 +1302,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       response.end(JSON.stringify({
         done: true, done_reason: 'length', message: { role: 'assistant', content: 'Primera parte.' },
         prompt_eval_count: 10, eval_count: 768,
-      }))
+      }) + (stream ? '\n' : ''))
     })
     const runtime = manager(`http://127.0.0.1:${port(ollama)}/v1`)
     const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0, ollamaDeadlineMs: 60 })
@@ -1311,16 +1311,25 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       method: 'POST', signal: AbortSignal.timeout(1_000),
       headers: { 'content-type': 'application/json', 'x-phoenix-local-auto-continue': '1' },
       body: JSON.stringify({
-        model: 'phoenix-local', stream: false, max_tokens: 768,
+        model: 'phoenix-local', stream, max_tokens: 768,
         messages: [{ role: 'user', content: 'Explica esto' }],
       }),
     })
     expect(result.status).toBe(200)
-    const payload: unknown = await result.json()
-    expect(payload).toMatchObject({
-      choices: [{ message: { content: 'Primera parte.' }, finish_reason: 'length' }],
-      usage: { prompt_tokens: 10, completion_tokens: 768 },
-    })
+    if (stream) {
+      const payload = await result.text()
+      expect(payload).toContain('Primera parte.')
+      expect(payload).toContain('"finish_reason":"length"')
+      expect(payload).toContain('"prompt_tokens":10')
+      expect(payload).toContain('"completion_tokens":768')
+      expect(payload).toContain('data: [DONE]')
+    } else {
+      const payload: unknown = await result.json()
+      expect(payload).toMatchObject({
+        choices: [{ message: { content: 'Primera parte.' }, finish_reason: 'length' }],
+        usage: { prompt_tokens: 10, completion_tokens: 768 },
+      })
+    }
     await optionalClosed.promise
     expect(calls).toBe(2)
   })

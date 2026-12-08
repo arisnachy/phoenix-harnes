@@ -550,6 +550,8 @@ async function forward(
     })
     markActivity()
     if (nativeChat !== undefined) {
+      // The transport receives the idle signal; the relay only receives client
+      // cancellation and the overall deadline so it can finish a valid prefix.
       await relayNativeOllamaChat(upstream, response, nativeChat, async (payload) => {
         // A verified first pass may outlive the RAM sample used to admit it.
         // The relay preserves that output if this optional second pass cannot start.
@@ -600,7 +602,7 @@ async function forward(
           body: JSON.stringify(payload),
           signal: continuationSignal,
         })
-      }, markActivity, signal, setDownstreamPaused, started, {
+      }, markActivity, requestSignal, setDownstreamPaused, started, {
         gatewayQueueMs: admittedAt - queuedAt,
         gatewayRuntimeWaitMs,
         gatewayBeforeDispatchMs: started - queuedAt,
