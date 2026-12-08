@@ -1272,6 +1272,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
    */
   async interruptAutomaticCalibration(signal: AbortSignal): Promise<void> {
     signal.throwIfAborted()
+    // Interactive admission has started even if the inference lease is not
+    // acquired yet. Fence background calibration through startup and recovery.
+    if (getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama') {
+      this.lastInteractiveOllamaUseAt = Date.now()
+    }
     const finished = this.automaticCalibrationDone
     if (finished === undefined) return
     this.contextCalibrationController?.abort()

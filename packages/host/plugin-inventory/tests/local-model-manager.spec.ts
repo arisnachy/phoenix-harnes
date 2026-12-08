@@ -510,6 +510,10 @@ describe('LocalModelRuntimeManager', () => {
     const now = vi.spyOn(Date, 'now')
     const started = Date.now()
     try {
+      await manager.interruptAutomaticCalibration?.(new AbortController().signal)
+      await manager.refreshContextCalibration?.()
+      await manager.scanContextCalibrations?.()
+      expect(calibrate).not.toHaveBeenCalled()
       const release = manager.acquireInference?.(id)
       release?.()
       await manager.refreshContextCalibration?.()
