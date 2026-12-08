@@ -116,6 +116,13 @@ afterEach(async () => {
   }
 })
 
+function sendLocalHello(proxy: Server): Promise<Response> {
+  return fetch(route(proxy), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(1_000),
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'hola' }] }),
+  })
+}
+
 describe('Phoenix Local Ollama native chat compatibility', () => {
   it.each([false, true])('accounts for Ollama inactivity only after the chat reader resumes (stall: %s)', async (stallAfterResume) => {
     const upstream = await serve(async (request, response) => {
@@ -292,10 +299,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     }
     const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0 })
     servers.push(proxy)
-    const send = () => fetch(route(proxy), {
-      method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(1_000),
-      body: JSON.stringify({ messages: [{ role: 'user', content: 'hola' }] }),
-    })
+    const send = () => sendLocalHello(proxy)
     const result = await send()
     expect(result.status).toBe(503)
     expect(await result.json()).toMatchObject({
@@ -310,6 +314,41 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     await retry.text()
     expect(forwarded).toBe(1)
   })
+
+  it.each(['gemma-4-e2b-it-q4-0', 'qwen3.5-2b-ollama-q4-k-m'])(
+    'does not forward to an endpoint replaced during startup (%s)', async (modelId) => {
+      const calls = { old: 0, current: 0 }
+      const makeBackend = (id: keyof typeof calls) => serve((_request, response) => {
+        calls[id]++
+        response.setHeader('content-type', 'application/json')
+        response.end('{"done":true,"message":{"role":"assistant","content":"ok"},"choices":[]}')
+      })
+      const old = await makeBackend('old')
+      const current = await makeBackend('current')
+      const previousUrl = `http://127.0.0.1:${port(old)}/v1`
+      const nextUrl = `http://127.0.0.1:${port(current)}/v1`
+      const runtime = manager(previousUrl, modelId)
+      const snapshot = runtime.snapshot()
+      let publishedUrl = previousUrl
+      runtime.snapshot = () => ({ ...snapshot, baseUrl: publishedUrl })
+      runtime.ensureRunning = async () => {
+        const startedUrl = publishedUrl
+        publishedUrl = nextUrl
+        return startedUrl
+      }
+      const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0 })
+      servers.push(proxy)
+      const send = () => sendLocalHello(proxy)
+      const replaced = await send()
+      expect(replaced.status).toBe(503)
+      expect(await replaced.json()).toMatchObject({ error: { type: 'phoenix_local_endpoint_changed' } })
+      expect(calls).toEqual({ old: 0, current: 0 })
+      const retry = await send()
+      expect(retry.status).toBe(200)
+      await retry.text()
+      expect(calls).toEqual({ old: 0, current: 1 })
+    },
+  )
 
   it.each(['/chat/completions', '/responses'])('rechecks a smaller GGUF window after startup for %s', async (suffix) => {
     const model = getLocalModel('gemma-4-e2b-it-q4-0')

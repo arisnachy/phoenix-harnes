@@ -457,6 +457,14 @@ async function forward(
         return
       }
     }
+    if (admission !== undefined && !isStrata && startedRuntime.baseUrl !== undefined
+      && startedRuntime.baseUrl !== backendBaseUrl) {
+      jsonResponse(response, 503, { error: {
+        message: 'El motor local cambió de endpoint durante el arranque. Reintenta con el mismo modelo.',
+        type: 'phoenix_local_endpoint_changed',
+      } })
+      return
+    }
     // Managed backends can reopen with a smaller context while the request
     // waits. Read their current limits before dispatching the previously fit turn.
     const managedInference = (selected.backend === 'llama-server' || isStrata)
