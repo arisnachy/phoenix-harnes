@@ -187,6 +187,9 @@ async function resolvePhoenixLocalModel(
       selectedModelId: metadata.selectedModelId,
       contextWindow: metadata.contextWindow,
       maxTokens: metadata.maxTokens,
+      ...(metadata.virtualHistorySupported === true ? { virtualHistorySupported: true } : {}),
+      ...(typeof metadata.residentContextWindow === 'number' && Number.isSafeInteger(metadata.residentContextWindow)
+        && metadata.residentContextWindow >= 4096 ? { residentContextWindow: metadata.residentContextWindow } : {}),
       ...(contextNegotiation === undefined ? {} : { contextNegotiation }),
       ...(typeof metadata.minimumWorkingContext === 'number' && Number.isSafeInteger(metadata.minimumWorkingContext)
         && metadata.minimumWorkingContext >= 4096 ? { minimumWorkingContext: metadata.minimumWorkingContext } : {}),
