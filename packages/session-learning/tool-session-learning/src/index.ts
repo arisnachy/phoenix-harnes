@@ -7,6 +7,7 @@ import type { Context } from '@phoenix-ai/cordis'
 import z from '@phoenix-ai/schemastery'
 import { defineTool } from '@phoenix-ai/dsh-tools'
 import { projectGnosisMemory } from './gnosis-memory.ts'
+import { localSemanticCandidates, localSemanticRecall } from './local-semantic-recall.ts'
 import type {} from '@phoenix-ai/dsh-system-prompt'
 import type {} from '@phoenix-ai/dsh-session-learning'
 import type { CognitiveMemoryKind, CognitiveMemoryLayer } from '@phoenix-ai/dsh-session-learning'
@@ -447,7 +448,7 @@ export function apply(ctx: Context, config: Config): void {
     },
     output: MEMORY_OUTPUT,
     isConcurrencySafe: () => true,
-    execute: (args, execution) => {
+    async execute(args, execution) {
       const requested = args.limit ?? maxResults
       if (!Number.isSafeInteger(requested) || requested < 1) throw new TypeError('limit must be a positive safe integer')
       const filters: {
@@ -470,7 +471,27 @@ export function apply(ctx: Context, config: Config): void {
       const resultLimit = Math.min(requested, maxResults)
       const cognitive = ctx.learningMemory.searchCognitive(args.query ?? '', resultLimit * 4, filters)
       const records = filterProceduralSearchHits(filterAdaptiveSearchHits(cognitive)).slice(0, resultLimit)
-      return Promise.resolve(formatMemorySearchResult(records))
+      const embeddingModel = process.env['PHOENIX_LOCAL_EMBEDDING_MODEL']
+      const query = args.query?.trim()
+      // Never alter existing results or widen the owning-session/project scope.
+      if (records.length > 0 || embeddingModel === undefined || !query || sessionId === undefined
+        || filters.includeHistory === true || filters.projectId !== sessionProject) return formatMemorySearchResult(records)
+      const candidates = (): ReturnType<typeof localSemanticCandidates> => localSemanticCandidates(
+        filterProceduralSearchHits(filterAdaptiveSearchHits(ctx.learningMemory.allCognitiveRecords()
+          .filter(record => record.sessionId === sessionId && record.projectId === sessionProject
+            && (filters.kind === undefined || record.kind === filters.kind)
+            && (filters.layers === undefined || filters.layers.some(layer => record.layers.includes(layer)))
+            && (filters.from === undefined || record.provenance.occurredAt >= filters.from)
+            && (filters.to === undefined || record.provenance.occurredAt <= filters.to))
+          .map(record => ({ record, score: 0, reasons: [] })))).map(hit => hit.record), sessionId)
+      const hits = await localSemanticRecall(embeddingModel, query, candidates(), execution.signal)
+      execution.signal.throwIfAborted()
+      // Re-read the authoritative ledger after I/O; forgetting and changes win.
+      const live = new Map(candidates().map(record => [record.id, record]))
+      return formatMemorySearchResult(hits.flatMap(hit => {
+        const record = live.get(hit.record.id)
+        return record !== undefined && record.summary === hit.record.summary ? [{ ...hit, record }] : []
+      }).slice(0, resultLimit))
     },
     presentCall: args => ({ card: 'generic', title: 'Search memory', kind: 'read', rawInput: args.query ?? '' }),
   }))

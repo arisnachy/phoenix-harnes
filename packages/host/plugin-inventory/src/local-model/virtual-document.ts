@@ -5,6 +5,7 @@ import { describeLocalContextPolicy, executeVirtualContext, type VirtualContextS
 import { openVirtualCheckpoint } from './virtual-checkpoint.ts'
 import type { VirtualMemoryGovernor } from './virtual-memory-governor.ts'
 import { comparableOllamaTag } from './catalog.ts'
+import { mappedOllamaRunnerOptions } from './resource-plan.js'
 
 type DocumentRequest = { document: string; question: string } | { sourceSha256: string; question: string }
 
@@ -114,7 +115,7 @@ export async function analyzeLocalDocument(
       body: JSON.stringify({ model: model.ollamaModel, stream: false, messages: messages(instruction, source),
         ...(model.capabilities?.includes('thinking') === true ? { think: false } : {}),
         ...(control.governor === undefined ? {} : { keep_alive: '30s' }),
-        options: { num_ctx: physicalContextWindow, num_predict: limit, temperature: 0 } }),
+        options: { num_ctx: physicalContextWindow, ...mappedOllamaRunnerOptions(model.ollamaModel), num_predict: limit, temperature: 0 } }),
     })
     if (!response.ok) {
       await response.body?.cancel()
