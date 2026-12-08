@@ -984,7 +984,7 @@ describe('same-session goal driving', () => {
       source: { kind: 'user' },
     }))
     await test.agent.whenIdle()
-    await new Promise<void>(resolve => { setImmediate(resolve) })
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
 
     expect(test.adapter.requests).toHaveLength(1)
     expect(test.ctx.goals.get(test.agent)).toBeUndefined()
