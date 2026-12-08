@@ -774,6 +774,8 @@ export interface LocalLibraryRequest {
 }
 /** Public directory entry; metadata is not proof of runtime compatibility. */
 export interface LocalLibraryEntry {
+  /** Advisory architecture evidence from the public directory. */
+  readonly architecture?: 'moe' | 'dense'
   readonly name: string
   readonly url: string
   readonly family?: string
