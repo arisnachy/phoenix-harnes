@@ -296,11 +296,13 @@ export function apply(ctx: Context, config: Config = {}): void {
   // scope, so a plugin mounted inside an agent preset registers for that agent
   // alone and an unscoped lookup correctly finds nothing.
   ctx.on('agent/pre-step', async (
-    { agent, signal, toolFreeConversation },
+    { agent, signal, fastConversation, toolFreeConversation },
     next,
   ): Promise<PreStepDecision> => {
     const decision = await next()
-    if (decision.kind === 'reject' || toolFreeConversation === true) return decision
+    // Defer catalog refresh for strict conversation even when native tool
+    // discovery remains exposed. The next substantive step refreshes it.
+    if (decision.kind === 'reject' || fastConversation === true || toolFreeConversation === true) return decision
     signal.throwIfAborted()
     const toolVisible = ctx.tools.get(skillTool.name, agent) === skillTool
     const snapshot = toolVisible
