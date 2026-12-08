@@ -20,7 +20,7 @@ function driverDone(agent: Agent): Promise<void> {
   return (agent as Agent & { done: Promise<void> }).done
 }
 
-async function harness(adapter: MockAdapter, persona = '', maxStepsPerTurn?: number) {
+async function harness(adapter: MockAdapter, persona = '', maxStepsPerTurn?: number, autoContinueProviders?: string[]) {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
@@ -30,6 +30,7 @@ async function harness(adapter: MockAdapter, persona = '', maxStepsPerTurn?: num
   await ctx.plugin(AgentLoop, {
     agents: [],
     ...maxStepsPerTurn === undefined ? {} : { maxStepsPerTurn },
+    ...autoContinueProviders === undefined ? {} : { autoContinueProviders },
   })
   ctx.llm.registerAdapter(['mock'], adapter)
   return ctx
@@ -968,7 +969,7 @@ describe('agent loop', () => {
       textResponse('step 2'),
       textResponse('step 3'),
     ])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, '', undefined, ['openrouter'])
     const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
     let steps = 0
@@ -1184,8 +1185,8 @@ describe('agent loop', () => {
     expect((() => { const ending = agent.session.events.findLast(e => e.type === 'turn/end'); return ending?.type === 'turn/end' ? ending.data.reason : undefined })()).toEqual({ kind: 'completed' })
   })
 
-  it('never auto-continues Codex even behind OpenRouter', async () => {
-    const adapter = new MockAdapter([maxTokensResponse('truncated')])
+  it('auto-continues Codex even behind OpenRouter after a genuine output stop', async () => {
+    const adapter = new MockAdapter([maxTokensResponse('truncated'), textResponse('finished')])
     const ctx = await harness(adapter)
     ctx.llm.registerAdapter(['openrouter'], adapter)
     const agent = ctx.agentLoop.create(SessionId('openrouter-codex-no-continue'), {
@@ -1193,8 +1194,8 @@ describe('agent loop', () => {
     })
     send(agent, 'write a long answer')
     await waitForIdle(ctx, agent)
-    expect(adapter.requests).toHaveLength(1)
-    expect((() => { const ending = agent.session.events.findLast(e => e.type === 'turn/end'); return ending?.type === 'turn/end' ? ending.data.reason : undefined })()).toEqual({ kind: 'max-tokens' })
+    expect(adapter.requests).toHaveLength(2)
+    expect((() => { const ending = agent.session.events.findLast(e => e.type === 'turn/end'); return ending?.type === 'turn/end' ? ending.data.reason : undefined })()).toEqual({ kind: 'completed' })
   })
 
   it('bounds output-limit continuations and refuses identical consecutive segments', async () => {
@@ -1213,30 +1214,41 @@ describe('agent loop', () => {
     expect((() => { const ending = agent.session.events.findLast(e => e.type === 'turn/end'); return ending?.type === 'turn/end' ? ending.data.reason : undefined })()).toEqual({ kind: 'max-tokens' })
   })
 
-  it('never exceeds three output-limit continuations for one human request', async () => {
+  it('continues beyond three output-limit segments until the response completes', async () => {
     const adapter = new MockAdapter([
       maxTokensResponse('one'),
       maxTokensResponse('two'),
       maxTokensResponse('three'),
       maxTokensResponse('four'),
+      maxTokensResponse('five'),
+      textResponse('finished'),
     ])
     const ctx = await harness(adapter)
     ctx.llm.registerAdapter(['qwen'], adapter)
     const agent = ctx.agentLoop.create(SessionId('qwen-output-budget'), { provider: 'qwen', model: 'qwen3' })
     send(agent, 'write')
     await waitForIdle(ctx, agent)
-    expect(adapter.requests).toHaveLength(4)
+    expect(adapter.requests).toHaveLength(6)
     expect(agent.session.events.filter(event => event.type === 'user/message'
       && event.data.source.kind === 'plugin'
-      && event.data.source.plugin === 'agent-loop-auto-continue')).toHaveLength(3)
-    expect((() => { const ending = agent.session.events.findLast(e => e.type === 'turn/end'); return ending?.type === 'turn/end' ? ending.data.reason : undefined })()).toEqual({ kind: 'max-tokens' })
+      && event.data.source.plugin === 'agent-loop-auto-continue')).toHaveLength(5)
+    expect((() => { const ending = agent.session.events.findLast(e => e.type === 'turn/end'); return ending?.type === 'turn/end' ? ending.data.reason : undefined })()).toEqual({ kind: 'completed' })
   })
 
-  it('surfaces max-tokens as the turn-end reason when the last step is cut off', async () => {
+  it('stops a provider that returns the same empty output twice', async () => {
+    const adapter = new MockAdapter([maxTokensResponse(''), maxTokensResponse('')])
+    const ctx = await harness(adapter)
+    const agent = ctx.agentLoop.create(SessionId('empty-output-guard'), { provider: 'mock', model: 'mock' })
+    send(agent, 'write an answer')
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests).toHaveLength(2)
+  })
+
+  it('surfaces max-tokens as the turn-end reason when continuation is disabled', async () => {
     // A single step that ends with a max-tokens finish (no tool calls): the
     // turn stops by default and ends max-tokens, not completed.
     const adapter = new MockAdapter([maxTokensResponse('truncat')])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, '', undefined, ['openrouter'])
     const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
     const reasons: TurnEndReason[] = []
@@ -1768,9 +1780,10 @@ describe('agent loop', () => {
 })
 
 
-it('restricts output-limit retries to opted-in non-Codex provider routes', () => {
+it('supports every provider by wildcard and preserves explicit allowlists', () => {
   expect(shouldAutoContinueOutputLimit('deepseek', 'deepseek-chat', ['deepseek'])).toBe(true)
-  expect(shouldAutoContinueOutputLimit('codex', 'gpt-6', ['codex'])).toBe(false)
-  expect(shouldAutoContinueOutputLimit('gateway', 'codex/gpt-6', ['gateway'])).toBe(false)
+  expect(shouldAutoContinueOutputLimit('codex', 'gpt-6', ['codex'])).toBe(true)
+  expect(shouldAutoContinueOutputLimit('gateway', 'codex/gpt-6', ['*'])).toBe(true)
+  expect(shouldAutoContinueOutputLimit('phoenix-local', 'any-local-model', ['*'])).toBe(true)
   expect(shouldAutoContinueOutputLimit('gateway', 'gpt-6', ['deepseek'])).toBe(false)
 })

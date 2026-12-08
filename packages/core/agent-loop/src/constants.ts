@@ -8,8 +8,8 @@ export const DEFAULT_MAX_PARALLEL_TOOL_CALLS = 10
 /** Default maximum model/tool iterations in one user turn. */
 export const DEFAULT_MAX_STEPS_PER_TURN = 64
 
-/** Bound output-limit continuations for one human request. */
-export const DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS = 3
+/** Unlimited progressing output-limit continuations; -1 means no segment cap. */
+export const DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS = -1
 
-/** Routes whose short output budgets benefit from automatic continuation. */
-export const DEFAULT_AUTO_CONTINUE_PROVIDERS = ['openrouter', 'deepseek', 'qwen'] as const
+/** All model routes recover genuine output-limit finishes by default. */
+export const DEFAULT_AUTO_CONTINUE_PROVIDERS = ['*'] as const
