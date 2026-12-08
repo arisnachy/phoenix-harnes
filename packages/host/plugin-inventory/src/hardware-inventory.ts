@@ -50,7 +50,7 @@ export function parseNvidiaMemory(stdout: string): NonNullable<HardwareInventory
   return result
 }
 
-async function readNvidiaMemory(): Promise<HardwareInventorySnapshot['nvidiaGpus']> {
+async function readNvidiaMemory(): Promise<NonNullable<HardwareInventorySnapshot['nvidiaGpus']> | null> {
   if (process.platform !== 'win32' && process.platform !== 'linux') return null
   try {
     const { stdout } = await promisify(execFile)(process.platform === 'win32' ? 'nvidia-smi.exe' : 'nvidia-smi', [
