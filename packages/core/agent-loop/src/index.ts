@@ -412,7 +412,7 @@ export class AgentLoop extends Service implements AgentFactory {
       name: 'agent-loop:first-pass-quality',
       order: 95,
       interpolateVariables: false,
-      text: context => {
+      text: (context) => {
         if (context.omitTools === true) return ''
         const incoming = 'incomingUserText' in context ? context.incomingUserText : undefined
         return typeof incoming === 'string' ? firstPassQualityGuidance(incoming) : ''
