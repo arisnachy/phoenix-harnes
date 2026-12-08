@@ -22,11 +22,12 @@ const statusText = {
   unanswered: 'Sin respuesta confirmada', partial: 'Respuesta parcial', failed: 'No se completó',
 } as const
 
-function HandoffResult({ read, workspaceId, id, finishedAt }: {
+function HandoffResult({ read, workspaceId, id, finishedAt, onAccessDenied }: {
   readonly read: NonNullable<Channel['handoffResult']>
   readonly workspaceId: string
   readonly id: string
   readonly finishedAt: string
+  readonly onAccessDenied: () => void
 }) {
   const [view, setView] = useState<Awaited<ReturnType<typeof read>> | 'loading' | 'unavailable'>()
   const pending = useRef<AbortController>()
@@ -39,8 +40,11 @@ function HandoffResult({ read, workspaceId, id, finishedAt }: {
     try {
       const result = await read(workspaceId, id, finishedAt, controller.signal)
       if (!controller.signal.aborted) setView(result ?? 'unavailable')
-    } catch {
-      if (!controller.signal.aborted) setView('unavailable')
+    } catch (error: unknown) {
+      if (!controller.signal.aborted) {
+        if (error instanceof FinixWorkspaceUnavailableError) onAccessDenied()
+        else setView('unavailable')
+      }
     } finally {
       if (pending.current === controller) pending.current = undefined
     }
@@ -62,10 +66,11 @@ function HandoffResult({ read, workspaceId, id, finishedAt }: {
   </>
 }
 
-function HandoffDisclosure({ rows, read, workspaceId }: {
+function HandoffDisclosure({ rows, read, workspaceId, onAccessDenied }: {
   readonly rows: NonNullable<HandoffRows>
   readonly read: Channel['handoffResult']
   readonly workspaceId: string
+  readonly onAccessDenied: () => void
 }) {
   const [expanded, setExpanded] = useState(false)
   return <details className={css.handoffs} onToggle={(event) => { setExpanded(event.currentTarget.open) }}>
@@ -73,7 +78,7 @@ function HandoffDisclosure({ rows, read, workspaceId }: {
     {expanded && <ul aria-label="Encargos de Kira">{rows.map(row => <li key={row.id}>
       {row.title}: {handoffStatusText[row.status]}
       {read !== undefined && row.resultAt !== undefined && <HandoffResult key={row.resultAt}
-        read={read} workspaceId={workspaceId} id={row.id} finishedAt={row.resultAt} />}
+        read={read} workspaceId={workspaceId} id={row.id} finishedAt={row.resultAt} onAccessDenied={onAccessDenied} />}
     </li>)}</ul>}
   </details>
 }
@@ -168,7 +173,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     return () => controller.abort()
   }, [canPlay, channel, connectionEpoch, workspaceId])
   const playReply = async (id: string): Promise<void> => {
-    if (latestEpoch.current !== connectionEpoch || !canPlay || !voiceAvailable
+    if (latestEpoch.current !== connectionEpoch || accessDeniedRef.current || !canPlay || !voiceAvailable
       || channel.play === undefined || activeAudio.current !== undefined) return
     const controller = new AbortController()
     activeAudio.current = controller
@@ -176,8 +181,11 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     try {
       const played = !getVoiceAssistantSnapshot().active && await channel.play(workspaceId, id, controller.signal)
       if (!controller.signal.aborted) setAudio(played ? undefined : { id, playing: false })
-    } catch {
-      if (!controller.signal.aborted) setAudio({ id, playing: false })
+    } catch (error: unknown) {
+      if (!controller.signal.aborted) {
+        if (error instanceof FinixWorkspaceUnavailableError) revokeAccess()
+        else setAudio({ id, playing: false })
+      }
     } finally {
       if (activeAudio.current === controller) activeAudio.current = undefined
     }
@@ -282,7 +290,10 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
       setRefresh(value => value + 1)
     } catch (error: unknown) {
       if (controller.signal.aborted) return
-      if (error instanceof FinixPendingSendError) {
+      if (error instanceof FinixWorkspaceUnavailableError) {
+        revokeAccess()
+        setReceipt({ failed: true })
+      } else if (error instanceof FinixPendingSendError) {
         pending.current = undefined
         setReceipt({ busy: true })
       } else {
@@ -307,7 +318,8 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     <p>Solo modelo local. Este chat no cambia el destinatario de Kira.</p>
     <div className={css.feed} role="log" aria-label="Mensajes privados de Finix">
       {handoffs !== undefined && handoffs.length > 0
-        && <HandoffDisclosure rows={handoffs} read={channel.handoffResult} workspaceId={workspaceId} />}
+        && <HandoffDisclosure rows={handoffs} read={channel.handoffResult} workspaceId={workspaceId}
+          onAccessDenied={revokeAccess} />}
       {handoffsFailed && <p role="status">No se pudieron verificar los encargos de Kira.</p>}
       {feedFailed && <p role="status">No se pudo actualizar el historial. Los mensajes visibles pueden estar desactualizados.</p>}
       {!feedFailed && feed === undefined && <p>Consultando historial…</p>}

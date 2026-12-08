@@ -340,3 +340,40 @@ it('hides private projections on explicit workspace denial and rechecks before r
   expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Borrador en curso')
   expect(call.mock.calls.filter(([, endpoint]) => endpoint === 'send')).toHaveLength(1)
 })
+
+it.each(['handoff-result', 'send', 'speak'] as const)('hides the private pane when a direct %s action loses access', async (action) => {
+  const resultAt = '2026-12-07T20:40:00.000Z'
+  const call = vi.fn(async (_channel: string, endpoint: string) => {
+    if (endpoint === action) {
+      return { ok: false, error: { code: 'workspace-not-found', message: 'Synthetic denial', details: { workspaceId: first } } } as const
+    }
+    if (endpoint === 'availability' || endpoint === 'voice-availability') {
+      return { ok: true, value: { available: true } } as const
+    }
+    if (endpoint === 'feed') return { ok: true, value: { truncated: false, rows: [
+      { id: 'old', text: 'Solicitud anterior', status: 'completed', answer: 'Respuesta previa visible' },
+    ] } } as const
+    if (endpoint === 'handoffs') return { ok: true, value: { rows: [
+      { id: 'job', title: 'Encargo ficticio', status: 'completed', nextRunAt: resultAt, resultAt },
+    ] } } as const
+    throw new Error('Unexpected endpoint')
+  })
+  const channel = connectPrivateFinix(() => ({ rpc: { call } }))
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  fireEvent.click(await view.findByRole('button', { name: openName }))
+  expect(await view.findByText('Respuesta previa visible')).toBeTruthy()
+  if (action === 'handoff-result') {
+    fireEvent.click(await view.findByText('Encargos de Kira (1)'))
+    fireEvent.click(await view.findByRole('button', { name: 'Ver último resultado verificado' }))
+  } else if (action === 'speak') {
+    fireEvent.click(await view.findByRole('button', { name: 'Escuchar respuesta con Kokoro' }))
+  } else {
+    fireEvent.change(view.getByRole('textbox'), { target: { value: 'Borrador sintético' } })
+    fireEvent.click(view.getByRole('button', { name: confirmName }))
+  }
+  expect(await view.findByRole('button', { name: 'Comprobar acceso a Finix' })).toBeTruthy()
+  expect(view.queryByText('Respuesta previa visible')).toBeNull()
+  expect(view.queryByText('Encargo ficticio: Completado')).toBeNull()
+  expect(view.queryByRole('textbox')).toBeNull()
+  expect(call.mock.calls.filter(([, endpoint]) => endpoint === action)).toHaveLength(1)
+})
