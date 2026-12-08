@@ -906,7 +906,7 @@ export function validateComputerArgs(args: ComputerToolArgs): void {
 export function computerVerificationTarget(args: Pick<ComputerToolArgs, 'target'>, details: string): string | undefined {
   if (args.target !== undefined) return normalizedDesktopTarget(args.target)
   const match = /\bhwnd=(0x[0-9a-f]+)\b/iu.exec(details)
-  return match === null ? undefined : 'hwnd:' + match[1]
+  return match?.[1] === undefined ? undefined : 'hwnd:' + match[1]
 }
 
 /**
@@ -1593,9 +1593,9 @@ export function normalizedDesktopTarget(value: string | undefined): string | und
   if (value === undefined) return undefined
   const trimmed = value.trim()
   const handle = /^hwnd\s*[=:]\s*(0x[0-9a-f]+)\b/iu.exec(trimmed)
-  if (handle !== null) return 'hwnd:' + handle[1]
+  if (handle?.[1] !== undefined) return 'hwnd:' + handle[1]
   const pid = /^pid\s*[=:]\s*(\d+)\b/iu.exec(trimmed)
-  if (pid !== null) return 'pid:' + pid[1]
+  if (pid?.[1] !== undefined) return 'pid:' + pid[1]
   return trimmed
 }
 

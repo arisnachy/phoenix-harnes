@@ -29,6 +29,9 @@ describe('synthetic local tool capacity', () => {
     expect(result.maxTools).toBe(4)
     expect(result.levels.map(l => l.passed)).toEqual([4, 1])
     expect(isToolCalibration(result)).toBe(true)
+    for (const invalid of [null, 42, {}, { ...result.levels[0], passed: 5 }]) {
+      expect(isToolCalibration({ ...result, levels: [invalid] })).toBe(false)
+    }
     expect(call).toHaveBeenCalledTimes(8)
     expect(isToolCalibration({ ...result, maxTools: 64 })).toBe(false)
   })
