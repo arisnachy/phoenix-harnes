@@ -216,6 +216,7 @@ async function forward(
   let releaseInference: (() => void) | undefined
   let clearIdleTimer: (() => void) | undefined
   let backendName = 'motor local'
+  let awaitingBackendHeaders = false
   const clientClosed = new AbortController()
   const onClientClose = (): void => { clientClosed.abort() }
   response.once('close', onClientClose)
@@ -540,6 +541,7 @@ async function forward(
     // to grant this slot. Recheck before dispatching any admitted inference.
     admission?.assertMemoryAvailable()
     const started = performance.now()
+    awaitingBackendHeaders = true
     const upstream = await fetchPinnedLocal(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
       : new URL('/api/chat', backendBaseUrl), {
@@ -548,6 +550,7 @@ async function forward(
       ...(forwardedBody === undefined ? {} : { body: forwardedBody }),
       signal,
     })
+    awaitingBackendHeaders = false
     markActivity()
     if (nativeChat !== undefined) {
       // The transport receives the idle signal; the relay only receives client
@@ -652,7 +655,12 @@ async function forward(
       })
       return
     }
-    const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+    // Node fetch wraps its response-header timeout in a TypeError. Keep
+    // that phase distinct from a disconnected backend or our own deadline.
+    const cause: unknown = error instanceof TypeError ? error.cause : undefined
+    const headersTimedOut = awaitingBackendHeaders && cause !== null && typeof cause === 'object'
+      && 'code' in cause && cause.code === 'UND_ERR_HEADERS_TIMEOUT'
+    const timedOut = headersTimedOut || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
     const nativeError = error instanceof NativeOllamaChatError ? error : undefined
     response.statusCode = nativeError?.statusCode ?? (timedOut ? 504 : 503)
     response.setHeader('content-type', 'application/json; charset=utf-8')
@@ -662,6 +670,7 @@ async function forward(
           ? `Phoenix Local: ${backendName} dejó de responder a tiempo. Puedes reintentar con el modelo local seleccionado.`
           : error instanceof Error ? error.message : String(error),
         type: nativeError?.code ?? (timedOut ? 'phoenix_local_timeout' : 'phoenix_local_unavailable'),
+        ...(headersTimedOut ? { timeout_phase: 'upstream_headers' } : {}),
         ...(nativeError?.contextBudget === undefined ? {} : { context_budget: nativeError.contextBudget }),
       },
     }))

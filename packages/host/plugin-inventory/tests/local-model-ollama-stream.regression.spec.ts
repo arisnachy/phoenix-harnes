@@ -1826,6 +1826,35 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     }
   })
 
+  it.each([['UND_ERR_HEADERS_TIMEOUT', 504], ['ECONNRESET', 503]] as const)(
+    'classifies native transport %s with HTTP %s without exposing the cause',
+    async (code, status) => {
+      const backend = await serve((_request, response) => { response.end('{}') })
+      const proxy = await startProxy(backend)
+      const endpoint = `http://127.0.0.1:${String(port(backend))}/api/chat`
+      const originalFetch = globalThis.fetch
+      const nativeRequests = vi.fn()
+      const request = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+        if (String(input) !== endpoint) return originalFetch(input, init)
+        nativeRequests()
+        const cause = Object.assign(new Error('synthetic internal address'), { code })
+        return Promise.reject(new TypeError('fetch failed', { cause }))
+      })
+      try {
+        const response = await sendLocalHello(proxy)
+        const body = await response.text()
+        const parsed = JSON.parse(body) as { error: { type: string; timeout_phase?: string } }
+        expect(response.status).toBe(status)
+        expect(parsed.error.type).toBe(status === 504 ? 'phoenix_local_timeout' : 'phoenix_local_unavailable')
+        expect(parsed.error.timeout_phase).toBe(status === 504 ? 'upstream_headers' : undefined)
+        expect(body).not.toContain('synthetic internal address')
+        expect(nativeRequests).toHaveBeenCalledOnce()
+      } finally {
+        request.mockRestore()
+      }
+    },
+  )
+
   it('returns a bounded timeout error rather than waiting five minutes on a hung native service', async () => {
     const ollama = await serve((_request, _response) => {
       // Simulate an Ollama daemon accepting a request without returning headers.
