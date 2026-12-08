@@ -88,3 +88,29 @@ it('does not turn a failed delivery write into a failed model execution', async 
   expect(persisted?.history).toEqual([])
   expect(persisted?.status).toBe('running')
 })
+
+it('keeps paused Kira work visible behind runnable work and ahead of finished receipts', async () => {
+  const signal = new AbortController().signal
+  const origin = 'kira-paused-work-fixture'
+  const execute = vi.fn(async () => ({ summary: 'Resultado sintético' }))
+  const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute })
+  const delegate = createFinixDelegateTool(engine)
+  const context = { agent: { id: origin }, signal } as never
+  const paused = await delegate.execute(
+    { title: 'Encargo periódico en pausa', instruction: 'Datos sintéticos', everyHours: 1 }, context,
+  ) as { id: string }
+  await engine.pause(paused.id)
+  for (let index = 0; index < 12; index++) {
+    await delegate.execute({ title: 'Recibo sintético ' + String(index), instruction: 'Datos sintéticos' }, context)
+  }
+  await engine.runDue(new Date())
+  const pending = await delegate.execute({ title: 'Trabajo pendiente', instruction: 'Datos sintéticos' }, context) as { id: string }
+  const rows = await engine.finixHandoffStatuses(new Set([origin]), signal)
+  expect(rows).toHaveLength(12)
+  expect(rows.slice(0, 2)).toMatchObject([
+    { id: pending.id, status: 'scheduled' }, { id: paused.id, status: 'paused' },
+  ])
+  expect(rows.slice(2).every(row => row.status === 'completed')).toBe(true)
+  expect(execute).toHaveBeenCalledTimes(12)
+  await expect(engine.finixHandoffStatuses(new Set(['another-origin']), signal)).resolves.toEqual([])
+})

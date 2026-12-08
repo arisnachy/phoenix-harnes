@@ -872,20 +872,21 @@ export class ProactivityEngine {
     const { tasks } = await this.snapshot()
     signal.throwIfAborted()
     const active: FinixHandoffStatusRow[] = []
+    const paused: FinixHandoffStatusRow[] = []
     const recent: FinixHandoffStatusRow[] = []
-    // Keep pending work visible ahead of history, without increasing the
-    // projection bound or exposing another workspace's handoffs.
+    // Show runnable work first, then work still paused, then history. A
+    // completed receipt must not crowd out a task the owner can resume.
     for (let i = tasks.length - 1; i >= 0 && active.length < FINIX_HANDOFF_STATUS_LIMIT; i--) {
       const task = tasks[i]
       if (task?.finixHandoff !== true || task.targetAgentId === undefined || !origins.has(task.targetAgentId)
         || task.visibility !== 'visible' || task.id.length > 128) continue
-      const rows = task.status === 'running' || task.status === 'scheduled' ? active : recent
+      const rows = task.status === 'running' || task.status === 'scheduled' ? active : task.status === 'paused' ? paused : recent
       if (rows.length >= FINIX_HANDOFF_STATUS_LIMIT) continue
       const resultAt = latestFinixDelivery(task)?.finishedAt
       rows.push({ originSessionId: task.targetAgentId, id: task.id, title: task.title.slice(0, 120),
         status: task.status, nextRunAt: task.nextRunAt, ...(resultAt === undefined ? {} : { resultAt }) })
     }
-    return [...active, ...recent.slice(0, FINIX_HANDOFF_STATUS_LIMIT - active.length)]
+    return [...active, ...paused, ...recent].slice(0, FINIX_HANDOFF_STATUS_LIMIT)
   })
 
   /** Return a bounded receipt for the requested successful delivery, with no private history. */
