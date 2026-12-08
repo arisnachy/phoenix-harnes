@@ -722,9 +722,64 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     })
   })
 
+  it('retries one silent native inference with the same payload before exposing any output', async () => {
+    const seen: Record<string, unknown>[] = []
+    const ollama = await serve(async (request, response) => {
+      seen.push(await captureRequest(request))
+      if (seen.length === 1) return
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      response.end(JSON.stringify({
+        message: { role: 'assistant', content: 'Recuperado' },
+        done: true, done_reason: 'stop', prompt_eval_count: 20, eval_count: 4,
+      }) + '\n')
+    })
+    const proxy = await startProxy(ollama, 150)
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: true, max_tokens: 64,
+        messages: [{ role: 'user', content: 'hola' }],
+      }),
+    })
+    expect(result.status).toBe(200)
+    expect(result.headers.get('x-phoenix-local-idle-retry')).toBe('1')
+    expect(await result.text()).toContain('Recuperado')
+    expect(seen).toHaveLength(2)
+    expect(seen[1]).toEqual(seen[0])
+  })
+
+  it('never retries a timed-out native stream after emitting a tool call', async () => {
+    let requests = 0
+    const ollama = await serve(async (request, response) => {
+      requests++
+      await captureRequest(request)
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      response.write(JSON.stringify({
+        message: { role: 'assistant', content: '',
+          tool_calls: [{ function: { name: 'sumar', arguments: { a: 1, b: 2 } } }] },
+        done: false,
+      }) + '\n')
+    })
+    const proxy = await startProxy(ollama, 200)
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: true, max_tokens: 64,
+        messages: [{ role: 'user', content: 'Usa sumar' }],
+        tools: [{ type: 'function', function: { name: 'sumar', parameters: { type: 'object' } } }],
+      }),
+    })
+    expect(result.status).toBe(200)
+    expect(result.headers.get('x-phoenix-local-idle-retry')).toBeNull()
+    await expect(result.text()).rejects.toThrow()
+    expect(requests).toBe(1)
+  })
+
   it('returns a bounded timeout error rather than waiting five minutes on a hung native service', async () => {
+    let attempts = 0
     const ollama = await serve((_request, _response) => {
       // Simulate an Ollama daemon accepting a request without returning headers.
+      attempts++
     })
     const proxy = await startProxy(ollama, 100)
     const result = await fetch(route(proxy), {
@@ -737,5 +792,6 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(result.status).toBe(504)
     const error = await result.json() as { error: { type: string } }
     expect(error.error.type).toBe('phoenix_local_timeout')
+    expect(attempts).toBe(2)
   })
 })
