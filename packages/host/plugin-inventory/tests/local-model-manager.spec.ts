@@ -438,6 +438,38 @@ describe('LocalModelRuntimeManager', () => {
     }
   })
 
+  it('cancels an interactive wait without releasing a still-running calibration', async () => {
+    const id = 'qwen3.5-2b-ollama-q4-k-m'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.contextCalibrationKey = async () => 'b'.repeat(64)
+    const entered = Promise.withResolvers<AbortSignal>()
+    const cleanup = Promise.withResolvers<void>()
+    dependencies.calibrateOllamaContext = async (_model, _key, signal) => {
+      entered.resolve(signal)
+      await cleanup.promise
+      return undefined
+    }
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const calibration = manager.refreshContextCalibration?.()
+    try {
+      const benchmark = await entered.promise
+      const caller = new AbortController()
+      const wait = manager.interruptAutomaticCalibration?.(caller.signal)
+      expect(benchmark.aborted).toBe(true)
+      caller.abort(new Error('interactive request cancelled'))
+      await expect(wait).rejects.toThrow('interactive request cancelled')
+      expect(() => manager.acquireInference?.(id)).toThrow()
+      cleanup.resolve()
+      await calibration
+      const release = manager.acquireInference?.(id)
+      release?.()
+    } finally {
+      cleanup.resolve()
+      await calibration
+      await manager.dispose()
+    }
+  })
+
   it('scans separate model profiles without changing selection or context preferences', async () => {
     const first = 'fixture:scan-first'
     const second = 'fixture:scan-second'

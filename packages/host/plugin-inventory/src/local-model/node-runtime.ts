@@ -206,6 +206,25 @@ export async function readOllamaThinkingCapabilities(model: string): Promise<Loc
   return { values, default: selectedDefault }
 }
 
+interface OllamaArtifactMetadata {
+  nativeContextWindow: number | undefined
+  kvBytesPerToken: number | undefined
+  capabilities: string[] | undefined
+  quantization: string | undefined
+  parameterSize: string | undefined
+}
+
+// Cache only artifact metadata, never current capacity, residency or prompts.
+// A fresh /api/tags digest is required on every lookup. Old daemons without a
+// digest and failed /api/show reads continue to use the uncached path.
+const ollamaArtifactMetadata = new Map<string, { at: number; metadata: OllamaArtifactMetadata }>()
+const OLLAMA_ARTIFACT_METADATA_TTL_MS = 60_000
+
+function artifactMetadataKey(tag: string, digest: unknown): string | undefined {
+  return typeof digest === 'string' && /^(?:sha256:)?[0-9a-f]{64}$/iu.test(digest)
+    ? comparableOllamaTag(tag) + ':' + digest.toLowerCase() : undefined
+}
+
 /** Read the installed Ollama catalog and model-reported native context.
  * The returned operational window is capped separately by local free memory. */
 export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel[]> {
@@ -213,9 +232,9 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
     signal: AbortSignal.timeout(4_000),
   })
   if (!response.ok) throw new Error(`Ollama /api/tags: HTTP ${String(response.status)}`)
-  const result = await response.json() as { models?: Array<{ name?: string; model?: string; size?: number }> }
+  const result = await response.json() as { models?: Array<{ name?: string; model?: string; size?: number; digest?: string }> }
   const candidates = (result.models ?? []).slice(0, 128)
-    .filter((entry): entry is { name: string; size?: number } =>
+    .filter((entry): entry is { name: string; size?: number; digest?: string } =>
       typeof entry.name === 'string' && validOllamaTag(entry.name))
   return inspectOllamaModels(candidates, 3_000)
 }
@@ -223,16 +242,20 @@ export async function listInstalledOllamaModels(): Promise<OllamaDiscoveredModel
 async function inspectSelectedOllamaModel(tag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined> {
   // Catalog defaults are not the installed artifact size. Read the exact tag
   // even after a restart (or a model installed outside Phoenix).
-  const installedSize = fetch('http://127.0.0.1:11434/api/tags', {
+  const installedArtifact = fetch('http://127.0.0.1:11434/api/tags', {
     redirect: 'error', signal: AbortSignal.timeout(2000),
   }).then(async (response) => {
     if (!response.ok) return undefined
-    const data = await response.json() as { models?: { name?: string; size?: number }[] }
+    const data = await response.json() as { models?: { name?: string; size?: number; digest?: string }[] }
     const exact = data.models?.find(entry => typeof entry.name === 'string'
       && comparableOllamaTag(entry.name) === comparableOllamaTag(tag))
-    return typeof exact?.size === 'number' && Number.isSafeInteger(exact.size) && exact.size > 0 ? exact.size : undefined
+    return exact
   }).catch(() => undefined)
-  const [model] = await inspectOllamaModels([{ name: tag, size: await installedSize ?? sizeBytes }], 3_500)
+  const installed = await installedArtifact
+  const size = typeof installed?.size === 'number' && Number.isSafeInteger(installed.size) && installed.size > 0
+    ? installed.size : sizeBytes
+  const [model] = await inspectOllamaModels([{ name: tag, size,
+    ...(installed?.digest === undefined ? {} : { digest: installed.digest }) }], 3_500)
   return model
 }
 
@@ -254,7 +277,7 @@ async function ollamaDedicatedGpuFreeBytes(): Promise<number[]> {
 }
 
 async function inspectOllamaModels(
-  candidates: readonly { name: string; size?: number }[],
+  candidates: readonly { name: string; size?: number; digest?: string }[],
   showTimeoutMs: number,
 ): Promise<OllamaDiscoveredModel[]> {
   // A bounded loopback read measures actual resident CPU/GPU distribution.
@@ -267,40 +290,56 @@ async function inspectOllamaModels(
   const descriptions: OllamaDiscoveredModel[] = []
   for (let index = 0; index < candidates.length; index += 6) {
     const group = await Promise.all(candidates.slice(index, index + 6).map(async (entry) => {
-      let nativeContextWindow: number | undefined
-      let kvBytesPerToken: number | undefined
-      let capabilities: string[] | undefined
-      let quantization: string | undefined
-      let parameterSize: string | undefined
-      try {
-        const response = await fetch('http://127.0.0.1:11434/api/show', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ model: entry.name }),
-          signal: AbortSignal.timeout(showTimeoutMs),
-        })
-        if (response.ok) {
-          const metadata = await response.json() as {
-            model_info?: Record<string, unknown>
-            capabilities?: unknown
-            details?: { quantization_level?: unknown; parameter_size?: unknown }
+      const key = artifactMetadataKey(entry.name, entry.digest)
+      const cached = key === undefined ? undefined : ollamaArtifactMetadata.get(key)
+      const fresh = cached !== undefined && Date.now() - cached.at < OLLAMA_ARTIFACT_METADATA_TTL_MS
+        ? cached.metadata : undefined
+      let nativeContextWindow = fresh?.nativeContextWindow
+      let kvBytesPerToken = fresh?.kvBytesPerToken
+      let capabilities = fresh?.capabilities
+      let quantization = fresh?.quantization
+      let parameterSize = fresh?.parameterSize
+      if (fresh === undefined) {
+        try {
+          const response = await fetch('http://127.0.0.1:11434/api/show', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ model: entry.name }),
+            signal: AbortSignal.timeout(showTimeoutMs),
+          })
+          if (response.ok) {
+            const metadata = await response.json() as {
+              model_info?: Record<string, unknown>
+              capabilities?: unknown
+              details?: { quantization_level?: unknown; parameter_size?: unknown }
+            }
+            if (Array.isArray(metadata.capabilities)) capabilities = metadata.capabilities.filter((value): value is string => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,40}$/u.test(value)).slice(0, 20)
+            if (typeof metadata.details?.quantization_level === 'string') quantization = metadata.details.quantization_level.slice(0, 40)
+            if (typeof metadata.details?.parameter_size === 'string') parameterSize = metadata.details.parameter_size.slice(0, 40)
+            const capacities = Object.entries(metadata.model_info ?? {})
+              .filter(([key, value]) => key.endsWith('.context_length')
+                && typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
+              .map(([, value]) => value as number)
+            const info = metadata.model_info ?? {}
+            const architecture = info['general.architecture']
+            const exact = typeof architecture === 'string' ? info[architecture + '.context_length'] : undefined
+            if (typeof exact === 'number' && Number.isSafeInteger(exact) && exact > 0) nativeContextWindow = exact
+            else if (capacities.length === 1) nativeContextWindow = capacities[0]
+            kvBytesPerToken = estimateLocalKvBytesPerToken(info)
+            if (key !== undefined && nativeContextWindow !== undefined) {
+              ollamaArtifactMetadata.delete(key)
+              ollamaArtifactMetadata.set(key, { at: Date.now(), metadata: {
+                nativeContextWindow, kvBytesPerToken, capabilities, quantization, parameterSize,
+              } })
+              if (ollamaArtifactMetadata.size > 128) {
+                const oldest = ollamaArtifactMetadata.keys().next().value
+                if (oldest !== undefined) ollamaArtifactMetadata.delete(oldest)
+              }
+            }
           }
-          if (Array.isArray(metadata.capabilities)) capabilities = metadata.capabilities.filter((value): value is string => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,40}$/u.test(value)).slice(0, 20)
-          if (typeof metadata.details?.quantization_level === 'string') quantization = metadata.details.quantization_level.slice(0, 40)
-          if (typeof metadata.details?.parameter_size === 'string') parameterSize = metadata.details.parameter_size.slice(0, 40)
-          const capacities = Object.entries(metadata.model_info ?? {})
-            .filter(([key, value]) => key.endsWith('.context_length')
-              && typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
-            .map(([, value]) => value as number)
-          const info = metadata.model_info ?? {}
-          const architecture = info['general.architecture']
-          const exact = typeof architecture === 'string' ? info[architecture + '.context_length'] : undefined
-          if (typeof exact === 'number' && Number.isSafeInteger(exact) && exact > 0) nativeContextWindow = exact
-          else if (capacities.length === 1) nativeContextWindow = capacities[0]
-          kvBytesPerToken = estimateLocalKvBytesPerToken(info)
+        } catch {
+          // Context metadata is optional; never claim an unknown native maximum.
         }
-      } catch {
-        // Context metadata is optional; never claim an unknown native maximum.
       }
       const resident = (await residency).get(comparableOllamaTag(entry.name))
       const memory = freemem()
@@ -317,7 +356,7 @@ async function inspectOllamaModels(
         contextWindow,
         ...(kvBytesPerToken === undefined ? {} : { kvBytesPerToken }),
         ...(nativeContextWindow === undefined ? {} : { nativeContextWindow }),
-        ...(capabilities === undefined ? {} : { capabilities }),
+        ...(capabilities === undefined ? {} : { capabilities: [...capabilities] }),
         ...(quantization === undefined ? {} : { quantization }),
         ...(parameterSize === undefined ? {} : { parameterSize }),
         maxTokens: Math.min(2_048, Math.max(256, Math.floor(contextWindow / 8))),
@@ -332,8 +371,9 @@ async function inspectOllamaModels(
 // cause another benchmark. Windows uses physical GPU inventory, including old
 // adapters not visible to CUDA. Unsupported platforms retain the previous path.
 let hardwareCalibrationCache: { at: number; value: string } | undefined
-async function ollamaCalibrationKey(tag: string): Promise<string | undefined> {
+async function ollamaCalibrationKey(tag: string, signal?: AbortSignal): Promise<string | undefined> {
   try {
+    signal?.throwIfAborted()
     if (process.platform !== 'win32') return undefined
     const now = Date.now()
     let hardware = hardwareCalibrationCache?.value
@@ -341,22 +381,25 @@ async function ollamaCalibrationKey(tag: string): Promise<string | undefined> {
       const gpu = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
         ('Get-CimInstance Win32_VideoController | Select-Object Name,PNPDeviceID,AdapterRAM,DriverVersion'
           + ' | ConvertTo-Json -Compress')],
-      { windowsHide: true, timeout: 5000, maxBuffer: 65536 })
+      { windowsHide: true, timeout: 5000, maxBuffer: 65536, ...(signal === undefined ? {} : { signal }) })
       if (gpu.stdout.trim() === '') return undefined
       const parsed: unknown = JSON.parse(gpu.stdout)
       const devices = (Array.isArray(parsed) ? parsed : [parsed]).map(item => JSON.stringify(item)).sort()
       hardware = JSON.stringify([process.platform, process.arch, totalmem(), cpus().map(cpu => cpu.model), devices])
       hardwareCalibrationCache = { at: now, value: hardware }
     }
-    const tags = await fetch('http://127.0.0.1:11434/api/tags', { redirect: 'error', signal: AbortSignal.timeout(3000) })
+    const deadline = (): AbortSignal => signal === undefined ? AbortSignal.timeout(3000)
+      : AbortSignal.any([signal, AbortSignal.timeout(3000)])
+    const tags = await fetch('http://127.0.0.1:11434/api/tags', { redirect: 'error', signal: deadline() })
     if (!tags.ok) return undefined
     const payload = await tags.json() as { models?: { name?: string; digest?: string }[] }
     const exact = payload.models?.find(item => typeof item.name === 'string' && comparableOllamaTag(item.name) === comparableOllamaTag(tag))
     if (typeof exact?.digest !== 'string' || !exact.digest) return undefined
-    const runtime = await fetch('http://127.0.0.1:11434/api/version', { redirect: 'error', signal: AbortSignal.timeout(3000) })
+    const runtime = await fetch('http://127.0.0.1:11434/api/version', { redirect: 'error', signal: deadline() })
     if (!runtime.ok) return undefined
     const version = (await runtime.json() as { version?: unknown }).version
     if (typeof version !== 'string' || version.length === 0) return undefined
+    signal?.throwIfAborted()
     return createHash('sha256').update(JSON.stringify([3, hardware, exact.digest, version])).digest('hex')
   } catch {
     return undefined
