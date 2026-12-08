@@ -541,10 +541,11 @@ function parseSnapshot(value: unknown): ProactivitySnapshot {
 export class MemoryProactivityStore implements ProactivityStore {
   private snapshot: ProactivitySnapshot = EMPTY_SNAPSHOT
   async load(): Promise<ProactivitySnapshot> {
-    return { version: 1, tasks: this.snapshot.tasks.map(cloneTask) }
+    return Promise.resolve({ version: 1, tasks: this.snapshot.tasks.map(cloneTask) })
   }
   async save(snapshot: ProactivitySnapshot): Promise<void> {
     this.snapshot = { version: 1, tasks: snapshot.tasks.map(cloneTask) }
+    return Promise.resolve()
   }
 }
 
@@ -1117,6 +1118,7 @@ export class ProactivityEngine {
     const preparationResult = phase === 'deliver' ? completedSummary(leased.task, 'prepare', scheduledFor) : undefined
 
     const signal = leased.controller?.signal
+    let persist: Promise<ProactivityTask>
     try {
       signal?.throwIfAborted()
       const instruction = phase === 'prepare' ? leased.task.preparationInstruction : leased.task.instruction
@@ -1131,7 +1133,7 @@ export class ProactivityEngine {
         ...(preparationResult === undefined ? {} : { preparationResult }),
       })
       const finishedAt = new Date().toISOString()
-      return this.exclusive(async () => {
+      persist = this.exclusive(async () => {
         const state = await this.snapshot()
         const current = state.tasks.find(task => task.id === taskId)
         if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
@@ -1153,7 +1155,7 @@ export class ProactivityEngine {
       })
     } catch (error: unknown) {
       if (error instanceof ProactivityDeferredError) {
-        return this.exclusive(async () => {
+        persist = this.exclusive(async () => {
           const state = await this.snapshot()
           const current = state.tasks.find(task => task.id === taskId)
           if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
@@ -1162,31 +1164,35 @@ export class ProactivityEngine {
           await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
           return cloneTask(next)
         })
+      } else {
+        const finishedAt = new Date().toISOString()
+        const message = error instanceof Error ? error.message : String(error)
+        persist = this.exclusive(async () => {
+          const state = await this.snapshot()
+          const current = state.tasks.find(task => task.id === taskId)
+          if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+          // A cancelled local run may finish during child disposal; it is not a delivery.
+          if (signal !== undefined && current.status === 'cancelled') return cloneTask(current)
+          const scheduleReplaced = current.nextRunAt !== expectedNextRunAt
+          const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
+          const next: ProactivityTask = {
+            ...current,
+            status: externallyStopped || scheduleReplaced ? current.status : 'failed',
+            updatedAt: finishedAt,
+            history: [...current.history, {
+              phase, scheduledFor, idempotencyKey, startedAt, finishedAt, status: 'failed', error: message,
+            }],
+          }
+          await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
+          return cloneTask(next)
+        })
       }
-      const finishedAt = new Date().toISOString()
-      const message = error instanceof Error ? error.message : String(error)
-      return this.exclusive(async () => {
-        const state = await this.snapshot()
-        const current = state.tasks.find(task => task.id === taskId)
-        if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
-        // A cancelled local run may finish during child disposal; it is not a delivery.
-        if (signal !== undefined && current.status === 'cancelled') return cloneTask(current)
-        const scheduleReplaced = current.nextRunAt !== expectedNextRunAt
-        const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
-        const next: ProactivityTask = {
-          ...current,
-          status: externallyStopped || scheduleReplaced ? current.status : 'failed',
-          updatedAt: finishedAt,
-          history: [...current.history, {
-            phase, scheduledFor, idempotencyKey, startedAt, finishedAt, status: 'failed', error: message,
-          }],
-        }
-        await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
-        return cloneTask(next)
-      })
     } finally {
       if (this.activeFinixRuns.get(taskId) === leased.controller) this.activeFinixRuns.delete(taskId)
     }
+    // Ledger errors belong to the scheduler, not the executor. Keep the
+    // commit promise outside the catch that classifies failed executions.
+    return persist
   }
 
   private async advanceAfterDelivery(
