@@ -650,15 +650,15 @@ export class ReactLoopAgent implements Agent {
     const userSteeringBoundary = target === 'next-step'
     const directText = directUserText(entering)
     const conversationalBoundary = firstTurnBoundary || userSteeringBoundary
+    const requestProvider = this.session.requestContext()?.provider ?? this.options.provider
     const fastConversation = conversationalBoundary
       && (isTextOnlyHumanBatch(entering) && isConversationalFastPathText(directText)
-        || (firstTurnBoundary && !resumeInterruptedWork && this.options.provider === 'phoenix-local'
+        || (firstTurnBoundary && !resumeInterruptedWork && requestProvider === 'phoenix-local'
           && isLocalGreetingWithObservations(entering)))
     const contextualConversation = conversationalBoundary
       && isTextOnlyHumanBatch(entering)
       && !fastConversation
       && isContextualConversationFastPathText(directText)
-    const requestProvider = this.session.requestContext()?.provider ?? this.options.provider
     // Keep local discovery available even on conversational turns. A greeting
     // is not a permission change or a reason to disable durable memory tools.
     const toolFreeConversation = requestProvider !== 'phoenix-local' && (fastConversation || contextualConversation)
