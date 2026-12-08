@@ -242,6 +242,14 @@ export function toNativeOllamaChat(
   if (request === undefined || !Array.isArray(request['messages'])) {
     throw new NativeOllamaChatError('Se requiere una lista de mensajes.', 400, 'invalid_request')
   }
+  // Explicit native thinking applies to this request only. Generic OpenAI
+  // reasoning_effort remains governed by the existing configured local mode.
+  const requestedThinking = request['think']
+  if (requestedThinking !== undefined && requestedThinking !== null
+    && typeof requestedThinking !== 'boolean' && (typeof requestedThinking !== 'string' || requestedThinking.trim() === '')) {
+    throw new NativeOllamaChatError('Valor de razonamiento local inválido.', 400, 'invalid_thinking')
+  }
+  const effectiveThinking = requestedThinking === undefined ? thinking : requestedThinking
   const responseFormat = nativeResponseFormat(request['response_format'])
   const offeredTools = request['tools']
   const toolChoice = request['tool_choice']
@@ -372,7 +380,7 @@ export function toNativeOllamaChat(
       ...(nativeTools === undefined ? {} : { tools: nativeTools }),
       ...(format === undefined ? {} : { format }),
       stream,
-      ...(thinking === null ? {} : { think: thinking }),
+      ...(effectiveThinking === null ? {} : { think: effectiveThinking }),
       options,
       keep_alive: resourcePlan.keepAlive,
     },

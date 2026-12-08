@@ -40,6 +40,21 @@ describe('Phoenix Local Ollama proxy', () => {
     expect(toNativeOllamaChat(request, qwen, false, null).payload).not.toHaveProperty('think')
   })
 
+  it('honors explicit native thinking per request without changing the configured default', () => {
+    if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
+    const messages = [{ role: 'user', content: 'Return exactly 417.' }]
+    for (const stream of [true, false]) {
+      const request = (think: unknown) => encode({ messages, stream, think })
+      expect(toNativeOllamaChat(request(true), qwen, false, false).payload.think).toBe(true)
+      expect(toNativeOllamaChat(request(false), qwen, false, true).payload.think).toBe(false)
+      expect(toNativeOllamaChat(request('high'), qwen, false, false).payload.think).toBe('high')
+      expect(toNativeOllamaChat(request(null), qwen, false, true).payload).not.toHaveProperty('think')
+      expect(toNativeOllamaChat(request(undefined), qwen, false, true).payload.think).toBe(true)
+      expect(() => toNativeOllamaChat(request(42), qwen)).toThrow(/razonamiento/)
+      expect(() => toNativeOllamaChat(request(' '), qwen)).toThrow(/razonamiento/)
+    }
+  })
+
   it('maps the generic Phoenix model to the installed tag while preserving tool calls and streaming', () => {
     const tools = [{ type: 'function', function: { name: 'sumar', parameters: { type: 'object' } } }]
     const request = encode({
