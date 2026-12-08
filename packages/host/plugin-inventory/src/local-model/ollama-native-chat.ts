@@ -51,12 +51,21 @@ interface NativeBridgeRequest {
   readonly toolFallback?: OllamaToolFallback
 }
 
+interface NativeContextBudget {
+  readonly window_tokens: number
+  readonly estimated_prompt_tokens: number
+  readonly output_tokens: number
+  readonly framing_reserve_tokens: number
+  readonly required_tokens: number
+}
+
 /** Classified native Ollama conversion error with an HTTP status and stable code. */
 export class NativeOllamaChatError extends Error {
   constructor(
     message: string,
     readonly statusCode = 502,
     readonly code = 'ollama_native_chat_error',
+    readonly contextBudget?: NativeContextBudget,
   ) {
     super(message)
     this.name = 'NativeOllamaChatError'
@@ -301,11 +310,18 @@ export function toNativeOllamaChat(
   // This prevents both a wasteful full 256K CPU KV cache and a silent 4K clip.
   const promptChars = JSON.stringify(messages).length + (nativeTools === undefined ? 0 : JSON.stringify(nativeTools).length)
   const framingReserve = Math.min(4_096, Math.floor(model.contextWindow / 8))
-  const requiredTokens = estimateNativePromptTokens(model.ollamaModel, promptChars) + outputTokens + framingReserve
+  const estimatedPrompt = estimateNativePromptTokens(model.ollamaModel, promptChars)
+  const requiredTokens = estimatedPrompt + outputTokens + framingReserve
   if (requiredTokens > model.contextWindow) {
     throw new NativeOllamaChatError(
       `El turno necesita aproximadamente ${requiredTokens} tokens pero ${model.ollamaModel} tiene ${model.contextWindow} asignados. Reduce historial/herramientas o selecciona un modelo con más contexto.`,
-      413, 'local_context_exceeded',
+      413, 'local_context_exceeded', {
+        window_tokens: model.contextWindow,
+        estimated_prompt_tokens: estimatedPrompt,
+        output_tokens: outputTokens,
+        framing_reserve_tokens: framingReserve,
+        required_tokens: requiredTokens,
+      },
     )
   }
   const resourcePlan = planLocalOllamaResources(model, requiredTokens, freemem(), totalmem())

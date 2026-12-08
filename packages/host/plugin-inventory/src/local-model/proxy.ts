@@ -662,6 +662,7 @@ async function forward(
           ? `Phoenix Local: ${backendName} dejó de responder a tiempo. Puedes reintentar con el modelo local seleccionado.`
           : error instanceof Error ? error.message : String(error),
         type: nativeError?.code ?? (timedOut ? 'phoenix_local_timeout' : 'phoenix_local_unavailable'),
+        ...(nativeError?.contextBudget === undefined ? {} : { context_budget: nativeError.contextBudget }),
       },
     }))
   } finally {

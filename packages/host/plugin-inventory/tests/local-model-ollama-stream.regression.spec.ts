@@ -350,6 +350,38 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     },
   )
 
+  it('returns a numeric budget breakdown for a rejected native Ollama turn without dispatching it', async () => {
+    const model = getLocalModel('qwen3.5-2b-ollama-q4-k-m')
+    if (model?.backend !== 'ollama') throw new Error('Expected an Ollama fixture')
+    const engine = vi.fn((_request: IncomingMessage, response: ServerResponse) => { response.end('{}') })
+    const server = await serve(engine)
+    const proxy = await startProxy(server, 2000, { ...model, contextWindow: 4096, maxTokens: 512 })
+    const response = await fetch(route(proxy), {
+      method: 'POST', signal: AbortSignal.timeout(1000),
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        messages: [{ role: 'system', content: 'SYNTHETIC-PRIVATE-FIXTURE '.repeat(2000) }],
+        max_tokens: 256,
+      }),
+    })
+    expect(response.status).toBe(413)
+    const body = await response.text()
+    expect(body).not.toContain('SYNTHETIC-PRIVATE-FIXTURE')
+    const parsed = JSON.parse(body) as { error: { type: string; context_budget: Record<string, number> } }
+    expect(parsed.error).toMatchObject({
+      type: 'local_context_exceeded',
+      context_budget: {
+        window_tokens: 4096, output_tokens: 256, framing_reserve_tokens: 512,
+        estimated_prompt_tokens: expect.any(Number) as unknown,
+        required_tokens: expect.any(Number) as unknown,
+      },
+    })
+    const budget = parsed.error.context_budget
+    expect(budget['required_tokens']).toBe((budget['estimated_prompt_tokens'] ?? 0) + 768)
+    expect(budget['required_tokens']).toBeGreaterThan(4096)
+    expect(engine).not.toHaveBeenCalled()
+  })
+
   it.each(['/chat/completions', '/responses'])('rechecks a smaller GGUF window after startup for %s', async (suffix) => {
     const model = getLocalModel('gemma-4-e2b-it-q4-0')
     if (model?.backend !== 'llama-server') throw new Error('Expected a GGUF fixture')
