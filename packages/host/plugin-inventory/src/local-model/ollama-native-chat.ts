@@ -401,13 +401,15 @@ interface GatewayTimings {
 function observeNativeMetrics(
   model: string,
   chunk: NativeChatChunk,
-  firstGeneratedMs?: number,
-  firstDeliveredMs?: number,
+  timing: { firstGeneratedMs?: number | undefined; firstDeliveredMs?: number | undefined; completedMs: number },
   gateway?: GatewayTimings,
 ): void {
+  const { firstGeneratedMs, firstDeliveredMs, completedMs } = timing
   const metrics: Record<string, number> = { observedAtMs: Date.now() }
   const fields = [
     ['firstGeneratedMs', firstGeneratedMs], ['firstDeliveredMs', firstDeliveredMs],
+    ['completedMs', completedMs],
+    ['completedFromQueueMs', gateway === undefined ? undefined : gateway.gatewayBeforeDispatchMs + completedMs],
     ['gatewayQueueMs', gateway?.gatewayQueueMs],
     ['gatewayRuntimeWaitMs', gateway?.gatewayRuntimeWaitMs],
     ['gatewayBeforeDispatchMs', gateway?.gatewayBeforeDispatchMs],
@@ -684,7 +686,7 @@ export async function relayNativeOllamaChat(
     // observable here, but the backend's first generated token is not.
     const deliveredMs = performance.now() - upstreamStartedAt
     downstream.end(result)
-    observeNativeMetrics(request.model, initial, undefined, deliveredMs, gatewayTimings)
+    observeNativeMetrics(request.model, initial, { firstDeliveredMs: deliveredMs, completedMs: deliveredMs }, gatewayTimings)
     return
   }
   if (upstream.body === null) {
@@ -898,7 +900,11 @@ export async function relayNativeOllamaChat(
     usage: { prompt_tokens: totalInput, completion_tokens: totalOutput, total_tokens: totalInput + totalOutput },
   })
   signal?.throwIfAborted()
-  // Publish only an accepted response. These are bridge timings, not browser rendering time.
-  if (firstPass !== undefined) observeNativeMetrics(request.model, firstPass, firstGeneratedMs, firstDeliveredMs, gatewayTimings)
+  // End-to-end here means submission of the accepted final frame to the
+  // HTTP writer, not time to render in a client or time spent in Ollama alone.
+  const completedMs = sinceDispatch()
   downstream.end('data: [DONE]\n\n')
+  if (firstPass !== undefined) {
+    observeNativeMetrics(request.model, firstPass, { firstGeneratedMs, firstDeliveredMs, completedMs }, gatewayTimings)
+  }
 }

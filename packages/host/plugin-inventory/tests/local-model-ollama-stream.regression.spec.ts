@@ -1079,6 +1079,14 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(sse).toContain('"content":"3"')
     expect(sse).toContain('"finish_reason":"stop"')
     expect(sse).toContain('data: [DONE]')
+    const pass = getNativeLocalMetrics('qwen3.5:2b-q4_K_M')
+    const { firstDeliveredMs, completedMs, completedFromQueueMs, gatewayBeforeDispatchMs } = pass ?? {}
+    if (firstDeliveredMs === undefined || completedMs === undefined
+      || completedFromQueueMs === undefined || gatewayBeforeDispatchMs === undefined) {
+      throw new Error('Missing measured streaming completion time')
+    }
+    expect(completedMs - firstDeliveredMs).toBeGreaterThanOrEqual(220)
+    expect(completedFromQueueMs).toBeCloseTo(gatewayBeforeDispatchMs + completedMs, 6)
   })
 
   it('allows slow non-streaming Ollama inference to exceed the streaming idle threshold', async () => {
@@ -1115,6 +1123,8 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(firstDeliveredMs).toBeGreaterThanOrEqual(210)
     expect(firstDeliveredFromQueueMs).toBeCloseTo(gatewayBeforeDispatchMs + firstDeliveredMs, 6)
     expect(firstGeneratedMs).toBeUndefined()
+    expect(lastNativePass['completedMs']).toBe(firstDeliveredMs)
+    expect(lastNativePass['completedFromQueueMs']).toBe(firstDeliveredFromQueueMs)
   })
 
   it('cancels the live Ollama stream after receiving malformed NDJSON', async () => {
