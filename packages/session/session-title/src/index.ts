@@ -234,6 +234,7 @@ interface PendingAutomaticWork {
   readonly registration: ProviderRegistration
   readonly revision: number
   readonly throughSeq: number
+  readonly afterLocalTurn?: { readonly turn: number; readonly route: SessionTitleModelProvenance }
 }
 
 /** Provider call currently allowed to commit for one session. */
@@ -324,6 +325,9 @@ export class SessionTitleService extends Service {
           break
         case 'request/header':
           this.onRequestHeader(session, event)
+          break
+        case 'turn/end':
+          this.onTurnEnd(session, event)
           break
         default:
           break
@@ -496,7 +500,9 @@ export class SessionTitleService extends Service {
       provider: event.data.header.config.provider,
       model: event.data.header.config.model,
     }
-    this.startPending(session, state, pending, route)
+    const turn = route.provider === 'phoenix-local'
+      ? session.events.findLast(item => item.type === 'turn/start' || item.type === 'turn/end') : undefined
+    this.scheduleTitleRoute(session, state, pending, route, turn?.type === 'turn/start' ? turn.data.turn : undefined)
   }
 
   /** Start unchanged-route work from the marked loop request after its header fold is current. */
@@ -512,7 +518,31 @@ export class SessionTitleService extends Service {
       || boundary.seq <= pending.throughSeq
       || route?.provider !== options.provider
       || route.model !== options.model) return
-    this.startPending(session, state, pending, { provider: options.provider, model: options.model })
+    this.scheduleTitleRoute(session, state, pending, { provider: options.provider, model: options.model }, boundary.data.turn)
+  }
+
+  private scheduleTitleRoute(
+    session: Session, state: SessionTitleWorkState, pending: PendingAutomaticWork,
+    route: SessionTitleModelProvenance, turn: number | undefined,
+  ): void {
+    if (pending.afterLocalTurn !== undefined) return
+    if (route.provider === 'phoenix-local') {
+      // An auxiliary title must not take the same local inference slot as
+      // the user’s first answer. Keep the fast fallback and the original route.
+      if (turn !== undefined) state.pending = { ...pending, afterLocalTurn: { turn, route } }
+      return
+    }
+    this.startPending(session, state, pending, route)
+  }
+
+  private onTurnEnd(session: Session, event: Extract<SessionEvent, { type: 'turn/end' }>): void {
+    if (!this.serviceActive()) return
+    const state = this.work.get(session)
+    const pending = state?.pending
+    const local = pending?.afterLocalTurn
+    if (state === undefined || pending === undefined || local?.turn !== event.data.turn) return
+    if (event.data.reason.kind === 'completed') this.startPending(session, state, pending, local.route)
+    else delete state.pending
   }
 
   /** Consume one pending revision and schedule its non-blocking provider call. */

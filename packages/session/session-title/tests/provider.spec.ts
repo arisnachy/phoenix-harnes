@@ -260,6 +260,57 @@ describe('SessionTitleService Provider lifecycle', () => {
     expect(ctx.sessionTitle.get(session)?.title).toBe('Newest complete title')
   })
 
+  it.each([
+    ['completed', false], ['aborted', false], ['completed', true],
+  ] as const)('lets the local turn finish first (outcome=%s, reused header=%s)', async (outcome, reused) => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionTitleService, CONFIG)
+    try {
+      const generate = vi.fn(async (request: SessionTitleProviderRequest) => ({
+        title: 'Local verified title', messageSeqs: request.messages.map(message => message.seq),
+      }))
+      ctx.sessionTitle.register({ id: SessionTitleProviderId('local-priority'), automatic: 'first-prompt', generate })
+      const session = ctx.sessions.create(SessionId('title-after-local-turn'))
+      const route = { provider: 'phoenix-local', model: 'synthetic-local' }
+      const logRoute = (): void => {
+        session.append('request/header', { header: { config: route }, reason: 'initial' })
+      }
+      if (reused) logRoute()
+      session.append('turn/start', { turn: 1 })
+      const first = appendHumanPrompt(session, 'Describe synthetic inventory')
+      session.append('step/start', { turn: 1, step: 1 })
+      if (reused) {
+        void ctx.llm.stream(markAgentLoopRequest(deepFreeze({ ...route, messages: session.deriveMessages(), sessionId: session.id })))
+      } else logRoute()
+      await settle()
+      expect(ctx.sessionTitle.get(session)?.source.kind).toBe('fallback')
+      expect(generate).not.toHaveBeenCalled()
+      appendRoute(session, 'change')
+      await settle()
+      expect(generate).not.toHaveBeenCalled()
+      session.append('step/end', { turn: 1, step: 1 })
+      session.append('turn/end', {
+        turn: 1,
+        reason: outcome === 'completed' ? { kind: 'completed' } : { kind: 'aborted', reason: { kind: 'user' } },
+      })
+      await settle()
+      if (outcome === 'completed') {
+        expect(generate).toHaveBeenCalledOnce()
+        expect(generate.mock.calls[0]?.[0]).toMatchObject({
+          route, messages: [{ seq: first.seq }],
+        })
+        expect(ctx.sessionTitle.get(session)?.title).toBe('Local verified title')
+      } else {
+        expect(generate).not.toHaveBeenCalled()
+        expect(ctx.sessionTitle.get(session)?.source.kind).toBe('fallback')
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('runs an all-messages revision when the next main request reuses its logged header', async () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
