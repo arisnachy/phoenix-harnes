@@ -1,12 +1,12 @@
 import { EventEmitter } from 'node:events'
 import type { ServerResponse } from 'node:http'
 import { expect, it, vi } from 'vitest'
-import { relayNativeOllamaChat } from '../src/local-model/ollama-native-chat.ts'
+import { forgetNativePromptCalibration, getNativeLocalMetrics, relayNativeOllamaChat } from '../src/local-model/ollama-native-chat.ts'
 
 const encoder = new TextEncoder()
 const request = { payload: {}, stream: true, model: 'synthetic-ollama', allowContinuation: false, promptChars: 0 }
 
-function relay(chunks: readonly Uint8Array[]) {
+function relay(chunks: readonly Uint8Array[], model = request.model) {
   const upstream = new Response(new ReadableStream<Uint8Array>({
     start(controller) {
       for (const chunk of chunks) controller.enqueue(chunk)
@@ -17,8 +17,25 @@ function relay(chunks: readonly Uint8Array[]) {
   const end = vi.fn<(chunk: string) => void>()
   const downstream = { setHeader: vi.fn(), write, end, headersSent: false } as unknown as ServerResponse
   const continueChat = vi.fn(async (): Promise<never> => { throw new Error('Unexpected continuation') })
-  return { done: relayNativeOllamaChat(upstream, downstream, request, continueChat), write, end, continueChat }
+  return { done: relayNativeOllamaChat(upstream, downstream, { ...request, model }, continueChat), write, end, continueChat }
 }
+
+it('shares numeric samples across exact latest aliases without crossing model tags', async () => {
+  const frame = encoder.encode(JSON.stringify({ message: { content: 'Respuesta' }, done: true, eval_count: 3 }) + '\n')
+  await relay([frame], 'Sample-A').done
+  expect(getNativeLocalMetrics('sample-a:latest')).toMatchObject({ outputTokens: 3 })
+  expect(getNativeLocalMetrics('sample-a:q4')).toBeUndefined()
+})
+
+it('forgets prior timings when a confirmed model replacement forgets its calibration', async () => {
+  const frame = encoder.encode(JSON.stringify({ message: { content: 'Respuesta' }, done: true, eval_count: 3 }) + '\n')
+  await relay([frame], 'sample-b:latest').done
+  await relay([frame], 'sample-c:latest').done
+  expect(getNativeLocalMetrics('sample-b:latest')).toMatchObject({ outputTokens: 3 })
+  forgetNativePromptCalibration('SAMPLE-B')
+  expect(getNativeLocalMetrics('sample-b:latest')).toBeUndefined()
+  expect(getNativeLocalMetrics('sample-c:latest')).toMatchObject({ outputTokens: 3 })
+})
 
 it('accepts distinct Ollama frames in one transport read even when their combined size exceeds a frame limit', async () => {
   const large = 'x'.repeat(530_000)
@@ -116,7 +133,7 @@ it.each([false, true])('stops reading Ollama while the client is backed up (canc
   }
 })
 
-it.each([true, false])('keeps the first answer when continuation would exceed the loaded context (stream: %s)', async stream => {
+it.each([true, false])('keeps the first answer when continuation would exceed the loaded context (stream: %s)', async (stream) => {
   const prefix = 'Parte comprobada. ' + 'abcd '.repeat(180)
   const frame = { message: { content: prefix }, done: true, done_reason: 'length', prompt_eval_count: 2700, eval_count: 768 }
   const upstream = new Response(JSON.stringify(frame) + '\n')

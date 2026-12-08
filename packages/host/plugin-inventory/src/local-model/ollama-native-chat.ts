@@ -66,12 +66,16 @@ export class NativeOllamaChatError extends Error {
 // Bounded per-model calibration from real first-pass prompt usage. Only numeric
 // counters are kept; no conversation content or cross-model assumptions.
 const promptRatios = new Map<string, { ratio: number; at: number }>()
+/** Most recent completed native pass, containing numeric timings only. */
+const nativeMetrics = new Map<string, Record<string, number>>()
 
-/** Discard learned prompt sizing after a confirmed physical model removal.
- * @param model - Deleted Ollama tag; equivalent spelling aliases are cleared too.
+/** Discard learned prompt sizing and timing evidence when its model identity expires.
+ * @param model - Ollama tag being invalidated; equivalent spellings are cleared too.
  */
 export function forgetNativePromptCalibration(model: string): void {
-  promptRatios.delete(comparableOllamaTag(model))
+  const key = comparableOllamaTag(model)
+  promptRatios.delete(key)
+  nativeMetrics.delete(key)
 }
 
 /** Conservative token-to-character ratio adjusted by recent model-reported prompt evaluations.
@@ -383,11 +387,8 @@ function openAiTool(call: OutputToolCall): Record<string, unknown> {
   }
 }
 
-/** Most recent completed native pass, containing numeric timings only. */
-const nativeMetrics = new Map<string, Record<string, number>>()
-
 export function getNativeLocalMetrics(model: string): Record<string, number> | undefined {
-  const metrics = nativeMetrics.get(model)
+  const metrics = nativeMetrics.get(comparableOllamaTag(model))
   return metrics === undefined ? undefined : { ...metrics }
 }
 
@@ -427,8 +428,9 @@ function observeNativeMetrics(
   if (decodeMs !== undefined && decodeMs > 0 && outputTokens !== undefined) {
     metrics['decodeTokensPerSecond'] = outputTokens * 1000 / decodeMs
   }
-  nativeMetrics.delete(model)
-  nativeMetrics.set(model, metrics)
+  const key = comparableOllamaTag(model)
+  nativeMetrics.delete(key)
+  nativeMetrics.set(key, metrics)
   if (nativeMetrics.size > 128) {
     const oldest = nativeMetrics.keys().next().value
     if (oldest !== undefined) nativeMetrics.delete(oldest)
