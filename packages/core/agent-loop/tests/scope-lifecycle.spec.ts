@@ -12,7 +12,7 @@ import { scopeOf } from '@phoenix-ai/dsh-scope'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
-import { isLocalGreetingWithObservations, renderAdaptiveLocalHarnessPrompt, renderLocalHarnessPrompt } from '../src/agent.ts'
+import { isLocalGreetingWithObservations, localPresentationWindow, renderAdaptiveLocalHarnessPrompt, renderLocalHarnessPrompt } from '../src/agent.ts'
 
 async function harnessWithLoop(adapter: MockAdapter = new MockAdapter([textResponse('ok')])): Promise<{ ctx: Context; loopFiber: Fiber }> {
   const ctx = new Context()
@@ -1282,6 +1282,19 @@ describe('local capability prompt hydration', () => {
     expect(goalActive).not.toContain(team.text)
     const codeOnly = renderLocalHarnessPrompt({ ...assembly, tools: [{ name: 'run_code', description: 'Code', parameters: {} }] })
     expect(codeOnly).toContain(sdk)
+    const warmContext = { contextWindow: 208_896, residentContextWindow: 12_288 }
+    expect(localPresentationWindow(warmContext, true)).toBe(12_288)
+    expect(localPresentationWindow(warmContext, false)).toBe(208_896)
+    expect(localPresentationWindow({ contextWindow: 65_536 }, true)).toBe(65_536)
+    expect(localPresentationWindow({ contextWindow: 4096, residentContextWindow: 8192 }, true)).toBe(4096)
+    expect(localPresentationWindow({ contextWindow: 65_536, residentContextWindow: 0 }, true)).toBe(65_536)
+    expect(localPresentationWindow(undefined, true)).toBeUndefined()
+    const warmPrompt = renderAdaptiveLocalHarnessPrompt(smallAssembly, [],
+      localPresentationWindow(warmContext, true), 2048, 'Busca un dato público.', false)
+    expect(warmPrompt).toContain('External writes require approval; preserve this custom policy.')
+    expect(warmPrompt).toContain('tool_search')
+    expect(warmPrompt).not.toContain(goal.text)
+    expect(warmPrompt).not.toContain(team.text)
     const wideAssembly = { ...assembly, sections: [{ name: 'custom:policy', text: 'Preserve approval.' }, { name: 'tools:sdk', text: 'full SDK '.repeat(500) }] }
     const wide = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 204_800, 2048, 'realiza una investigación', false)
     expect(wide).toContain('Preserve approval.')
