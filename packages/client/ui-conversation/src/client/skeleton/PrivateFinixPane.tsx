@@ -352,6 +352,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
       </article>)}
     </div>
     <form onSubmit={(event) => { event.preventDefault(); void send() }}>
+      {sending && <p role="status">Enviando a Finix…</p>}
       {receipt?.failed && <p role="alert">Finix no confirmó el envío. Conservé tu borrador; puedes reintentar.</p>}
       {receipt?.busy && <p role="status">Finix tiene un mensaje en cola. Tu borrador no se envió; puedes editarlo y reintentar.</p>}
       {receipt?.id !== undefined && !inFeed && <p role="status">Mensaje recibido. Esperando respuesta.</p>}

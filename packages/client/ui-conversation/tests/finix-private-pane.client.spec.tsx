@@ -432,6 +432,8 @@ it('ignores an interrupted acknowledgement after access is denied and keeps the 
   fireEvent.click(view.getByRole('button', { name: confirmName }))
   const original = send.mock.calls[0]
   expect(original).toBeDefined()
+  expect(view.getByText('Enviando a Finix…').getAttribute('role')).toBe('status')
+  expect(view.queryByText('Mensaje recibido. Esperando respuesta.')).toBeNull()
   await act(async () => { feed.reject(new FinixWorkspaceUnavailableError()) })
   const recheck = await view.findByRole('button', { name: 'Comprobar acceso a Finix' })
   expect(original?.[3].aborted).toBe(true)
@@ -441,5 +443,6 @@ it('ignores an interrupted acknowledgement after access is denied and keeps the 
   expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Encargo sintético pendiente')
   fireEvent.click(view.getByRole('button', { name: confirmName }))
   expect(await view.findByText('Mensaje recibido. Esperando respuesta.')).toBeTruthy()
+  expect(view.queryByText('Enviando a Finix…')).toBeNull()
   expect(send.mock.calls[1]?.slice(0, 3)).toEqual(original?.slice(0, 3))
 })
