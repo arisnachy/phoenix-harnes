@@ -22,6 +22,45 @@ it('probes without reading a transcript until the owner opens the pane', async (
   expect(channel.send).not.toHaveBeenCalled()
 })
 
+it('pauses private reads in a background tab and refreshes both feeds on return', async () => {
+  let hidden = true
+  const visibility = vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden)
+  const deferred = Promise.withResolvers<{ rows: { id: string; text: string; status: 'completed' }[]; truncated: boolean }>()
+  const feed = vi.fn((_workspace: string, _signal: AbortSignal) => deferred.promise).mockResolvedValueOnce(empty)
+  const handoffs = vi.fn(async () => [])
+  const channel = { available: vi.fn(async () => true), feed, handoffs, send: vi.fn() }
+  const show = async (value: boolean): Promise<void> => {
+    await act(async () => {
+      hidden = !value
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+  }
+  try {
+    const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+    fireEvent.click(await view.findByRole('button', { name: openName }))
+    expect(feed).not.toHaveBeenCalled()
+    expect(handoffs).not.toHaveBeenCalled()
+    await show(true)
+    expect(await view.findByText('Aún no hay mensajes privados.')).toBeTruthy()
+    expect(feed).toHaveBeenCalledTimes(1)
+    expect(handoffs).toHaveBeenCalledTimes(1)
+    await show(false)
+    await show(true)
+    expect(feed).toHaveBeenCalledTimes(2)
+    expect(handoffs).toHaveBeenCalledTimes(2)
+    const inFlight = feed.mock.calls[1]?.[1]
+    await show(false)
+    expect(inFlight?.aborted).toBe(true)
+    await act(async () => {
+      deferred.resolve({ rows: [{ id: 'old', text: 'Lectura anterior', status: 'completed' }], truncated: false })
+    })
+    expect(view.queryByText('Lectura anterior')).toBeNull()
+    expect(channel.send).not.toHaveBeenCalled()
+  } finally {
+    visibility.mockRestore()
+  }
+})
+
 it('retries an uncertain receipt with the same attempt and never shares a draft across workspaces', async () => {
   const channel = {
     available: vi.fn(async () => true), feed: vi.fn(async () => empty),

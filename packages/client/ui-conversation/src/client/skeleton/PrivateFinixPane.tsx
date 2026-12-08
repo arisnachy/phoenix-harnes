@@ -1,5 +1,5 @@
 /** Independent Finix text pane. The regular conversation and mission pane stay separate. */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { FinixPendingSendError, FinixWorkspaceUnavailableError, type connectPrivateFinix } from '../input/finix-private-channel.ts'
 import { getVoiceAssistantSnapshot } from '../voice.ts'
 import css from './PrivateFinixPane.module.css'
@@ -88,7 +88,16 @@ function HandoffDisclosure({ rows, read, workspaceId, onAccessDenied }: {
   </details>
 }
 
+function subscribeDocumentVisibility(update: () => void): () => void {
+  document.addEventListener('visibilitychange', update)
+  return () => { document.removeEventListener('visibilitychange', update) }
+}
+
+const documentIsVisible = (): boolean => !document.hidden
+const noVisibleDocument = (): boolean => false
+
 function WorkspacePane({ channel, workspaceId, visible }: Props) {
+  const tabVisible = useSyncExternalStore(subscribeDocumentVisibility, documentIsVisible, noVisibleDocument)
   const [available, setAvailable] = useState(false)
   const [accessDenied, setAccessDenied] = useState(false)
   const [accessCheck, setAccessCheck] = useState(0)
@@ -242,10 +251,11 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
   }, [accessCheck, channel, connectionEpoch, visible, workspaceId])
 
   useLayoutEffect(() => {
-    if (!visible || !available || !open) return
+    if (!visible || !available || !open || !tabVisible) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
-    const isCurrent = (): boolean => !controller.signal.aborted && !accessDeniedRef.current && latestEpoch.current === connectionEpoch
+    const isCurrent = (): boolean => documentIsVisible() && !controller.signal.aborted
+      && !accessDeniedRef.current && latestEpoch.current === connectionEpoch
     const poll = async (): Promise<void> => {
       if (!isCurrent()) return
       try {
@@ -266,14 +276,15 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     }
     void poll()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [available, channel, connectionEpoch, open, refresh, revokeAccess, visible, workspaceId])
+  }, [available, channel, connectionEpoch, open, refresh, revokeAccess, tabVisible, visible, workspaceId])
 
   useLayoutEffect(() => {
-    if (!visible || !available || !open || channel.handoffs === undefined) return
+    if (!visible || !available || !open || !tabVisible || channel.handoffs === undefined) return
     const load = channel.handoffs
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
-    const current = (): boolean => !controller.signal.aborted && !accessDeniedRef.current && latestEpoch.current === connectionEpoch
+    const current = (): boolean => documentIsVisible() && !controller.signal.aborted
+      && !accessDeniedRef.current && latestEpoch.current === connectionEpoch
     const poll = async (): Promise<void> => {
       if (!current()) return
       try {
@@ -297,7 +308,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     }
     void poll()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [available, channel, connectionEpoch, open, revokeAccess, visible, workspaceId])
+  }, [available, channel, connectionEpoch, open, revokeAccess, tabVisible, visible, workspaceId])
 
   const send = async (): Promise<void> => {
     const text = draft.trim()
