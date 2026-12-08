@@ -419,6 +419,13 @@ class RuntimeManager implements LocalModelRuntimeManager {
         }
       }
       const actual = getLocalModel(modelId)
+      // A verified resident runner may contain useful conversation checkpoints
+      // even before the first Host inference or after the recent-use grace period.
+      // Background benchmarks must not replace it. Explicit recalibration and
+      // request-sized admission retain their existing independent paths.
+      if (!force && this.dependencies.automaticContextCalibration === true && selected
+        && actual?.backend === 'ollama' && (actual.residentContextWindow ?? 0) > 0
+        && (actual.residentBytes ?? 0) > 0) return this.snapshot()
       if (actual?.backend === 'ollama' && actual.nativeContextWindow !== undefined && actual.nativeContextWindow > 0
         && Number.isSafeInteger(actual.nativeContextWindow) && actual.sizeBytes > 0 && !controller.signal.aborted) {
         // Persist an attempted profile before reserving memory. A Host crash or
@@ -1265,6 +1272,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
    */
   async interruptAutomaticCalibration(signal: AbortSignal): Promise<void> {
     signal.throwIfAborted()
+    // Interactive admission has started even if the inference lease is not
+    // acquired yet. Fence background calibration through startup and recovery.
+    if (getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama') {
+      this.lastInteractiveOllamaUseAt = Date.now()
+    }
     const finished = this.automaticCalibrationDone
     if (finished === undefined) return
     this.contextCalibrationController?.abort()
