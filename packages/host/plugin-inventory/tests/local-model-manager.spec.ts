@@ -470,6 +470,31 @@ describe('LocalModelRuntimeManager', () => {
     }
   })
 
+  it('protects a recently used Ollama runner from automatic benchmark churn but permits later calibration', async () => {
+    const id = 'qwen3.5-2b-ollama-q4-k-m'
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.automaticContextCalibration = true
+    dependencies.contextCalibrationKey = async () => 'a'.repeat(64)
+    const calibrate = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['calibrateOllamaContext']>>(async () => undefined)
+    dependencies.calibrateOllamaContext = calibrate
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const now = vi.spyOn(Date, 'now')
+    const started = Date.now()
+    try {
+      const release = manager.acquireInference?.(id)
+      release?.()
+      await manager.refreshContextCalibration?.()
+      await manager.scanContextCalibrations?.()
+      expect(calibrate).not.toHaveBeenCalled()
+      now.mockReturnValue(started + 301_000)
+      await manager.refreshContextCalibration?.()
+      expect(calibrate).toHaveBeenCalledTimes(1)
+    } finally {
+      now.mockRestore()
+      await manager.dispose()
+    }
+  })
+
   it('scans separate model profiles without changing selection or context preferences', async () => {
     const first = 'fixture:scan-first'
     const second = 'fixture:scan-second'
