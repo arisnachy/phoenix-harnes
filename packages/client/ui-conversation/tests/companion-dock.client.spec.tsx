@@ -19,7 +19,7 @@ describe('Finix output', () => {
   it('can enter and close Finix with the keyboard without losing its draft or focus', () => {
     function Harness() {
       const [open, setOpen] = useState(false)
-      return <CompanionDock open={open} onToggle={() => setOpen(value => !value)}
+      return <CompanionDock open={open} onToggle={() => { setOpen(value => !value) }}
         composerSession="keyboard-session" submitMessage={vi.fn(async () => {})} />
     }
     const view = render(<Harness />)
@@ -114,7 +114,7 @@ describe('Finix output', () => {
   it('reads actual output and shows the shared-input instruction', async () => {
     const loadOutput = vi.fn(async () => [{ id:'1',title:'Hola',status:'completed',recentHistory:[{ status:'completed',summary:'Hola, soy Finix' }] }])
     const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
-    await waitFor(() => expect(view.getByText('Hola, soy Finix')).toBeTruthy())
+    await waitFor(() => { expect(view.getByText('Hola, soy Finix')).toBeTruthy() })
     expect(view.getByText(/Selecciona un espacio y una conversación/)).toBeTruthy()
     expect(view.queryByText('Delegar y administrar tareas')).toBeNull()
   })
@@ -123,7 +123,7 @@ describe('Finix output', () => {
 it('shows a dismissible speech bubble for a material initiative only when minimized', async () => {
   const loadOutput = vi.fn(async () => [{ id:'r',title:'Monitor',status:'scheduled',resident:true,initiative:'Detecté 3 tareas fallidas.',recentHistory:[] }])
   const view = render(<CompanionDock open={false} onToggle={vi.fn()} loadOutput={loadOutput} />)
-  await waitFor(() => expect(view.getByText('Detecté 3 tareas fallidas.')).toBeTruthy())
+  await waitFor(() => { expect(view.getByText('Detecté 3 tareas fallidas.')).toBeTruthy() })
   fireEvent.click(view.getByRole('button', { name: 'Descartar aviso de Finix' }))
   expect(view.queryByText('Detecté 3 tareas fallidas.')).toBeNull()
 })
@@ -148,14 +148,14 @@ it('clears the conversation locally without removing the durable mission and sho
   let summary = 'Hallazgo anterior'
   const loadOutput = vi.fn(async () => [{ id:'mission-1',title:'Mejorar PHOENIX',status:'scheduled',recurring:true,revision,recentHistory:[{ status:'completed',summary }] }])
   const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
-  await waitFor(() => expect(view.getByText('Hallazgo anterior')).toBeTruthy())
+  await waitFor(() => { expect(view.getByText('Hallazgo anterior')).toBeTruthy() })
   fireEvent.click(view.getByRole('button', { name:'Limpiar conversación de Finix' }))
   expect(view.queryByText('Hallazgo anterior')).toBeNull()
   expect(view.queryByText('Completado')).toBeNull()
   view.unmount()
   revision = '2026-11-29T13:00:00Z'; summary = 'Nuevo hallazgo'
   const next = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
-  await waitFor(() => expect(next.getByText('Nuevo hallazgo')).toBeTruthy())
+  await waitFor(() => { expect(next.getByText('Nuevo hallazgo')).toBeTruthy() })
   window.localStorage.removeItem('phoenix.finix.feed-cleared.v1')
 })
 
@@ -193,10 +193,10 @@ it('sends a direct message once, then refreshes the shared output', async () => 
   expect(submitMessage).not.toHaveBeenCalled()
   fireEvent.keyDown(input, { key: 'Enter' })
   fireEvent.click(view.getByRole('button', { name: 'Enviar a Finix' }))
-  await waitFor(() => expect(input.value).toBe(''))
+  await waitFor(() => { expect(input.value).toBe('') })
   expect(submitMessage).toHaveBeenCalledTimes(1)
   expect(submitMessage).toHaveBeenCalledWith('misión: revisar sistema', expect.any(AbortSignal), expect.any(String))
-  await waitFor(() => expect(loadOutput.mock.calls.length).toBeGreaterThan(1))
+  await waitFor(() => { expect(loadOutput.mock.calls.length).toBeGreaterThan(1) })
 })
 
 it('preserves an unsent draft on failure and isolates drafts by session', async () => {
@@ -206,7 +206,7 @@ it('preserves an unsent draft on failure and isolates drafts by session', async 
   const input = view.getByRole('textbox', { name: 'Mensaje para Finix' }) as HTMLTextAreaElement
   fireEvent.change(input, { target: { value: 'Conservar mensaje' } })
   fireEvent.click(view.getByRole('button', { name: 'Enviar a Finix' }))
-  await waitFor(() => expect(view.getByRole('alert').textContent).toContain('Host desconectado'))
+  await waitFor(() => { expect(view.getByRole('alert').textContent).toContain('Host desconectado') })
   expect(input.value).toBe('Conservar mensaje')
   view.rerender(<CompanionDock open onToggle={toggle} composerSession="session-b" submitMessage={submitMessage} />)
   expect(input.value).toBe('')
@@ -270,7 +270,7 @@ it('does not poll an invisible tab and refreshes immediately on return', async (
 })
 
 it('reads a Finix preview only after an explicit click and only through Host Kokoro', async () => {
-  const speak = vi.fn(async () => ({ ok: true as const, value: { accepted: true, provider: 'kokoro' } }))
+  const speak = vi.fn(async (_input: { key: string; text: string; final: boolean }) => ({ ok: true as const, value: { accepted: true, provider: 'kokoro' } }))
   const dispose = configureVoiceAssistantRemote({
     conversationStatus: vi.fn(async () => ({ ok: true as const, value: { enabled: true, natural: true, finixKokoro: true as const } })),
     conversationSpeak: speak,
@@ -290,9 +290,9 @@ it('reads a Finix preview only after an explicit click and only through Host Kok
     const play = view.getByRole('button', { name: 'Escuchar extracto con Kokoro' })
     fireEvent.click(play)
     await waitFor(() => { expect(speak).toHaveBeenCalledOnce() })
-    expect(speak).toHaveBeenCalledWith(expect.objectContaining({
-      key: expect.stringMatching(/^phoenix:finix-kokoro:/u), text: 'El informe está listo.', final: true,
-    }))
+    const [preview] = speak.mock.calls[0] ?? []
+    expect(preview).toMatchObject({ text: 'El informe está listo.', final: true })
+    expect(preview?.key).toMatch(/^phoenix:finix-kokoro:/u)
   } finally {
     dispose()
   }
@@ -331,11 +331,11 @@ it('retains each conversation receipt when sending from another conversation', a
     fireEvent.click(view.getByRole('button', { name: 'Enviar a Finix' }))
   }
   send('Primer encargo')
-  await waitFor(() => expect(view.getByRole('alert').textContent).toBe('No se recibió el primer encargo'))
+  await waitFor(() => { expect(view.getByRole('alert').textContent).toBe('No se recibió el primer encargo') })
   view.rerender(panel('session-b'))
   expect(view.queryByRole('alert')).toBeNull()
   send('Segundo encargo')
-  await waitFor(() => expect(view.getByText('Solicitud aceptada por el Host.')).toBeTruthy())
+  await waitFor(() => { expect(view.getByText('Solicitud aceptada por el Host.')).toBeTruthy() })
   view.rerender(panel('session-a'))
   expect(view.queryByText('Solicitud aceptada por el Host.')).toBeNull()
   expect(view.getByRole('alert').textContent).toBe('No se recibió el primer encargo')
@@ -668,5 +668,34 @@ it('shows a distinct delivered occurrence even when both runs share a finish tim
     expect(view.queryByText('Resultado previo')).toBeNull()
   } finally {
     window.localStorage.removeItem(key)
+  }
+})
+
+it('does not send a stale Kokoro preview when the same mission has a newer result', async () => {
+  type Status = { ok: true; value: { enabled: true; natural: true; finixKokoro: true } }
+  const ready = Promise.withResolvers<Status>()
+  const speak = vi.fn(async (_input: { text: string }) => ({ ok: true as const, value: { accepted: true, provider: 'kokoro' } }))
+  const dispose = configureVoiceAssistantRemote({
+    conversationStatus: vi.fn(() => ready.promise), conversationSpeak: speak,
+    conversationCancel: vi.fn(async () => ({ ok: true as const, value: { cancelled: 0 } })),
+  })
+  const result = (revision: string, summary: string) => [{ id: 'recurring-preview', title: 'Misión', status: 'scheduled',
+    recurring: true, revision, recentHistory: [{ status: 'completed', summary }] }]
+  const old = async () => result('r1', 'Resultado anterior de la misión.')
+  const fresh = async () => result('r2', 'Resultado nuevo de la misión.')
+  const toggle = vi.fn()
+  try {
+    const view = render(<CompanionDock open composerSession="same-preview" onToggle={toggle} loadOutput={old} />)
+    fireEvent.click(await view.findByRole('button', { name: 'Escuchar extracto con Kokoro' }))
+    expect(view.getByRole('button', { name: 'Reproduciendo…' })).toBeTruthy()
+    view.rerender(<CompanionDock open composerSession="same-preview" onToggle={toggle} loadOutput={fresh} />)
+    expect(await view.findByText('Resultado nuevo de la misión.')).toBeTruthy()
+    await act(async () => { ready.resolve({ ok: true, value: { enabled: true, natural: true, finixKokoro: true } }) })
+    expect(speak).not.toHaveBeenCalled()
+    fireEvent.click(await view.findByRole('button', { name: 'Escuchar extracto con Kokoro' }))
+    await waitFor(() => { expect(speak).toHaveBeenCalledOnce() })
+    expect(speak.mock.calls[0]?.[0].text).toBe('Resultado nuevo de la misión.')
+  } finally {
+    dispose()
   }
 })

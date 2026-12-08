@@ -129,38 +129,51 @@ export function CompanionDock({
   }, [composerSession])
   const [playingPreview, setPlayingPreview] = useState<string>()
   const [previewFailed, setPreviewFailed] = useState<string>()
-  const previewController = useRef<AbortController>()
+  const activePreview = useRef<{ controller: AbortController; id: string; revision: string; text: string }>()
   const previewAvailable = available && canLoad && error === undefined
   useLayoutEffect(() => {
     setPlayingPreview(undefined)
     setPreviewFailed(undefined)
     return () => {
-      const controller = previewController.current
-      previewController.current = undefined
-      controller?.abort()
+      const preview = activePreview.current
+      activePreview.current = undefined
+      preview?.controller.abort()
     }
   }, [previewAvailable, composerSession, open])
-  const playPreview = async (rowId: string, text: string): Promise<void> => {
-    if (!open || !previewAvailable || previewController.current !== undefined) return
+  useLayoutEffect(() => {
+    const preview = activePreview.current
+    if (preview === undefined) return
+    const row = rows.find(item => item.id === preview.id && item.resident !== true)
+    const latest = row?.recentHistory.at(-1)
+    if (row !== undefined && outputRevision(row) === preview.revision
+      && latest?.status === 'completed' && latest.summary === preview.text) return
+    activePreview.current = undefined
+    preview.controller.abort()
+    setPlayingPreview(undefined)
+    setPreviewFailed(undefined)
+  }, [rows])
+  const playPreview = async (row: FinixOutput, text: string): Promise<void> => {
+    if (!open || !previewAvailable || activePreview.current !== undefined) return
     const controller = new AbortController()
-    previewController.current = controller
-    setPlayingPreview(rowId)
+    const preview = { controller, id: row.id, revision: outputRevision(row), text }
+    activePreview.current = preview
+    setPlayingPreview(row.id)
     setPreviewFailed(undefined)
     try {
       const played = await speakFinixPreview(text, controller.signal)
-      if (!played && !controller.signal.aborted) setPreviewFailed(rowId)
+      if (!played && !controller.signal.aborted) setPreviewFailed(row.id)
     } finally {
-      if (previewController.current === controller) {
-        previewController.current = undefined
+      if (activePreview.current === preview) {
+        activePreview.current = undefined
         setPlayingPreview(undefined)
       }
     }
   }
   const clearConversation = (): void => {
     // Clearing the local view also stops speech tied to the removed result.
-    const controller = previewController.current
-    previewController.current = undefined
-    controller?.abort()
+    const preview = activePreview.current
+    activePreview.current = undefined
+    preview?.controller.abort()
     setPlayingPreview(undefined)
     setPreviewFailed(undefined)
     const next = new Map(cleared)
@@ -220,17 +233,18 @@ export function CompanionDock({
     }
   }
   useEffect(() => {
-    if (!canLoad || !loadOutput) return
+    if (!canLoad) return
     const controller = new AbortController()
+    const isCancelled = (): boolean => controller.signal.aborted
     let pending = false
     const refresh = async (): Promise<void> => {
-      if (pending || controller.signal.aborted || document.hidden) return
+      if (pending || isCancelled() || document.hidden) return
       pending = true
       try {
         const value = await loadOutput(controller.signal)
-        if (!controller.signal.aborted) setOutput({ session: composerSession, rows: value, loaded: true })
+        if (!isCancelled()) setOutput({ session: composerSession, rows: value, loaded: true })
       } catch (cause) {
-        if (!controller.signal.aborted) {
+        if (!isCancelled()) {
           const error = cause instanceof Error ? cause.message : String(cause)
           setOutput(previous => !(cause instanceof FinixFeedUnavailableError)
             && previous !== undefined && previous.session === composerSession
@@ -278,7 +292,7 @@ export function CompanionDock({
       {open && <div className={css.legacyContent}>
         {editingName && <form className={css.nameForm} onSubmit={(event) => {
           event.preventDefault(); setName(saveCompanionName(draftName)); setEditingName(false)
-        }}><label>Nombre<input aria-label="Nombre de tu compañero" value={draftName} maxLength={24} onChange={event => setDraftName(event.currentTarget.value)} /></label><button type="submit">Guardar</button></form>}
+        }}><label>Nombre<input aria-label="Nombre de tu compañero" value={draftName} maxLength={24} onChange={(event) => { setDraftName(event.currentTarget.value) }} /></label><button type="submit">Guardar</button></form>}
         <div className={css.items} ref={feed} role="log" aria-label="Conversación de Finix" onScroll={(event) => {
           const el = event.currentTarget
           follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
@@ -297,7 +311,7 @@ export function CompanionDock({
                   <MarkdownText text={item.summary ?? item.error ?? ''} />
                   {error === undefined && item.status === 'completed' && item.summary?.trim() && <button type="button"
                     className={css.rename} disabled={playingPreview !== undefined}
-                    onClick={() => { void playPreview(row.id, item.summary ?? '') }}>
+                    onClick={() => { void playPreview(row, item.summary ?? '') }}>
                     {playingPreview === row.id ? 'Reproduciendo…' : 'Escuchar extracto con Kokoro'}
                   </button>}
                   {error === undefined && previewFailed === row.id && <p role="status">Kokoro no pudo reproducir el extracto.</p>}
@@ -316,7 +330,7 @@ export function CompanionDock({
           <div className={css.composerRow}>
             <textarea aria-label={'Mensaje para ' + name} placeholder={composerSession === undefined ? 'Abre una conversación…' : 'Habla con ' + name + '…'} rows={1} maxLength={6000} value={draft}
               disabled={submitMessage === undefined || composerSession === undefined || sending}
-              onChange={event => setDraft(event.currentTarget.value)}
+              onChange={(event) => { setDraft(event.currentTarget.value) }}
               onKeyDown={(event) => {
                 if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
                 event.preventDefault()
@@ -334,7 +348,7 @@ export function CompanionDock({
         </form>
       </div>}
     </section>}
-    {showNotice && <div className={css.speech} role="status" data-finix-initiative-bubble=""><button type="button" className={css.speechText} onClick={toggleFromDock}><strong>{name}</strong><span>{notice}</span></button><button type="button" className={css.speechClose} aria-label="Descartar aviso de Finix" onClick={() => setAcknowledged(notice)}>×</button></div>}
+    {showNotice && <div className={css.speech} role="status" data-finix-initiative-bubble=""><button type="button" className={css.speechText} onClick={toggleFromDock}><strong>{name}</strong><span>{notice}</span></button><button type="button" className={css.speechClose} aria-label="Descartar aviso de Finix" onClick={() => { setAcknowledged(notice) }}>×</button></div>}
     <button type="button" ref={launcher} className={css.launcher} aria-label={open ? 'Ocultar Finix' : 'Abrir Finix'}
       aria-expanded={open} aria-controls={open ? id : undefined} onClick={toggleFromDock} title={name}>
       <LivingMascot pose={pose} />{(running || showNotice) && <span className={css.dot} aria-label={running ? 'Trabajando' : 'Aviso pendiente'} />}
