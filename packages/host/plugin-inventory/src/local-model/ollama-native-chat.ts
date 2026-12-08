@@ -45,6 +45,8 @@ interface NativeBridgeRequest {
   /** Only an ordinary Phoenix Local chat turn may get one extra native pass. */
   readonly allowContinuation: boolean
   readonly promptChars: number
+  readonly offeredToolCount: number
+  readonly toolResultCount: number
   readonly toolFallback?: OllamaToolFallback
 }
 
@@ -373,6 +375,8 @@ export function toNativeOllamaChat(
     allowContinuation: !adaptiveOutput && allowContinuation && responseFormat === undefined && imageBudget.count === 0,
     // Do not contaminate the text tokenizer calibration with visual tokens.
     promptChars: imageBudget.count === 0 ? promptChars : 0,
+    offeredToolCount: !toolsForbidden && Array.isArray(offeredTools) ? offeredTools.length : 0,
+    toolResultCount: request['messages'].filter(item => record(item)?.['role'] === 'tool').length,
     ...(toolFallback === undefined ? {} : { toolFallback }),
     payload: {
       model: model.ollamaModel,
@@ -414,13 +418,23 @@ export function getNativeLocalMetrics(model: string): Record<string, number> | u
   return metrics === undefined ? undefined : { ...metrics }
 }
 
-function observeNativeMetrics(model: string, chunk: NativeChatChunk, timing?: {
+function observeNativeMetrics(request: NativeBridgeRequest, chunk: NativeChatChunk, timing?: {
   firstNativeEventMs: number | undefined; firstVisibleMs: number | undefined; nativeRequestMs: number; nativePasses: number
 }): void {
-  const metrics: Record<string, number> = { observedAtMs: Date.now() }
+  const model = request.model
+  const metrics: Record<string, number> = { observedAtMs: Date.now(),
+    offeredToolCount: request.offeredToolCount, toolResultCount: request.toolResultCount }
+  const contextTokens = record(request.payload['options'])?.['num_ctx']
+  if (typeof contextTokens === 'number' && Number.isSafeInteger(contextTokens) && contextTokens > 0) {
+    metrics['requestContextTokens'] = contextTokens
+  }
+  const cached = nativeCacheCount(chunk)
+  if (cached !== undefined && chunk.prompt_eval_count !== undefined) {
+    metrics['uncachedPromptTokens'] = chunk.prompt_eval_count - cached
+  }
   const fields = [
     ['inputTokens', chunk.prompt_eval_count], ['outputTokens', chunk.eval_count],
-    ['cachedPromptTokens', chunk.prompt_eval_cached_count],
+    ['cachedPromptTokens', cached],
     ['loadMs', chunk.load_duration === undefined ? undefined : chunk.load_duration / 1e6],
     ['prefillMs', chunk.prompt_eval_duration === undefined ? undefined : chunk.prompt_eval_duration / 1e6],
     ['decodeMs', chunk.eval_duration === undefined ? undefined : chunk.eval_duration / 1e6],
@@ -621,7 +635,7 @@ export async function relayNativeOllamaChat(
     let initialUsage: { input: number; output: number; cached: number | undefined } | undefined
     if (initial.done === true && !hasNativeOutput(initial) && !downstream.destroyed) {
       observeNativePromptTokens(request.model, request.promptChars, initial.prompt_eval_count)
-      observeNativeMetrics(request.model, initial)
+      observeNativeMetrics(request, initial)
       initialUsage = { input: initial.prompt_eval_count ?? 0, output: initial.eval_count ?? 0, cached: nativeCacheCount(initial) }
       onUpstreamActivity?.()
       const retry = await sendContinuation(emptyRecoveryPayload(request))
@@ -646,7 +660,7 @@ export async function relayNativeOllamaChat(
         : { ...initial, message: { role: 'assistant', content: '', tool_calls: decoded.calls.map(call => ({ function: { name: call.name, arguments: call.arguments } })) } }
     }
     if (!recovered) observeNativePromptTokens(request.model, request.promptChars, initial.prompt_eval_count)
-    observeNativeMetrics(request.model, initial)
+    observeNativeMetrics(request, initial)
     let raw = initialUsage === undefined ? initial : { ...initial,
       prompt_eval_count: initialUsage.input + (initial.prompt_eval_count ?? 0),
       eval_count: initialUsage.output + (initial.eval_count ?? 0),
@@ -805,7 +819,7 @@ export async function relayNativeOllamaChat(
     if (pass === 0) {
       firstPass = terminal
       observeNativePromptTokens(request.model, request.promptChars, terminal.prompt_eval_count)
-      observeNativeMetrics(request.model, terminal)
+      observeNativeMetrics(request, terminal)
     }
     totalInput += terminal.prompt_eval_count ?? 0
     totalOutput += terminal.eval_count ?? 0
@@ -858,7 +872,7 @@ export async function relayNativeOllamaChat(
   start()
   // Preserve first-pass engine counters; separately report complete native
   // request timing including buffered fallback and any successful retry.
-  if (firstPass !== undefined) observeNativeMetrics(request.model, firstPass, {
+  if (firstPass !== undefined) observeNativeMetrics(request, firstPass, {
     firstNativeEventMs, firstVisibleMs, nativeRequestMs: elapsed(), nativePasses,
   })
   sendSse(downstream, frame({}, finishReason(terminal, toolCalls.length > 0)))
