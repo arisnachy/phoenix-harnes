@@ -188,6 +188,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private strataInstallPromise: Promise<void> | undefined
   private installJob: Promise<void> | undefined
   private backgroundOllamaInstall = false
+  private selectionInProgress = false
   private removalInProgress = false
   private selectedRemoval = false
   private lastOllamaCatalogRead = 0
@@ -306,7 +307,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   /** Inspect all linked models in rotation; never switch the user's selected model. */
   async scanContextCalibrations(): Promise<void> {
-    if (this.disposed || this.calibrationScanRunning || this.protectRecentOllamaPrefix() || this.persistent.mode === 'off'
+    if (this.disposed || this.selectionInProgress || this.calibrationScanRunning || this.protectRecentOllamaPrefix() || this.persistent.mode === 'off'
       || this.contextCalibrationController !== undefined || this.inferenceCount > 0
       || this.installJob !== undefined || this.startJob !== undefined || this.ensureRunningPromise !== undefined
       || this.removalInProgress || this.strataInstallPromise !== undefined) return
@@ -363,7 +364,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       || this.persistent.mode === 'off' || !this.persistent.installedModelIds.includes(modelId)) return this.snapshot()
     const selectedId = this.persistent.selectedModelId
     const selected = modelId === selectedId
-    const busy = (): boolean => this.disposed || (!force && this.protectRecentOllamaPrefix())
+    const busy = (): boolean => this.disposed || this.selectionInProgress || (!force && this.protectRecentOllamaPrefix())
       || this.persistent.selectedModelId !== selectedId || this.persistent.mode === 'off'
       || this.contextCalibrationController !== undefined || this.inferenceCount > 0 || this.strataInstallPromise !== undefined
       || this.installJob !== undefined || this.removalInProgress || this.ensureRunningPromise !== undefined
@@ -520,6 +521,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (Number.isSafeInteger(minimum) && minimum >= 4096) this.requestedContextByModel.set(modelId, minimum)
     await this.interruptAutomaticCalibration(signal)
     if (this.contextCalibrationController !== undefined) return outcome('calibration-running')
+    if (this.selectionInProgress) return outcome('lifecycle-busy')
     if (this.inferenceCount > 0) return outcome('inference-running')
     if ((this.installJob !== undefined && !this.backgroundOllamaInstall) || this.selectedRemoval
       || ['installing', 'starting', 'stopping'].includes(this.current.phase)) return outcome('lifecycle-busy')
@@ -1295,7 +1297,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   acquireInference(modelId: string): () => void {
-    if (this.contextCalibrationController !== undefined || (this.installJob !== undefined && !this.backgroundOllamaInstall)
+    if (this.selectionInProgress || this.contextCalibrationController !== undefined || (this.installJob !== undefined && !this.backgroundOllamaInstall)
       || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está cambiando. Reintenta la solicitud.')
     }
@@ -1311,9 +1313,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
   }
 
-  private assertNoRemoval(): void {
-    if (this.contextCalibrationController !== undefined || this.removalInProgress || this.backgroundOllamaInstall) {
-      throw new LocalModelRuntimeFault('local-model-busy', 'Hay una calibración, instalación o eliminación de modelo en curso.')
+  private assertNoRemoval(ownsSelection = false): void {
+    if (this.selectionInProgress && !ownsSelection) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Se está seleccionando otro modelo local.')
+    }
+    if (this.contextCalibrationController !== undefined) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Hay una calibración del modelo en curso.')
+    }
+    if (this.removalInProgress || this.backgroundOllamaInstall) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Hay una instalación o eliminación de modelo en curso.')
     }
   }
 
@@ -1402,7 +1410,26 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async setDefaultModel(modelId: string, installedOnly = false): Promise<LocalModelRuntimeSnapshot> {
-    this.assertNoRemoval()
+    if (this.selectionInProgress) throw new LocalModelRuntimeFault('local-model-busy', 'Se está seleccionando otro modelo local.')
+    if (this.removalInProgress || this.installJob !== undefined || this.strataInstallPromise !== undefined) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Hay una instalación o eliminación de modelo en curso.')
+    }
+    // An automatic benchmark is subordinate to interactive model selection.
+    // Hold the selection fence until benchmark cleanup and the switch settle;
+    // never clear the real calibration exclusion while its runner is active.
+    this.selectionInProgress = true
+    try {
+      if (this.automaticCalibrationDone !== undefined) {
+        await this.interruptAutomaticCalibration(new AbortController().signal)
+      }
+      return await this.selectDefaultModel(modelId, installedOnly)
+    } finally {
+      this.selectionInProgress = false
+    }
+  }
+
+  private async selectDefaultModel(modelId: string, installedOnly: boolean): Promise<LocalModelRuntimeSnapshot> {
+    this.assertNoRemoval(true)
     if (this.strataInstallPromise || this.installJob) throw new LocalModelRuntimeFault('local-model-busy','Hay una instalación de modelo en curso.')
     if (getLocalModel(modelId) === undefined) await this.refreshCatalog()
     const model = getLocalModel(modelId)
