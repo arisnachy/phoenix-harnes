@@ -75,6 +75,25 @@ describe('local inference admission', () => {
     next.release()
   })
 
+  it('preserves the validated reservation even if a waiting profile is edited', async () => {
+    const admission = createInferenceAdmission({
+      sampleMemory: () => memory(100),
+      minFreeMemoryBytes: 20,
+      reserveFraction: 0,
+      memoryRetryMs: 0,
+    })
+    const active = await admission.acquire({ profile: profile('active', 40), signal: new AbortController().signal })
+    const waiting = profile('waiting', 90)
+    const pending = admission.acquire({ profile: waiting, signal: new AbortController().signal })
+    const rejected = expect(pending).rejects.toMatchObject({ code: 'memory-pressure' })
+    waiting.reservationBytes = 0
+    active.release()
+    await rejected
+
+    const next = await admission.acquire({ profile: profile('next', 60), signal: new AbortController().signal })
+    next.release()
+  })
+
   it('allows zero-byte estimates while still enforcing the global free-memory floor', async () => {
     const safe = createInferenceAdmission({
       sampleMemory: () => memory(80, 100),

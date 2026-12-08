@@ -74,7 +74,8 @@ interface MemorySnapshot {
 }
 
 interface Waiter {
-  readonly request: InferenceAdmissionRequest
+  readonly signal: AbortSignal
+  readonly reservationBytes: number
   readonly resolve: (lease: InferenceAdmissionLease) => void
   readonly reject: (error: LocalInferenceAdmissionError) => void
   readonly onAbort: () => void
@@ -129,11 +130,14 @@ export class InferenceAdmission {
    * @returns A lease that releases the active slot and reservation.
    */
   acquire(request: InferenceAdmissionRequest): Promise<InferenceAdmissionLease> {
-    if (request.signal.aborted) {
+    const signal = request.signal
+    if (signal.aborted) {
       return Promise.reject(new LocalInferenceAdmissionError('aborted', 'Inference request was cancelled before admission'))
     }
 
-    nonNegativeFinite(request.profile.reservationBytes, 'reservationBytes')
+    // Treat a queued admission as a snapshot of the validated workload.
+    const reservationBytes = request.profile.reservationBytes
+    nonNegativeFinite(reservationBytes, 'reservationBytes')
     const requestedTimeout = positiveInteger(request.timeoutMs ?? this.#queueTimeoutMs, 'timeoutMs')
     const timeoutMs = Math.min(requestedTimeout, this.#queueTimeoutMs)
     const deadlineAt = performance.now() + timeoutMs
@@ -143,13 +147,15 @@ export class InferenceAdmission {
         this.#settleRejected(waiter, new LocalInferenceAdmissionError('aborted', 'Inference request was cancelled while waiting'))
         this.#drain()
       }
-      const waiter: Waiter = { request, resolve, reject, onAbort, deadlineAt, timer: undefined, settled: false, pressure: undefined }
+      const waiter: Waiter = {
+        signal, reservationBytes, resolve, reject, onAbort, deadlineAt, timer: undefined, settled: false, pressure: undefined,
+      }
       waiter.timer = setTimeout(() => {
         if (waiter.settled || !this.#remove(waiter)) return
         this.#rejectExpired(waiter)
         this.#drain()
       }, timeoutMs)
-      request.signal.addEventListener('abort', onAbort, { once: true })
+      signal.addEventListener('abort', onAbort, { once: true })
       this.#queue.push(waiter)
       this.#drain()
 
@@ -171,7 +177,7 @@ export class InferenceAdmission {
   #cleanup(waiter: Waiter): void {
     if (waiter.timer !== undefined) clearTimeout(waiter.timer)
     waiter.timer = undefined
-    waiter.request.signal.removeEventListener('abort', waiter.onAbort)
+    waiter.signal.removeEventListener('abort', waiter.onAbort)
   }
 
   #settleRejected(waiter: Waiter, error: LocalInferenceAdmissionError): void {
@@ -210,7 +216,7 @@ export class InferenceAdmission {
   #pressureError(waiter: Waiter, sample: MemorySnapshot): LocalInferenceAdmissionError {
     const detail = sample.freeBytes === undefined || sample.floorBytes === undefined
       ? 'Host memory measurement is unavailable.'
-      : `Free: ${Math.floor(sample.freeBytes / 1024 ** 2)} MiB; host reserve: ${Math.ceil(sample.floorBytes / 1024 ** 2)} MiB; request reservation: ${Math.ceil(waiter.request.profile.reservationBytes / 1024 ** 2)} MiB.`
+      : `Free: ${Math.floor(sample.freeBytes / 1024 ** 2)} MiB; host reserve: ${Math.ceil(sample.floorBytes / 1024 ** 2)} MiB; request reservation: ${Math.ceil(waiter.reservationBytes / 1024 ** 2)} MiB.`
     return new LocalInferenceAdmissionError('memory-pressure', `Host memory pressure prevents this local inference request from starting. ${detail}`)
   }
 
@@ -245,7 +251,7 @@ export class InferenceAdmission {
         this.#rejectExpired(waiter)
         continue
       }
-      const reservationBytes = waiter.request.profile.reservationBytes
+      const reservationBytes = waiter.reservationBytes
       if (!batchMemory.pressureSafe || reservationBytes > batchMemory.capacityBytes) {
         if (this.#memoryRetryMs > 0) {
           // Never dispatch on stale or unsafe evidence. Let an active batch release
