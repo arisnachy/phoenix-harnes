@@ -227,6 +227,10 @@ function toolCallsOf(value: unknown): Array<Record<string, unknown>> {
  * Convert the stable OpenAI chat envelope to the native Ollama wire.
  * @param raw - Incoming JSON bytes from pi-ai.
  * @param model - Selected locally installed Ollama catalog entry.
+ * @param allowContinuation - Permit a bounded continuation after a length stop.
+ * @param thinking - Configured default reasoning preference.
+ * @param harnessMinimum - Minimum context required by the fitted harness request.
+ * @param adaptiveOutput - Use remaining admitted context for the output budget.
  * @returns Validated native Ollama chat request honoring the selected thinking mode.
  */
 export function toNativeOllamaChat(
@@ -396,7 +400,11 @@ export function toNativeOllamaChat(
   }
 }
 
-/** Normalize an unambiguous scalar search query without changing its contents. */
+/** Normalize an unambiguous scalar search query without changing its contents.
+ * @param name - Name of the requested tool, if available.
+ * @param raw - Original tool arguments.
+ * @returns Arguments with the search query normalized when applicable.
+ */
 export function normalizeLocalToolArguments(name: string | undefined, raw: unknown): unknown {
   const args = record(raw)
   if (name !== 'web_search' || args === undefined || typeof args['queries'] !== 'string' || args['queries'].trim() === '') return raw
@@ -418,6 +426,10 @@ function openAiTools(calls: NativeToolCall[]): Array<Record<string, unknown>> {
 /** Most recent completed native pass, containing numeric timings only. */
 const nativeMetrics = new Map<string, Record<string, number>>()
 
+/** Read the most recent numeric inference measurements for a model.
+ * @param model - Exact Ollama model tag.
+ * @returns A copy of the latest measurements, if available.
+ */
 export function getNativeLocalMetrics(model: string): Record<string, number> | undefined {
   const metrics = nativeMetrics.get(model)
   return metrics === undefined ? undefined : { ...metrics }
