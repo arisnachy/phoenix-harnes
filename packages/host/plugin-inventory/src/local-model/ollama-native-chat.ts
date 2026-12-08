@@ -229,6 +229,7 @@ export function toNativeOllamaChat(
   allowContinuation = false,
   thinking: LocalThinking = false,
   harnessMinimum = 0,
+  adaptiveOutput = false,
 ): NativeBridgeRequest {
   if (raw === undefined || model.backend !== 'ollama') {
     throw new NativeOllamaChatError('Modelo local incompatible.', 400, 'invalid_model')
@@ -317,7 +318,7 @@ export function toNativeOllamaChat(
     ? offeredTools
     : undefined
   const requested = request['max_tokens'] ?? request['max_completion_tokens']
-  const outputTokens = typeof requested === 'number' && Number.isFinite(requested) && requested > 0
+  const planningOutput = typeof requested === 'number' && Number.isFinite(requested) && requested > 0
     ? Math.min(model.maxTokens, Math.floor(requested))
     : model.maxTokens
   // Carry the fitted request minimum and the admitted model preference through to Ollama.
@@ -328,7 +329,8 @@ export function toNativeOllamaChat(
   const promptChars = JSON.stringify(textMessages).length + (nativeTools === undefined ? 0 : JSON.stringify(nativeTools).length)
     + (format === undefined ? 0 : JSON.stringify(format).length)
   const framingReserve = Math.min(4_096, Math.floor(model.contextWindow / 8))
-  const nativeMinimum = estimateNativePromptTokens(model.ollamaModel, promptChars) + outputTokens + framingReserve + imageBudget.count * VISION_TOKEN_RESERVE
+  const promptReserve = estimateNativePromptTokens(model.ollamaModel, promptChars) + framingReserve + imageBudget.count * VISION_TOKEN_RESERVE
+  const nativeMinimum = promptReserve + planningOutput
   const requiredTokens = Math.max(nativeMinimum, Number.isSafeInteger(harnessMinimum) && harnessMinimum > 0 ? harnessMinimum : 0)
   if (requiredTokens > model.contextWindow) {
     throw new NativeOllamaChatError(
@@ -337,6 +339,12 @@ export function toNativeOllamaChat(
     )
   }
   const resourcePlan = planLocalOllamaResources(model, requiredTokens, freemem(), totalmem())
+  // Automatic generation uses the remaining admitted physical context, not
+  // the provisional reply reserve. EOS still ends short replies naturally.
+  // Explicit client caps keep their existing meaning.
+  const outputTokens = adaptiveOutput
+    ? Math.max(1, resourcePlan.contextTokens - promptReserve)
+    : planningOutput
   const options: Record<string, unknown> = {
     num_ctx: resourcePlan.contextTokens,
     ...mappedOllamaRunnerOptions(model.ollamaModel),
@@ -352,7 +360,9 @@ export function toNativeOllamaChat(
   return {
     model: model.ollamaModel,
     stream,
-    allowContinuation: allowContinuation && responseFormat === undefined && imageBudget.count === 0,
+    // The adaptive pass can already consume its full window. Never blindly
+    // append a second full-window pass to the completed first pass.
+    allowContinuation: !adaptiveOutput && allowContinuation && responseFormat === undefined && imageBudget.count === 0,
     // Do not contaminate the text tokenizer calibration with visual tokens.
     promptChars: imageBudget.count === 0 ? promptChars : 0,
     ...(toolFallback === undefined ? {} : { toolFallback }),
