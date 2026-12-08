@@ -173,6 +173,14 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
   const dynamic = new Set([
     'agent-loop:first-pass-quality', 'tools:local-public-navigation',
     'phoenix:local-capability-overview', 'tools:sdk',
+    // These built-in protocols vary with the offered tool domain or with the
+    // compact/full presentation. Keep their current text, but place it after
+    // invariant scoped instructions so a tool transition need not invalidate
+    // the entire leading prefix. Custom policy and identity remain untouched.
+    'team:policy', 'hardness:operating-protocol', 'hardness:reality-operating-protocol',
+    'hardness:connector-operating-protocol', 'hardness:assistant-mail-protocol',
+    'hardness:proactivity-protocol', 'hardness:wake-protocol',
+    'hardness:human-presence-protocol', 'hardness:capability-operating-protocol',
     ...LOCAL_GUIDANCE_DOMAINS.flatMap(domain => domain.sections),
   ])
   const stable = assembly.sections.filter(section => !dynamic.has(section.name))
