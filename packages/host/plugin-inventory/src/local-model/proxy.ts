@@ -559,6 +559,12 @@ async function forward(
         if (current.phase !== 'running') {
           throw new NativeOllamaChatError('Phoenix Local ya no está ejecutándose.', 503, 'phoenix_local_not_running')
         }
+        if (current.selectedModelId !== selected.id) {
+          throw new NativeOllamaChatError('Phoenix Local cambió de modelo.', 409, 'phoenix_local_model_mismatch')
+        }
+        if (current.baseUrl !== undefined && current.baseUrl !== backendBaseUrl) {
+          throw new NativeOllamaChatError('El motor local cambió de endpoint.', 503, 'phoenix_local_endpoint_changed')
+        }
         admission?.assertMemoryAvailable()
         return fetchPinnedLocal(new URL('/api/chat', backendBaseUrl), {
           method: 'POST',

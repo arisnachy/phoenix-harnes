@@ -1068,6 +1068,8 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     { stream: false, interruption: 'memory' }, { stream: true, interruption: 'memory' },
     { stream: false, interruption: 'disabled' }, { stream: true, interruption: 'disabled' },
     { stream: false, interruption: 'stopped' }, { stream: true, interruption: 'stopped' },
+    { stream: false, interruption: 'endpoint' }, { stream: true, interruption: 'endpoint' },
+    { stream: false, interruption: 'selection' }, { stream: true, interruption: 'selection' },
   ])('keeps verified output before optional continuation ($interruption, stream: $stream)', async ({ stream, interruption }) => {
     let freeBytes = 1_000_000
     const queue = createInferenceAdmission({
@@ -1076,13 +1078,13 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     })
     const admit = vi.spyOn(localInferenceAdmission, 'acquire').mockImplementation(request => queue.acquire(request))
     let calls = 0
-    let stopped = false
+    let changed = false
     try {
       const ollama = await serve(async (request, response) => {
         await captureRequest(request)
         calls++
         if (interruption === 'memory') freeBytes = 1
-        else stopped = true
+        else changed = true
         const chunk = {
           message: { role: 'assistant', content: calls === 1 ? 'Primera parte.' : 'No debió enviarse.' },
           done: true, done_reason: calls === 1 ? 'length' : 'stop',
@@ -1091,10 +1093,20 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
         response.end(JSON.stringify(chunk) + (stream ? '\n' : ''))
       })
-      const runtime = manager(`http://127.0.0.1:${port(ollama)}/v1`)
-      const initial = runtime.snapshot()
-      runtime.snapshot = () => stopped
-        ? { ...initial, mode: interruption === 'disabled' ? 'off' : 'on-demand', phase: 'ready' } : initial
+      let replacementCalls = 0
+      const replacement = await serve((_request, response) => {
+        replacementCalls++
+        response.end()
+      })
+      const baseUrl = `http://127.0.0.1:${port(ollama)}/v1`
+      const runtime = manager(baseUrl)
+      const initial = { ...runtime.snapshot(), baseUrl }
+      runtime.snapshot = () => {
+        if (!changed) return initial
+        if (interruption === 'endpoint') return { ...initial, baseUrl: `http://127.0.0.1:${port(replacement)}/v1` }
+        if (interruption === 'selection') return { ...initial, selectedModelId: 'gemma-4-e2b-it-q4-0' }
+        return { ...initial, mode: interruption === 'disabled' ? 'off' : 'on-demand', phase: 'ready' }
+      }
       const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0, ollamaDeadlineMs: 2_000 })
       servers.push(proxy)
       const result = await fetch(route(proxy), {
@@ -1106,6 +1118,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       expect(result.status).toBe(200)
       const output = await result.text()
       expect(calls).toBe(1)
+      expect(replacementCalls).toBe(0)
       expect(output).toContain('Primera parte.')
       expect(output).toContain('"finish_reason":"length"')
       expect(output).toContain('"completion_tokens":768')
