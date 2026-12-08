@@ -5,7 +5,7 @@ description: Adaptive Elephant-Goldfish planning and independent review for nont
 
 # PHOENIX Adaptive EGM
 
-Native adaptation inspired by [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model) (Apache-2.0 upstream). This is a PHOENIX-authored workflow, not the upstream plugin. Kira remains the lead (Elephant); fresh specialists are Goldfish. HARDNESS owns workflow, mission budgets and verification; ORION retains routing and resource admission; Finix may track an already authorized persistent mission. Do not create parallel orchestrators.
+Native adaptation inspired by [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model) (Apache-2.0 upstream). This is a PHOENIX-authored workflow, not the upstream plugin. Kira remains the lead (Elephant); fresh specialists are Goldfish. HARDNESS owns workflow, mission budgets and verification; the selected provider and its existing runtime own routing and resource admission; Finix may track an already authorized persistent mission. Do not create parallel orchestrators.
 
 ## Intake and drafting
 - Preserve the original request, explicit constraints, authorization and acceptance criteria; improve clarity without expanding scope.
@@ -16,7 +16,7 @@ Native adaptation inspired by [Elephant-Goldfish Model](https://github.com/googl
 - FAST: zero additional reviewer calls for trivial work; one focused fresh review for explicit review or a material issue when budget permits.
 - STANDARD: one or two fresh reviewers for nontrivial design; cover comprehension and implementation feasibility.
 - DEEP: up to three fresh reviewers in a wave (or fewer according to HARDNESS budget); cover scope/alternatives, comprehension, design critique, scope recheck and implementation readiness, combining lenses when capacity is limited.
-- These are upper bounds, not quotas. Use the current provider budget, context window and RAM/VRAM signals where available. Serialize reviews on constrained local inference; never load extra models merely to simulate a team. No provider switch without respecting selection and permissions.
+- These are upper bounds, not quotas. Use the current provider budget, context window and RAM/VRAM signals where available. Serialize reviews on constrained local inference or when capacity signals are unavailable; never load extra models merely to simulate a team. No provider switch without respecting selection and permissions.
 
 ## Dispatch
 Check actual tool registration and fresh provider support. Use spawn_teammate with context: fresh and a unique name, or an existing explicitly fresh subagent route with equivalent evidence. Do not use fork. Do not fake independent review if no fresh route works.
