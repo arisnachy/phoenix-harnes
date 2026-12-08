@@ -13,6 +13,8 @@ import type {} from '@phoenix-ai/dsh-client-locale/client'
 import type {} from '@phoenix-ai/dsh-api-remotes/client'
 import type { ModelsSectionInjected } from './ModelsSection.tsx'
 import { ModelsSection } from './ModelsSection.tsx'
+import { HardwarePanel } from './HardwarePanel.tsx'
+import type { HardwareInventorySnapshot } from './hardware-types.ts'
 import { ModelsWithLocalSection } from './ModelsWithLocalSection.tsx'
 import type { ModelsWithLocalSectionInjected } from './ModelsWithLocalSection.tsx'
 import { CliAccountsSection } from './CliAccountsSection.tsx'
@@ -263,6 +265,7 @@ type StrataOperation = 'bootstrap' | 'check' | 'update'
 interface StrataJob { readonly phase: 'idle' | 'running' | 'success' | 'error'; readonly action?: StrataOperation; readonly message?: string }
 
 type PluginInventoryLocalRemote = {
+  hardwareState(): Promise<PluginInventoryRemoteResult<HardwareInventorySnapshot>>
   strataMaintenance(request: { action: StrataOperation }): Promise<PluginInventoryRemoteResult<StrataJob>>
   strataMaintenanceState(): Promise<PluginInventoryRemoteResult<StrataJob>>
   searchLocalModelLibrary(request: LocalLibraryRequest): Promise<PluginInventoryRemoteResult<LocalLibrarySnapshot>>
@@ -462,6 +465,7 @@ export function apply(ctx: ClientContext): void {
   const localT = ctx.locale.bind(LOCAL_NS) as ModelsWithLocalSectionInjected['localT']
   const connectorT = ctx.locale.bind(CONNECTORS_NS) as ConnectorsSettingsSectionProps['connectorT']
   const localModel = localModelClient(ctx)
+  const readHardware = async () => unwrapPluginInventory('hardwareState', await pluginInventoryLocalRemote(ctx).hardwareState())
   const mcpRegistry = mcpRegistryClient(ctx)
   const telegram = telegramBotClient(ctx)
   const oddsApi = theOddsApiClient(ctx)
@@ -618,6 +622,13 @@ export function apply(ctx: ClientContext): void {
     label: () => localT('nav'),
     inject: localInjected,
   }, ModelsWithLocalSection))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'hardware',
+    order: 30,
+    label: () => localT('hardwareNav'),
+    inject: () => ({ readHardware, readRuntime: localModel.state, t: localT }),
+  }, HardwarePanel))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
     id: 'agents-cli',
