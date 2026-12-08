@@ -177,6 +177,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(sse).toContain('¡Hola!')
     expect(sse).toContain('data: [DONE]')
     expect(sse).toContain('"completion_tokens":5')
+    expect(sse).toContain('"prompt_tokens_details":{"cached_tokens":12}')
     expect(path).toBe('/api/chat')
     expect(forwarded).toMatchObject({
       model: 'qwen3.5:2b-q4_K_M',
@@ -212,6 +213,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         done: true,
         done_reason: 'stop',
         prompt_eval_count: 21,
+        prompt_eval_cached_count: 16,
         eval_count: 4,
       }))
     })
@@ -230,7 +232,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(data).toMatchObject({
       object: 'chat.completion',
       choices: [{ message: { content: 'Hola.' }, finish_reason: 'stop' }],
-      usage: { prompt_tokens: 21, completion_tokens: 4 },
+      usage: { prompt_tokens: 21, completion_tokens: 4, prompt_tokens_details: { cached_tokens: 16 } },
     })
   })
 
@@ -494,6 +496,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         done: true,
         done_reason: first ? 'length' : 'stop',
         prompt_eval_count: first ? 20 : 30,
+        prompt_eval_cached_count: first ? 10 : 25,
         eval_count: first ? 768 : 12,
       }) + '\n')
     })
@@ -519,6 +522,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(sse).not.toContain('"finish_reason":"length"')
     expect(sse).toContain('"completion_tokens":780')
     expect(sse).toContain('"prompt_tokens":50')
+    expect(sse).toContain('"prompt_tokens_details":{"cached_tokens":35}')
     expect(requests).toHaveLength(2)
     expect(requests[0]).toMatchObject({ think: false, options: { num_predict: 768 } })
     expect(requests[1]).toMatchObject({
