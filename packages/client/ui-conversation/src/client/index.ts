@@ -36,7 +36,8 @@ export type {
 export type {
   ChatFileMentions, ChatNodeOwnerProps, ChatNodeViewProps,
   ChatStore, ChatViewInjected, ChatViewSlotProps, CommandRowOwnerProps, CommandRowProps, ComposerBarInjected,
-  ComposerAttachment, ComposerAttachmentsOwnerProps, ComposerAttachmentsProps, ComposerCaptureProps, ComposerChainProps, ConversationInjected,
+  ComposerAttachment, ComposerAttachmentsOwnerProps, ComposerAttachmentsProps, ComposerCaptureProps,
+  ComposerChainProps, ConversationInjected,
   ConversationHeaderLineageOwnerProps, ConversationSessionHeaderInjected, ConversationSessionInjected,
   ConversationSlotProps, ConvViewOwnerProps,
   ConvViewProps, DetailsInjected, DetailsSlotProps, DetailsToolOwnerProps, EmptyWorkspaceOwnerProps, HeroBrandMarkOwnerProps,
@@ -46,6 +47,12 @@ export type {
 
 declare module '@phoenix-ai/cordis' {
   interface Events {
+    /**
+     * Let a team plugin handle an explicitly addressed composer message before ordinary submission.
+     * @mode bail
+     * @param request - Target session, submitted text, attachment presence and cancellation signal.
+     * @returns A handled submission outcome, or undefined to continue ordinary routing.
+     */
     'conversation/addressed-submit'(request: { sessionId: import('@phoenix-ai/dsh-client-runtime/client').SessionId; text: string; hasImages: boolean; signal: AbortSignal }): Promise<import('@phoenix-ai/dsh-client-ui-input-trigger/client').SubmitOutcome | undefined> | undefined
   }
   interface Context {

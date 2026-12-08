@@ -20,7 +20,10 @@ export interface WorkspaceOccupancy {
 export interface ILayout {
   /** Toggle the sidebar panel. */
   toggleSidebar(): void
-  /** Contextual focus borrows the navigation rail, subject to manual overrides. */
+  /**
+   * Contextual focus borrows the navigation rail, subject to manual overrides.
+   * @param active - Whether contextual focus currently requests the rail.
+   */
   setSidebarFocus(active: boolean): void
   /** Open the details/right-side panel. */
   openDetails(): void
@@ -32,11 +35,19 @@ export interface ILayout {
    * temporary sidebar/details snapshot and exact restoration.
    * @param occupant - Stable visual-workspace owner name.
    * @param active - Whether that owner currently needs the visual rail.
+   * @param side - Optional preferred dock side.
    */
   setWorkspaceOccupant(occupant: WorkspaceOccupant, active: boolean, side?: WorkspaceSide): void
-  /** Read the current visual-workspace occupancy snapshot. */
+  /**
+   * Read the current visual-workspace occupancy snapshot.
+   * @returns The current shared workspace occupants.
+   */
   getWorkspaceOccupancy(): WorkspaceOccupancy
-  /** Subscribe to visual-workspace occupancy changes. */
+  /**
+   * Subscribe to visual-workspace occupancy changes.
+   * @param listener - Callback invoked after occupancy changes.
+   * @returns Disposer for the subscription.
+   */
   subscribeWorkspaceOccupancy(listener: () => void): () => void
 }
 

@@ -475,6 +475,30 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     )
   })
 
+  it('validates a cross-face re-export resolved to the manifest declaration', () => {
+    const root = copyFixture('typert-built-reexport-')
+    const host = join(root, 'packages/host')
+    const manifest = join(host, 'package.json')
+    const config = join(root, 'tsconfig.base.json')
+    const declaration = 'export interface BuiltReceipt { readonly accepted: boolean }\n'
+    mkdirSync(join(host, 'lib/types'), { recursive: true })
+    writeFileSync(join(host, 'lib/types/built.d.ts'), declaration)
+    writeFileSync(join(host, 'src/built.ts'), declaration)
+    writeFileSync(manifest, readFileSync(manifest, 'utf8').replace(
+      '"./typert":', '"./built": { "types": "./lib/types/built.d.ts" }, "./typert":',
+    ))
+    writeFileSync(config, readFileSync(config, 'utf8').replace(
+      '"@fixture/host/*":', '"@fixture/host/built": ["./packages/host/lib/types/built.d.ts"], "@fixture/host/*":',
+    ))
+    const client = join(root, 'packages/client/src/index.ts')
+    writeFileSync(client, readFileSync(client, 'utf8') + "\nexport type { BuiltReceipt } from '@fixture/host/built'\n")
+    const model = new WorkspaceAnalyzer({ root, faces: ['client'] }).analyze()
+    expect(model.crossFaceLinks).toContainEqual({
+      fromFace: 'client', fromPackage: '@fixture/client', toFace: 'host',
+      toPackage: '@fixture/host', subpath: './built', name: 'BuiltReceipt',
+    })
+  })
+
   it('rejects cross-face namespace re-exports until the model has a namespace target', () => {
     const root = copyFixture('typert-namespace-reexport-')
     const sourcePath = join(root, 'packages/client', 'src/index.ts')

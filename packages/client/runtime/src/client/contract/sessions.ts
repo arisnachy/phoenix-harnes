@@ -163,7 +163,11 @@ export interface ISessions {
    * @throws when the fork fails, or when a requested child-title rename fails after creation.
    */
   fork(opts: { sessionId: SessionId; atSeq?: number; increaseTitle?: boolean }): Promise<SessionId>
-  /** Physically remove a cold session and refresh the list projection. */
+  /**
+   * Physically remove a cold session and refresh the list projection.
+   * @param sessionId - Exact identity of the cold session.
+   * @returns The Host deletion result; a successful result confirms deletion.
+   */
   delete(sessionId: SessionId): Promise<RpcResult<{ deleted: true }>>
   /**
    * Register a per-session standard-props provider (hooks become `use<Name>`

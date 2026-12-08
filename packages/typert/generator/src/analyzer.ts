@@ -2453,11 +2453,19 @@ class FaceAnalyzer {
     const target = packageExportTargets(registration.manifest)
       .find(([subpath]) => subpath === module.subpath)?.[1]
     if (target === undefined) return undefined
-    const sourceFile = this.sourceFiles.get(realPath(sourcePathForExport(registration.root, target))) as ts.SourceFile
-    const moduleSymbol = this.checker.getSymbolAtLocation(sourceFile) as ts.Symbol
-    const exported = this.checker.getExportsOfModule(moduleSymbol)
-      .find(candidate => candidate.name === requestedName && this.resolveSymbol(candidate) === symbol)
-    return exported?.name
+    // An opposite-face project can resolve the manifest's published declaration
+    // rather than importing its implementation into the current program.
+    const paths = new Set([sourcePathForExport(registration.root, target), resolve(registration.root, target)])
+    for (const path of paths) {
+      const sourceFile = this.sourceFiles.get(realPath(path))
+      if (sourceFile === undefined) continue
+      const moduleSymbol = this.checker.getSymbolAtLocation(sourceFile)
+      if (moduleSymbol === undefined) continue
+      const exported = this.checker.getExportsOfModule(moduleSymbol)
+        .find(candidate => candidate.name === requestedName && this.resolveSymbol(candidate) === symbol)
+      if (exported !== undefined) return exported.name
+    }
+    return undefined
   }
 
   private symbolAtType(node: ts.TypeNode): ts.Symbol | undefined {

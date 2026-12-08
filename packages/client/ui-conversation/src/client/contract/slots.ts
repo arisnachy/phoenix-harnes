@@ -401,9 +401,17 @@ export interface ChatWorkspaceFileMentionOwner {
  * surface off; the prose renders inert code.
  */
 export interface ChatFileMentions {
-  /** Mention vocabulary for the closing message's produced files. */
+  /**
+   * Mention vocabulary for the closing message's produced files.
+   * @param owner - The owner of the closing turn.
+   * @returns Mentions for produced files when available.
+   */
   forClosing(owner: TurnTailOwnerProps): MarkdownFileMentions | undefined
-  /** Mention vocabulary for explicit paths inside the current workspace. */
+  /**
+   * Mention vocabulary for explicit paths inside the current workspace.
+   * @param owner - The chat owner whose workspace supplies the paths.
+   * @returns Explicit workspace path mentions when available.
+   */
   forWorkspace(owner: ChatWorkspaceFileMentionOwner): MarkdownFileMentions | undefined
 }
 

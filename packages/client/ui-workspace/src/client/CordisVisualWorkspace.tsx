@@ -16,13 +16,23 @@ export type CordisVisualContent = (
 
 /** Public client service used by Phoenix plugins to drive the Cordis visual workspace. */
 export interface ICordisVisualWorkspace {
-  /** Show or replace the current visual surface. */
+  /**
+   * Show or replace the current visual surface.
+   * @param content - The workspace content and optional dock preference.
+   */
   show(content: CordisVisualContent): void
   /** Close the Cordis surface and restore the shell geometry borrowed by Cordis. */
   close(): void
-  /** Read the current surface. */
+  /**
+   * Read the current surface.
+   * @returns The visible surface, or null when closed.
+   */
   getSnapshot(): CordisVisualContent | null
-  /** Subscribe to surface changes. */
+  /**
+   * Subscribe to surface changes.
+   * @param listener - Callback notified when the surface changes.
+   * @returns Disposer for the subscription.
+   */
   subscribe(listener: () => void): () => void
 }
 
