@@ -490,7 +490,7 @@ async function warmOllamaContext(
       if (!monitorCommit || commitPending || pressure.signal.aborted || Date.now() - lastCommitSample < 1500) return
       commitPending = true
       lastCommitSample = Date.now()
-      void windowsCommitHeadroom(attemptSignal).then(headroom => {
+      void windowsCommitHeadroom(attemptSignal).then((headroom) => {
         if (!finished && (headroom ?? 0) < 2 * GiB) pressure.abort()
       }, () => {
         if (!finished) pressure.abort()
@@ -752,7 +752,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
         const first = randomBytes(4).toString('hex')
         const last = randomBytes(4).toString('hex')
         const records = Array.from({ length: 180 }, (_, i) =>
-          'Record ' + i + ' : value ' + (i * 137 + 731) + ', reference ' + (i * 83 + 419) + '.')
+          `Record ${String(i)} : value ${String(i * 137 + 731)}, reference ${String(i * 83 + 419)}.`)
         const withTool = model.capabilities?.includes('tools') === true
         const task = withTool
           ? 'Call calibration_recall with query containing the FIRST CODE, one space, and the LAST CODE. Do not call other tools.'
