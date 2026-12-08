@@ -12,10 +12,10 @@ function fixedIds(...ids: string[]) {
 }
 
 describe('HARDNESS ProactivityEngine', () => {
-  it.each([false, true])('cancels active Finix work and ignores its late outcome (rejected: %s)', async rejected => {
+  it.each([false, true])('cancels active Finix work and ignores its late outcome (rejected: %s)', async (rejected) => {
     const store = new MemoryProactivityStore()
     const started = Promise.withResolvers<ProactivityExecution>()
-    const stopped = Promise.withResolvers<void>()
+    const stopped = Promise.withResolvers<undefined>()
     const execute = vi.fn(async (input: ProactivityExecution) => {
       started.resolve(input)
       await stopped.promise
@@ -34,7 +34,7 @@ describe('HARDNESS ProactivityEngine', () => {
       expect(await engine.cancel(task.id)).toMatchObject({ status: 'cancelled' })
       expect(execution.signal?.aborted).toBe(true)
     } finally {
-      stopped.resolve()
+      stopped.resolve(undefined)
       await pending
     }
     expect(await engine.get(task.id)).toMatchObject({ status: 'cancelled', history: [] })
@@ -353,6 +353,32 @@ describe('HARDNESS ProactivityEngine', () => {
     expect(await recovered.get(task.id)).toMatchObject({
       status: 'completed', history: [{ phase: 'prepare', status: 'completed' }, { phase: 'deliver', status: 'completed' }],
     })
+  })
+
+  it('does not wake a prepared Finix handoff before its delivery is due', async () => {
+    const store = new MemoryProactivityStore()
+    const runAt = '2026-09-10T12:00:00.000Z'
+    const preparation = new Date('2026-09-10T11:59:30.000Z')
+    const origin = 'kira-preparation-fixture'
+    const execute = vi.fn(async (_input: ProactivityExecution) => ({ summary: 'Synthetic result' }))
+    const engine = new ProactivityEngine(store, { execute }, { id: fixedIds('finix-prepared-wake') })
+    const task = await engine.create({
+      title: 'Finix prepared report', instruction: 'Deliver prepared fixture.', runAt,
+      createdBy: 'user', executionPolicy: 'companion-local', targetAgentId: origin, delivery: 'work',
+      preparationInstruction: 'Prepare local fixture.', prepareLeadMs: 60_000,
+    })
+    expect(engine.hasDueTargetedFinixWork(origin, preparation.getTime())).toBe(true)
+    expect(engine.hasDueTargetedFinixWork('other-fixture', preparation.getTime())).toBe(false)
+    await engine.runDue(preparation)
+    expect(execute.mock.calls.map(([input]) => input.phase)).toEqual(['prepare'])
+
+    const restarted = new ProactivityEngine(store, { execute })
+    expect(await restarted.get(task.id)).toMatchObject({ status: 'scheduled', nextRunAt: runAt })
+    expect(restarted.hasDueTargetedFinixWork(origin, preparation.getTime())).toBe(false)
+    expect(restarted.hasDueTargetedFinixWork(origin, Date.parse(runAt))).toBe(true)
+    await restarted.runDue(new Date(runAt))
+    expect(execute.mock.calls.map(([input]) => input.phase)).toEqual(['prepare', 'deliver'])
+    expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({ preparationResult: 'Synthetic result' }))
   })
 
   it('keeps surprise details out of ordinary listings until reveal time', async () => {

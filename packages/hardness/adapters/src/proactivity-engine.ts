@@ -940,10 +940,16 @@ export class ProactivityEngine {
    * @returns Whether a coalesced wake can advance pending Finix work.
    */
   hasDueTargetedFinixWork(targetAgentId: string, nowMs = Date.now()): boolean {
-    return this.state?.tasks.some(task => task.executionPolicy === 'companion-local'
-      && task.targetAgentId === targetAgentId && task.finixRequestText === undefined
-      && (task.status === 'scheduled' || task.status === 'running')
-      && Date.parse(task.nextRunAt) - (task.prepareLeadMs ?? 0) <= nowMs) ?? false
+    return this.state?.tasks.some((task) => {
+      if (task.executionPolicy !== 'companion-local' || task.targetAgentId !== targetAgentId
+        || task.finixRequestText !== undefined
+        || (task.status !== 'scheduled' && task.status !== 'running')) return false
+      const dueAt = Date.parse(task.nextRunAt)
+      if (dueAt <= nowMs) return true
+      // An already prepared occurrence has no work until delivery is due.
+      return task.preparationInstruction !== undefined && task.prepareLeadMs !== undefined
+        && dueAt - task.prepareLeadMs <= nowMs && !hasCompleted(task, 'prepare', task.nextRunAt)
+    }) ?? false
   }
 
   private async setStatus(id: string, status: 'paused' | 'cancelled' | 'scheduled'): Promise<ProactivityTask> {
