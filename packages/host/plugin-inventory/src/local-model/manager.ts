@@ -61,7 +61,7 @@ export interface LocalModelRuntimeManagerDependencies {
     minimum?: number): Promise<OllamaDiscoveredModel | undefined>
   /** Enable the idle calibration scan in the production runtime. */
   automaticContextCalibration?: boolean
-  contextCalibrationKey?(tag: string): Promise<string | undefined>
+  contextCalibrationKey?(tag: string, signal?: AbortSignal): Promise<string | undefined>
   calibrateOllamaContext?(model: LocalModelCatalogEntry, key: string, signal: AbortSignal): Promise<LocalContextCalibration | undefined>
   calibrateOllamaTools?(model: LocalModelCatalogEntry, profile: LocalContextCalibration, signal: AbortSignal): Promise<LocalToolCalibration>
   enableStrata?: boolean
@@ -119,7 +119,7 @@ export interface LocalModelRuntimeManager {
   refreshThinking(): Promise<LocalModelRuntimeSnapshot>
   refreshCatalog(): Promise<LocalModelRuntimeSnapshot>
   /** Refresh capacity for the selected Ollama model without starting it. */
-  refreshSelectedOllamaContext(): Promise<void>
+  refreshSelectedOllamaContext(signal?: AbortSignal): Promise<void>
   negotiateOllamaContext?(modelId: string, minimum: number, signal: AbortSignal): Promise<LocalContextNegotiation | void>
   deleteOllamaModel(modelId: string): Promise<LocalModelRuntimeSnapshot>
   setThinking(thinking: LocalThinking): Promise<LocalModelRuntimeSnapshot>
@@ -260,7 +260,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
       maxTokens: Math.min(model.maxTokens, Math.max(256, Math.floor(contextWindow / 4))) }
   }
 
-  async refreshSelectedOllamaContext(): Promise<void> {
+  async refreshSelectedOllamaContext(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
     if (this.dependencies.inspectOllamaModel === undefined) return
     const selectedId = this.persistent.selectedModelId
     const selected = getLocalModel(selectedId)
@@ -269,13 +270,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
         ? selectedId.slice('ollama:'.length) : undefined
     if (tag === undefined || !validOllamaTag(tag)) return
     const observed = await this.dependencies.inspectOllamaModel(tag, selected?.sizeBytes ?? 0)
+    signal?.throwIfAborted()
     if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== selectedId
       || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)) return
     registerOllamaCandidate(tag, observed)
     // Cheap fingerprint checks never execute a calibration inside a chat turn.
     if (this.persistent.contextCalibrations?.[selectedId] !== undefined && this.dependencies.contextCalibrationKey !== undefined
       && (this.activeCalibration?.modelId !== selectedId || Date.now() - this.lastCalibrationIdentityCheck > 30_000)) {
-      const key = await this.dependencies.contextCalibrationKey(tag).catch(() => undefined)
+      const key = await this.dependencies.contextCalibrationKey(tag, signal).catch(() => undefined)
+      signal?.throwIfAborted()
       if (this.persistent.selectedModelId === selectedId) {
         this.activeCalibration = key === undefined ? undefined : { modelId: selectedId, key }
         if (key !== undefined) this.lastCalibrationIdentityCheck = Date.now()
@@ -389,7 +392,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (!force) this.automaticCalibrationDone = settled.promise
     try {
       this.publish(this.current)
-      if (selected) await this.refreshSelectedOllamaContext()
+      if (selected) await this.refreshSelectedOllamaContext(controller.signal)
       else {
         const observed = await this.dependencies.inspectOllamaModel?.(model.ollamaModel, model.sizeBytes)
         if (observed !== undefined && comparableOllamaTag(observed.tag) === comparableOllamaTag(model.ollamaModel)) {
@@ -416,7 +419,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
           && this.persistent.selectedModelId === selectedId
           && this.persistent.installedModelIds.includes(modelId)
           && profile.key === key
-          && await keyFor(actual.ollamaModel) === key && !controller.signal.aborted) {
+          && await keyFor(actual.ollamaModel, controller.signal) === key && !controller.signal.aborted) {
           // Save context independently; older profiles migrate without re-probing allocation.
           const toolProbe = selected && profile.safeContext > 0 && profile.stopReason !== 'other-resident'
             ? this.dependencies.calibrateOllamaTools : undefined
@@ -439,14 +442,14 @@ class RuntimeManager implements LocalModelRuntimeManager {
             const tools = await toolProbe(actual, profile, controller.signal)
             if (isToolCalibration(tools)
               && !controller.signal.aborted
-              && await keyFor(actual.ollamaModel) === key
+              && await keyFor(actual.ollamaModel, controller.signal) === key
               && !controller.signal.aborted) {
               await this.savePersistent({
                 ...this.persistent,
                 contextCalibrations: { ...this.persistent.contextCalibrations, [modelId]: { ...retained, tools } } })
             }
           }
-          if (selected) await this.refreshSelectedOllamaContext()
+          if (selected && !controller.signal.aborted) await this.refreshSelectedOllamaContext(controller.signal)
         } else if (force && !controller.signal.aborted) {
           throw new LocalModelRuntimeFault('context-calibration-unavailable', 'El motor no pudo comprobar el contexto en este momento.')
         }
@@ -1224,8 +1227,18 @@ class RuntimeManager implements LocalModelRuntimeManager {
     const finished = this.automaticCalibrationDone
     if (finished === undefined) return
     this.contextCalibrationController?.abort()
-    await finished
-    signal.throwIfAborted()
+    // Cancel the waiting request immediately, but never release the benchmark's
+    // actual inference exclusion before its cleanup settles.
+    const cancelled = Promise.withResolvers<never>()
+    const onAbort = (): void => cancelled.reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      if (signal.aborted) onAbort()
+      await Promise.race([finished, cancelled.promise])
+      signal.throwIfAborted()
+    } finally {
+      signal.removeEventListener('abort', onAbort)
+    }
   }
 
   acquireInference(modelId: string): () => void {
