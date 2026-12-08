@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
@@ -72,5 +72,21 @@ describe('cold memory recovery cooldown', () => {
     expect(canRetryColdMemory(7.51 * GiB, 8.6 * GiB, 1000, 2000)).toBe(true)
     expect(canRetryColdMemory(7.51 * GiB, 7.6 * GiB, 1000, 121000)).toBe(true)
     expect(canRetryColdMemory(7.51 * GiB, NaN, 1000, 121000)).toBe(false)
+  })
+})
+
+describe('Lightning opt-in Bonsai CPU profile', () => {
+  it('keeps defaults unless selected and scopes the measured profile to the exact model', () => {
+    try {
+      vi.stubEnv('PHOENIX_OLLAMA_BONSAI_CPU_PROFILE', '0')
+      expect(mappedOllamaRunnerOptions('bonsai-2:4b')).toEqual({})
+      vi.stubEnv('PHOENIX_OLLAMA_BONSAI_CPU_PROFILE', '1')
+      expect(mappedOllamaRunnerOptions('bonsai-2:4b')).toEqual({ num_batch: 64, num_thread: 8 })
+      expect(mappedOllamaRunnerOptions('bonsai-2:4b')).toEqual({ num_batch: 64, num_thread: 8 })
+      expect(mappedOllamaRunnerOptions('qwen3.5:2b')).toEqual({})
+      expect(mappedOllamaRunnerOptions('bonsai-2:4b', true)).toEqual({ use_mmap: true, num_batch: 16 })
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })
