@@ -37,8 +37,11 @@ export function planLocalOllamaResources(
   // later request needs it. On a constrained host, an oversized CPU allocation
   // can consume the reserve even when only a short conversation is active.
   const interactiveMinimum = Math.max(minimum, Math.min(ceiling, 12_288))
+  // Moderate pressure alone is not a reason to discard a usable warm KV cache.
+  // In particular, a large tool result followed by a short chat must not
+  // trigger a physical context shrink unless the host reserve is threatened.
   const recoverOversizedCpu = reuse && model.residentVramBytes === 0
-    && Number.isFinite(freeRamBytes) && free >= GiB && moderate
+    && Number.isFinite(freeRamBytes) && free >= GiB && pressure
     && resident >= 65_536 && interactiveMinimum <= resident / 4
   const constrainedCold = !hasResident && total > 0 && total <= 16 * GiB && free < 8 * GiB
   return {
