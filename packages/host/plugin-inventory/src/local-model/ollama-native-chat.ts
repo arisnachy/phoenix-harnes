@@ -665,12 +665,15 @@ export async function relayNativeOllamaChat(
         // Keep the first truthful length stop if the optional follow-up fails.
       }
     }
-    const result = nativeOllamaCompletion(raw, request.model, offered)
+    const result = JSON.stringify(nativeOllamaCompletion(raw, request.model, offered))
     signal?.throwIfAborted()
-    observeNativeMetrics(request.model, initial, undefined, undefined, gatewayTimings)
     downstream.statusCode = 200
     downstream.setHeader('content-type', 'application/json; charset=utf-8')
-    downstream.end(JSON.stringify(result))
+    // A JSON response only becomes visible as a whole. Its delivery is
+    // observable here, but the backend's first generated token is not.
+    const deliveredMs = performance.now() - upstreamStartedAt
+    downstream.end(result)
+    observeNativeMetrics(request.model, initial, undefined, deliveredMs, gatewayTimings)
     return
   }
   if (upstream.body === null) {

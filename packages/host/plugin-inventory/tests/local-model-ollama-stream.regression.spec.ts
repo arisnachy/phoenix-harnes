@@ -1084,6 +1084,18 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(await result.json()).toMatchObject({
       choices: [{ message: { content: 'Respuesta completa.' }, finish_reason: 'stop' }],
     })
+    const metadata = await fetch(`http://127.0.0.1:${port(proxy)}/phoenix-local/metadata`, {
+      headers: { authorization: 'Bearer phoenix-local' },
+    })
+    expect(metadata.status).toBe(200)
+    const { lastNativePass } = await metadata.json() as { lastNativePass: Record<string, number> }
+    const { firstDeliveredMs, firstDeliveredFromQueueMs, firstGeneratedMs, gatewayBeforeDispatchMs } = lastNativePass
+    if (firstDeliveredMs === undefined || firstDeliveredFromQueueMs === undefined || gatewayBeforeDispatchMs === undefined) {
+      throw new Error('Missing measured non-streaming delivery time')
+    }
+    expect(firstDeliveredMs).toBeGreaterThanOrEqual(210)
+    expect(firstDeliveredFromQueueMs).toBeCloseTo(gatewayBeforeDispatchMs + firstDeliveredMs, 6)
+    expect(firstGeneratedMs).toBeUndefined()
   })
 
   it('cancels the live Ollama stream after receiving malformed NDJSON', async () => {
