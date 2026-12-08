@@ -297,12 +297,18 @@ it('discards a previous handoff result when its disclosure is closed', async () 
   await waitFor(() => { expect(view.queryByText('Entrega privada anterior')).toBeNull() })
   fireEvent.click(summary)
   fireEvent.click(await view.findByRole('button', { name: buttonName }))
+  const pendingButton = view.getByRole('button', { name: buttonName })
+  expect(pendingButton.getAttribute('aria-disabled')).toBe('true')
+  expect(view.getByText('Verificando el resultado del encargo…').getAttribute('role')).toBe('status')
+  fireEvent.click(pendingButton)
+  expect(handoffResult).toHaveBeenCalledTimes(2)
   const signal = handoffResult.mock.calls[1]?.[3]
   if (signal === undefined) throw new Error('Missing private result signal')
   fireEvent.click(summary)
   await waitFor(() => { expect(signal.aborted).toBe(true) })
   await act(async () => { response.resolve({ text: 'Entrega tardía', truncated: false }) })
   expect(view.queryByText('Entrega tardía')).toBeNull()
+  expect(view.queryByText('Verificando el resultado del encargo…')).toBeNull()
 })
 
 it('hides private projections on explicit workspace denial and rechecks before reopening', async () => {

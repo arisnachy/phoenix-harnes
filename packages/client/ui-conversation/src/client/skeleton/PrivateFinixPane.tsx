@@ -62,6 +62,7 @@ function HandoffResult({ read, workspaceId, id, finishedAt, onAccessDenied }: {
       }}>
       {result !== undefined ? 'Ocultar resultado' : 'Ver último resultado verificado'}
     </button>
+    {view === 'loading' && <small role="status">Verificando el resultado del encargo…</small>}
     {view === 'unavailable' && <small role="status">No se pudo verificar el resultado de este encargo.</small>}
   </>
 }
