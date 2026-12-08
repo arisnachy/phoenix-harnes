@@ -50,7 +50,8 @@ describe('guarded mapped-weight recovery', () => {
       contextTokens: 16384, keepAlive: '30m',
     })
     expect(planLocalOllamaResources(mapped, 18000, 8 * GiB, 16 * GiB).contextTokens).toBe(20480)
-    expect(planLocalOllamaResources({ ...mapped, ollamaModel: 'fixture:ordinary-resident' }, 5000, 8 * GiB, 16 * GiB).contextTokens).toBe(65536)
+    // Ordinary resident runners also retain a sufficient allocation to preserve KV state.
+    expect(planLocalOllamaResources({ ...mapped, ollamaModel: 'fixture:ordinary-resident' }, 5000, 8 * GiB, 16 * GiB).contextTokens).toBe(16384)
     const { residentContextWindow: _context, residentBytes: _bytes, ...cold } = mapped
     expect(planLocalOllamaResources(cold, 5000, 8 * GiB, 16 * GiB).contextTokens).toBe(8192)
   })
