@@ -84,6 +84,10 @@ pnpm run demo:acp       # ACP automation server (needs DEEPSEEK_API_KEY)
 
 When required `gh`, `pnpm`, build, test, or generator commands fail because the agent sandbox blocks credentials, network, IPC, file watching, or nested `sandbox-exec`, retry unchanged with the narrowest host escalation before diagnosing authentication or project failure. Require sandbox evidence; never bypass genuine test failures or the product sandbox under test.
 
+### Protected branch parity
+
+MAIN is the integration source; promote its reviewed tree to STABLE through a pull request. Do not maintain independent feature patches on STABLE. Preserve both histories during reconciliation. Compare Git tree IDs, not commit counts, and do not bypass the branch guardian, required checks or release gates. See the [Branch Guardian decision](.agents/notes/implemented/process/2026-12-07-branch-guardian.md).
+
 ### Run relevant checks locally
 
 Run checks before pushes via [dsh-pre-push-checks](.agents/skills/dsh-pre-push-checks/SKILL.md); report only commands run. After `gh stack sync`, validate immediately; do not merge before checks pass.
