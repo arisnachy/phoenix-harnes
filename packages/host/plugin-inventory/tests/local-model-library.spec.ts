@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { parseOllamaLibrary, parseHubLibrary, searchLocalLibrary } from '../src/local-model/library.ts'
+import { catalogArchitecture, parseOllamaLibrary, parseHubLibrary, searchLocalLibrary } from '../src/local-model/library.ts'
 import type { LocalLibraryRequest } from '../src/types.ts'
 
 const strata = vi.hoisted(() => vi.fn(async (_query: string) => ({ entries: [], fetchedAt: '2026-01-02T00:00:00Z' })))
@@ -114,4 +114,17 @@ describe('local model library', () => {
     expect(cancel).toHaveBeenCalledOnce()
     expect(stream.locked).toBe(false)
   })
+})
+
+it('classifies only explicit architecture evidence and leaves ambiguous names unknown', () => {
+  expect(catalogArchitecture('owner/Qwen3-30B-A3B-GGUF')).toBe('moe')
+  expect(catalogArchitecture('mixtral:8x7b')).toBe('moe')
+  expect(catalogArchitecture('gpt-oss:20b')).toBe('moe')
+  expect(catalogArchitecture('owner/model', ['moe'])).toBe('moe')
+  expect(catalogArchitecture('owner/model', ['architecture:qwen_moe'])).toBe('moe')
+  expect(catalogArchitecture('owner/model', ['dense'])).toBe('dense')
+  expect(catalogArchitecture('owner/model', ['dense', 'moe'])).toBeUndefined()
+  expect(catalogArchitecture('qwen:8b')).toBeUndefined()
+  expect(parseOllamaLibrary('<a href="/library/mixtral:8x7b">x</a>', 'mixtral')[0]?.architecture).toBe('moe')
+  expect(parseHubLibrary([{ id: 'owner/model', private: false, tags: ['gguf', 'moe'] }])[0]?.architecture).toBe('moe')
 })
