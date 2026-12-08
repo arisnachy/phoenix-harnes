@@ -85,13 +85,13 @@ afterEach(async () => {
 })
 
 /** Mount a real loop with only its model scripted. */
-async function harness(script: ScriptEntry[]): Promise<Harness> {
+async function harness(script: ScriptEntry[], autoContinueMaxSegments?: number): Promise<Harness> {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(GoalService)
   const driver = await ctx.plugin(goalSession)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, { agents: [], ...autoContinueMaxSegments === undefined ? {} : { autoContinueMaxSegments } })
   const adapter = new ScriptedAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
   const agent = ctx.agentLoop.create(SessionId(`goal-session-${Math.random()}`), {
@@ -326,7 +326,8 @@ describe('same-session goal driving', () => {
   })
 
   it('treats a max-token turn as an unfinished attempt and continues the mission', async () => {
-    const test = await harness([maxTokensResponse('unfinished'), textResponse('recovered')])
+    // Exercise the mission-level fallback when same-turn output recovery is disabled.
+    const test = await harness([maxTokensResponse('unfinished'), textResponse('recovered')], 0)
     const continued = stopAfterContinuation(test.ctx, test.agent)
     test.ctx.goals.create(test.agent, { objective: 'deliver the final product', maxGoalRounds: 2 })
 
@@ -335,6 +336,18 @@ describe('same-session goal driving', () => {
     expect(goal).toMatchObject({ roundsStarted: 0, revision: 2, phase: 'active', activation: 'disarmed' })
     expect(test.adapter.requests).toHaveLength(2)
     expect(requestText(test.adapter.requests[1]!)).toContain('Round: 2/2')
+  })
+
+  it('recovers a truncated goal round in place before starting the next goal round', async () => {
+    const test = await harness([maxTokensResponse('unfinished'), textResponse('recovered'), textResponse('next round')])
+    const continued = stopAfterContinuation(test.ctx, test.agent)
+    test.ctx.goals.create(test.agent, { objective: 'deliver the final product', maxGoalRounds: 2 })
+
+    await continued
+    expect(test.adapter.requests).toHaveLength(3)
+    expect(test.adapter.requests[1]?.messages.some(message =>
+      message.source.kind === 'plugin' && message.source.plugin === 'agent-loop-auto-continue')).toBe(true)
+    expect(requestText(test.adapter.requests[2]!)).toContain('Round: 2/2')
   })
 
   it.each([
