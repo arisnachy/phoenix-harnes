@@ -48,6 +48,8 @@ Host 通过本地 /api/tags 和 /api/show 获取 Ollama 模型并限制刷新频
 
 聊天模型选择器可以用 `installedOnly: true` 调用 `setDefaultLocalModel`。该路径在关联前验证现有 Ollama 标签，拒绝缺失的托管模型，并且无需拉取模型权重。选择在整个 Host 范围内生效。
 
+本地客户端可向 `POST /v1/phoenix-local/virtual-context` 发送包含 `{ document, question }` 的 UTF-8 JSON。请求须使用内置提供商授权，并通过 `x-phoenix-local-model-id` 指定当前所选的 Ollama 模型。Host 使用共享的推理队列，并返回答案、原始 UTF-8 文档的 SHA-256、已处理的半开 UTF-16 区间，以及 Ollama 测得的输入和输出令牌总数。覆盖率表示已完成处理的源文档区间。[合成基准测试](../../../docs/phoenix-local-adaptive-acceleration.zh.md)单独衡量精确召回。
+
 ## 模型体验
 
 无，因为这个仅限 Host 的诊断与更新控制服务不注册提示词、工具、消息或提供方请求。

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { freemem, totalmem } from 'node:os'
-import { planLocalOllamaResources } from './resource-plan.js'
+import { mappedOllamaRunnerOptions, planLocalOllamaResources } from './resource-plan.js'
 import { createOllamaToolFallback, parseOllamaToolFallback, type OllamaToolFallback } from './ollama-tool-fallback.ts'
 import type { ServerResponse } from 'node:http'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
@@ -263,6 +263,7 @@ export function toNativeOllamaChat(
   const resourcePlan = planLocalOllamaResources(model, requiredTokens, freemem(), totalmem())
   const options: Record<string, unknown> = {
     num_ctx: resourcePlan.contextTokens,
+    ...mappedOllamaRunnerOptions(model.ollamaModel),
     num_predict: outputTokens,
   }
   if (typeof request['temperature'] === 'number' && Number.isFinite(request['temperature'])) {
