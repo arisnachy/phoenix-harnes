@@ -138,7 +138,7 @@ export async function runFunctionalContextProbe(
     status, context, inputTokens, outputTokens, freeRam: Math.max(0, Math.floor(io.freeMemory())),
     checkedAt: new Date().toISOString(),
   })
-  const call = io.workingProbe
+  const call = io.workingProbe?.bind(io)
   if (tag === '' || call === undefined || profile.safeContext < 4096) return report('deferred')
   const candidates = [...new Set([4096, 8192, 12288, 16384, profile.safeContext])]
     .filter(context => context <= profile.safeContext).sort((a, b) => a - b)
