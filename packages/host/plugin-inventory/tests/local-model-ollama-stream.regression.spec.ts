@@ -218,6 +218,56 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(await result.json()).toMatchObject({ error: { type: 'phoenix_local_invalid_request' } })
   })
 
+  it.each(['llama-server', 'strata'] as const)('rechecks RAM after %s starts before forwarding', async (engine) => {
+    let freeBytes = 1_000_000
+    const queue = createInferenceAdmission({
+      sampleMemory: () => ({ freeBytes, totalBytes: 2_000_000 }),
+      minFreeMemoryBytes: 100_000, reserveFraction: 0, memoryRetryMs: 0,
+    })
+    const admit = vi.spyOn(localInferenceAdmission, 'acquire').mockImplementation(request => queue.acquire(request))
+    let forwarded = 0
+    try {
+      const backend = await serve((_request, response) => {
+        forwarded++
+        response.setHeader('content-type', 'application/json')
+        response.end('{"model":"fixture","choices":[]}')
+      })
+      const baseUrl = `http://127.0.0.1:${port(backend)}/v1`
+      const strata: LocalModelCatalogEntry = {
+        backend: 'strata', id: 'strata:memory-fixture', displayName: 'Fixture', strataId: 'memory-fixture',
+        strataModelName: 'Fixture', sizeBytes: 1_000_000, estimatedRamBytes: 2_000_000,
+        contextWindow: 4096, maxTokens: 512, capabilities: ['completion'], recommended: false,
+      }
+      const cold = engine === 'strata' ? manager(baseUrl, strata.id, strata) : manager(baseUrl, 'gemma-4-e2b-it-q4-0')
+      const before = cold.snapshot()
+      cold.snapshot = () => ({ ...before, baseUrl, port: port(backend) })
+      let pressureDuringStartup = true
+      cold.ensureRunning = async () => {
+        if (pressureDuringStartup) freeBytes = 1
+        return baseUrl
+      }
+      const proxy = await startPhoenixLocalProxy(Promise.resolve(cold), { port: 0 })
+      servers.push(proxy)
+      const send = () => fetch(route(proxy), {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        signal: AbortSignal.timeout(1_000),
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'hola' }], stream: false }),
+      })
+      const blocked = await send()
+      expect(blocked.status).toBe(429)
+      expect(await blocked.json()).toMatchObject({ error: { type: 'phoenix_local_memory_pressure' } })
+      expect(forwarded).toBe(0)
+      freeBytes = 1_000_000
+      pressureDuringStartup = false
+      const accepted = await send()
+      expect(accepted.status).toBe(200)
+      await accepted.text()
+      expect(forwarded).toBe(1)
+    } finally {
+      admit.mockRestore()
+    }
+  })
+
   it.each([false, true])('keeps a GGUF stream alive during downstream pause (stall: %s)', async (stallAfterResume) => {
     let backendResponse: ServerResponse | undefined
     const llama = await serve(async (request, response) => {
