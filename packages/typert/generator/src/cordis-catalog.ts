@@ -122,6 +122,8 @@ export interface CordisCatalogPolicy {
   readonly runtimeServiceExclusions?: ReadonlySet<string>
   /** Validated Host-only methods omitted from both public catalogs, keyed by Service and method. */
   readonly hostOnlyMethods?: Readonly<Record<string, string>>
+  /** Exact Client contract and runtime paths allowed to mirror one type, only while their declarations agree. */
+  readonly clientTypeMirrors?: Readonly<Record<string, readonly [string, string]>>
   /** Manually curated framework events inherited by every plugin. */
   readonly inheritedEvents: readonly InheritedEntry[]
   /** Manually curated framework context members inherited by every plugin. */
@@ -343,14 +345,21 @@ export class CordisCatalogProjector {
     events: readonly EventEntry[],
   ): { name: string; declaration: string }[] {
     const declarations = new Map<string, string>()
+    const sources = new Map<string, SourceDeclarationModel>()
     const ambiguous = new Set<string>()
     for (const declaration of this.sourceDeclarations) {
       if (declaration.face !== this.face.face || declaration.kind === 'enum'
         || !/^packages\/[^/]+\/[^/]+\/src\/.+\.tsx?$/.test(declaration.location.file)) continue
-      if (declarations.has(declaration.name)) {
-        ambiguous.add(declaration.name)
+      const prior = sources.get(declaration.name)
+      if (prior !== undefined) {
+        const mirrors = this.face.face === 'client' ? this.policy.clientTypeMirrors?.[declaration.name] : undefined
+        if (mirrors === undefined || prior.package !== declaration.package || prior.kind !== declaration.kind
+          || prior.text !== declaration.text || prior.location.file === declaration.location.file
+          || !mirrors.includes(prior.location.file) || !mirrors.includes(declaration.location.file)
+        ) ambiguous.add(declaration.name)
         continue
       }
+      sources.set(declaration.name, declaration)
       declarations.set(
         declaration.name,
         declaration.text.length > MAX_DECL_CHARS

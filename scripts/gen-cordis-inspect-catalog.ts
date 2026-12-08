@@ -45,7 +45,15 @@ function clientModel(model: CordisCatalogModel): CordisCatalogModel {
 }
 
 function main(): void {
-  const { projector, model } = projectCordisCatalog(root, CORDIS_CATALOG_POLICY, 'client')
+  const base = 'packages/client/runtime/src/client'
+  const { projector, model } = projectCordisCatalog(root, {
+    ...CORDIS_CATALOG_POLICY,
+    clientTypeMirrors: {
+      AgentContext: [`${base}/contract/sessions.ts`, `${base}/scope.ts`],
+      SessionBinding: [`${base}/contract/sessions.ts`, `${base}/sessions/service.ts`],
+      SessionSearchResultItem: [`${base}/contract/sessions.ts`, `${base}/sessions/manager.ts`],
+    },
+  }, 'client')
   const destination = resolve(root, CLIENT_OUT)
   const source = projector.renderRuntimeApi(clientModel(model))
     .replaceAll('@phoenix-ai/dsh-tool-cordis/api-catalog', '@phoenix-ai/dsh-cordis-client-runner/client/api-catalog')
