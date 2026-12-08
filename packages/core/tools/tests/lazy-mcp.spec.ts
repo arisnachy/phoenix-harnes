@@ -719,7 +719,7 @@ describe('PHOENIX Local public-navigation focus', () => {
       parameters: { type: 'object', properties: { url: { type: 'string' } } },
       execute: (args) => {
         const url = typeof args === 'object' && args !== null && 'url' in args ? args.url : undefined
-        if (url !== requestedUrl) throw new Error('unexpected browser URL')
+        if (typeof url !== 'string' || url !== requestedUrl) throw new Error('unexpected browser URL')
         calls.push(url)
         const timeText = 'Current time: 12:00 PM'
         agent.inject(createUserMessage({
