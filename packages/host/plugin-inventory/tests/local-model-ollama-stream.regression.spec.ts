@@ -962,7 +962,26 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(calls).toBe(2)
   })
 
-  it.each(['valid', 'oversized'] as const)('handles a %s nonstreaming continuation without losing first-pass usage', async (continuation) => {
+  it.each([false, undefined])('rejects incomplete nonstreaming Ollama output (done: %s)', async (done) => {
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ done, message: { role: 'assistant', content: 'Borrador sin terminar' } }))
+    })
+    const proxy = await startProxy(ollama)
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: false, messages: [{ role: 'user', content: 'Pregunta sintética' }],
+      }),
+    })
+    expect(result.status).toBe(502)
+    const payload = await result.text()
+    expect(JSON.parse(payload)).toMatchObject({ error: { type: 'ollama_incomplete_response' } })
+    expect(payload).not.toContain('Borrador sin terminar')
+  })
+
+  it.each(['valid', 'oversized', 'incomplete'] as const)('handles nonstreaming continuation (%s) without losing first-pass usage', async (continuation) => {
     let calls = 0
     const ollama = await serve(async (request, response) => {
       await captureRequest(request)
@@ -974,7 +993,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       }
       response.end(JSON.stringify({
         message: { role: 'assistant', content: calls === 1 ? 'Primera parte. ' : 'Segunda parte.' },
-        done: true, done_reason: calls === 1 ? 'length' : 'stop',
+        done: calls === 1 || continuation !== 'incomplete', done_reason: calls === 1 ? 'length' : 'stop',
         prompt_eval_count: 10, eval_count: calls === 1 ? 768 : 15,
       }))
     })

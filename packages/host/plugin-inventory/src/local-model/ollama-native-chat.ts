@@ -491,9 +491,18 @@ async function readBoundedNativeJson(response: Response, structured = false): Pr
   const body = new Uint8Array(bytes)
   let offset = 0
   for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength }
-  try { return JSON.parse(new TextDecoder().decode(body)) as NativeChatChunk } catch {
+  let parsed: unknown
+  try { parsed = JSON.parse(new TextDecoder().decode(body)) } catch {
     throw new NativeOllamaChatError('Ollama devolvió JSON inválido.', 502, 'invalid_ollama_response')
   }
+  const chunk = record(parsed)
+  if (chunk === undefined) {
+    throw new NativeOllamaChatError('Ollama devolvió una respuesta JSON inválida.', 502, 'invalid_ollama_response')
+  }
+  if (chunk['done'] !== true) {
+    throw new NativeOllamaChatError('Ollama no confirmó que la respuesta terminó.', 502, 'ollama_incomplete_response')
+  }
+  return chunk as NativeChatChunk
 }
 
 function continuationPayload(
