@@ -20,7 +20,7 @@ import {
   DEFAULT_STREAM_IDLE_TIMEOUT_MS,
   resolveProfiles,
 } from '../src/config.ts'
-import { CodexLiveCatalog } from '../src/codex-live-catalog.ts'
+import { CodexLiveCatalog, isForeignCodexModel } from '../src/codex-live-catalog.ts'
 import { memoryAuth } from './auth-double.ts'
 import { assemble } from './assemble.ts'
 import { BUILTIN_PROVIDER_IDS } from './builtin-provider-fixture.ts'
@@ -345,6 +345,17 @@ describe('PiAiAdapter provider routing', () => {
     await expect(adapter.resolveModel('deepseek', 'phoenix-retired-but-dispatchable'))
       .resolves.toMatchObject({ provider: 'deepseek', id: 'phoenix-retired-but-dispatchable' })
     expect(refreshModels).toHaveBeenCalledTimes(1)
+  })
+
+  it('excludes foreign Ollama families from the Codex account catalog and preserves future native IDs', async () => {
+    const foreign = ['qwen3.8:27b', 'glm-5.3-flash:cloud', 'kimi-k3.1-pro:cloud', 'deepseek-v4.1-flash:cloud', 'gemma4:12b', 'ollama:bonsai-2:4b']
+    for (const id of foreign) expect(isForeignCodexModel(id)).toBe(true)
+    for (const id of ['gpt-6.2-sol', 'o3', 'codex-new-model', 'future-model']) expect(isForeignCodexModel(id)).toBe(false)
+    const catalog = new CodexLiveCatalog({
+      transport: { list: async () => [...foreign, 'gpt-6.2-sol'].map(id => ({ id })) },
+      installedModelIds: () => [],
+    })
+    await expect(catalog.refresh('openai-codex', {})).resolves.toEqual(['gpt-6.2-sol'])
   })
 
   it('sends all account-visible Codex models to the actual chat adapter despite legacy pins', async () => {

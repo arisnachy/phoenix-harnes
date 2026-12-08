@@ -30,7 +30,7 @@ import {
 import type { PropsLocale } from '@phoenix-ai/dsh-client-ui-slots'
 import type { ModelSelectInjected } from './slots.ts'
 import {
-  isPhoenixAutoRouting, localModelBrandMark, presentModel, providerBrandMark, providerInitial, type ModelPresentation,
+  isPhoenixAutoRouting, modelBrandMark, presentModel, providerInitial, type ModelPresentation,
 } from './presentation.ts'
 import css from './ModelSelect.module.css'
 import { projectAntigravitySelector } from './antigravity-visibility.ts'
@@ -61,12 +61,12 @@ function ProviderLogo({ providerId, providerName, modelId, modelName }: {
   const local = providerId === 'phoenix-local'
   const orion = providerId === 'phoenix-nexus' && modelId === 'nexus-auto'
   const phoenix = providerId === 'phoenix-nexus' || providerId === 'phoenix'
-  const mark = local ? localModelBrandMark(modelId ?? '', modelName ?? '')
-    : phoenix ? undefined : providerBrandMark(providerId, providerName)
+  const eclipse = isPhoenixAutoRouting(modelId ?? '', modelName ?? '')
+  const mark = phoenix || eclipse ? undefined : modelBrandMark(providerId, providerName, modelId ?? '', modelName ?? '')
   return (
     <span className={css.providerLogo} role="img" aria-label={`${orion ? 'ORIÓN' : local ? modelName ?? 'PHOENIX' : providerName} logo`}>
       {orion ? <OrionMark /> : mark === undefined
-        ? local || phoenix ? <PhoenixLogo size={20} /> : <span className={css.providerLogoFallback} aria-hidden="true">{providerInitial(providerName)}</span>
+        ? local || phoenix || eclipse ? <PhoenixLogo size={20} /> : <span className={css.providerLogoFallback} aria-hidden="true">{providerInitial(providerName)}</span>
         : (
           <svg
             className={css.providerLogoMark}
@@ -115,6 +115,19 @@ export function ModelSelect(
   }, [available,strataId,readStrataActive])
   const [pane, setPane] = useState<Pane>('root')
   const [modelQuery, setModelQuery] = useState('')
+  const [modelFilter, setModelFilter] = useState<'all' | 'local' | 'cloud'>('all')
+  const [favoriteOnly, setFavoriteOnly] = useState(false)
+  const [favorites, setFavorites] = useState<readonly string[]>(() => {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem('phoenix.model-favorites.v1') ?? '[]')
+      return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+    } catch { return [] }
+  })
+  const toggleFavorite = (key: string): void => {
+    const next = favorites.includes(key) ? favorites.filter(item => item !== key) : [...favorites, key]
+    setFavorites(next)
+    try { localStorage.setItem('phoenix.model-favorites.v1', JSON.stringify(next)) } catch { /* preference is optional */ }
+  }
   const [effortDraftKey, setEffortDraftKey] = useState<string | null>(null)
   // Provider accordion: manual toggles win; otherwise only the group holding
   // the current model stays expanded, falling back to the first group when
@@ -187,12 +200,15 @@ export function ModelSelect(
             .some(value => foldSearchText(value).includes(normalizedQuery))
         }),
     }
-  }).filter(group => group.models.length > 0), [catalogGroups, normalizedQuery, t])
+  }).map(group => ({ ...group, models: group.models.filter(model => {
+    const local = model.routeProvider === 'phoenix-local' && !/:cloud$/iu.test(model.id)
+    return (modelFilter === 'all' || (modelFilter === 'local' ? local : !local))
+      && (!favoriteOnly || favorites.includes(`${model.routeProvider}/${model.id}`))
+  }) })).filter(group => group.models.length > 0), [catalogGroups, normalizedQuery, t, modelFilter, favoriteOnly, favorites])
   const selectedIndex = state.current === null
     ? -1
     : choices.findIndex(c => c.selection.provider === state.current?.provider && c.selection.model === state.current.model)
   const currentChoice = choices[selectedIndex]
-  const localReasoning = state.current?.provider === 'phoenix-local'
   const reasoning = currentChoice?.model.reasoning
   const effectiveEffort = state.current?.reasoningEffort ?? reasoning?.defaultEffort
   const codexSpeedAvailable = state.current?.provider === 'openai-codex'
@@ -354,7 +370,7 @@ export function ModelSelect(
 
   const chooseEffort = (effort: string | undefined): void => {
     if (state.current === null) return
-    if (effectiveEffort === effort) {
+    if (state.current.reasoningEffort === effort) {
       return
     }
     const selection: ModelSelection = {
@@ -374,11 +390,12 @@ export function ModelSelect(
     void select({ ...state.current, serviceTier }).then(settleSelection)
   }
 
-  const selectedEffortChoice = effortChoices.find(level => level.effort === effectiveEffort)
+  const selectedEffortChoice = effortChoices.find(level => level.effort === state.current?.reasoningEffort)
   const draftEffortChoice = effortDraftKey === null
     ? undefined
     : effortChoices.find(level => level.key === effortDraftKey)
-  const displayedEffortChoice = draftEffortChoice ?? selectedEffortChoice ?? effortChoices[0]
+  const displayedEffortChoice = draftEffortChoice ?? (state.current?.reasoningEffort === undefined
+    ? effortChoices.find(level => level.effort === effectiveEffort) : selectedEffortChoice) ?? effortChoices[0]
   const displayedEffortIndex = displayedEffortChoice === undefined
     ? 0
     : effortChoices.indexOf(displayedEffortChoice)
@@ -435,7 +452,7 @@ export function ModelSelect(
   }
 
   const groupExpanded = (groupId: string): boolean => {
-    if (normalizedQuery !== '') return true
+    if (normalizedQuery !== '' || modelFilter !== 'all' || favoriteOnly) return true
     const manual = groupToggles.get(groupId)
     return manual ?? (state.current?.provider === 'phoenix-nexus' && state.current.model === 'nexus-auto'
       ? true : groupId === defaultExpandedGroupId())
@@ -470,7 +487,7 @@ export function ModelSelect(
       >
         {displayedRoute?.provider === 'phoenix-nexus' && displayedRoute.model === 'nexus-auto'
           ? <OrionMark size={17} active />
-          : (displayedRoute?.provider === 'phoenix-local' || displayedRoute?.provider === 'phoenix') && <PhoenixLogo size={17} />}
+          : displayedRoute !== null && <span className={css.triggerBrand} aria-hidden="true"><ProviderLogo providerId={displayedRoute.provider} providerName={currentChoice?.group.name ?? displayedRoute.provider} modelId={displayedRoute.model} modelName={modelLabel} /></span>}
         <span className={css.triggerLabel}>{modelLabel}</span>
         {strataId !== null && activeStrataId === strataId && <span className={css.strataActive} title="Strata · active local engine" aria-label="Strata active" data-engine="strata">⚡ Strata</span>}
         {visibleEffort !== undefined && <span className={css.triggerEffort}>{visibleEffort}</span>}
@@ -523,6 +540,7 @@ export function ModelSelect(
 
           {pane === 'model' && (
             <>
+              <div className={css.modelHeading}>{t('trigger.fallback')}</div>
               <div className={css.modelSearch}>
                 <input
                   type="search"
@@ -533,6 +551,10 @@ export function ModelSelect(
                   value={modelQuery}
                   onChange={(event) => { setModelQuery(event.currentTarget.value) }}
                 />
+              </div>
+              <div className={css.modelFilters}>
+                {(['all', 'local', 'cloud'] as const).map(filter => <button key={filter} type="button" aria-pressed={modelFilter === filter} onClick={() => { setModelFilter(filter) }}>{t(`filter.${filter}`)}</button>)}
+                <button type="button" aria-pressed={favoriteOnly} onClick={() => { setFavoriteOnly(!favoriteOnly) }} aria-label={t('filter.favorites')}>★</button>
               </div>
               {state.status === 'loading' && (
                 <div className={css.status}>{t('status.loading')}</div>
@@ -573,7 +595,7 @@ export function ModelSelect(
                         onClick={() => { toggleGroup(group.id) }}
                       >
                         <IconChevronRightOutline14 className={clsx(css.groupChevron, expanded && css.groupChevronOpen)} />
-                        {(group.id === 'phoenix-local' || group.id === 'phoenix') && <PhoenixLogo size={18} />}
+                        <span className={css.groupBrand} aria-hidden="true"><ProviderLogo providerId={group.id} providerName={group.name} /></span>
                         <span className={css.groupName}>{group.id === 'phoenix-local' ? group.name.replace(/^🔥\s*/u, '') : group.name}</span>
                         <span className={css.groupCount} aria-hidden="true">{group.models.length}</span>
                       </button>
@@ -586,7 +608,9 @@ export function ModelSelect(
                           : group.id === 'phoenix-local'
                             ? { displayName: model.name, ...(model.description === undefined ? {} : { description: model.description }) }
                             : presentModel(model.name, model.description)
+                        const favoriteKey = `${model.routeProvider}/${model.id}`
                         return (
+                          <div className={css.modelRow} key={favoriteKey}>
                           <button
                             ref={itemRef()}
                             type="button"
@@ -618,6 +642,8 @@ export function ModelSelect(
                               </span>
                             </span>
                           </button>
+                          <button className={css.favoriteButton} type="button" aria-label={`${t('filter.favorites')}: ${presentation.displayName}`} aria-pressed={favorites.includes(favoriteKey)} onClick={() => { toggleFavorite(favoriteKey) }}>{favorites.includes(favoriteKey) ? '★' : '☆'}</button>
+                          </div>
                         )
                       })}
                     </section>
@@ -663,18 +689,7 @@ export function ModelSelect(
               )}
               {effortChoices.length === 0
                 ? <div className={css.empty}>{t('empty.efforts')}</div>
-                : localReasoning ? effortChoices.map(choice => (
-                  <button key={choice.key} ref={itemRef()} type="button" role="menuitemradio"
-                    aria-checked={effectiveEffort === choice.effort}
-                    className={clsx(css.option, effectiveEffort === choice.effort && css.selected)}
-                    disabled={busy}
-                    onClick={() => { chooseEffort(choice.effort) }}>
-                    <span className={css.optionCopy}>
-                      <span className={css.modelName}>{choice.label}</span>
-                    </span>
-                    <span className={css.check}>{effectiveEffort === choice.effort ? <IconCheckOutline16 /> : null}</span>
-                  </button>
-                )) : (
+                 : (
                   <div
                     className={css.effortSelector}
                     data-testid="effort-selector"
@@ -743,6 +758,8 @@ export function ModelSelect(
                         }}
                       />
                     </div>
+                    <div className={css.effortEndpoints}><span>{effortChoices[0]?.label}</span><span>{effortChoices.at(-1)?.label}</span></div>
+                    {displayedEffortChoice?.description && <div className={css.effortDescription}>{displayedEffortChoice.description}</div>}
                   </div>
                 )}
             </>
