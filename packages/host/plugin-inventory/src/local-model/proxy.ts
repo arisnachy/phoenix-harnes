@@ -185,6 +185,7 @@ async function forward(
   const queue = options.admission ?? localInferenceAdmission
   const clientClosed = new AbortController()
   const onClientClose = (): void => { clientClosed.abort() }
+  const clientUnavailable = (): boolean => response.destroyed || clientClosed.signal.aborted
   response.once('close', onClientClose)
   try {
     const incomingPath = request.url ?? '/v1'
@@ -521,7 +522,7 @@ async function forward(
           // Keep the original body, model, admission lease and total deadline.
           // Cancellation, emitted output and model switches are terminal.
           if (attempt !== 0 || !streamIdle.signal.aborted || response.headersSent
-            || response.destroyed || clientClosed.signal.aborted || deadline.aborted
+            || clientUnavailable() || deadline.aborted
             || manager.snapshot().selectedModelId !== selected.id) throw error
           clearIdleTimer()
           streamIdle = new AbortController()
