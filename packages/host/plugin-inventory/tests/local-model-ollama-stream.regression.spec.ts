@@ -244,6 +244,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         firstNativeEventMs: expect.any(Number), firstVisibleMs: Number(firstVisibleHeader),
         nativeRequestMs: expect.any(Number), nativePasses: 1,
         inputTokens: 18, outputTokens: 5, cachedPromptTokens: 12,
+        uncachedPromptTokens: 6, requestContextTokens: 4096, offeredToolCount: 0, toolResultCount: 0,
         loadMs: 10, prefillMs: 40, decodeMs: 200, totalMs: 250,
         decodeTokensPerSecond: 25,
       },
@@ -424,6 +425,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       method: 'POST', headers,
       body: JSON.stringify({
         model: 'phoenix-local', stream: false,
+        tools: [{ type: 'function', function: { name: 'sumar', parameters: { type: 'object' } } }],
         messages: [
           { role: 'user', content: 'Usa sumar para 17 y 25' },
           { role: 'assistant', content: null, tool_calls: data.choices[0]?.message.tool_calls },
@@ -441,6 +443,31 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         { role: 'tool', tool_name: 'sumar', content: '42' },
       ],
       think: false,
+    })
+    expect(seen[1]?.['tools']).toEqual(seen[0]?.['tools'])
+    const third = await fetch(route(proxy), {
+      method: 'POST', headers,
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: false,
+        tools: seen[0]?.['tools'],
+        messages: [
+          { role: 'user', content: 'Usa sumar para 17 y 25' },
+          { role: 'assistant', content: null, tool_calls: data.choices[0]?.message.tool_calls },
+          { role: 'tool', tool_call_id: call?.id, content: '42' },
+          { role: 'assistant', content: '17 + 25 = 42' },
+          { role: 'user', content: 'Gracias' },
+        ],
+      }),
+    })
+    expect(third.status).toBe(200)
+    await third.json()
+    expect(seen[2]?.['tools']).toEqual(seen[1]?.['tools'])
+    expect((seen[2]?.['messages'] as unknown[]).slice(0, 3)).toEqual(seen[1]?.['messages'])
+    const metadata = await fetch(`http://127.0.0.1:${port(proxy)}/phoenix-local/metadata`, {
+      headers: { authorization: 'Bearer phoenix-local' },
+    })
+    expect(await metadata.json()).toMatchObject({
+      lastNativePass: { offeredToolCount: 1, toolResultCount: 1 },
     })
   })
 
