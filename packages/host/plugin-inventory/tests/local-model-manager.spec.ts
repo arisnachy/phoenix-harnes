@@ -470,6 +470,35 @@ describe('LocalModelRuntimeManager', () => {
     }
   })
 
+  it('defers automatic calibration of a verified resident runner even before interactive use', async () => {
+    const tag = 'fixture:resident-before-first-turn'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const description = { tag, sizeBytes: 1_000_000_000, estimatedRamBytes: 2_000_000_000,
+      contextWindow: 12288, nativeContextWindow: 262144, maxTokens: 2048,
+      residentContextWindow: 12288, residentBytes: 2_000_000_000, residentVramBytes: 0 }
+    dependencies.automaticContextCalibration = true
+    dependencies.inspectOllamaModel = async () => description
+    dependencies.listOllamaModels = async () => [description]
+    dependencies.contextCalibrationKey = async () => 'a'.repeat(64)
+    const calibrate = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['calibrateOllamaContext']>>(
+      async (_model, key) => ({ key, nativeContext: 262144, maxAllocated: 12288, safeContext: 12288,
+        samples: [{ context: 12288, bytes: 2_000_000_000, vramBytes: 0, freeRam: 4_000_000_000 }],
+        stopReason: 'memory', checkedAt: new Date().toISOString() }))
+    dependencies.calibrateOllamaContext = calibrate
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    try {
+      await manager.refreshContextCalibration?.()
+      await manager.scanContextCalibrations?.()
+      expect(calibrate).not.toHaveBeenCalled()
+      expect(manager.selectedModelMetadata?.()?.residentContextWindow).toBe(12288)
+      await manager.refreshContextCalibration?.(true, id)
+      expect(calibrate).toHaveBeenCalledTimes(1)
+    } finally {
+      await manager.dispose()
+    }
+  })
+
   it('protects a recently used Ollama runner from automatic benchmark churn but permits later calibration', async () => {
     const id = 'qwen3.5-2b-ollama-q4-k-m'
     const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
