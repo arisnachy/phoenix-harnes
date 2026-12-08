@@ -96,9 +96,17 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
         <details>
           <summary>{t('hardwareSamples')} · {calibration.samples.length}</summary>
           <table>
-            <thead><tr><th scope="col">{t('hardwareSampleContext')}</th><th scope="col">{t('hardwareSampleMemory')}</th><th scope="col">{t('hardwareSampleVram')}</th><th scope="col">{t('hardwareSampleFreeRam')}</th></tr></thead>
+            <thead><tr>
+              <th scope="col">{t('hardwareSampleContext')}</th>
+              <th scope="col">{t('hardwareSampleMemory')}</th>
+              <th scope="col">{t('hardwareSampleVram')}</th>
+              <th scope="col">{t('hardwareSampleFreeRam')}</th>
+            </tr></thead>
             <tbody>{calibration.samples.map(sample => (
-              <tr key={sample.context}><td>{count(sample.context)}</td><td>{bytes(sample.bytes)}</td><td>{bytes(sample.vramBytes)}</td><td>{bytes(sample.freeRam)}</td></tr>
+              <tr key={sample.context}>
+                <td>{count(sample.context)}</td><td>{bytes(sample.bytes)}</td>
+                <td>{bytes(sample.vramBytes)}</td><td>{bytes(sample.freeRam)}</td>
+              </tr>
             ))}</tbody>
           </table>
         </details>
