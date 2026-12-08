@@ -5,6 +5,28 @@ import { getVoiceAssistantSnapshot } from '../voice.ts'
 import css from './PrivateFinixPane.module.css'
 
 const FINIX_SEND_ACK_DEADLINE_MS = 30_000
+const FINIX_HISTORY_READ_DEADLINE_MS = 12_000
+
+async function readHistoryWithDeadline<T>(read: (signal: AbortSignal) => Promise<T>, lifetime: AbortSignal): Promise<T> {
+  lifetime.throwIfAborted()
+  const controller = new AbortController()
+  const cancel = (): void => { controller.abort(lifetime.reason) }
+  const cancelled = Promise.withResolvers<never>()
+  const reject = (): void => { cancelled.reject(controller.signal.reason) }
+  lifetime.addEventListener('abort', cancel, { once: true })
+  controller.signal.addEventListener('abort', reject, { once: true })
+  const timer = setTimeout(() => { controller.abort(new Error('Finix history read timed out')) }, FINIX_HISTORY_READ_DEADLINE_MS)
+  try {
+    return await Promise.race([Promise.resolve().then(() => {
+      controller.signal.throwIfAborted()
+      return read(controller.signal)
+    }), cancelled.promise])
+  } finally {
+    clearTimeout(timer)
+    lifetime.removeEventListener('abort', cancel)
+    controller.signal.removeEventListener('abort', reject)
+  }
+}
 
 type Channel = ReturnType<typeof connectPrivateFinix>
 type Feed = Awaited<ReturnType<Channel['feed']>>
@@ -261,7 +283,7 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     const poll = async (): Promise<void> => {
       if (!isCurrent()) return
       try {
-        const next = await channel.feed(workspaceId, controller.signal)
+        const next = await readHistoryWithDeadline(signal => channel.feed(workspaceId, signal), controller.signal)
         if (isCurrent()) {
           setFeed(next)
           setFeedFailed(false)

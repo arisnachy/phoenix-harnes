@@ -61,6 +61,37 @@ it('pauses private reads in a background tab and refreshes both feeds on return'
   }
 })
 
+it('recovers private history after a stalled read and ignores its late result', async () => {
+  const stalled = Promise.withResolvers<{ rows: { id: string; text: string; status: 'completed' }[]; truncated: boolean }>()
+  const feed = vi.fn((_workspace: string, _signal: AbortSignal) => stalled.promise)
+    .mockResolvedValueOnce(empty)
+    .mockReturnValueOnce(stalled.promise)
+    .mockResolvedValueOnce({ rows: [{ id: 'new', text: 'Lectura comprobada', status: 'completed' }], truncated: false })
+  const channel = { available: vi.fn(async () => true), feed, send: vi.fn() }
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  const launcher = await view.findByRole('button', { name: openName })
+  vi.useFakeTimers()
+  try {
+    await act(async () => { fireEvent.click(launcher) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(feed).toHaveBeenCalledTimes(2)
+    const stale = feed.mock.calls[1]?.[1]
+    await act(async () => { await vi.advanceTimersByTimeAsync(12000) })
+    expect(stale?.aborted).toBe(true)
+    expect(view.getByText(/No se pudo actualizar el historial/)).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+    expect(view.getByText('Lectura comprobada')).toBeTruthy()
+    await act(async () => {
+      stalled.resolve({ rows: [{ id: 'old', text: 'Lectura vencida', status: 'completed' }], truncated: false })
+    })
+    expect(view.queryByText('Lectura vencida')).toBeNull()
+    expect(channel.send).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
 it('retries an uncertain receipt with the same attempt and never shares a draft across workspaces', async () => {
   const channel = {
     available: vi.fn(async () => true), feed: vi.fn(async () => empty),
