@@ -1,6 +1,8 @@
 import { getRuntimeManifest } from './catalog.js'
 import { refreshStrataFeedIfDue } from './strata-manager.js'
 import { stableLlamaBuild, stableLlamaAssets } from './llama-stable-release.js'
+import { stageLlamaCandidate } from './llama-candidate-stage.js'
+import type { LocalModelPaths } from './paths.js'
 
 const sixHours = 6 * 60 * 60_000
 const intervalMs = 15 * 60_000
@@ -76,9 +78,10 @@ export async function discoverEngineUpdate(engine: keyof typeof releases, instal
  * Ollama/llama.cpp release discovery. Never replace an external or pinned binary.
  * @param idle - Conservative local lifecycle guard.
  * @param report - Receives validated version notices for Host diagnostics.
+ * @param paths - Managed runtime paths for optional isolated staging.
  * @returns Cleanup callback for the owning Host effect.
  */
-export function startEngineMaintenance(idle: () => Promise<boolean>, report: (message: string) => void): () => void {
+export function startEngineMaintenance(idle: () => Promise<boolean>, report: (message: string) => void, paths?: LocalModelPaths): () => void {
   if (process.env['PHOENIX_LOCAL_ENGINE_MAINTENANCE'] === '0') return () => undefined
   let disposed = false
   let running = false
@@ -102,7 +105,17 @@ export function startEngineMaintenance(idle: () => Promise<boolean>, report: (me
       const llama = async (): Promise<void> => {
         if (manifest === undefined || disposed) return
         const next = await discoverEngineUpdate('llama', manifest.version)
-        if (next !== undefined && !disposed) report(`llama.cpp stable update available: ${manifest.version} -> ${next}; verified runtime promotion required.`)
+        if (next === undefined || disposed) return
+        report(`llama.cpp stable update available: ${manifest.version} -> ${next}; verified runtime promotion required.`)
+        const backend = process.env['PHOENIX_STAGE_LLAMA_BACKEND']
+        if (paths === undefined || (backend !== 'cpu' && backend !== 'cuda' && backend !== 'vulkan') || !await idle() || disposed) return
+        const build = await readObject('https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/' + next, fetch)
+        const assets = stableLlamaAssets(next, build, backend)
+        if (assets === undefined || disposed || !await idle()) return
+        try {
+          const state = await stageLlamaCandidate(paths, next, backend, assets)
+          if (!disposed) report(`llama.cpp ${next} ${backend}: ${state}; no runtime replacement.`)
+        } catch { if (!disposed) report('llama.cpp candidate staging failed safely; existing runtime unchanged.') }
       }
       await Promise.allSettled([ollama(), llama()])
     } catch { /* offline or busy: preserve all current runtimes */ }
