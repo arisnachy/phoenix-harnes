@@ -226,7 +226,9 @@ async function forward(
         contextWindow: selected.contextWindow,
         contextPolicy: describeLocalContextPolicy(selected.contextWindow, selected.recoveryContextWindow ?? selected.nativeContextWindow),
         virtualHistorySupported: selected.backend === 'ollama' && options.virtualCheckpointRoot !== undefined,
-        maxTokens: selected.maxTokens,
+        // Ollama's legacy reply budget is a planning reserve, not a model capability.
+        maxTokens: selected.backend === 'ollama' ? Math.max(1, selected.contextWindow - 1) : selected.maxTokens,
+        ...(selected.backend === 'ollama' ? { outputPlanningTokens: selected.maxTokens } : {}),
         ...(selected.localToolCapacity === undefined ? {} : { localToolCapacity: selected.localToolCapacity }),
         ...(selected.backend === 'ollama' ? {
           promptTokensPerChar: nativePromptTokensPerChar(selected.ollamaModel),
@@ -452,7 +454,8 @@ async function forward(
     const nativeChat = request.method === 'POST' && suffix.split('?')[0] === '/chat/completions'
       && selected.backend === 'ollama'
       ? toNativeOllamaChat(body, selected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
-        Number(request.headers['x-phoenix-local-required-context'] ?? 0))
+        Number(request.headers['x-phoenix-local-required-context'] ?? 0),
+        request.headers['x-phoenix-local-adaptive-output'] === '1')
       : undefined
     const forwardedBody = nativeChat === undefined
       ? request.method === 'POST' ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking) : body
