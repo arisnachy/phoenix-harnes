@@ -867,6 +867,12 @@ export async function relayNativeOllamaChat(
     } finally {
       reader.releaseLock()
     }
+    // A successful terminal event is not a completed answer if the optional
+    // pass contributed no visible text. Match the nonstreaming recovery.
+    if (previousTerminal !== undefined && visibleText.slice(previousTextLength).trim().length === 0) {
+      terminal = previousTerminal
+      break
+    }
     if (pass === 0) {
       observeNativePromptTokens(request.model, request.promptChars, terminal.prompt_eval_count)
       firstPass = terminal

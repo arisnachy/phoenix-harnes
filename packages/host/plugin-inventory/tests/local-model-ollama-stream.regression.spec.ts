@@ -1147,38 +1147,45 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(calls).toBe(3)
   })
 
-  it.each(['empty response', 'invalid NDJSON'])('keeps the first length stop when the optional stream sends an %s', async (failure) => {
-    let calls = 0
-    const ollama = await serve(async (request, response) => {
-      await captureRequest(request)
-      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
-      if (++calls === 1) {
-        response.end(JSON.stringify({
-          message: { role: 'assistant', content: 'Primera parte.' },
-          done: true, done_reason: 'length', prompt_eval_count: 20, eval_count: 768,
-        }) + '\n')
-      } else {
-        response.end(failure === 'empty response' ? '' : 'invalid NDJSON\n')
-      }
-    })
-    const proxy = await startProxy(ollama)
-    const result = await fetch(route(proxy), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-phoenix-local-auto-continue': '1' },
-      body: JSON.stringify({
-        model: 'phoenix-local', stream: true, max_tokens: 768,
-        messages: [{ role: 'user', content: 'Explica esto' }],
-      }),
-    })
-    expect(result.status).toBe(200)
-    const sse = await result.text()
-    expect(sse).toContain('Primera parte.')
-    expect(sse).toContain('"finish_reason":"length"')
-    expect(sse).not.toContain('"finish_reason":"stop"')
-    expect(sse).toContain('"completion_tokens":768')
-    expect(sse).toContain('data: [DONE]')
-    expect(calls).toBe(2)
-  })
+  it.each(['empty response', 'invalid NDJSON', 'empty completed turn', 'whitespace completed turn'])(
+    'keeps the first length stop when an optional stream yields %s', async (failure) => {
+      let calls = 0
+      const ollama = await serve(async (request, response) => {
+        await captureRequest(request)
+        response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+        if (++calls === 1) {
+          response.end(JSON.stringify({
+            message: { role: 'assistant', content: 'Primera parte.' },
+            done: true, done_reason: 'length', prompt_eval_count: 20, eval_count: 768,
+          }) + '\n')
+        } else if (failure === 'empty response' || failure === 'invalid NDJSON') {
+          response.end(failure === 'empty response' ? '' : 'invalid NDJSON\n')
+        } else {
+          response.end(JSON.stringify({
+            message: { role: 'assistant', content: failure === 'whitespace completed turn' ? '  ' : '' },
+            done: true, done_reason: 'stop', prompt_eval_count: 35, eval_count: 5,
+          }) + '\n')
+        }
+      })
+      const proxy = await startProxy(ollama)
+      const result = await fetch(route(proxy), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-phoenix-local-auto-continue': '1' },
+        body: JSON.stringify({
+          model: 'phoenix-local', stream: true, max_tokens: 768,
+          messages: [{ role: 'user', content: 'Explica esto' }],
+        }),
+      })
+      expect(result.status).toBe(200)
+      const sse = await result.text()
+      expect(sse).toContain('Primera parte.')
+      expect(sse).toContain('"finish_reason":"length"')
+      expect(sse).not.toContain('"finish_reason":"stop"')
+      expect(sse).toContain('"completion_tokens":768')
+      expect(sse).toContain('data: [DONE]')
+      expect(calls).toBe(2)
+    },
+  )
 
   it.each([false, undefined])('rejects incomplete nonstreaming Ollama output (done: %s)', async (done) => {
     const ollama = await serve(async (request, response) => {
