@@ -83,6 +83,38 @@ it('retries an uncertain receipt with the same attempt and never shares a draft 
   expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('')
 })
 
+it('lets the owner retry a silent send with the same draft and ignores its late receipt', async () => {
+  const delayed = Promise.withResolvers<string>()
+  const send = vi.fn(async (_workspace: string, _text: string, _attempt: string, _signal: AbortSignal) => 'verified-retry')
+    .mockImplementationOnce(() => delayed.promise)
+  const channel = { available: vi.fn(async () => true), feed: vi.fn(async () => empty), send }
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  fireEvent.click(await view.findByRole('button', { name: openName }))
+  vi.useFakeTimers()
+  try {
+    const draft = 'Revisa el recibo sintético'
+    const input = view.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(input, { target: { value: draft } })
+    const submit = view.getByRole<HTMLButtonElement>('button', { name: confirmName })
+    fireEvent.click(submit)
+    expect(submit.disabled).toBe(true)
+    expect(view.getByText('Enviando a Finix…')).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0]?.[3].aborted).toBe(true)
+    expect(input.value).toBe(draft)
+    expect(submit.disabled).toBe(false)
+    expect(view.getByRole('alert').textContent).toContain('borrador')
+    await act(async () => { delayed.resolve('late-unverified') })
+    expect(view.queryByText('Mensaje recibido. Esperando respuesta.')).toBeNull()
+    expect(input.value).toBe(draft)
+    await act(async () => { fireEvent.click(submit) })
+    expect(send.mock.calls[1]?.slice(0, 3)).toEqual(send.mock.calls[0]?.slice(0, 3))
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('does not resurrect a waiting receipt once its result leaves the visible history', async () => {
   const channel = {
     available: vi.fn(async () => true),

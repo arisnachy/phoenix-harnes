@@ -4,6 +4,8 @@ import { FinixPendingSendError, FinixWorkspaceUnavailableError, type connectPriv
 import { getVoiceAssistantSnapshot } from '../voice.ts'
 import css from './PrivateFinixPane.module.css'
 
+const FINIX_SEND_ACK_DEADLINE_MS = 30_000
+
 type Channel = ReturnType<typeof connectPrivateFinix>
 type Feed = Awaited<ReturnType<Channel['feed']>>
 type HandoffRows = Awaited<ReturnType<NonNullable<Channel['handoffs']>>>
@@ -321,6 +323,13 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     activeSend.current = controller
     setSending(true)
     setReceipt(undefined)
+    // This bounds the persistence acknowledgement, not model inference.
+    // Keep the attempt ID on uncertainty and never retry without a click.
+    const ackTimer = setTimeout(() => {
+      if (activeSend.current === controller) interruptSend()
+    }, FINIX_SEND_ACK_DEADLINE_MS)
+    const clearAckTimer = (): void => { clearTimeout(ackTimer) }
+    controller.signal.addEventListener('abort', clearAckTimer, { once: true })
     try {
       const id = await channel.send(workspaceId, text, attempt, controller.signal)
       if (controller.signal.aborted) return
@@ -340,6 +349,8 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
         setReceipt({ failed: true })
       }
     } finally {
+      clearAckTimer()
+      controller.signal.removeEventListener('abort', clearAckTimer)
       if (activeSend.current === controller) activeSend.current = undefined
       if (!controller.signal.aborted) setSending(false)
     }
