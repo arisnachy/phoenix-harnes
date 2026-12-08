@@ -220,7 +220,14 @@ export function apply(ctx: Context, config: Config = {}): void {
       // literal search missed, and only within this agent's visible catalog.
       if (local && query !== '' && ranked.length === 0) {
         const aliases = [
-          { name: 'clinical-guidance', pattern: /\b(?:tiroides|thyroid|endocrin\w*|hormon\w*|salud|medicin\w*|medical|clinic\w*|sintomas?|diagnostic\w*|tratamiento\w*|treatment\w*)\b/u },
+          {
+            name: 'clinical-guidance',
+            pattern: /\b(?:tiroides|thyroid|endocrin\w*|hormon\w*|salud|medicin\w*|medical|clinic\w*|sintomas?)\b/u,
+          },
+          {
+            name: 'clinical-guidance',
+            pattern: /\b(?:diagnostic\w*|tratamiento\w*|treatment\w*)\b/u,
+          },
           { name: 'universal-office', pattern: /\b(?:word|excel|powerpoint|spreadsheet|hoja de calculo|documento\w*|office)\b/u },
           { name: 'game-development', pattern: /\b(?:videojuego\w*|juegos?|videogame\w*|game\w*)\b/u },
         ]
@@ -236,7 +243,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       }))
       return JSON.stringify({ total: ranked.length, nextOffset: offset + page.length < ranked.length ? offset + page.length : null,
         skills: page, ...(local && ranked.length === 0 ? {
-          guidance: 'No matching skill, not a missing capability. Try a broader domain or exact skill name, use tool_search for relevant tools, or answer directly when no skill or tool is needed.',
+          guidance: 'No matching skill, not a missing capability. Try a broader domain or exact skill name,'
+            + ' use tool_search for relevant tools, or answer directly when no skill or tool is needed.',
         } : {}) })
     },
   }))
