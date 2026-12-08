@@ -92,11 +92,14 @@ export function TeamMentionDock({ input, sessionId, useProjection, setDraft, t }
 
   return (
     <div className={css.mentionMenu} data-team-mention-picker role="listbox" aria-label={t('dock.title')}>
-      {showFinix && <button type="button" className={css.mentionRow} role="option" aria-label={finix ? '@finix-local' : '@Finix'} onMouseDown={event => event.preventDefault()} onClick={() => choose(finix ? 'finix-local' : 'finix')}>
+      {showFinix && <button type="button" className={css.mentionRow} role="option" aria-label={finix ? '@finix-local' : '@Finix'} onMouseDown={(event) => { event.preventDefault() }}
+        onClick={() => { choose(finix ? 'finix-local' : 'finix') }}>
         <span className={css.mentionAvatar}><FinixFriend id="finix" motion={false}/></span><span className={css.mentionCopy}><strong>{companionName}</strong><span>Compañero autónomo local</span></span>
       </button>}
-      {friends.map(friend => <button key={friend.id} type="button" className={css.mentionRow} role="option" aria-label={'@' + friend.name} onMouseDown={event => event.preventDefault()} onClick={() => choose(friend.id)}>
-        <span className={css.mentionAvatar}><FinixFriend id={friend.id} motion={false}/></span><span className={css.mentionCopy}><strong>{friend.name}</strong><span>{friend.role}</span></span>
+      {friends.map(friend => <button key={friend.id} type="button" className={css.mentionRow} role="option" aria-label={'@' + friend.name} onMouseDown={(event) => { event.preventDefault() }}
+        onClick={() => { choose(friend.id) }}>
+        <span className={css.mentionAvatar}><FinixFriend id={friend.id} motion={false}/></span>
+        <span className={css.mentionCopy}><strong>{friend.name}</strong><span>{friend.role}</span></span>
       </button>)}
       {filtered.filter(row => !finix || !FRIENDS.some(friend => finixNameKey(friend.name) === finixNameKey(row.name)) && row.avatar !== 'kira').map(row => (
         <button
