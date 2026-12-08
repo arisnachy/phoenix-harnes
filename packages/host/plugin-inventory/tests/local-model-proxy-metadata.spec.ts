@@ -2,10 +2,10 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
 import { createInferenceAdmission } from '../src/local-model/inference-admission.ts'
 import type { LocalModelRuntimeManager } from '../src/local-model/manager.js'
@@ -117,6 +117,54 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       expect(response.status).toBe(200)
       await expect(response.json()).resolves.toMatchObject({ answer: 'BEGIN MIDDLE END', coveredCodeUnits: text.length })
       expect(sources.filter(source => source.startsWith('BEGIN\n') && source.length > 500)).toHaveLength(1)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('uses only verified physical residency for automatic encrypted history paging and removes its temporary journal', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'phoenix-history-http-'))
+    const contexts: number[] = []
+    const backend = await serve((incoming, response) => {
+      if (incoming.url === '/api/tags') {
+        response.end(JSON.stringify({ models: [{ name: 'qwen3.5:2b-q4_K_M', digest: 'c'.repeat(64) }] }))
+        return
+      }
+      if (incoming.url === '/api/version') { response.end(JSON.stringify({ version: 'test-runtime' })); return }
+      void (async () => {
+        incoming.setEncoding('utf8')
+        let body = ''
+        for await (const chunk of incoming as AsyncIterable<string>) body += chunk
+        const payload = JSON.parse(body) as { options: { num_ctx: number } }
+        contexts.push(payload.options.num_ctx)
+        response.end(JSON.stringify({ done: true, done_reason: 'stop', message: { content: 'MARKER' },
+          prompt_eval_count: 100, eval_count: 2 }))
+      })()
+    })
+    const manager = runtimeManager(QWEN_ID, async () => `http://127.0.0.1:${port(backend)}/v1`)
+    let resident = 0
+    manager.selectedModelMetadata = () => ({ ...getLocalModel(QWEN_ID)!, contextWindow: 8192,
+      ...(resident === 0 ? {} : { residentContextWindow: resident, residentBytes: 2_000_000_000 }) })
+    try {
+      const proxy = await startProxy(manager, root)
+      const document = 'MARKER ' + 'data '.repeat(1500)
+      const send = () => fetch(`http://127.0.0.1:${port(proxy)}/v1/phoenix-local/virtual-context`, {
+        method: 'POST', headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION,
+          [PHOENIX_LOCAL_MODEL_HEADER]: QWEN_ID, 'x-phoenix-local-ephemeral-history': '1' },
+        body: JSON.stringify({ document, question: 'Return the marker.' }),
+      })
+      const cold = await send()
+      expect(cold.status).toBe(409)
+      await cold.body?.cancel()
+      expect(contexts).toEqual([])
+      resident = 4096
+      const result = await send()
+      expect(result.status).toBe(200)
+      await expect(result.json()).resolves.toMatchObject({ physicalContextWindow: 4096,
+        logicalContextTarget: 65536, coveredCodeUnits: document.length, answer: 'MARKER' })
+      expect(contexts.length).toBeGreaterThan(1)
+      expect(contexts.every(context => context === 4096)).toBe(true)
+      await vi.waitFor(async () => { expect(await readdir(root)).toEqual([]) })
     } finally {
       await rm(root, { recursive: true, force: true })
     }
