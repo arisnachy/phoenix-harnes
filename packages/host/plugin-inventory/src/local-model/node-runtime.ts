@@ -5,7 +5,7 @@ import { homedir, freemem, totalmem, cpus } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
 import { runContextCalibration } from './context-calibration.js'
 import { runToolCalibration, scoreToolCalibration } from './tool-calibration.js'
-import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext } from './resource-plan.js'
+import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalModelCatalogEntry, LocalThinkingCapabilities } from './types.js'
@@ -362,8 +362,26 @@ async function ollamaCalibrationKey(tag: string): Promise<string | undefined> {
   }
 }
 
+/** Read real commit headroom, never interpreting the pagefile size as free RAM. */
+async function windowsCommitHeadroom(signal: AbortSignal): Promise<number | undefined> {
+  if (process.platform !== 'win32') return undefined
+  try {
+    const result = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '$m=Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory; [pscustomobject]@{limit=[long]$m.CommitLimit;used=[long]$m.CommittedBytes}|ConvertTo-Json -Compress'],
+    { windowsHide: true, timeout: 5000, signal, maxBuffer: 16_384 })
+    const memory = JSON.parse(result.stdout) as { limit?: unknown; used?: unknown } | null
+    if (typeof memory?.limit === 'number' && Number.isSafeInteger(memory.limit)
+      && typeof memory.used === 'number' && Number.isSafeInteger(memory.used)
+      && memory.limit > 0 && memory.used >= 0 && memory.used <= memory.limit) return memory.limit - memory.used
+  } catch {
+    signal.throwIfAborted()
+  }
+  return undefined
+}
+
 /** Verify a bounded context expansion by loading only the exact installed model.
- * No user text, tools, generated tokens or remote traffic are sent.
+ * A guarded mapped-weight recovery may generate synthetic verification text.
+ * No user text, tools or remote traffic are sent.
  * @param model - Current exact model and resource observations.
  * @param target - Preferred allocation bounded by the user's setting.
  * @param signal - Calling request cancellation.
@@ -379,7 +397,8 @@ async function warmOllamaContext(
     || !Number.isSafeInteger(minimum) || minimum < 4096 || minimum > target) return undefined
   const tag = model.ollamaModel
   const GiB = 1024 ** 3
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(45_000)])
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(60_000)])
+  const reserveNow = (): number => Math.max(2 * GiB, totalmem() * 0.08)
   const plan = async (current: LocalModelCatalogEntry): Promise<number> => {
     const free = freemem()
     if (free < 2 * GiB || !Number.isFinite(current.sizeBytes) || current.sizeBytes <= 0) return 0
@@ -393,21 +412,76 @@ async function warmOllamaContext(
       Math.min(totalmem(), free + Math.max(0, reclaim)), current.sizeBytes, current.kvBytesPerToken)
     const gpuCap = admitOllamaGpuContext(cpuCap, current.nativeContextWindow, current.sizeBytes,
       free, await ollamaDedicatedGpuFreeBytes(), current, current.kvBytesPerToken)
-    return Math.min(target, Math.max(current.contextWindow, gpuCap, admitMeasuredCpuGrowth(current, free, totalmem())))
-  }
-  const loadVerified = async (context: number): Promise<OllamaDiscoveredModel | undefined> => {
-    deadline.throwIfAborted()
-    const load = await fetch('http://127.0.0.1:11434/api/chat', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model: tag, messages: [], stream: false,
-        options: { num_ctx: context }, keep_alive: '2m' }),
-      redirect: 'error', signal: deadline,
-    })
-    if (!load.ok) {
-      await load.body?.cancel()
-      throw new LocalModelRuntimeFault('context-recovery-ollama-http', 'Ollama HTTP ' + String(load.status))
+    // A catalog's 4K floor is an estimate, not proof of cold admission.
+    // Keep an already verified allocation, but require real startup headroom
+    // before treating that fallback as an affordable cold load.
+    const resident = current.residentContextWindow ?? 0
+    // A mapped runner is a verified low-memory mode, not a license to reuse
+    // an optimistic cold estimate. Only measured incremental CPU growth can
+    // extend its resident window until a normal hardware calibration succeeds.
+    if (resident >= 4096 && mappedOllamaRunnerOptions(tag).use_mmap === true) {
+      return Math.min(target, Math.max(resident, admitMeasuredCpuGrowth(current, free, totalmem())))
     }
-    await load.json()
+    const candidate = Math.min(target, Math.max(current.contextWindow, gpuCap, admitMeasuredCpuGrowth(current, free, totalmem())))
+    if (resident === 0 && candidate <= 4096 && !canBootstrapOllamaContext(current, free, totalmem())) return 0
+    return candidate
+  }
+  const loadVerified = async (context: number, mappedProbe = false): Promise<OllamaDiscoveredModel | undefined> => {
+    deadline.throwIfAborted()
+    if (freemem() < reserveNow()) throw new LocalModelRuntimeFault('context-recovery-memory-pressure', 'La RAM libre está por debajo de la reserva de seguridad.')
+    const pressure = new AbortController()
+    const attemptSignal = AbortSignal.any([deadline, pressure.signal])
+    // Check committed memory independently of the physical reserve. Use at
+    // most one outstanding CIM read; do not spawn PowerShell on every RAM tick.
+    const monitorCommit = mappedProbe || mappedOllamaRunnerOptions(tag).use_mmap === true
+    if (monitorCommit && (await windowsCommitHeadroom(attemptSignal) ?? 0) < 2 * GiB) {
+      throw new LocalModelRuntimeFault('context-recovery-memory-pressure', 'No se confirmó el margen de memoria comprometida.')
+    }
+    let commitPending = false
+    let finished = false
+    let lastCommitSample = Date.now()
+    const watch = setInterval(() => {
+      if (freemem() < reserveNow()) pressure.abort()
+      if (!monitorCommit || commitPending || pressure.signal.aborted || Date.now() - lastCommitSample < 1500) return
+      commitPending = true
+      lastCommitSample = Date.now()
+      void windowsCommitHeadroom(attemptSignal).then(headroom => {
+        if (!finished && (headroom ?? 0) < 2 * GiB) pressure.abort()
+      }, () => {
+        if (!finished) pressure.abort()
+      }).finally(() => { commitPending = false })
+    }, 250)
+    watch.unref()
+    try {
+      const load = await fetch('http://127.0.0.1:11434/api/chat', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: tag, stream: false,
+          messages: mappedProbe ? [{ role: 'user', content: 'Reply with OK.' }] : [],
+          ...(mappedProbe && model.capabilities?.includes('thinking') === true ? { think: false } : {}),
+          options: { num_ctx: context, ...mappedOllamaRunnerOptions(tag, mappedProbe),
+            ...(mappedProbe ? { num_predict: 16, temperature: 0 } : {}) },
+          keep_alive: mappedProbe ? '30s' : '30m' }),
+        redirect: 'error', signal: attemptSignal,
+      })
+      if (!load.ok) {
+        await load.body?.cancel()
+        throw new LocalModelRuntimeFault('context-recovery-ollama-http', 'Ollama HTTP ' + String(load.status))
+      }
+      const result = await load.json() as { done?: boolean; message?: { content?: unknown } } | null
+      if (mappedProbe && (result?.done !== true || typeof result.message?.content !== 'string'
+        || !result.message.content.trim())) {
+        throw new LocalModelRuntimeFault('context-recovery-mapped-unverified', 'El motor no confirmó una inferencia válida con pesos mapeados.')
+      }
+      if (monitorCommit && (await windowsCommitHeadroom(attemptSignal) ?? 0) < 2 * GiB) pressure.abort()
+      if (pressure.signal.aborted || freemem() < reserveNow()) throw new LocalModelRuntimeFault('context-recovery-memory-pressure', 'La carga del modelo alcanzó la reserva de seguridad.')
+    } catch (error) {
+      deadline.throwIfAborted()
+      if (pressure.signal.aborted) throw new LocalModelRuntimeFault('context-recovery-memory-pressure', 'La carga del modelo alcanzó la reserva de seguridad.')
+      throw error
+    } finally {
+      finished = true
+      clearInterval(watch)
+    }
     deadline.throwIfAborted()
     const observed = await inspectSelectedOllamaModel(tag, model.sizeBytes)
     deadline.throwIfAborted()
@@ -416,13 +490,10 @@ async function warmOllamaContext(
       || (observed.residentContextWindow ?? 0) < context) {
       throw new LocalModelRuntimeFault('context-recovery-residency', 'Ollama no confirmó la ventana solicitada: ' + String(context))
     }
+    if (mappedProbe) retainMappedOllamaRunner(tag)
     return observed
   }
-  let admitted = await plan(model)
-  if (admitted < minimum && canBootstrapOllamaContext(model, freemem(), totalmem())) {
-    // Cold estimates may double-charge startup overhead. Verify a small
-    // allocation first, then re-plan from actual resident memory and fresh RAM.
-    // This is request recovery, not a repeated model benchmark.
+  const assertEmptyResidency = async (): Promise<void> => {
     const response = await fetch('http://127.0.0.1:11434/api/ps', {
       redirect: 'error', signal: AbortSignal.any([deadline, AbortSignal.timeout(3000)]),
     })
@@ -431,36 +502,88 @@ async function warmOllamaContext(
       throw new LocalModelRuntimeFault('context-recovery-residency-http', 'Ollama /api/ps HTTP ' + String(response.status))
     }
     const payload = await response.json() as { models?: unknown[] }
-    // Do not evict or resize another externally owned running model.
     if (!Array.isArray(payload.models) || payload.models.length !== 0) {
       throw new LocalModelRuntimeFault('context-recovery-other-resident', 'El inventario de residencia no está vacío o no pudo verificarse.')
     }
+  }
+  let admitted = await plan(model)
+  let bootstrapObserved: OllamaDiscoveredModel | undefined
+  if (admitted < minimum && canBootstrapOllamaContext(model, freemem(), totalmem())) {
+    // Cold estimates may double-charge startup overhead. Verify a small
+    // allocation first, then re-plan from actual resident memory and fresh RAM.
+    // This is request recovery, not a repeated model benchmark.
+    // Do not evict or resize another externally owned running model.
+    await assertEmptyResidency()
     if (!canBootstrapOllamaContext(model, freemem(), totalmem())) {
       throw new LocalModelRuntimeFault('context-recovery-bootstrap-memory', 'La memoria disponible cambió antes de la carga inicial.')
     }
     const base = await loadVerified(4096)
     if (base === undefined) return undefined
+    bootstrapObserved = base
     const measured = { ...model, ...base }
     admitted = await plan(measured)
   }
+  if (admitted < minimum && bootstrapObserved === undefined
+    && model.residentContextWindow === undefined && model.residentBytes === undefined) {
+    // Windows can map the installed artifact instead of requiring all its
+    // file-backed pages to remain resident. Attempt only a 4K probe with
+    // independently verified commit headroom and a live physical RAM guard.
+    // Never treat pagefile capacity as VRAM or force allocation by lowering
+    // the OS reserve. The daemon remains responsible for device placement.
+    const commit = await windowsCommitHeadroom(deadline)
+    if (commit !== undefined && canTryMappedOllamaBootstrap(model, freemem(), totalmem(), commit)) {
+      await assertEmptyResidency()
+      const freshCommit = await windowsCommitHeadroom(deadline)
+      if (freshCommit !== undefined && canTryMappedOllamaBootstrap(model, freemem(), totalmem(), freshCommit)) {
+        const mapped = await loadVerified(4096, true)
+        if (mapped !== undefined) {
+          const resident = mapped.residentContextWindow ?? 4096
+          bootstrapObserved = { ...mapped, contextWindow: resident,
+            maxTokens: Math.min(mapped.maxTokens, Math.max(1, Math.floor(resident / 8))) }
+          admitted = await plan({ ...model, ...bootstrapObserved })
+        }
+      }
+    }
+  }
   if (admitted < minimum) {
+    // Return the actual lower resident allocation rather than losing a
+    // successful bootstrap merely because the requested expansion failed.
+    if (bootstrapObserved !== undefined) return bootstrapObserved
     const free = freemem()
     const total = totalmem()
     const bootstrap = canBootstrapOllamaContext(model, free, total)
     const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
     const cold = model.residentContextWindow === undefined && model.residentBytes === undefined
     const bootstrapRequiredBytes = Math.ceil(reserve + model.sizeBytes * 1.15 + 1_000_000_000)
-    throw new LocalModelRuntimeFault('context-recovery-admission', JSON.stringify({
+    const memoryBlocked = free < reserve || (cold && !bootstrap)
+    throw new LocalModelRuntimeFault(memoryBlocked ? 'context-recovery-memory-pressure' : 'context-recovery-admission', JSON.stringify({
       admitted, minimum, target, freeRamBytes: free, totalRamBytes: total, modelBytes: model.sizeBytes,
       kvBytesPerToken: model.kvBytesPerToken ?? null, residentContext: model.residentContextWindow ?? 0,
       coldBootstrapEligible: bootstrap, reserveBytes: Math.ceil(reserve),
       ...(cold ? { bootstrapRequiredBytes, bootstrapShortfallBytes: Math.max(0, bootstrapRequiredBytes - free) } : {}),
     }))
   }
-  const observed = await loadVerified(admitted)
+  // Preserve the existing resident model when an optional larger allocation
+  // fails. Retry only once, at the actual minimum, with refreshed evidence.
+  let observed: OllamaDiscoveredModel | undefined
+  try {
+    observed = await loadVerified(admitted)
+  } catch (error) {
+    deadline.throwIfAborted()
+    if (freemem() < reserveNow()
+      || (error instanceof LocalModelRuntimeFault && error.code === 'context-recovery-memory-pressure')) throw error
+    const current = await inspectSelectedOllamaModel(tag, model.sizeBytes)
+    deadline.throwIfAborted()
+    if (current?.nativeContextWindow === undefined || comparableOllamaTag(current.tag) !== comparableOllamaTag(tag)) throw error
+    if ((current.residentContextWindow ?? 0) >= minimum) observed = current
+    else if (admitted > minimum && await plan({ ...model, ...current }) >= minimum) observed = await loadVerified(minimum)
+    else if ((current.residentContextWindow ?? 0) >= 4096) return current
+    else throw error
+  }
   if (observed === undefined) return undefined
-  return { ...observed, contextWindow: Math.max(admitted, observed.contextWindow),
-    maxTokens: Math.max(observed.maxTokens, Math.min(2048, Math.floor(admitted / 8))) }
+  const verified = observed.residentContextWindow ?? 0
+  return { ...observed, contextWindow: Math.max(verified, observed.contextWindow),
+    maxTokens: Math.max(observed.maxTokens, Math.min(2048, Math.floor(verified / 8))) }
 }
 
 /** Explicit user-requested Ollama pull; surface real byte-level progress. */
@@ -568,7 +691,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
           method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
           body: JSON.stringify({ model: tag, messages: [{ role: 'user', content: 'Reply with OK.' }],
             stream: false, ...(model.capabilities?.includes('thinking') === true ? { think: false } : {}),
-            options: { num_ctx: context, num_predict: 24, temperature: 0 }, keep_alive: '2m' }),
+            options: { num_ctx: context, ...mappedOllamaRunnerOptions(tag), num_predict: 24, temperature: 0 }, keep_alive: '2m' }),
           signal: AbortSignal.any([abort, AbortSignal.timeout(60_000)]),
         })
         if (!response.ok) { await response.body?.cancel(); return false }
@@ -605,7 +728,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
               { role: 'user', content: prompt },
             ], stream: false, ...(withTool ? { tools } : {}),
             ...(model.capabilities?.includes('thinking') === true ? { think: false } : {}),
-            options: { num_ctx: context, num_predict: 128, temperature: 0 }, keep_alive: '2m' }),
+            options: { num_ctx: context, ...mappedOllamaRunnerOptions(tag), num_predict: 128, temperature: 0 }, keep_alive: '2m' }),
             signal: AbortSignal.any([abort, pressure.signal, AbortSignal.timeout(100_000)]),
           })
           if (!response.ok) {
@@ -640,7 +763,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
         const response = await fetch('http://127.0.0.1:11434/api/chat', {
           method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
           body: JSON.stringify({ model: tag, messages: [{ role: 'user', content: prompt }], tools, stream: false,
-            think: false, options: { num_ctx: context, num_predict: 256, temperature: 0 }, keep_alive: '2m' }),
+            think: false, options: { num_ctx: context, ...mappedOllamaRunnerOptions(tag), num_predict: 256, temperature: 0 }, keep_alive: '2m' }),
           signal: AbortSignal.any([abort, AbortSignal.timeout(35_000)]),
         })
         if (!response.ok) { await response.body?.cancel(); throw new Error('Ollama synthetic call failed') }
