@@ -255,3 +255,80 @@ export async function importTeamComicAtlas(file: Blob): Promise<void> {
   } finally { db.close() }
   notify()
 }
+
+/** User-owned visual team member; runtime slots and permissions remain immutable. */
+export interface StudioMember {
+  kind: LivingTeamKind
+  name: string
+  specialty: string
+  portrait?: Blob
+}
+/** Saved visual collection, independent from active profiles. */
+export interface StudioTeam {
+  title: string
+  direction: string
+  members: StudioMember[]
+}
+const STUDIO_KEY = 'studio:collections:v1'
+
+function validateStudioTeam(team: StudioTeam): StudioTeam {
+  const title = normalizeTeamName(team.title)
+  if (team.members.length !== 6 || team.direction.length > 180) throw new Error('La colección debe tener seis integrantes y una estética válida.')
+  const slots = new Set<LivingTeamKind>()
+  const labels = new Set<string>()
+  const members = team.members.map(member => {
+    validKind(member.kind)
+    const name = normalizeTeamName(member.name)
+    const label = comparisonKey(name)
+    if (slots.has(member.kind) || labels.has(label)) throw new Error('Los integrantes deben ser únicos.')
+    slots.add(member.kind); labels.add(label)
+    if (member.portrait !== undefined && (member.portrait.type !== 'image/webp' || member.portrait.size === 0 || member.portrait.size > MAX_IMAGE)) throw new Error('Retrato inválido.')
+    return { ...member, name }
+  })
+  return { title, direction: team.direction, members }
+}
+/** Read independently saved visual teams from local IndexedDB. */
+export async function readStudioTeams(): Promise<StudioTeam[]> {
+  const db = await openDatabase()
+  try {
+    const value: unknown = await resultOf(db.transaction(STORE, 'readonly').objectStore(STORE).get(STUDIO_KEY))
+    return Array.isArray(value) ? (value as StudioTeam[]).map(validateStudioTeam) : []
+  } finally { db.close() }
+}
+/** Save or replace a named collection without altering active profiles. */
+export async function saveStudioTeam(team: StudioTeam): Promise<StudioTeam[]> {
+  const clean = validateStudioTeam(team)
+  const db = await openDatabase()
+  try {
+    const tx = db.transaction(STORE, 'readwrite')
+    const store = tx.objectStore(STORE)
+    const value: unknown = await resultOf(store.get(STUDIO_KEY))
+    const previous = Array.isArray(value) ? (value as StudioTeam[]).map(validateStudioTeam) : []
+    const next = [...previous.filter(item => item.title !== clean.title), clean]
+    store.put(next, STUDIO_KEY)
+    await complete(tx)
+    return next
+  } finally { db.close() }
+}
+/** Apply a visual collection atomically to existing profiles after explicit user approval. */
+export async function applyStudioAppearance(team: StudioTeam): Promise<void> {
+  const clean = validateStudioTeam(team)
+  const db = await openDatabase()
+  try {
+    const tx = db.transaction(STORE, 'readwrite')
+    const store = tx.objectStore(STORE)
+    const current = await Promise.all(LIVING_TEAM_KINDS.map(async kind => {
+      const value: unknown = await resultOf(store.get(kind + ':name'))
+      return [kind, typeof value === 'string' ? value : DEFAULT_TEAM_NAMES[kind]] as const
+    }))
+    const names = new Map(current)
+    for (const member of clean.members) names.set(member.kind, member.name)
+    if (new Set(Array.from(names.values(), comparisonKey)).size !== names.size) throw new Error('Los nombres coinciden con otros perfiles existentes.')
+    for (const member of clean.members) {
+      store.put(member.name, member.kind + ':name')
+      if (member.portrait !== undefined) store.put(member.portrait, member.kind + ':portrait')
+    }
+    await complete(tx)
+  } finally { db.close() }
+  notify()
+}
