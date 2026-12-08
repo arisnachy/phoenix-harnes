@@ -461,9 +461,13 @@ function validateNativeMessage(chunk: Record<string, unknown>): void {
 
 // Apply the same optional-count rules before calibration and wire accounting.
 function normalizeNativeUsage(chunk: Record<string, unknown>): NativeChatChunk {
-  if (!isNativeTokenCount(chunk['prompt_eval_count'])) delete chunk['prompt_eval_count']
+  const input = chunk['prompt_eval_count']
+  const cached = chunk['prompt_eval_cached_count']
+  if (!isNativeTokenCount(input)) delete chunk['prompt_eval_count']
   if (!isNativeTokenCount(chunk['eval_count'])) delete chunk['eval_count']
-  if (!isNativeTokenCount(chunk['prompt_eval_cached_count'])) delete chunk['prompt_eval_cached_count']
+  // Cache hits are a subset of input, not an independent count. Preserve a
+  // measured zero, but do not publish a rate with a missing or impossible base.
+  if (!isNativeTokenCount(input) || !isNativeTokenCount(cached) || cached > input) delete chunk['prompt_eval_cached_count']
   return chunk
 }
 

@@ -601,6 +601,32 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     if (stream) expect(output).toContain('data: [DONE]')
   })
 
+  it.each([
+    { stream: false, input: 18, cached: 19 },
+    { stream: true, input: undefined, cached: 5 },
+    { stream: true, input: 18, cached: 0 },
+  ])('reports native cache hits only within a verified prompt total (%j)', async ({ stream, input, cached }) => {
+    const ollama = await serve(async (request, response) => {
+      await captureRequest(request)
+      response.writeHead(200, { 'content-type': stream ? 'application/x-ndjson' : 'application/json' })
+      response.end(JSON.stringify({
+        message: { content: 'Resultado local.' }, done: true, prompt_eval_count: input,
+        prompt_eval_cached_count: cached, eval_count: 4,
+      }) + (stream ? '\n' : ''))
+    })
+    const proxy = await startProxy(ollama)
+    const answer = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ stream, messages: [{ role: 'user', content: 'Pregunta sintética' }] }),
+    })
+    expect(answer.status).toBe(200)
+    expect(await answer.text()).toContain('Resultado local.')
+    const metrics = getNativeLocalMetrics('qwen3.5:2b-q4_K_M')
+    expect(metrics).toMatchObject({ outputTokens: 4 })
+    if (input !== undefined && cached <= input) expect(metrics).toHaveProperty('cachedPromptTokens', cached)
+    else expect(metrics).not.toHaveProperty('cachedPromptTokens')
+  })
+
   it('translates a nonstreaming native reply into a complete OpenAI response', async () => {
     const ollama = await serve(async (request, response) => {
       await captureRequest(request)
