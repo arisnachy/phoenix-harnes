@@ -469,3 +469,24 @@ it('ignores an interrupted acknowledgement after access is denied and keeps the 
   expect(view.queryByText('Enviando a Finix…')).toBeNull()
   expect(send.mock.calls[1]?.slice(0, 3)).toEqual(original?.slice(0, 3))
 })
+
+it('keeps keyboard focus in the private pane and returns it on Escape', async () => {
+  const channel = { available: vi.fn(async () => true), feed: vi.fn(async () => empty), send: vi.fn() }
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  const launcher = await view.findByRole('button', { name: openName })
+  launcher.focus()
+  fireEvent.click(launcher)
+  const close = view.getByRole('button', { name: 'Cerrar chat privado' })
+  expect(document.activeElement).toBe(close)
+  const input = view.getByRole('textbox') as HTMLTextAreaElement
+  input.focus()
+  fireEvent.change(input, { target: { value: 'Borrador sintético' } })
+  fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+  expect(document.activeElement).toBe(input)
+  fireEvent.keyDown(input, { key: 'Escape' })
+  const reopenedLauncher = view.getByRole('button', { name: openName })
+  expect(document.activeElement).toBe(reopenedLauncher)
+  fireEvent.click(reopenedLauncher)
+  expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('Borrador sintético')
+  expect(channel.send).not.toHaveBeenCalled()
+})

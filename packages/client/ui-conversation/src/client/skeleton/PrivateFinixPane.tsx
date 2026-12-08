@@ -94,6 +94,20 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
   const [accessCheck, setAccessCheck] = useState(0)
   const accessDeniedRef = useRef(false)
   const [open, setOpen] = useState(false)
+  const launcherButton = useRef<HTMLButtonElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const nextFocus = useRef<'close' | 'launcher'>()
+  useLayoutEffect(() => {
+    const target = nextFocus.current
+    nextFocus.current = undefined
+    if (!visible || !available || accessDenied || target === undefined) return
+    const button = target === 'close' ? closeButton.current : launcherButton.current
+    button?.focus({ preventScroll: true })
+  }, [accessDenied, available, open, visible])
+  const closePane = (): void => {
+    nextFocus.current = 'launcher'
+    setOpen(false)
+  }
   const [feed, setFeed] = useState<Feed>()
   const [feedFailed, setFeedFailed] = useState(false)
   const [handoffs, setHandoffs] = useState<HandoffRows>()
@@ -326,10 +340,18 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     <button type="button" onClick={() => { setAccessCheck(value => value + 1) }}>Comprobar acceso a Finix</button>
   </section>
   if (!available) return null
-  if (!open) return <button className={css.toggle} type="button" onClick={() => { setOpen(true) }}>Abrir chat privado de Finix</button>
+  if (!open) return <button ref={launcherButton} className={css.toggle} type="button" onClick={(event) => {
+    if (event.currentTarget.ownerDocument.activeElement === event.currentTarget) nextFocus.current = 'close'
+    setOpen(true)
+  }}>Abrir chat privado de Finix</button>
   const inFeed = receipt?.id !== undefined && feed?.rows.some(row => row.id === receipt.id)
-  return <section className={css.pane} data-finix-private-open="" aria-label="Chat privado de Finix">
-    <header><strong>Chat privado de Finix</strong><button type="button" onClick={() => { setOpen(false) }}>Cerrar chat privado</button></header>
+  return <section className={css.pane} data-finix-private-open="" aria-label="Chat privado de Finix" onKeyDown={(event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+    event.preventDefault()
+    event.stopPropagation()
+    closePane()
+  }}>
+    <header><strong>Chat privado de Finix</strong><button ref={closeButton} type="button" onClick={closePane}>Cerrar chat privado</button></header>
     <p>Solo modelo local. Este chat no cambia el destinatario de Kira.</p>
     <div className={css.feed} role="log" aria-label="Mensajes privados de Finix">
       {handoffs !== undefined && handoffs.length > 0
