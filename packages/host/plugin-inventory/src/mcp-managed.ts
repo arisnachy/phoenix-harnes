@@ -985,7 +985,7 @@ export class ManagedMcpController {
           await Promise.race([
             this.loader.remove(row.id),
             new Promise<never>((_resolve, reject) => {
-              timeout = setTimeout(() => reject(new Error('MCP live unload timed out')), 10_000)
+              timeout = setTimeout(() => { reject(new Error('MCP live unload timed out')) }, 10_000)
             }),
           ])
         } catch {

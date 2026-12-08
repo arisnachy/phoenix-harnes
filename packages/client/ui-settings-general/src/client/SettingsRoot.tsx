@@ -125,7 +125,7 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, focus, s
           <label className={css.search}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" /></svg>
             <input type="search" aria-label={shellText('shell.search')} placeholder={shellText('shell.search')}
-              value={query} onChange={event => setQuery(event.currentTarget.value)} />
+              value={query} onChange={event => { setQuery(event.currentTarget.value) }} />
           </label>
           <div className={css.navList}>
             {groups.map(group => {
