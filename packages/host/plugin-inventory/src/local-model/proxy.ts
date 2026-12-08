@@ -13,7 +13,7 @@ import { LocalInferenceAdmissionError, localInferenceAdmission, type InferenceAd
   type InferenceAdmission } from './inference-admission.js'
 import { getStrataRuntimeStatus, runStrataBenchmark } from './strata-runtime.ts'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
-import { NativeOllamaChatError, nativePromptTokensPerChar, relayNativeOllamaChat, toNativeOllamaChat, getNativeLocalMetrics } from './ollama-native-chat.js'
+import { NativeOllamaChatError, nativePromptTokensPerChar, relayNativeOllamaChat, toNativeOllamaChat, getNativeLocalMetrics, getNativeLocalRequestMetrics } from './ollama-native-chat.js'
 
 /** Stable loopback port exposed to the normal Phoenix LLM provider. */
 export const PHOENIX_LOCAL_PROXY_PORT = 17_842
@@ -185,6 +185,7 @@ async function forward(
   const queue = options.admission ?? localInferenceAdmission
   const clientClosed = new AbortController()
   const onClientClose = (): void => { clientClosed.abort() }
+  const clientUnavailable = (): boolean => response.destroyed || clientClosed.signal.aborted
   response.once('close', onClientClose)
   try {
     const incomingPath = request.url ?? '/v1'
@@ -236,6 +237,7 @@ async function forward(
           ...(selected.residentVramBytes === undefined ? {} : { residentVramBytes: selected.residentVramBytes }),
           ...(selected.residentContextWindow === undefined ? {} : { residentContextWindow: selected.residentContextWindow }),
           lastNativePass: getNativeLocalMetrics(selected.ollamaModel),
+          lastNativeRequest: getNativeLocalRequestMetrics(selected.ollamaModel),
         } : {}),
         nativeContextWindow: selected.nativeContextWindow,
         ...(selected.recoveryContextWindow === undefined ? {} : { recoveryContextWindow: selected.recoveryContextWindow }),
@@ -382,6 +384,16 @@ async function forward(
       })
       return
     }
+    // Admission or startup can change the verified allocation of the same
+    // Ollama model. Do not serialize a request with a stale physical window:
+    // resizing a newly warm runner destroys the native prompt cache.
+    const liveSelected = selected.backend === 'ollama'
+      ? manager.selectedModelMetadata?.() ?? getLocalModel(startedRuntime.selectedModelId)
+      : selected
+    if (liveSelected?.id !== selected.id || liveSelected.backend !== selected.backend) {
+      jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
+      return
+    }
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
     const isOllama = selected.backend === 'ollama'
     backendName = isOllama ? 'Ollama' : selected.backend === 'strata' ? 'Strata' : 'llama-server'
@@ -453,7 +465,7 @@ async function forward(
     // reasoning tokens with an empty visible answer on some Ollama versions.
     const nativeChat = request.method === 'POST' && suffix.split('?')[0] === '/chat/completions'
       && selected.backend === 'ollama'
-      ? toNativeOllamaChat(body, selected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
+      ? toNativeOllamaChat(body, liveSelected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
         Number(request.headers['x-phoenix-local-required-context'] ?? 0),
         request.headers['x-phoenix-local-adaptive-output'] === '1')
       : undefined
@@ -473,7 +485,7 @@ async function forward(
     const idleMs = nativeChat?.stream === true ? (options.ollamaDeadlineMs ?? OLLAMA_STREAM_IDLE_TIMEOUT_MS)
       : ggufStreaming ? (options.ggufDeadlineMs ?? Math.min(OLLAMA_STREAM_IDLE_TIMEOUT_MS, 45_000 + reservationBytes * 4))
         : undefined
-    const streamIdle = new AbortController()
+    let streamIdle = new AbortController()
     let idleTimer: ReturnType<typeof setTimeout> | undefined
     const markActivity = (): void => {
       if (idleMs === undefined || streamIdle.signal.aborted) return
@@ -486,13 +498,13 @@ async function forward(
     clearIdleTimer = () => { if (idleTimer !== undefined) clearTimeout(idleTimer) }
     markActivity()
     const deadline = AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)
-    const signal = AbortSignal.any([
+    const attemptSignal = (): AbortSignal => AbortSignal.any([
       clientClosed.signal, deadline,
       ...(idleMs === undefined ? [] : [streamIdle.signal]),
     ])
     const started = Date.now()
     const nativeStartedAt = performance.now()
-    const upstream = await fetch(nativeChat === undefined
+    const forward = (signal: AbortSignal): Promise<Response> => fetch(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
       : new URL('/api/chat', backendBaseUrl), {
       method: request.method ?? 'POST',
@@ -501,18 +513,38 @@ async function forward(
       ...(forwardedBody === undefined ? {} : { body: forwardedBody }),
       signal,
     })
-    markActivity()
     if (nativeChat !== undefined) {
-      await relayNativeOllamaChat(upstream, response, nativeChat, async payload => fetch(
-        new URL('/api/chat', backendBaseUrl), {
-          method: 'POST',
-          headers: requestHeaders(request),
-          body: JSON.stringify(payload),
-          signal,
-        },
-      ), markActivity, nativeStartedAt)
-      return
+      for (let attempt = 0; ; attempt++) {
+        const signal = attemptSignal()
+        try {
+          const upstream = await forward(signal)
+          markActivity()
+          await relayNativeOllamaChat(upstream, response, nativeChat, async payload => fetch(
+            new URL('/api/chat', backendBaseUrl), {
+              method: 'POST',
+              headers: requestHeaders(request),
+              body: JSON.stringify(payload),
+              signal,
+            },
+          ), markActivity, nativeStartedAt)
+          return
+        } catch (error) {
+          // Replay inference only before any visible answer or tool-call frame.
+          // Keep the original body, model, admission lease and total deadline.
+          // Cancellation, emitted output and model switches are terminal.
+          if (attempt !== 0 || !streamIdle.signal.aborted || response.headersSent
+            || clientUnavailable() || deadline.aborted
+            || manager.snapshot().selectedModelId !== selected.id) throw error
+          clearIdleTimer()
+          streamIdle = new AbortController()
+          response.setHeader('x-phoenix-local-idle-retry', '1')
+          markActivity()
+        }
+      }
     }
+    const signal = attemptSignal()
+    const upstream = await forward(signal)
+    markActivity()
     response.statusCode = upstream.status
     responseHeaders(upstream.headers, response)
     if (upstream.body === null) {

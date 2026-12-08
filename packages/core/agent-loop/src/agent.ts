@@ -41,7 +41,7 @@ import { joinContextSections, PHOENIX_ORIGIN_IDENTITY, renderCacheFriendlyPrompt
 import type { PromptAssembly } from '@phoenix-ai/dsh-system-prompt'
 import type { Context } from '@phoenix-ai/cordis'
 import { settingsNamespace } from '@phoenix-ai/dsh-settings'
-import { canPreserveLocalConversationHistory, projectRequestHistory } from './request-history.ts'
+import { projectRequestHistory } from './request-history.ts'
 import { tokenInputInventory } from './token-audit.ts'
 import { SystemPrefixObserver } from './cache-prefix.ts'
 import { randomUUID } from 'node:crypto'
@@ -173,6 +173,14 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
   const dynamic = new Set([
     'agent-loop:first-pass-quality', 'tools:local-public-navigation',
     'phoenix:local-capability-overview', 'tools:sdk',
+    // These built-in protocols vary with the offered tool domain or with the
+    // compact/full presentation. Keep their current text, but place it after
+    // invariant scoped instructions so a tool transition need not invalidate
+    // the entire leading prefix. Custom policy and identity remain untouched.
+    'team:policy', 'hardness:operating-protocol', 'hardness:reality-operating-protocol',
+    'hardness:connector-operating-protocol', 'hardness:assistant-mail-protocol',
+    'hardness:proactivity-protocol', 'hardness:wake-protocol',
+    'hardness:human-presence-protocol', 'hardness:capability-operating-protocol',
     ...LOCAL_GUIDANCE_DOMAINS.flatMap(domain => domain.sections),
   ])
   const stable = assembly.sections.filter(section => !dynamic.has(section.name))
@@ -218,10 +226,8 @@ export function renderAdaptiveLocalHarnessPrompt(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined,
   maxTokens: number | undefined, userText: string, fastConversation: boolean,
 ): string {
-  // A classified social turn can use the existing discovery path without expanding domain playbooks.
-  if (fastConversation && assembly.tools.some(tool => tool.name === 'tool_search')) {
-    return renderLocalHarnessPrompt(assembly, userText, true)
-  }
+  // Intent is not a capacity limit. Prefer full current instructions on any
+  // turn that fits the measured allocation, including a simple greeting.
   if (fullLocalHarnessFits(assembly, messages, contextWindow, maxTokens)) return renderResidentLocalPrompt(assembly)
   return renderLocalHarnessPrompt(assembly, userText, fastConversation)
 }
@@ -642,15 +648,15 @@ export class ReactLoopAgent implements Agent {
     const userSteeringBoundary = target === 'next-step'
     const directText = directUserText(entering)
     const conversationalBoundary = firstTurnBoundary || userSteeringBoundary
+    const requestProvider = this.session.requestContext()?.provider ?? this.options.provider
     const fastConversation = conversationalBoundary
       && (isTextOnlyHumanBatch(entering) && isConversationalFastPathText(directText)
-        || (firstTurnBoundary && !resumeInterruptedWork && this.options.provider === 'phoenix-local'
+        || (firstTurnBoundary && !resumeInterruptedWork && requestProvider === 'phoenix-local'
           && isLocalGreetingWithObservations(entering)))
     const contextualConversation = conversationalBoundary
       && isTextOnlyHumanBatch(entering)
       && !fastConversation
       && isContextualConversationFastPathText(directText)
-    const requestProvider = this.session.requestContext()?.provider ?? this.options.provider
     // Keep local discovery available even on conversational turns. A greeting
     // is not a permission change or a reason to disable durable memory tools.
     const toolFreeConversation = requestProvider !== 'phoenix-local' && (fastConversation || contextualConversation)
@@ -802,13 +808,12 @@ export class ReactLoopAgent implements Agent {
           return false
         }
         signal.throwIfAborted()
-        // Preserve a bounded local text transcript so an ordinary greeting does not
-        // discard the warm prefix. Keep the recorded projection for tool-heavy history.
-        const projectConversation = decision.fastConversation && !canPreserveLocalConversationHistory(
-          [...this.session.deriveMessages(), ...decision.messages],
-          this.session.requestContext()?.provider ?? this.options.provider,
-          FAST_CONVERSATION_HISTORY_MAX_CHARS,
-        )
+        // Local history must reach the capacity-aware adapter intact. A fixed
+        // social-tail projection discards tool receipts and memory before the
+        // adapter can decide whether the full request fits. Cloud behavior stays
+        // unchanged; local pressure recovery still owns the final wire budget.
+        const requestProvider = this.session.requestContext()?.provider ?? this.options.provider
+        const projectConversation = decision.fastConversation && requestProvider !== 'phoenix-local'
         this.session.append('step/start', {
           turn, step,
           ...(projectConversation ? { historyProjection: {
@@ -1179,13 +1184,12 @@ export class ReactLoopAgent implements Agent {
       const localContext = preparedCall?.context
       const capacity = localContext?.localToolCapacity
       const presentationWindow = localPresentationWindow(localContext, tools.some(tool => tool.name === 'tool_search'))
-      // Do not eagerly hydrate all schemas or the full persona for a social turn.
-      // The native gateway remains available; subsequent task steps can expand normally.
-      const deferConversation = fastConversation && tools.some(tool => tool.name === 'tool_search')
+      // Use the same capacity decision for social and task turns. A greeting
+      // alone must not discard an otherwise affordable persona or tool catalog.
       let localToolBudget: { maxTools: number; maxSchemaChars: number } | undefined
       // Only the freshly prepared route may authorize eager presentation. Keep
       // the ordinary deferred assembly if no calibrated profile is available.
-      if (!deferConversation && capacity !== undefined && presentationWindow !== undefined && tools.some(tool => tool.name === 'tool_search')) {
+      if (capacity !== undefined && presentationWindow !== undefined && tools.some(tool => tool.name === 'tool_search')) {
         const inventory = tokenInputInventory(system, [], boundaryMessages)
         const window = presentationWindow
         const output = Math.min(config.maxTokens ?? 2048, Math.max(1, Math.floor(window / 4)))
@@ -1207,7 +1211,7 @@ export class ReactLoopAgent implements Agent {
       }
       // The same authored persona as cloud is preferred when a complete
       // local assembly fits. Scoped tool registration/permissions never change.
-      if (!deferConversation && fullLocalHarnessFits(assembly, boundaryMessages, presentationWindow, config.maxTokens)) {
+      if (fullLocalHarnessFits(assembly, boundaryMessages, presentationWindow, config.maxTokens)) {
         const input = {
           ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
           ...(localToolBudget === undefined ? {} : { localToolBudget }),
@@ -1242,6 +1246,10 @@ export class ReactLoopAgent implements Agent {
           + ' Discover authorized memory, skills, files and other capabilities using tool_search when needed.'
           + ' For prior facts discover memory_search; for earlier conversations discover session_search or session_event_search.'
           + ' A compact prompt is not loss of access. Never claim an unavailable capability or bypass permissions.'
+          + ' Skills are procedures, not encyclopedias. For general educational questions answer directly when no tool is needed.'
+          + ' Correct obvious typos from context; do not invent a condition. For specialized work use exact skill names when known.'
+          + ' An empty skill search is not a reason to stop: broaden the query once, discover relevant tools, or answer safely.'
+          + ' If a tool search is empty, try a shorter capability keyword or a known exact name; never fabricate a result.'
       }
     }
     const header = canonicalHeader({

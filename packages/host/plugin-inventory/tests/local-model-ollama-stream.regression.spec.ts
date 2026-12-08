@@ -152,6 +152,36 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(payload.error.message).toContain('llama-server')
   })
 
+  it('uses newly verified residency after startup instead of resizing from stale metadata', async () => {
+    const cold = { ...explicitlyNonToolOllama(), contextWindow: 49_152, maxTokens: 2048 }
+    const warm = { ...cold, residentContextWindow: 49_152, residentBytes: 3_600_000_000, residentVramBytes: 0 }
+    let metadata: LocalModelCatalogEntry = cold
+    let forwarded: Record<string, unknown> | undefined
+    const ollama = await serve(async (request, response) => {
+      forwarded = await captureRequest(request)
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ message: { role: 'assistant', content: 'Hola' },
+        done: true, done_reason: 'stop', prompt_eval_count: 12, eval_count: 2 }))
+    })
+    const url = `http://127.0.0.1:${port(ollama)}/v1`
+    const runtime = manager(url, cold.id, cold)
+    runtime.selectedModelMetadata = () => metadata
+    runtime.ensureRunning = async () => {
+      metadata = warm
+      return url
+    }
+    const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0 })
+    servers.push(proxy)
+    const response = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', messages: [{ role: 'user', content: 'Hola' }],
+        max_tokens: 64, stream: false }),
+    })
+    expect(response.status).toBe(200)
+    await response.json()
+    expect(forwarded).toMatchObject({ options: { num_ctx: 49_152, num_predict: 64 } })
+  })
+
   it('uses the warm physical context for automatic output instead of the old 2048-token planning reserve', async () => {
     const model = { ...explicitlyNonToolOllama(), contextWindow: 49_152, residentContextWindow: 49_152,
       residentBytes: 3_600_000_000, maxTokens: 2048 }
@@ -241,13 +271,15 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     const measured = await metadata.json() as { lastNativePass: Record<string, number> }
     expect(measured).toMatchObject({
       lastNativePass: {
-        firstNativeEventMs: expect.any(Number), firstVisibleMs: Number(firstVisibleHeader),
-        nativeRequestMs: expect.any(Number), nativePasses: 1,
+        firstVisibleMs: Number(firstVisibleHeader), nativePasses: 1,
         inputTokens: 18, outputTokens: 5, cachedPromptTokens: 12,
+        uncachedPromptTokens: 6, requestContextTokens: 4096, offeredToolCount: 0, toolResultCount: 0,
         loadMs: 10, prefillMs: 40, decodeMs: 200, totalMs: 250,
         decodeTokensPerSecond: 25,
       },
     })
+    expect(Number.isFinite(measured.lastNativePass.firstNativeEventMs)).toBe(true)
+    expect(Number.isFinite(measured.lastNativePass.nativeRequestMs)).toBe(true)
     expect(measured.lastNativePass.firstNativeEventMs).toBeLessThanOrEqual(Number(firstVisibleHeader))
     expect(measured.lastNativePass.nativeRequestMs).toBeGreaterThanOrEqual(Number(firstVisibleHeader))
   })
@@ -424,6 +456,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       method: 'POST', headers,
       body: JSON.stringify({
         model: 'phoenix-local', stream: false,
+        tools: [{ type: 'function', function: { name: 'sumar', parameters: { type: 'object' } } }],
         messages: [
           { role: 'user', content: 'Usa sumar para 17 y 25' },
           { role: 'assistant', content: null, tool_calls: data.choices[0]?.message.tool_calls },
@@ -441,6 +474,31 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
         { role: 'tool', tool_name: 'sumar', content: '42' },
       ],
       think: false,
+    })
+    expect(seen[1]?.['tools']).toEqual(seen[0]?.['tools'])
+    const third = await fetch(route(proxy), {
+      method: 'POST', headers,
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: false,
+        tools: seen[0]?.['tools'],
+        messages: [
+          { role: 'user', content: 'Usa sumar para 17 y 25' },
+          { role: 'assistant', content: null, tool_calls: data.choices[0]?.message.tool_calls },
+          { role: 'tool', tool_call_id: call?.id, content: '42' },
+          { role: 'assistant', content: '17 + 25 = 42' },
+          { role: 'user', content: 'Gracias' },
+        ],
+      }),
+    })
+    expect(third.status).toBe(200)
+    await third.json()
+    expect(seen[2]?.['tools']).toEqual(seen[1]?.['tools'])
+    expect((seen[2]?.['messages'] as unknown[]).slice(0, 3)).toEqual(seen[1]?.['messages'])
+    const metadata = await fetch(`http://127.0.0.1:${port(proxy)}/phoenix-local/metadata`, {
+      headers: { authorization: 'Bearer phoenix-local' },
+    })
+    expect(await metadata.json()).toMatchObject({
+      lastNativePass: { offeredToolCount: 1, toolResultCount: 1 },
     })
   })
 
@@ -722,20 +780,93 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     })
   })
 
+  it('retries one silent native inference with the same payload before exposing any output', async () => {
+    const seen: Record<string, unknown>[] = []
+    const ollama = await serve(async (request, response) => {
+      seen.push(await captureRequest(request))
+      if (seen.length === 1) return
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      response.end(JSON.stringify({
+        message: { role: 'assistant', content: 'Recuperado' },
+        done: true, done_reason: 'stop', prompt_eval_count: 20, eval_count: 4,
+      }) + '\n')
+    })
+    const proxy = await startProxy(ollama, 150)
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: true, max_tokens: 64,
+        messages: [{ role: 'user', content: 'hola' }],
+      }),
+    })
+    expect(result.status).toBe(200)
+    expect(result.headers.get('x-phoenix-local-idle-retry')).toBe('1')
+    expect(await result.text()).toContain('Recuperado')
+    expect(seen).toHaveLength(2)
+    expect(seen[1]).toEqual(seen[0])
+  })
+
+  it('never retries a timed-out native stream after emitting a tool call', async () => {
+    let requests = 0
+    const ollama = await serve(async (request, response) => {
+      requests++
+      await captureRequest(request)
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      response.write(JSON.stringify({
+        message: { role: 'assistant', content: '',
+          tool_calls: [{ function: { name: 'sumar', arguments: { a: 1, b: 2 } } }] },
+        done: false,
+      }) + '\n')
+    })
+    const proxy = await startProxy(ollama, 200)
+    const result = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'phoenix-local', stream: true, max_tokens: 64,
+        messages: [{ role: 'user', content: 'Usa sumar' }],
+        tools: [{ type: 'function', function: { name: 'sumar', parameters: { type: 'object' } } }],
+      }),
+    })
+    expect(result.status).toBe(200)
+    expect(result.headers.get('x-phoenix-local-idle-retry')).toBeNull()
+    await expect(result.text()).rejects.toThrow()
+    expect(requests).toBe(1)
+  })
+
   it('returns a bounded timeout error rather than waiting five minutes on a hung native service', async () => {
+    let attempts = 0
     const ollama = await serve((_request, _response) => {
       // Simulate an Ollama daemon accepting a request without returning headers.
+      attempts++
     })
     const proxy = await startProxy(ollama, 100)
     const result = await fetch(route(proxy), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        model: 'phoenix-local', messages: [{ role: 'user', content: 'hola' }],
+        model: 'phoenix-local', messages: [
+          { role: 'system', content: 'PRIVATE_SYSTEM_FIXTURE' }, { role: 'user', content: 'hola' },
+        ],
       }),
     })
     expect(result.status).toBe(504)
     const error = await result.json() as { error: { type: string } }
     expect(error.error.type).toBe('phoenix_local_timeout')
+    expect(attempts).toBe(2)
+    const metadata = await fetch(`http://127.0.0.1:${port(proxy)}/phoenix-local/metadata`, {
+      headers: { authorization: 'Bearer phoenix-local' },
+    })
+    const payload = await metadata.json() as { lastNativeRequest: Record<string, number> }
+    const expectedMessages = [
+      { role: 'system', content: 'PRIVATE_SYSTEM_FIXTURE' }, { role: 'user', content: 'hola' },
+    ]
+    expect(payload.lastNativeRequest).toMatchObject({
+      messageCount: 2, imageCount: 0, toolSchemaChars: 0, formatChars: 0,
+      systemChars: JSON.stringify(expectedMessages[0]).length,
+      messageChars: JSON.stringify(expectedMessages).length,
+      promptChars: JSON.stringify(expectedMessages).length,
+    })
+    expect(payload.lastNativeRequest.estimatedPromptTokens).toBeGreaterThan(0)
+    expect(JSON.stringify(payload.lastNativeRequest)).not.toContain('PRIVATE_SYSTEM_FIXTURE')
   })
 })

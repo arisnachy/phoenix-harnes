@@ -206,6 +206,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       const words = [...new Set(query.match(/[\p{L}\p{N}_-]{3,}/gu) ?? [])]
         .filter(word => !/^(?:que|como|para|con|del|las|los|una|the|and|for)$/u.test(word))
       const available = (await ctx.skills.list({ cwd: exec.agent?.session.header.cwd, signal: exec.signal, scope: exec.agent })).filter(isModelInvocable)
+      const local = (exec.agent?.session.requestContext()?.provider ?? exec.agent?.options.provider) === 'phoenix-local'
       const ranked = available.map((skill, index) => {
         const name = normalize(skill.name)
         const desc = normalize(skill.description)
@@ -214,11 +215,37 @@ export function apply(ctx: Context, config: Config = {}): void {
         return { skill, index, score }
       }).filter(entry => query === '' || entry.score > 0)
         .sort((a, b) => b.score - a.score || a.index - b.index)
+      // Local models often search for a subject rather than a skill's
+      // English identifier. Fall back to known domain aliases only when the
+      // literal search missed, and only within this agent's visible catalog.
+      if (local && query !== '' && ranked.length === 0) {
+        const aliases = [
+          {
+            name: 'clinical-guidance',
+            pattern: /\b(?:tiroides|thyroid|endocrin\w*|hormon\w*|salud|medicin\w*|medical|clinic\w*|sintomas?)\b/u,
+          },
+          {
+            name: 'clinical-guidance',
+            pattern: /\b(?:diagnostic\w*|tratamiento\w*|treatment\w*)\b/u,
+          },
+          { name: 'universal-office', pattern: /\b(?:word|excel|powerpoint|spreadsheet|hoja de calculo|documento\w*|office)\b/u },
+          { name: 'game-development', pattern: /\b(?:videojuego\w*|juegos?|videogame\w*|game\w*)\b/u },
+        ]
+        for (const [index, skill] of available.entries()) {
+          if (aliases.some(alias => alias.name === skill.name && alias.pattern.test(query))) {
+            ranked.push({ skill, index, score: 1 })
+          }
+        }
+      }
       const offset = Math.min(ranked.length, Math.max(0, args.offset ?? 0))
       const page = ranked.slice(offset, offset + 6).map(({ skill }) => ({
         name: skill.name, description: catalogDescription(skill.description, 100),
       }))
-      return JSON.stringify({ total: ranked.length, nextOffset: offset + page.length < ranked.length ? offset + page.length : null, skills: page })
+      return JSON.stringify({ total: ranked.length, nextOffset: offset + page.length < ranked.length ? offset + page.length : null,
+        skills: page, ...(local && ranked.length === 0 ? {
+          guidance: 'No matching skill, not a missing capability. Try a broader domain or exact skill name,'
+            + ' use tool_search for relevant tools, or answer directly when no skill or tool is needed.',
+        } : {}) })
     },
   }))
 

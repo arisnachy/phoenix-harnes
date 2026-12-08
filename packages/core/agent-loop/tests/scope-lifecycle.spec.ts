@@ -1136,6 +1136,26 @@ describe('local capability prompt hydration', () => {
     await loopFiber.dispose()
   })
 
+  it('retains long local history even on a greeting instead of applying a fixed conversational tail', async () => {
+    const adapter = new MockAdapter([textResponse('Guardado.'), textResponse('Hola.')])
+    const { ctx, loopFiber } = await harnessWithLoop()
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    const agent = ctx.agentLoop.create(SessionId('local-full-history-greeting'), { provider: 'phoenix-local', model: 'phoenix-local' })
+    try {
+      const original = 'Important prior context. '.repeat(600)
+      for (const prompt of [original, 'hola']) {
+        agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
+        await waitForIdle(ctx, agent)
+      }
+      expect(adapter.requests).toHaveLength(2)
+      expect(adapter.requests[1]?.messages.some(message =>
+        message.content.some(block => block.type === 'text' && block.text === original))).toBe(true)
+      expect(agent.session.events.findLast(event => event.type === 'step/start')?.data.historyProjection).toBeUndefined()
+    } finally {
+      await loopFiber.dispose()
+    }
+  })
+
   it('allows only passive attributed observations with an exact local greeting', () => {
     const greeting = createUserMessage({ content: text('hola'), source: { kind: 'user' } })
     const observation = createUserMessage({ content: text('Current time'), source: {
@@ -1235,6 +1255,29 @@ describe('local capability prompt hydration', () => {
     expect(a).toEqual(original)
   })
 
+  it('keeps stable local instructions ahead of changing tool-domain protocols without removing content', () => {
+    const assembly = (guidance: string) => ({
+      sections: [
+        { name: 'harness:identity', text: 'Identity' },
+        { name: 'hardness:reality-operating-protocol', text: guidance },
+        { name: 'custom:approval', text: 'Require authorization' },
+        { name: 'team:policy', text: 'Team policy' },
+        { name: 'custom:persona', text: 'Authored persona' },
+        { name: 'hardness:connector-operating-protocol', text: 'Connector policy' },
+        { name: 'tools:sdk', text: 'Current SDK' },
+      ],
+      contexts: [], variables: {}, tools: [],
+    })
+    const first = assembly('Full evidence instructions')
+    const original = structuredClone(first)
+    const second = assembly('Refreshed evidence instructions')
+    const prefix = 'Identity\n\nRequire authorization\n\nAuthored persona\n\n'
+    const tail = '\n\nTeam policy\n\nConnector policy\n\nCurrent SDK'
+    expect(renderResidentLocalPrompt(first)).toBe(prefix + 'Full evidence instructions' + tail)
+    expect(renderResidentLocalPrompt(second)).toBe(prefix + 'Refreshed evidence instructions' + tail)
+    expect(first).toEqual(original)
+  })
+
   it('preserves universal evidence checks even in compact and fast local prompts', () => {
     const protocol = '<phoenix_reality_operating_protocol>\nFull evidence policy.'
     const assembly = {
@@ -1324,16 +1367,21 @@ describe('local capability prompt hydration', () => {
     expect(wide).toContain('Preserve approval.')
     expect(wide).toContain('full SDK '.repeat(500))
     expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 8_192, 2048, 'realiza una investigación', false)).not.toContain('full SDK '.repeat(500))
-    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).not.toContain('full SDK '.repeat(500))
+    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).toContain('full SDK '.repeat(500))
     const social = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'hola', true)
     expect(social).toContain('External writes require approval; preserve this custom policy.')
     expect(social).toContain('tool_search')
-    expect(social).not.toContain(goal.text)
-    expect(social).not.toContain(team.text)
-    expect(social).not.toContain(sdk)
+    expect(social).toContain(goal.text)
+    expect(social).toContain(team.text)
+    expect(social).toContain(sdk)
+    const constrainedSocial = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 12_288, 2048, 'hola', true)
+    expect(constrainedSocial).toContain('External writes require approval; preserve this custom policy.')
+    expect(constrainedSocial).toContain('tool_search')
+    expect(constrainedSocial).not.toContain(goal.text)
     const task = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'Realiza una investigación.', false)
     expect(task).toContain(goal.text)
     expect(task).toContain(team.text)
     expect(task).toContain(sdk)
+    expect(social).toBe(task)
   })
 })
