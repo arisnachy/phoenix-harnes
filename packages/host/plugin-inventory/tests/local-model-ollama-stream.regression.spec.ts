@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { getLocalModel } from '../src/local-model/catalog.js'
-import { createOllamaToolFallback } from '../src/local-model/ollama-tool-fallback.ts'
+import { createOllamaToolFallback, parseOllamaToolFallback } from '../src/local-model/ollama-tool-fallback.ts'
 import { startPhoenixLocalProxy } from '../src/local-model/proxy.js'
 import type { LocalModelRuntimeManager } from '../src/local-model/manager.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
@@ -96,6 +96,27 @@ describe('Phoenix Local constrained tool schema eligibility', () => {
     ])
     expect((fallback?.format.properties as Record<string, { items?: { anyOf?: unknown[] } }>).calls?.items?.anyOf)
       .toHaveLength(4)
+  })
+
+  it('reuses exact compiled validators without reusing tool scope or stale schemas', () => {
+    const offer = (name: string, minimum: number) => [{
+      type: 'function', function: { name, parameters: {
+        type: 'object', properties: { amount: { type: 'integer', minimum } },
+        required: ['amount'], additionalProperties: false,
+      } },
+    }]
+    const first = createOllamaToolFallback(offer('lightning_first', 3))!
+    const next = createOllamaToolFallback(offer('lightning_second', 3))!
+    const changed = createOllamaToolFallback(offer('lightning_second', 8))!
+    expect(first.tools[0]?.validator).toBe(next.tools[0]?.validator)
+    expect(changed.tools[0]?.validator).not.toBe(next.tools[0]?.validator)
+    const call = (name: string, amount: number) => JSON.stringify({
+      kind: 'tools', calls: [{ name, arguments: { amount } }],
+    })
+    expect(parseOllamaToolFallback(call('lightning_first', 4), next)).toBeUndefined()
+    expect(parseOllamaToolFallback(call('lightning_second', 4), next)).toMatchObject({ kind: 'tools' })
+    expect(parseOllamaToolFallback(call('lightning_second', 4), changed)).toBeUndefined()
+    expect(parseOllamaToolFallback(call('lightning_second', 9), changed)).toMatchObject({ kind: 'tools' })
   })
 
   it('excludes one unsupported tool schema while keeping other safe tools', () => {
