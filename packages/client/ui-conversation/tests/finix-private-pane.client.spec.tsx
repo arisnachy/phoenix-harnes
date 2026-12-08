@@ -416,6 +416,29 @@ it.each(['handoff-result', 'send', 'speak'] as const)('hides the private pane wh
   expect(call.mock.calls.filter(([, endpoint]) => endpoint === action)).toHaveLength(1)
 })
 
+it('clears private history when the delayed Kokoro availability check reports workspace denial', async () => {
+  const denied = { ok: false, error: { code: 'workspace-not-found', message: 'Synthetic denial', details: { workspaceId: first } } } as const
+  const voice = Promise.withResolvers<typeof denied>()
+  const call = vi.fn(async (_channel: string, endpoint: string) => {
+    if (endpoint === 'availability') return { ok: true, value: { available: true } } as const
+    if (endpoint === 'voice-availability') return voice.promise
+    if (endpoint === 'feed') return { ok: true, value: { truncated: false, rows: [
+      { id: 'private', text: 'Encargo sintético', status: 'completed', answer: 'Respuesta anterior al cambio de acceso' },
+    ] } } as const
+    if (endpoint === 'handoffs') return { ok: true, value: null } as const
+    throw new Error('Unexpected endpoint')
+  })
+  const channel = connectPrivateFinix(() => ({ rpc: { call } }))
+  const view = render(<PrivateFinixPane channel={channel} workspaceId={first} visible />)
+  fireEvent.click(await view.findByRole('button', { name: openName }))
+  expect(await view.findByText('Respuesta anterior al cambio de acceso')).toBeTruthy()
+  await act(async () => { voice.resolve(denied) })
+  expect(view.getByRole('button', { name: 'Comprobar acceso a Finix' })).toBeTruthy()
+  expect(view.queryByText('Respuesta anterior al cambio de acceso')).toBeNull()
+  expect(view.queryByRole('textbox')).toBeNull()
+  expect(call.mock.calls.some(([, endpoint]) => endpoint === 'speak' || endpoint === 'send')).toBe(false)
+})
+
 it('ignores an interrupted acknowledgement after access is denied and keeps the same retry attempt', async () => {
   const feed = Promise.withResolvers<typeof empty>()
   const obsolete = Promise.withResolvers<string>()

@@ -177,9 +177,12 @@ function WorkspacePane({ channel, workspaceId, visible }: Props) {
     const controller = new AbortController()
     void channel.voiceAvailable(workspaceId, controller.signal).then((supported) => {
       if (!controller.signal.aborted && latestEpoch.current === connectionEpoch) setVoiceAvailable(supported)
-    }, () => {})
+    }, (error: unknown) => {
+      if (!controller.signal.aborted && latestEpoch.current === connectionEpoch
+        && error instanceof FinixWorkspaceUnavailableError) revokeAccess()
+    })
     return () => { controller.abort() }
-  }, [canPlay, channel, connectionEpoch, workspaceId])
+  }, [canPlay, channel, connectionEpoch, revokeAccess, workspaceId])
   const playReply = async (id: string, answer: string | undefined): Promise<void> => {
     if (latestEpoch.current !== connectionEpoch || accessDeniedRef.current || !canPlay || !voiceAvailable
       || answer === undefined || channel.play === undefined || activeAudio.current !== undefined) return

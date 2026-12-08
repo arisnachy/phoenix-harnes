@@ -164,7 +164,8 @@ export function connectPrivateFinix(
       try {
         const value = await request('voice-availability', workspaceId, signal)
         return record(value) && Object.keys(value).length === 1 && value.available === true
-      } catch {
+      } catch (error: unknown) {
+        if (error instanceof FinixWorkspaceUnavailableError) throw error
         return false
       }
     },
