@@ -34,6 +34,8 @@ export interface PhoenixLocalModelCatalogEntry {
 }
 
 export interface PhoenixLocalModelSnapshot {
+  /** Last recorded native Ollama pass for the selected tag; not a live benchmark. */
+  readonly lastNativePass?: Readonly<Record<string, number>>
   readonly activeRequests?: number
   readonly lastRequiredContext?: number
   readonly contextPreferences?: Readonly<Record<string, 'auto' | 'max' | number>>
