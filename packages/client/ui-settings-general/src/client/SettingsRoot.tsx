@@ -42,6 +42,7 @@ const aliases: Readonly<Record<string, string>> = {
   plugins: 'mcp tools herramientas skills',
   'agent-presets': 'kira agents agentes presets preajustes teams',
   versions: 'update actualización stable main versión runtime',
+  hardware: 'intelligence center centro inteligencia hardware cpu gpu ram vram strata ollama lightning hot brain optimizacion optimization benchmark',
   telemetry: 'tokens usage uso cuotas quota cache rendimiento aprendizaje learning training entrenamiento memoria VRAM',
 }
 const normalize = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLocaleLowerCase()
