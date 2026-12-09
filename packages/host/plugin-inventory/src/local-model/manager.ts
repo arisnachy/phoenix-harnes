@@ -59,6 +59,8 @@ export interface LocalModelRuntimeManagerDependencies {
   inspectOllamaModel?(modelTag: string, sizeBytes: number): Promise<OllamaDiscoveredModel | undefined>
   warmOllamaContext?(model: LocalModelCatalogEntry, target: number, signal: AbortSignal,
     minimum?: number): Promise<OllamaDiscoveredModel | undefined>
+  /** Request release of previously Phoenix-warmed, unselected Ollama runners. */
+  reclaimIdleOllama?(selectedTag: string, signal: AbortSignal): Promise<void>
   /** Enable the idle calibration scan in the production runtime. */
   automaticContextCalibration?: boolean
   contextCalibrationKey?(tag: string, signal?: AbortSignal): Promise<string | undefined>
@@ -528,8 +530,21 @@ class RuntimeManager implements LocalModelRuntimeManager {
     try {
       await this.refreshSelectedOllamaContext()
       signal.throwIfAborted()
-      const model = this.selectedModelMetadata()
+      let model = this.selectedModelMetadata()
       if (model?.backend !== 'ollama' || model.id !== modelId) return outcome('not-ollama')
+      let reclamationAttempted = false
+      const reclaim = async (tag: string): Promise<boolean> => {
+        if (reclamationAttempted || this.dependencies.reclaimIdleOllama === undefined) return false
+        reclamationAttempted = true
+        const before = this.dependencies.freeMemoryBytes()
+        try {
+          await this.dependencies.reclaimIdleOllama(tag, signal)
+        } catch {
+          signal.throwIfAborted()
+        }
+        signal.throwIfAborted()
+        return this.dependencies.freeMemoryBytes() >= before + 256 * 1024 ** 2
+      }
       const ceiling = model.recoveryContextWindow ?? model.contextWindow
       if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling) return outcome('outside-context-ceiling')
       // Interactive admission proves only the allocation this turn needs.
@@ -541,13 +556,31 @@ class RuntimeManager implements LocalModelRuntimeManager {
         coldAttemptFree = this.dependencies.freeMemoryBytes()
         const prior = this.coldMemoryFailures.get(modelId)
         if (prior !== undefined && !canRetryColdMemory(prior.freeBytes, coldAttemptFree, prior.atMs, Date.now())) {
-          return outcome('context-recovery-memory-pressure', 'blocked', 'Cold recovery already reached the RAM reserve; waiting for fresh headroom.')
+          if (!await reclaim(model.ollamaModel)) {
+            return outcome('context-recovery-memory-pressure', 'blocked', 'Cold recovery already reached the RAM reserve; automatic reclamation did not recover enough headroom.')
+          }
+          await this.refreshSelectedOllamaContext(signal)
+          model = this.selectedModelMetadata()
+          if (model?.backend !== 'ollama' || model.id !== modelId) return outcome('not-ollama')
+          coldAttemptFree = this.dependencies.freeMemoryBytes()
         }
       }
       if (model.contextWindow >= minimum && (model.residentContextWindow ?? 0) >= minimum
         && (model.residentBytes ?? 0) > 0) return outcome('already-resident', 'confirmed')
       if (this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return outcome('metadata-unavailable')
-      const observed = await this.dependencies.warmOllamaContext(model, target, signal, minimum)
+      let observed: OllamaDiscoveredModel | undefined
+      try {
+        observed = await this.dependencies.warmOllamaContext(model, target, signal, minimum)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (coldAttemptFree === undefined || !(error instanceof LocalModelRuntimeFault)
+          || error.code !== 'context-recovery-memory-pressure' || !await reclaim(model.ollamaModel)) throw error
+        await this.refreshSelectedOllamaContext(signal)
+        const fresh = this.selectedModelMetadata()
+        if (fresh?.backend !== 'ollama' || fresh.id !== modelId || fresh.nativeContextWindow === undefined) throw error
+        coldAttemptFree = this.dependencies.freeMemoryBytes()
+        observed = await this.dependencies.warmOllamaContext(fresh, target, signal, minimum)
+      }
       signal.throwIfAborted()
       if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== modelId
         || comparableOllamaTag(observed.tag) !== comparableOllamaTag(model.ollamaModel)
