@@ -322,7 +322,7 @@ const TRANSIENT_CONNECTOR_REMOTE_RETRY_MS = [0, 150, 500, 1_500] as const
 // do not declare an OAuth method absent before the registry has time to settle.
 const MCP_AUTH_FLOW_RETRY_MS = [0, 250, 500, 750, 1_000, 1_500, 2_000, 2_500, 3_000] as const
 const CURATED_OAUTH_MCP_IDS = new Set<string>([
-  'meta-devtools', 'meta-whatsapp-business', 'devpost', 'canva', 'supabase', 'heygen', 'figma', 'vercel', 'notion', 'linear', 'cloudflare', 'slack',
+  'outlook-mail', 'meta-devtools', 'meta-whatsapp-business', 'devpost', 'canva', 'supabase', 'heygen', 'figma', 'vercel', 'notion', 'linear', 'cloudflare', 'slack',
 ])
 const MCP_AUTH_FLOW_REFRESH_MS = 2_000
 
@@ -622,9 +622,9 @@ function CatalogCard({
   const serviceGraph = ['microsoft-personal', 'outlook-mail', 'outlook-calendar',
     'microsoft-contacts', 'onedrive', 'microsoft-teams', 'sharepoint'].includes(definition.id)
   const needsIndependentVerification = serviceGraph || definition.id === 'x'
-  const connectedByAccount = managed === undefined
-    && mcpRuntime === undefined
-    && accountGrantConnectsCatalogEntry(account)
+  const connectedByAccount = definition.id === 'outlook-mail'
+    ? account?.telemetry !== undefined
+    : managed === undefined && mcpRuntime === undefined && accountGrantConnectsCatalogEntry(account)
   const installUrl = safeExternalHref(live?.installUrl)
   const liveStatus = live === undefined ? undefined : connectorStatus(live, t)
   const mcpStatus = mcpRuntime?.status === 'ready'
@@ -633,6 +633,10 @@ function CatalogCard({
         ? blenderState?.addonBridgeListening === true
           ? { text: 'MCP y puente local detectados · prueba una herramienta con Kira', className: connectorStyles['connectorStatusReady'] ?? '' }
           : { text: 'MCP cargado · complemento sin verificar', className: connectorStyles['connectorStatusWarn'] ?? '' }
+        : definition.id === 'outlook-mail'
+        ? connectedByAccount
+          ? { text: t('connectedStatus'), className: connectorStyles['connectorStatusReady'] ?? '' }
+          : { text: t('authorizationRequiredStatus'), className: connectorStyles['connectorStatusWarn'] ?? '' }
         : needsIndependentVerification
           ? { text: 'MCP iniciado · verifica OAuth con Kira', className: connectorStyles['connectorStatusWarn'] ?? '' }
           : { text: t('callableStatus'), className: connectorStyles['connectorStatusReady'] ?? '' }
@@ -702,7 +706,7 @@ function CatalogCard({
     && (definition.id === 'codex' || !connectedByAccount)
     && (openClaw?.connected !== true || managed !== undefined || mcpRuntime !== undefined)
     && (!openClawRuntimeMissing || managed !== undefined || mcpRuntime !== undefined)
-    && (definition.id === 'codex' || authorizationAccount.stored === undefined || mcpRuntime?.status === 'auth-required'
+    && (definition.id === 'codex' || definition.id === 'outlook-mail' || authorizationAccount.stored === undefined || mcpRuntime?.status === 'auth-required'
       || (authorizationAccount.methods.some(method => method.id === 'credentials')
         && mcpRuntime !== undefined && mcpRuntime.status !== 'ready'))
   const missingOAuthFlow = managed !== undefined && mcpRuntime?.status === 'auth-required'
@@ -922,7 +926,10 @@ function CatalogCard({
             target="_blank" rel="noopener noreferrer">Guía Phoenix</a></p>
         </div>
       ) : null}
-      {serviceGraph ? (
+      {definition.id === 'outlook-mail' ? (
+        <p className={styles['advancedHint']}>Inicia sesión con tu cuenta Microsoft mediante el código de autorización oficial. No necesitas crear un proyecto personal. PHOENIX debe tener configurada su aplicación OAuth.</p>
+      ) : null}
+      {serviceGraph && definition.id !== 'outlook-mail' ? (
         <div className={styles['advancedHint']}>
           <p><strong>OAuth Microsoft independiente:</strong> pulsa Instalar y luego pide a Kira
             «Conecta {definition.name} con Microsoft». Kira debe ejecutar <code>microsoft_status</code>,
@@ -1647,16 +1654,17 @@ export function ConnectorsSettingsSection({ api,
     const openClawRoute = definition.openClawConnectorId === undefined
       ? undefined
       : openClaw.connectors.find(candidate => candidate.id === definition.openClawConnectorId)
-    const accountConnected = managed === undefined
-      && mcpRuntime === undefined
-      && accountGrantConnectsCatalogEntry(account)
+    const accountConnected = definition.id === 'outlook-mail'
+      ? account?.telemetry !== undefined
+      : managed === undefined && mcpRuntime === undefined && accountGrantConnectsCatalogEntry(account)
     const runtimeAuthoritative = managed !== undefined || mcpRuntime !== undefined
     const connected = (definition.id==='the-odds-api' && oddsApiSnapshot?.verified===true)
       || (openClawRoute?.connected === true && !runtimeAuthoritative)
       || (runtimeAuthoritative
-        ? mcpRuntime?.status === 'ready' && mcpRuntime.toolNames.length > 0
+        ? (definition.id === 'outlook-mail' && mcpRuntime?.status === 'ready' && accountConnected)
+          || (mcpRuntime?.status === 'ready' && mcpRuntime.toolNames.length > 0
           && !(['microsoft-personal','outlook-mail','outlook-calendar','microsoft-contacts',
-            'onedrive','microsoft-teams','sharepoint','x'].includes(definition.id))
+            'onedrive','microsoft-teams','sharepoint','x'].includes(definition.id)))
         : live?.callable === true || accountConnected)
     return { definition, live, account, mcpRuntime, managed, openClaw: openClawRoute, connected }
   }), [catalogDefinitions, entries, liveConnectors, mcpHub, openClaw, oddsApiSnapshot, pageScope])
@@ -1685,7 +1693,7 @@ export function ConnectorsSettingsSection({ api,
     if (filter === 'connected' && !connected) return false
     if (filter === 'attention' && !needsAttention(row)) return false
     if (filter === 'available' && (connected || needsAttention(row))) return false
-    if (category !== '' && definition.category !== category) return false
+    if (pageScope !== 'mail' && category !== '' && definition.category !== category) return false
     const needle = query.trim().toLowerCase()
     if (needle.length === 0) return true
     return `${definition.name} ${(definition.aliases ?? []).join(' ')} ${definition.category} ${definition.description} ${definition.capabilities.join(' ')}`.toLowerCase().includes(needle)
@@ -1931,12 +1939,17 @@ export function ConnectorsSettingsSection({ api,
       setMcpHub(snapshot)
       setEntries(allEntries)
       const runtime = snapshot.runtime.find(item => item.serverName === serverName)
-      if (runtime?.status === 'ready' && runtime.toolNames.length > 0) {
+      const entry = allEntries.find(item => item.key === key)
+      const method = entry?.methods[0]
+      if (serverName === 'outlook-mail' && runtime?.status === 'ready' && entry !== undefined && method !== undefined) {
+        if (entry.telemetry === undefined) begin(entry.key, method.id)
+        else closeOAuthPopup()
+        return
+      }
+      if (serverName !== 'outlook-mail' && runtime?.status === 'ready' && runtime.toolNames.length > 0) {
         closeOAuthPopup()
         return
       }
-      const entry = allEntries.find(item => item.key === key)
-      const method = entry?.methods[0]
       if (entry !== undefined && method !== undefined
         && (runtime?.status === 'auth-required' || entry.stored === undefined)) {
         begin(entry.key, method.id)
@@ -2259,11 +2272,11 @@ export function ConnectorsSettingsSection({ api,
         </div>
         <div className={hubStyles['toolbar']}>
           <input ref={catalogSearch} className={hubStyles['search']} type="search" aria-label={connectorT('search')} placeholder={connectorT('searchRegistry')} value={query} onChange={(event) => { setQuery(event.target.value) }} />
-          <select className={hubStyles['categorySelect']} aria-label={connectorT('hubCategory')} value={category}
+          {pageScope !== 'mail' ? <select className={hubStyles['categorySelect']} aria-label={connectorT('hubCategory')} value={category}
             onChange={(event) => { setCategory(event.target.value) }}>
             <option value="">{connectorT('hubCategory')}</option>
             {categories.map(value => <option key={value} value={value}>{value}</option>)}
-          </select>
+          </select> : null
           <button type="button" className={hubStyles['compactButton']} onClick={() => {
             setRefresh(current => current + 1); setRuntimeRefresh(current => current + 1)
           }}>{connectorT('hubRefresh')}</button>
@@ -2320,7 +2333,7 @@ export function ConnectorsSettingsSection({ api,
                   ) : reconnectFailure !== undefined && row.mcpRuntime?.serverName === reconnectFailure.serverName ? (
                     <p role="alert" className={styles['error']}>{reconnectFailure.message}</p>
                   ) : undefined}
-                  pending={rowAuthorizationPending || jevBusy
+                  pending={rowAuthorizationPending || (row.definition.id === 'jev' && jevBusy)
                     || (disconnectingKey !== undefined && disconnectingKey === row.account?.key)}
                   installingCurated={installingCuratedId === row.definition.id}
                   reconnecting={row.mcpRuntime !== undefined && reconnectingServerName === row.mcpRuntime.serverName}
