@@ -1,0 +1,43 @@
+name: PHOENIX Branch Guardian
+
+on:
+  pull_request:
+    branches: [main, stable]
+  push:
+    branches: [main, stable]
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phoenix-branch-guardian-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  parity:
+    name: branch guardian / exact tree parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify synthetic parity and divergence fixtures
+        run: bash scripts/phoenix-branch-guardian.test.sh
+      - name: Check promotion or branch content
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            if [[ "$BASE" == stable ]]; then
+              bash scripts/phoenix-branch-guardian.sh promotion
+            fi
+          else
+            bash scripts/phoenix-branch-guardian.sh audit
+          fi

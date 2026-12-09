@@ -541,6 +541,29 @@ describe('Phoenix Local universal discovery', () => {
     expect(hidden.isError).toBe(true)
   })
 
+  it('keeps discovery usable when measured eager admission cannot fit the full catalog', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    ctx.tools.register(tool('file_read', 'Read a file'))
+    ctx.tools.register(tool('spreadsheet_edit', 'Edit cells'))
+    ctx.tools.register(tool('browser_inspect', 'Inspect browser'))
+    const assemble = (maxTools: number, maxSchemaChars: number) => ctx.systemPrompt.assemble({
+      scope: agent, requestProvider: 'phoenix-local', localToolBudget: { maxTools, maxSchemaChars },
+    })
+    expect((await assemble(1, 20_000)).tools.map(item => item.name)).toEqual(['tool_search'])
+    expect((await assemble(16, 1)).tools.map(item => item.name)).toEqual(['tool_search'])
+    const full = await assemble(16, 20_000)
+    expect(full.tools.map(item => item.name)).toEqual(expect.arrayContaining([
+      'file_read', 'spreadsheet_edit', 'browser_inspect', 'tool_search',
+    ]))
+    const deferred = await assemble(1, 20_000)
+    expect(deferred.tools.map(item => item.name)).toEqual(['tool_search'])
+    const found = await ctx.tools.execute({ signal, callId: CallId('lightning-budget-search'),
+      name: 'tool_search', agent, arguments: { names: ['file_read'] } })
+    expect(found.isError).toBe(false)
+    expect((await ctx.systemPrompt.assemble({ scope: agent })).tools.map(item => item.name)).toContain('file_read')
+  })
+
   it('retains cloud code transport and SDK on full measured local admission in both mode', async () => {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)
