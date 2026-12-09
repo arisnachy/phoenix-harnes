@@ -43,6 +43,12 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
     const value = metrics?.[key]
     return value === undefined || !Number.isFinite(value) ? unknown : value.toLocaleString(undefined, { maximumFractionDigits: 2 }) + suffix
   }
+  const backendCount = (backend: 'ollama' | 'llama-server' | 'strata'): string =>
+    runtime === undefined ? unknown : count(runtime.catalog.filter(model =>
+      model.backend === backend && runtime.installedModelIds.includes(model.id)).length)
+  const openSettings = (id: string): void => {
+    window.dispatchEvent(new CustomEvent('phoenix:open-settings-section', { detail: id }))
+  }
   return (
     <section className={styles.panel} aria-busy={busy}>
       <div className={styles.header}>
@@ -73,6 +79,15 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
           ))}
         </dl>
       )}
+      <h3 className={styles.title}>{t('intelEngines')}</h3>
+      <p className={styles.muted}>{t('intelEngineHint')}</p>
+      <dl className={styles.facts}>
+        <div><dt>Ollama · {t('intelLinked')}</dt><dd>{backendCount('ollama')}</dd></div>
+        <div><dt>llama.cpp · {t('intelLinked')}</dt><dd>{backendCount('llama-server')}</dd></div>
+        <div><dt>Strata · {t('intelLinked')}</dt><dd>{backendCount('strata')}</dd></div>
+        <div><dt>{t('intelCloud')}</dt><dd>{unknown}</dd></div>
+        <div><dt>{t('intelSelectedBackend')}</dt><dd>{selected?.backend === 'llama-server' ? 'llama.cpp' : selected?.backend ?? unknown}</dd></div>
+      </dl>
       <h3 className={styles.title}>{t('hardwareRuntime')}</h3>
       {runtime === undefined ? (!busy && <p role="status">{t('hardwareFailure')}</p>) : (
         <>
@@ -122,14 +137,25 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
           </table>
         </details>
       )}
+      <h3 className={styles.title}>{t('intelModules')}</h3>
+      <p className={styles.muted}>{t('intelEvidence')}</p>
+      <dl className={styles.facts}>
+        <div><dt>{t('intelCompiler')}</dt><dd>{unknown}</dd></div>
+        <div><dt>{t('intelHotBrain')}</dt><dd>{metric('cachedPromptTokens', '')}</dd></div>
+        <div><dt>{t('intelLightning')}</dt><dd>{metric('firstVisibleMs', '')}</dd></div>
+        <div><dt>{t('intelTools')}</dt><dd>{calibration?.tools === undefined ? unknown : count(calibration.tools.maxTools) + ' · ' + t('intelSynthetic')}</dd></div>
+        <div><dt>{t('intelAdaptive')}</dt><dd>{count(calibration?.safeContext)}</dd></div>
+        <div><dt>{t('intelLab')}</dt><dd>{unknown}</dd></div>
+        <div><dt>{t('intelGate')}</dt><dd>{unknown}</dd></div>
+      </dl>
       <h3 className={styles.title}>{t('hardwareDiagnostic')}</h3>
       <p>{calibration?.stopReason === 'memory' ? t('hardwareMemoryConstraint')
         : calibration?.stopReason === 'other-resident' ? t('hardwareOtherResident')
           : calibration?.stopReason === 'native' ? t('hardwareNativeConstraint') : t('hardwareNoDiagnosis')}</p>
       <p className={styles.muted}>{t('hardwareLimits')}</p>
-      <button type="button" className={styles.secondary} onClick={() => {
-        window.dispatchEvent(new CustomEvent('phoenix:open-settings-section', { detail: 'models-local' }))
-      }}>{t('hardwareModelSettings')}</button>
+      <button type="button" className={styles.secondary} onClick={() => { openSettings('models-local') }}>{t('hardwareModelSettings')}</button>
+      <button type="button" className={styles.secondary} onClick={() => { openSettings('models') }}>{t('intelCloudSettings')}</button>
+      <button type="button" className={styles.secondary} onClick={() => { openSettings('telemetry') }}>{t('intelTelemetry')}</button>
     </section>
   )
 }
