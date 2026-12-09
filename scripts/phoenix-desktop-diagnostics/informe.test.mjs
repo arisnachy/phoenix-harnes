@@ -25,4 +25,6 @@ check('ignores a single truncated tail',()=>{const a=parseTrace(feed(end).record
 check('malformed complete row is not silent',()=>assert.equal(diagnose(parseTrace('broken\n')).diagnosis,'no_concluyente'));
 check('blocks oversized sources',()=>assert.throws(()=>parseTrace('a'.repeat(8193))));
 check('report never contains raw/unexpected fields or IDs',()=>{const s=JSON.stringify(diagnose(feed(end)));assert(!s.includes(h)&&!s.includes(n)&&!s.includes('NOT-OUTPUT'));});
+check('only known source labels are retained',()=>{const a=diagnose(feed(end,{phase:'attribution',id:h,projectedTextChars:14413,serializedSectionsChars:14524,rows:[['reality',1,14400],['PRIVATE-NAME',1,9300]]}));assert.equal(a.sources.projectedTextChars,14413);assert.equal(a.sources.attributionMetadataChars,14524);assert.deepEqual(a.sources.families,[{category:'reality',sections:1,chars:14400}]);assert(!JSON.stringify(a).includes('PRIVATE-NAME'));});
+check('unrelated attribution is never attached',()=>assert.equal(diagnose(feed(end,{phase:'attribution',id:n,rows:[['policy',1,10]]})).sources,null));
 console.log(checks+' checks passed');

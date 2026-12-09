@@ -3,7 +3,8 @@ import { pathToFileURL } from 'node:url';
 
 const MAX = 8192;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const phases = new Set(['assembled', 'linked', 'dispatch', 'terminal', 'no-terminal']);
+const phases = new Set(['assembled', 'linked', 'dispatch', 'terminal', 'no-terminal', 'attribution']);
+const families = new Set(['policy', 'initiative', 'reality', 'windows', 'profile', 'learning', 'delegation', 'unknown']);
 const count = x => Number.isSafeInteger(x) && x >= 0 ? x : null;
 const ms = x => Number.isFinite(x) && x >= 0 ? Math.round(x) : null;
 const duration = (after, before) => Number.isFinite(after) && Number.isFinite(before) && after >= before ? ms(after - before) : null;
@@ -49,6 +50,16 @@ export function diagnose({ records, invalid = 0, incompleteTail = false }, ui) {
     'systemChars', 'schemaChars', 'historyChars', 'humanChars', 'assistantChars',
     'toolResultChars', 'runtimeContextChars', 'messageCount', 'toolCount', 'approximateInputTokens',
   ].map(k => [k, count(assembled[k])]));
+  const attribution = unique(records.filter(r => r.phase === 'attribution' && r.id === assembled.id));
+  const sources = attribution && Array.isArray(attribution.rows) && attribution.rows.length <= families.size
+    ? {
+        projectedTextChars: count(attribution.projectedTextChars),
+        attributionMetadataChars: count(attribution.serializedSectionsChars),
+        families: attribution.rows
+          .filter(row => Array.isArray(row) && row.length === 3 && families.has(row[0])
+            && count(row[1]) !== null && count(row[2]) !== null)
+          .map(([category, sections, chars]) => ({ category, sections, chars })),
+      } : null;
   const attempts = dispatch.map(r => ({ bytes: count(r.nativeBytes), schemas: count(r.schemas), allocatedContext: count(r.num_ctx) }));
   const passes = terminal.sort((a, b) => a.pass - b.pass).map(r => ({
     pass: r.pass,
@@ -68,7 +79,7 @@ export function diagnose({ records, invalid = 0, incompleteTail = false }, ui) {
     caveats.push('Se ignoraron registros nativos ajenos al vínculo.');
   if (dispatch.length > 1) caveats.push('Hubo varias pasadas: no se atribuye toda la espera a la primera.');
   caveats.push('La composición es del ensamblado interno. El contexto incluye metadatos de atribución que no se envían al modelo.');
-  const details = { inputComposition, attempts, passes, ui: measuredUi, caveats };
+  const details = { inputComposition, sources, attempts, passes, ui: measuredUi, caveats };
   if (!passes.length) {
     return heading('no_concluyente', 'Ollama no entregó métricas terminales. No significa cero caché ni confirma una cancelación.', details);
   }
