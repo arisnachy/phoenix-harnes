@@ -77,7 +77,7 @@ export async function readTeamNames(): Promise<TeamDisplayNames> {
   const db = await openDatabase()
   try {
     const store = db.transaction(STORE, 'readonly').objectStore(STORE)
-    const pairs = await Promise.all(LIVING_TEAM_KINDS.map(async kind => {
+    const pairs = await Promise.all(LIVING_TEAM_KINDS.map(async (kind) => {
       const value: unknown = await resultOf(store.get(kind + ':name'))
       return [kind, typeof value === 'string' ? value : undefined] as const
     }))
@@ -206,7 +206,10 @@ export async function normalizeTeamPortrait(image: Blob): Promise<Blob> {
     const side = Math.min(bitmap.width, bitmap.height)
     context.drawImage(bitmap, (bitmap.width-side)/2, (bitmap.height-side)/2, side, side, 0, 0, 512, 512)
     return await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(blob => blob === null ? reject(new Error('No se pudo preparar el avatar.')) : resolve(blob), 'image/webp', .88)
+      canvas.toBlob((blob) => {
+        if (blob === null) reject(new Error('No se pudo preparar el avatar.'))
+        else resolve(blob)
+      }, 'image/webp', .88)
     })
   } finally { bitmap.close() }
 }
@@ -242,7 +245,12 @@ export async function importTeamComicAtlas(file: Blob): Promise<void> {
     for (let index = 0; index < LIVING_TEAM_KINDS.length; index++) {
       context.clearRect(0, 0, 256, 256)
       context.drawImage(bitmap, (index % 7) * size, Math.floor(index / 7) * size, size, size, 0, 0, 256, 256)
-      const portrait = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob !== null && blob.type === 'image/webp' && blob.size > 0 ? resolve(blob) : reject(new Error('No se pudo preparar el avatar.')), 'image/webp', .9))
+      const portrait = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob !== null && blob.type === 'image/webp' && blob.size > 0) resolve(blob)
+          else reject(new Error('No se pudo preparar el avatar.'))
+        }, 'image/webp', .9)
+      })
       portraits.push(portrait)
     }
   } finally { bitmap.close() }
@@ -251,6 +259,87 @@ export async function importTeamComicAtlas(file: Blob): Promise<void> {
     const tx = db.transaction(STORE, 'readwrite')
     const store = tx.objectStore(STORE)
     LIVING_TEAM_KINDS.forEach((kind, index) => store.put(portraits[index], kind + ':comic'))
+    await complete(tx)
+  } finally { db.close() }
+  notify()
+}
+
+/** User-owned visual team member; runtime slots and permissions remain immutable. */
+export interface StudioMember {
+  kind: LivingTeamKind
+  name: string
+  specialty: string
+  portrait?: Blob
+}
+/** Saved visual collection, independent from active profiles. */
+export interface StudioTeam {
+  title: string
+  direction: string
+  themed?: boolean
+  members: StudioMember[]
+}
+const STUDIO_KEY = 'studio:collections:v1'
+
+/** Validate a team draft without altering storage or runtime slots. */
+export function validateStudioTeam(team: StudioTeam): StudioTeam {
+  const title = normalizeTeamName(team.title)
+  if (team.members.length < 2 || team.members.length > LIVING_TEAM_KINDS.length || team.direction.length > 180 || !team.members.some(member => member.kind === 'kira')) throw new Error('Incluye un líder y entre uno y veinte especialistas.')
+  const slots = new Set<LivingTeamKind>()
+  const labels = new Set<string>()
+  const members = team.members.map((member) => {
+    validKind(member.kind)
+    const name = normalizeTeamName(member.name)
+    const specialty = member.specialty.trim()
+    if (specialty.length === 0 || specialty.length > 100) throw new Error('Escribe una especialidad visual de hasta 100 caracteres.')
+    const label = comparisonKey(name)
+    if (slots.has(member.kind) || labels.has(label)) throw new Error('Los integrantes deben ser únicos.')
+    slots.add(member.kind); labels.add(label)
+    if (member.portrait !== undefined && (member.portrait.type !== 'image/webp' || member.portrait.size === 0 || member.portrait.size > MAX_IMAGE)) throw new Error('Retrato inválido.')
+    return { ...member, name, specialty }
+  })
+  return { title, direction: team.direction, themed: team.themed === true, members }
+}
+/** Read independently saved visual teams from local IndexedDB. */
+export async function readStudioTeams(): Promise<StudioTeam[]> {
+  const db = await openDatabase()
+  try {
+    const value: unknown = await resultOf(db.transaction(STORE, 'readonly').objectStore(STORE).get(STUDIO_KEY))
+    return Array.isArray(value) ? (value as StudioTeam[]).map(validateStudioTeam) : []
+  } finally { db.close() }
+}
+/** Save or replace a named collection without altering active profiles. */
+export async function saveStudioTeam(team: StudioTeam): Promise<StudioTeam[]> {
+  const clean = validateStudioTeam(team)
+  const db = await openDatabase()
+  try {
+    const tx = db.transaction(STORE, 'readwrite')
+    const store = tx.objectStore(STORE)
+    const value: unknown = await resultOf(store.get(STUDIO_KEY))
+    const previous = Array.isArray(value) ? (value as StudioTeam[]).map(validateStudioTeam) : []
+    const next = [...previous.filter(item => item.title !== clean.title), clean]
+    store.put(next, STUDIO_KEY)
+    await complete(tx)
+    return next
+  } finally { db.close() }
+}
+/** Apply a visual collection atomically to existing profiles after explicit user approval. */
+export async function applyStudioAppearance(team: StudioTeam): Promise<void> {
+  const clean = validateStudioTeam(team)
+  const db = await openDatabase()
+  try {
+    const tx = db.transaction(STORE, 'readwrite')
+    const store = tx.objectStore(STORE)
+    const current = await Promise.all(LIVING_TEAM_KINDS.map(async (kind) => {
+      const value: unknown = await resultOf(store.get(kind + ':name'))
+      return [kind, typeof value === 'string' ? value : DEFAULT_TEAM_NAMES[kind]] as const
+    }))
+    const names = new Map(current)
+    for (const member of clean.members) names.set(member.kind, member.name)
+    if (new Set(Array.from(names.values(), comparisonKey)).size !== names.size) throw new Error('Los nombres coinciden con otros perfiles existentes.')
+    for (const member of clean.members) {
+      store.put(member.name, member.kind + ':name')
+      if (member.portrait !== undefined) store.put(member.portrait, member.kind + ':portrait')
+    }
     await complete(tx)
   } finally { db.close() }
   notify()
