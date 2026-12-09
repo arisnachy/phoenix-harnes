@@ -661,6 +661,7 @@ export class ReactLoopAgent implements Agent {
     // Decide both low-latency paths before prompt assembly. Strict small talk
     // skips tools and runtime context; contextual openers stay tool-free while
     // retaining memory/initiative context and full conversational continuity.
+    const assemblyStartedAt = performance.now()
     const assembled = await this.loopCtx.systemPrompt.assemble({
       ...assembleContextFor(this, signal),
       ...(requestProvider === undefined ? {} : { requestProvider }),
@@ -669,6 +670,7 @@ export class ReactLoopAgent implements Agent {
       ...omitRuntimeContext ? { omitRuntimeContext: true } : {},
     })
     signal.throwIfAborted()
+    const assemblyFinishedAt = performance.now()
     // A waterfall listener may deliberately add a schema even when providers
     // were skipped. Keep the conversational boundary strictly tool-free.
     const assembly = toolFreeConversation && assembled.tools.length > 0
@@ -680,6 +682,7 @@ export class ReactLoopAgent implements Agent {
     const context = omitRuntimeContext
       ? undefined
       : this.runtimeContext.project(joinContextSections(sections), sections)
+    const projectionFinishedAt = performance.now()
     const decision = await this.dispatch.waterfall(
       'agent/pre-step', {
         messages: entering,
@@ -698,6 +701,17 @@ export class ReactLoopAgent implements Agent {
     if (requestProvider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1') {
       console.info('[PHOENIX LOCAL LATENCY] ' + JSON.stringify({ ...position, phase: 'pre-step',
         elapsedMs: Date.now() - preStepStartedAt, fastConversation, rejected: decision.kind === 'reject' }))
+    }
+    if (process.env.PHOENIX_LATENCY_TRACE === '1') {
+      console.info('[PHOENIX LATENCY] ' + JSON.stringify({
+        ...position, phase: 'pre-step', provider: requestProvider ?? null,
+        elapsedMs: Date.now() - preStepStartedAt,
+        assemblyMs: assemblyFinishedAt - assemblyStartedAt,
+        projectionMs: projectionFinishedAt - assemblyFinishedAt,
+        preStepHooksMs: performance.now() - projectionFinishedAt,
+        sectionCount: assembly.sections.length, toolCount: assembly.tools.length,
+        fastConversation, rejected: decision.kind === 'reject',
+      }))
     }
     if (decision.kind === 'reject') return decision
     const focused = localNavigation !== undefined && this.inbox.nextStep.length === 0 && hasFocusedPublicNavigation(assembly)
@@ -950,12 +964,14 @@ export class ReactLoopAgent implements Agent {
       const requestStartedAt = Date.now()
       const derived = this.session.deriveMessages()
       const boundaryMessages = projectRequestHistory(derived, this.session.events.findLast(event => event.type === 'step/start')?.data.historyProjection)
+      const historyFinishedAt = Date.now()
       const auditId = randomUUID()
       const { request, preparedCall } = await this.buildRequest(
         turn, step, assembly.tools, system, boundaryMessages, signal, auditId, assembly, fastConversation,
       )
       const streamStartedAt = Date.now()
       const traceLocalLatency = request.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1'
+      const traceLatency = process.env.PHOENIX_LATENCY_TRACE === '1'
       let firstChunkMs: number | undefined
       const assembler = new BlockAssembler()
       const chunkSeqs: number[] = []
@@ -965,7 +981,7 @@ export class ReactLoopAgent implements Agent {
         signal.throwIfAborted()
         for await (const chunk of stream) {
           signal.throwIfAborted()
-          if (traceLocalLatency && firstChunkMs === undefined) firstChunkMs = Date.now() - streamStartedAt
+          if ((traceLocalLatency || traceLatency) && firstChunkMs === undefined) firstChunkMs = Date.now() - streamStartedAt
           chunkSeqs.push(this.session.append('assistant/chunk', { turn, step, chunk }).seq)
           assembler.push(chunk)
         }
@@ -989,6 +1005,15 @@ export class ReactLoopAgent implements Agent {
         throw error
       } finally {
         this.modelBoundaryActive = false
+        if (traceLatency) {
+          console.info('[PHOENIX LATENCY] ' + JSON.stringify({
+            id: auditId, turn, step, phase: 'model-stream', provider: request.provider,
+            historyMs: historyFinishedAt - requestStartedAt,
+            requestBuildMs: streamStartedAt - historyFinishedAt,
+            firstChunkMs: firstChunkMs ?? null, streamMs: Date.now() - streamStartedAt,
+            aborted: signal.aborted,
+          }))
+        }
         if (traceLocalLatency) {
           console.info('[PHOENIX LOCAL LATENCY] ' + JSON.stringify({ id: auditId, turn, step,
             phase: 'model-stream', requestBuildMs: streamStartedAt - requestStartedAt,
