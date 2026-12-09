@@ -86,6 +86,7 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
       // inventory contract, not operational playbooks for executing actions.
       if ((capabilityOverview || fastConversation) && LOCAL_OVERVIEW_PLAYBOOKS.has(section.name)) return { ...section, text: '' }
       const domain = LOCAL_GUIDANCE_DOMAINS.find(entry => entry.sections.includes(section.name))
+      if (domain !== undefined && fastConversation) return { ...section, text: '' }
       if (domain !== undefined && !has(domain.tools) && !domain.intent.test(intentText)) {
         return { ...section, text: domain.baseline ?? '' }
       }
@@ -199,7 +200,9 @@ function fullLocalHarnessFits(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined, maxTokens: number | undefined,
 ): boolean {
   if (hasFocusedPublicNavigation(assembly) || contextWindow === undefined
-    || !Number.isFinite(contextWindow) || contextWindow < 4096) return false
+    || !Number.isFinite(contextWindow) || contextWindow < 4096) {
+    return false
+  }
   const full = renderCacheFriendlyPrompt(assembly)
   const estimate = Math.ceil(tokenInputInventory(full, assembly.tools, messages).approximateInputTokens * 4 / 3.5)
   const output = Math.min(maxTokens ?? 2_048, Math.floor(contextWindow / 4))

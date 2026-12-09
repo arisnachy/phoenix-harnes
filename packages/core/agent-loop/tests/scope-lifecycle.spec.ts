@@ -1113,7 +1113,9 @@ describe('local capability prompt hydration', () => {
   })
 
   it('retains scoped discovery on greetings and exposes memory on the next local request', async () => {
-    const adapter = new MockAdapter([textResponse('Hola, Aris.'), textResponse('Voy a consultar la memoria.')])
+    const adapter = new MockAdapter([
+      textResponse('Hola, Aris.'), textResponse('Voy a consultar la memoria.'), textResponse('Retomo el trabajo anterior.'),
+    ])
     const { ctx, loopFiber } = await harnessWithLoop()
     ctx.llm.registerAdapter(['phoenix-local'], adapter)
     for (const name of ['memory_search', 'session_search', 'system_runtime_inspect']) {
@@ -1122,17 +1124,20 @@ describe('local capability prompt hydration', () => {
       }))
     }
     const agent = ctx.agentLoop.create(SessionId('local-memory-discovery'), { provider: 'phoenix-local', model: 'phoenix-local' })
-    for (const prompt of ['hola', 'Busca en mi memoria las decisiones anteriores']) {
+    for (const prompt of ['hola', 'Busca en mi memoria las decisiones anteriores', 'Hola, continúa con lo de ayer']) {
       agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
       await waitForIdle(ctx, agent)
     }
-    expect(adapter.requests).toHaveLength(2)
+    expect(adapter.requests).toHaveLength(3)
     for (const request of adapter.requests) {
       expect(request.tools?.map(tool => tool.name)).toContain('tool_search')
       expect(request.system).toContain('memory_search')
       expect(request.system).not.toContain('You have no tool, file, browser')
     }
     expect(adapter.requests[1]?.tools?.map(tool => tool.name)).toContain('memory_search')
+    expect(adapter.requests[2]?.tools?.map(tool => tool.name)).toEqual(
+      expect.arrayContaining(['session_search', 'memory_search']),
+    )
     await loopFiber.dispose()
   })
 
