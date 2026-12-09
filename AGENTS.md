@@ -1,10 +1,10 @@
 # AGENTS.md
 
-PHOENIX is a plugin-based agent harness on vendored Cordis: **everything is a plugin**. Read [docs/architecture.md](docs/architecture.md) before changing `packages/`; follow [docs/AGENTS.md](docs/AGENTS.md) for documentation.
+PHOENIX runs on vendored Cordis: **everything is a plugin**. Before editing `packages/`, read [architecture](docs/architecture.md); follow [documentation rules](docs/AGENTS.md).
 
 ## Pre-release stance: foundation over blast radius
 
-**Remove this section at the first tagged release.** With no external consumers, prefer the correct foundation over compatibility shims: rename or repackage freely and update every reference together. Backends reject old on-disk formats. SQLite uses monotonic `SCHEMA_VERSION`; `dsh-session` keeps `SESSION_FORMAT_VERSION` at `0` with no compatibility promise.
+**Remove at the first tagged release.** Without external consumers, prefer foundations over shims; rename or repackage and update all references together. Backends reject old disk formats. SQLite uses monotonic `SCHEMA_VERSION`; `dsh-session` retains `SESSION_FORMAT_VERSION=0` without compatibility promises.
 
 ## Repository layout
 
@@ -59,7 +59,7 @@ Package groups: [packages/README.md](packages/README.md).
 
 ### Protected branch parity
 
-MAIN is the integration source; promote its reviewed tree to STABLE through a pull request. Do not maintain independent feature patches on STABLE. Preserve both histories during reconciliation. Compare Git tree IDs, not commit counts, and do not bypass the branch guardian, required checks or release gates. See the [Branch Guardian decision](.agents/notes/implemented/process/2026-12-07-branch-guardian.md).
+Promote reviewed MAIN trees to STABLE by PR; no independent STABLE feature patches. Preserve both histories. Compare tree IDs, not commit counts. Never bypass the guardian, required checks or release gates ([decision](.agents/notes/implemented/process/2026-12-07-branch-guardian.md)).
 
 ## Commands
 
@@ -86,7 +86,7 @@ pnpm run demo:acp       # ACP automation server (needs DEEPSEEK_API_KEY)
 
 ### Host sandbox failures
 
-When required `gh`, `pnpm`, build, test, or generator commands fail because the agent sandbox blocks credentials, network, IPC, file watching, or nested `sandbox-exec`, retry unchanged with the narrowest host escalation before diagnosing authentication or project failure. Require sandbox evidence; never bypass genuine test failures or the product sandbox under test.
+If sandbox restrictions on credentials, network, IPC, watching or nested `sandbox-exec` block required `gh`, `pnpm`, build, test or generator commands, retry unchanged with minimal host escalation before diagnosing authentication or project failure. Require sandbox evidence; never bypass actual failures or the product sandbox under test.
 
 ### Run relevant checks locally
 
@@ -147,7 +147,7 @@ Use direct, concrete prose without metaphors or reasoning transcripts. Reserve `
 
 Docs accompany every code change: update affected README and JSDoc contracts together. Routine bilingual work follows [docs/AGENTS.md](docs/AGENTS.md); only explicit user invocation may run `dsh-translate-docs`. Current-state prose, one physical line per paragraph, one home per fact, and word budgets live there.
 
-Merge CI reports translation pairing, exported API JSDoc completeness, and Markdown paragraph wrapping as non-blocking editorial findings. Explicit `pnpm run doc-sync` and `pnpm run check-all` remain strict. Do not relax runtime, security, type, build, test, event, tool, configuration, or persistence contract gates to resolve documentation debt; keep generated metadata and translation tooling correctness checks enforced. Fix editorial findings separately without concealing them.
+Merge CI reports translation pairing, export JSDoc and paragraph wrapping as non-blocking editorial findings. `pnpm run doc-sync` and `pnpm run check-all` stay strict. Keep runtime, security, type, build, test, event, tool, configuration, persistence, generated metadata and translation tooling gates enforced. Fix editorial findings separately and visibly.
 
 ## Editing these instructions
 
