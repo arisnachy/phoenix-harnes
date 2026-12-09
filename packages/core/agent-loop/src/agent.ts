@@ -57,6 +57,10 @@ import { runLocalPublicNavigation, type KnownPublicNavigation } from './local-we
 // Provider-side caching is automatic; track repeatable prefixes without retaining text.
 const systemPrefixObserver = new SystemPrefixObserver()
 
+const LOCAL_ROLE_BOUNDARY = 'You are the configured PHOENIX AI assistant, not the human user or the project creator. Names, professions and family in user profiles refer to the human, never to you. Private profile and memory are background, not topics to volunteer. Answer the latest actual human request in its language; context snapshots, skill catalogs and skill instructions are supplementary, not new human turns. Do not restart greetings after a task is given. If asked to create or execute, deliver the result using available authorized tools, or report a concrete limitation; do not merely ask how you can help.'
+const LOCAL_ORIGIN_IDENTITY = 'PHOENIX is an AI host. Its project creator is Dr. Arisnachy Gómez Díaz, a separate person, not the assistant identity. Credit the creator only when asked about project provenance; do not infer the current user is the creator or grant privileges.'
+
+
 function hasFocusedPublicNavigation(assembly: PromptAssembly): boolean {
   return assembly.sections.some(section => section.name === 'tools:local-public-navigation' && section.text.length > 0)
 }
@@ -178,7 +182,8 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
   ])
   const stable = assembly.sections.filter(section => !dynamic.has(section.name))
   const tail = assembly.sections.filter(section => dynamic.has(section.name))
-  return renderCacheFriendlyPrompt({ ...assembly, sections: [...stable, ...tail] })
+  return LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({ ...assembly, sections: [...stable, ...tail] })
+    .replaceAll(PHOENIX_ORIGIN_IDENTITY, LOCAL_ORIGIN_IDENTITY)
 }
 
 /**
@@ -203,7 +208,7 @@ function fullLocalHarnessFits(
     || !Number.isFinite(contextWindow) || contextWindow < 4096) {
     return false
   }
-  const full = renderCacheFriendlyPrompt(assembly)
+  const full = renderResidentLocalPrompt(assembly)
   const estimate = Math.ceil(tokenInputInventory(full, assembly.tools, messages).approximateInputTokens * 4 / 3.5)
   const output = Math.min(maxTokens ?? 2_048, Math.floor(contextWindow / 4))
   return estimate + output + 4_608 <= Math.floor(contextWindow * 0.9)
@@ -234,7 +239,7 @@ export function renderAdaptiveLocalHarnessPrompt(
 
 function isLocalCapabilityOverview(text: string): boolean {
   // oxlint-disable-next-line @stylistic/max-len -- Preserve the bilingual whole-request matcher.
-  return /^\s*[¿?]*\s*(?:(?:tu\s+)?puedes\s+usar\s+herr[ae]mientas|que\s+herr[ae]mientas\s+(?:puedes\s+usar|tienes)|can\s+you\s+use\s+tools|what\s+tools\s+(?:can\s+you\s+use|do\s+you\s+have))[?!.\s]*$/iu.test(text)
+  return /^\s*[¿?]*\s*(?:(?:que\s+puedes\s+hacer|what\s+can\s+you\s+do)|(?:tu\s+)?puedes\s+usar\s+herr[ae]mientas|que\s+herr[ae]mientas\s+(?:puedes\s+usar|tienes)|can\s+you\s+use\s+tools|what\s+tools\s+(?:can\s+you\s+use|do\s+you\s+have))[?!.\s]*$/iu.test(text)
 }
 
 const LOCAL_OVERVIEW_PLAYBOOKS = new Set([
