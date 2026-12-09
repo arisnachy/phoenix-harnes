@@ -155,6 +155,9 @@ function localInitialCapability(text: string): readonly string[] {
   if (/\b(?:que|cuales|what|which)\b/u.test(query)
     && /\b(?:phoenix|herramientas?|capacidades?|tools|capabilities)\b/u.test(query)
     && /\b(?:puedes|puede|tienes|usar|can|available|have)\b/u.test(query)) result.push('system_runtime_inspect')
+  if (/\b(?:(?:continua|sigue|retoma)(?: con)? lo de ayer|(?:continue|resume) (?:from )?where we left off)\b/u.test(query)) {
+    result.push('session_search', 'memory_search')
+  }
   const matched = LOCAL_DISCOVERY_DOMAINS.filter(domain => domain.words.test(query) && domain.preferred.length > 0)
   const [first] = matched
   if (result.length === 0 && matched.length === 1 && first !== undefined) result.push(...first.preferred.slice(0, 1))
