@@ -78,7 +78,7 @@ export async function readTeamNames(): Promise<TeamDisplayNames> {
   try {
     const store = db.transaction(STORE, 'readonly').objectStore(STORE)
     const pairs = await Promise.all(LIVING_TEAM_KINDS.map(async kind => {
-      const value = await resultOf(store.get(kind + ':name'))
+      const value: unknown = await resultOf(store.get(kind + ':name'))
       return [kind, typeof value === 'string' ? value : undefined] as const
     }))
     return Object.fromEntries(pairs.filter((pair): pair is readonly [LivingTeamKind, string] => pair[1] !== undefined))

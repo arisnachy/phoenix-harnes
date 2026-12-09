@@ -100,7 +100,7 @@ export function inlineBundledImages(entry: string, html: string, files: AssetMap
     const match = /\bhref\s*=\s*(["'])(.*?)\1/iu.exec(original)
     const reference = match?.[2]
     if (reference === undefined || /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/iu.test(reference)) return original
-    const key = normalizedPath(reference.startsWith('/') ? reference : directory + reference.split(/[?#]/u, 1)[0])
+    const key = normalizedPath(reference.startsWith('/') ? reference : directory + (reference.split(/[?#]/u, 1)[0] ?? ''))
     if (key === undefined || !/\.css$/iu.test(key)) return original
     const css = files[key]
     if (typeof css !== 'string' || css.length > MAX_ASSET_CHARS) return original
