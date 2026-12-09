@@ -330,17 +330,16 @@ const OUTPUT_LIMIT_CONTINUATION_SOURCE = 'agent-loop-auto-continue'
 const OUTPUT_LIMIT_CONTINUATION_PROMPT = 'The previous model output was cut off by the output-token limit. Continue the unfinished answer or task without repeating previously visible text, planning, or completed actions. Previously truncated tool calls were NOT executed; emit a complete tool call if still required. Verify the final result before claiming completion.'
 
 /**
- * Only configured short-output provider routes continue; Codex models stay
- * under their native long-output behavior even behind an OpenRouter route.
+ * Every model route may recover a genuine output-limit finish by default.
+ * Explicit route allowlists remain available to deployments.
  * @param provider - Actual provider route of the truncated message.
- * @param model - Actual model that generated the truncated message.
+ * @param _model - Actual model that generated the truncated message.
  * @param providers - Current allowed provider route names.
  * @returns Whether a genuine max-token stop may be resumed.
  */
-export function shouldAutoContinueOutputLimit(provider: string, model: string, providers: readonly string[]): boolean {
+export function shouldAutoContinueOutputLimit(provider: string, _model: string, providers: readonly string[]): boolean {
   const route = provider.trim().toLowerCase()
-  if (route.includes('codex') || /(?:^|[\\/_-])codex(?:$|[\\/_-])/i.test(model)) return false
-  return providers.some(candidate => candidate.trim().toLowerCase() === route)
+  return providers.some(candidate => candidate.trim() === '*' || candidate.trim().toLowerCase() === route)
 }
 /**
  * Decide when an ongoing silent tool chain needs one user-facing update.
@@ -851,27 +850,33 @@ export class ReactLoopAgent implements Agent {
               event.type === 'assistant/message' && event.data.turn === turn && event.data.step === step)
             if (latest?.type === 'assistant/message'
               && shouldAutoContinueOutputLimit(latest.data.message.source.provider, latest.data.message.source.model, providers)) {
-              // Read the durable history instead of process-local counters: the
-              // cap survives internal turn checkpoints and resumed sessions.
+              // Read durable history across internal checkpoints and resumed sessions.
+              // A human message resets the recovery boundary.
               let previousContinuations = 0
+              let humanBoundary = -1
               for (let i = events.length - 1; i >= 0; i--) {
                 const event = events[i]
                 if (event?.type !== 'user/message') continue
-                if (event.data.source.kind === 'user') break
+                if (event.data.source.kind === 'user') {
+                  humanBoundary = i
+                  break
+                }
                 if (event.data.source.kind === 'plugin'
                   && event.data.source.plugin === OUTPUT_LIMIT_CONTINUATION_SOURCE) previousContinuations++
               }
               const visible = latest.data.message.content
                 .filter(block => block.type === 'text')
-                .map(block => block.text).join('')
-              const previous = events.findLast(event =>
-                event.type === 'assistant/message' && event.data.turn === turn && event.data.step < step)
+                .map(block => block.text).join('').trim()
+              const previous = events.findLast((event, index) =>
+                index > humanBoundary && event.type === 'assistant/message' && event !== latest)
               const previousVisible = previous?.type === 'assistant/message'
-                ? previous.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('')
+                ? previous.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('').trim()
                 : undefined
-              // A repeated full segment indicates no progress; never pay for
-              // further copies of the same output.
-              if (previousContinuations < maxSegments && (visible === '' || visible !== previousVisible)) {
+              // Continue while there is useful output, without an arbitrary default
+              // segment ceiling. Two consecutive empty or repeated visible segments
+              // indicate a stalled provider, not a long answer.
+              const stalled = previousContinuations > 0 && visible === previousVisible
+              if ((maxSegments === -1 || previousContinuations < maxSegments) && !stalled) {
                 this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [createUserMessage({
                   content: [{ type: 'text', text: OUTPUT_LIMIT_CONTINUATION_PROMPT }],
                   source: { kind: 'plugin', plugin: OUTPUT_LIMIT_CONTINUATION_SOURCE },
