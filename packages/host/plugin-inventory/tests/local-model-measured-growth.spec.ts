@@ -19,6 +19,15 @@ describe('measured local context growth', () => {
 })
 
 describe('bounded cold-start negotiation', () => {
+  it('uses a verified CPU allocation when an estimated cold load would reject the same model', () => {
+    const { residentContextWindow: _context, residentBytes: _bytes, residentVramBytes: _vram, ...cold } = model
+    const sized = { ...cold, sizeBytes: 5_780_090_581 }
+    const verified = { ...sized, verifiedBootstrapBytes: 5_936_000_000 }
+    expect(canBootstrapOllamaContext(sized, 8_681_000_000, 16 * GiB)).toBe(false)
+    expect(canBootstrapOllamaContext(verified, 8_681_000_000, 16 * GiB)).toBe(true)
+    expect(canBootstrapOllamaContext(verified, 6_557_237_248, 16 * GiB)).toBe(false)
+  })
+
   it('admits only a small unloaded-model probe when startup and reserve fit', () => {
     const { residentContextWindow: _context, residentBytes: _bytes, residentVramBytes: _vram, ...cold } = model
     const exact = { ...cold, sizeBytes: 1_600_000_000 }

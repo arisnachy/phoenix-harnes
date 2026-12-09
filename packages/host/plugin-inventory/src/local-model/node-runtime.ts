@@ -6,7 +6,7 @@ import { homedir, freemem, totalmem, cpus } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
 import { runContextCalibration } from './context-calibration.js'
 import { runToolCalibration, scoreToolCalibration } from './tool-calibration.js'
-import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, mappedOllamaRunnerOptions, retainMappedOllamaRunner, observeOllamaRunnerPlacement } from './resource-plan.js'
+import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext, ollamaBootstrapRequiredBytes, canTryMappedOllamaBootstrap, mappedOllamaRunnerOptions, retainMappedOllamaRunner, observeOllamaRunnerPlacement } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalModelCatalogEntry, LocalThinkingCapabilities } from './types.js'
@@ -623,6 +623,7 @@ async function warmOllamaContext(
     const base = await loadVerified(4096)
     if (base === undefined) return undefined
     bootstrapObserved = base
+    if (target === 4096) return base
     const measured = { ...model, ...base }
     admitted = await plan(measured)
   }
@@ -657,7 +658,7 @@ async function warmOllamaContext(
     const bootstrap = canBootstrapOllamaContext(model, free, total)
     const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
     const cold = model.residentContextWindow === undefined && model.residentBytes === undefined
-    const bootstrapRequiredBytes = Math.ceil(reserve + model.sizeBytes * 1.15 + 1_000_000_000)
+    const bootstrapRequiredBytes = ollamaBootstrapRequiredBytes(model, free, total)
     const memoryBlocked = free < reserve || (cold && !bootstrap)
     throw new LocalModelRuntimeFault(memoryBlocked ? 'context-recovery-memory-pressure' : 'context-recovery-admission', JSON.stringify({
       admitted, minimum, target, freeRamBytes: free, totalRamBytes: total, modelBytes: model.sizeBytes,

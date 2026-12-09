@@ -254,7 +254,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
       // the measured profile and fresh resource planner still gate allocation.
       const recoveryContextWindow = Math.min(native, typeof preference === 'number' ? preference : native)
       const probe = profile?.key === active?.key ? profile?.workingProbe : undefined
+      const verifiedBootstrapBytes = profile?.key === active?.key
+        ? profile?.samples.find(sample => sample.context === 4096 && sample.vramBytes === 0)?.bytes : undefined
       return { ...effective, recoveryContextWindow,
+        ...(verifiedBootstrapBytes === undefined ? {} : { verifiedBootstrapBytes }),
         ...(probe?.status === 'passed' ? { minimumWorkingContext: probe.context } : {}) }
     }
     if (model?.backend !== 'llama-server' || this.dependencies.resolveManagedContext === undefined) return model
