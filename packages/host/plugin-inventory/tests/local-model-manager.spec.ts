@@ -415,6 +415,41 @@ describe('LocalModelRuntimeManager', () => {
     }
   })
 
+  it('prioritizes installed model selection over idle calibration and waits for actual cleanup', async () => {
+    const id = 'qwen3.5-2b-ollama-q4-k-m'
+    const target = 'gemma-4-e2b-it-q4-0'
+    const { dependencies, readState } = harness({ selectedModelId: id, installedModelIds: [id, target] })
+    dependencies.contextCalibrationKey = async () => 'b'.repeat(64)
+    const entered = Promise.withResolvers<AbortSignal>()
+    const cleanup = Promise.withResolvers<void>()
+    dependencies.calibrateOllamaContext = async (_model, _key, signal) => {
+      entered.resolve(signal)
+      await cleanup.promise
+      return undefined
+    }
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    const calibration = manager.refreshContextCalibration?.()
+    try {
+      const benchmark = await entered.promise
+      const selection = manager.setDefaultModel(target, true)
+      expect(benchmark.aborted).toBe(true)
+      expect(manager.snapshot().selectedModelId).toBe(id)
+      expect(() => manager.acquireInference?.(id)).toThrow()
+      await expect(manager.setDefaultModel(id, true)).rejects.toThrow('Se está seleccionando otro modelo local.')
+      cleanup.resolve()
+      expect((await selection).selectedModelId).toBe(target)
+      expect(readState().selectedModelId).toBe(target)
+      expect(manager.snapshot().calibratingContext).toBe(false)
+      expect(dependencies.downloadArtifact).not.toHaveBeenCalled()
+      const release = manager.acquireInference?.(target)
+      release?.()
+    } finally {
+      cleanup.resolve()
+      await calibration
+      await manager.dispose()
+    }
+  })
+
   it('lets a local context negotiation interrupt an idle calibration', async () => {
     const id = 'qwen3.5-2b-ollama-q4-k-m'
     const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
