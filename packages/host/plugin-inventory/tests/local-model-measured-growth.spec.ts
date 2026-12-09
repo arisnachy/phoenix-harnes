@@ -76,6 +76,43 @@ describe('cold memory recovery cooldown', () => {
 })
 
 describe('Lightning adaptive Ollama batch policy', () => {
+  it('rejects incomplete or invalid CPU allocation evidence', () => {
+    const tag = 'fixture:invalid-placement'
+    vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+    try {
+      for (const observation of [
+        { residentVramBytes: 0 },
+        { residentBytes: 0, residentVramBytes: 0 },
+        { residentBytes: -1, residentVramBytes: 0 },
+        { residentBytes: Number.NaN, residentVramBytes: 0 },
+        { residentBytes: GiB },
+        { residentBytes: GiB, residentVramBytes: GiB / 2 },
+      ]) {
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({ num_batch: 64 })
+        observeOllamaRunnerPlacement(tag, observation)
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+      }
+    } finally {
+      observeOllamaRunnerPlacement(tag, undefined)
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('bounds retained CPU observations and evicts the oldest without changing mapped recovery', () => {
+    const tags = Array.from({ length: 129 }, (_, index) => `fixture:placement-${String(index)}`)
+    vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+    try {
+      for (const tag of tags) observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+      expect(mappedOllamaRunnerOptions('fixture:placement-0')).toEqual({})
+      expect(mappedOllamaRunnerOptions('fixture:placement-128')).toEqual({ num_batch: 64 })
+      expect(mappedOllamaRunnerOptions('fixture:placement-128', true)).toEqual({ use_mmap: true, num_batch: 16 })
+    } finally {
+      for (const tag of tags) observeOllamaRunnerPlacement(tag, undefined)
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('uses observed placement across arbitrary model families and preserves unknown/GPU defaults', () => {
     const tags = ['fixture:hybrid', 'fixture:transformer', 'fixture:moe']
     try {
