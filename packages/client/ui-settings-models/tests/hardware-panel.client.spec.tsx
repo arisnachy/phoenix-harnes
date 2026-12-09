@@ -43,6 +43,23 @@ describe('HardwarePanel', () => {
     expect(readRuntime).toHaveBeenCalledTimes(2)
   })
 
+  it('shows the Intelligence Center and distinguishes linked models from certification', async () => {
+    render(<HardwarePanel readHardware={async () => hardware} readRuntime={async () => runtime} t={t} />)
+    expect(await screen.findByText('Test Xeon')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: localEn.hardwareNav })).toBeTruthy()
+    expect(screen.getByText('Ollama · ' + localEn.intelLinked).nextElementSibling?.textContent).toBe('1')
+    expect(screen.getByText('Strata · ' + localEn.intelLinked).nextElementSibling?.textContent).toBe('0')
+    expect(screen.getByText(localEn.intelGate).nextElementSibling?.textContent).toBe(localEn.hardwareUnknown)
+    const listener = vi.fn()
+    window.addEventListener('phoenix:open-settings-section', listener)
+    try {
+      fireEvent.click(screen.getByRole('button', { name: localEn.intelTelemetry }))
+      expect(listener).toHaveBeenCalledWith(expect.objectContaining({ detail: 'telemetry' }))
+    } finally {
+      window.removeEventListener('phoenix:open-settings-section', listener)
+    }
+  })
+
   it('keeps hardware available when runtime evidence fails', async () => {
     render(<HardwarePanel readHardware={async () => hardware} readRuntime={async () => {
       throw new Error('offline')
