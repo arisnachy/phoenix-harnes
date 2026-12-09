@@ -17,17 +17,17 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
       width: '100%',
       maxWidth: '100%',
     }}>
-        <div style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          marginBottom: '0.25rem',
-          fontSize: '0.8125rem',
-          fontWeight: 500,
-          color: 'var(--dsw-alias-label-secondary,#777)',
-        }}>
-          {label && <span>{label}</span>}
-          <span>{value}%</span>
-        </div>
+      <div style={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        marginBottom: '0.25rem',
+        fontSize: '0.8125rem',
+        fontWeight: 500,
+        color: 'var(--dsw-alias-label-secondary,#777)',
+      }}>
+        {label && <span>{label}</span>}
+        <span>{value}%</span>
+      </div>
       <div style={{
         height: '0.5rem',
         width: '100%',
