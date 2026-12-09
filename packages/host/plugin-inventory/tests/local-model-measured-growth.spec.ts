@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
+import { describe, expect, it, vi } from 'vitest'
+import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner, observeOllamaRunnerPlacement } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -72,5 +72,69 @@ describe('cold memory recovery cooldown', () => {
     expect(canRetryColdMemory(7.51 * GiB, 8.6 * GiB, 1000, 2000)).toBe(true)
     expect(canRetryColdMemory(7.51 * GiB, 7.6 * GiB, 1000, 121000)).toBe(true)
     expect(canRetryColdMemory(7.51 * GiB, NaN, 1000, 121000)).toBe(false)
+  })
+})
+
+describe('Lightning adaptive Ollama batch policy', () => {
+  it('rejects incomplete or invalid CPU allocation evidence', () => {
+    const tag = 'fixture:invalid-placement'
+    vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+    try {
+      for (const observation of [
+        { residentVramBytes: 0 },
+        { residentBytes: 0, residentVramBytes: 0 },
+        { residentBytes: -1, residentVramBytes: 0 },
+        { residentBytes: Number.NaN, residentVramBytes: 0 },
+        { residentBytes: GiB },
+        { residentBytes: GiB, residentVramBytes: GiB / 2 },
+      ]) {
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({ num_batch: 64 })
+        observeOllamaRunnerPlacement(tag, observation)
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+      }
+    } finally {
+      observeOllamaRunnerPlacement(tag, undefined)
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('bounds retained CPU observations and evicts the oldest without changing mapped recovery', () => {
+    const tags = Array.from({ length: 129 }, (_, index) => `fixture:placement-${String(index)}`)
+    vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+    try {
+      for (const tag of tags) observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+      expect(mappedOllamaRunnerOptions('fixture:placement-0')).toEqual({})
+      expect(mappedOllamaRunnerOptions('fixture:placement-128')).toEqual({ num_batch: 64 })
+      expect(mappedOllamaRunnerOptions('fixture:placement-128', true)).toEqual({ use_mmap: true, num_batch: 16 })
+    } finally {
+      for (const tag of tags) observeOllamaRunnerPlacement(tag, undefined)
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('uses observed placement across arbitrary model families and preserves unknown/GPU defaults', () => {
+    const tags = ['fixture:hybrid', 'fixture:transformer', 'fixture:moe']
+    try {
+      vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+      for (const tag of tags) {
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({ num_batch: 64 })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({ num_batch: 64 })
+        expect(mappedOllamaRunnerOptions(tag, true)).toEqual({ use_mmap: true, num_batch: 16 })
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: GiB })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+        vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '0')
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+        vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+        observeOllamaRunnerPlacement(tag, undefined)
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+      }
+    } finally {
+      for (const tag of tags) observeOllamaRunnerPlacement(tag, undefined)
+      vi.unstubAllEnvs()
+    }
   })
 })

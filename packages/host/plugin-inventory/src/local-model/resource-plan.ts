@@ -1,4 +1,5 @@
 import type { LocalModelCatalogEntry } from './types.js'
+import { comparableOllamaTag } from './catalog.js'
 
 const GiB = 1024 ** 3
 
@@ -190,13 +191,36 @@ export function retainMappedOllamaRunner(tag: string): void {
   mappedRunnerTags.add(tag)
 }
 
-/** Return a consistent low-buffer runner configuration for a verified model.
- * @param tag - Exact Ollama tag.
- * @param probing - True only during the guarded initial probe.
- * @returns Native runner options; ordinary models retain their backend defaults.
+// Generic placement-aware candidate: the CPU result is measured on one
+// hybrid model, not a universal optimum. Never infer GPU support from a tag.
+const cpuRunnerTags = new Set<string>()
+const INTERACTIVE_CPU_BATCH = 64
+
+/** Update the candidate policy from fresh, exact Ollama residency evidence.
+ * @param tag - Exact model tag.
+ * @param resident - Validated allocation from /api/ps, if available.
+ */
+export function observeOllamaRunnerPlacement(tag: string, resident: Pick<LocalModelCatalogEntry, 'residentBytes' | 'residentVramBytes'> | undefined): void {
+  const key = comparableOllamaTag(tag)
+  cpuRunnerTags.delete(key)
+  if (resident?.residentVramBytes !== 0 || !Number.isSafeInteger(resident.residentBytes)
+    || (resident.residentBytes ?? 0) <= 0) return
+  if (cpuRunnerTags.size >= 128) {
+    const oldest = cpuRunnerTags.values().next().value
+    if (oldest !== undefined) cpuRunnerTags.delete(oldest)
+  }
+  cpuRunnerTags.add(key)
+}
+
+/** Return consistent native options across chat, warming and calibration.
+ * @param tag - Exact Ollama tag, independent of model family or name.
+ * @param probing - True only during guarded mapped recovery.
+ * @returns Low-memory recovery, observed CPU candidate, or native defaults.
  */
 export function mappedOllamaRunnerOptions(tag: string, probing = false): { use_mmap?: true; num_batch?: number } {
-  return probing || mappedRunnerTags.has(tag) ? { use_mmap: true, num_batch: MAPPED_RECOVERY_BATCH } : {}
+  if (probing || mappedRunnerTags.has(tag)) return { use_mmap: true, num_batch: MAPPED_RECOVERY_BATCH }
+  return process.env['PHOENIX_LOCAL_ADAPTIVE_BATCH'] !== '0' && cpuRunnerTags.has(comparableOllamaTag(tag))
+    ? { num_batch: INTERACTIVE_CPU_BATCH } : {}
 }
 
 /** Decide when another cold attempt has materially different memory evidence.

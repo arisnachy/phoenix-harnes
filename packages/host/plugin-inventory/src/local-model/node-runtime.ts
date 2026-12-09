@@ -5,7 +5,7 @@ import { homedir, freemem, totalmem, cpus } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
 import { runContextCalibration } from './context-calibration.js'
 import { runToolCalibration, scoreToolCalibration } from './tool-calibration.js'
-import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from './resource-plan.js'
+import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, mappedOllamaRunnerOptions, retainMappedOllamaRunner, observeOllamaRunnerPlacement } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalModelCatalogEntry, LocalThinkingCapabilities } from './types.js'
@@ -342,6 +342,7 @@ async function inspectOllamaModels(
         }
       }
       const resident = (await residency).get(comparableOllamaTag(entry.name))
+      observeOllamaRunnerPlacement(entry.name, resident)
       const memory = freemem()
       const sizeBytes = typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size > 0 ? entry.size : 0
       const coldContext = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
@@ -489,7 +490,7 @@ async function warmOllamaContext(
       if (!monitorCommit || commitPending || pressure.signal.aborted || Date.now() - lastCommitSample < 1500) return
       commitPending = true
       lastCommitSample = Date.now()
-      void windowsCommitHeadroom(attemptSignal).then(headroom => {
+      void windowsCommitHeadroom(attemptSignal).then((headroom) => {
         if (!finished && (headroom ?? 0) < 2 * GiB) pressure.abort()
       }, () => {
         if (!finished) pressure.abort()
@@ -751,7 +752,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
         const first = randomBytes(4).toString('hex')
         const last = randomBytes(4).toString('hex')
         const records = Array.from({ length: 180 }, (_, i) =>
-          'Record ' + i + ' : value ' + (i * 137 + 731) + ', reference ' + (i * 83 + 419) + '.')
+          `Record ${String(i)} : value ${String(i * 137 + 731)}, reference ${String(i * 83 + 419)}.`)
         const withTool = model.capabilities?.includes('tools') === true
         const task = withTool
           ? 'Call calibration_recall with query containing the FIRST CODE, one space, and the LAST CODE. Do not call other tools.'
