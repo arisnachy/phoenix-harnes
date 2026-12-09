@@ -41,10 +41,10 @@ export function validateComicHtml(html: string): { pages: number; panels: number
     const img = /<img\b[^>]*\bsrc\s*=\s*(["'])data:image\/(png|jpeg|webp);base64,([A-Z0-9+/]+={0,2})\1[^>]*>/iu.exec(panel[0])
     const encoded = img?.[3]
     if (!encoded || encoded.length < 100 || encoded.length % 4 !== 0) {
-      return reject('Comic Studio: falta ilustración incrustada en viñeta ' + (i + 1))
+      return reject(`Comic Studio: falta ilustración incrustada en viñeta ${i + 1}`)
     }
     const bytes = Buffer.from(encoded, 'base64')
-    const format = img?.[2]?.toLowerCase()
+    const format = img[2]?.toLowerCase()
     if (bytes.length < 100 || bytes.toString('base64') !== encoded
       || (format === 'png' && (!bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
         || bytes.length < 65 || bytes.toString('ascii', 12, 16) !== 'IHDR'
@@ -52,7 +52,7 @@ export function validateComicHtml(html: string): { pages: number; panels: number
         || bytes.readUInt32BE(16) < 128 || bytes.readUInt32BE(20) < 128))
       || (format === 'jpeg' && !(bytes[0] === 0xff && bytes[1] === 0xd8 && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9))
       || (format === 'webp' && !(bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'))) {
-      return reject('Comic Studio: imagen simulada, ilegible o diminuta en viñeta ' + (i + 1))
+      return reject(`Comic Studio: imagen simulada, ilegible o diminuta en viñeta ${i + 1}`)
     }
   }
   if (/class=["'][^"']*\bmissing\b/iu.test(html) || /arte pendiente|imagen pendiente|placeholder/iu.test(html)) {
@@ -144,9 +144,7 @@ export function createPhoenixComicTool(): ToolDefinition {
         html: { type: 'string', required: true },
       } },
       render: (_args, result) => [{ type: 'text',
-        text: 'Comic Studio: "' + result.title + '" publicado en el chat con '
-          + result.pages + ' páginas y ' + result.panels
-          + ' viñetas ilustradas. Preflight estructural aprobado; calidad visual pendiente de revisión.' }],
+        text: `Comic Studio: "${result.title}" publicado en el chat con ${result.pages} páginas y ${result.panels} viñetas ilustradas. Preflight estructural aprobado; calidad visual pendiente de revisión.` }],
       presentationMeta: (_args, result) => ({ artifact: {
         id: result.artifactId, title: result.title, mime: PHOENIX_COMIC_MIME,
         data: result.html, executable: false,
