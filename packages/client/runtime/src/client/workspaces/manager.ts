@@ -1,3 +1,4 @@
+import { recoverFirstBaseline } from '../baseline-recovery.ts'
 /** Workspace baseline, incremental-frame, and unary-action owner. */
 
 import type {
@@ -9,13 +10,6 @@ import { Workspace, type WorkspaceCreateInput } from './workspace.ts'
 
 /** Monotone workspace-list arrival lifecycle. */
 export type WorkspaceListPhase = 'pending' | 'ready'
-
-/** Backoff used only until the first successful workspace baseline of a connection. */
-const INITIAL_BASELINE_RETRY_DELAYS_MS = [250, 750, 1500, 3000] as const
-
-function waitForBaselineRetry(delayMs: number): Promise<void> {
-  return new Promise<void>((resolve) => { setTimeout(resolve, delayMs) })
-}
 
 /** Immutable workspace-list snapshot. */
 export interface WorkspaceListSnapshot {
@@ -274,14 +268,11 @@ export class WorkspaceManager {
    * the existing workspace projection is already usable.
    */
   private async hydrateInitialList(generation: number): Promise<void> {
-    await this.refresh()
-    if (generation !== this.connectionHydrationGeneration || this.getSnapshot().phase === 'ready') return
-    for (const delayMs of INITIAL_BASELINE_RETRY_DELAYS_MS) {
-      await waitForBaselineRetry(delayMs)
-      if (generation !== this.connectionHydrationGeneration || this.getSnapshot().phase === 'ready') return
-      await this.refresh()
-      if (generation !== this.connectionHydrationGeneration || this.getSnapshot().phase === 'ready') return
-    }
+    await recoverFirstBaseline(
+      () => this.refresh(),
+      () => generation === this.connectionHydrationGeneration && this.getSnapshot().phase === 'pending',
+      () => this.getSnapshot().error?.code === 'internal',
+    )
   }
 
   /**

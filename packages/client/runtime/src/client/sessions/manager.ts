@@ -1,3 +1,4 @@
+import { recoverFirstBaseline } from '../baseline-recovery.ts'
 // SessionManager: the instance cluster Map<SessionId, Session> (lazy-built, resident) + the frame
 // dispatch entry + list state, constructed and held by SessionRuntime (one per client runtime).
 // List data never enters zustand; React connects via subscribe/getListSnapshot.
@@ -32,13 +33,6 @@ import type { SessionRemotes } from './remotes.ts'
  * (no `error` phase here; that would duplicate `state`).
  */
 export type SessionListPhase = 'pending' | 'ready'
-
-/** Backoff used only until the first successful session baseline of a connection. */
-const INITIAL_BASELINE_RETRY_DELAYS_MS = [250, 750, 1500, 3000] as const
-
-function waitForBaselineRetry(delayMs: number): Promise<void> {
-  return new Promise<void>((resolve) => { setTimeout(resolve, delayMs) })
-}
 
 /** Request-local content hit returned to sidebar search consumers. */
 export interface SessionSearchResultItem {
@@ -950,14 +944,11 @@ export class SessionManager {
    * the already-rendered list is usable and an error should stay observable.
    */
   private async hydrateInitialList(generation: number): Promise<void> {
-    await this.refreshList()
-    if (generation !== this.connectionHydrationGeneration || this.getListSnapshot().phase === 'ready') return
-    for (const delayMs of INITIAL_BASELINE_RETRY_DELAYS_MS) {
-      await waitForBaselineRetry(delayMs)
-      if (generation !== this.connectionHydrationGeneration || this.getListSnapshot().phase === 'ready') return
-      await this.refreshList()
-      if (generation !== this.connectionHydrationGeneration || this.getListSnapshot().phase === 'ready') return
-    }
+    await recoverFirstBaseline(
+      () => this.refreshList(),
+      () => generation === this.connectionHydrationGeneration && this.getListSnapshot().phase === 'pending',
+      () => this.getListSnapshot().error?.code === 'internal',
+    )
   }
 
   /** Debounce membership refetches while one parent catalog is selected or open. */
