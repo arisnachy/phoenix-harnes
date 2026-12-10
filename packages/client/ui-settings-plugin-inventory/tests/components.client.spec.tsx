@@ -363,22 +363,34 @@ describe('UpdateFooterAction', () => {
     expect(refreshForUpdate).toHaveBeenCalledOnce()
   })
 
-  it('opens running updates by default, but lets the user collapse the live console', async () => {
+  it('keeps a running update minimized until pressed and respects closing across polls', async () => {
+    vi.useFakeTimers()
     const target = 'c'.repeat(40)
-    render(<UpdateFooterAction {...updateProps(async () => ({
-      status: 'preparing', phase: 'build', target, detail: 'Building stable runtime',
-    }))} />)
-    const card = await screen.findByTestId('phoenix-update-card')
-    await screen.findByTestId('phoenix-update-live-console')
+    const read = vi.fn<UpdateFooterActionInjected['readUpdateState']>()
+      .mockResolvedValueOnce({ status: 'preparing', phase: 'build', target, detail: 'Building stable runtime' })
+      .mockResolvedValue({ status: 'preparing', phase: 'smoke', target })
+    render(<UpdateFooterAction {...updateProps(read)} />)
+    await act(async () => { await Promise.resolve() })
+    const card = screen.getByTestId('phoenix-update-card')
+    expect(screen.queryByTestId('phoenix-update-details')).toBeNull()
+    expect(screen.queryByTestId('phoenix-update-live-console')).toBeNull()
+    const expand = screen.getByRole('button', { name: en.updateShowDetails })
+    expect(expand.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(expand)
+    expect(screen.getByTestId('phoenix-update-live-console')).toBeTruthy()
     expect(screen.getByText('cccccccccccc')).toBeTruthy()
-    expect(screen.getByText(/Building stable runtime/)).toBeTruthy()
+    expect(screen.getByText('Building stable runtime')).toBeTruthy()
     expect(card.querySelector('[class*="expandedDetails"]')).not.toBeNull()
     const collapse = screen.getByRole('button', { name: en.updateHideDetails })
     expect(collapse.getAttribute('aria-expanded')).toBe('true')
-    fireEvent.click(collapse)
-    expect(screen.queryByText('cccccccccccc')).toBeNull()
+    fireEvent.keyDown(collapse, { key: 'Escape' })
+    expect(screen.queryByTestId('phoenix-update-details')).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1250) })
+    expect(screen.queryByTestId('phoenix-update-details')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: en.updateShowDetails }))
-    expect(screen.getByText('cccccccccccc')).toBeTruthy()
+    expect(screen.getByTestId('phoenix-update-live-console')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: en.updateHideDetails }))
+    expect(screen.queryByTestId('phoenix-update-details')).toBeNull()
   })
 
   it('streams actual command stdout/stderr without an old error and hides it after verified success', async () => {
@@ -395,6 +407,7 @@ describe('UpdateFooterAction', () => {
       events: [{ at, step: 'host-restart', result: 'failed', diagnostic: 'Old failure from last attempt' }],
     }
     const view = render(<UpdateFooterAction {...updateProps(async () => status)} />)
+    fireEvent.click(await screen.findByRole('button', { name: en.updateShowDetails }))
     const log = await screen.findByTestId('phoenix-update-live-console')
     expect(log.textContent).toContain('Building Phoenix packages 28/40')
     expect(log.textContent).toContain('optional Windows package')
@@ -407,7 +420,7 @@ describe('UpdateFooterAction', () => {
     await waitFor(() => { expect(screen.queryByTestId('phoenix-update-live-console')).toBeNull() })
   })
 
-  it('opens the real, copyable PowerShell error automatically after an update failure', async () => {
+  it('keeps a failed update compact and exposes the real, copyable PowerShell error on demand', async () => {
     const copy = vi.fn(async (_text: string) => {})
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } })
     const diagnostic = 'PowerShell failed at activate.ps1:93\nError: EADDRINUSE 127.0.0.1:3080'
@@ -424,6 +437,9 @@ describe('UpdateFooterAction', () => {
         diagnostic,
       }],
     }))} />)
+    const expand = await screen.findByRole('button', { name: en.updateShowDetails })
+    expect(screen.queryByTestId('phoenix-update-diagnostic')).toBeNull()
+    fireEvent.click(expand)
     const trace = await screen.findByTestId('phoenix-update-diagnostic')
     expect(trace.textContent).toContain('EADDRINUSE 127.0.0.1:3080')
     expect(trace.textContent).toContain('activate.ps1:93')
@@ -438,7 +454,7 @@ describe('UpdateFooterAction', () => {
 
     const card = await screen.findByTestId('phoenix-update-card')
     expect(card.getAttribute('data-update-status')).toBe('ready')
-    expect(card.querySelector('[data-update-progress]')?.getAttribute('aria-valuenow')).toBe('100')
+    expect(card.querySelector('[data-update-progress]')?.getAttribute('aria-valuenow')).toBe('88')
     expect(screen.getByTitle('bbbbbbbbbbbb')).toBeTruthy()
     expect(screen.queryByText('bbbbbbbbbbbb')).toBeNull()
     expect(screen.queryByText(en.updateChannel)).toBeNull()
