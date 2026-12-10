@@ -12,6 +12,7 @@ import type {
 import LlmRuntime, { createUserMessage, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, localOfferedTools, markAgentLoopRequest, ReasoningEffortId, userAgent } from '@phoenix-ai/dsh-llm'
 import * as LlmPiAi from '@phoenix-ai/dsh-llm-pi-ai'
 import { PiAiAdapter } from '@phoenix-ai/dsh-llm-pi-ai'
+import { omitSyntheticOutputBudget, usesProviderOutputBudget } from '../src/adapter.ts'
 import { MAX_TIMER_DELAY_MS } from '@phoenix-ai/dsh-timeout'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import {
@@ -68,6 +69,18 @@ beforeEach(() => {
 })
 
 describe('PiAiAdapter provider routing', () => {
+  it('leaves official OpenRouter output sizing to the provider unless explicitly capped', () => {
+    const endpoint = 'https://openrouter.ai/api/v1'
+    expect(usesProviderOutputBudget('openrouter', 'openai-completions', endpoint, undefined)).toBe(true)
+    expect(usesProviderOutputBudget('openrouter', 'openai-completions', endpoint, 64)).toBe(false)
+    expect(usesProviderOutputBudget('openrouter', 'openai-completions', 'https://gateway.example/v1', undefined)).toBe(false)
+    expect(usesProviderOutputBudget('openrouter', 'anthropic-messages', endpoint, undefined)).toBe(false)
+    expect(usesProviderOutputBudget('phoenix-local', 'openai-completions', endpoint, undefined)).toBe(false)
+    const payload = { model: 'openrouter/free', max_tokens: 1, max_completion_tokens: 1, messages: [{ role: 'user', content: 'qué es la tiroides' }], stream: true }
+    expect(omitSyntheticOutputBudget(payload)).toEqual({ model: payload.model, messages: payload.messages, stream: true })
+    expect(payload.max_tokens).toBe(1)
+  })
+
   it('does not reject a cloud request solely because its estimated input exceeds the catalog budget', async () => {
     const server = await mockServer([{ events: textEvents }])
     const adapter = adapterOf({ deepseek: {
