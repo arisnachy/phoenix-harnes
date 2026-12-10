@@ -369,7 +369,8 @@ async function forward(
     const nativeRoute = request.method === 'POST' && suffix.split('?')[0] === '/chat/completions'
       && selected.backend === 'ollama'
     let nativeModel = selected
-    const preflightThinking = manager.snapshot().thinking ?? false
+    const configuredThinking = manager.snapshot().thinking
+    const preflightThinking = configuredThinking === undefined ? false : configuredThinking
     const buildNative = (model: LocalModelCatalogEntry, thinking: LocalThinking) => toNativeOllamaChat(
       body, model, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
       Number(request.headers['x-phoenix-local-required-context'] ?? 0),
