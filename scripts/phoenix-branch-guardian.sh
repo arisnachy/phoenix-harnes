@@ -6,7 +6,13 @@ case "${1:-audit}" in
   promotion) candidate=HEAD ;;
   *) echo 'Usage: phoenix-branch-guardian.sh [audit|promotion]' >&2; exit 2 ;;
 esac
-main_tree=$(git rev-parse --verify 'refs/remotes/origin/main^{tree}')
+reference=refs/remotes/origin/main
+if [[ "${1:-audit}" == promotion && -n "${2:-}" ]]; then
+  [[ "$2" =~ ^[0-9a-f]{40}$ ]]
+  git merge-base --is-ancestor "$2" "$reference"
+  reference="$2"
+fi
+main_tree=$(git rev-parse --verify "$reference^{tree}")
 candidate_tree=$(git rev-parse --verify "$candidate^{tree}")
 printf 'MAIN tree: %s\nCandidate tree: %s\n' "$main_tree" "$candidate_tree"
 if [[ "$main_tree" != "$candidate_tree" ]]; then

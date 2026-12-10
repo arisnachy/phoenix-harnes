@@ -1,0 +1,99 @@
+name: PHOENIX Promote MAIN to STABLE
+
+on:
+  workflow_run:
+    workflows: [PHOENIX main guard]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '11,26,41,56 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phoenix-main-stable-promotion
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Reconcile the verified MAIN release through a protected PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PHOENIX_PROMOTION_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::error::Configure PHOENIX_PROMOTION_TOKEN with repository contents and pull requests write and actions/checks read. A dedicated token is required so PR and stable push CI are triggered normally."
+            exit 1
+          fi
+          repo="$GITHUB_REPOSITORY"
+          main="$(gh api "repos/$repo/branches/main" --jq .commit.sha)"
+          stable="$(gh api "repos/$repo/branches/stable" --jq .commit.sha)"
+          # Select the latest verified ancestor rather than waiting on an untested MAIN tip.
+          current_main="$main"
+          main=""
+          while IFS= read -r candidate; do
+            [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || continue
+            relation="$(gh api "repos/$repo/compare/$candidate...$current_main" --jq .status)"
+            if [[ "$relation" == ahead || "$relation" == identical ]]; then
+              main="$candidate"
+              break
+            fi
+          done < <(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?branch=main&event=push&status=success&per_page=100" --jq '.workflow_runs[].head_sha')
+          if [[ -z "$main" ]]; then
+            echo "::notice::No validated MAIN ancestor available yet."
+            exit 0
+          fi
+          relation="$(gh api "repos/$repo/compare/$main...$stable" --jq .status)"
+          if [[ "$relation" == ahead || "$relation" == identical ]]; then
+            echo "STABLE already contains the verified MAIN candidate."
+            exit 0
+          fi
+          main_tree="$(gh api "repos/$repo/git/commits/$main" --jq .tree.sha)"
+          stable_tree="$(gh api "repos/$repo/git/commits/$stable" --jq .tree.sha)"
+          if [[ "$main_tree" == "$stable_tree" ]]; then
+            echo "MAIN and STABLE already have identical content."
+            exit 0
+          fi
+          verified="$(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?head_sha=$main&event=push&status=success" --jq '.workflow_runs[].head_sha')"
+          if ! grep -Fxq "$main" <<< "$verified"; then
+            echo "Current MAIN has not passed its exact-SHA guard; retry on completion."
+            exit 0
+          fi
+          # Pin the candidate so a subsequent, unverified MAIN push cannot be promoted.
+          branch="promotion/main-$main"
+          if ! gh api "repos/$repo/git/ref/heads/$branch" >/dev/null 2>&1; then
+            gh api --method POST "repos/$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$main" >/dev/null
+          fi
+          test "$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha)" = "$main"
+          pr="$(gh pr list --repo "$repo" --base stable --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [[ -z "$pr" ]]; then
+            gh pr create --repo "$repo" --base stable --head "$branch" --title "chore(release): promote MAIN ${main:0:12} to STABLE" --body "Exact MAIN SHA $main passed the push guard. Preserve both histories and require STABLE parity and required CI. No force push or administrative bypass."
+            pr="$(gh pr list --repo "$repo" --base stable --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          fi
+          test -n "$pr"
+          # Keep protection authoritative. Do not request merge until required checks are registered.
+          checks="$(gh pr checks "$pr" --repo "$repo" --required --json name,bucket 2>/dev/null || true)"
+          if [[ -z "$checks" ]] || ! jq -e 'length > 0 and any(.[]; .name == "main exact SHA / typecheck and build")' <<< "$checks" >/dev/null; then
+            echo "::notice::Waiting for required exact-SHA CI checks on PR #$pr."
+            exit 0
+          fi
+          if gh pr merge "$pr" --repo "$repo" --auto --merge --match-head-commit "$main"; then
+            echo "Auto-merge requested for verified promotion PR #$pr."
+          elif jq -e 'length > 0 and all(.[]; .bucket == "pass" or .bucket == "skipping")' <<< "$checks" >/dev/null; then
+            # A normal, non-admin merge is still subject to GitHub's required checks.
+            gh pr merge "$pr" --repo "$repo" --merge --match-head-commit "$main"
+          else
+            echo "::warning::Auto-merge not accepted yet; retry on next reconciliation."
+          fi
