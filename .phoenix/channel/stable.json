@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "4578ea9b6ba7154b9a9977533bdd61ac34fbb8d1",
-  "publishedAt": "2026-12-10T21:11:40Z",
+  "sourceCommit": "0c952f056edd82a0cb2996cfa888a1ef355ab3f0",
+  "publishedAt": "2026-12-10T22:02:39Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,17 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "0c952f056edd82a0cb2996cfa888a1ef355ab3f0",
+      "publishedAt": "2026-12-10T22:02:39Z",
+      "summary": "Merge pull request #2615 from arisnachy/promotion/main-50628de6d7c21cb08fa7fb1bcc168333be1894af",
+      "prNumber": 2615,
+      "changes": [
+        "fix(ollama): prioritize native automatic acceleration (#2612)",
+        "fix(release): eliminate additional promotion credentials (#2614)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "4578ea9b6ba7154b9a9977533bdd61ac34fbb8d1",
       "publishedAt": "2026-12-10T21:11:40Z",
