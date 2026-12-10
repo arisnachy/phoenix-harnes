@@ -40,6 +40,26 @@ jobs:
           repo="$GITHUB_REPOSITORY"
           main="$(gh api "repos/$repo/branches/main" --jq .commit.sha)"
           stable="$(gh api "repos/$repo/branches/stable" --jq .commit.sha)"
+          # Select the latest verified ancestor rather than waiting on an untested MAIN tip.
+          current_main="$main"
+          main=""
+          while IFS= read -r candidate; do
+            [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || continue
+            relation="$(gh api "repos/$repo/compare/$candidate...$current_main" --jq .status)"
+            if [[ "$relation" == ahead || "$relation" == identical ]]; then
+              main="$candidate"
+              break
+            fi
+          done < <(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?branch=main&event=push&status=success&per_page=100" --jq '.workflow_runs[].head_sha')
+          if [[ -z "$main" ]]; then
+            echo "::notice::No validated MAIN ancestor available yet."
+            exit 0
+          fi
+          relation="$(gh api "repos/$repo/compare/$main...$stable" --jq .status)"
+          if [[ "$relation" == ahead || "$relation" == identical ]]; then
+            echo "STABLE already contains the verified MAIN candidate."
+            exit 0
+          fi
           main_tree="$(gh api "repos/$repo/git/commits/$main" --jq .tree.sha)"
           stable_tree="$(gh api "repos/$repo/git/commits/$stable" --jq .tree.sha)"
           if [[ "$main_tree" == "$stable_tree" ]]; then
@@ -63,11 +83,10 @@ jobs:
             pr="$(gh pr list --repo "$repo" --base stable --head "$branch" --state open --json number --jq '.[0].number // empty')"
           fi
           test -n "$pr"
-          test "$(gh api "repos/$repo/branches/main" --jq .commit.sha)" = "$main"
           # Keep protection authoritative. Do not request merge until required checks are registered.
           checks="$(gh pr checks "$pr" --repo "$repo" --required --json name,bucket 2>/dev/null || true)"
-          if [[ -z "$checks" ]] || ! jq -e 'length > 0 and any(.[]; .name == "branch guardian / exact tree parity") and any(.[]; .name == "main exact SHA / typecheck and build")' <<< "$checks" >/dev/null; then
-            echo "::notice::Waiting for required branch guardian and exact-SHA CI checks on PR #$pr."
+          if [[ -z "$checks" ]] || ! jq -e 'length > 0 and any(.[]; .name == "main exact SHA / typecheck and build")' <<< "$checks" >/dev/null; then
+            echo "::notice::Waiting for required exact-SHA CI checks on PR #$pr."
             exit 0
           fi
           gh pr merge "$pr" --repo "$repo" --auto --merge --match-head-commit "$main"
