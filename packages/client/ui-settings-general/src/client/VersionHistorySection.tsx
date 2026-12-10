@@ -79,13 +79,20 @@ export function VersionHistorySection({ t, readUpdateState }: VersionHistorySect
     void readLocal()
     void readHistory()
     const timer = window.setInterval(() => { void readLocal() }, 10_000)
-    const historyTimer = window.setInterval(() => { void readHistory() }, 120_000)
+    const historyTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') void readHistory()
+    }, 30_000)
     const refreshOnFocus = (): void => { void readLocal(); void readHistory() }
+    const refreshOnVisibility = (): void => {
+      if (document.visibilityState === 'visible') refreshOnFocus()
+    }
     window.addEventListener('focus', refreshOnFocus)
+    document.addEventListener('visibilitychange', refreshOnVisibility)
     return () => {
       window.clearInterval(timer)
       window.clearInterval(historyTimer)
       window.removeEventListener('focus', refreshOnFocus)
+      document.removeEventListener('visibilitychange', refreshOnVisibility)
     }
   }, [readLocal, readHistory])
 
@@ -192,13 +199,14 @@ export function VersionHistorySection({ t, readUpdateState }: VersionHistorySect
               </div>
               {release.publication === true && (release.changes?.length ?? 0) > 0 ? (
                 <ul className={css.highlights}>
-                  {release.changes?.slice(0, selected === release.sha ? 100 : 3).map((change, index) => <li key={index}>{change}</li>)}
+                  {release.changes?.slice(0, selected === release.sha || search.length > 0 ? 100 : 5).map((change, index) => <li key={index}>{change}</li>)}
                 </ul>
               ) : null}
               {release.changesTruncated === true ? <p className={css.muted}>{t('version.partialChanges')}</p> : null}
               <div className={css.entryLinks}>
                 <button type="button" onClick={() => { void selectRelease(release) }}>
                   {selected === release.sha ? t('version.hideNotes') : t('version.changes')}
+                  {selected !== release.sha && (release.changes?.length ?? 0) > 0 ? ' (' + String(release.changes?.length ?? 0) + ')' : ''}
                 </button>
                 <a
                   href={'https://github.com/arisnachy/phoenix-harnes/commit/' + release.sha}
