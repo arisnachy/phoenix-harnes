@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "0397755cd7b7479126408edda79584715c99d44a",
-  "publishedAt": "2026-12-10T22:28:15Z",
+  "sourceCommit": "34a12ebb763f7680d84ac488a4c77adcb48bf6ea",
+  "publishedAt": "2026-12-10T22:54:26Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,17 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "34a12ebb763f7680d84ac488a4c77adcb48bf6ea",
+      "publishedAt": "2026-12-10T22:54:26Z",
+      "summary": "Merge pull request #2624 from arisnachy/promotion/main-b8039a785bd1b37f790cf8bd6afd040e1bbba983",
+      "prNumber": 2624,
+      "changes": [
+        "fix(local): resident cognitive prefix across greetings and followups (#2620)",
+        "fix(release): continuous protected automatic promotion (#2621)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "0397755cd7b7479126408edda79584715c99d44a",
       "publishedAt": "2026-12-10T22:28:15Z",
