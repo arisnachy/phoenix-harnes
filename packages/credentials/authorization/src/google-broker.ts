@@ -697,7 +697,14 @@ export default class GoogleApiBroker extends Service {
 
   private async authorize(session: AuthorizationSession): Promise<void> {
     await this.startupRestore
-    const openClawAccount = await authorizeGoogleWithOpenClaw(session)
+    // A provisioned PHOENIX OAuth client must not be intercepted by gog's
+    // separate developer-credentials setup on a clean installation.
+    const storedClient = this.spec.clientId === undefined
+      ? await this.ctx.credentials.resolve(GOOGLE_CLIENT_ID_REF)
+      : undefined
+    const nativeConfigured = this.spec.clientId !== undefined
+      || (storedClient !== undefined && nonEmpty(storedClient.value))
+    const openClawAccount = nativeConfigured ? undefined : await authorizeGoogleWithOpenClaw(session)
     if (openClawAccount !== undefined) {
       await this.ctx.credentials.modifyRecord(GOOGLE_ACCOUNT_KEY, () => Promise.resolve({
         kind: 'grant',

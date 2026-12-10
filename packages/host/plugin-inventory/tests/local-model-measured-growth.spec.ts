@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
+import { describe, expect, it, vi } from 'vitest'
+import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner, observeOllamaRunnerPlacement } from '../src/local-model/resource-plan.js'
 import { parseWindowsOllamaGpuEvidence, selectOllamaHardwareOptions, recoverOllamaRunnerReset, rebindUnsafeOllamaResidency } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
@@ -20,6 +20,15 @@ describe('measured local context growth', () => {
 })
 
 describe('bounded cold-start negotiation', () => {
+  it('uses a verified CPU allocation when an estimated cold load would reject the same model', () => {
+    const { residentContextWindow: _context, residentBytes: _bytes, residentVramBytes: _vram, ...cold } = model
+    const sized = { ...cold, sizeBytes: 5_780_090_581 }
+    const verified = { ...sized, verifiedBootstrapBytes: 5_936_000_000 }
+    expect(canBootstrapOllamaContext(sized, 8_681_000_000, 16 * GiB)).toBe(false)
+    expect(canBootstrapOllamaContext(verified, 8_681_000_000, 16 * GiB)).toBe(true)
+    expect(canBootstrapOllamaContext(verified, 6_557_237_248, 16 * GiB)).toBe(false)
+  })
+
   it('admits only a small unloaded-model probe when startup and reserve fit', () => {
     const { residentContextWindow: _context, residentBytes: _bytes, residentVramBytes: _vram, ...cold } = model
     const exact = { ...cold, sizeBytes: 1_600_000_000 }
@@ -94,6 +103,70 @@ describe('Windows Ollama desktop protection', () => {
   })
   it('does not authorize automatic placement on mixed unsupported adapters', () => {
     expect(parseWindowsOllamaGpuEvidence('8.6, 600.1, 12288, 10000\n3.0, 474.44, 2048, 1500')).toEqual([])
+  })
+})
+
+describe('Lightning adaptive Ollama batch policy', () => {
+  it('rejects incomplete or invalid CPU allocation evidence', () => {
+    const tag = 'fixture:invalid-placement'
+    vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+    try {
+      for (const observation of [
+        { residentVramBytes: 0 },
+        { residentBytes: 0, residentVramBytes: 0 },
+        { residentBytes: -1, residentVramBytes: 0 },
+        { residentBytes: Number.NaN, residentVramBytes: 0 },
+        { residentBytes: GiB },
+        { residentBytes: GiB, residentVramBytes: GiB / 2 },
+      ]) {
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({ num_batch: 64 })
+        observeOllamaRunnerPlacement(tag, observation)
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+      }
+    } finally {
+      observeOllamaRunnerPlacement(tag, undefined)
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('bounds retained CPU observations and evicts the oldest without changing mapped recovery', () => {
+    const tags = Array.from({ length: 129 }, (_, index) => `fixture:placement-${String(index)}`)
+    vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+    try {
+      for (const tag of tags) observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+      expect(mappedOllamaRunnerOptions('fixture:placement-0')).toEqual({})
+      expect(mappedOllamaRunnerOptions('fixture:placement-128')).toEqual({ num_batch: 64 })
+      expect(mappedOllamaRunnerOptions('fixture:placement-128', true)).toEqual({ use_mmap: true, num_batch: 16 })
+    } finally {
+      for (const tag of tags) observeOllamaRunnerPlacement(tag, undefined)
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('uses observed placement across arbitrary model families and preserves unknown/GPU defaults', () => {
+    const tags = ['fixture:hybrid', 'fixture:transformer', 'fixture:moe']
+    try {
+      vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+      for (const tag of tags) {
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({ num_batch: 64 })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({ num_batch: 64 })
+        expect(mappedOllamaRunnerOptions(tag, true)).toEqual({ use_mmap: true, num_batch: 16 })
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: GiB })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+        vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '0')
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+        vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+        observeOllamaRunnerPlacement(tag, undefined)
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+      }
+    } finally {
+      for (const tag of tags) observeOllamaRunnerPlacement(tag, undefined)
+      vi.unstubAllEnvs()
+    }
   })
 })
 

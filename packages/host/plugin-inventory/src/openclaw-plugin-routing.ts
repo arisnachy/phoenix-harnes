@@ -196,7 +196,7 @@ export async function setOpenClawRoutingPermission(
   })
   const folder = dirname(policyFile)
   mkdirSync(folder, { recursive: true })
-  const tmp = policyFile + '.' + process.pid + '.tmp'
+  const tmp = policyFile + '.' + String(process.pid) + '.tmp'
   writeFileSync(tmp, JSON.stringify({ version: 1, allowed: ordered }, null, 2), { mode: 0o600 })
   renameSync(tmp, policyFile)
   return readOpenClawRouting()

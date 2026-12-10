@@ -499,9 +499,9 @@ async function forward(
     ])
     const started = Date.now()
     const nativeStartedAt = performance.now()
-    // Only a known mixed resident triggers the extra bounded control path.
-    // A normal warm CPU request retains its existing fast path and cache.
-    if (nativeChat !== undefined && selected.backend === 'ollama' && (selected.residentVramBytes ?? 0) > 0
+    // Check actual Windows residency, not the stale catalog snapshot. A
+    // verified CPU runner keeps its cache; only a mixed runner is rebound.
+    if (nativeChat !== undefined && selected.backend === 'ollama' && process.platform === 'win32'
       && (nativeChat.payload['options'] as { num_gpu?: unknown }).num_gpu === 0) {
       const rebound = await rebindUnsafeOllamaResidency(nativeChat.payload, async () => {
         const status = await fetch(new URL('/api/ps', backendBaseUrl), {
@@ -511,7 +511,11 @@ async function forward(
           await status.body?.cancel()
           throw new Error('Ollama residency verification failed.')
         }
-        return parseOllamaResidency(await status.json()).get(comparableOllamaTag(selected.ollamaModel))?.residentVramBytes
+        const snapshot: unknown = await status.json()
+        if (snapshot === null || typeof snapshot !== 'object' || !Array.isArray((snapshot as { models?: unknown }).models)) {
+          throw new Error('Ollama returned invalid residency metadata.')
+        }
+        return parseOllamaResidency(snapshot).get(comparableOllamaTag(selected.ollamaModel))?.residentVramBytes
       }, payload => fetch(new URL('/api/chat', backendBaseUrl), {
         method: 'POST', headers: requestHeaders(request), body: JSON.stringify(payload),
         signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
