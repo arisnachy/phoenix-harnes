@@ -7,7 +7,7 @@ import type { AssistantMailClient, AssistantMailSnapshot } from './AssistantMail
  * existing Remote APIs.
  */
 import type { ClientContext } from '@phoenix-ai/dsh-client-runtime/client'
-import type { ChatGptWebSnapshot, ConnectionHandle } from '@phoenix-ai/dsh-api-remotes/client'
+import type { ChatGptWebSnapshot, ConnectionHandle, TokenTelemetrySnapshot, PhoenixUpdateSnapshot } from '@phoenix-ai/dsh-api-remotes/client'
 import type {} from '@phoenix-ai/dsh-client-ui-settings/client'
 import type {} from '@phoenix-ai/dsh-client-locale/client'
 import type {} from '@phoenix-ai/dsh-api-remotes/client'
@@ -265,6 +265,8 @@ type StrataOperation = 'bootstrap' | 'check' | 'update'
 interface StrataJob { readonly phase: 'idle' | 'running' | 'success' | 'error'; readonly action?: StrataOperation; readonly message?: string }
 
 type PluginInventoryLocalRemote = {
+  tokenTelemetry(): Promise<PluginInventoryRemoteResult<TokenTelemetrySnapshot>>
+  updateState(): Promise<PluginInventoryRemoteResult<PhoenixUpdateSnapshot>>
   hardwareState(): Promise<PluginInventoryRemoteResult<HardwareInventorySnapshot>>
   strataMaintenance(request: { action: StrataOperation }): Promise<PluginInventoryRemoteResult<StrataJob>>
   strataMaintenanceState(): Promise<PluginInventoryRemoteResult<StrataJob>>
@@ -466,6 +468,8 @@ export function apply(ctx: ClientContext): void {
   const connectorT = ctx.locale.bind(CONNECTORS_NS) as ConnectorsSettingsSectionProps['connectorT']
   const localModel = localModelClient(ctx)
   const readHardware = async () => unwrapPluginInventory('hardwareState', await pluginInventoryLocalRemote(ctx).hardwareState())
+  const readTelemetry = async () => unwrapPluginInventory('tokenTelemetry', await pluginInventoryLocalRemote(ctx).tokenTelemetry())
+  const readUpdate = async () => unwrapPluginInventory('updateState', await pluginInventoryLocalRemote(ctx).updateState())
   const mcpRegistry = mcpRegistryClient(ctx)
   const telegram = telegramBotClient(ctx)
   const oddsApi = theOddsApiClient(ctx)
@@ -627,7 +631,7 @@ export function apply(ctx: ClientContext): void {
     id: 'hardware',
     order: 30,
     label: () => localT('hardwareNav'),
-    inject: () => ({ readHardware, readRuntime: localModel.state, t: localT }),
+    inject: () => ({ readHardware, readRuntime: localModel.state, readTelemetry, readUpdate, t: localT }),
   }, HardwarePanel))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',
