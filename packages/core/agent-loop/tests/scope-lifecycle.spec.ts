@@ -12,7 +12,7 @@ import { scopeOf } from '@phoenix-ai/dsh-scope'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
-import { isLocalGreetingWithObservations, localPresentationWindow, renderAdaptiveLocalHarnessPrompt, renderLocalHarnessPrompt, renderResidentLocalPrompt } from '../src/agent.ts'
+import { isLocalGreetingWithObservations, localPresentationWindow, renderResidentLocalPrompt } from '../src/agent.ts'
 
 async function harnessWithLoop(adapter: MockAdapter = new MockAdapter([textResponse('ok')])): Promise<{ ctx: Context; loopFiber: Fiber }> {
   const ctx = new Context()
@@ -1192,51 +1192,12 @@ describe('local capability prompt hydration', () => {
     await waitForIdle(ctx, agent)
     expect(adapter.requests).toHaveLength(1)
     expect(adapter.requests[0]?.maxTokens).toBe(2048)
-    expect(adapter.requests[0]?.system).not.toContain('unrelated voice workflow')
+    expect(adapter.requests[0]?.system).toContain('unrelated voice workflow '.repeat(2000))
     expect(agent.session.events.findLast(event => event.type === 'turn/end')?.data.reason).toMatchObject({ kind: 'completed' })
     await loopFiber.dispose()
   })
 
-  it('fits a short capability question without loading all product playbooks', () => {
-    const bulk = 'full product workflow instructions '.repeat(500)
-    const assembly = {
-      sections: [
-        { name: 'custom:approval', text: 'Always require approval for external writes.' },
-        { name: 'tool:jobs', text: 'Background-job instructions for execution.' },
-        { name: 'phoenix:live-ui-control', text: 'Keep the live UI revision and verify readback.' },
-        { name: 'user-profile:assistant-identity', text: '<phoenix_human_presence>\nAssistant name: Kira\nAssistant gender presentation: feminine\nUser address: none.\nTreat this persisted identity as authoritative.\nIn Spanish self-reference use lista, activa, preparada and contenta.\nRespond naturally without a generic task menu.\n</phoenix_human_presence>' },
-        ...['tool:voice', 'tool:research_search', 'tool:health', 'tool:cordis', 'phoenix:3d-intent-router',
-          'phoenix:live-artifact-edits', 'hardness:binance-trading-protocol'].map(name => ({ name, text: bulk + name })),
-      ],
-      contexts: [], variables: {},
-      tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: {} }],
-    }
-    const projected = renderLocalHarnessPrompt(assembly, 'puedes usar herremientas')
-    expect(projected.length).toBeLessThan(3500)
-    expect(projected).toContain('Assistant name: Kira')
-    expect(projected).toContain('User address: none.')
-    expect(projected).toContain('Always require approval for external writes.')
-    expect(projected).toContain('Keep patient records confidential')
-    expect(projected).toContain('tool_search')
-    expect(projected).toContain('The user is asking about tool availability.')
-    expect(projected).not.toContain('Background-job instructions for execution.')
-    expect(renderLocalHarnessPrompt(assembly, 'puedes usar herramientas para ejecutar mi tarea')).toContain('Background-job instructions for execution.')
-    expect(renderLocalHarnessPrompt(assembly, 'compacta la barra lateral')).toContain('Keep the live UI revision')
-    expect(renderLocalHarnessPrompt({ ...assembly, tools: [...assembly.tools,
-      { name: 'phoenix_ui_control', description: 'Change live UI', parameters: {} }] }, 'acorta eso'))
-      .toContain('Keep the live UI revision')
-    const greeting = renderLocalHarnessPrompt({ ...assembly, tools: [] }, 'hola', true)
-    expect(greeting.length).toBeLessThan(3500)
-    expect(greeting).toContain('Assistant name: Kira')
-    expect(greeting).toContain('Always require approval for external writes.')
-    expect(greeting).not.toContain('Background-job instructions for execution.')
-    expect(renderLocalHarnessPrompt(assembly, 'Actualiza la hoja de cálculo')).toContain(bulk + 'phoenix:live-artifact-edits')
-    expect(renderLocalHarnessPrompt({ ...assembly, tools: [...assembly.tools,
-      { name: 'research_investigate', description: 'Research a topic', parameters: {} }] }, 'continúa'))
-      .toContain(bulk + 'tool:research_search')
-  })
-
-  it('keeps the entire configured identity before optional guidance in compact and resident paths', () => {
+  it('keeps every original instruction in the resident prefix for all configured identities', () => {
     for (const gender of ['feminine', 'masculine', 'neutral']) {
       const identity = '<phoenix_human_presence>\nAssistant name: Configured name\nAssistant gender presentation: ' + gender
         + '\nTreat this persisted identity as authoritative.\nUse configured grammatical self-reference.\n'
@@ -1246,20 +1207,52 @@ describe('local capability prompt hydration', () => {
         sections: [
           { name: 'harness:identity', text: 'Generic host identity' },
           { name: 'user-profile:assistant-identity', text: identity },
-          { name: 'tools:sdk', text: 'large optional SDK '.repeat(500) },
+          { name: 'tools:sdk', text: 'large optional SDK '.repeat(500).trim() },
+          { name: 'hardness:connector-operating-protocol', text: 'Original connector procedure.' },
+          { name: 'tool:voice', text: 'Complete voice policy.' },
+          { name: 'custom:approval', text: 'Always require approval for external writes.' },
         ],
         contexts: [], variables: {},
         tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: {} }],
       }
-      for (const prompt of [
-        renderLocalHarnessPrompt(assembly, 'hola', true),
-        renderLocalHarnessPrompt(assembly, 'hoy estoy super bien'),
-        renderResidentLocalPrompt(assembly),
-      ]) {
-        expect(prompt).toContain(identity)
-        expect(prompt.indexOf(identity)).toBeLessThan(prompt.indexOf('Generic host identity'))
-      }
+      const original = structuredClone(assembly)
+      const prompt = renderResidentLocalPrompt(assembly)
+      for (const section of assembly.sections) expect(prompt).toContain(section.text)
+      expect(prompt.indexOf(identity)).toBeLessThan(prompt.indexOf('Generic host identity'))
+      expect(assembly).toEqual(original)
     }
+  })
+
+  it('sends full authored cognitive instructions and current profile on every local human turn', async () => {
+    const adapter = new MockAdapter([textResponse('Hola.'), textResponse('¡Qué bien!'), textResponse('Estoy lista.')])
+    const { ctx, loopFiber } = await harnessWithLoop()
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    const full = 'Complete authored persona with personality, reasoning, and authorized workflow.'
+    const compact = 'Abbreviated persona must not reach local inference.'
+    const identity = '<phoenix_human_presence>\nAssistant name: Kira\nAssistant gender presentation: feminine\nUse lista and contenta for self-reference.\n</phoenix_human_presence>'
+    const guidance = 'Full authorized procedure. '.repeat(1500).trim()
+    const agent = ctx.agentLoop.create(SessionId('local-no-intelligence-reduction'), { provider: 'phoenix-local', model: 'phoenix-local' })
+    agent.ctx.systemPrompt.section({ name: 'deployment:persona', order: 0,
+      text: ({ preferFullLocalPersona }) => preferFullLocalPersona === true ? full : compact })
+    ctx.systemPrompt.section({ name: 'user-profile:assistant-identity', order: -90, text: identity })
+    ctx.systemPrompt.section({ name: 'tool:voice', order: 100, text: guidance })
+    ctx.systemPrompt.context({ name: 'test:profile', order: 10, text: 'Authorized user profile.' })
+    for (const prompt of ['hola', 'hoy estoy super bien', 'como estas']) {
+      agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
+      await waitForIdle(ctx, agent)
+    }
+    expect(adapter.requests).toHaveLength(3)
+    for (const request of adapter.requests) {
+      expect(request.system).toContain(full)
+      expect(request.system).not.toContain(compact)
+      expect(request.system).toContain(identity)
+      expect(request.system).toContain(guidance)
+      expect(JSON.stringify(request.messages)).toContain('Authorized user profile.')
+    }
+    expect(adapter.requests[0]?.system).toBe(adapter.requests[1]?.system)
+    expect(adapter.requests[1]?.system).toBe(adapter.requests[2]?.system)
+    expect(agent.session.events.filter(event => event.type === 'step/start').every(event => event.data.historyProjection === undefined)).toBe(true)
+    await loopFiber.dispose()
   })
 
   it('keeps the common local instruction prefix stable while refreshing task guidance and permissions', () => {
@@ -1286,115 +1279,28 @@ describe('local capability prompt hydration', () => {
     expect(a).toEqual(original)
   })
 
-  it('preserves universal evidence checks even in compact and fast local prompts', () => {
-    const protocol = '<phoenix_reality_operating_protocol>\nFull evidence policy.'
-    const assembly = {
-      sections: [{ name: 'hardness:reality-operating-protocol', text: protocol }],
-      contexts: [], variables: {},
-      tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: {} }],
-    }
-    for (const request of ['dime que dia es hoy', 'cuanta RAM tengo', 'se guardo el archivo', 'cuanto cuesta', 'hola']) {
-      const compact = renderLocalHarnessPrompt(assembly, request)
-      const fast = renderLocalHarnessPrompt({ ...assembly, tools: [] }, request, true)
-      for (const prompt of [compact, fast]) {
-        expect(prompt).toContain('compare material claims with the latest applicable trusted evidence')
-        expect(prompt).toContain('Never contradict a known fact')
-        expect(prompt).toContain('actual tool receipts')
-      }
-    }
-    expect(renderLocalHarnessPrompt({ ...assembly, tools: [
-      ...assembly.tools, { name: 'phoenix_reality_now', description: 'Read evidence', parameters: {} },
-    ] })).toContain(protocol)
-  })
-
-  it('keeps native discovery and protected custom instructions while deferring unrelated full domain guidance', () => {
-    const bulk = 'known domain details '.repeat(7600)
-    const connector = '<phoenix_connector_protocol>' + bulk
-    const mail = 'Phoenix includes a dedicated local-assistant mailbox for Kira' + bulk
-    const sdk = 'large duplicate SDK ' + bulk
-    const assembly = {
-      sections: [
-        { name: 'custom:policy', text: 'External writes require approval; preserve this custom policy.' },
-        { name: 'hardness:connector-operating-protocol', text: connector },
-        { name: 'hardness:assistant-mail-protocol', text: mail },
-        { name: 'tools:sdk', text: sdk },
-      ],
-      contexts: [], variables: {},
-      tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: {} }],
-    }
-    const projected = renderLocalHarnessPrompt(assembly)
-    expect(projected.length).toBeLessThan(7000)
-    expect(projected).toContain('External writes require approval; preserve this custom policy.')
-    expect(projected).toContain('system_runtime_inspect')
-    expect(projected).toContain('tool_search')
-    expect(projected).not.toContain(bulk)
-    expect(assembly.sections[1]?.text).toBe(connector)
-    const withMail = renderLocalHarnessPrompt({ ...assembly, tools: [...assembly.tools,
-      { name: 'phoenix_mail_identity', description: 'Inspect mailbox', parameters: {} }] })
-    expect(withMail).toContain(mail)
-    expect(withMail).not.toContain(connector)
-    const navigation = renderLocalHarnessPrompt({
-      ...assembly,
-      sections: [...assembly.sections, { name: 'tools:local-public-navigation', text: 'Open https://listindiario.com/.' }],
-      tools: [{ name: 'mcp__phoenix_browser__navigate', description: 'Open URL', parameters: {} }],
-    }, 'entra a Listín Diario')
-    expect(navigation).toContain('Open https://listindiario.com/.')
-    expect(navigation).toContain('External writes require approval; preserve this custom policy.')
-    expect(navigation).not.toContain(bulk)
-    expect(navigation).not.toContain('system_runtime_inspect')
-    const goal = { name: 'tool:goal', text: 'Detailed goal procedure. '.repeat(1_000) }
-    const team = { name: 'team:conversation', text: 'Detailed team procedure. '.repeat(1_000) }
-    const smallAssembly = { ...assembly, sections: [...assembly.sections, goal, team] }
-    const small = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 12_288, 3_072, 'Busca un dato público.', false)
-    expect(small.length).toBeLessThan(7_000)
-    expect(small).toContain('External writes require approval; preserve this custom policy.')
-    expect(small).toContain('not the human user or the project creator')
-    expect(small).toContain('not new human turns')
-    expect(renderLocalHarnessPrompt(assembly, 'que puedes hacer')).toContain('The user is asking about tool availability.')
-    expect(small).toContain('tool_search')
-    expect(small).not.toContain('Detailed goal procedure.')
-    expect(small).not.toContain('Detailed team procedure.')
-    const goalActive = renderLocalHarnessPrompt({ ...smallAssembly, tools: [...smallAssembly.tools,
-      { name: 'create_goal', description: 'Set a goal', parameters: {} }] })
-    expect(goalActive).toContain(goal.text)
-    expect(goalActive).not.toContain(team.text)
-    const codeOnly = renderLocalHarnessPrompt({ ...assembly, tools: [{ name: 'run_code', description: 'Code', parameters: {} }] })
-    expect(codeOnly).toContain(sdk)
+  it('does not rewrite evidence or capability instructions based on resident memory', () => {
+    const sections = [
+      { name: 'hardness:reality-operating-protocol', text: '<phoenix_reality_operating_protocol>\nFull evidence policy.' },
+      { name: 'hardness:connector-operating-protocol', text: 'Full connector procedure.' },
+      { name: 'hardness:assistant-mail-protocol', text: 'Full mail policy.' },
+      { name: 'tools:sdk', text: 'Full authorized SDK.' },
+      { name: 'tool:goal', text: 'Detailed goal procedure.' },
+      { name: 'team:conversation', text: 'Detailed team procedure.' },
+      { name: 'custom:policy', text: 'External writes require approval.' },
+    ]
+    const assembly = { sections, contexts: [], variables: {},
+      tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: {} }] }
+    const full = renderResidentLocalPrompt(assembly)
+    for (const section of sections) expect(full).toContain(section.text)
     const warmContext = { contextWindow: 208_896, residentContextWindow: 12_288 }
+    // Physical capacity guides schema admission, not instruction rewriting.
     expect(localPresentationWindow(warmContext, true)).toBe(12_288)
     expect(localPresentationWindow(warmContext, false)).toBe(208_896)
     expect(localPresentationWindow({ contextWindow: 65_536 }, true)).toBe(65_536)
     expect(localPresentationWindow({ contextWindow: 4096, residentContextWindow: 8192 }, true)).toBe(4096)
     expect(localPresentationWindow({ contextWindow: 65_536, residentContextWindow: 0 }, true)).toBe(65_536)
     expect(localPresentationWindow(undefined, true)).toBeUndefined()
-    const warmPrompt = renderAdaptiveLocalHarnessPrompt(smallAssembly, [],
-      localPresentationWindow(warmContext, true), 2048, 'Busca un dato público.', false)
-    expect(warmPrompt).toContain('External writes require approval; preserve this custom policy.')
-    expect(warmPrompt).toContain('tool_search')
-    expect(warmPrompt).not.toContain(goal.text)
-    expect(warmPrompt).not.toContain(team.text)
-    const wideAssembly = { ...assembly, sections: [{ name: 'custom:policy', text: 'Preserve approval.' }, { name: 'tools:sdk', text: 'full SDK '.repeat(500) }] }
-    const wide = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 204_800, 2048, 'realiza una investigación', false)
-    expect(wide).toContain('Preserve approval.')
-    expect(wide).toContain('not the human user or the project creator')
-    expect(wide).toContain('full SDK '.repeat(500))
-    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 8_192, 2048, 'realiza una investigación', false)).not.toContain('full SDK '.repeat(500))
-    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).toContain('full SDK '.repeat(500))
-    const social = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'hola', true)
-    const task = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'Realiza una investigación.', false)
-    expect(social).toBe(task)
-    expect(task).toContain(goal.text)
-    expect(task).toContain(team.text)
-    expect(task).toContain(sdk)
-    expect(renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'hola', true, true)).toBe(task)
-    const limitedGreeting = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 12_288, 3072, 'hola', true, true)
-    const limitedFollowup = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 12_288, 3072, 'como ha estado tu dia', false, true)
-    expect(limitedGreeting).toBe(limitedFollowup)
-    expect(limitedGreeting).not.toContain(goal.text)
-    expect(limitedGreeting).toContain('External writes require approval; preserve this custom policy.')
-    const novelTurn = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'como ha estado tu dia', false, true)
-    expect(novelTurn).toBe(wide)
-    const taskStart = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'realiza una investigación', false, true)
-    expect(taskStart).toBe(wide)
+    expect(renderResidentLocalPrompt(assembly)).toBe(full)
   })
 })
