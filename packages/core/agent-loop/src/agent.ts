@@ -41,7 +41,7 @@ import { joinContextSections, renderCacheFriendlyPrompt, renderContextSections }
 import type { PromptAssembly } from '@phoenix-ai/dsh-system-prompt'
 import type { Context } from '@phoenix-ai/cordis'
 import { settingsNamespace } from '@phoenix-ai/dsh-settings'
-import { canPreserveLocalConversationHistory, projectRequestHistory } from './request-history.ts'
+import { projectRequestHistory } from './request-history.ts'
 import { tokenInputInventory } from './token-audit.ts'
 import { SystemPrefixObserver } from './cache-prefix.ts'
 import { randomUUID } from 'node:crypto'
@@ -70,7 +70,7 @@ function hasFocusedPublicNavigation(assembly: PromptAssembly): boolean {
  * Keep task-dependent built-in guidance behind the stable scoped instructions.
  * Render current values on every call: no cached permissions, stale private
  * content, or shared conversation history. The engine owns actual KV reuse.
- * @param assembly - Current authorized and already projected assembly.
+ * @param assembly - Current authorized assembly, without a local-only cognitive projection.
  * @returns Complete rendered text in cache-friendly local order.
  */
 export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
@@ -80,7 +80,7 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
     ...LOCAL_DYNAMIC_GUIDANCE,
   ])
   // Keep the persisted human-presence contract intact and ahead of optional
-  // operating guidance, even on the compact discovery path. The identity is
+  // operating guidance, including discovery-based sessions. The identity is
   // configured by the user, not inferred from the human profile or model.
   const identity = assembly.sections.filter(section => section.name === 'user-profile:assistant-identity')
   const stable = assembly.sections.filter(section => !dynamic.has(section.name) && section.name !== 'user-profile:assistant-identity')
@@ -627,14 +627,9 @@ export class ReactLoopAgent implements Agent {
           return false
         }
         signal.throwIfAborted()
-        // Preserve bounded local transcripts and complete small tool rounds.
-        // Incomplete, oversized or internal traces still use the recorded projection.
+        // Do not project away local history just because the latest message is social.
         const projectConversation = (this.session.requestContext()?.provider ?? this.options.provider) !== 'phoenix-local'
-          && decision.fastConversation && !canPreserveLocalConversationHistory(
-          [...this.session.deriveMessages(), ...decision.messages],
-          this.session.requestContext()?.provider ?? this.options.provider,
-          FAST_CONVERSATION_HISTORY_MAX_CHARS,
-        )
+          && decision.fastConversation
         this.session.append('step/start', {
           turn, step,
           ...(projectConversation ? { historyProjection: {
