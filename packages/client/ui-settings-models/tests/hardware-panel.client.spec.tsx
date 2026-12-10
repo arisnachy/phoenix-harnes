@@ -94,7 +94,7 @@ describe('HardwarePanel', () => {
     render(<HardwarePanel readHardware={async () => hardware} readRuntime={async () => runtime}
       readTelemetry={readTelemetry} readUpdate={async () => ({ status: 'idle', current: 'a'.repeat(40) })} t={t} />)
     expect(await screen.findByText(localEn.diagnosticTitle)).toBeTruthy()
-    await waitFor(() => expect(screen.getByRole('button', { name: localEn.diagnosticJson })).not.toBeDisabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: localEn.diagnosticJson }).hasAttribute('disabled')).toBe(false))
     expect(screen.getByText(localEn.diagnosticRecent)).toBeTruthy()
     expect(screen.getByText('completed')).toBeTruthy()
     expect(readTelemetry).toHaveBeenCalledTimes(1)
@@ -105,7 +105,7 @@ describe('HardwarePanel', () => {
       readTelemetry={async () => { throw new Error('offline') }} t={t} />)
     expect(await screen.findByText(localEn.diagnosticReadError)).toBeTruthy()
     expect(screen.getByText('Test Xeon')).toBeTruthy()
-    expect(screen.getByRole('button', { name: localEn.diagnosticCsv })).toBeDisabled()
+    expect(screen.getByRole('button', { name: localEn.diagnosticCsv }).hasAttribute('disabled')).toBe(true)
   })
 
   it('explains collection disabled and missing measurements without fabricated metrics', async () => {
