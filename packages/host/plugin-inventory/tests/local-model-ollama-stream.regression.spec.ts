@@ -154,6 +154,7 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
 
   it('uses freshly verified residency after startup while preserving the complete native request', async () => {
     const cold = { ...explicitlyNonToolOllama(), contextWindow: 49_152, maxTokens: 2048 }
+    if (cold.backend !== 'ollama') throw new Error('Expected Ollama model')
     const warm = { ...cold, residentContextWindow: 49_152, residentBytes: 3_600_000_000, residentVramBytes: 0 }
     let metadata: LocalModelCatalogEntry = cold
     let forwarded: Record<string, unknown> | undefined
@@ -756,6 +757,49 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(await result.json()).toMatchObject({
       choices: [{ message: { content: 'Respuesta completa.' }, finish_reason: 'stop' }],
     })
+  })
+
+  it('releases a timed-out inference lease and accepts the next complete request without restarting the daemon', async () => {
+    const model = explicitlyNonToolOllama()
+    if (model.backend !== 'ollama') throw new Error('Expected Ollama model')
+    const seen: Record<string, unknown>[] = []
+    const ollama = await serve(async (request, response) => {
+      if (request.url === '/api/ps') {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ models: [] }))
+        return
+      }
+      seen.push(await captureRequest(request))
+      if (seen.length === 1) return
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      response.end(JSON.stringify({ message: { role: 'assistant', content: 'Recuperado' },
+        done: true, done_reason: 'stop', prompt_eval_count: 18, eval_count: 3 }) + '\n')
+    })
+    const runtime = manager(`http://127.0.0.1:${port(ollama)}/v1`, model.id, model)
+    let active = 0
+    runtime.acquireInference = () => {
+      expect(active).toBe(0)
+      active++
+      return () => { active-- }
+    }
+    const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0, ollamaDeadlineMs: 300 })
+    servers.push(proxy)
+    const messages = [{ role: 'system', content: 'Complete cognitive instructions' }, { role: 'user', content: 'Hola' }]
+    const send = () => fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', stream: true, max_tokens: 64, messages }),
+    })
+    const first = await send()
+    expect(first.status).toBe(504)
+    await first.text()
+    expect(active).toBe(0)
+    const second = await send()
+    expect(second.status).toBe(200)
+    expect(await second.text()).toContain('Recuperado')
+    expect(seen).toHaveLength(2)
+    expect(seen[1]?.messages).toEqual(messages)
+    expect(seen[0]?.messages).toEqual(seen[1]?.messages)
+    expect(active).toBe(0)
   })
 
   it('returns a bounded timeout error rather than waiting five minutes on a hung native service', async () => {
