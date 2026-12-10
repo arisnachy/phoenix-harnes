@@ -364,6 +364,8 @@ function reportSupervisorHeartbeat(host, hostRuntimeRoot) {
       supervisorPid: process.pid,
       hostPid: host?.pid ?? null,
       runtimeRoot: hostRuntimeRoot,
+      // A healthy Host alone does not prove automatic updates are alive.
+      updater: watcherSupervisor?.status() ?? { state: 'not-started', pid: null },
     }) + '\n', { mode: 0o600 })
     renameSync(temp, path)
   } catch (error) {
@@ -2110,7 +2112,7 @@ function superviseWatcher() {
   }
 
   const start = () => {
-    if (stopping || shutdownRequested) return
+    if (stopping || shutdownRequested || watcher !== undefined || restartTimer !== undefined) return
     const launchedAt = Date.now()
     let child
     try {
@@ -2143,6 +2145,19 @@ function superviseWatcher() {
   start()
 
   return {
+    // Reconcile on the existing Host control loop, including a missed startup.
+    // Never spawn a duplicate worker or interrupt an in-progress compilation.
+    ensureRunning() {
+      if (stopping || shutdownRequested || restartTimer !== undefined || watcher !== undefined) return
+      if (process.env.PHOENIX_AUTO_UPDATE === '0' || (process.env.PHOENIX_UPDATE_MODE ?? 'auto').trim().toLowerCase() === 'off') return
+      start()
+    },
+    status() {
+      if (stopping || shutdownRequested) return { state: 'stopping', pid: null }
+      if (process.env.PHOENIX_AUTO_UPDATE === '0' || (process.env.PHOENIX_UPDATE_MODE ?? 'auto').trim().toLowerCase() === 'off') return { state: 'disabled', pid: null }
+      if (watcher !== undefined && watcher.exitCode === null) return { state: 'running', pid: watcher.pid ?? null }
+      return { state: restartTimer === undefined ? 'missing' : 'retrying', pid: null }
+    },
     // A stale 'preparing' marker must not suppress cleanup forever after
     // the updater exits or its supervisor is shutting down.
     isActive() {
@@ -2223,6 +2238,8 @@ async function waitForHostEvent(host, hostExitPromise, lastObservedFingerprint, 
     ])
     if (event.kind === 'exit') return { ...event, lastObservedFingerprint }
     if (shutdownRequested) continue
+    if (watcherSupervisor === undefined) watcherSupervisor = superviseWatcher()
+    watcherSupervisor.ensureRunning()
     reportSupervisorHeartbeat(host, hostRuntimeRoot)
 
     if (Date.now() >= nextStorageSweepAt) {
