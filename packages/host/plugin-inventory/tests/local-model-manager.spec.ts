@@ -398,6 +398,36 @@ describe('LocalModelRuntimeManager', () => {
     expect(manager.snapshot().contextCalibration?.maxAllocated).toBe(65536)
   })
 
+  it('starts production Ollama without a blocking benchmark and keeps explicit recalibration available', async () => {
+    const tag = 'fixture:startup-without-benchmark'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id], mode: 'always-on' })
+    const description = {
+      tag, sizeBytes: 1_000_000_000, estimatedRamBytes: 2_000_000_000,
+      contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512,
+    }
+    dependencies.automaticContextCalibration = true
+    dependencies.listOllamaModels = async () => [description]
+    dependencies.inspectOllamaModel = async () => description
+    dependencies.contextCalibrationKey = async () => 'a'.repeat(64)
+    const calibrate = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['calibrateOllamaContext']>>(
+      async (_model, key) => ({
+        key, nativeContext: 262144, maxAllocated: 16384, safeContext: 16384,
+        samples: [{ context: 16384, bytes: 2_000_000_000, vramBytes: 0, freeRam: 4_000_000_000 }],
+        stopReason: 'memory', checkedAt: new Date().toISOString(),
+      }))
+    dependencies.calibrateOllamaContext = calibrate
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    try {
+      expect((await manager.start()).phase).toBe('running')
+      expect(calibrate).not.toHaveBeenCalled()
+      await manager.refreshContextCalibration?.(true, id)
+      expect(calibrate).toHaveBeenCalledTimes(1)
+    } finally {
+      await manager.dispose()
+    }
+  })
+
   it('returns thinking choices on selection without awaiting the idle context benchmark', async () => {
     const id = 'qwen3.5-2b-ollama-q4-k-m'
     const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
