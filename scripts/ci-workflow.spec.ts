@@ -29,6 +29,10 @@ describe('CI workflow', () => {
     expect(job.env).toMatchObject({ PHOENIX_BUILD_TIMINGS: '1' })
     expect(commands.some(command => command.includes('pnpm run typecheck'))).toBe(true)
     expect(commands.some(command => command.includes('pnpm run build'))).toBe(true)
+    const updateHistory = 'pnpm exec vitest run packages/client/ui-settings-general/tests/version-history.client.spec.tsx'
+    expect(commands).toContain(updateHistory)
+    expect(commands.findIndex(command => command.includes('pnpm run typecheck'))).toBeLessThan(commands.indexOf(updateHistory))
+    expect(commands.indexOf(updateHistory)).toBeLessThan(commands.findIndex(command => command.includes('pnpm run build')))
     expect(commands.some(command => command.includes('plugin timing advisories'))).toBe(true)
     expect(commands.some(command => command.includes('PLUGIN_TIMINGS regression detected'))).toBe(false)
     expect(commands).toContain('pnpm run check:ci:windows-blocking')
@@ -86,6 +90,31 @@ describe('CI workflow', () => {
     expect(workflow.permissions).toMatchObject({ contents: 'write', 'pull-requests': 'write', actions: 'write', checks: 'read' })
     expect(code).toContain('github.token')
     expect(code).not.toContain('PHOENIX_PROMOTION_TOKEN')
+    if (!Array.isArray(job.steps)) throw new TypeError('Promotion steps are missing')
+    const app = job.steps.find((step: unknown) => isRecord(step) && step.id === 'release-app')
+    expect(app).toMatchObject({
+      uses: 'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc',
+      with: {
+        'client-id': '${{ vars.PHOENIX_RELEASE_APP_CLIENT_ID }}',
+        'private-key': '${{ secrets.PHOENIX_RELEASE_APP_PRIVATE_KEY }}',
+        'permission-contents': 'write',
+        'permission-pull-requests': 'write',
+        'permission-actions': 'write',
+        'permission-checks': 'read',
+        'permission-statuses': 'read',
+        'permission-workflows': 'write',
+      },
+    })
+    const reconcile = job.steps.find((step: unknown) => isRecord(step) && step.name === 'Reconcile the verified MAIN release through a protected PR')
+    expect(reconcile).toMatchObject({
+      env: {
+        GH_TOKEN: '${{ steps.release-app.outputs.token || github.token }}',
+        RELEASE_APP_TOKEN: '${{ steps.release-app.outputs.token }}',
+      },
+    })
+    expect(code).toContain('Configure PHOENIX_RELEASE_APP_CLIENT_ID')
+    expect(code).toContain('gh run rerun')
+    expect(code).toContain('.run_attempt < 3')
     expect(code).toContain('gh workflow run phoenix-main-guard.yml --repo')
     expect(code).toContain('--ref stable')
     expect(code).toContain('head_sha=$stable')
@@ -153,8 +182,8 @@ describe('CI workflow', () => {
       isRecord(step) && typeof step.run === 'string'
     ))
 
-    // Required PR job: Wine on ubuntu-latest, runs wine-windows-gates.sh.
-    expect(windows['runs-on']).toBe('ubuntu-latest')
+    // Required PR job: Wine on Ubuntu 24.04, runs wine-windows-gates.sh.
+    expect(windows['runs-on']).toBe('ubuntu-24.04')
     expect(windows.name).toBe('windows node 24 / wine blocking')
     expect(windows.if).toBe("github.event_name == 'pull_request'")
     expect(commandSteps.some(step => step.run.includes('wine-windows-gates.sh'))).toBe(true)

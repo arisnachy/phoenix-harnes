@@ -2,6 +2,7 @@ import type { LocalModelCatalogEntry } from './types.js'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
+import { availableParallelism, freemem } from 'node:os'
 import { comparableOllamaTag } from './catalog.js'
 
 const GiB = 1024 ** 3
@@ -384,8 +385,26 @@ export function retainMappedOllamaRunner(tag: string): void {
 
 // Generic placement-aware candidate: the CPU result is measured on one
 // hybrid model, not a universal optimum. Never infer GPU support from a tag.
-const cpuRunnerTags = new Set<string>()
-const INTERACTIVE_CPU_BATCH = 64
+const cpuRunnerTags = new Map<string, { num_batch: number; num_thread: number }>()
+
+/** Conservative CPU profile for a new observed runner. It is not a benchmark
+ * winner: retain it for the runner lifetime to avoid repeated reloads.
+ * @param parallelism - Available logical processors.
+ * @param free - Available physical memory in bytes.
+ * @returns Native CPU batch and thread options.
+ */
+export function selectOllamaCpuProfile(parallelism: number, free: number): { num_batch: number; num_thread: number } {
+  // Logical CPU count is affinity-aware; do not impose a workstation-sized
+  // ceiling on servers or leave a single-thread machine with no capacity.
+  const threads = Number.isSafeInteger(parallelism) && parallelism > 0
+    ? Math.max(1, Math.floor(parallelism / 2)) : 1
+  // Scratch memory is bounded separately from model weights and context.
+  // This is an initial candidate, not a measured optimum.
+  const batch = !Number.isFinite(free) || free < 4 * GiB ? 32
+    : free < 8 * GiB ? 64 : free < 12 * GiB ? 128
+      : free < 32 * GiB ? 256 : free < 64 * GiB ? 512 : 1024
+  return { num_batch: batch, num_thread: threads }
+}
 
 /** Update the candidate policy from fresh, exact Ollama residency evidence.
  * @param tag - Exact model tag.
@@ -393,14 +412,17 @@ const INTERACTIVE_CPU_BATCH = 64
  */
 export function observeOllamaRunnerPlacement(tag: string, resident: Pick<LocalModelCatalogEntry, 'residentBytes' | 'residentVramBytes'> | undefined): void {
   const key = comparableOllamaTag(tag)
-  cpuRunnerTags.delete(key)
   if (resident?.residentVramBytes !== 0 || !Number.isSafeInteger(resident.residentBytes)
-    || (resident.residentBytes ?? 0) <= 0) return
+    || (resident.residentBytes ?? 0) <= 0) {
+    cpuRunnerTags.delete(key)
+    return
+  }
+  if (cpuRunnerTags.has(key)) return
   if (cpuRunnerTags.size >= 128) {
-    const oldest = cpuRunnerTags.values().next().value
+    const oldest = cpuRunnerTags.keys().next().value
     if (oldest !== undefined) cpuRunnerTags.delete(oldest)
   }
-  cpuRunnerTags.add(key)
+  cpuRunnerTags.set(key, selectOllamaCpuProfile(availableParallelism(), freemem()))
 }
 
 /** Return consistent native options across chat, warming and calibration.
@@ -408,10 +430,11 @@ export function observeOllamaRunnerPlacement(tag: string, resident: Pick<LocalMo
  * @param probing - True only during guarded mapped recovery.
  * @returns Low-memory recovery, observed CPU candidate, or native defaults.
  */
-export function mappedOllamaRunnerOptions(tag: string, probing = false): { use_mmap?: true; num_batch?: number } {
+export function mappedOllamaRunnerOptions(tag: string, probing = false): { use_mmap?: true; num_batch?: number; num_thread?: number } {
   if (probing || mappedRunnerTags.has(tag)) return { use_mmap: true, num_batch: MAPPED_RECOVERY_BATCH }
-  return process.env['PHOENIX_LOCAL_ADAPTIVE_BATCH'] !== '0' && cpuRunnerTags.has(comparableOllamaTag(tag))
-    ? { num_batch: INTERACTIVE_CPU_BATCH } : {}
+  const profile = cpuRunnerTags.get(comparableOllamaTag(tag))
+  return process.env['PHOENIX_LOCAL_ADAPTIVE_BATCH'] !== '0' && profile !== undefined
+    ? { ...profile } : {}
 }
 
 /** Decide when another cold attempt has materially different memory evidence.

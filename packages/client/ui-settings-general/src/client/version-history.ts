@@ -1,5 +1,6 @@
 /** Public, bounded changelog parsing for PHOENIX's promoted stable branch. */
 const COMMITS_URL = 'https://api.github.com/repos/arisnachy/phoenix-harnes/commits?sha=stable&per_page=100'
+const CHANNEL_URL = 'https://raw.githubusercontent.com/arisnachy/phoenix-harnes/phoenix/update-channel/.phoenix/channel/stable.json'
 const PR_URL = 'https://api.github.com/repos/arisnachy/phoenix-harnes/pulls/'
 const SHA = /^[0-9a-f]{40}$/iu
 
@@ -10,6 +11,10 @@ export interface PhoenixVersionEntry {
   readonly publishedAt: string
   readonly prNumber?: number
   readonly notes?: string
+  /** True only for an entry recorded by the verified publication channel. */
+  readonly publication?: boolean
+  readonly changes?: readonly string[]
+  readonly changesTruncated?: boolean
 }
 
 function objectValue(value: unknown): Record<string, unknown> | undefined {
@@ -68,12 +73,54 @@ export function parsePhoenixVersionHistory(payload: unknown): readonly PhoenixVe
 }
 
 /**
+ * Parse the official update manifest, not the moving stable branch.
+ * @param payload - Untrusted public channel document.
+ * @returns Real publications, or undefined for a legacy manifest.
+ */
+export function parsePhoenixPublicationHistory(payload: unknown): readonly PhoenixVersionEntry[] | undefined {
+  const manifest = objectValue(payload)
+  if (manifest?.schema !== 1 || manifest.product !== 'PHOENIX' || manifest.channel !== 'stable'
+    || manifest.sourceBranch !== 'stable' || !Array.isArray(manifest.history)) return undefined
+  const seen = new Set<string>()
+  const entries: PhoenixVersionEntry[] = []
+  for (const item of manifest.history.slice(0, 100)) {
+    const row = objectValue(item)
+    const sha = row?.sha
+    const publishedAt = row?.publishedAt
+    const summary = row?.summary
+    if (typeof sha !== 'string' || !SHA.test(sha) || seen.has(sha)
+      || typeof publishedAt !== 'string' || !Number.isFinite(Date.parse(publishedAt))
+      || typeof summary !== 'string' || summary.trim().length === 0) continue
+    const prNumber = row?.prNumber
+    const changes = Array.isArray(row?.changes)
+      ? row.changes.filter((change: unknown): change is string => typeof change === 'string').slice(0, 100).map(change => change.slice(0, 250))
+      : []
+    entries.push({
+      sha, publishedAt, summary: summary.slice(0, 200), publication: true, changes,
+      ...(typeof prNumber === 'number' && Number.isSafeInteger(prNumber) && prNumber > 0 && prNumber <= 99_999_999 ? { prNumber } : {}),
+      ...(row?.changesTruncated === true ? { changesTruncated: true } : {}),
+    })
+    seen.add(sha)
+  }
+  return entries[0]?.sha === manifest.sourceCommit ? entries : undefined
+}
+
+/**
  * Read published stable history, never infer the local installed SHA from this remote list.
  * @returns validated stable commit history; network and schema errors stay visible.
  */
 export async function fetchPhoenixVersionHistory(): Promise<readonly PhoenixVersionEntry[]> {
+  // The channel is public and independent of GitHub REST's anonymous quota.
+  // Legacy installations retain the explicitly labeled commit-history fallback.
+  const channel = await fetch(CHANNEL_URL, { cache: 'no-store', signal: AbortSignal.timeout(8_000) }).catch(() => undefined)
+  if (channel?.ok === true) {
+    const history = parsePhoenixPublicationHistory(await channel.json())
+    if (history !== undefined) return history
+  }
   const response = await fetch(COMMITS_URL, {
     headers: { Accept: 'application/vnd.github+json' },
+    cache: 'no-store',
+    signal: AbortSignal.timeout(10_000),
   })
   if (!response.ok) throw new Error('Stable release history is unavailable')
   const payload: unknown = await response.json()
