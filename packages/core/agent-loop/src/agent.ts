@@ -672,12 +672,13 @@ export class ReactLoopAgent implements Agent {
     // Local first turns retain the same authorized runtime context as later
     // turns. Omitting the profile on a greeting causes a cold prefix on the
     // following ordinary utterance. Cloud keeps its existing fast path.
-    const omitRuntimeContext = (fastConversation && requestProvider !== 'phoenix-local') || localNavigation !== undefined
+    const omitRuntimeContext = requestProvider !== 'phoenix-local' && (fastConversation || localNavigation !== undefined)
     // Contextual openers retain memory/initiative context and continuity.
     const assembled = await this.loopCtx.systemPrompt.assemble({
       ...assembleContextFor(this, signal),
       ...(requestProvider === undefined ? {} : { requestProvider }),
       ...directText.length > 0 ? { incomingUserText: directText } : {},
+      ...(requestProvider === 'phoenix-local' ? { preferFullLocalPersona: true } : {}),
       ...toolFreeConversation ? { omitTools: true } : {},
       ...omitRuntimeContext ? { omitRuntimeContext: true } : {},
     })
@@ -698,14 +699,10 @@ export class ReactLoopAgent implements Agent {
         messages: entering,
         ...position,
         signal,
-        // Fast conversation defers auxiliary refresh, not tool authorization.
-        ...fastConversation ? { fastConversation: true } : {},
+        // Local requests keep the same admitted instructions and skill catalog
+        // from the first turn. Catalog updates are already digest-deduplicated.
+        ...(fastConversation && requestProvider !== 'phoenix-local' ? { fastConversation: true } : {}),
         ...toolFreeConversation ? { toolFreeConversation: true } : {},
-        // The model can discover skills itself; no catalog snapshot is needed
-        // merely because a new human turn entered a native local route.
-        ...(firstTurnBoundary && requestProvider === 'phoenix-local'
-          && assembly.tools.some(tool => tool.name === 'tool_search')
-          && assembly.tools.some(tool => tool.name === 'skill_search') ? { deferSkillCatalog: true } : {}),
       },
       (): Promise<PreStepDecision> => Promise.resolve<PreStepDecision>({
         kind: 'enter',
@@ -823,7 +820,8 @@ export class ReactLoopAgent implements Agent {
         signal.throwIfAborted()
         // Preserve bounded local transcripts and complete small tool rounds.
         // Incomplete, oversized or internal traces still use the recorded projection.
-        const projectConversation = decision.fastConversation && !canPreserveLocalConversationHistory(
+        const projectConversation = (this.session.requestContext()?.provider ?? this.options.provider) !== 'phoenix-local'
+          && decision.fastConversation && !canPreserveLocalConversationHistory(
           [...this.session.deriveMessages(), ...decision.messages],
           this.session.requestContext()?.provider ?? this.options.provider,
           FAST_CONVERSATION_HISTORY_MAX_CHARS,
@@ -845,7 +843,7 @@ export class ReactLoopAgent implements Agent {
             message.source.kind === 'plugin' && message.source.plugin === OUTPUT_LIMIT_CONTINUATION_SOURCE)
           let stepEnd: StepEndReason | null
           if (decision.localNavigation === undefined) {
-            stepEnd = await this.step(decision.assembly, decision.fastConversation, decision.stepPreparationMs)
+            stepEnd = await this.step(decision.assembly, decision.stepPreparationMs)
           } else {
             const browserOffered = decision.assembly.tools.some(tool => tool.name === PUBLIC_BROWSER_NAVIGATE)
             this.directNavigationTurn = true
@@ -952,7 +950,7 @@ export class ReactLoopAgent implements Agent {
     return true
   }
 
-  private async step(assembly: PromptAssembly, fastConversation: boolean, stepPreparationMs: number): Promise<StepEndReason | null> {
+  private async step(assembly: PromptAssembly, stepPreparationMs: number): Promise<StepEndReason | null> {
     /* v8 ignore next -- private callers establish the running phase before executing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": step outside running phase`)
     const { turn, step, abort: { signal } } = this.phase
@@ -977,7 +975,7 @@ export class ReactLoopAgent implements Agent {
       const boundaryMessages = projectRequestHistory(derived, this.session.events.findLast(event => event.type === 'step/start')?.data.historyProjection)
       const auditId = randomUUID()
       const { request, preparedCall } = await this.buildRequest(
-        turn, step, assembly.tools, system, boundaryMessages, signal, auditId, assembly, fastConversation,
+        turn, step, assembly.tools, system, boundaryMessages, signal, auditId, assembly,
       )
       const streamStartedAt = Date.now()
       const localLatency = request.provider === 'phoenix-local'
@@ -1149,7 +1147,6 @@ export class ReactLoopAgent implements Agent {
     signal: AbortSignal,
     auditId: string,
     assembly: PromptAssembly,
-    fastConversation: boolean,
   ): Promise<{ request: GenerateOptions; preparedCall?: PreparedLlmCall }> {
     const { session } = this
 
@@ -1211,6 +1208,7 @@ export class ReactLoopAgent implements Agent {
       const incomingUserText = latest?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? ''
       assembly = await this.loopCtx.systemPrompt.assemble({
         ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true, omitTools,
+        ...(config.provider === 'phoenix-local' ? { preferFullLocalPersona: true } : {}),
         ...(incomingUserText === '' ? {} : { incomingUserText }),
       })
       signal.throwIfAborted()
@@ -1221,7 +1219,6 @@ export class ReactLoopAgent implements Agent {
     if (config.provider === 'phoenix-local') {
       const latest = boundaryMessages.findLast(message => message.role === 'user' && message.source.kind === 'user')
       const incomingUserText = latest?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? ''
-      const capabilityOverview = isLocalCapabilityOverview(incomingUserText.normalize('NFD').replace(/\p{Diacritic}/gu, ''))
       const localContext = preparedCall?.context
       const capacity = localContext?.localToolCapacity
       const presentationWindow = localPresentationWindow(localContext, tools.some(tool => tool.name === 'tool_search'))
@@ -1229,7 +1226,6 @@ export class ReactLoopAgent implements Agent {
       // schemas and playbooks just because the runner has room. The actual
       // tool-selection/continuation step may still hydrate the full assembly.
       const deferConversation = step === 1 && tools.some(tool => tool.name === 'tool_search')
-      let localToolBudget: { maxTools: number; maxSchemaChars: number } | undefined
       // Only the freshly prepared route may authorize eager presentation. Keep
       // the ordinary deferred assembly if no calibrated profile is available.
       if (!deferConversation && capacity !== undefined && presentationWindow !== undefined && tools.some(tool => tool.name === 'tool_search')) {
@@ -1242,43 +1238,20 @@ export class ReactLoopAgent implements Agent {
         const schemaBudget = Math.max(0, Math.min(capacity.maxSchemaChars,
           Math.floor((window - reserve) * 1.6 - inventory.systemChars - inventory.historyChars - 2048)))
         if (schemaBudget > tokenInputInventory('', tools, []).schemaChars && capacity.maxTools >= tools.length) {
-          localToolBudget = { maxTools: capacity.maxTools, maxSchemaChars: schemaBudget }
+          const localToolBudget = { maxTools: capacity.maxTools, maxSchemaChars: schemaBudget }
           assembly = await this.loopCtx.systemPrompt.assemble({
             ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
-            localToolBudget,
+            preferFullLocalPersona: true, localToolBudget,
             ...(incomingUserText === '' ? {} : { incomingUserText }),
           })
           signal.throwIfAborted()
           tools = assembly.tools
         }
       }
-      // The same authored persona as cloud is preferred when a complete
-      // local assembly fits. Scoped tool registration/permissions never change.
-      if (fullLocalHarnessFits(assembly, boundaryMessages, presentationWindow, config.maxTokens)) {
-        const input = {
-          ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
-          ...(localToolBudget === undefined ? {} : { localToolBudget }),
-          ...(incomingUserText === '' ? {} : { incomingUserText }),
-        }
-        const full = await this.loopCtx.systemPrompt.assemble({ ...input, preferFullLocalPersona: true })
-        signal.throwIfAborted()
-        if (fullLocalHarnessFits(full, boundaryMessages, presentationWindow, config.maxTokens)) {
-          assembly = full
-        } else {
-          // Re-establish the original scoped presentation after the full
-          // candidate, including any registry-owned discovery state.
-          assembly = await this.loopCtx.systemPrompt.assemble(input)
-          signal.throwIfAborted()
-        }
-        tools = assembly.tools
-      }
-      if (tools.some(tool => tool.name === 'tool_search') && capabilityOverview
-        && !fullLocalHarnessFits(assembly, boundaryMessages, presentationWindow, config.maxTokens)) {
-        tools = tools.filter(tool => tool.name === 'tool_search' || tool.name === 'system_runtime_inspect')
-        assembly = { ...assembly, tools }
-      }
-      system = renderAdaptiveLocalHarnessPrompt(assembly, boundaryMessages, presentationWindow,
-        config.maxTokens, incomingUserText, fastConversation, deferConversation)
+      // Cognitive parity: the resident window is a hardware admission constraint,
+      // never a license to rewrite or omit authored instructions. The exact
+      // request is sent to the adapter, which owns admission and explicit errors.
+      system = renderResidentLocalPrompt(assembly)
       const locale = this.loopCtx.get('settings')?.get(settingsNamespace('locale'))
       const preference = typeof locale === 'object' && locale !== null && 'preference' in locale ? locale.preference : undefined
       const language = preference === 'es' ? 'Spanish (Español)' : preference === 'en' ? 'English' : preference === 'zh' ? 'Chinese (中文)' : undefined
@@ -1288,7 +1261,7 @@ export class ReactLoopAgent implements Agent {
         system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
           + ' Answer directly when no external evidence or action is needed; otherwise discover only the relevant authorized capability with tool_search. Find task skills with skill_search when offered.'
           + ' For prior facts discover memory_search; for earlier conversations discover session_search or session_event_search.'
-          + ' A compact prompt is not loss of access. Never claim an unavailable capability or bypass permissions.'
+          + ' Discover missing authorized tool signatures as needed. Never claim an unavailable capability or bypass permissions.'
       }
     }
     const header = canonicalHeader({
