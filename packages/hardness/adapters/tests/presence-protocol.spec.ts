@@ -49,6 +49,12 @@ describe('PHOENIX human presence protocol', () => {
     expect(HUMAN_PRESENCE_PROTOCOL).toContain('do not apply to real requested SVG artwork')
   })
 
+  it('prioritizes substantive current questions rather than copying a greeting example', () => {
+    expect(HUMAN_PRESENCE_PROTOCOL).toContain('The latest human request determines the task')
+    expect(HUMAN_PRESENCE_PROTOCOL).toContain('A substantive question requires a substantive answer')
+    expect(HUMAN_PRESENCE_PROTOCOL).not.toContain('Bien por aquí, gracias por preguntar')
+  })
+
   it('requires authentic Spanish-language progress during substantive tool work without claiming completion', () => {
     expect(HUMAN_PRESENCE_PROTOCOL).toContain('Live work communication')
     expect(HUMAN_PRESENCE_PROTOCOL).toContain('before the first tool call')
