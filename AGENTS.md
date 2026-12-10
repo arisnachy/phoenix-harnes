@@ -61,6 +61,10 @@ Package groups: [packages/README.md](packages/README.md).
 
 Promote reviewed MAIN trees to STABLE by PR; no independent STABLE feature patches. Preserve both histories. Compare tree IDs, not commit counts. Never bypass the guardian, required checks or release gates ([decision](.agents/notes/implemented/process/2026-12-07-branch-guardian.md)).
 
+### Optimize without reducing intelligence
+
+Preserve complete authored cognitive instructions and authorized context across local/cloud inference. Optimize stable serialization, native KV reuse, prefill and resource admission; never silently shorten intelligence for speed. See [agent loop](packages/core/agent-loop/README.md).
+
 ## Commands
 
 ```sh
