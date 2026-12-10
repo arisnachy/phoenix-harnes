@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: phoenix-main-guard-${{ github.ref }}
@@ -33,9 +34,22 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Require STABLE promotion parity
-        if: (github.event_name == 'pull_request' && github.base_ref == 'stable') || (github.event_name == 'push' && github.ref == 'refs/heads/stable')
+        if: github.event_name == 'pull_request' && github.base_ref == 'stable'
         shell: bash
-        run: bash scripts/phoenix-branch-guardian.sh promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BRANCH: ${{ github.head_ref }}
+          PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [[ "$PR_REPO" == "$GITHUB_REPOSITORY" && "$PR_BRANCH" == "promotion/main-$PR_HEAD" ]]; then
+            [[ "$PR_HEAD" =~ ^[0-9a-f]{40}$ ]]
+            verified="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/phoenix-main-guard.yml/runs?head_sha=$PR_HEAD&branch=main&event=push&status=success" --jq '.workflow_runs[].head_sha')"
+            grep -Fxq "$PR_HEAD" <<< "$verified"
+            bash scripts/phoenix-branch-guardian.sh promotion "$PR_HEAD"
+          else
+            bash scripts/phoenix-branch-guardian.sh promotion
+          fi
       - uses: pnpm/action-setup@v4
         with:
           dest: ${{ runner.temp }}/setup-pnpm
