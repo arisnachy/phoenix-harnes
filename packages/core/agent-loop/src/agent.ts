@@ -96,11 +96,6 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
       if (domain !== undefined && !has(domain.tools) && !domain.intent.test(intentText)) {
         return { ...section, text: domain.baseline ?? '' }
       }
-      if (section.name === 'user-profile:assistant-identity' && section.text.startsWith('<phoenix_human_presence>\n')) {
-        const boundary = section.text.indexOf('\nTreat this persisted identity as authoritative')
-        if (boundary >= 0) return { ...section, text: section.text.slice(0, boundary)
-          + '\nKeep the configured identity and grammatical gender in the user’s language. Use authorized addressing sparingly. Be warm, direct and concise, use relevant verified memory privately, respect corrections, and take useful reversible steps within existing authorization. Do not invent personal facts, experiences or evidence.\n</phoenix_human_presence>' }
-      }
       if (section.name === 'team:policy' && section.text.startsWith('Agent Teams is real shared work.')
         && !has(/^(?:team_|spawn_teammate|list_agents|wait_agent|interrupt_agent|fenix_consult)/u)
         && !/\b(?:team|equipo|agentes?|delegate|delega\w*|especialistas?|subagents?)\b/iu.test(intentText)) {
@@ -182,9 +177,13 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
     'phoenix:local-capability-overview', 'tools:sdk',
     ...LOCAL_GUIDANCE_DOMAINS.flatMap(domain => domain.sections),
   ])
-  const stable = assembly.sections.filter(section => !dynamic.has(section.name))
+  // Keep the persisted human-presence contract intact and ahead of optional
+  // operating guidance, even on the compact discovery path. The identity is
+  // configured by the user, not inferred from the human profile or model.
+  const identity = assembly.sections.filter(section => section.name === 'user-profile:assistant-identity')
+  const stable = assembly.sections.filter(section => !dynamic.has(section.name) && section.name !== 'user-profile:assistant-identity')
   const tail = assembly.sections.filter(section => dynamic.has(section.name))
-  return LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({ ...assembly, sections: [...stable, ...tail] })
+  return LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({ ...assembly, sections: [...identity, ...stable, ...tail] })
     .replaceAll(PHOENIX_ORIGIN_IDENTITY, LOCAL_ORIGIN_IDENTITY)
 }
 
