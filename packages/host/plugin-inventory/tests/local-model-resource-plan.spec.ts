@@ -93,6 +93,8 @@ describe('bounded physical context for interactive local inference', () => {
     expect(planLocalOllamaResources(large, 5000, 1.84 * GiB, 15.73 * GiB).contextTokens).toBe(12_288)
     expect(planLocalOllamaResources(large, 60_000, 1.84 * GiB, 15.73 * GiB).contextTokens).toBe(86_016)
     expect(planLocalOllamaResources(large, 5000, 5 * GiB, 15.73 * GiB).contextTokens).toBe(86_016)
+    expect(planLocalOllamaResources(large, 5000, 3 * GiB, 32 * GiB).contextTokens).toBe(86_016)
+    expect(planLocalOllamaResources(large, 5000, 3 * GiB, 32 * GiB).keepAlive).toBe('10m')
     expect(planLocalOllamaResources({ ...large, residentVramBytes: GiB }, 5000, 1.84 * GiB, 15.73 * GiB).contextTokens).toBe(86_016)
     expect(large.contextWindow).toBe(86_016)
   })
