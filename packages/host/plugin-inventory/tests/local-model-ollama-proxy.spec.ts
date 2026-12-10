@@ -28,6 +28,22 @@ describe('Phoenix Local Ollama proxy', () => {
     expect(() => toNativeOllamaChat(request, { ...model, contextWindow: 4096 }, false, false, 8192)).toThrow(/tokens/)
   })
 
+  it('keeps identical native tool catalogs in a stable order without dropping definitions', () => {
+    if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
+    const model = { ...qwen, contextWindow: 32768, capabilities: ['completion', 'tools'] as const }
+    const alpha = { type: 'function', function: { name: 'alpha', description: 'First', parameters: { type: 'object', properties: { a: { type: 'string' } } } } }
+    const beta = { type: 'function', function: { name: 'beta', description: 'Second', parameters: { type: 'object', properties: { b: { type: 'number' } } } } }
+    const payload = (tools: unknown[]) => toNativeOllamaChat(encode({
+      model: 'phoenix-local', messages: [{ role: 'user', content: 'hola' }], tools,
+    }), model).payload
+    expect(payload([beta, alpha]).tools).toEqual([alpha, beta])
+    expect(payload([alpha, beta]).tools).toEqual(payload([beta, alpha]).tools)
+    const duplicate = { ...alpha, function: { ...alpha.function, description: 'Different' } }
+    expect(payload([beta, duplicate, alpha]).tools).toEqual([beta, duplicate, alpha])
+    const unnamed = { type: 'function', function: { name: '', parameters: { type: 'object' } } }
+    expect(payload([beta, unnamed, alpha]).tools).toEqual([beta, unnamed, alpha])
+  })
+
   it('honors native off, enabled, model-defined levels and Ollama default', () => {
     if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
     const request = encode({ model: 'phoenix-local', messages: [{ role: 'user', content: 'hola' }] })
