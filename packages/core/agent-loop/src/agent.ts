@@ -94,11 +94,7 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
       if (domain !== undefined && !has(domain.tools) && !domain.intent.test(intentText)) {
         return { ...section, text: domain.baseline ?? '' }
       }
-      if (section.name === 'user-profile:assistant-identity' && section.text.startsWith('<phoenix_human_presence>\n')) {
-        const boundary = section.text.indexOf('\nTreat this persisted identity as authoritative')
-        if (boundary >= 0) return { ...section, text: section.text.slice(0, boundary)
-          + '\nKeep the configured identity and grammatical gender in the user’s language. Use authorized addressing sparingly. Be warm, direct and concise, use relevant verified memory privately, respect corrections, and take useful reversible steps within existing authorization. Do not invent personal facts, experiences or evidence.\n</phoenix_human_presence>' }
-      }
+      // The configured identity and shared behavioral contract are invariant across routes.
       if (section.name === 'team:policy' && section.text.startsWith('Agent Teams is real shared work.')
         && !has(/^(?:team_|spawn_teammate|list_agents|wait_agent|interrupt_agent|fenix_consult)/u)
         && !/\b(?:team|equipo|agentes?|delegate|delega\w*|especialistas?|subagents?)\b/iu.test(intentText)) {
@@ -160,7 +156,7 @@ export function renderLocalHarnessPrompt(assembly: PromptAssembly, userText = ''
     return section
   })
   if (nativeDiscovery) {
-    sections.push({ name: 'phoenix:local-capability-discovery', text: 'All currently authorized PHOENIX capabilities remain in the Host, not all schemas in this prompt. Use tool_search to discover them. For a question about what you can use, prefer the live system_runtime_inspect tool when visible. For ordinary tasks, follow the most recent HUMAN message, not earlier assistant plans, injected snapshots or progress reminders. Do not continue an old task unless the human asks. Call offered tools for real actions; do not merely narrate. For news use web_search (queries: array of strings), then web_fetch for source text; if unavailable discover exact names or authorized browser tools. Cite only returned URLs. For Excel discover spreadsheet/file tools; for interactive charts use actual structured numeric data and chart tools, never image_generation. Generate images only when explicitly requested. A registration or snapshot is not a successful call; distinguish CPU and VRAM. Report completed actions only from receipts and state exact blockers.', interpolateVariables: false })
+    sections.push({ name: 'phoenix:local-capability-discovery', text: 'All currently authorized PHOENIX capabilities remain in the Host, not all schemas in this prompt. Use tool_search to discover them only when the current task needs evidence or an action beyond the available conversation context. Answer ordinary conversation and self-contained questions directly, without tool calls. For a question about what you can use, prefer the live system_runtime_inspect tool when visible. For ordinary tasks, follow the most recent HUMAN message, not earlier assistant plans, injected snapshots or progress reminders. Do not continue an old task unless the human asks. Call offered tools for real actions; do not merely narrate. For news use web_search (queries: array of strings), then web_fetch for source text; if unavailable discover exact names or authorized browser tools. Cite only returned URLs. For Excel discover spreadsheet/file tools; for interactive charts use actual structured numeric data and chart tools, never image_generation. Generate images only when explicitly requested. A registration or snapshot is not a successful call; distinguish CPU and VRAM. Report completed actions only from receipts and state exact blockers.', interpolateVariables: false })
   }
   if (capabilityOverview) sections.push({ name: 'phoenix:local-capability-overview',
     text: 'The user is asking about tool availability. Use system_runtime_inspect with limit 6, or tool_search, to verify what is registered in this scope. Give a few useful examples without executing those example tools. Registration alone does not prove account access, authorization, or successful execution.' })
@@ -1259,7 +1255,7 @@ export class ReactLoopAgent implements Agent {
       system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
       if (tools.some(tool => tool.name === 'tool_search')) {
         system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
-          + ' Discover authorized memory, skills, files and other capabilities using tool_search when needed.'
+          + ' Discover authorized memory, skills, files and other capabilities using tool_search only when needed to fulfill the current human intent; availability alone is never a reason to call a tool.'
           + ' For prior facts discover memory_search; for earlier conversations discover session_search or session_event_search.'
           + ' A compact prompt is not loss of access. Never claim an unavailable capability or bypass permissions.'
       }

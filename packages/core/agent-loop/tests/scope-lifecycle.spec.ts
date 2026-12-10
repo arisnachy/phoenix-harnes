@@ -1184,7 +1184,7 @@ describe('local capability prompt hydration', () => {
         { name: 'custom:approval', text: 'Always require approval for external writes.' },
         { name: 'tool:jobs', text: 'Background-job instructions for execution.' },
         { name: 'phoenix:live-ui-control', text: 'Keep the live UI revision and verify readback.' },
-        { name: 'user-profile:assistant-identity', text: '<phoenix_human_presence>\nAssistant name: Kira\nAssistant gender presentation: feminine\nUser address: none.\nTreat this persisted identity as authoritative.\n' + bulk },
+        { name: 'user-profile:assistant-identity', text: '<phoenix_human_presence>\nAssistant name: Kira\nAssistant gender presentation: feminine\nUser address: none.\nTreat this persisted identity as authoritative.\nUse feminine forms such as lista and preparada.\nAnswer ordinary conversation directly; use tools only when evidence or actions are necessary.\n</phoenix_human_presence>' },
         ...['tool:voice', 'tool:research_search', 'tool:health', 'tool:cordis', 'phoenix:3d-intent-router',
           'phoenix:live-artifact-edits', 'hardness:binance-trading-protocol'].map(name => ({ name, text: bulk + name })),
       ],
@@ -1195,6 +1195,8 @@ describe('local capability prompt hydration', () => {
     expect(projected.length).toBeLessThan(3500)
     expect(projected).toContain('Assistant name: Kira')
     expect(projected).toContain('User address: none.')
+    expect(projected).toContain(assembly.sections[3]!.text)
+    expect(projected).toContain('Use feminine forms such as lista and preparada.')
     expect(projected).toContain('Always require approval for external writes.')
     expect(projected).toContain('Keep patient records confidential')
     expect(projected).toContain('tool_search')
@@ -1208,6 +1210,7 @@ describe('local capability prompt hydration', () => {
     const greeting = renderLocalHarnessPrompt({ ...assembly, tools: [] }, 'hola', true)
     expect(greeting.length).toBeLessThan(3500)
     expect(greeting).toContain('Assistant name: Kira')
+    expect(greeting).toContain(assembly.sections[3]!.text)
     expect(greeting).toContain('Always require approval for external writes.')
     expect(greeting).not.toContain('Background-job instructions for execution.')
     expect(renderLocalHarnessPrompt(assembly, 'Actualiza la hoja de cálculo')).toContain(bulk + 'phoenix:live-artifact-edits')
