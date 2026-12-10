@@ -578,12 +578,19 @@ class RuntimeManager implements LocalModelRuntimeManager {
         observed = await this.dependencies.warmOllamaContext(model, target, signal, minimum)
       } catch (error) {
         signal.throwIfAborted()
-        if (coldAttemptFree === undefined || !(error instanceof LocalModelRuntimeFault)
-          || error.code !== 'context-recovery-memory-pressure' || !await reclaim(model.ollamaModel)) throw error
+        // Admission can also fail while the selected model is already warm.
+        // Reclaim only other idle Phoenix-owned runners, preserving the selected
+        // model, full request, and physical RAM reserve. Retry once only after
+        // measured headroom improves; never unload the selected runner here.
+        if (!(error instanceof LocalModelRuntimeFault)
+          || (error.code !== 'context-recovery-memory-pressure' && error.code !== 'context-recovery-admission')
+          || !await reclaim(model.ollamaModel)) throw error
         await this.refreshSelectedOllamaContext(signal)
         const fresh = this.selectedModelMetadata()
         if (fresh?.backend !== 'ollama' || fresh.id !== modelId || fresh.nativeContextWindow === undefined) throw error
-        coldAttemptFree = this.dependencies.freeMemoryBytes()
+        if (coldAttemptFree !== undefined) coldAttemptFree = this.dependencies.freeMemoryBytes()
+        if ((fresh.residentContextWindow ?? 0) >= minimum && fresh.contextWindow >= minimum
+          && (fresh.residentBytes ?? 0) > 0) return outcome('already-resident', 'confirmed')
         observed = await this.dependencies.warmOllamaContext(fresh, target, signal, minimum)
       }
       signal.throwIfAborted()
