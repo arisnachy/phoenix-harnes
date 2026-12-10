@@ -60,6 +60,9 @@ function parseInput(raw: unknown): InputPayload | undefined {
   return {
     ...metrics,
     ...performanceFields(input),
+    ...(typeof input.largestSystemSections === 'string' && input.largestSystemSections.length <= 640
+      && /^(?:[A-Za-z0-9_.:/-]{1,64}=\d{1,10})(?:;[A-Za-z0-9_.:/-]{1,64}=\d{1,10}){0,7}$/u.test(input.largestSystemSections)
+      ? { largestSystemSections: input.largestSystemSections } : {}),
     ...input.reusedSystemPrefixChars === undefined ? {}
       : { reusedSystemPrefixChars: count(input.reusedSystemPrefixChars) },
     id: input.id,
