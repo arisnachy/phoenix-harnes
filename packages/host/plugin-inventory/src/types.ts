@@ -140,6 +140,17 @@ export interface TokenTelemetryRecord {
   readonly cacheReadTokens?: number
   readonly cacheWriteTokens?: number
   readonly reasoningTokens?: number
+  /** Turn/step and local runtime timings; absent on older records. */
+  readonly turn?: number
+  readonly step?: number
+  readonly contextWindow?: number
+  readonly residentContextWindow?: number
+  readonly requestBuildMs?: number
+  readonly firstChunkMs?: number
+  readonly firstTextMs?: number
+  readonly streamMs?: number
+  readonly streamOutcome?: 'completed' | 'error' | 'aborted'
+  readonly failureCode?: string
 }
 
 /** Counters collected locally; percentages of provider quotas are not inferred. */
