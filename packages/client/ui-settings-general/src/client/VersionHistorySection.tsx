@@ -41,6 +41,7 @@ export function VersionHistorySection({ t, readUpdateState }: VersionHistorySect
   const [lastSync, setLastSync] = useState<string>()
   const [query, setQuery] = useState('')
   const historyRequest = useRef(false)
+  const hasPublicationHistory = useRef(false)
   const [selected, setSelected] = useState<string | undefined>()
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [notesLoading, setNotesLoading] = useState<string | undefined>()
@@ -60,7 +61,10 @@ export function VersionHistorySection({ t, readUpdateState }: VersionHistorySect
     historyRequest.current = true
     setHistoryLoading(true)
     try {
-      setReleases(await fetchPhoenixVersionHistory())
+      const next = await fetchPhoenixVersionHistory()
+      if (hasPublicationHistory.current && next[0]?.publication !== true) throw new Error('Verified publication archive temporarily unavailable')
+      hasPublicationHistory.current = next[0]?.publication === true
+      setReleases(next)
       setLastSync(new Date().toISOString())
       setHistoryError(false)
     } catch {

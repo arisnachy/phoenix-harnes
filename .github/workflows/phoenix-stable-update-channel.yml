@@ -165,7 +165,7 @@ jobs:
           const commits = Array.isArray(comparison.commits) ? comparison.commits : []
           entry.changes = [...new Set(commits.map(c => c.commit?.message?.split(/\r?\n/)[0]?.trim())
             .filter(s => typeof s === 'string' && s && !/^Merge |^chore\(release\):/.test(s)))].slice(0, 100)
-          entry.changesTruncated = Number(comparison.total_commits || 0) > commits.length || entry.changes.length >= 100
+          entry.changesTruncated = (valid(old.sourceCommit) && old.sourceCommit !== next.sourceCommit && !Array.isArray(comparison.commits)) || Number(comparison.total_commits || 0) > commits.length || entry.changes.length >= 100
           const prior = Array.isArray(old.history) ? old.history : []
           if (valid(old.sourceCommit) && typeof old.publishedAt === 'string' && !prior.some(e => e?.sha === old.sourceCommit)) {
             prior.unshift({ sha: old.sourceCommit, publishedAt: old.publishedAt, summary: old.sourceCommit })

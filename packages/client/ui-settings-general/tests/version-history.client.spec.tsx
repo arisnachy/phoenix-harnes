@@ -26,7 +26,7 @@ const kit = { useSessions: (() => { throw new Error('not needed') }) as never,
   useWorkspaces: (() => { throw new Error('not needed') }) as never }
 
 function stubLegacyHistory(fetchMock: ReturnType<typeof vi.fn>): void {
-  vi.stubGlobal('fetch', (url: string, options?: RequestInit) => url.startsWith('https://raw.githubusercontent.com/')
+  vi.stubGlobal('fetch', (url: string, options?: RequestInit): unknown => url.startsWith('https://raw.githubusercontent.com/')
     ? Promise.resolve({ ok: false, status: 404 })
     : fetchMock(url, options))
 }
