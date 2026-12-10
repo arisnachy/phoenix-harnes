@@ -183,6 +183,12 @@ export interface LocalTrainingTelemetry {
 export interface TokenTelemetrySnapshot {
   readonly enabled: boolean
   readonly records: readonly TokenTelemetryRecord[]
+  /** Separate native Ollama streaming observations, not inferred request joins. */
+  readonly nativeRequests?: readonly {
+    readonly at: number
+    readonly model: string
+    readonly metrics: Readonly<Record<string, number>>
+  }[]
   /** Durable memory writes, not changes to model weights or proof of quality. */
   readonly learning?: readonly {
     readonly at: number
