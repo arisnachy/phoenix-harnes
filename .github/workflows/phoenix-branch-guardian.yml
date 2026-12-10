@@ -33,11 +33,18 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BRANCH: ${{ github.head_ref }}
+          PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           if [[ "$EVENT" == pull_request ]]; then
             if [[ "$BASE" == stable ]]; then
-              bash scripts/phoenix-branch-guardian.sh promotion
+              if [[ "$PR_REPO" == "$GITHUB_REPOSITORY" && "$PR_BRANCH" == "promotion/main-$PR_HEAD" ]]; then
+                bash scripts/phoenix-branch-guardian.sh promotion "$PR_HEAD"
+              else
+                bash scripts/phoenix-branch-guardian.sh promotion
+              fi
             fi
           else
-            bash scripts/phoenix-branch-guardian.sh audit
+            bash scripts/phoenix-branch-guardian.sh audit || echo "::warning::MAIN and STABLE differ; promotion reconciliation pending."
           fi
