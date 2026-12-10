@@ -1066,11 +1066,15 @@ function projectLocalHumanBoundary(options: GenerateOptions): GenerateOptions {
   const latest = options.messages.findLastIndex(message => message.role === 'user' && message.source.kind === 'user')
   if (latest < 0 || latest === options.messages.length - 1) return options
   const suffix = options.messages.slice(latest + 1)
-  const internal = (message: Message): boolean => message.role === 'user'
-    && message.content.length > 0 && message.content.every(block => block.type === 'text')
-    && (message.source.kind === 'skill-catalog'
-      || message.source.kind === 'skill-invocation'
-      || (message.source.kind === 'plugin' && message.source.plugin === '@phoenix-ai/dsh-system-prompt'))
+  const internal = (message: Message): boolean => {
+    if (message.role !== 'user' || message.content.length === 0
+      || !message.content.every(block => block.type === 'text')) return false
+    // Skills extend the core Source union at runtime. Inspect their discriminant
+    // as unknown, matching the existing auxiliary-catalog projection above.
+    const kind: unknown = message.source.kind
+    return kind === 'skill-catalog' || kind === 'skill-invocation'
+      || (message.source.kind === 'plugin' && message.source.plugin === '@phoenix-ai/dsh-system-prompt')
+  }
   // Never move across a model/tool message or a different instruction source.
   // The relative order of injected context and the complete user payload remains intact.
   const human = options.messages[latest]
