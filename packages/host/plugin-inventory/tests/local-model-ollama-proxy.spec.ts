@@ -30,7 +30,7 @@ describe('Phoenix Local Ollama proxy', () => {
 
   it('keeps identical native tool catalogs in a stable order without dropping definitions', () => {
     if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
-    const model = { ...qwen, contextWindow: 32768, capabilities: ['completion', 'tools'] as const }
+    const model = { ...qwen, contextWindow: 32768, capabilities: ['completion', 'tools'] }
     const alpha = { type: 'function', function: { name: 'alpha', description: 'First', parameters: { type: 'object', properties: { a: { type: 'string' } } } } }
     const beta = { type: 'function', function: { name: 'beta', description: 'Second', parameters: { type: 'object', properties: { b: { type: 'number' } } } } }
     const payload = (tools: unknown[]) => toNativeOllamaChat(encode({
