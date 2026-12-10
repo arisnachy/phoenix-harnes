@@ -463,6 +463,82 @@ describe('PHOENIX supervised updater runtime isolation', () => {
     expect(supervisor).toContain('PHOENIX_INSTALL_ROOT: root')
   })
 
+  it('recovers a missing watcher pair from the unchanged official checkout without mixing runtimes', () => {
+    const start = supervisor.indexOf('function startWatcher() {')
+    const end = supervisor.indexOf('\nfunction superviseWatcher()', start)
+    const spawn = vi.fn()
+    const paths = new Set([
+      join('source', 'scripts', 'phoenix-auto-update.mjs'),
+      join('source', 'scripts', 'phoenix-windows-command-shim.mjs'),
+      join('active', 'scripts', 'phoenix-auto-update.mjs'),
+    ])
+    const official = vi.fn(() => true)
+    const git = vi.fn(() => true)
+    const env: Record<string, string> = {}
+    const { startWatcher } = runInNewContext(
+      supervisor.slice(start, end) + '\n({ startWatcher })',
+      {
+        root: 'source', runtimeRoot: 'active', join, spawn,
+        existsSync: (path: string) => paths.has(path),
+        officialPhoenixRemote: official, gitSucceeds: git,
+        process: { env, pid: 42, execPath: 'node' },
+        console: { error: vi.fn() },
+      },
+    ) as { startWatcher: () => unknown }
+    startWatcher()
+    expect(spawn).toHaveBeenCalledWith('node', [
+      join('source', 'scripts', 'phoenix-windows-command-shim.mjs'),
+      join('source', 'scripts', 'phoenix-auto-update.mjs'),
+      '--watch', '--parent-pid', '42',
+    ], expect.objectContaining({ cwd: 'source' }))
+    spawn.mockClear()
+    git.mockReturnValue(false)
+    expect(() => startWatcher()).toThrow(/No complete trusted updater/)
+    expect(spawn).not.toHaveBeenCalled()
+    env.PHOENIX_AUTO_UPDATE = '0'
+    expect(startWatcher()).toBeUndefined()
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it('reconciles a missing watcher without duplicating a healthy worker or overriding opt-out', () => {
+    const start = supervisor.indexOf('function superviseWatcher() {')
+    const end = supervisor.indexOf('\n// Only a verified fast-forward', start)
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(end).toBeGreaterThan(start)
+    const env: Record<string, string> = { PHOENIX_AUTO_UPDATE: '0' }
+    const child = { pid: 123, exitCode: null, once: vi.fn() }
+    const startWatcher = vi.fn(() => env.PHOENIX_AUTO_UPDATE === '0' ? undefined : child)
+    const stopWatcher = vi.fn()
+    const { superviseWatcher } = runInNewContext(
+      supervisor.slice(start, end) + '\n({ superviseWatcher })',
+      {
+        process: { env }, shutdownRequested: false, startWatcher, stopWatcher,
+        WATCHER_RESTART_DELAY_MS: 1000, WATCHER_MAX_RESTART_DELAY_MS: 60000,
+        WATCHER_STABLE_MS: 60000, console: { error: vi.fn() },
+      },
+    ) as { superviseWatcher: () => {
+      ensureRunning: () => void
+      status: () => { state: string; pid: number | null }
+      stop: () => Promise<void>
+    } }
+    const guard = superviseWatcher()
+    expect(guard.status()).toEqual({ state: 'disabled', pid: null })
+    guard.ensureRunning()
+    expect(startWatcher).toHaveBeenCalledTimes(1)
+    env.PHOENIX_AUTO_UPDATE = '1'
+    guard.ensureRunning()
+    expect(guard.status()).toEqual({ state: 'running', pid: 123 })
+    guard.ensureRunning()
+    guard.ensureRunning()
+    expect(startWatcher).toHaveBeenCalledTimes(2)
+    return guard.stop().then(() => {
+      guard.ensureRunning()
+      expect(guard.status()).toEqual({ state: 'stopping', pid: null })
+      expect(startWatcher).toHaveBeenCalledTimes(2)
+      expect(stopWatcher).toHaveBeenCalledWith(child)
+    })
+  })
+
   it('clears the consumed prepared marker before relaunching an isolated runtime', () => {
     expect(supervisor).toContain('function clearPreparedRecord()')
     expect(supervisor).toContain('clearPreparedRecord()')
