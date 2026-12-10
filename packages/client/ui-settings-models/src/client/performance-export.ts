@@ -10,7 +10,8 @@ const RECORD_KEYS = [
   'systemChars', 'schemaChars', 'historyChars', 'humanChars', 'assistantChars', 'toolResultChars',
   'runtimeContextChars', 'otherHistoryChars', 'messageCount', 'toolCount', 'approximateInputTokens',
   'reusedSystemPrefixChars', 'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens',
-  'reasoningTokens', 'requestBuildMs', 'firstChunkMs', 'firstTextMs', 'streamMs', 'streamOutcome', 'failureCode',
+  'reasoningTokens', 'stepPreparationMs', 'reusedSchemaPrefixChars', 'reusedHistoryPrefixChars',
+  'requestBuildMs', 'firstChunkMs', 'firstTextMs', 'streamMs', 'streamOutcome', 'failureCode',
 ] as const satisfies readonly (keyof TokenTelemetryRecord)[]
 
 const NATIVE_KEYS = [
