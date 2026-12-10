@@ -228,15 +228,13 @@ export function renderAdaptiveLocalHarnessPrompt(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined,
   maxTokens: number | undefined, userText: string, fastConversation: boolean, deferEagerPresentation = false,
 ): string {
-  // Available memory is not evidence that the user needs every playbook.
-  // Let the model choose authorized discovery on the initial request, even
-  // when the whole assembly would fit. Keep the existing complete fallback
-  // for deployments without a discovery gateway.
-  if ((fastConversation || deferEagerPresentation) && assembly.tools.some(tool => tool.name === 'tool_search')) {
-    return renderLocalHarnessPrompt(assembly, userText, fastConversation)
-  }
+  // The instruction prefix must not change solely because a human utterance
+  // matches a social classifier. Prefer the complete admitted instructions
+  // on every turn; only measured capacity and actual capabilities determine
+  // whether the existing compact discovery presentation is necessary.
   if (fullLocalHarnessFits(assembly, messages, contextWindow, maxTokens)) return renderResidentLocalPrompt(assembly)
-  return renderLocalHarnessPrompt(assembly, userText, fastConversation)
+  const discovery = assembly.tools.some(tool => tool.name === 'tool_search')
+  return renderLocalHarnessPrompt(assembly, userText, discovery && deferEagerPresentation ? false : fastConversation)
 }
 
 function isLocalCapabilityOverview(text: string): boolean {
@@ -669,10 +667,11 @@ export class ReactLoopAgent implements Agent {
     const localNavigation = firstTurnBoundary && !resumeInterruptedWork && this.options.provider === 'phoenix-local'
       ? knownLocalNavigation(entering)
       : undefined
-    const omitRuntimeContext = fastConversation || localNavigation !== undefined
-    // Decide both low-latency paths before prompt assembly. Strict small talk
-    // skips tools and runtime context; contextual openers stay tool-free while
-    // retaining memory/initiative context and full conversational continuity.
+    // Local first turns retain the same authorized runtime context as later
+    // turns. Omitting the profile on a greeting causes a cold prefix on the
+    // following ordinary utterance. Cloud keeps its existing fast path.
+    const omitRuntimeContext = (fastConversation && requestProvider !== 'phoenix-local') || localNavigation !== undefined
+    // Contextual openers retain memory/initiative context and continuity.
     const assembled = await this.loopCtx.systemPrompt.assemble({
       ...assembleContextFor(this, signal),
       ...(requestProvider === undefined ? {} : { requestProvider }),
@@ -1205,7 +1204,7 @@ export class ReactLoopAgent implements Agent {
       // Start each local human turn with scoped discovery instead of expanding
       // schemas and playbooks just because the runner has room. The actual
       // tool-selection/continuation step may still hydrate the full assembly.
-      const deferConversation = (fastConversation || step === 1) && tools.some(tool => tool.name === 'tool_search')
+      const deferConversation = step === 1 && tools.some(tool => tool.name === 'tool_search')
       let localToolBudget: { maxTools: number; maxSchemaChars: number } | undefined
       // Only the freshly prepared route may authorize eager presentation. Keep
       // the ordinary deferred assembly if no calibrated profile is available.
@@ -1231,7 +1230,7 @@ export class ReactLoopAgent implements Agent {
       }
       // The same authored persona as cloud is preferred when a complete
       // local assembly fits. Scoped tool registration/permissions never change.
-      if (!deferConversation && fullLocalHarnessFits(assembly, boundaryMessages, presentationWindow, config.maxTokens)) {
+      if (fullLocalHarnessFits(assembly, boundaryMessages, presentationWindow, config.maxTokens)) {
         const input = {
           ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
           ...(localToolBudget === undefined ? {} : { localToolBudget }),
