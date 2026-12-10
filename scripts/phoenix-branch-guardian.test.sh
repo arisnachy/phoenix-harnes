@@ -27,6 +27,13 @@ if bash "$guardian" promotion; then exit 1; fi
 git update-ref refs/remotes/origin/main "$changed"
 bash "$guardian" audit
 bash "$guardian" promotion
+# A later MAIN change must not block an already reviewed immutable promotion.
+newer=$(printf 'newer MAIN\n' | git commit-tree "$empty" -p "$changed")
+git update-ref refs/remotes/origin/main "$newer"
+bash "$guardian" promotion "$changed"
+if bash "$guardian" promotion; then exit 1; fi
+if bash "$guardian" promotion "$main"; then exit 1; fi
+if bash "$guardian" promotion invalid; then exit 1; fi
 git update-ref -d refs/remotes/origin/main
 if bash "$guardian" audit; then exit 1; fi
 if bash "$guardian" invalid; then exit 1; fi
