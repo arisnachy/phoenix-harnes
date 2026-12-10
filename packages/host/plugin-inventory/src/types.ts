@@ -540,6 +540,8 @@ export interface PhoenixLocalModelError {
 
 /** Complete trusted-client snapshot of Phoenix Local. */
 export interface PhoenixLocalModelSnapshot {
+  /** Last recorded native Ollama pass for the selected tag; not a live benchmark. */
+  readonly lastNativePass?: Readonly<Record<string, number>>
   readonly activeRequests?: number
   readonly lastRequiredContext?: number
   readonly contextPreferences?: Readonly<Record<string, 'auto' | 'max' | number>>
@@ -804,4 +806,27 @@ export interface StrataJob {
   readonly phase: 'idle' | 'running' | 'success' | 'error'
   readonly action?: StrataOperation
   readonly message?: string
+}
+
+/** Read-only inventory of the machine running the PHOENIX Host. */
+export interface HardwareInventorySnapshot {
+  readonly observedAt: string
+  readonly platform: string
+  readonly architecture: string
+  readonly cpuModel: string | null
+  readonly logicalCores: number
+  readonly availableParallelism: number
+  readonly totalRamBytes: number
+  readonly freeRamBytes: number
+  readonly gpuNames: readonly string[] | null
+  /** Current Guardian placement policy, not proof of actual GPU execution. */
+  readonly ollamaDevicePolicy?: 'cpu-only' | 'backend-auto'
+  /** NVIDIA driver readings; null means unavailable, not zero GPUs. */
+  readonly nvidiaGpus?: readonly {
+    readonly index: number
+    readonly totalVramBytes: number
+    readonly freeVramBytes: number
+  }[] | null
+  readonly fixedDiskBytes: number | null
+  readonly freeDiskBytes: number | null
 }
