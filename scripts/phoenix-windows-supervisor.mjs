@@ -364,6 +364,8 @@ function reportSupervisorHeartbeat(host, hostRuntimeRoot) {
       supervisorPid: process.pid,
       hostPid: host?.pid ?? null,
       runtimeRoot: hostRuntimeRoot,
+      // A healthy Host alone does not prove automatic updates are alive.
+      updater: watcherSupervisor?.status() ?? { state: 'not-started', pid: null },
     }) + '\n', { mode: 0o600 })
     renameSync(temp, path)
   } catch (error) {
@@ -2040,12 +2042,27 @@ function startWatcher() {
   const updateMode = (process.env.PHOENIX_UPDATE_MODE ?? 'auto').trim().toLowerCase()
   const activeUpdater = join(runtimeRoot, 'scripts', 'phoenix-auto-update.mjs')
   const activeShim = join(runtimeRoot, 'scripts', 'phoenix-windows-command-shim.mjs')
-  if (
-    process.env.PHOENIX_AUTO_UPDATE === '0'
-    || updateMode === 'off'
-    || !existsSync(activeUpdater)
-    || !existsSync(activeShim)
-  ) return undefined
+  if (process.env.PHOENIX_AUTO_UPDATE === '0' || updateMode === 'off') return undefined
+
+  // An old isolated runtime can lack one of the watcher entrypoints. Use a
+  // complete pair from the official, unchanged durable checkout instead of
+  // silently disabling automatic updates for the lifetime of the Host.
+  let updater = activeUpdater
+  let shim = activeShim
+  if (!existsSync(updater) || !existsSync(shim)) {
+    const durableUpdater = join(root, 'scripts', 'phoenix-auto-update.mjs')
+    const durableShim = join(root, 'scripts', 'phoenix-windows-command-shim.mjs')
+    if (officialPhoenixRemote()
+      && existsSync(durableUpdater) && existsSync(durableShim)
+      && gitSucceeds(root, ['ls-files', '--error-unmatch', 'scripts/phoenix-auto-update.mjs', 'scripts/phoenix-windows-command-shim.mjs'])
+      && gitSucceeds(root, ['diff', '--quiet', 'HEAD', '--', 'scripts'])) {
+      updater = durableUpdater
+      shim = durableShim
+      console.error('[PHOENIX UPDATE] recovering watcher from durable checkout.')
+    } else {
+      throw new Error('No complete trusted updater entrypoint pair is available')
+    }
+  }
 
   const updateTemp = process.env.PHOENIX_UPDATE_TEMP?.trim()
   const watcherEnv = {
@@ -2059,8 +2076,8 @@ function startWatcher() {
   }
 
   return spawn(process.execPath, [
-    activeShim,
-    activeUpdater,
+    shim,
+    updater,
     '--watch',
     '--parent-pid', String(process.pid),
   ], {
@@ -2095,11 +2112,17 @@ function superviseWatcher() {
   }
 
   const start = () => {
-    if (stopping || shutdownRequested) return
-    const child = startWatcher()
+    if (stopping || shutdownRequested || watcher !== undefined || restartTimer !== undefined) return
+    const launchedAt = Date.now()
+    let child
+    try {
+      child = startWatcher()
+    } catch (error) {
+      scheduleRestart(error instanceof Error ? error.message : String(error), launchedAt)
+      return
+    }
     watcher = child
     if (child === undefined) return
-    const launchedAt = Date.now()
 
     child.once('error', (error) => {
       if (watcher !== child) return
@@ -2122,6 +2145,19 @@ function superviseWatcher() {
   start()
 
   return {
+    // Reconcile on the existing Host control loop, including a missed startup.
+    // Never spawn a duplicate worker or interrupt an in-progress compilation.
+    ensureRunning() {
+      if (stopping || shutdownRequested || restartTimer !== undefined || watcher !== undefined) return
+      if (process.env.PHOENIX_AUTO_UPDATE === '0' || (process.env.PHOENIX_UPDATE_MODE ?? 'auto').trim().toLowerCase() === 'off') return
+      start()
+    },
+    status() {
+      if (stopping || shutdownRequested) return { state: 'stopping', pid: null }
+      if (process.env.PHOENIX_AUTO_UPDATE === '0' || (process.env.PHOENIX_UPDATE_MODE ?? 'auto').trim().toLowerCase() === 'off') return { state: 'disabled', pid: null }
+      if (watcher !== undefined && watcher.exitCode === null) return { state: 'running', pid: watcher.pid ?? null }
+      return { state: restartTimer === undefined ? 'missing' : 'retrying', pid: null }
+    },
     // A stale 'preparing' marker must not suppress cleanup forever after
     // the updater exits or its supervisor is shutting down.
     isActive() {
@@ -2202,6 +2238,8 @@ async function waitForHostEvent(host, hostExitPromise, lastObservedFingerprint, 
     ])
     if (event.kind === 'exit') return { ...event, lastObservedFingerprint }
     if (shutdownRequested) continue
+    if (watcherSupervisor === undefined) watcherSupervisor = superviseWatcher()
+    watcherSupervisor.ensureRunning()
     reportSupervisorHeartbeat(host, hostRuntimeRoot)
 
     if (Date.now() >= nextStorageSweepAt) {
