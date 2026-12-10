@@ -44,7 +44,7 @@ jobs:
         run: |
           if [[ "$PR_REPO" == "$GITHUB_REPOSITORY" && "$PR_BRANCH" == "promotion/main-$PR_HEAD" ]]; then
             [[ "$PR_HEAD" =~ ^[0-9a-f]{40}$ ]]
-            verified="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/phoenix-main-guard.yml/runs?head_sha=$PR_HEAD&branch=main&event=push&status=success" --jq '.workflow_runs[].head_sha')"
+            verified="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/phoenix-main-guard.yml/runs?head_sha=$PR_HEAD&branch=main&status=success" --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .head_sha')"
             grep -Fxq "$PR_HEAD" <<< "$verified"
             bash scripts/phoenix-branch-guardian.sh promotion "$PR_HEAD"
           else
