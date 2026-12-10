@@ -89,5 +89,11 @@ jobs:
             echo "::notice::Waiting for required exact-SHA CI checks on PR #$pr."
             exit 0
           fi
-          gh pr merge "$pr" --repo "$repo" --auto --merge --match-head-commit "$main"
-          echo "Auto-merge requested for verified promotion PR #$pr."
+          if gh pr merge "$pr" --repo "$repo" --auto --merge --match-head-commit "$main"; then
+            echo "Auto-merge requested for verified promotion PR #$pr."
+          elif jq -e 'length > 0 and all(.[]; .bucket == "pass" or .bucket == "skipping")' <<< "$checks" >/dev/null; then
+            # A normal, non-admin merge is still subject to GitHub's required checks.
+            gh pr merge "$pr" --repo "$repo" --merge --match-head-commit "$main"
+          else
+            echo "::warning::Auto-merge not accepted yet; retry on next reconciliation."
+          fi
