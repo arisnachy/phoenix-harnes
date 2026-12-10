@@ -2276,7 +2276,7 @@ export function ConnectorsSettingsSection({ api,
             onChange={(event) => { setCategory(event.target.value) }}>
             <option value="">{connectorT('hubCategory')}</option>
             {categories.map(value => <option key={value} value={value}>{value}</option>)}
-          </select> : null
+          </select> : null}
           <button type="button" className={hubStyles['compactButton']} onClick={() => {
             setRefresh(current => current + 1); setRuntimeRefresh(current => current + 1)
           }}>{connectorT('hubRefresh')}</button>
