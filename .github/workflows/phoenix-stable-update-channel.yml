@@ -23,7 +23,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
       (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
        github.event.workflow_run.head_branch == 'stable' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -56,7 +56,7 @@ jobs:
               exit 0
             fi
           else
-            successful="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/phoenix-main-guard.yml/runs?head_sha=$target&status=success&event=push&per_page=100" --jq '.workflow_runs[].head_sha')"
+            successful="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/phoenix-main-guard.yml/runs?head_sha=$target&status=success&branch=stable&per_page=100" --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .head_sha')"
             if ! grep -Fxq "$target" <<< "$successful"; then
               if [[ "$TRIGGER_EVENT" == "schedule" ]]; then
                 echo "STABLE guard not yet successful; retain last published release."

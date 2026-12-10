@@ -51,6 +51,7 @@ describe('CI workflow', () => {
     const job = workflow.jobs.publish
     expect(String(job.if)).toContain("github.event.workflow_run.conclusion == 'success'")
     expect(String(job.if)).toContain("github.event.workflow_run.event == 'push'")
+    expect(String(job.if)).toContain("github.event.workflow_run.event == 'workflow_dispatch'")
     expect(String(job.if)).toContain("github.event.workflow_run.head_branch == 'stable'")
     if (!Array.isArray(job.steps)) throw new TypeError('Stable publishing steps are missing')
     const commands = job.steps.filter((step): step is Record<string, unknown> & { run: string } =>
@@ -82,6 +83,15 @@ describe('CI workflow', () => {
     expect(code).toContain('promotion/main-$main')
     expect(code).toContain('--match-head-commit')
     expect(code).not.toContain('branch guardian / exact tree parity')
+    expect(workflow.permissions).toMatchObject({ contents: 'write', 'pull-requests': 'write', actions: 'write', checks: 'read' })
+    expect(code).toContain('github.token')
+    expect(code).not.toContain('PHOENIX_PROMOTION_TOKEN')
+    expect(code).toContain('gh workflow run phoenix-main-guard.yml --repo')
+    expect(code).toContain('--ref stable')
+    expect(code).toContain('head_sha=$stable')
+    expect(code).toContain('required exact-SHA CI checks')
+    expect(code).not.toContain('--admin')
+    expect(code).not.toContain('git push --force')
   })
 
   it('isolates every pnpm action setup destination per runner', () => {
