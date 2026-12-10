@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner, observeOllamaRunnerPlacement } from '../src/local-model/resource-plan.js'
-import { parseWindowsOllamaGpuEvidence, selectOllamaHardwareOptions } from '../src/local-model/resource-plan.js'
+import { parseWindowsOllamaGpuEvidence, selectOllamaHardwareOptions, recoverOllamaRunnerReset, rebindUnsafeOllamaResidency } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -167,5 +167,73 @@ describe('Lightning adaptive Ollama batch policy', () => {
       for (const tag of tags) observeOllamaRunnerPlacement(tag, undefined)
       vi.unstubAllEnvs()
     }
+  })
+})
+
+describe('Ollama Windows runner reset recovery', () => {
+  const failure = (): Response => new Response(JSON.stringify({ error: 'error reading llama-server response: wsarecv: connection reset' }), { status: 500 })
+  const payload = { model: 'fixture:reset', messages: [{ role: 'user', content: 'hola' }],
+    tools: [{ type: 'function', function: { name: 'fixture' } }], stream: true, options: { num_ctx: 12288, num_predict: 4096 } }
+  it('unloads only the failed model and retries the entire native payload once on CPU', async () => {
+    const calls: Record<string, unknown>[] = []
+    const result = await recoverOllamaRunnerReset(failure(), payload, async body => {
+      calls.push(body)
+      return new Response('{}', { status: 200 })
+    }, new AbortController().signal, true)
+    expect(result.recovered).toBe(true)
+    expect(calls).toEqual([{ model: 'fixture:reset', messages: [], stream: false, keep_alive: 0 },
+      { ...payload, options: { ...payload.options, num_gpu: 0 } }])
+    expect(result.response.status).toBe(200)
+  })
+  it('does not retry unrelated errors, disabled recovery, or a failed unload', async () => {
+    const calls: Record<string, unknown>[] = []
+    const send = async (body: Record<string, unknown>): Promise<Response> => {
+      calls.push(body)
+      return new Response('{}', { status: 503 })
+    }
+    const signal = new AbortController().signal
+    expect((await recoverOllamaRunnerReset(new Response('other', { status: 500 }), payload, send, signal, true)).recovered).toBe(false)
+    expect((await recoverOllamaRunnerReset(failure(), payload, send, signal, false)).recovered).toBe(false)
+    expect((await recoverOllamaRunnerReset(failure(), payload, send, signal, true)).recovered).toBe(false)
+    expect(calls).toHaveLength(1)
+  })
+  it('never loops when the second runner also fails', async () => {
+    const calls: Record<string, unknown>[] = []
+    const result = await recoverOllamaRunnerReset(failure(), payload, async body => {
+      calls.push(body)
+      return calls.length === 1 ? new Response('{}') : failure()
+    }, new AbortController().signal, true)
+    expect(result.response.status).toBe(500)
+    expect(calls).toHaveLength(2)
+  })
+})
+
+describe('Ollama CPU residency rebind', () => {
+  const payload = { model: 'fixture:resident', messages: [{ role: 'user', content: 'hola' }],
+    stream: true, keep_alive: '30m', options: { num_ctx: 12288, num_gpu: 0 } }
+  it('does not reload a verified CPU runner or an absent runner', async () => {
+    const calls: Record<string, unknown>[] = []
+    const send = async (body: Record<string, unknown>): Promise<Response> => {
+      calls.push(body)
+      return new Response('{}')
+    }
+    for (const vram of [0, undefined]) {
+      expect(await rebindUnsafeOllamaResidency(payload, async () => vram, send, new AbortController().signal)).toBe(false)
+    }
+    expect(calls).toHaveLength(0)
+  })
+  it('rebinds a mixed resident with the same context and verifies CPU placement', async () => {
+    const calls: Record<string, unknown>[] = []
+    const vram = [512 * 1024 ** 2, 0]
+    expect(await rebindUnsafeOllamaResidency(payload, async () => vram.shift(), async body => {
+      calls.push(body)
+      return new Response('{}')
+    }, new AbortController().signal)).toBe(true)
+    expect(calls).toEqual([{ model: payload.model, messages: [], stream: false, keep_alive: 0 },
+      { model: payload.model, messages: [], stream: false, options: payload.options, keep_alive: '30m' }])
+  })
+  it('rejects a runner that remains GPU resident after the rebind', async () => {
+    await expect(rebindUnsafeOllamaResidency(payload, async () => 1, async () => new Response('{}'),
+      new AbortController().signal)).rejects.toThrow('CPU-only residency')
   })
 })

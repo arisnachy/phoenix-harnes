@@ -54,6 +54,7 @@ export class NativeOllamaChatError extends Error {
     message: string,
     readonly statusCode = 502,
     readonly code = 'ollama_native_chat_error',
+    readonly requiredContext?: number,
   ) {
     super(message)
     this.name = 'NativeOllamaChatError'
@@ -343,7 +344,7 @@ export function toNativeOllamaChat(
   if (requiredTokens > model.contextWindow) {
     throw new NativeOllamaChatError(
       `El turno necesita aproximadamente ${requiredTokens} tokens pero ${model.ollamaModel} tiene ${model.contextWindow} asignados. Reduce historial/herramientas o selecciona un modelo con más contexto.`,
-      413, 'local_context_exceeded',
+      413, 'local_context_exceeded', requiredTokens,
     )
   }
   const resourcePlan = planLocalOllamaResources(model, requiredTokens, freemem(), totalmem())
