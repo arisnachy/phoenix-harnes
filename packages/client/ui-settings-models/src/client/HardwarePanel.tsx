@@ -73,9 +73,9 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
           <dl className={styles.hardwareFacts}>
             <div><dt>{t('hardwareCpu')}</dt><dd>{hardware.cpuModel ?? unknown}</dd></div>
             <div><dt>{t('hardwareCores')}</dt><dd>{hardware.logicalCores} / {hardware.availableParallelism}</dd></div>
-            <div><dt>{t('hardwareRam')}</dt><dd>{bytes(hardware.freeRamBytes)} / {bytes(hardware.totalRamBytes)}</dd>{capacityMeter(t('hardwareRam'), hardware.freeRamBytes, hardware.totalRamBytes)}</div>
+            <div><dt>{t('hardwareRam')}</dt><dd>{bytes(hardware.freeRamBytes)} / {bytes(hardware.totalRamBytes)}{capacityMeter(t('hardwareRam'), hardware.freeRamBytes, hardware.totalRamBytes)}</dd></div>
             <div><dt>{t('hardwareGpu')}</dt><dd>{hardware.gpuNames?.join(', ') || unknown}</dd></div>
-            <div><dt>{t('hardwareDisk')}</dt><dd>{bytes(hardware.freeDiskBytes)} / {bytes(hardware.fixedDiskBytes)}</dd>{capacityMeter(t('hardwareDisk'), hardware.freeDiskBytes, hardware.fixedDiskBytes)}</div>
+            <div><dt>{t('hardwareDisk')}</dt><dd>{bytes(hardware.freeDiskBytes)} / {bytes(hardware.fixedDiskBytes)}{capacityMeter(t('hardwareDisk'), hardware.freeDiskBytes, hardware.fixedDiskBytes)}</dd></div>
             <div><dt>{t('hardwareHost')}</dt><dd>{hardware.platform} · {hardware.architecture}</dd></div>
             <div><dt>{t('hardwareTime')}</dt><dd>{new Date(hardware.observedAt).toLocaleString()}</dd></div>
           </dl>
@@ -88,8 +88,7 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
             {hardware.nvidiaGpus.map(gpu => (
               <div key={gpu.index}>
                 <dt>NVIDIA GPU {gpu.index} · {t('hardwareFreeTotal')}</dt>
-                <dd>{bytes(gpu.freeVramBytes)} / {bytes(gpu.totalVramBytes)}</dd>
-                {capacityMeter(`NVIDIA GPU ${gpu.index} · ${t('hardwareFreeTotal')}`, gpu.freeVramBytes, gpu.totalVramBytes)}
+                <dd>{bytes(gpu.freeVramBytes)} / {bytes(gpu.totalVramBytes)}{capacityMeter(`NVIDIA GPU ${gpu.index} · ${t('hardwareFreeTotal')}`, gpu.freeVramBytes, gpu.totalVramBytes)}</dd>
               </div>
             ))}
           </dl>
@@ -188,9 +187,9 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
             : calibration?.stopReason === 'native' ? t('hardwareNativeConstraint') : t('hardwareNoDiagnosis')}</p>
         <p className={styles.muted}>{t('hardwareLimits')}</p>
         <div className={styles.hardwareActions}>
-        <button type="button" className={styles.secondary} onClick={() => { openSettings('models-local') }}>{t('hardwareModelSettings')}</button>
-        <button type="button" className={styles.secondary} onClick={() => { openSettings('models') }}>{t('intelCloudSettings')}</button>
-        <button type="button" className={styles.secondary} onClick={() => { openSettings('telemetry') }}>{t('intelTelemetry')}</button>
+          <button type="button" className={styles.secondary} onClick={() => { openSettings('models-local') }}>{t('hardwareModelSettings')}</button>
+          <button type="button" className={styles.secondary} onClick={() => { openSettings('models') }}>{t('intelCloudSettings')}</button>
+          <button type="button" className={styles.secondary} onClick={() => { openSettings('telemetry') }}>{t('intelTelemetry')}</button>
         </div>
       </section>
     </section>
