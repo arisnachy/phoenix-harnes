@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { createAssistantMessage, createUserMessage } from '@phoenix-ai/dsh-llm'
-import { tokenInputInventory } from '../src/token-audit.ts'
+import { largestSectionSizes, tokenInputInventory } from '../src/token-audit.ts'
 
 describe('privacy-safe token input audit', () => {
+  it('ranks and bounds instruction contributors without storing their text', () => {
+    const sections = Array.from({ length: 10 }, (_, i) => ({ name: 'tool:fixture-' + String(i), text: 'private'.repeat(i + 1) }))
+    const sizes = largestSectionSizes([...sections, { name: 'invalid name', text: 'private'.repeat(100) }])
+    expect(sizes.split(';')).toHaveLength(8)
+    expect(sizes.split(';')[0]).toBe('tool:fixture-9=70')
+    expect(sizes).not.toContain('private')
+    expect(sizes).not.toContain('invalid')
+  })
   it('separates model content from duplicated runtime snapshot provenance', () => {
     const text = 'Private observation '.repeat(1000)
     const snapshot = createUserMessage({
