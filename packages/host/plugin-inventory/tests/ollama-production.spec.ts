@@ -11,7 +11,7 @@ describe('production Ollama acceleration environment', () => {
       OLLAMA_NUM_PARALLEL: '1', OLLAMA_MAX_LOADED_MODELS: '1',
       OLLAMA_KEEP_ALIVE: '10m', OLLAMA_MAX_QUEUE: '32', OLLAMA_GPU_OVERHEAD: String(GiB),
     })
-    expect(env['OLLAMA_KV_CACHE_TYPE']).toBeUndefined()
+    expect(env['OLLAMA_KV_CACHE_TYPE']).toBe('q8_0')
     expect(env['OLLAMA_VULKAN']).toBeUndefined()
   })
 
@@ -20,6 +20,13 @@ describe('production Ollama acceleration environment', () => {
       OLLAMA_MAX_LOADED_MODELS: '2', OLLAMA_KEEP_ALIVE: '30m',
     })
     expect(productionOllamaEnvironment({}, 48 * GiB, 3 * GiB)['OLLAMA_MAX_LOADED_MODELS']).toBe('1')
+  })
+
+  it('chooses native precision with sufficient RAM and does not auto-quantize without Flash Attention', () => {
+    expect(productionOllamaEnvironment({}, 48 * GiB, 20 * GiB)['OLLAMA_KV_CACHE_TYPE']).toBeUndefined()
+    expect(productionOllamaEnvironment({}, 48 * GiB, 3 * GiB)['OLLAMA_KV_CACHE_TYPE']).toBe('q8_0')
+    expect(productionOllamaEnvironment({ OLLAMA_FLASH_ATTENTION: '0' }, 16 * GiB, 5 * GiB)['OLLAMA_KV_CACHE_TYPE']).toBeUndefined()
+    expect(productionOllamaEnvironment({}, 16 * GiB, 20 * GiB)['OLLAMA_KV_CACHE_TYPE']).toBeUndefined()
   })
 
   it('supports all native KV profiles without overriding explicit settings or mutating the parent', () => {
