@@ -19,6 +19,23 @@ const METRICS = [
   'messageCount', 'toolCount', 'approximateInputTokens',
 ] as const
 const USAGE = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens'] as const
+const PERFORMANCE = ['turn', 'step', 'contextWindow', 'residentContextWindow',
+  'requestBuildMs', 'firstChunkMs', 'firstTextMs', 'streamMs'] as const
+
+function performanceFields(input: Record<string, unknown>): Record<string, number | string> {
+  const fields: Record<string, number | string> = {}
+  for (const key of PERFORMANCE) {
+    const value = input[key]
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) fields[key] = value
+  }
+  if (input.streamOutcome === 'completed' || input.streamOutcome === 'error' || input.streamOutcome === 'aborted') {
+    fields.streamOutcome = input.streamOutcome
+  }
+  if (typeof input.failureCode === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/u.test(input.failureCode)) {
+    fields.failureCode = input.failureCode
+  }
+  return fields
+}
 
 type InputPayload = TokenTelemetryRecord & { readonly id: string }
 
@@ -39,6 +56,7 @@ function parseInput(raw: unknown): InputPayload | undefined {
   const metrics = Object.fromEntries(METRICS.map(key => [key, count(input[key])]))
   return {
     ...metrics,
+    ...performanceFields(input),
     ...input.reusedSystemPrefixChars === undefined ? {}
       : { reusedSystemPrefixChars: count(input.reusedSystemPrefixChars) },
     id: input.id,
@@ -170,6 +188,7 @@ export class TokenTelemetryCollector {
         (event as unknown as Record<string, unknown>)[field] = count(usage[field])
       }
     }
+    Object.assign(event, performanceFields(usage))
     this.schedule()
   }
 
