@@ -61,7 +61,7 @@ export function SidebarRoot({
   useEffect(() => {
     const open = (event: Event): void => { setCompanionTasks((event as CustomEvent<unknown>).detail !== 'general'); setTasksOpen(true) }
     window.addEventListener('phoenix:open-task-center', open)
-    return () => window.removeEventListener('phoenix:open-task-center', open)
+    return () => { window.removeEventListener('phoenix:open-task-center', open) }
   }, [])
   const [nativeMenu,setNativeMenu]=useState(()=>readNativeMenu(window.localStorage))
   const [nativeRecovery,setNativeRecovery]=useState<NativeRecovery['status']>('healthy')
@@ -122,7 +122,7 @@ export function SidebarRoot({
       })
     }
     window.addEventListener('phoenix:adaptive-workspace-state', onState)
-    return () => window.removeEventListener('phoenix:adaptive-workspace-state', onState)
+    return () => { window.removeEventListener('phoenix:adaptive-workspace-state', onState) }
   }, [])
   const navigateAdaptive = (app: string, role = adaptive.role, section = 'overview'): void => {
     window.dispatchEvent(new CustomEvent('phoenix:adaptive-workspace', { detail: { app, role, section } }))
@@ -310,7 +310,7 @@ export function SidebarRoot({
       {/* Healthia replaces only the contextual menu; core actions remain in General. */}
       {adaptive.app !== 'general' ? (
         <nav className={clsx(css.primaryNavigation, css.healthiaNavigation)} aria-label="Navegación Healthia">
-          <button type="button" className={css.navLink} onClick={() => navigateAdaptive('general')} aria-label="Volver a PHOENIX General" title={!wide ? 'PHOENIX General' : undefined}>
+          <button type="button" className={css.navLink} onClick={() => { navigateAdaptive('general') }} aria-label="Volver a PHOENIX General" title={!wide ? 'PHOENIX General' : undefined}>
             <IconPanelLeftOutline16 size={19} />{wide && <span>PHOENIX · General</span>}
           </button>
           {navigationItems.map(item => {
@@ -320,7 +320,7 @@ export function SidebarRoot({
                 data-navigation-icon={icon}
                 aria-current={item.id === adaptive.section ? 'page' : undefined}
                 aria-label={item.label} title={!wide ? item.label : undefined}
-                onClick={() => navigateAdaptive(adaptive.app, adaptive.role, item.id)}>
+                onClick={() => { navigateAdaptive(adaptive.app, adaptive.role, item.id) }}>
                 <PhoenixUiIcon name={icon} size={19} tone="neutral" label={item.label} />
                 {wide && <span>{item.label}</span>}
               </button>
@@ -332,7 +332,7 @@ export function SidebarRoot({
         {nativeMenu.entries.map(entry=>{
           const title=entry.label??nativeLabel(entry.target)
           return <button key={entry.id} type="button" className={css.navLink} aria-label={title} title={wide?undefined:title}
-            onClick={()=>navigateNative(entry.target)} data-native-menu-id={entry.id} data-native-target={entry.target}>
+            onClick={() => { navigateNative(entry.target) }} data-native-menu-id={entry.id} data-native-target={entry.target}>
             {entry.target==='home'?<svg viewBox="0 0 24 24" width={wide?19:18} height={wide?19:18} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg>
               :entry.target==='tasks'?<svg viewBox="0 0 24 24" width={wide?19:18} height={wide?19:18} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
               :entry.target==='connectors'?<IconPlugOutline16 size={wide?19:18}/>
@@ -355,7 +355,7 @@ export function SidebarRoot({
         </button>
         {wide&&nativeRecovery!=='healthy'&&<div className={css.iconEditor} role="status">
           <small>{nativeRecovery==='restored'?'PHOENIX restauró el último menú válido.':nativeRecovery==='defaulted'?'PHOENIX recuperó la navegación básica. No se encontró una revisión válida.':'PHOENIX no pudo reparar el almacenamiento; mantiene una vista segura.'}</small>
-          <button type="button" className={css.iconCustomize} onClick={()=>setNativeRecovery('healthy')}>Cerrar aviso</button>
+          <button type="button" className={css.iconCustomize} onClick={() => { setNativeRecovery('healthy') }}>Cerrar aviso</button>
         </div>}
       </nav>
       )}
@@ -367,8 +367,8 @@ export function SidebarRoot({
           <div className={css.healthiaRegion}>
             {wide && <><strong>{adaptive.app === 'healthia' ? 'PERFIL HEALTHIA' : (adaptive.title ?? 'APP ADAPTATIVA')}</strong>
               {adaptive.app === 'healthia' && <div className={css.healthiaRoles}>
-                <button type="button" aria-pressed={adaptive.role === 'doctor'} onClick={() => navigateAdaptive('healthia', 'doctor')}>Médico</button>
-                <button type="button" aria-pressed={adaptive.role === 'patient'} onClick={() => navigateAdaptive('healthia', 'patient')}>Paciente</button>
+                <button type="button" aria-pressed={adaptive.role === 'doctor'} onClick={() => { navigateAdaptive('healthia', 'doctor') }}>Médico</button>
+                <button type="button" aria-pressed={adaptive.role === 'patient'} onClick={() => { navigateAdaptive('healthia', 'patient') }}>Paciente</button>
               </div>}
               <p>{adaptive.app === 'healthia' ? 'Chat con Kira disponible. Los datos clínicos se manejan en el servicio protegido.' : 'Vista temporal de la aplicación. No tiene conectores ni almacenamiento habilitados.'}</p>
               <button type="button" className={css.iconCustomize} aria-pressed={customizeIcons}
@@ -382,7 +382,7 @@ export function SidebarRoot({
                       <span>{item.label}</span>
                       <select aria-label={`Icono de ${item.label}`}
                         value={iconOverrides[phoenixNavigationIconScope(adaptive.app, adaptive.role, item.id)] ?? 'auto'}
-                        onChange={event => setSectionIcon(item.id, event.target.value)}>
+                        onChange={event => { setSectionIcon(item.id, event.target.value) }}>
                         <option value="auto">Automático</option>
                         {PHOENIX_NAVIGATION_ICON_CHOICES.map(choice => (
                           <option key={choice.name} value={choice.name}>{choice.label}</option>
@@ -408,13 +408,13 @@ export function SidebarRoot({
             {wide && livingPresence.enabled && livingPresence.notice !== 'ready' && (
               <span className={css.livingNotice} role="status">
                 {livingPresence.notice === 'workspace-compacted'
-                  ? 'Liberé ' + livingPresence.recoveredPixels + ' px para trabajar. Puedes expandir el lateral.'
+                  ? 'Liberé ' + String(livingPresence.recoveredPixels) + ' px para trabajar. Puedes expandir el lateral.'
                   : livingPresence.notice === 'christmas' ? '¡Felices fiestas! Preparé una decoración para nuestro espacio.' : ''}
               </span>
             )}
             {!wide && livingPresence.compacted && <span className={css.livingRailNote} role="status"
-              aria-label={'Lateral compactado: ' + livingPresence.recoveredPixels + ' px recuperados'}
-              title={'Liberé ' + livingPresence.recoveredPixels + ' px. Expande el lateral cuando quieras.'}>↔</span>}
+              aria-label={'Lateral compactado: ' + String(livingPresence.recoveredPixels) + ' px recuperados'}
+              title={'Liberé ' + String(livingPresence.recoveredPixels) + ' px. Expande el lateral cuando quieras.'}>↔</span>}
           </div>
         )}
         <div className={css.footerActions}>

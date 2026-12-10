@@ -32,13 +32,13 @@ describe('isolated Windows Include plugin tsdown entry recovery', () => {
 
   it('forces Include re-emission in the current isolated runtime before tsdown', () => {
     const files = new Set([includeSource, includeTypes, tsc])
-    const spawn = vi.fn((_node: string, _args: string[], _options: object) => {
+    const spawn = vi.fn((_node: string, _args: readonly string[], _options: object) => {
       files.add(includeJs)
       return { status: 0 }
     })
     expect(ensureIncludeTsdownEntries(root, {
       exists: path => files.has(path),
-      spawn: spawn as never,
+      spawn,
       node: 'node.exe',
       log: () => {},
     })).toEqual({ repaired: true, missing: ['lib/types/index.js'] })
@@ -48,9 +48,9 @@ describe('isolated Windows Include plugin tsdown entry recovery', () => {
 
   it('does not rebuild a complete Include package', () => {
     const files = new Set([includeSource, includeJs, includeTypes])
-    const spawn = vi.fn()
+    const spawn = vi.fn(() => ({ status: 0 }))
     expect(ensureIncludeTsdownEntries(root, {
-      exists: path => files.has(path), spawn: spawn as never,
+      exists: path => files.has(path), spawn,
     })).toEqual({ repaired: false, missing: [] })
     expect(spawn).not.toHaveBeenCalled()
   })
@@ -59,7 +59,7 @@ describe('isolated Windows Include plugin tsdown entry recovery', () => {
     const files = new Set([includeSource, includeTypes, tsc])
     expect(() => ensureIncludeTsdownEntries(root, {
       exists: path => files.has(path),
-      spawn: (() => ({ status: 0 })) as never,
+      spawn: () => ({ status: 0 }),
       log: () => {},
     })).toThrow('include entry repair did not emit: lib/types/index.js')
   })
@@ -95,13 +95,13 @@ describe('isolated Windows CLI bin entry recovery', () => {
 
   it('re-emits only the CLI project with isolated build metadata and no dependency graph force', () => {
     const files = new Set([binSource, binTypes, tsc])
-    const spawn = vi.fn((_node: string, _args: string[], _options: object) => {
+    const spawn = vi.fn((_node: string, _args: readonly string[], _options: object) => {
       files.add(binJs)
       return { status: 0 }
     })
     const log = vi.fn()
     expect(ensureCliTsdownEntries(root, {
-      exists: path => files.has(path), spawn: spawn as never,
+      exists: path => files.has(path), spawn,
       node: 'node.exe', log,
     })).toEqual({ repaired: true, missing: ['lib/types/bin.js'] })
     expect(spawn).toHaveBeenCalledWith(
@@ -115,9 +115,9 @@ describe('isolated Windows CLI bin entry recovery', () => {
 
   it('skips recompilation when CLI JS and declarations are present', () => {
     const files = new Set([binSource, binJs, binTypes])
-    const spawn = vi.fn()
+    const spawn = vi.fn(() => ({ status: 0 }))
     expect(ensureCliTsdownEntries(root, {
-      exists: path => files.has(path), spawn: spawn as never,
+      exists: path => files.has(path), spawn,
     })).toEqual({ repaired: false, missing: [] })
     expect(spawn).not.toHaveBeenCalled()
   })
@@ -126,7 +126,7 @@ describe('isolated Windows CLI bin entry recovery', () => {
     const files = new Set([binSource, binTypes, tsc])
     expect(() => ensureCliTsdownEntries(root, {
       exists: path => files.has(path),
-      spawn: (() => ({ status: 0 })) as never,
+      spawn: () => ({ status: 0 }),
       log: () => {},
     })).toThrow('CLI entry repair did not emit: lib/types/bin.js')
   })
@@ -153,10 +153,10 @@ describe('isolated Windows Cordis tsdown entry recovery', () => {
   it('accepts complete compiled entries without rebuilding or touching Codex or a live runtime', () => {
     const files = new Set([source('index'), entry('index', '.js'), entry('index', '.d.ts')])
     expect(missingCordisTsdownEntries(root, path => files.has(path))).toEqual([])
-    const spawn = vi.fn()
+    const spawn = vi.fn(() => ({ status: 0 }))
     expect(ensureCordisTsdownEntries(root, {
       exists: path => files.has(path),
-      spawn: spawn as never,
+      spawn,
     })).toEqual({ repaired: false, missing: [] })
     expect(spawn).not.toHaveBeenCalled()
   })
@@ -166,14 +166,14 @@ describe('isolated Windows Cordis tsdown entry recovery', () => {
       source('index'), entry('index', '.d.ts'), tsc,
       resolve(vendor, 'tsconfig.tsbuildinfo'),
     ])
-    const spawn = vi.fn((_node: string, _args: string[], _options: object) => {
+    const spawn = vi.fn((_node: string, _args: readonly string[], _options: object) => {
       files.add(entry('index', '.js'))
       return { status: 0 }
     })
     const log = vi.fn()
     expect(ensureCordisTsdownEntries(root, {
       exists: path => files.has(path),
-      spawn: spawn as never,
+      spawn,
       node: 'node.exe',
       environment: { PHOENIX_BUILD_PROCESS: '1' },
       log,
@@ -202,7 +202,7 @@ describe('isolated Windows Cordis tsdown entry recovery', () => {
     const spawn = vi.fn(() => ({ status: 0 }))
     expect(() => ensureCordisTsdownEntries(root, {
       exists: path => files.has(path),
-      spawn: spawn as never,
+      spawn,
       log: () => {},
     })).toThrow('did not emit: lib/types/index.js')
     expect(spawn).toHaveBeenCalledOnce()
@@ -212,7 +212,7 @@ describe('isolated Windows Cordis tsdown entry recovery', () => {
     const files = new Set([source('index'), tsc])
     expect(() => ensureCordisTsdownEntries(root, {
       exists: path => files.has(path),
-      spawn: (() => ({ status: 2 })) as never,
+      spawn: () => ({ status: 2 }),
       log: () => {},
     })).toThrow('entry repair exited with 2')
   })

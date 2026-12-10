@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { LocalContextNegotiation, LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel } from './catalog.js'
+import { refreshOllamaHardware, ollamaHardwareOptions, noteOllamaServerFailure } from './resource-plan.js'
 import { describeLocalContextPolicy } from './virtual-context.js'
 import { analyzeLocalDocument, parseLocalDocument } from './virtual-document.js'
 import { VirtualMemoryGovernor } from './virtual-memory-governor.ts'
@@ -184,6 +185,7 @@ async function forward(
   let backendName = 'motor local'
   const queue = options.admission ?? localInferenceAdmission
   const clientClosed = new AbortController()
+  const upstreamCleanup = new AbortController()
   const onClientClose = (): void => { clientClosed.abort() }
   response.once('close', onClientClose)
   try {
@@ -484,6 +486,8 @@ async function forward(
       if (!clientClosed.signal.aborted) jsonResponse(response, 200, measurement)
       return
     }
+    if (isOllama) await refreshOllamaHardware()
+    clientClosed.signal.throwIfAborted()
     // Native Ollama /api/chat is the authoritative way to disable Qwen
     // reasoning. Its /v1 compatibility route has produced 64/64 hidden
     // reasoning tokens with an empty visible answer on some Ollama versions.
@@ -520,7 +524,7 @@ async function forward(
     markActivity()
     const deadline = AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)
     const signal = AbortSignal.any([
-      clientClosed.signal, deadline,
+      clientClosed.signal, deadline, upstreamCleanup.signal,
       ...(idleMs === undefined ? [] : [streamIdle.signal]),
     ])
     const started = Date.now()
@@ -536,14 +540,19 @@ async function forward(
     })
     markActivity()
     if (nativeChat !== undefined) {
-      await relayNativeOllamaChat(upstream, response, nativeChat, async payload => fetch(
-        new URL('/api/chat', backendBaseUrl), {
+      const device = ollamaHardwareOptions()
+      noteOllamaServerFailure(upstream.status, device)
+      await relayNativeOllamaChat(upstream, response, nativeChat, async payload => {
+        const followUpDevice = ollamaHardwareOptions()
+        const followUp = await fetch(new URL('/api/chat', backendBaseUrl), {
           method: 'POST',
           headers: requestHeaders(request),
-          body: JSON.stringify(payload),
+          body: JSON.stringify({ ...payload, options: { ...payload['options'] as Record<string, unknown>, ...followUpDevice } }),
           signal,
-        },
-      ), markActivity, nativeStartedAt)
+        })
+        noteOllamaServerFailure(followUp.status, followUpDevice)
+        return followUp
+      }, markActivity, nativeStartedAt)
       return
     }
     response.statusCode = upstream.status
@@ -597,6 +606,7 @@ async function forward(
       },
     }))
   } finally {
+    upstreamCleanup.abort()
     response.off('close', onClientClose)
     clearIdleTimer?.()
     releaseInference?.()

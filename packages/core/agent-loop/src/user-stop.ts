@@ -20,12 +20,19 @@ export function isExplicitUserStop(message: UserMessage): boolean {
     .replace(/(?:[,\s]+(?:por favor|please|ya|ahora))+$/u, '')
     .replace(/[,;:\s]+$/u, '').trim()
 
-  const bare = /^(?:det[eé]n(?:te|lo|la|los|las)?|detener(?:te|lo|la|los|las)?|para(?:lo|la|los|las)?|parar(?:lo|la)?|p[aá]rate|cancela(?:r|lo|la|los|las)?|interrumpe|interrumpir|stop(?: it)?|cancel(?: it)?|basta)$/u
-  if (bare.test(command)) return true
+  const bareStop = /^(?:det[eé]n(?:te|lo|la|los|las)?|detener(?:te|lo|la|los|las)?|para(?:lo|la|los|las)?|parar(?:lo|la)?|p[aá]rate)$/u
+  const bareCancel = /^(?:cancela(?:r|lo|la|los|las)?|interrumpe|interrumpir|stop(?: it)?|cancel(?: it)?|basta)$/u
+  if (bareStop.test(command) || bareCancel.test(command)) return true
   const requested = command.match(/^(?:det[eé]n|detener|para|parar|cancela|cancelar|interrumpe|interrumpir|stop|cancel)\s+/u)
   if (requested !== null) {
     const target = command.slice(requested[0].length)
-    return /^(?:(?:la|esta|esa|mi)\s+(?:prueba|tarea|ejecuci[oó]n|revisi[oó]n|automatizaci[oó]n|b[uú]squeda|investigaci[oó]n|actividad|misi[oó]n|sesi[oó]n)|(?:el|este|ese)\s+(?:formulario|proceso|trabajo|harness|agente|equipo|intento)|lo que (?:est[aá]s|estoy)\s+(?:haciendo|ejecutando)|todo|esto|aqu[ií]|everything|(?:the|this|that)\s+(?:test|task|run|process|work|form|execution))$/u.test(target)
+    const feminine = /^(?:la|esta|esa|mi)\s+(?:prueba|tarea|ejecuci[oó]n|revisi[oó]n|automatizaci[oó]n|b[uú]squeda)$/u
+    const activity = /^(?:la|esta|esa|mi)\s+(?:investigaci[oó]n|actividad|misi[oó]n|sesi[oó]n)$/u
+    const masculine = /^(?:el|este|ese)\s+(?:formulario|proceso|trabajo|harness|agente|equipo|intento)$/u
+    const current = /^(?:lo que (?:est[aá]s|estoy)\s+(?:haciendo|ejecutando)|todo|esto|aqu[ií]|everything)$/u
+    const english = /^(?:the|this|that)\s+(?:test|task|run|process|work|form|execution)$/u
+    return feminine.test(target) || activity.test(target) || masculine.test(target) || current.test(target) || english.test(target)
   }
-  return /^(?:no (?:sigas|contin[uú]es|continues|hagas nada m[aá]s)|deja de (?:trabajar|ejecutar|hacer la prueba|hacer eso)|do not continue|don't continue)$/u.test(command)
+  return /^(?:no (?:sigas|contin[uú]es|continues|hagas nada m[aá]s)|do not continue|don't continue)$/u.test(command)
+    || /^deja de (?:trabajar|ejecutar|hacer la prueba|hacer eso)$/u.test(command)
 }
