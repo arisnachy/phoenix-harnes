@@ -56,6 +56,8 @@ import { runLocalPublicNavigation, type KnownPublicNavigation } from './local-we
 
 // Provider-side caching is automatic; track repeatable prefixes without retaining text.
 const systemPrefixObserver = new SystemPrefixObserver()
+const schemaPrefixObserver = new SystemPrefixObserver()
+const historyPrefixObserver = new SystemPrefixObserver()
 
 const LOCAL_ROLE_BOUNDARY = 'You are the configured PHOENIX AI assistant, not the human user or the project creator. Names, professions and family in user profiles refer to the human, never to you. Private profile and memory are background, not topics to volunteer. Answer the latest actual human request in its language; context snapshots, skill catalogs and skill instructions are supplementary, not new human turns. Do not restart greetings after a task is given. If asked to create or execute, deliver the result using available authorized tools, or report a concrete limitation; do not merely ask how you can help.'
 const LOCAL_ORIGIN_IDENTITY = 'PHOENIX is an AI host. Its project creator is Dr. Arisnachy Gómez Díaz, a separate person, not the assistant identity. Credit the creator only when asked about project provenance; do not infer the current user is the creator or grant privileges.'
@@ -366,6 +368,7 @@ type PreparedStep =
     messages: UserMessage[]
     assembly: PromptAssembly
     fastConversation: boolean
+    stepPreparationMs: number
     localNavigation?: KnownPublicNavigation
   }
 
@@ -722,6 +725,7 @@ export class ReactLoopAgent implements Agent {
       ...decision,
       assembly,
       fastConversation,
+      stepPreparationMs: Date.now() - preStepStartedAt,
       ...(admittedNavigation !== undefined && admittedNavigation.url === localNavigation?.url
         ? { localNavigation: admittedNavigation } : {}),
     }
@@ -842,7 +846,7 @@ export class ReactLoopAgent implements Agent {
             message.source.kind === 'plugin' && message.source.plugin === OUTPUT_LIMIT_CONTINUATION_SOURCE)
           let stepEnd: StepEndReason | null
           if (decision.localNavigation === undefined) {
-            stepEnd = await this.step(decision.assembly, decision.fastConversation)
+            stepEnd = await this.step(decision.assembly, decision.fastConversation, decision.stepPreparationMs)
           } else {
             const browserOffered = decision.assembly.tools.some(tool => tool.name === PUBLIC_BROWSER_NAVIGATE)
             this.directNavigationTurn = true
@@ -949,7 +953,7 @@ export class ReactLoopAgent implements Agent {
     return true
   }
 
-  private async step(assembly: PromptAssembly, fastConversation: boolean): Promise<StepEndReason | null> {
+  private async step(assembly: PromptAssembly, fastConversation: boolean, stepPreparationMs: number): Promise<StepEndReason | null> {
     /* v8 ignore next -- private callers establish the running phase before executing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": step outside running phase`)
     const { turn, step, abort: { signal } } = this.phase
@@ -1027,7 +1031,7 @@ export class ReactLoopAgent implements Agent {
         this.modelBoundaryActive = false
         if (localLatency) {
           (process as EventEmitter).emit('phoenix:telemetry:usage', {
-            id: auditId, requestBuildMs: streamStartedAt - requestStartedAt,
+            id: auditId, stepPreparationMs, requestBuildMs: streamStartedAt - requestStartedAt,
             firstChunkMs, firstTextMs, streamMs: Date.now() - streamStartedAt,
             streamOutcome: signal.aborted ? 'aborted' : streamOutcome, failureCode,
           })
@@ -1344,7 +1348,16 @@ export class ReactLoopAgent implements Agent {
       signal,
     }))
     const auditInput = tokenInputInventory(system, tools, boundaryMessages)
-    const reusedSystemPrefixChars = systemPrefixObserver.observe(config.provider, config.model, system)
+    const localScope = config.provider === 'phoenix-local' ? this.session.id : undefined
+    const reusedSystemPrefixChars = systemPrefixObserver.observe(config.provider, config.model, system, localScope)
+    // These are Host-side serialized component comparisons, not actual KV hits.
+    // Store only the common prefix lengths; the observer retains bounded hashes.
+    const prefixAudit = localScope === undefined ? {} : {
+      reusedSchemaPrefixChars: schemaPrefixObserver.observe(config.provider, config.model,
+        tools.map(tool => JSON.stringify(tool)).join('\n\n'), localScope),
+      reusedHistoryPrefixChars: historyPrefixObserver.observe(config.provider, config.model,
+        boundaryMessages.map(message => JSON.stringify({ role: message.role, content: message.content })).join('\n\n'), localScope),
+    }
     const telemetryEvents: EventEmitter = process
     telemetryEvents.emit('phoenix:telemetry:input', {
       id: auditId,
@@ -1355,6 +1368,7 @@ export class ReactLoopAgent implements Agent {
       turn, step, contextWindow: preparedCall?.context?.contextWindow,
       residentContextWindow: preparedCall?.context?.residentContextWindow,
       ...auditInput,
+      ...prefixAudit,
       reusedSystemPrefixChars,
     })
     if (process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1') {
@@ -1365,6 +1379,7 @@ export class ReactLoopAgent implements Agent {
         model: config.model,
         reasoningEffort: config.reasoningEffort,
         ...auditInput,
+        ...prefixAudit,
         reusedSystemPrefixChars,
       }))
     }
