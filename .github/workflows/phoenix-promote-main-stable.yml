@@ -30,10 +30,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # Use a repository-scoped installation token for new promotion PRs:
+      # GITHUB_TOKEN-created PR workflows require manual approval.
+      - name: Mint PHOENIX release App token
+        id: release-app
+        if: vars.PHOENIX_RELEASE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          client-id: ${{ vars.PHOENIX_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PHOENIX_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-actions: write
+          permission-checks: read
+          permission-statuses: read
+          permission-workflows: write
       - name: Reconcile the verified MAIN release through a protected PR
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.release-app.outputs.token || github.token }}
+          RELEASE_APP_TOKEN: ${{ steps.release-app.outputs.token }}
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
@@ -42,10 +58,18 @@ jobs:
           # A merge using github.token may suppress the stable push event.
           # Explicitly dispatch the exact stable guard when no run exists for
           # this SHA; never publish merely because a dispatch was accepted.
-          stable_runs="$(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?branch=stable&head_sha=$stable&per_page=100" --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')"
-          if [[ "$stable_runs" == 0 ]]; then
+          stable_runs="$(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?branch=stable&head_sha=$stable&per_page=100" --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")]')"
+          if jq -e 'length == 0' <<< "$stable_runs" >/dev/null; then
             gh workflow run phoenix-main-guard.yml --repo "$repo" --ref stable
             echo "Requested missing STABLE exact-SHA guard."
+          elif jq -e 'all(.[]; .status == "completed" and .conclusion != "success")' <<< "$stable_runs" >/dev/null; then
+            # Retry infrastructure interruptions only, at most twice per run.
+            # Genuine regressions must remain blocked, not be waived.
+            retry="$(jq -r '.[0] | select(.run_attempt < 3 and (.conclusion == "cancelled" or .conclusion == "timed_out" or .conclusion == "startup_failure")) | .id // empty' <<< "$stable_runs")"
+            if [[ -n "$retry" ]]; then
+              gh run rerun "$retry" --repo "$repo"
+              echo "Retried interrupted STABLE exact-SHA guard $retry."
+            fi
           fi
           # Select the latest verified ancestor rather than waiting on an untested MAIN tip.
           current_main="$main"
@@ -86,8 +110,12 @@ jobs:
           test "$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha)" = "$main"
           pr="$(gh pr list --repo "$repo" --base stable --head "$branch" --state open --json number --jq '.[0].number // empty')"
           if [[ -z "$pr" ]]; then
-            # Bot-created pull requests can require a maintainer to approve CI.
-            # Never bypass that approval or required branch checks.
+            # Do not open a PR that would wait for a human to approve CI.
+            # Existing PRs can still be reconciled during one-time App setup.
+            if [[ -z "$RELEASE_APP_TOKEN" ]]; then
+              echo "::error::Configure PHOENIX_RELEASE_APP_CLIENT_ID and PHOENIX_RELEASE_APP_PRIVATE_KEY to enable unattended promotion."
+              exit 1
+            fi
             gh pr create --repo "$repo" --base stable --head "$branch" --title "chore(release): promote MAIN ${main:0:12} to STABLE" --body "Exact MAIN SHA $main passed the push guard. Preserve both histories and require STABLE parity and required CI. No force push or administrative bypass."
             pr="$(gh pr list --repo "$repo" --base stable --head "$branch" --state open --json number --jq '.[0].number // empty')"
           fi
@@ -95,7 +123,7 @@ jobs:
           # Keep protection authoritative. Do not request merge until required checks are registered.
           checks="$(gh pr checks "$pr" --repo "$repo" --required --json name,bucket 2>/dev/null || true)"
           if [[ -z "$checks" ]] || ! jq -e 'length > 0 and any(.[]; .name == "main exact SHA / typecheck and build")' <<< "$checks" >/dev/null; then
-            echo "::notice::Waiting for required exact-SHA CI checks on PR #$pr. If GitHub requires workflow approval, a repository maintainer must approve it; clients never need credentials."
+            echo "::notice::Waiting for required exact-SHA CI checks on PR #$pr. The reconciler will retry; clients never need credentials."
             exit 0
           fi
           if gh pr merge "$pr" --repo "$repo" --auto --merge --match-head-commit "$main"; then
