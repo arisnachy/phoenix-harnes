@@ -6,6 +6,8 @@ on:
     types: [completed]
     # MAIN guards never authorize a STABLE release; avoid redundant publication jobs.
     branches: [stable]
+  schedule:
+    - cron: '4,19,34,49 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -19,7 +21,7 @@ concurrency:
 jobs:
   publish:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'stable' &&
@@ -56,6 +58,11 @@ jobs:
           else
             successful="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/phoenix-main-guard.yml/runs?head_sha=$target&status=success&event=push&per_page=100" --jq '.workflow_runs[].head_sha')"
             if ! grep -Fxq "$target" <<< "$successful"; then
+              if [[ "$TRIGGER_EVENT" == "schedule" ]]; then
+                echo "STABLE guard not yet successful; retain last published release."
+                echo "promote=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
               echo "Manual publication requires a successful exact-SHA stable guard." >&2
               exit 1
             fi
