@@ -1110,7 +1110,7 @@ export function WorkspaceBrowser({
   const [cleanupBefore, setCleanupBefore] = useState('')
   const [cleanupAfter, setCleanupAfter] = useState('')
   const [cleanupSelected, setCleanupSelected] = useState<string[]>([])
-  const [cleanupConfirm, setCleanupConfirm] = useState('')
+  const [cleanupConfirmation, setCleanupConfirmation] = useState<SessionId[] | null>(null)
   const [cleanupRunning, setCleanupRunning] = useState(false)
   const [cleanupProgress, setCleanupProgress] = useState<{ done: number; total: number } | null>(null)
   const [cleanupErrors, setCleanupErrors] = useState<string[]>([])
@@ -1118,15 +1118,16 @@ export function WorkspaceBrowser({
   const cleanupCandidates = useMemo(() => cleanupCandidateIds(
     cleanupSessions, cleanupMode, cleanupSelected, cleanupBefore, cleanupAfter,
   ), [cleanupSessions, cleanupMode, cleanupSelected, cleanupBefore, cleanupAfter])
-  const cleanupNeedsToken = cleanupMode === 'all'
   const cleanupCanSubmit = !cleanupRunning && !cleanupFinished && deleteSession !== undefined
     && cleanupCandidates.length > 0
-    && (!cleanupNeedsToken || cleanupConfirm === t('cleanup.confirmToken'))
+  const requestCleanupConfirmation = () => {
+    if (cleanupCanSubmit) setCleanupConfirmation([...cleanupCandidates])
+  }
   const resetCleanupResult = () => {
     setCleanupProgress(null)
     setCleanupErrors([])
     setCleanupFinished(false)
-    setCleanupConfirm('')
+    setCleanupConfirmation(null)
   }
   const closeCleanup = () => {
     if (cleanupRunning) return
@@ -1134,8 +1135,9 @@ export function WorkspaceBrowser({
     resetCleanupResult()
   }
   const confirmCleanup = () => {
-    if (!cleanupCanSubmit || deleteSession === undefined) return
-    const ids = [...cleanupCandidates]
+    if (cleanupRunning || cleanupFinished || cleanupConfirmation === null || deleteSession === undefined) return
+    const ids = [...cleanupConfirmation]
+    setCleanupConfirmation(null)
     setCleanupRunning(true)
     setCleanupErrors([])
     setCleanupProgress({ done: 0, total: ids.length })
@@ -1519,8 +1521,9 @@ export function WorkspaceBrowser({
         open={cleanupOpen}
         onClose={closeCleanup}
         closeLabel={t('close')}
-        title={t('cleanup.title')}
-        description={t('cleanup.description')}
+        title={cleanupConfirmation === null
+          ? t('cleanup.title') : t('cleanup.confirmTitle', { n: cleanupConfirmation.length })}
+        description={cleanupConfirmation === null ? t('cleanup.description') : t('cleanup.confirmDescription')}
         footer={(
           <>
             <Button variant="outline" disabled={cleanupRunning} onClick={closeCleanup}>
@@ -1530,84 +1533,80 @@ export function WorkspaceBrowser({
               <Button
                 variant="outline"
                 className={css.deleteAction}
-                disabled={!cleanupCanSubmit}
-                onClick={confirmCleanup}
+                disabled={cleanupConfirmation === null ? !cleanupCanSubmit : cleanupRunning || deleteSession === undefined}
+                onClick={cleanupConfirmation === null ? requestCleanupConfirmation : confirmCleanup}
               >
-                {t('cleanup.deleteCount', { n: cleanupCandidates.length })}
+                {t('cleanup.deleteCount', { n: cleanupConfirmation?.length ?? cleanupCandidates.length })}
               </Button>
             )}
           </>
         )}
       >
         <div className={css.cleanupForm}>
-          <label htmlFor="phoenix-cleanup-mode">{t('cleanup.mode')}</label>
-          <select
-            id="phoenix-cleanup-mode" disabled={cleanupRunning}
-            value={cleanupMode}
-            onChange={e => {
-              setCleanupMode(e.target.value as SessionCleanupMode)
-              resetCleanupResult()
-            }}
-          >
-            <option value="selected">{t('cleanup.selected')}</option>
-            <option value="before">{t('cleanup.before')}</option>
-            <option value="between">{t('cleanup.between')}</option>
-            <option value="all">{t('cleanup.all')}</option>
-          </select>
-          {(cleanupMode === 'before' || cleanupMode === 'between') && (
-            <label>
-              {t('cleanup.dateBefore')}
-              <input
-                type="date" disabled={cleanupRunning}
-                value={cleanupBefore}
-                onChange={e => { setCleanupBefore(e.target.value); resetCleanupResult() }}
-              />
-            </label>
-          )}
-          {cleanupMode === 'between' && (
-            <label>
-              {t('cleanup.dateAfter')}
-              <input
-                type="date" disabled={cleanupRunning}
-                value={cleanupAfter}
-                onChange={e => { setCleanupAfter(e.target.value); resetCleanupResult() }}
-              />
-            </label>
-          )}
-          {cleanupMode === 'selected' && (
-            <div className={css.cleanupChoices} role="group" aria-label={t('cleanup.selected')}>
-              {cleanupSessions.ids.map(id => {
-                const item = cleanupSessions.byId[id]
-                if (item === undefined) return null
-                return (
-                  <label key={id} className={css.cleanupChoice}>
-                    <input
-                      type="checkbox" disabled={cleanupRunning}
-                      checked={cleanupSelected.includes(id)}
-                      onChange={e => {
-                        setCleanupSelected(previous => e.target.checked
-                          ? [...previous, id] : previous.filter(value => value !== id))
-                        resetCleanupResult()
-                      }}
-                    />
-                    <span>{item.displayTitle}</span>
-                    {item.running && <small>{t('status.running')}</small>}
-                  </label>
-                )
-              })}
-            </div>
-          )}
-          <p role="status">{t('cleanup.previewCount', { n: cleanupCandidates.length })}</p>
-          <p>{t('cleanup.warning')}</p>
-          {cleanupNeedsToken && !cleanupFinished && (
-            <label>
-              {t('cleanup.typeConfirm', { token: t('cleanup.confirmToken') })}
-              <input
-                type="text" disabled={cleanupRunning}
-                value={cleanupConfirm} autoComplete="off"
-                onChange={e => { setCleanupConfirm(e.target.value) }}
-              />
-            </label>
+          {cleanupConfirmation !== null ? (
+            <p>{t('cleanup.warning')}</p>
+          ) : (
+            <>
+              <label htmlFor="phoenix-cleanup-mode">{t('cleanup.mode')}</label>
+              <select
+                id="phoenix-cleanup-mode" disabled={cleanupRunning}
+                value={cleanupMode}
+                onChange={e => {
+                  setCleanupMode(e.target.value as SessionCleanupMode)
+                  resetCleanupResult()
+                }}
+              >
+                <option value="selected">{t('cleanup.selected')}</option>
+                <option value="before">{t('cleanup.before')}</option>
+                <option value="between">{t('cleanup.between')}</option>
+                <option value="all">{t('cleanup.all')}</option>
+              </select>
+              {(cleanupMode === 'before' || cleanupMode === 'between') && (
+                <label>
+                  {t('cleanup.dateBefore')}
+                  <input
+                    type="date" disabled={cleanupRunning}
+                    value={cleanupBefore}
+                    onChange={e => { setCleanupBefore(e.target.value); resetCleanupResult() }}
+                  />
+                </label>
+              )}
+              {cleanupMode === 'between' && (
+                <label>
+                  {t('cleanup.dateAfter')}
+                  <input
+                    type="date" disabled={cleanupRunning}
+                    value={cleanupAfter}
+                    onChange={e => { setCleanupAfter(e.target.value); resetCleanupResult() }}
+                  />
+                </label>
+              )}
+              {cleanupMode === 'selected' && (
+                <div className={css.cleanupChoices} role="group" aria-label={t('cleanup.selected')}>
+                  {cleanupSessions.ids.map(id => {
+                    const item = cleanupSessions.byId[id]
+                    if (item === undefined) return null
+                    return (
+                      <label key={id} className={css.cleanupChoice}>
+                        <input
+                          type="checkbox" disabled={cleanupRunning}
+                          checked={cleanupSelected.includes(id)}
+                          onChange={e => {
+                            setCleanupSelected(previous => e.target.checked
+                              ? [...previous, id] : previous.filter(value => value !== id))
+                            resetCleanupResult()
+                          }}
+                        />
+                        <span>{item.displayTitle}</span>
+                        {item.running && <small>{t('status.running')}</small>}
+                      </label>
+                    )
+                  })}
+                </div>
+              )}
+              <p role="status">{t('cleanup.previewCount', { n: cleanupCandidates.length })}</p>
+              <p>{t('cleanup.warning')}</p>
+            </>
           )}
           {cleanupProgress !== null && (
             <p role="status">{t('cleanup.progress', cleanupProgress)}</p>
