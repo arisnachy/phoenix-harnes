@@ -32,6 +32,9 @@ describe('CI workflow', () => {
     expect(commands.some(command => command.includes('plugin timing advisories'))).toBe(true)
     expect(commands.some(command => command.includes('PLUGIN_TIMINGS regression detected'))).toBe(false)
     expect(commands).toContain('pnpm run check:ci:windows-blocking')
+    const parity = job.steps.find((step: unknown) => isRecord(step) && step.name === 'Require STABLE promotion parity')
+    expect(parity).toMatchObject({ if: "github.event_name == 'pull_request' && github.base_ref == 'stable'" })
+    expect(commands.some(command => command.includes('head_sha=$PR_HEAD&branch=main&event=push&status=success'))).toBe(true)
   })
 
   it('requires successful exact-SHA CI before stable promotion, including manual dispatch', () => {
@@ -40,6 +43,8 @@ describe('CI workflow', () => {
       throw new TypeError('Stable channel must define a guarded publishing job')
     }
     expect(workflow.on.push).toBeUndefined()
+    expect(workflow.on.schedule).toBeDefined()
+    expect(String(workflow.jobs.publish.if)).toContain("github.event_name == 'schedule'")
     expect(workflow.on.workflow_run).toMatchObject({
       workflows: ['PHOENIX main guard'], types: ['completed'], branches: ['stable'],
     })
@@ -64,6 +69,19 @@ describe('CI workflow', () => {
       expect(job.steps.find((step: unknown) => isRecord(step) && step.name === name))
         .toMatchObject({ if: "steps.target.outputs.promote == 'true'" })
     }
+  })
+
+  it('promotes an immutable verified MAIN ancestor and retries without demanding an advisory check', () => {
+    const workflow = loadWorkflow('.github/workflows/phoenix-promote-main-stable.yml')
+    const job = workflowJob(workflow, 'promote')
+    expect(workflow.on).toHaveProperty('schedule')
+    expect(workflow.on).toHaveProperty('workflow_run')
+    const code = JSON.stringify(job.steps)
+    expect(code).toContain('branch=main&event=push&status=success')
+    expect(code).toContain('compare/$candidate...$current_main')
+    expect(code).toContain('promotion/main-$main')
+    expect(code).toContain('--match-head-commit')
+    expect(code).not.toContain('branch guardian / exact tree parity')
   })
 
   it('isolates every pnpm action setup destination per runner', () => {
