@@ -1204,7 +1204,7 @@ describe('local capability prompt hydration', () => {
         { name: 'custom:approval', text: 'Always require approval for external writes.' },
         { name: 'tool:jobs', text: 'Background-job instructions for execution.' },
         { name: 'phoenix:live-ui-control', text: 'Keep the live UI revision and verify readback.' },
-        { name: 'user-profile:assistant-identity', text: '<phoenix_human_presence>\nAssistant name: Kira\nAssistant gender presentation: feminine\nUser address: none.\nTreat this persisted identity as authoritative.\n' + bulk },
+        { name: 'user-profile:assistant-identity', text: '<phoenix_human_presence>\nAssistant name: Kira\nAssistant gender presentation: feminine\nUser address: none.\nTreat this persisted identity as authoritative.\nIn Spanish self-reference use lista, activa, preparada and contenta.\nRespond naturally without a generic task menu.\n</phoenix_human_presence>' },
         ...['tool:voice', 'tool:research_search', 'tool:health', 'tool:cordis', 'phoenix:3d-intent-router',
           'phoenix:live-artifact-edits', 'hardness:binance-trading-protocol'].map(name => ({ name, text: bulk + name })),
       ],
@@ -1234,6 +1234,32 @@ describe('local capability prompt hydration', () => {
     expect(renderLocalHarnessPrompt({ ...assembly, tools: [...assembly.tools,
       { name: 'research_investigate', description: 'Research a topic', parameters: {} }] }, 'continúa'))
       .toContain(bulk + 'tool:research_search')
+  })
+
+  it('keeps the entire configured identity before optional guidance in compact and resident paths', () => {
+    for (const gender of ['feminine', 'masculine', 'neutral']) {
+      const identity = '<phoenix_human_presence>\nAssistant name: Configured name\nAssistant gender presentation: ' + gender
+        + '\nTreat this persisted identity as authoritative.\nUse configured grammatical self-reference.\n'
+        + 'Keep the authorized name and addressing preference. Preserve natural social dialogue, continuity, humor, privacy and initiative.\n'
+        + 'The final configured personality rule must survive projection.\n</phoenix_human_presence>'
+      const assembly = {
+        sections: [
+          { name: 'harness:identity', text: 'Generic host identity' },
+          { name: 'user-profile:assistant-identity', text: identity },
+          { name: 'tools:sdk', text: 'large optional SDK '.repeat(500) },
+        ],
+        contexts: [], variables: {},
+        tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: {} }],
+      }
+      for (const prompt of [
+        renderLocalHarnessPrompt(assembly, 'hola', true),
+        renderLocalHarnessPrompt(assembly, 'hoy estoy super bien'),
+        renderResidentLocalPrompt(assembly),
+      ]) {
+        expect(prompt).toContain(identity)
+        expect(prompt.indexOf(identity)).toBeLessThan(prompt.indexOf('Generic host identity'))
+      }
+    }
   })
 
   it('keeps the common local instruction prefix stable while refreshing task guidance and permissions', () => {
