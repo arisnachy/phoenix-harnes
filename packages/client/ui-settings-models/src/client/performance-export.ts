@@ -9,7 +9,7 @@ const RECORD_KEYS = [
   'at', 'provider', 'model', 'reasoningEffort', 'turn', 'step', 'contextWindow', 'residentContextWindow',
   'systemChars', 'schemaChars', 'historyChars', 'humanChars', 'assistantChars', 'toolResultChars',
   'runtimeContextChars', 'otherHistoryChars', 'messageCount', 'toolCount', 'approximateInputTokens',
-  'modelHistoryChars', 'modelRuntimeContextChars', 'historyMetadataChars', 'approximateModelInputTokens',
+  'modelHistoryChars', 'modelRuntimeContextChars', 'historyMetadataChars', 'approximateModelInputTokens', 'largestSystemSections',
   'reusedSystemPrefixChars', 'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens',
   'reasoningTokens', 'stepPreparationMs', 'reusedSchemaPrefixChars', 'reusedHistoryPrefixChars',
   'requestBuildMs', 'firstChunkMs', 'firstTextMs', 'streamMs', 'streamOutcome', 'failureCode',
