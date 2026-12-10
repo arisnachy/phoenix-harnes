@@ -140,6 +140,20 @@ export interface TokenTelemetryRecord {
   readonly cacheReadTokens?: number
   readonly cacheWriteTokens?: number
   readonly reasoningTokens?: number
+  /** Turn/step and local runtime timings; absent on older records. */
+  readonly turn?: number
+  readonly step?: number
+  readonly contextWindow?: number
+  readonly residentContextWindow?: number
+  readonly stepPreparationMs?: number
+  readonly reusedSchemaPrefixChars?: number
+  readonly reusedHistoryPrefixChars?: number
+  readonly requestBuildMs?: number
+  readonly firstChunkMs?: number
+  readonly firstTextMs?: number
+  readonly streamMs?: number
+  readonly streamOutcome?: 'completed' | 'error' | 'aborted'
+  readonly failureCode?: string
 }
 
 /** Counters collected locally; percentages of provider quotas are not inferred. */
@@ -172,6 +186,12 @@ export interface LocalTrainingTelemetry {
 export interface TokenTelemetrySnapshot {
   readonly enabled: boolean
   readonly records: readonly TokenTelemetryRecord[]
+  /** Separate native Ollama streaming observations, not inferred request joins. */
+  readonly nativeRequests?: readonly {
+    readonly at: number
+    readonly model: string
+    readonly metrics: Readonly<Record<string, number>>
+  }[]
   /** Durable memory writes, not changes to model weights or proof of quality. */
   readonly learning?: readonly {
     readonly at: number

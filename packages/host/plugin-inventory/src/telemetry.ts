@@ -10,6 +10,7 @@ const DEFAULT_PATH = dshHomePath('telemetry', 'token-usage.json')
 const RECORD_LIMIT = 600
 const TRAINING_PATH = dshHomePath('telemetry', 'local-training.json')
 type LearningSample = NonNullable<TokenTelemetrySnapshot['learning']>[number]
+type NativeSample = NonNullable<TokenTelemetrySnapshot['nativeRequests']>[number]
 type TrainingSample = NonNullable<TokenTelemetrySnapshot['training']>
 const FILE_BYTES_LIMIT = 1_000_000
 const FLUSH_DELAY_MS = 2_000
@@ -19,6 +20,24 @@ const METRICS = [
   'messageCount', 'toolCount', 'approximateInputTokens',
 ] as const
 const USAGE = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens'] as const
+const PERFORMANCE = ['turn', 'step', 'contextWindow', 'residentContextWindow',
+  'stepPreparationMs', 'reusedSchemaPrefixChars', 'reusedHistoryPrefixChars',
+  'requestBuildMs', 'firstChunkMs', 'firstTextMs', 'streamMs'] as const
+
+function performanceFields(input: Record<string, unknown>): Record<string, number | string> {
+  const fields: Record<string, number | string> = {}
+  for (const key of PERFORMANCE) {
+    const value = input[key]
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) fields[key] = value
+  }
+  if (input.streamOutcome === 'completed' || input.streamOutcome === 'error' || input.streamOutcome === 'aborted') {
+    fields.streamOutcome = input.streamOutcome
+  }
+  if (typeof input.failureCode === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/u.test(input.failureCode)) {
+    fields.failureCode = input.failureCode
+  }
+  return fields
+}
 
 type InputPayload = TokenTelemetryRecord & { readonly id: string }
 
@@ -39,6 +58,7 @@ function parseInput(raw: unknown): InputPayload | undefined {
   const metrics = Object.fromEntries(METRICS.map(key => [key, count(input[key])]))
   return {
     ...metrics,
+    ...performanceFields(input),
     ...input.reusedSystemPrefixChars === undefined ? {}
       : { reusedSystemPrefixChars: count(input.reusedSystemPrefixChars) },
     id: input.id,
@@ -52,6 +72,20 @@ function parseInput(raw: unknown): InputPayload | undefined {
     ...input.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: count(input.cacheWriteTokens) },
     ...input.reasoningTokens === undefined ? {} : { reasoningTokens: count(input.reasoningTokens) },
   } as InputPayload
+}
+
+function parseNative(raw: unknown): NativeSample | undefined {
+  const input = asRecord(raw)
+  if (!input || typeof input.at !== 'number' || !Number.isSafeInteger(input.at) || input.at < 0) return undefined
+  const source = asRecord(input.metrics)
+  if (!source) return undefined
+  const metrics: Record<string, number> = {}
+  for (const key of ['observedAtMs', 'inputTokens', 'outputTokens', 'cachedPromptTokens', 'loadMs', 'prefillMs',
+    'decodeMs', 'totalMs', 'firstNativeEventMs', 'firstVisibleMs', 'nativeRequestMs', 'nativePasses', 'decodeTokensPerSecond']) {
+    const value = source[key]
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) metrics[key] = value
+  }
+  return { at: input.at, model: name(input.model), metrics }
 }
 
 function parseLearning(raw: unknown): LearningSample | undefined {
@@ -126,6 +160,7 @@ export class TokenTelemetryCollector {
   private enabled = true
   private records: InputPayload[] = []
   private learning: LearningSample[] = []
+  private nativeRequests: NativeSample[] = []
   private timer: NodeJS.Timeout | undefined
   private saving: Promise<void> = Promise.resolve()
 
@@ -134,6 +169,10 @@ export class TokenTelemetryCollector {
       if (statSync(this.path).size <= FILE_BYTES_LIMIT) {
         const data = asRecord(JSON.parse(readFileSync(this.path, 'utf8')) as unknown)
         if (typeof data?.enabled === 'boolean') this.enabled = data.enabled
+        if (Array.isArray(data?.nativeRequests)) {
+          this.nativeRequests = data.nativeRequests.map(parseNative).filter((v): v is NativeSample => v !== undefined)
+            .slice(-RECORD_LIMIT)
+        }
         if (Array.isArray(data?.learning)) {
           this.learning = data.learning.map(parseLearning).filter((v): v is LearningSample => v !== undefined)
             .slice(-RECORD_LIMIT)
@@ -148,6 +187,7 @@ export class TokenTelemetryCollector {
     telemetryEvents.on('phoenix:telemetry:input', this.receiveInput)
     telemetryEvents.on('phoenix:telemetry:usage', this.receiveUsage)
     telemetryEvents.on('phoenix:telemetry:learning', this.receiveLearning)
+    telemetryEvents.on('phoenix:telemetry:native', this.receiveNative)
   }
 
   private readonly receiveInput = (raw: unknown): void => {
@@ -170,6 +210,16 @@ export class TokenTelemetryCollector {
         (event as unknown as Record<string, unknown>)[field] = count(usage[field])
       }
     }
+    Object.assign(event, performanceFields(usage))
+    this.schedule()
+  }
+
+  private readonly receiveNative = (raw: unknown): void => {
+    if (!this.enabled) return
+    const sample = parseNative(raw)
+    if (!sample) return
+    this.nativeRequests.push(sample)
+    if (this.nativeRequests.length > RECORD_LIMIT) this.nativeRequests.splice(0, this.nativeRequests.length - RECORD_LIMIT)
     this.schedule()
   }
 
@@ -194,7 +244,7 @@ export class TokenTelemetryCollector {
   }
 
   private flush(): Promise<void> {
-    const snapshot = JSON.stringify({ version: 1, enabled: this.enabled, records: this.records, learning: this.learning })
+    const snapshot = JSON.stringify({ version: 1, enabled: this.enabled, records: this.records, learning: this.learning, nativeRequests: this.nativeRequests })
     this.saving = this.saving.catch(() => undefined).then(() =>
       writeFileAtomic(this.path, snapshot, { mode: 0o600, dirMode: 0o700 }))
     return this.saving
@@ -211,6 +261,7 @@ export class TokenTelemetryCollector {
       enabled: this.enabled,
       records: this.records.map(({ id: _id, ...record }) => record).reverse(),
       learning: [...this.learning].reverse(),
+      nativeRequests: [...this.nativeRequests].reverse(),
       ...training === undefined ? {} : { training },
       ...trainingHistory.length === 0 ? {} : { trainingHistory },
     }
@@ -234,6 +285,7 @@ export class TokenTelemetryCollector {
   async clear(): Promise<TokenTelemetrySnapshot> {
     this.records = []
     this.learning = []
+    this.nativeRequests = []
     await this.flush()
     return this.snapshot()
   }
@@ -244,6 +296,7 @@ export class TokenTelemetryCollector {
     telemetryEvents.off('phoenix:telemetry:input', this.receiveInput)
     telemetryEvents.off('phoenix:telemetry:usage', this.receiveUsage)
     telemetryEvents.off('phoenix:telemetry:learning', this.receiveLearning)
+    telemetryEvents.off('phoenix:telemetry:native', this.receiveNative)
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
     await this.flush()

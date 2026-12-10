@@ -108,9 +108,22 @@ describe('WorkspaceBrowser.module.css list', () => {
       .toBe('var(--dsw-alias-interactive-bg-hover)')
   })
 
-  it('pins both rail controls to the shared left anchor during the column slide', () => {
-    expect(declarations('.rail .sectionHeader')?.get('justify-content')).toBe('flex-start')
-    expect(declarations('.rail .iconButton')?.get('width')).toBe('36px')
-    expect(declarations('.rail .search')?.get('width')).toBe('36px')
+  it('centers add and search on the shared navigation rail axis at every height', () => {
+    for (const selector of ['.rail .sectionHeader', '.rail .search']) {
+      const rule = declarations(selector)
+      expect(rule?.get('align-self')).toBe('center')
+      expect(rule?.get('justify-content')).toBe('center')
+      expect(rule?.get('padding')).toBe('0')
+      expect(rule?.get('margin')).toBe('0 0 var(--dsh-sidebar-rail-control-gap, 3px)')
+    }
+    for (const selector of ['.rail .sectionHeader', '.rail .search', '.rail .iconButton', '.rail .searchButton']) {
+      expect(declarations(selector)?.get('width')).toBe('var(--dsh-sidebar-rail-control-width, 46px)')
+      expect(declarations(selector)?.get('height')).toBe('var(--dsh-sidebar-rail-control-height, 46px)')
+    }
+    for (const selector of ['.rail .iconButton', '.rail .searchButton']) {
+      expect(declarations(selector)?.get('place-items')).toBe('center')
+      expect(declarations(selector)?.get('box-sizing')).toBe('border-box')
+      expect(declarations(selector)?.get('border-radius')).toBe('14px')
+    }
   })
 })

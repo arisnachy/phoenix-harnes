@@ -22,6 +22,14 @@ describe('system prompt prefix observer', () => {
     expect(observer.observe('codex', 'sol', prefix)).toBe(prefix.length)
   })
 
+  it('does not attribute identical text to a different local conversation', () => {
+    const observer = new SystemPrefixObserver()
+    const prompt = 'Stable private profile'
+    expect(observer.observe('phoenix-local', 'bonsai', prompt, 'a')).toBe(0)
+    expect(observer.observe('phoenix-local', 'bonsai', prompt, 'b')).toBe(0)
+    expect(observer.observe('phoenix-local', 'bonsai', prompt, 'a')).toBe(prompt.length)
+  })
+
   it('keeps bounded route fingerprints, not raw prompts, after model changes', () => {
     const observer = new SystemPrefixObserver(2)
     expect(observer.observe('codex', 'a', 'PRIVATE PROMPT A')).toBe(0)
