@@ -113,6 +113,52 @@ function history(role: 'system' | 'assistant', content: ContentBlock[]): Message
   return createMessage({ role, content, source: { kind: 'plugin', plugin: 'test' } })
 }
 
+describe('Phoenix Local human role boundary', () => {
+  const human = createUserMessage({ content: [{ type: 'text', text: 'crea un juego sencillo' }], source: { kind: 'user' } })
+  const profile = createUserMessage({ content: [{ type: 'text', text: 'Private user profile: human name and family.' }],
+    source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt' } })
+  const skill = createUserMessage({ content: [{ type: 'text', text: 'Game skill instructions' }],
+    source: { kind: 'skill-invocation', form: 'instructions', name: 'game-development' } as never })
+  it('puts the actual human request last after profile and skill injections without changing durable history', async () => {
+    const options: GenerateOptions = { ...request([human, profile, skill]), provider: 'phoenix-local', model: 'phoenix-local' }
+    const projected = toPiContext(options)
+    expect(projected.messages.map(message => message.role === 'user' ? message.content : null))
+      .toEqual(['Private user profile: human name and family.', 'Game skill instructions', 'crea un juego sencillo'])
+    const withAttachments = await toPiContext(options, attachments)
+    expect(withAttachments.messages.map(message => message.role)).toEqual(['user', 'user', 'user'])
+    expect(withAttachments.messages.at(-1)).toMatchObject({ role: 'user', content: 'crea un juego sencillo' })
+    expect(options.messages).toEqual([human, profile, skill])
+  })
+  it('keeps runtime-augmented skill catalogs before the human request', () => {
+    const catalog = createUserMessage({
+      content: [{ type: 'text', text: 'Available game skills' }],
+      source: { kind: 'skill-catalog', form: 'catalog', entries: [] } as never,
+    })
+    const options: GenerateOptions = { ...request([human, catalog, skill]), provider: 'phoenix-local' }
+    expect(toPiContext(options).messages.map(message => message.role === 'user' ? message.content : null))
+      .toEqual(['Available game skills', 'Game skill instructions', 'crea un juego sencillo'])
+    expect(options.messages).toEqual([human, catalog, skill])
+  })
+
+  it('does not move the human request across an unrelated plugin message', () => {
+    const plugin = createUserMessage({
+      content: [{ type: 'text', text: 'Unrelated plugin event' }],
+      source: { kind: 'plugin', plugin: 'other-plugin' },
+    })
+    const options: GenerateOptions = { ...request([human, profile, plugin]), provider: 'phoenix-local' }
+    expect(toPiContext(options).messages.map(message => message.role === 'user' ? message.content : null))
+      .toEqual(['crea un juego sencillo', 'Private user profile: human name and family.', 'Unrelated plugin event'])
+  })
+
+  it('does not reorder cloud requests or cross an assistant boundary', () => {
+    const cloud = toPiContext(request([human, profile]))
+    expect(cloud.messages.at(-1)).toMatchObject({ role: 'user', content: 'Private user profile: human name and family.' })
+    const answer = history('assistant', [{ type: 'text', text: 'working' }])
+    const local = toPiContext({ ...request([human, answer, skill]), provider: 'phoenix-local' })
+    expect(local.messages.map(message => message.role)).toEqual(['user', 'assistant', 'user'])
+  })
+})
+
 describe('Phoenix Local capability-preserving context pressure', () => {
   const big = 'a'.repeat(400_000)
 

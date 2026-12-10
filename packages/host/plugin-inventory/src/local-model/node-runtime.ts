@@ -1,11 +1,12 @@
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
+import { setTimeout as delay } from 'node:timers/promises'
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir, freemem, totalmem, cpus } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
 import { runContextCalibration } from './context-calibration.js'
 import { runToolCalibration, scoreToolCalibration } from './tool-calibration.js'
-import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from './resource-plan.js'
+import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext, ollamaBootstrapRequiredBytes, canTryMappedOllamaBootstrap, mappedOllamaRunnerOptions, retainMappedOllamaRunner, observeOllamaRunnerPlacement } from './resource-plan.js'
 import { refreshOllamaHardware, ollamaHardwareOptions, verifiedWindowsOllamaGpuFreeBytes, noteOllamaServerFailure } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
@@ -346,6 +347,7 @@ async function inspectOllamaModels(
         }
       }
       const resident = (await residency).get(comparableOllamaTag(entry.name))
+      observeOllamaRunnerPlacement(entry.name, resident)
       const memory = freemem()
       const sizeBytes = typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size > 0 ? entry.size : 0
       const coldContext = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
@@ -427,6 +429,56 @@ async function windowsCommitHeadroom(signal: AbortSignal): Promise<number | unde
   return undefined
 }
 
+// Only tags that Phoenix observed absent before its own successful warmup.
+// The shared Ollama daemon still owns scheduling and active-request lifetime.
+const phoenixWarmedOllamaTags = new Map<string, string>()
+
+async function readOllamaResidents(signal: AbortSignal): Promise<ReturnType<typeof parseOllamaResidency> | undefined> {
+  try {
+    const response = await fetch('http://127.0.0.1:11434/api/ps', {
+      redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),
+    })
+    if (!response.ok) { await response.body?.cancel(); return undefined }
+    const payload: unknown = await response.json()
+    if (typeof payload !== 'object' || payload === null || !('models' in payload) || !Array.isArray(payload.models)) return undefined
+    const residents = parseOllamaResidency(payload)
+    return residents.size === payload.models.length ? residents : undefined
+  } catch {
+    signal.throwIfAborted()
+    return undefined
+  }
+}
+
+/** Ask Ollama to release only unselected runners previously warmed by Phoenix. */
+async function reclaimIdleOllama(selectedTag: string, signal: AbortSignal): Promise<void> {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(6000)])
+  const selected = comparableOllamaTag(selectedTag)
+  const before = freemem()
+  const residents = await readOllamaResidents(deadline)
+  if (residents === undefined) return
+  for (const key of phoenixWarmedOllamaTags.keys()) {
+    if (!residents.has(key)) phoenixWarmedOllamaTags.delete(key)
+  }
+  for (const [key, tag] of [...phoenixWarmedOllamaTags].filter(([key]) => key !== selected).slice(0, 2)) {
+    deadline.throwIfAborted()
+    const response = await fetch('http://127.0.0.1:11434/api/generate', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error', signal: deadline,
+      body: JSON.stringify({ model: tag, prompt: '', stream: false, keep_alive: 0 }),
+    })
+    if (!response.ok) { await response.body?.cancel(); continue }
+    await response.json()
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const current = await readOllamaResidents(deadline)
+      if (current !== undefined && !current.has(key)) {
+        phoenixWarmedOllamaTags.delete(key)
+        break
+      }
+      await delay(200, undefined, { signal: deadline })
+    }
+    if (freemem() >= before + 256 * 1024 ** 2) return
+  }
+}
+
 /** Verify a bounded context expansion by loading only the exact installed model.
  * A guarded mapped-weight recovery may generate synthetic verification text.
  * No user text, tools or remote traffic are sent.
@@ -477,6 +529,12 @@ async function warmOllamaContext(
   const loadVerified = async (context: number, mappedProbe = false): Promise<OllamaDiscoveredModel | undefined> => {
     deadline.throwIfAborted()
     if (freemem() < reserveNow()) throw new LocalModelRuntimeFault('context-recovery-memory-pressure', 'La RAM libre está por debajo de la reserva de seguridad.')
+    const key = comparableOllamaTag(tag)
+    const priorResidents = model.residentContextWindow === undefined && model.residentBytes === undefined
+      && !phoenixWarmedOllamaTags.has(key) ? await readOllamaResidents(deadline) : undefined
+    const newlyWarmed = priorResidents !== undefined && !priorResidents.has(key)
+    deadline.throwIfAborted()
+    if (freemem() < reserveNow()) throw new LocalModelRuntimeFault('context-recovery-memory-pressure', 'La RAM libre cambió antes de la carga.')
     const pressure = new AbortController()
     const attemptSignal = AbortSignal.any([deadline, pressure.signal])
     // Check committed memory independently of the physical reserve. Use at
@@ -493,7 +551,7 @@ async function warmOllamaContext(
       if (!monitorCommit || commitPending || pressure.signal.aborted || Date.now() - lastCommitSample < 1500) return
       commitPending = true
       lastCommitSample = Date.now()
-      void windowsCommitHeadroom(attemptSignal).then(headroom => {
+      void windowsCommitHeadroom(attemptSignal).then((headroom) => {
         if (!finished && (headroom ?? 0) < 2 * GiB) pressure.abort()
       }, () => {
         if (!finished) pressure.abort()
@@ -543,6 +601,7 @@ async function warmOllamaContext(
       throw new LocalModelRuntimeFault('context-recovery-residency', 'Ollama no confirmó la ventana solicitada: ' + String(context))
     }
     if (mappedProbe) retainMappedOllamaRunner(tag)
+    if (newlyWarmed && phoenixWarmedOllamaTags.size < 128) phoenixWarmedOllamaTags.set(key, tag)
     return observed
   }
   const assertEmptyResidency = async (): Promise<void> => {
@@ -572,6 +631,7 @@ async function warmOllamaContext(
     const base = await loadVerified(4096)
     if (base === undefined) return undefined
     bootstrapObserved = base
+    if (target === 4096) return base
     const measured = { ...model, ...base }
     admitted = await plan(measured)
   }
@@ -606,7 +666,7 @@ async function warmOllamaContext(
     const bootstrap = canBootstrapOllamaContext(model, free, total)
     const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
     const cold = model.residentContextWindow === undefined && model.residentBytes === undefined
-    const bootstrapRequiredBytes = Math.ceil(reserve + model.sizeBytes * 1.15 + 1_000_000_000)
+    const bootstrapRequiredBytes = ollamaBootstrapRequiredBytes(model, free, total)
     const memoryBlocked = free < reserve || (cold && !bootstrap)
     throw new LocalModelRuntimeFault(memoryBlocked ? 'context-recovery-memory-pressure' : 'context-recovery-admission', JSON.stringify({
       admitted, minimum, target, freeRamBytes: free, totalRamBytes: total, modelBytes: model.sizeBytes,
@@ -732,6 +792,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     listOllamaModels: listInstalledOllamaModels,
     inspectOllamaModel: inspectSelectedOllamaModel,
     warmOllamaContext,
+    reclaimIdleOllama,
     automaticContextCalibration: true,
     contextCalibrationKey: ollamaCalibrationKey,
     calibrateOllamaContext: (model, key, signal) => runContextCalibration(model, key, signal, {
@@ -762,7 +823,7 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
         const first = randomBytes(4).toString('hex')
         const last = randomBytes(4).toString('hex')
         const records = Array.from({ length: 180 }, (_, i) =>
-          'Record ' + i + ' : value ' + (i * 137 + 731) + ', reference ' + (i * 83 + 419) + '.')
+          `Record ${String(i)} : value ${String(i * 137 + 731)}, reference ${String(i * 83 + 419)}.`)
         const withTool = model.capabilities?.includes('tools') === true
         const task = withTool
           ? 'Call calibration_recall with query containing the FIRST CODE, one space, and the LAST CODE. Do not call other tools.'

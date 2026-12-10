@@ -1056,6 +1056,32 @@ function piContext(options: GenerateOptions, messages: PiMessage[]): PiContext {
   }
 }
 
+/** Keep internal context from masquerading as the latest human request.
+ * The projection is local-only and never mutates history, tool pairs or source metadata.
+ * @param options - Fitted model request.
+ * @returns Request with immediately trailing internal context placed before the human turn.
+ */
+function projectLocalHumanBoundary(options: GenerateOptions): GenerateOptions {
+  if (options.provider !== 'phoenix-local') return options
+  const latest = options.messages.findLastIndex(message => message.role === 'user' && message.source.kind === 'user')
+  if (latest < 0 || latest === options.messages.length - 1) return options
+  const suffix = options.messages.slice(latest + 1)
+  const internal = (message: Message): boolean => {
+    if (message.role !== 'user' || message.content.length === 0
+      || !message.content.every(block => block.type === 'text')) return false
+    // Skills extend the core Source union at runtime. Inspect their discriminant
+    // as unknown, matching the existing auxiliary-catalog projection above.
+    const kind: unknown = message.source.kind
+    return kind === 'skill-catalog' || kind === 'skill-invocation'
+      || (message.source.kind === 'plugin' && message.source.plugin === '@phoenix-ai/dsh-system-prompt')
+  }
+  // Never move across a model/tool message or a different instruction source.
+  // The relative order of injected context and the complete user payload remains intact.
+  const human = options.messages[latest]
+  if (human === undefined || !suffix.every(internal)) return options
+  return { ...options, messages: [...options.messages.slice(0, latest), ...suffix, human] }
+}
+
 function textOnlyContext(options: GenerateOptions, onReplayDegrade?: (reason: string) => void): PiContext {
   const toolNames = new Map<CallId, string>()
   const messages: PiMessage[] = []
@@ -1136,9 +1162,10 @@ export function toPiContext(
   requestImagePolicy?: ImageRequestPolicy,
   maxInlineFileBytes?: number,
 ): PiContext | Promise<PiContext> {
+  const projected = projectLocalHumanBoundary(options)
   return attachments === undefined
-    ? textOnlyContext(options, onReplayDegrade)
-    : toPiContextWithImages(options, attachments, onReplayDegrade, maxRequestImageBytes, requestImagePolicy, maxInlineFileBytes)
+    ? textOnlyContext(projected, onReplayDegrade)
+    : toPiContextWithImages(projected, attachments, onReplayDegrade, maxRequestImageBytes, requestImagePolicy, maxInlineFileBytes)
 }
 
 /** Keep a human's newest visual evidence intact across request-byte compaction. */

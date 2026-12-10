@@ -56,7 +56,6 @@ export function simulateSportsPortfolio(
   const book=matched?a!.bookmaker:null
   const missingCoreIds=matched?[]:coreEventIds.filter(id=>
     !valid.some(q=>q.eventId===id&&q.bookmaker===(a?.bookmaker??b?.bookmaker)))
-  if(!matched&&missingCoreIds.length===0)missingCoreIds.push(...coreEventIds)
   const full=matched&&quotes.length>=5&&quotes.length<=6&&
     valid.length===quotes.length&&valid.every(q=>q.bookmaker===book)
   const fullStake=full?cents(budget*fullTicketPercent/100):0

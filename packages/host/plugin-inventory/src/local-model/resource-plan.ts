@@ -2,6 +2,7 @@ import type { LocalModelCatalogEntry } from './types.js'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
+import { comparableOllamaTag } from './catalog.js'
 
 const GiB = 1024 ** 3
 const MiB = 1024 ** 2
@@ -243,6 +244,20 @@ export function admitMeasuredCpuGrowth(model: LocalModelCatalogEntry, free: numb
   return Math.min(native, resident + growth)
 }
 
+/** Physical RAM required to load the selected artifact at its initial context.
+ * @param model - Exact installed model and any verified CPU allocation.
+ * @param free - Available physical host memory in bytes.
+ * @param total - Total physical host memory in bytes.
+ * @returns The startup allocation and headroom in bytes.
+ */
+export function ollamaBootstrapRequiredBytes(model: LocalModelCatalogEntry, free: number, total: number): number {
+  const verified = model.verifiedBootstrapBytes
+  if (verified !== undefined && Number.isFinite(verified) && verified >= model.sizeBytes) {
+    return Math.ceil(Math.max(2 * GiB, total * 0.08, free * 0.25) + verified + 128 * 1024 ** 2)
+  }
+  return Math.ceil(Math.max(2 * GiB, total * 0.08, free * 0.25) + model.sizeBytes * 1.15 + 1_000_000_000)
+}
+
 /** Allow one small cold-start probe only if estimated weights, startup margin
  * and the existing host reserve all fit. A probe is not a large-context grant.
  * @param model - Exact installed model metadata.
@@ -255,8 +270,7 @@ export function canBootstrapOllamaContext(model: LocalModelCatalogEntry, free: n
     || model.residentContextWindow !== undefined || model.residentBytes !== undefined
     || !Number.isFinite(model.sizeBytes) || model.sizeBytes <= 0
     || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0 || free > total) return false
-  const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
-  return free >= reserve + Math.ceil(model.sizeBytes * 1.15) + 1_000_000_000
+  return free >= ollamaBootstrapRequiredBytes(model, free, total)
 }
 
 /** A bounded disk-mapped probe is not permission to count swap as physical RAM.
@@ -290,13 +304,36 @@ export function retainMappedOllamaRunner(tag: string): void {
   mappedRunnerTags.add(tag)
 }
 
-/** Return a consistent low-buffer runner configuration for a verified model.
- * @param tag - Exact Ollama tag.
- * @param probing - True only during the guarded initial probe.
- * @returns Native runner options; ordinary models retain their backend defaults.
+// Generic placement-aware candidate: the CPU result is measured on one
+// hybrid model, not a universal optimum. Never infer GPU support from a tag.
+const cpuRunnerTags = new Set<string>()
+const INTERACTIVE_CPU_BATCH = 64
+
+/** Update the candidate policy from fresh, exact Ollama residency evidence.
+ * @param tag - Exact model tag.
+ * @param resident - Validated allocation from /api/ps, if available.
+ */
+export function observeOllamaRunnerPlacement(tag: string, resident: Pick<LocalModelCatalogEntry, 'residentBytes' | 'residentVramBytes'> | undefined): void {
+  const key = comparableOllamaTag(tag)
+  cpuRunnerTags.delete(key)
+  if (resident?.residentVramBytes !== 0 || !Number.isSafeInteger(resident.residentBytes)
+    || (resident.residentBytes ?? 0) <= 0) return
+  if (cpuRunnerTags.size >= 128) {
+    const oldest = cpuRunnerTags.values().next().value
+    if (oldest !== undefined) cpuRunnerTags.delete(oldest)
+  }
+  cpuRunnerTags.add(key)
+}
+
+/** Return consistent native options across chat, warming and calibration.
+ * @param tag - Exact Ollama tag, independent of model family or name.
+ * @param probing - True only during guarded mapped recovery.
+ * @returns Low-memory recovery, observed CPU candidate, or native defaults.
  */
 export function mappedOllamaRunnerOptions(tag: string, probing = false): { use_mmap?: true; num_batch?: number } {
-  return probing || mappedRunnerTags.has(tag) ? { use_mmap: true, num_batch: MAPPED_RECOVERY_BATCH } : {}
+  if (probing || mappedRunnerTags.has(tag)) return { use_mmap: true, num_batch: MAPPED_RECOVERY_BATCH }
+  return process.env['PHOENIX_LOCAL_ADAPTIVE_BATCH'] !== '0' && cpuRunnerTags.has(comparableOllamaTag(tag))
+    ? { num_batch: INTERACTIVE_CPU_BATCH } : {}
 }
 
 /** Decide when another cold attempt has materially different memory evidence.
