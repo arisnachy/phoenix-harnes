@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir, freemem, totalmem, cpus } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
+import { ensureProductionOllama, isOllamaConnectionRefused } from './ollama-production.js'
 import { runContextCalibration } from './context-calibration.js'
 import { runToolCalibration, scoreToolCalibration } from './tool-calibration.js'
 import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext, ollamaBootstrapRequiredBytes, canTryMappedOllamaBootstrap, mappedOllamaRunnerOptions, retainMappedOllamaRunner, observeOllamaRunnerPlacement } from './resource-plan.js'
@@ -142,9 +143,15 @@ async function probeHealth(baseUrl: string, timeoutMs: number): Promise<void> {
 async function probeInstalledOllamaModel(modelTag: string): Promise<void> {
   let response: Response
   try {
-    response = await fetch('http://127.0.0.1:11434/api/tags', {
-      signal: AbortSignal.timeout(3_000),
+    const readTags = (): Promise<Response> => fetch('http://127.0.0.1:11434/api/tags', {
+      redirect: 'error', signal: AbortSignal.timeout(3_000),
     })
+    try {
+      response = await readTags()
+    } catch (error) {
+      if (!isOllamaConnectionRefused(error) || !await ensureProductionOllama()) throw error
+      response = await readTags()
+    }
   } catch (error) {
     throw new LocalModelRuntimeFault(
       'ollama-unavailable',
