@@ -1,6 +1,18 @@
 /** Privacy-safe request size inventory. No prompt text, arguments or secrets are logged. */
 import type { Message } from '@phoenix-ai/dsh-llm'
 
+/** Name/size attribution only, bounded to the eight largest registered sections.
+ * @param sections - Rendered named contributions, never persisted as text.
+ * @returns Compact numeric inventory suitable for local telemetry.
+ */
+export function largestSectionSizes(sections: readonly { name: string; text: string }[]): string {
+  return sections.filter(section => /^[A-Za-z0-9_.:/-]{1,64}$/u.test(section.name) && section.text.length > 0)
+    .map(section => ({ name: section.name, chars: section.text.length }))
+    .sort((a, b) => b.chars - a.chars)
+    .slice(0, 8)
+    .map(section => section.name + '=' + String(section.chars)).join(';')
+}
+
 export interface TokenInputInventory {
   readonly systemChars: number
   readonly schemaChars: number
