@@ -24,9 +24,13 @@ export function isToolCalibration(value: unknown): value is LocalToolCalibration
   if (!['attempted', 'completed', 'unsupported'].includes(p.status ?? '') || typeof p.checkedAt !== 'string'
     || !Number.isFinite(Date.parse(p.checkedAt)) || !count(p.maxTools) || !count(p.maxSchemaChars)
     || !Array.isArray(p.levels) || p.levels.length > LEVELS.length) return false
-  if (!p.levels.every((l, i) => l !== null && typeof l === 'object' && l.count === LEVELS[i]
-    && l.total === 4 && count(l.passed) && l.passed <= l.total && count(l.promptTokens)
-    && count(l.schemaChars) && count(l.elapsedMs))) return false
+  if (!p.levels.every((level: unknown, i) => {
+    if (typeof level !== 'object' || level === null) return false
+    const l = level as Partial<LocalToolCalibration['levels'][number]>
+    return l.count === LEVELS[i] && l.total === 4
+      && count(l.passed) && l.passed <= l.total && count(l.promptTokens)
+      && count(l.schemaChars) && count(l.elapsedMs)
+  })) return false
   let maxTools = 0, maxSchemaChars = 0
   for (const level of p.levels) {
     if (level.passed !== level.total || level.promptTokens === 0 || level.schemaChars === 0) break
@@ -71,7 +75,9 @@ export function calibrationFixtures(size: number, rotation: number): Fixture[] {
     'Consultar clima histórico, no actual', 'Consultar correo archivado', 'Consultar calendario', 'Consultar estadísticas']
   for (let i = 0; i < size - 3; i++) {
     const j = i % distractors.length
-    tools.push(fixture(distractors[j] + '_' + String(i), descriptions[j] ?? 'Consultar registros'))
+    const name = distractors[j]
+    if (name === undefined) throw new Error('Missing synthetic calibration distractor')
+    tools.push(fixture(name + '_' + String(i), descriptions[j] ?? 'Consultar registros'))
   }
   const offset = rotation % tools.length
   return [...tools.slice(offset), ...tools.slice(0, offset)]
@@ -124,8 +130,8 @@ export async function runToolCalibration(
     const free = io.freeMemory()
     // Reuse an exact, already resident safe allocation even above 64K. The
     // synthetic catalog does not need to resize a model just to test tools.
-    const existing = profile.samples.find(s => s.context === resident?.residentContextWindow
-      && s.context <= profile.safeContext && (resident?.residentBytes ?? 0) > 0)
+    const existing = resident === undefined ? undefined : profile.samples.find(s => s.context === resident.residentContextWindow
+      && s.context <= profile.safeContext && (resident.residentBytes ?? 0) > 0)
     const safe = existing ?? profile.samples.filter(s => s.context <= Math.min(profile.safeContext, 65536)
       && s.vramBytes === 0 && Math.max(0, s.bytes - reclaim) * 1.15 <= free - 2 * GiB)
       .sort((a, b) => b.context - a.context)[0]

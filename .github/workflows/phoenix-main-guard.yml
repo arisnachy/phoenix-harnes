@@ -30,7 +30,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Require STABLE promotion parity
+        if: (github.event_name == 'pull_request' && github.base_ref == 'stable') || (github.event_name == 'push' && github.ref == 'refs/heads/stable')
+        shell: bash
+        run: bash scripts/phoenix-branch-guardian.sh promotion
       - uses: pnpm/action-setup@v4
         with:
           dest: ${{ runner.temp }}/setup-pnpm

@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react'
 import { makeTranslate } from '@phoenix-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@phoenix-ai/dsh-client-locale/src/locales/zh.ts'
 import { AssistantMarkdown, type AssistantMarkdownProps } from '../src/client/chat/AssistantMarkdown.tsx'
-import { zh } from '../src/client/locales.ts'
+import { en, es, zh } from '../src/client/locales.ts'
 import { ReasoningRow } from '../src/client/chat/ReasoningRow.tsx'
 
 let nextAnimationFrameId = 1
@@ -48,7 +48,7 @@ describe('ReasoningRow', () => {
     const row = view.getByRole('button')
     // Streaming phase starts expanded but exposes only a localized status.
     expect(row.getAttribute('aria-expanded')).toBe('true')
-    expect(view.container.querySelector('[class*="thinkBody"]')?.textContent).toContain(zh['reasoning.body'])
+    expect(view.container.querySelector('[class*="thinkBody"]')?.textContent).toContain(zh['reasoning.running'])
     expect(view.container.textContent).not.toContain('Newest reasoning tokens')
 
     // A manual collapse wins for the rest of the phase.
@@ -69,6 +69,18 @@ describe('ReasoningRow', () => {
     expect(view.getByText(zh['reasoning.hidden'])).toBeTruthy()
     expect(view.container.textContent).not.toContain('Newest reasoning tokens keep arriving')
     expect(view.queryByText('运行中')).toBeNull()
+  })
+
+  it.each([es, en, zh])('renders only the localized public activity summary', (locale) => {
+    const translate = makeTranslate(locale, commonZh)
+    const activitySummary = translate('activity.latestOne', { action: translate('activity.searching') })
+    const view = render(<ReasoningRow t={translate} text={'Private marker'} running activitySummary={activitySummary} />)
+    expect(view.getByText(activitySummary)).toBeTruthy()
+    expect(view.container.textContent).not.toContain('Private marker')
+    view.rerender(<ReasoningRow t={translate} text={'Private marker'} running={false} activitySummary={activitySummary} />)
+    fireEvent.click(view.getByText(locale['reasoning.title']))
+    expect(view.getByText(activitySummary)).toBeTruthy()
+    expect(view.queryByText(locale['reasoning.body'])).toBeNull()
   })
 
   it('expands from either Think or the reasoning summary', () => {

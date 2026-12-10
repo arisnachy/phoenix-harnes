@@ -3706,7 +3706,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AssembleContext',
-    declaration: 'export interface AssembleContext {\n    requestProvider?: string;\n    scope?: ScopeKey;\n    signal?: AbortSignal;\n    omitTools?: boolean;\n    omitRuntimeContext?: boolean;\n}',
+    declaration: 'export interface AssembleContext {\n    requestProvider?: string;\n    localToolBudget?: {\n        maxTools: number;\n        maxSchemaChars: number;\n    };\n    preferFullLocalPersona?: boolean;\n    incomingUserText?: string;\n    scope?: ScopeKey;\n    signal?: AbortSignal;\n    omitTools?: boolean;\n    omitRuntimeContext?: boolean;\n}',
   },
   {
     name: 'AssembledContext',
@@ -4674,7 +4674,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmModelContext',
-    declaration: 'export interface LlmModelContext {\n    contextWindow: number;\n}',
+    declaration: 'export interface LlmModelContext {\n    contextWindow: number;\n    residentContextWindow?: number;\n    localToolCapacity?: {\n        maxTools: number;\n        maxSchemaChars: number;\n    };\n}',
   },
   {
     name: 'LlmModelDiscoveryRequest',
