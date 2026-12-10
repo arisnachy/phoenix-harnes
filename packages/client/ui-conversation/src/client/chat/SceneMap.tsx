@@ -91,13 +91,13 @@ function coastPath(coast:readonly Position[]):string {
   if(coast.length<3)return ''
   const points=coast.map(([x,y])=>[x*10,y*6] as const)
   const first=points[0]!
-  let path='M '+first[0]+' '+first[1]
+  let path=`M ${first[0]} ${first[1]}`
   // Quadratic midpoint interpolation creates a smooth coastline through source vertices.
   for(let i=0;i<points.length;i++){
     const p=points[i]!,next=points[(i+1)%points.length]!
-    path+=' Q '+p[0]+' '+p[1]+' '+((p[0]+next[0])/2)+' '+((p[1]+next[1])/2)
+    path+=` Q ${p[0]} ${p[1]} ${(p[0]+next[0])/2} ${(p[1]+next[1])/2}`
   }
-  return path+' Q '+first[0]+' '+first[1]+' '+((first[0]+points[1]![0])/2)+' '+((first[1]+points[1]![1])/2)+' Z'
+  return `${path} Q ${first[0]} ${first[1]} ${(first[0]+points[1]![0])/2} ${(first[1]+points[1]![1])/2} Z`
 }
 function emblem(kind:PlaceKind):string {
   return ({city:'◆',port:'⚓',forest:'♠',mountain:'▲',ruins:'✦',castle:'♜',tower:'♜',temple:'✧',cave:'◈',village:'●'} as const)[kind]
@@ -181,28 +181,28 @@ export function SceneMap({spec,onAction}:{spec:SceneMapSpec;onAction?:CanvasActi
           <path d="M 260 232 Q 320 278 367 260 T 500 300 T 664 290" stroke="#fff" strokeOpacity=".23"
             strokeWidth="22" fill="none" strokeLinecap="round"/>
           {[{x:355,y:220},{x:413,y:230},{x:480,y:205},{x:555,y:225}].map((point,i)=>
-            <g key={'mountain'+i} opacity=".32" fill="#657e74">
-              <path d={'M '+(point.x-25)+' '+(point.y+35)+' l 25 -68 l 25 68 Z'}/>
-              <path d={'M '+(point.x-9)+' '+(point.y-8)+' l 9 -25 l 9 25 Z'} fill="#fbfbec"/>
+            <g key={`mountain${i}`} opacity=".32" fill="#657e74">
+              <path d={`M ${point.x-25} ${point.y+35} l 25 -68 l 25 68 Z`}/>
+              <path d={`M ${point.x-9} ${point.y-8} l 9 -25 l 9 25 Z`} fill="#fbfbec"/>
             </g>)}
           {[{x:295,y:363},{x:331,y:389},{x:686,y:379},{x:641,y:399},{x:700,y:333}].map((point,i)=>
-            <g key={'forest'+i} opacity=".28" fill="#366c58">
-              <path d={'M '+point.x+' '+(point.y-22)+' l -15 30 h 30 Z'}/>
-              <path d={'M '+point.x+' '+(point.y-37)+' l -11 23 h 22 Z'}/>
+            <g key={`forest${i}`} opacity=".28" fill="#366c58">
+              <path d={`M ${point.x} ${point.y-22} l -15 30 h 30 Z`}/>
+              <path d={`M ${point.x} ${point.y-37} l -11 23 h 22 Z`}/>
             </g>)}
           {routesVisible && (p.routes??[]).map((route,i)=>{
             const from=byId.get(route.from),to=byId.get(route.to)
             if(!from||!to)return null
             const x1=from.x*10,y1=from.y*6,x2=to.x*10,y2=to.y*6
-            return <g key={i}><path d={'M '+x1+' '+y1+' Q '+((x1+x2)/2+23)+' '+((y1+y2)/2-22)+' '+x2+' '+y2}
+            return <g key={i}><path d={`M ${x1} ${y1} Q ${(x1+x2)/2+23} ${(y1+y2)/2-22} ${x2} ${y2}`}
                 fill="none" stroke={palette.paper} strokeWidth="6" opacity=".9"/>
-              <path d={'M '+x1+' '+y1+' Q '+((x1+x2)/2+23)+' '+((y1+y2)/2-22)+' '+x2+' '+y2}
+              <path d={`M ${x1} ${y1} Q ${(x1+x2)/2+23} ${(y1+y2)/2-22} ${x2} ${y2}`}
                 fill="none" stroke={palette.path} strokeWidth="3" strokeDasharray="8 7" strokeLinecap="round"/>
               {route.label&&<title>{route.label}</title>}</g>
           })}
           {p.places.map(place=>{
             const marked=active.id===place.id
-            return <g key={place.id} transform={'translate('+(place.x*10)+' '+(place.y*6)+')'}
+            return <g key={place.id} transform={`translate(${place.x*10} ${place.y*6})`}
               data-scene-action={place.id} role="button" tabIndex={0} className={css.pin}
               aria-label={'Explorar '+place.name}
               onClick={()=>select(place.id)}

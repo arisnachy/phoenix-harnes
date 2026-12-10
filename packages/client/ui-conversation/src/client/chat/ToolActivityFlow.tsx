@@ -146,8 +146,10 @@ function isActionableConnectorRecovery(node: OrderedChatNode): boolean {
     .map(block => block.type === 'text' ? block.text : '')
     .join('')
   try {
-    const parsed = JSON.parse(text) as { kind?: unknown; connectors?: unknown }
-    if (parsed.kind !== 'connector_list' || !Array.isArray(parsed.connectors)) return false
+    const parsed = JSON.parse(text) as { kind?: unknown; requested_target?: unknown; connectors?: unknown }
+    if (parsed.kind !== 'connector_list' || typeof parsed.requested_target !== 'string'
+      || parsed.requested_target.trim().toLowerCase() === 'mcp' || !Array.isArray(parsed.connectors)) return false
+    if (parsed.connectors.some(value => value?.relevant === true && value?.recommended_action === 'use')) return false
     return parsed.connectors.some((value) => {
       if (typeof value !== 'object' || value === null) return false
       const candidate = value as { recommended_action?: unknown; relevant?: unknown }
@@ -877,6 +879,31 @@ function EvidenceSurface({ kind, blocks, inputActions }: {
   </section>
 }
 
+/** Locale key for a recorded operation, without exposing its arguments or result payload. */
+function activityReceiptKey(activity: TurnActivity | undefined) {
+  return activity === 'searching' ? 'activity.searching'
+    : activity === 'browsing' ? 'activity.browsing'
+      : activity === 'reading' ? 'activity.reading'
+        : activity === 'writing' ? 'activity.writing'
+          : activity === 'executing' ? 'activity.executing'
+            : activity === 'verifying' ? 'activity.verifying'
+              : activity === 'generating-image' ? 'activity.generatingImage'
+                : 'activity.other'
+}
+
+/** Summarize only completed operations preceding this phase in the same activity group. */
+function precedingActivitySummary(items: readonly ActivityItem[], index: number, t: ChatViewSlotProps['t']): string | undefined {
+  const receipts = items.slice(0, index).flatMap(item =>
+    item.kind === 'node' && item.receipt !== undefined ? [item.receipt] : [])
+  const latest = receipts.at(-1)
+  if (latest === undefined) return undefined
+  const action = t(activityReceiptKey(latest.activity))
+  const summary = receipts.length === 1
+    ? t('activity.latestOne', { action })
+    : t('activity.latest', { count: receipts.length, action })
+  return latest.failed ? `${summary} · ${t('activity.failed')}` : summary
+}
+
 function ToolActivityGroup({
   items, anchorKey, t, ...seatProps
 }: {
@@ -897,14 +924,7 @@ function ToolActivityGroup({
     item.kind === 'node' && item.receipt !== undefined ? [item.receipt] : [])
   const latest = receipts.at(-1)
   const connector = latest === undefined ? null : connectorReceipt(latest.toolName)
-  const activityKey = latest?.activity === 'searching' ? 'activity.searching'
-    : latest?.activity === 'browsing' ? 'activity.browsing'
-      : latest?.activity === 'reading' ? 'activity.reading'
-        : latest?.activity === 'writing' ? 'activity.writing'
-          : latest?.activity === 'executing' ? 'activity.executing'
-            : latest?.activity === 'verifying' ? 'activity.verifying'
-              : latest?.activity === 'generating-image' ? 'activity.generatingImage'
-                : 'activity.other'
+  const activityKey = activityReceiptKey(latest?.activity)
 
   return (
     <div
@@ -945,7 +965,7 @@ function ToolActivityGroup({
       )}
       {open && hasHistory && (
         <div className={css.body}>
-          {history.map(item => item.kind === 'node'
+          {history.map((item, index) => item.kind === 'node'
             ? (
               <ChatNodeSeat
                 key={item.key}
@@ -959,6 +979,7 @@ function ToolActivityGroup({
                 key={item.key}
                 text={item.text}
                 running={item.running}
+                activitySummary={precedingActivitySummary(history, index, t)}
                 t={t}
               />
             ))}

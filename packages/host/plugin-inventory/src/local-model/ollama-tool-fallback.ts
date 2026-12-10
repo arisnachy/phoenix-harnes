@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { snapshotJsonValue } from '@phoenix-ai/dsh-session'
 import { z } from 'zod'
 
@@ -28,6 +29,28 @@ const MAX_SCHEMA_BYTES = 64 * 1024
 const MAX_ARGUMENT_BYTES = 16 * 1024
 const MAX_RESPONSE_BYTES = 64 * 1024
 const MAX_CALLS = 4
+// Only pure schema validators are reusable. Tool names, descriptions, current
+// authorization, call results and conversation content are never cached here.
+const MAX_VALIDATORS = 64
+const VALIDATOR_TTL_MS = 60_000
+const compiledValidators = new Map<string, { at: number; validator: ReturnType<typeof z.fromJSONSchema> }>()
+
+function compileValidator(parameters: JsonObject): ReturnType<typeof z.fromJSONSchema> {
+  const key = createHash('sha256').update(JSON.stringify(parameters)).digest('hex')
+  const now = Date.now()
+  const cached = compiledValidators.get(key)
+  if (cached !== undefined && now >= cached.at && now - cached.at < VALIDATOR_TTL_MS) return cached.validator
+  // Compile from a detached snapshot so later mutation of an offered schema
+  // cannot modify a validator already reused by another request.
+  const validator = z.fromJSONSchema(structuredClone(parameters))
+  compiledValidators.delete(key)
+  compiledValidators.set(key, { at: now, validator })
+  if (compiledValidators.size > MAX_VALIDATORS) {
+    const oldest = compiledValidators.keys().next().value
+    if (oldest !== undefined) compiledValidators.delete(oldest)
+  }
+  return validator
+}
 const NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/u
 const annotations = new Set(['$schema', '$id', 'title', 'description', 'default', 'examples'])
 const schemaKeywords = new Set([
@@ -99,7 +122,7 @@ export function createOllamaToolFallback(value: unknown): OllamaToolFallback | u
       || names.has(fn['name']) || parameters?.['type'] !== 'object' || !eligibleSchema(parameters)
       || object(snapshotJsonValue(parameters)) === undefined) continue
     try {
-      const validator = z.fromJSONSchema(parameters)
+      const validator = compileValidator(parameters)
       tools.push({
         name: fn['name'],
         description: typeof fn['description'] === 'string' ? fn['description'].slice(0, 2_000) : '',

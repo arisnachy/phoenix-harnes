@@ -113,7 +113,7 @@ export function activeUpdateCommand(
   now = Date.now(),
 ): string | undefined {
   const since = Date.parse(snapshot.at ?? '')
-  const heartbeat = snapshot.console?.slice().reverse().find(line => {
+  const heartbeat = snapshot.console?.slice().reverse().find((line) => {
     const at = Date.parse(line.at)
     return line.line === '[PHOENIX UPDATE] Proceso activo; esperando que termine la etapa.'
       && Number.isFinite(at) && (!Number.isFinite(since) || at >= since)

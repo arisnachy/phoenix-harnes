@@ -21,14 +21,16 @@ export function catalogArchitecture(name: string, tags: readonly unknown[] = [])
 /** Parse only canonical public links; never evaluate remote HTML.
  * @param html - Official public directory markup.
  * @param family - Exact family for variant listing.
+ * @param exactTag - Optional exact variant to find before applying the result limit.
  * @returns Deduplicated local-family or local-variant records.
  */
-export function parseOllamaLibrary(html: string, family?: string): LocalLibraryEntry[] {
+export function parseOllamaLibrary(html: string, family?: string, exactTag?: string): LocalLibraryEntry[] {
   const result = new Map<string, LocalLibraryEntry>()
   for (const match of html.matchAll(/href\s*=\s*["'](?:https:\/\/ollama\.com)?\/(?:library|models)\/([^"'?#\s<>]+)["']/giu)) {
     const raw = match[1]
     if (raw === undefined) continue
     const tag = raw.replace(/%3a/giu, ':')
+    if (exactTag !== undefined && tag.toLowerCase() !== exactTag.toLowerCase()) continue
     const architecture = catalogArchitecture(tag)
     const architectureFields = architecture === undefined ? {} : { architecture }
     if (family === undefined) {
@@ -83,11 +85,15 @@ export async function searchLocalLibrary(request: LocalLibraryRequest, fetcher =
   if (source !== 'ollama' && source !== 'huggingface') throw new Error('Invalid model source')
   if (request.family !== undefined && (source !== 'ollama' || !familyPattern.test(request.family))) throw new Error('Invalid Ollama family')
   const query = request.query.trim()
+  const separator = query.lastIndexOf(':')
+  const exactTag = source === 'ollama' && request.family === undefined && separator > 0
+    && validOllamaTag(query) && familyPattern.test(query.slice(0, separator)) ? query : undefined
+  const family = exactTag === undefined ? request.family : exactTag.slice(0, separator)
   const url = source === 'huggingface' ? new URL('https://huggingface.co/api/models')
-    : new URL(request.family === undefined ? 'https://ollama.com/search' : 'https://ollama.com/library/' + request.family + '/tags')
+    : new URL(family === undefined ? 'https://ollama.com/search' : 'https://ollama.com/library/' + family + '/tags')
   if (source === 'huggingface') {
     url.search = new URLSearchParams({ search: query, filter: 'gguf', pipeline_tag: 'text-generation', limit: '30', full: 'true', sort: request.sort === 'recent' ? 'lastModified' : 'downloads', direction: '-1' }).toString()
-  } else if (request.family === undefined) url.searchParams.set('q', query)
+  } else if (family === undefined) url.searchParams.set('q', query)
   const response = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(12000), headers: { accept: source === 'huggingface' ? 'application/json' : 'text/html' } })
   if (!response.ok || response.body === null) throw new Error(`Model directory unavailable: HTTP ${response.status}`)
   const reader = response.body.getReader()
@@ -105,6 +111,6 @@ export async function searchLocalLibrary(request: LocalLibraryRequest, fetcher =
     body += decoder.decode()
   } finally { await reader.cancel().catch(() => undefined); reader.releaseLock() }
   const payload: unknown = source === 'huggingface' ? JSON.parse(body) : undefined
-  const entries = source === 'huggingface' ? parseHubLibrary(payload) : parseOllamaLibrary(body, request.family)
+  const entries = source === 'huggingface' ? parseHubLibrary(payload) : parseOllamaLibrary(body, family, exactTag)
   return { entries, fetchedAt: new Date().toISOString() }
 }

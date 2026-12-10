@@ -48,12 +48,18 @@ function decodeImage(result: unknown): Blob {
  * @returns Verified generated raster image; it is not saved by this call.
  */
 export async function createTeamPortrait(rpc: LivingTeamRpc, request: {
-  kind: LivingTeamKind; name: string; specialty: string; style?: string; original?: Blob
+  kind: LivingTeamKind
+  name: string
+  specialty: string
+  style?: string
+  original?: Blob
+  themed?: boolean
 }): Promise<Blob> {
   const image = request.original === undefined ? undefined : await encodeImage(request.original)
   const response = await rpc.call('/avatar','team-portrait',{
     kind: request.kind, name: request.name, specialty: request.specialty,
     style: request.style ?? '',
+    ...(request.themed === true ? { themed: true } : {}),
     ...(image === undefined ? {} : { image }),
   })
   if (!response.ok) throw new Error(response.error.message)
@@ -67,10 +73,13 @@ export async function createTeamPortrait(rpc: LivingTeamRpc, request: {
  * @returns Proposed names keyed by slot, with no profile changes applied.
  */
 export async function suggestTeamNames(rpc: LivingTeamRpc, members: readonly {
-  kind: LivingTeamKind; name: string; specialty: string
-}[], direction: string): Promise<TeamDisplayNames> {
+  kind: LivingTeamKind
+  name: string
+  specialty: string
+}[], direction: string, themed = false): Promise<TeamDisplayNames> {
   const response = await rpc.call('/avatar','team-names',{
     members, direction: direction.slice(0, 180),
+    ...(themed ? { themed: true } : {}),
   })
   if (!response.ok) throw new Error(response.error.message)
   const value = response.value
