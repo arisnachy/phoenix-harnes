@@ -72,6 +72,9 @@ jobs:
             Write-Warning "Build tooling emitted $($timingAdvisories.Count) plugin timing advisories; compiler exit status remains authoritative."
             $timingAdvisories | Select-Object -First 5 | ForEach-Object { Write-Warning $_.Line }
           }
+      - name: Verify update history and publication regressions
+        shell: pwsh
+        run: pnpm exec vitest run packages/client/ui-settings-general/tests/version-history.client.spec.tsx
       - name: Verify release, MCP recovery, and HARDNESS regressions
         shell: pwsh
         run: |

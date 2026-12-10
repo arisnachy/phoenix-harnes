@@ -63,6 +63,7 @@ pnpm exec vitest related packages/<group>/<package>/src/<changed>.ts \
 
 When repairing a failed shared gate, inspect the exact failed job and the current PR head before changing code. Compare sibling PRs for the same diagnostic; do not assume every red job has the same cause. A successful retry on another head is not evidence for this head.
 
+- For Vitest mocks passed to helpers, declare the precise callable signature (or `Mock<SpecificCallable>`), never infer a callable from `ReturnType<typeof vi.fn>`: Vitest permits constructor-only mocks and the broad union produces TS2348 when invoked. Typecheck changed test files as well as production files; successful Vitest transpilation alone is not compiler evidence. API-authored commits do not run local hooks; require equivalent exact-head CI before merge.
 - For typed lint regressions, run `pnpm run lint` after the relevant build prerequisites; keep callback return contracts and explicit type narrowing intact. Do not increase the lint baseline or suppress errors to make a repair pass.
 - For stale generated catalogs or graphs, run `pnpm run prepare:change`, review the generated diff, and run `pnpm run doc-sync` on the final tree. Commit the generated artifacts with their source changes; never hand-edit generated files to satisfy a check.
 - For coverage failures, add behavior-level tests in the owning package and keep the configured thresholds. A green test run without coverage is not a coverage pass.

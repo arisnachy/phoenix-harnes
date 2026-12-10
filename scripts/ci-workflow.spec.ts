@@ -29,6 +29,10 @@ describe('CI workflow', () => {
     expect(job.env).toMatchObject({ PHOENIX_BUILD_TIMINGS: '1' })
     expect(commands.some(command => command.includes('pnpm run typecheck'))).toBe(true)
     expect(commands.some(command => command.includes('pnpm run build'))).toBe(true)
+    const updateHistory = 'pnpm exec vitest run packages/client/ui-settings-general/tests/version-history.client.spec.tsx'
+    expect(commands).toContain(updateHistory)
+    expect(commands.findIndex(command => command.includes('pnpm run typecheck'))).toBeLessThan(commands.indexOf(updateHistory))
+    expect(commands.indexOf(updateHistory)).toBeLessThan(commands.findIndex(command => command.includes('pnpm run build')))
     expect(commands.some(command => command.includes('plugin timing advisories'))).toBe(true)
     expect(commands.some(command => command.includes('PLUGIN_TIMINGS regression detected'))).toBe(false)
     expect(commands).toContain('pnpm run check:ci:windows-blocking')
