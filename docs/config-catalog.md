@@ -148,9 +148,9 @@ export interface Config {
   maxParallelToolCalls?: number
   /** Maximum model/tool iterations in one turn; omission defaults to 64. */
   maxStepsPerTurn?: number
-  /** Output-limit continuations per human request (0 disables); default 3. */
+  /** Output-limit continuations per human request (-1 unlimited, 0 disables); default -1. */
   autoContinueMaxSegments?: number
-  /** Provider route IDs eligible for automatic output-limit continuation. */
+  /** Provider route IDs eligible for automatic output-limit continuation; * matches all. */
   autoContinueProviders?: string[]
   /** Agents created or resumed at plugin startup. */
   agents: (AgentOptions & {
@@ -1670,7 +1670,7 @@ export interface ReconnectConfig {
 }
 ```
 
-Source: [`packages/mcp/mcp-client/src/index.ts:152`](../packages/mcp/mcp-client/src/index.ts)
+Source: [`packages/mcp/mcp-client/src/index.ts:153`](../packages/mcp/mcp-client/src/index.ts)
 
 <a id="phoenix-aidsh-message-feedback"></a>
 
@@ -3422,7 +3422,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:879`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:917`](../packages/core/tools/src/index.ts)
 
 <a id="phoenix-aidsh-typert-loader"></a>
 

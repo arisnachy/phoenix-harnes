@@ -1,5 +1,14 @@
 /** Dedicated copy for Phoenix Local inside Settings → Models. */
 export const localEn = {
+  hardwareAccelerators: 'Accelerators and device policy',
+  hardwareGpuPolicy: 'Ollama Guardian policy',
+  hardwareCpuOnly: 'CPU only',
+  hardwareBackendAuto: 'Automatic backend placement allowed',
+  hardwareGpuResidencyStatus: 'Observed selected-model placement',
+  hardwareGpuResident: 'GPU memory resident',
+  hardwareCpuResident: 'CPU memory resident',
+  hardwareActiveRequests: 'Active local requests',
+  hardwareAcceleratorHint: 'Policy allows placement; residency measures allocation, not instantaneous GPU compute. Refreshed while this page is visible.',
   hardwareDedicatedVram: "Dedicated NVIDIA VRAM (driver)",
   hardwareFreeTotal: "Free / total",
   hardwareDiagnostic: "Observed calibration constraint",
@@ -20,7 +29,7 @@ export const localEn = {
   hardwareSampleMemory: "Resident memory",
   hardwareSampleVram: "Resident VRAM",
   hardwareSampleFreeRam: "Free RAM",
-  hardwareNav: "Intelligence Center",
+  hardwareNav: "Hardware and accelerators",
   hardwareIntro: "Hardware, inference engines, and evidence of PHOENIX intelligence. Read-only overview.",
   intelEngines: "Inference engines",
   intelEngineHint: "Counts represent models linked to PHOENIX, not verified running engines.",
@@ -215,6 +224,15 @@ export type PhoenixLocalKey = keyof typeof localEn
 
 /** Spanish copy for Phoenix Local settings. */
 export const localEs: { [Key in PhoenixLocalKey]: string } = {
+  hardwareAccelerators: 'Aceleradores y política de dispositivos',
+  hardwareGpuPolicy: 'Política Guardian de Ollama',
+  hardwareCpuOnly: 'Solo CPU',
+  hardwareBackendAuto: 'Distribución automática del motor permitida',
+  hardwareGpuResidencyStatus: 'Residencia observada del modelo seleccionado',
+  hardwareGpuResident: 'Memoria GPU residente',
+  hardwareCpuResident: 'Memoria CPU residente',
+  hardwareActiveRequests: 'Solicitudes locales activas',
+  hardwareAcceleratorHint: 'La política permite la distribución; la residencia mide asignación, no cómputo instantáneo de GPU. Se actualiza mientras esta página está visible.',
   hardwareDedicatedVram: "VRAM dedicada NVIDIA (controlador)",
   hardwareFreeTotal: "Libre / total",
   hardwareDiagnostic: "Restricción observada en calibración",
@@ -235,7 +253,7 @@ export const localEs: { [Key in PhoenixLocalKey]: string } = {
   hardwareSampleMemory: "Memoria residente",
   hardwareSampleVram: "VRAM residente",
   hardwareSampleFreeRam: "RAM libre",
-  hardwareNav: "Centro de inteligencia",
+  hardwareNav: "Hardware y aceleradores",
   hardwareIntro: "Hardware, motores de inferencia y evidencia de inteligencia de PHOENIX. Vista de solo lectura.",
   intelEngines: "Motores de inferencia",
   intelEngineHint: "Los conteos representan modelos vinculados a PHOENIX, no motores cuyo funcionamiento se haya certificado.",
@@ -427,6 +445,15 @@ export const localEs: { [Key in PhoenixLocalKey]: string } = {
 
 /** Simplified Chinese copy for Phoenix Local settings. */
 export const localZh: { [Key in PhoenixLocalKey]: string } = {
+  hardwareAccelerators: '加速器与设备策略',
+  hardwareGpuPolicy: 'Ollama Guardian 策略',
+  hardwareCpuOnly: '仅 CPU',
+  hardwareBackendAuto: '允许后端自动分配',
+  hardwareGpuResidencyStatus: '所选模型的已观测驻留位置',
+  hardwareGpuResident: 'GPU 显存驻留',
+  hardwareCpuResident: 'CPU 内存驻留',
+  hardwareActiveRequests: '活跃本地请求',
+  hardwareAcceleratorHint: '策略允许分配；驻留表示内存分配，不代表实时 GPU 计算。页面可见时刷新。',
   hardwareDedicatedVram: "NVIDIA 专用显存（驱动）",
   hardwareFreeTotal: "可用 / 总量",
   hardwareDiagnostic: "观测到的校准约束",

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { freemem, totalmem } from 'node:os'
-import { mappedOllamaRunnerOptions, planLocalOllamaResources } from './resource-plan.js'
+import { mappedOllamaRunnerOptions, planLocalOllamaResources, ollamaHardwareOptions } from './resource-plan.js'
 import { createOllamaToolFallback, parseOllamaToolFallback, type OllamaToolFallback } from './ollama-tool-fallback.ts'
 import type { ServerResponse } from 'node:http'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
@@ -54,6 +54,7 @@ export class NativeOllamaChatError extends Error {
     message: string,
     readonly statusCode = 502,
     readonly code = 'ollama_native_chat_error',
+    readonly requiredContext?: number,
   ) {
     super(message)
     this.name = 'NativeOllamaChatError'
@@ -343,7 +344,7 @@ export function toNativeOllamaChat(
   if (requiredTokens > model.contextWindow) {
     throw new NativeOllamaChatError(
       `El turno necesita aproximadamente ${requiredTokens} tokens pero ${model.ollamaModel} tiene ${model.contextWindow} asignados. Reduce historial/herramientas o selecciona un modelo con más contexto.`,
-      413, 'local_context_exceeded',
+      413, 'local_context_exceeded', requiredTokens,
     )
   }
   const resourcePlan = planLocalOllamaResources(model, requiredTokens, freemem(), totalmem())
@@ -355,6 +356,7 @@ export function toNativeOllamaChat(
     : planningOutput
   const options: Record<string, unknown> = {
     num_ctx: resourcePlan.contextTokens,
+    ...ollamaHardwareOptions(),
     ...mappedOllamaRunnerOptions(model.ollamaModel),
     num_predict: outputTokens,
   }

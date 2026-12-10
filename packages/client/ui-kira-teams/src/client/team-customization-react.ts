@@ -6,7 +6,7 @@ export function useLivingTeamNames(): TeamDisplayNames {
   const [names, setNames] = useState<TeamDisplayNames>({})
   useEffect(() => {
     let active = true
-    const reload = () => { void readTeamNames().then(value => { if (active) setNames(value) }).catch(() => {}) }
+    const reload = () => { void readTeamNames().then((value) => { if (active) setNames(value) }).catch(() => {}) }
     reload()
     const release = subscribeTeamProfiles(reload)
     return () => { active = false; release() }

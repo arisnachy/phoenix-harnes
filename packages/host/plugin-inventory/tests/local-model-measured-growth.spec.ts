@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
+import { describe, expect, it, vi } from 'vitest'
+import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner, observeOllamaRunnerPlacement } from '../src/local-model/resource-plan.js'
+import { parseWindowsOllamaGpuEvidence, selectOllamaHardwareOptions, recoverOllamaRunnerReset, rebindUnsafeOllamaResidency } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -19,6 +20,15 @@ describe('measured local context growth', () => {
 })
 
 describe('bounded cold-start negotiation', () => {
+  it('uses a verified CPU allocation when an estimated cold load would reject the same model', () => {
+    const { residentContextWindow: _context, residentBytes: _bytes, residentVramBytes: _vram, ...cold } = model
+    const sized = { ...cold, sizeBytes: 5_780_090_581 }
+    const verified = { ...sized, verifiedBootstrapBytes: 5_936_000_000 }
+    expect(canBootstrapOllamaContext(sized, 8_681_000_000, 16 * GiB)).toBe(false)
+    expect(canBootstrapOllamaContext(verified, 8_681_000_000, 16 * GiB)).toBe(true)
+    expect(canBootstrapOllamaContext(verified, 6_557_237_248, 16 * GiB)).toBe(false)
+  })
+
   it('admits only a small unloaded-model probe when startup and reserve fit', () => {
     const { residentContextWindow: _context, residentBytes: _bytes, residentVramBytes: _vram, ...cold } = model
     const exact = { ...cold, sizeBytes: 1_600_000_000 }
@@ -72,5 +82,158 @@ describe('cold memory recovery cooldown', () => {
     expect(canRetryColdMemory(7.51 * GiB, 8.6 * GiB, 1000, 2000)).toBe(true)
     expect(canRetryColdMemory(7.51 * GiB, 7.6 * GiB, 1000, 121000)).toBe(true)
     expect(canRetryColdMemory(7.51 * GiB, NaN, 1000, 121000)).toBe(false)
+  })
+})
+
+describe('Windows Ollama desktop protection', () => {
+  it('rejects legacy, unknown and insufficient NVIDIA devices', () => {
+    for (const output of ['3.0, 474.44, 2048, 1600', '', 'N/A, 600.1, 12288, 11000',
+      '8.6, 470.01, 12288, 11000', '8.6, 600.1, 12288, 13000']) {
+      expect(selectOllamaHardwareOptions('win32', parseWindowsOllamaGpuEvidence(output), false)).toEqual({ num_gpu: 0 })
+    }
+    expect(selectOllamaHardwareOptions('win32', parseWindowsOllamaGpuEvidence('8.6, 600.1, 12288, 1000'), false)).toEqual({ num_gpu: 0 })
+  })
+  it('allows a supported RTX automatically and falls back during quarantine', () => {
+    const evidence = parseWindowsOllamaGpuEvidence('8.6, 600.1, 12288, 10000')
+    expect(evidence).toEqual([10000 * 1024 ** 2])
+    expect(selectOllamaHardwareOptions('win32', evidence, false)).toEqual({})
+    expect(selectOllamaHardwareOptions('win32', evidence, true)).toEqual({ num_gpu: 0 })
+    expect(selectOllamaHardwareOptions('linux', [], false)).toEqual({})
+    expect(selectOllamaHardwareOptions('darwin', [], false)).toEqual({})
+  })
+  it('does not authorize automatic placement on mixed unsupported adapters', () => {
+    expect(parseWindowsOllamaGpuEvidence('8.6, 600.1, 12288, 10000\n3.0, 474.44, 2048, 1500')).toEqual([])
+  })
+})
+
+describe('Lightning adaptive Ollama batch policy', () => {
+  it('rejects incomplete or invalid CPU allocation evidence', () => {
+    const tag = 'fixture:invalid-placement'
+    vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+    try {
+      for (const observation of [
+        { residentVramBytes: 0 },
+        { residentBytes: 0, residentVramBytes: 0 },
+        { residentBytes: -1, residentVramBytes: 0 },
+        { residentBytes: Number.NaN, residentVramBytes: 0 },
+        { residentBytes: GiB },
+        { residentBytes: GiB, residentVramBytes: GiB / 2 },
+      ]) {
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({ num_batch: 64 })
+        observeOllamaRunnerPlacement(tag, observation)
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+      }
+    } finally {
+      observeOllamaRunnerPlacement(tag, undefined)
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('bounds retained CPU observations and evicts the oldest without changing mapped recovery', () => {
+    const tags = Array.from({ length: 129 }, (_, index) => `fixture:placement-${String(index)}`)
+    vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+    try {
+      for (const tag of tags) observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+      expect(mappedOllamaRunnerOptions('fixture:placement-0')).toEqual({})
+      expect(mappedOllamaRunnerOptions('fixture:placement-128')).toEqual({ num_batch: 64 })
+      expect(mappedOllamaRunnerOptions('fixture:placement-128', true)).toEqual({ use_mmap: true, num_batch: 16 })
+    } finally {
+      for (const tag of tags) observeOllamaRunnerPlacement(tag, undefined)
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('uses observed placement across arbitrary model families and preserves unknown/GPU defaults', () => {
+    const tags = ['fixture:hybrid', 'fixture:transformer', 'fixture:moe']
+    try {
+      vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+      for (const tag of tags) {
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({ num_batch: 64 })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({ num_batch: 64 })
+        expect(mappedOllamaRunnerOptions(tag, true)).toEqual({ use_mmap: true, num_batch: 16 })
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: GiB })
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+        observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+        vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '0')
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+        vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
+        observeOllamaRunnerPlacement(tag, undefined)
+        expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+      }
+    } finally {
+      for (const tag of tags) observeOllamaRunnerPlacement(tag, undefined)
+      vi.unstubAllEnvs()
+    }
+  })
+})
+
+describe('Ollama Windows runner reset recovery', () => {
+  const failure = (): Response => new Response(JSON.stringify({ error: 'error reading llama-server response: wsarecv: connection reset' }), { status: 500 })
+  const payload = { model: 'fixture:reset', messages: [{ role: 'user', content: 'hola' }],
+    tools: [{ type: 'function', function: { name: 'fixture' } }], stream: true, options: { num_ctx: 12288, num_predict: 4096 } }
+  it('unloads only the failed model and retries the entire native payload once on CPU', async () => {
+    const calls: Record<string, unknown>[] = []
+    const result = await recoverOllamaRunnerReset(failure(), payload, async body => {
+      calls.push(body)
+      return new Response('{}', { status: 200 })
+    }, new AbortController().signal, true)
+    expect(result.recovered).toBe(true)
+    expect(calls).toEqual([{ model: 'fixture:reset', messages: [], stream: false, keep_alive: 0 },
+      { ...payload, options: { ...payload.options, num_gpu: 0 } }])
+    expect(result.response.status).toBe(200)
+  })
+  it('does not retry unrelated errors, disabled recovery, or a failed unload', async () => {
+    const calls: Record<string, unknown>[] = []
+    const send = async (body: Record<string, unknown>): Promise<Response> => {
+      calls.push(body)
+      return new Response('{}', { status: 503 })
+    }
+    const signal = new AbortController().signal
+    expect((await recoverOllamaRunnerReset(new Response('other', { status: 500 }), payload, send, signal, true)).recovered).toBe(false)
+    expect((await recoverOllamaRunnerReset(failure(), payload, send, signal, false)).recovered).toBe(false)
+    expect((await recoverOllamaRunnerReset(failure(), payload, send, signal, true)).recovered).toBe(false)
+    expect(calls).toHaveLength(1)
+  })
+  it('never loops when the second runner also fails', async () => {
+    const calls: Record<string, unknown>[] = []
+    const result = await recoverOllamaRunnerReset(failure(), payload, async body => {
+      calls.push(body)
+      return calls.length === 1 ? new Response('{}') : failure()
+    }, new AbortController().signal, true)
+    expect(result.response.status).toBe(500)
+    expect(calls).toHaveLength(2)
+  })
+})
+
+describe('Ollama CPU residency rebind', () => {
+  const payload = { model: 'fixture:resident', messages: [{ role: 'user', content: 'hola' }],
+    stream: true, keep_alive: '30m', options: { num_ctx: 12288, num_gpu: 0 } }
+  it('does not reload a verified CPU runner or an absent runner', async () => {
+    const calls: Record<string, unknown>[] = []
+    const send = async (body: Record<string, unknown>): Promise<Response> => {
+      calls.push(body)
+      return new Response('{}')
+    }
+    for (const vram of [0, undefined]) {
+      expect(await rebindUnsafeOllamaResidency(payload, async () => vram, send, new AbortController().signal)).toBe(false)
+    }
+    expect(calls).toHaveLength(0)
+  })
+  it('rebinds a mixed resident with the same context and verifies CPU placement', async () => {
+    const calls: Record<string, unknown>[] = []
+    const vram = [512 * 1024 ** 2, 0]
+    expect(await rebindUnsafeOllamaResidency(payload, async () => vram.shift(), async body => {
+      calls.push(body)
+      return new Response('{}')
+    }, new AbortController().signal)).toBe(true)
+    expect(calls).toEqual([{ model: payload.model, messages: [], stream: false, keep_alive: 0 },
+      { model: payload.model, messages: [], stream: false, options: payload.options, keep_alive: '30m' }])
+  })
+  it('rejects a runner that remains GPU resident after the rebind', async () => {
+    await expect(rebindUnsafeOllamaResidency(payload, async () => 1, async () => new Response('{}'),
+      new AbortController().signal)).rejects.toThrow('CPU-only residency')
   })
 })

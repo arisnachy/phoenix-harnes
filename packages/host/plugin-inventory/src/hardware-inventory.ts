@@ -2,6 +2,7 @@ import { cpus, availableParallelism, totalmem, freemem } from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { HardwareInventorySnapshot } from './types.ts'
+import { refreshOllamaHardware, ollamaHardwareOptions } from './local-model/resource-plan.js'
 
 type WindowsInventory = Pick<HardwareInventorySnapshot, 'gpuNames' | 'fixedDiskBytes' | 'freeDiskBytes'>
 const unavailable: WindowsInventory = { gpuNames: null, fixedDiskBytes: null, freeDiskBytes: null }
@@ -80,9 +81,11 @@ export async function readHardwareInventory(): Promise<HardwareInventorySnapshot
     }
   }
   const nvidiaGpus = await readNvidiaMemory()
+  await refreshOllamaHardware()
   const processors = cpus()
   return {
     observedAt: new Date().toISOString(), platform: process.platform, architecture: process.arch,
+    ollamaDevicePolicy: ollamaHardwareOptions().num_gpu === 0 ? 'cpu-only' : 'backend-auto',
     cpuModel: processors[0]?.model ?? null, logicalCores: processors.length,
     availableParallelism: availableParallelism(), totalRamBytes: totalmem(), freeRamBytes: freemem(),
     ...windows,

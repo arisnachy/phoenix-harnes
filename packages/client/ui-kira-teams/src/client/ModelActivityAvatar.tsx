@@ -242,7 +242,7 @@ export function ModelActivityAvatar({
     let alive = true
     let owned: string | undefined
     const update = () => {
-      void (avatarStyle === 'comic' ? readTeamComicPortrait(profile) : readTeamPortrait(profile)).then(blob => {
+      void (avatarStyle === 'comic' ? readTeamComicPortrait(profile) : readTeamPortrait(profile)).then((blob) => {
         if (!alive) return
         const next = blob === undefined ? undefined : URL.createObjectURL(blob)
         setPersonalPortrait(next === undefined ? undefined : { key: portraitKey, url: next })

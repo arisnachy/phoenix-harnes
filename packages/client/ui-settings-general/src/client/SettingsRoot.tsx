@@ -126,10 +126,10 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, focus, s
           <label className={css.search}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" /></svg>
             <input type="search" aria-label={shellText('shell.search')} placeholder={shellText('shell.search')}
-              value={query} onChange={event => setQuery(event.currentTarget.value)} />
+              value={query} onChange={(event) => { setQuery(event.currentTarget.value) }} />
           </label>
           <div className={css.navList}>
-            {groups.map(group => {
+            {groups.map((group) => {
               const entries = visibleRows.filter(row => (groupById[row.id] ?? 'other') === group)
               if (entries.length === 0) return null
               return <div className={css.navGroup} key={group}>
@@ -156,17 +156,18 @@ function SettingsPanel({ rows, renderSlot, activeId, onSelect, onClose, focus, s
             </button>
           </div>
           <div className={css.options} ref={optionsRef}>
-            <div className={focus === undefined ? css.pageBody : undefined} data-phoenix-settings-page={focus === undefined ? renderedActive : undefined}>
-            {focus === undefined && renderedActive === 'general' && <h1 className={css.pageTitle}>{rows.find(row => row.id === renderedActive)?.label}</h1>}
-            {renderedActive !== undefined
-              ? renderSlot('settings.section', {
-                close: onClose,
-                ...(focus === undefined ? {} : {
-                  launchContext: focus.destination === 'connectors' && focus.label === 'Reconectar Codex'
-                    ? 'codex-reconnect' : focus.destination,
-                }),
-              }, { only: renderedActive })
-              : focus !== undefined ? <p role="status">Esta función todavía no está disponible en esta instalación de Phoenix.</p> : null}
+            <div className={focus === undefined ? css.pageBody : undefined}
+              data-phoenix-settings-page={focus === undefined ? renderedActive : undefined}>
+              {focus === undefined && renderedActive === 'general' && <h1 className={css.pageTitle}>{rows.find(row => row.id === renderedActive)?.label}</h1>}
+              {renderedActive !== undefined
+                ? renderSlot('settings.section', {
+                  close: onClose,
+                  ...(focus === undefined ? {} : {
+                    launchContext: focus.destination === 'connectors' && focus.label === 'Reconectar Codex'
+                      ? 'codex-reconnect' : focus.destination,
+                  }),
+                }, { only: renderedActive })
+                : focus !== undefined ? <p role="status">Esta función todavía no está disponible en esta instalación de Phoenix.</p> : null}
             </div>
           </div>
         </div>

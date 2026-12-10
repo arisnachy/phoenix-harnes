@@ -306,6 +306,74 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(startCalls).toBe(0)
   })
 
+  it('readmits native context overflow before inference without changing the selected model or prompt', async () => {
+    const source = 'MARKER ' + 'data '.repeat(48_000)
+    const messages = [{ role: 'user', content: source }]
+    const model = getLocalModel(QWEN_ID)
+    if (model?.backend !== 'ollama') throw new Error('Missing fixture')
+    let contextWindow = 73728
+    let leases = 0
+    const sent: unknown[] = []
+    const backend = await serve((incoming, response) => {
+      void (async () => {
+        incoming.setEncoding('utf8')
+        let raw = ''
+        for await (const chunk of incoming as AsyncIterable<string>) raw += chunk
+        sent.push(JSON.parse(raw) as unknown)
+        response.end(JSON.stringify({ done: true, done_reason: 'stop', message: { content: 'OK' } }))
+      })()
+    })
+    const manager = runtimeManager(QWEN_ID, async () => `http://127.0.0.1:${port(backend)}/v1`)
+    manager.selectedModelMetadata = () => ({ ...model, ollamaModel: 'fixture:native-readmission',
+      contextWindow, nativeContextWindow: 131072, recoveryContextWindow: 131072, maxTokens: 2048,
+      residentContextWindow: contextWindow, residentBytes: 2_000_000_000 })
+    manager.acquireInference = () => { leases++; return () => { leases-- } }
+    const negotiate = vi.fn<NonNullable<LocalModelRuntimeManager['negotiateOllamaContext']>>(async (id, required) => {
+      expect(id).toBe(QWEN_ID)
+      expect(leases).toBe(0)
+      expect(required).toBeGreaterThan(73728)
+      contextWindow = Math.ceil(required / 4096) * 4096
+      return { status: 'confirmed', reason: 'resident-verified', requested: required,
+        freeRamBytes: 6 * 1024 ** 3, phase: 'running', mode: 'always-on', linked: true }
+    })
+    manager.negotiateOllamaContext = negotiate
+    const proxy = await startProxy(manager)
+    const response = await fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST', headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION,
+        [PHOENIX_LOCAL_MODEL_HEADER]: QWEN_ID },
+      body: JSON.stringify({ model: 'phoenix-local', messages, max_tokens: 2048, stream: false }),
+    })
+    expect(response.status).toBe(200)
+    await response.json()
+    expect(negotiate).toHaveBeenCalledTimes(1)
+    expect(sent).toEqual([expect.objectContaining({ model: 'fixture:native-readmission', messages,
+      options: expect.objectContaining({ num_ctx: contextWindow, num_predict: 2048 }) })])
+  })
+
+  it('does not forward an oversized native request when context expansion is denied', async () => {
+    const model = getLocalModel(QWEN_ID)
+    if (model?.backend !== 'ollama') throw new Error('Missing fixture')
+    const start = vi.fn(async () => 'http://127.0.0.1:9/v1')
+    const manager = runtimeManager(QWEN_ID, start)
+    manager.selectedModelMetadata = () => ({ ...model, contextWindow: 73728,
+      nativeContextWindow: 131072, recoveryContextWindow: 131072 })
+    const negotiate = vi.fn<NonNullable<LocalModelRuntimeManager['negotiateOllamaContext']>>(async (_id, required) => ({
+      status: 'blocked', reason: 'context-recovery-memory-pressure', requested: required,
+      freeRamBytes: 2 * 1024 ** 3, phase: 'running', mode: 'always-on', linked: true,
+    }))
+    manager.negotiateOllamaContext = negotiate
+    const proxy = await startProxy(manager)
+    const response = await fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST', headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION,
+        [PHOENIX_LOCAL_MODEL_HEADER]: QWEN_ID, 'x-phoenix-local-required-context': '74583' },
+      body: JSON.stringify({ model: 'phoenix-local', messages: [{ role: 'user', content: 'hello' }] }),
+    })
+    expect(response.status).toBe(413)
+    await expect(response.json()).resolves.toMatchObject({ error: { type: 'local_context_exceeded' } })
+    expect(negotiate).toHaveBeenCalledExactlyOnceWith(QWEN_ID, 74583, expect.any(AbortSignal))
+    expect(start).not.toHaveBeenCalled()
+  })
+
   it('holds a second completion at the proxy until the first stream ends', async () => {
     let markStarted!: () => void
     const started = new Promise<void>((resolve) => { markStarted = resolve })

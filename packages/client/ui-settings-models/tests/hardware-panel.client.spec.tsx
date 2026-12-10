@@ -13,7 +13,7 @@ const hardware: HardwareInventorySnapshot = {
   observedAt: '2026-12-08T12:00:00Z', platform: 'win32', architecture: 'x64',
   cpuModel: 'Test Xeon', logicalCores: 16, availableParallelism: 16,
   totalRamBytes: 16 * GiB, freeRamBytes: 4 * GiB,
-  gpuNames: ['Test GPU'], fixedDiskBytes: 512 * GiB, freeDiskBytes: 200 * GiB,
+  ollamaDevicePolicy: 'cpu-only', gpuNames: ['Test GPU'], fixedDiskBytes: 512 * GiB, freeDiskBytes: 200 * GiB,
 }
 const runtime: PhoenixLocalModelSnapshot = {
   mode: 'on-demand', selectedModelId: 'fixture', phase: 'running', installedModelIds: ['fixture'],
@@ -35,6 +35,8 @@ describe('HardwarePanel', () => {
     render(<HardwarePanel readHardware={readHardware} readRuntime={readRuntime} t={t} />)
     expect(await screen.findByText('Test Xeon')).toBeTruthy()
     expect(screen.getByText('Test GPU')).toBeTruthy()
+    expect(screen.getByText(localEn.hardwareCpuOnly)).toBeTruthy()
+    expect(screen.getByText(localEn.hardwareGpuResident)).toBeTruthy()
     expect(screen.getByText('42 tok/s')).toBeTruthy()
     expect(screen.getByText('0 tokens')).toBeTruthy()
     expect(screen.getByText(/Calibration samples/)).toBeTruthy()

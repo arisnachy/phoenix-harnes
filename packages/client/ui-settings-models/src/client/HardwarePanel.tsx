@@ -19,18 +19,25 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
   const [runtime, setRuntime] = useState<PhoenixLocalModelSnapshot>()
   const [busy, setBusy] = useState(true)
   const generation = useRef(0)
+  const inFlight = useRef(false)
   const refresh = useCallback(async () => {
+    if (inFlight.current) return
+    inFlight.current = true
     const request = ++generation.current
     setBusy(true)
     const [h, r] = await Promise.allSettled([readHardware(), readRuntime()])
     if (request !== generation.current) return
     setHardware(h.status === 'fulfilled' ? h.value : undefined)
     setRuntime(r.status === 'fulfilled' ? r.value : undefined)
+    inFlight.current = false
     setBusy(false)
   }, [readHardware, readRuntime])
   useEffect(() => {
     void refresh()
-    return () => { generation.current += 1 }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') void refresh()
+    }, 30_000)
+    return () => { window.clearInterval(timer); generation.current += 1; inFlight.current = false }
   }, [refresh])
   const selected = runtime?.catalog.find(model => model.id === runtime.selectedModelId)
   const calibration = runtime?.contextCalibration
@@ -79,6 +86,13 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
           ))}
         </dl>
       )}
+      <h3 className={styles.title}>{t('hardwareAccelerators')}</h3>
+      <dl className={styles.facts}>
+        <div><dt>{t('hardwareGpuPolicy')}</dt><dd>{hardware?.ollamaDevicePolicy === undefined ? unknown : t(hardware.ollamaDevicePolicy === 'cpu-only' ? 'hardwareCpuOnly' : 'hardwareBackendAuto')}</dd></div>
+        <div><dt>{t('hardwareGpuResidencyStatus')}</dt><dd>{selected?.backend !== 'ollama' || selected.residentVramBytes === undefined || (selected.residentBytes ?? 0) <= 0 ? unknown : t(selected.residentVramBytes > 0 ? 'hardwareGpuResident' : 'hardwareCpuResident')}</dd></div>
+        <div><dt>{t('hardwareActiveRequests')}</dt><dd>{count(runtime?.activeRequests)}</dd></div>
+      </dl>
+      <p className={styles.muted}>{t('hardwareAcceleratorHint')}</p>
       <h3 className={styles.title}>{t('intelEngines')}</h3>
       <p className={styles.muted}>{t('intelEngineHint')}</p>
       <dl className={styles.facts}>

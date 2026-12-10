@@ -25,12 +25,19 @@ describe('measured local context calibration', () => {
       residency: async () => new Map([[model.ollamaModel, {
         residentBytes: residentBytes(), residentVramBytes: 0, residentContextWindow: context,
       }]]),
-      load: vi.fn(async () => true), workingProbe: probe,
+      load: vi.fn(async () => true),
+      workingProbe(tag: string, target: number) {
+        expect(this.freeMemory()).toBe(4 * GiB)
+        return probe(tag, target)
+      },
     }
     const result = await runFunctionalContextProbe(model, profile, new AbortController().signal, io)
     expect(result).toMatchObject({ status: 'passed', context: 8192, inputTokens: 3581, outputTokens: 20 })
     expect(probe.mock.calls.map(call => call[1])).toEqual([4096, 8192])
     expect(isContextCalibration({ ...profile, workingProbe: result })).toBe(true)
+    for (const invalid of [null, 42, {}, { ...profile.samples[0], vramBytes: -1 }]) {
+      expect(isContextCalibration({ ...profile, samples: [invalid] })).toBe(false)
+    }
     expect(isContextCalibration({ ...profile, workingProbe: { ...result, context: 4096 } })).toBe(false)
     const blocked = await runFunctionalContextProbe(model, profile, new AbortController().signal, {
       ...io, freeMemory: () => GiB,

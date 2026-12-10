@@ -1113,7 +1113,9 @@ describe('local capability prompt hydration', () => {
   })
 
   it('retains scoped discovery on greetings and exposes memory on the next local request', async () => {
-    const adapter = new MockAdapter([textResponse('Hola, Aris.'), textResponse('Voy a consultar la memoria.')])
+    const adapter = new MockAdapter([
+      textResponse('Hola, Aris.'), textResponse('Voy a consultar la memoria.'), textResponse('Retomo el trabajo anterior.'),
+    ])
     const { ctx, loopFiber } = await harnessWithLoop()
     ctx.llm.registerAdapter(['phoenix-local'], adapter)
     for (const name of ['memory_search', 'session_search', 'system_runtime_inspect']) {
@@ -1122,17 +1124,20 @@ describe('local capability prompt hydration', () => {
       }))
     }
     const agent = ctx.agentLoop.create(SessionId('local-memory-discovery'), { provider: 'phoenix-local', model: 'phoenix-local' })
-    for (const prompt of ['hola', 'Busca en mi memoria las decisiones anteriores']) {
+    for (const prompt of ['hola', 'Busca en mi memoria las decisiones anteriores', 'Hola, continúa con lo de ayer']) {
       agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
       await waitForIdle(ctx, agent)
     }
-    expect(adapter.requests).toHaveLength(2)
+    expect(adapter.requests).toHaveLength(3)
     for (const request of adapter.requests) {
       expect(request.tools?.map(tool => tool.name)).toContain('tool_search')
       expect(request.system).toContain('memory_search')
       expect(request.system).not.toContain('You have no tool, file, browser')
     }
     expect(adapter.requests[1]?.tools?.map(tool => tool.name)).toContain('memory_search')
+    expect(adapter.requests[2]?.tools?.map(tool => tool.name)).toEqual(
+      expect.arrayContaining(['session_search', 'memory_search']),
+    )
     await loopFiber.dispose()
   })
 
@@ -1297,6 +1302,9 @@ describe('local capability prompt hydration', () => {
     const small = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 12_288, 3_072, 'Busca un dato público.', false)
     expect(small.length).toBeLessThan(7_000)
     expect(small).toContain('External writes require approval; preserve this custom policy.')
+    expect(small).toContain('not the human user or the project creator')
+    expect(small).toContain('not new human turns')
+    expect(renderLocalHarnessPrompt(assembly, 'que puedes hacer')).toContain('The user is asking about tool availability.')
     expect(small).toContain('tool_search')
     expect(small).not.toContain('Detailed goal procedure.')
     expect(small).not.toContain('Detailed team procedure.')
@@ -1322,6 +1330,7 @@ describe('local capability prompt hydration', () => {
     const wideAssembly = { ...assembly, sections: [{ name: 'custom:policy', text: 'Preserve approval.' }, { name: 'tools:sdk', text: 'full SDK '.repeat(500) }] }
     const wide = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 204_800, 2048, 'realiza una investigación', false)
     expect(wide).toContain('Preserve approval.')
+    expect(wide).toContain('not the human user or the project creator')
     expect(wide).toContain('full SDK '.repeat(500))
     expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 8_192, 2048, 'realiza una investigación', false)).not.toContain('full SDK '.repeat(500))
     expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).not.toContain('full SDK '.repeat(500))
@@ -1335,5 +1344,12 @@ describe('local capability prompt hydration', () => {
     expect(task).toContain(goal.text)
     expect(task).toContain(team.text)
     expect(task).toContain(sdk)
+    // A warm, fitting social turn must preserve the exact same authorized
+    // prompt as the task path; a cold or undersized turn still defers discovery.
+    const warmSocial = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'hola', true, true)
+    expect(warmSocial).toBe(task)
+    expect(renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 12_288, 3072, 'hola', true, true)).not.toContain(goal.text)
+    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true, true))
+      .toBe(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'realiza una investigación', false))
   })
 })

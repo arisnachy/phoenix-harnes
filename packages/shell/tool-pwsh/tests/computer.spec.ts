@@ -460,7 +460,7 @@ describe('Resident Windows state', () => {
     expect(() => windowsComputerInvocation({action:'windows_state'})).toThrow(/native desktop broker/)
   })
   it('validates native evidence without leaking unrelated data or trusting malformed state', () => {
-    const result = JSON.parse(validatedWindowsState(JSON.stringify({...receipt, windowTitle:'private document'})))
+    const result: unknown = JSON.parse(validatedWindowsState(JSON.stringify({...receipt, windowTitle:'private document'})))
     expect(result).toEqual(receipt)
     expect(() => validatedWindowsState(JSON.stringify({...receipt, permissionsGranted:true}))).toThrow()
     expect(() => validatedWindowsState(JSON.stringify({...receipt,power:{...receipt.power,batteryPercent:101}}))).toThrow()
