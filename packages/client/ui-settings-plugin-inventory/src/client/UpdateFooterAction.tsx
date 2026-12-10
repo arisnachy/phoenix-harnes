@@ -175,7 +175,9 @@ export function UpdateFooterAction({
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [connectionLost, setConnectionLost] = useState(false)
   const requestInFlight = useRef(false)
-  const autoOpenedTarget = useRef<string | undefined>(undefined)
+  const visibleTarget = useRef<string | undefined>(undefined)
+  const followConsole = useRef(true)
+  const detailsButton = useRef<HTMLButtonElement | null>(null)
   const consoleRef = useRef<HTMLDivElement | null>(null)
 
   const acceptDurableSnapshot = useCallback((next: PhoenixUpdateSnapshot) => {
@@ -184,24 +186,25 @@ export function UpdateFooterAction({
     clearRestartReconnectGrace()
     setConnectionLost(false)
     setSnapshot(next)
-    if (next.status === 'updated' || next.status === 'current' || next.status === 'idle') {
+    if (next.target !== undefined && next.target !== visibleTarget.current) {
+      visibleTarget.current = next.target
       setDetailsOpen(false)
-      autoOpenedTarget.current = undefined
-    } else if (next.status === 'error' || next.status === 'rollback-failed') {
-      setDetailsOpen(true)
-    } else if (next.target !== undefined && next.target !== autoOpenedTarget.current
-      && ['preparing', 'restarting', 'applying', 'rolling-back'].includes(next.status)) {
-      autoOpenedTarget.current = next.target
-      setDetailsOpen(true)
+    }
+    if (next.status === 'updated' || next.status === 'current' || next.status === 'idle'
+      || next.status === 'ready' || next.status === 'off') {
+      setDetailsOpen(false)
     }
   }, [])
 
-  // Follow incoming console output as commands print new lines. The log has a
-  // fixed visual height, so a long build cannot take over the chat/sidebar.
+  // Follow the real output until the reader intentionally scrolls back.
   useEffect(() => {
     const view = consoleRef.current
-    if (view !== null) view.scrollTop = view.scrollHeight
-  }, [snapshot.console])
+    if (detailsOpen && followConsole.current && view !== null) view.scrollTop = view.scrollHeight
+  }, [detailsOpen, snapshot.console])
+
+  useEffect(() => {
+    if (!wide) setDetailsOpen(false)
+  }, [wide])
 
   const reportReadFailure = useCallback((_error: unknown) => {
     // The Host intentionally disappears during an accepted restart. Do not
@@ -370,48 +373,65 @@ export function UpdateFooterAction({
       ?? events.find(event => event.result === 'failed' && event.step === 'runtime-activation')
       ?? events.find(event => event.result === 'failed')
     : undefined
+  const toggleDetails = (): void => {
+    if (!detailsOpen) followConsole.current = true
+    setDetailsOpen(!detailsOpen)
+  }
+
   const content = (
     <>
-      <UpdateGlyph spinning={busy} />
-      {wide && (
-        <span className={css.copy} title={detail ?? target}>
-          <span className={css.title}>{label}</span>
-          {ready ? <span className={css.detail}>{t('updateRestart')}</span> : null}
-          {retryable ? (
-            <button
-              type="button"
-              className={css.retryButton}
-              aria-label={t('updateRetry')}
-              disabled={requesting}
-              onClick={() => { void onRetry() }}
-            >
-              {t('retry')}
-            </button>
-          ) : null}
-        </span>
-      )}
-      {wide && !ready && (
+      {wide && !ready ? (
         <button
+          ref={detailsButton}
           type="button"
-          className={css.expander}
+          className={css.statusToggle}
           aria-label={t(detailsOpen ? 'updateHideDetails' : 'updateShowDetails')}
           aria-expanded={detailsOpen}
-          onClick={() => { setDetailsOpen(open => !open) }}
+          onClick={toggleDetails}
+          title={detail ?? target}
         >
-          {detailsOpen ? '⌃' : '⌄'}
+          <UpdateGlyph spinning={busy} />
+          <span className={css.copy}>
+            <span className={css.title}>{label}</span>
+            {busy && progress > 0 && !unverifiedActivation ? (
+              <span className={css.progressTrack} aria-hidden="true">
+                <span className={css.progressValue} style={{ width: `${String(progress)}%` }} />
+              </span>
+            ) : null}
+          </span>
+          <svg className={css.chevron} viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path d="m4 10 4-4 4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      ) : (
+        <>
+          <UpdateGlyph spinning={busy} />
+          {wide && (
+            <span className={css.copy} title={detail ?? target}>
+              <span className={css.title}>{label}</span>
+              <span className={css.detail}>{t('updateRestart')}</span>
+            </span>
+          )}
+        </>
+      )}
+      {wide && retryable && (
+        <button
+          type="button"
+          className={css.retryButton}
+          aria-label={t('updateRetry')}
+          disabled={requesting}
+          onClick={() => { void onRetry() }}
+        >
+          {t('retry')}
         </button>
       )}
       {wide && detailsOpen && !ready && (
-        <div className={css.expandedDetails}>
+        <div className={css.expandedDetails} data-testid="phoenix-update-details">
           <div className={css.phaseInfo}>
+            <span className={css.phaseTitle}>{label}</span>
             {target === undefined ? null : <code>{target}</code>}
-            <span>{detail ?? label}</span>
           </div>
-          {busy && progress > 0 ? (
-            <div className={css.progressTrack} aria-label={label}>
-              <div className={css.progressValue} style={{ width: `${String(progress)}%` }} />
-            </div>
-          ) : null}
+          {detail !== undefined && detail !== label && <p className={css.phaseDetail}>{detail}</p>}
           {errorState && (
             <p className={css.failureNotice} role="alert">
               {lastFailedStep === undefined
@@ -422,19 +442,24 @@ export function UpdateFooterAction({
                 </>}
             </p>
           )}
-          {(['preparing', 'restarting', 'applying', 'rolling-back'].includes(snapshot.status)) && (
-            <section className={css.diagnosticPanel} aria-label={t('updateLiveConsole')}>
-              <div className={css.diagnosticHeader}>
-                <strong>{t('updateLiveConsole')}</strong>
+          {(isBusy(snapshot) || consoleLines.length > 0) && (
+            <section className={css.terminalPanel} aria-label={t('updateLiveConsole')}>
+              <div className={css.terminalHeader}>
+                <strong><span className={css.terminalPrompt} aria-hidden="true">›_</span> {t('updateLiveConsole')}</strong>
                 {consoleLines.length > 0 && <button
                   type="button"
-                  className={css.diagnosticCopy}
+                  className={css.terminalCopy}
                   onClick={() => { void navigator.clipboard?.writeText(liveConsoleText) }}
                 >
                   {t('updateLiveCopy')}
                 </button>}
               </div>
-              <div className={css.liveConsole} ref={consoleRef} data-testid="phoenix-update-live-console" role="log" aria-live="off">
+              <div className={css.liveConsole} ref={consoleRef} data-testid="phoenix-update-live-console" role="log" aria-live="off" tabIndex={0}
+                onScroll={event => {
+                  const view = event.currentTarget
+                  followConsole.current = view.scrollHeight - view.scrollTop - view.clientHeight < 20
+                }}
+              >
                 {consoleLines.length === 0
                   ? <span className={css.liveWaiting}>{t('updateLiveWaiting')}</span>
                   : consoleLines.map((line, index) => (
@@ -506,7 +531,7 @@ export function UpdateFooterAction({
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={unverifiedActivation ? undefined : progress}
-            aria-valuetext={unverifiedActivation ? label : undefined}
+            aria-valuetext={label}
             aria-label={label}
           />
           {content}
@@ -524,6 +549,13 @@ export function UpdateFooterAction({
         aria-label={label}
         data-testid="phoenix-update-card"
         data-update-status={snapshot.status}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && detailsOpen) {
+            event.stopPropagation()
+            setDetailsOpen(false)
+            detailsButton.current?.focus()
+          }
+        }}
       >
         <span
           className={css.visuallyHidden}
@@ -532,7 +564,7 @@ export function UpdateFooterAction({
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={unverifiedActivation ? undefined : progress}
-          aria-valuetext={unverifiedActivation ? label : undefined}
+          aria-valuetext={label}
           aria-label={label}
         />
         {content}
