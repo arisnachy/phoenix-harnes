@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
+import { parseWindowsOllamaGpuEvidence, selectOllamaHardwareOptions } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -72,5 +73,26 @@ describe('cold memory recovery cooldown', () => {
     expect(canRetryColdMemory(7.51 * GiB, 8.6 * GiB, 1000, 2000)).toBe(true)
     expect(canRetryColdMemory(7.51 * GiB, 7.6 * GiB, 1000, 121000)).toBe(true)
     expect(canRetryColdMemory(7.51 * GiB, NaN, 1000, 121000)).toBe(false)
+  })
+})
+
+describe('Windows Ollama desktop protection', () => {
+  it('rejects legacy, unknown and insufficient NVIDIA devices', () => {
+    for (const output of ['3.0, 474.44, 2048, 1600', '', 'N/A, 600.1, 12288, 11000',
+      '8.6, 470.01, 12288, 11000', '8.6, 600.1, 12288, 13000']) {
+      expect(selectOllamaHardwareOptions('win32', parseWindowsOllamaGpuEvidence(output), false)).toEqual({ num_gpu: 0 })
+    }
+    expect(selectOllamaHardwareOptions('win32', parseWindowsOllamaGpuEvidence('8.6, 600.1, 12288, 1000'), false)).toEqual({ num_gpu: 0 })
+  })
+  it('allows a supported RTX automatically and falls back during quarantine', () => {
+    const evidence = parseWindowsOllamaGpuEvidence('8.6, 600.1, 12288, 10000')
+    expect(evidence).toEqual([10000 * 1024 ** 2])
+    expect(selectOllamaHardwareOptions('win32', evidence, false)).toEqual({})
+    expect(selectOllamaHardwareOptions('win32', evidence, true)).toEqual({ num_gpu: 0 })
+    expect(selectOllamaHardwareOptions('linux', [], false)).toEqual({})
+    expect(selectOllamaHardwareOptions('darwin', [], false)).toEqual({})
+  })
+  it('does not authorize automatic placement on mixed unsupported adapters', () => {
+    expect(parseWindowsOllamaGpuEvidence('8.6, 600.1, 12288, 10000\n3.0, 474.44, 2048, 1500')).toEqual([])
   })
 })
