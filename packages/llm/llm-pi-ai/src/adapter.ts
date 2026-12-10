@@ -78,6 +78,28 @@ import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixL
 import { toStreamChunks } from './stream.ts'
 import { isNonCodexRecoveryModel } from './provider-recovery.ts'
 
+/** OpenRouter's official chat endpoint accepts an omitted output budget.
+ * @param provider - Effective provider route.
+ * @param api - Wire API.
+ * @param baseUrl - Effective endpoint; custom gateways keep their own contract.
+ * @param maxTokens - Explicit request or deployment output cap, if present.
+ * @returns Whether the provider should determine the output budget.
+ */
+export function usesProviderOutputBudget(provider: string, api: string, baseUrl: string, maxTokens: number | undefined): boolean {
+  return provider === 'openrouter' && api === 'openai-completions'
+    && /^https:\/\/openrouter\.ai\/api\/v1\/?$/u.test(baseUrl) && maxTokens === undefined
+}
+
+/** Remove only synthetic SDK output caps on the official optional-budget route.
+ * @param payload - Final chat payload produced by the SDK.
+ * @returns Payload with provider-owned output sizing; all other fields retained.
+ */
+export function omitSyntheticOutputBudget(payload: unknown): unknown {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return payload
+  const { max_tokens: _maxTokens, max_completion_tokens: _maxCompletionTokens, ...rest } = payload as Record<string, unknown>
+  return rest
+}
+
 /** One resolution's frozen view: the profiles and the collection built from them. */
 interface PiAiSnapshot {
   /** The resolved profiles this collection was built from, used as its identity. */
@@ -786,8 +808,9 @@ export class PiAiAdapter extends LlmAdapter {
       const auditLocalWire = options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1'
       // Codex /fast selects a serving tier, not a model or reasoning level.
       const codexFast = options.provider === CODEX_PROVIDER && options.serviceTier === 'fast'
+      const providerOwnsOutput = usesProviderOutputBudget(options.provider, wireModel.api, wireModel.baseUrl, options.maxTokens)
       const needsPayloadProjection = requiresFunctionSchemaProjection || codexWireReasoningEffort !== undefined
-        || auditLocalWire || codexFast
+        || auditLocalWire || codexFast || providerOwnsOutput
       const streamOptions: SimpleStreamOptions = {
         ...profileOptions(profile, reasoning, apiKey),
         ...needsPayloadProjection
@@ -817,7 +840,7 @@ export class PiAiAdapter extends LlmAdapter {
                   compacted: fitted.compacted,
                 }))
               }
-              return accelerated
+              return providerOwnsOutput ? omitSyntheticOutputBudget(accelerated) : accelerated
             },
           }
           : {},
