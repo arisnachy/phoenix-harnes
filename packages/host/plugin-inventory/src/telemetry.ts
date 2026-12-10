@@ -12,7 +12,7 @@ const TRAINING_PATH = dshHomePath('telemetry', 'local-training.json')
 type LearningSample = NonNullable<TokenTelemetrySnapshot['learning']>[number]
 type NativeSample = NonNullable<TokenTelemetrySnapshot['nativeRequests']>[number]
 type TrainingSample = NonNullable<TokenTelemetrySnapshot['training']>
-const FILE_BYTES_LIMIT = 1_000_000
+const FILE_BYTES_LIMIT = 2_000_000
 const FLUSH_DELAY_MS = 2_000
 const METRICS = [
   'systemChars', 'schemaChars', 'historyChars', 'humanChars', 'assistantChars',
