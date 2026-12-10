@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "9370b55b04948d498ed1f3c4042ca07d9d8e915c",
-  "publishedAt": "2026-12-10T20:03:07Z",
+  "sourceCommit": "4578ea9b6ba7154b9a9977533bdd61ac34fbb8d1",
+  "publishedAt": "2026-12-10T21:11:40Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -12,5 +12,25 @@
     "requireFastForward": true,
     "preflightBuild": true,
     "rollbackOnFailure": true
-  }
+  },
+  "history": [
+    {
+      "sha": "4578ea9b6ba7154b9a9977533bdd61ac34fbb8d1",
+      "publishedAt": "2026-12-10T21:11:40Z",
+      "summary": "Merge pull request #2613 from arisnachy/promotion/main-d9b0118038f3e6a6efc2140e9a5e9ce91d9a1ca8",
+      "prNumber": 2613,
+      "changes": [
+        "fix(release): unattended MAIN to STABLE promotion (#2608)",
+        "feat(ollama): native production acceleration and safe managed startup (#2610)",
+        "feat(updates): PHOENIX live update center and publication archive (#2609)",
+        "feat(ollama): automatic KV and resident CPU acceleration profiles (#2611)"
+      ],
+      "changesTruncated": false
+    },
+    {
+      "sha": "9370b55b04948d498ed1f3c4042ca07d9d8e915c",
+      "publishedAt": "2026-12-10T20:03:07Z",
+      "summary": "9370b55b04948d498ed1f3c4042ca07d9d8e915c"
+    }
+  ]
 }
