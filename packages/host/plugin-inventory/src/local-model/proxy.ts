@@ -226,7 +226,7 @@ async function forward(
       if (selected.backend === 'ollama') await refreshOllamaHardware()
       jsonResponse(response, 200, {
         selectedModelId: selected.id,
-        ...(selected.backend === 'ollama' ? { runnerGuardian: 'windows-residency-v2',
+        ...(selected.backend === 'ollama' ? { runnerGuardian: 'windows-runner-reset-v2',
           devicePolicy: ollamaHardwareOptions().num_gpu === 0 ? 'cpu-only' : 'backend-auto' } : {}),
         contextWindow: selected.contextWindow,
         contextPolicy: describeLocalContextPolicy(selected.contextWindow, selected.recoveryContextWindow ?? selected.nativeContextWindow),
@@ -513,12 +513,14 @@ async function forward(
       const device = nativeChat.payload['options'] as { num_gpu?: unknown }
       noteOllamaServerFailure(upstream.status, device)
       response.setHeader('x-phoenix-local-device-policy', device.num_gpu === 0 ? 'cpu-only' : 'backend-auto')
-      const recovered = await recoverOllamaRunnerReset(upstream, nativeChat.payload, payload => fetch(
-        new URL('/api/chat', backendBaseUrl), {
-          method: 'POST', headers: { ...requestHeaders(request), connection: 'close' },
-          body: JSON.stringify(payload), signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
-        },
-      ), signal, process.platform === 'win32')
+      const recovered = await recoverOllamaRunnerReset(upstream, nativeChat.payload, payload => {
+        const headers = requestHeaders(request)
+        headers.set('connection', 'close')
+        return fetch(new URL('/api/chat', backendBaseUrl), {
+          method: 'POST', headers, body: JSON.stringify(payload),
+          signal: payload['keep_alive'] === 0 ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : signal,
+        })
+      }, signal, process.platform === 'win32')
       if (recovered.recovered) {
         response.setHeader('x-phoenix-local-runner-recovery', 'cpu-retry')
         response.setHeader('x-phoenix-local-device-policy', 'cpu-only')
