@@ -96,6 +96,40 @@ function rerender(b: ReturnType<typeof mount>, overrides: Partial<WorkspaceBrows
 }
 
 describe('WorkspaceBrowser', () => {
+  it('requires a visual confirmation before bulk deletion and preserves the confirmed identities', async () => {
+    const deleteSession = vi.fn(async (_id: SessionId) => {})
+    const browser = mount({
+      deleteSession,
+      useSessions: hook(sessionState([summary('first', 1), summary('second', 2)])),
+    })
+    fireEvent.click(screen.getByRole('button', { name: '会话清理' }))
+    const selection = screen.getByRole('dialog', { name: '会话清理' })
+    fireEvent.change(within(selection).getByRole('combobox'), { target: { value: 'all' } })
+    fireEvent.click(within(selection).getByRole('button', { name: '删除 2 个会话' }))
+    const confirmation = screen.getByRole('dialog', { name: '确定删除 2 个会话？' })
+    expect(within(confirmation).queryByRole('textbox')).toBeNull()
+    expect(deleteSession).not.toHaveBeenCalled()
+    rerender(browser, {
+      useSessions: hook(sessionState([summary('first', 1), summary('second', 2), summary('new', 3)])),
+    })
+    fireEvent.click(within(confirmation).getByRole('button', { name: '删除 2 个会话' }))
+    await waitFor(() => { expect(deleteSession).toHaveBeenCalledTimes(2) })
+    expect(deleteSession.mock.calls).toEqual([[sid('first')], [sid('second')]])
+  })
+
+  it('does not delete any sessions when the confirmation is cancelled', () => {
+    const deleteSession = vi.fn(async (_id: SessionId) => {})
+    mount({ deleteSession, useSessions: hook(sessionState([summary('first', 1)])) })
+    fireEvent.click(screen.getByRole('button', { name: '会话清理' }))
+    const selection = screen.getByRole('dialog', { name: '会话清理' })
+    fireEvent.change(within(selection).getByRole('combobox'), { target: { value: 'all' } })
+    fireEvent.click(within(selection).getByRole('button', { name: '删除 1 个会话' }))
+    const confirmation = screen.getByRole('dialog', { name: '确定删除 1 个会话？' })
+    fireEvent.click(within(confirmation).getByRole('button', { name: t('cancel') }))
+    expect(screen.queryByRole('dialog', { name: '确定删除 1 个会话？' })).toBeNull()
+    expect(deleteSession).not.toHaveBeenCalled()
+  })
+
   it('never mounts the old sessions modal alongside PHOENIX Space', () => {
     mount()
     act(() => { window.dispatchEvent(new Event('phoenix:open-workspace-library')) })
