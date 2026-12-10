@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "0c952f056edd82a0cb2996cfa888a1ef355ab3f0",
-  "publishedAt": "2026-12-10T22:02:39Z",
+  "sourceCommit": "0397755cd7b7479126408edda79584715c99d44a",
+  "publishedAt": "2026-12-10T22:28:15Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "0397755cd7b7479126408edda79584715c99d44a",
+      "publishedAt": "2026-12-10T22:28:15Z",
+      "summary": "Merge pull request #2619 from arisnachy/promotion/main-d12548cbbe03b535deb9c6a28d887967de3112a9",
+      "prNumber": 2619,
+      "changes": [
+        "feat(ui): compact PHOENIX live updater terminal (#2616)",
+        "fix(updates): make publication history refresh faster and show complete change counts (#2617)",
+        "fix(local): demand-driven cognitive context and skill discovery (#2618)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "0c952f056edd82a0cb2996cfa888a1ef355ab3f0",
       "publishedAt": "2026-12-10T22:02:39Z",
