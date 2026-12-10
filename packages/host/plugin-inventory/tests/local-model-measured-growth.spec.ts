@@ -13,8 +13,11 @@ describe('automatic native CPU profiles', () => {
   it('scales scratch batch and thread count without exhausting the desktop', () => {
     expect(selectOllamaCpuProfile(16, 5 * GiB)).toEqual({ num_batch: 64, num_thread: 8 })
     expect(selectOllamaCpuProfile(16, 10 * GiB)).toEqual({ num_batch: 128, num_thread: 8 })
-    expect(selectOllamaCpuProfile(64, 20 * GiB)).toEqual({ num_batch: 256, num_thread: 16 })
-    expect(selectOllamaCpuProfile(NaN, NaN)).toEqual({ num_batch: 64, num_thread: 1 })
+    expect(selectOllamaCpuProfile(64, 20 * GiB)).toEqual({ num_batch: 256, num_thread: 32 })
+    expect(selectOllamaCpuProfile(NaN, NaN)).toEqual({ num_batch: 32, num_thread: 1 })
+    expect(selectOllamaCpuProfile(1, 2 * GiB)).toEqual({ num_batch: 32, num_thread: 1 })
+    expect(selectOllamaCpuProfile(128, 40 * GiB)).toEqual({ num_batch: 512, num_thread: 64 })
+    expect(selectOllamaCpuProfile(192, 96 * GiB)).toEqual({ num_batch: 1024, num_thread: 96 })
   })
 
   it('retains the selected profile across repeated residency observations', () => {
@@ -144,7 +147,7 @@ describe('Lightning adaptive Ollama batch policy', () => {
         { residentBytes: GiB, residentVramBytes: GiB / 2 },
       ]) {
         observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
-        expect([64, 128, 256]).toContain(mappedOllamaRunnerOptions(tag).num_batch)
+        expect([32, 64, 128, 256, 512, 1024]).toContain(mappedOllamaRunnerOptions(tag).num_batch)
         expect(mappedOllamaRunnerOptions(tag).num_thread).toBeGreaterThan(0)
         observeOllamaRunnerPlacement(tag, observation)
         expect(mappedOllamaRunnerOptions(tag)).toEqual({})
@@ -161,7 +164,7 @@ describe('Lightning adaptive Ollama batch policy', () => {
     try {
       for (const tag of tags) observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
       expect(mappedOllamaRunnerOptions('fixture:placement-0')).toEqual({})
-      expect([64, 128, 256]).toContain(mappedOllamaRunnerOptions('fixture:placement-128').num_batch)
+      expect([32, 64, 128, 256, 512, 1024]).toContain(mappedOllamaRunnerOptions('fixture:placement-128').num_batch)
       expect(mappedOllamaRunnerOptions('fixture:placement-128').num_thread).toBeGreaterThan(0)
       expect(mappedOllamaRunnerOptions('fixture:placement-128', true)).toEqual({ use_mmap: true, num_batch: 16 })
     } finally {
@@ -177,9 +180,9 @@ describe('Lightning adaptive Ollama batch policy', () => {
       for (const tag of tags) {
         expect(mappedOllamaRunnerOptions(tag)).toEqual({})
         observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
-        expect([64, 128, 256]).toContain(mappedOllamaRunnerOptions(tag).num_batch)
+        expect([32, 64, 128, 256, 512, 1024]).toContain(mappedOllamaRunnerOptions(tag).num_batch)
         expect(mappedOllamaRunnerOptions(tag).num_thread).toBeGreaterThan(0)
-        expect([64, 128, 256]).toContain(mappedOllamaRunnerOptions(tag).num_batch)
+        expect([32, 64, 128, 256, 512, 1024]).toContain(mappedOllamaRunnerOptions(tag).num_batch)
         expect(mappedOllamaRunnerOptions(tag).num_thread).toBeGreaterThan(0)
         expect(mappedOllamaRunnerOptions(tag, true)).toEqual({ use_mmap: true, num_batch: 16 })
         observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: GiB })
