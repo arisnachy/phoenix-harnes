@@ -62,7 +62,8 @@ function ApprovalFlow({ pending, command, t }: {
   const [answered, setAnswered] = useState(false)
   const attentionText = pending.reason ?? t('approval.escalation', { toolName: pending.toolName })
   useEffect(() => {
-    speakVoiceAssistantAttention(attentionText)
+    // Audio is best-effort; a rejected notification must not disrupt approval.
+    void speakVoiceAssistantAttention(attentionText).catch(() => undefined)
   }, [attentionText, pending.key])
   const answer = (outcome: 'allowed-once' | 'rejected'): void => {
     setAnswered(true)
