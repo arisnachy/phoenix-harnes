@@ -793,6 +793,68 @@ describe('LocalModelRuntimeManager', () => {
     }
   })
 
+  it('does not repeatedly warm or evict the selected runner when warm reclamation frees no RAM', async () => {
+    const tag = 'fixture:warm-admission-no-headroom'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.inspectOllamaModel = async () => ({
+      tag, sizeBytes: 1_579_008_522, estimatedRamBytes: 4_500_000_000,
+      contextWindow: 69_632, nativeContextWindow: 262144, maxTokens: 2048,
+      residentContextWindow: 53_248, residentBytes: 4_500_000_000,
+      residentVramBytes: 0, kvBytesPerToken: 49_152,
+    })
+    const warm = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['warmOllamaContext']>>()
+      .mockRejectedValue(new LocalModelRuntimeFault('context-recovery-admission', 'admitted 69632, minimum 77824'))
+    dependencies.warmOllamaContext = warm
+    dependencies.reclaimIdleOllama = vi.fn(async () => undefined)
+    vi.mocked(dependencies.freeMemoryBytes).mockReturnValue(3_299_622_912)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    try {
+      const signal = new AbortController().signal
+      expect(await manager.negotiateOllamaContext?.(id, 77_824, signal)).toMatchObject({
+        status: 'blocked', reason: 'context-recovery-admission',
+      })
+      expect(warm).toHaveBeenCalledTimes(1)
+      expect(dependencies.reclaimIdleOllama).toHaveBeenCalledExactlyOnceWith(tag, signal)
+      expect(manager.snapshot().selectedModelId).toBe(id)
+    } finally {
+      await manager.dispose()
+    }
+  })
+
+  it('reclaims idle memory on warm admission failure without discarding the selected context', async () => {
+    const tag = 'fixture:warm-admission-recovery'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const initial = { tag, sizeBytes: 1_579_008_522, estimatedRamBytes: 4_500_000_000,
+      contextWindow: 69_632, nativeContextWindow: 262144, maxTokens: 2048,
+      residentContextWindow: 53_248, residentBytes: 4_500_000_000,
+      residentVramBytes: 0, kvBytesPerToken: 49_152 }
+    dependencies.inspectOllamaModel = async () => initial
+    const warm = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['warmOllamaContext']>>()
+      .mockRejectedValueOnce(new LocalModelRuntimeFault('context-recovery-admission', 'admitted 69632, minimum 77824'))
+      .mockResolvedValueOnce({ ...initial, contextWindow: 77_824, residentContextWindow: 77_824, residentBytes: 5_700_000_000 })
+    dependencies.warmOllamaContext = warm
+    vi.mocked(dependencies.freeMemoryBytes).mockReturnValue(3_299_622_912)
+    const reclaim = vi.fn(async () => {
+      vi.mocked(dependencies.freeMemoryBytes).mockReturnValue(4_500_000_000)
+    })
+    dependencies.reclaimIdleOllama = reclaim
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    try {
+      const signal = new AbortController().signal
+      expect(await manager.negotiateOllamaContext?.(id, 77_824, signal)).toMatchObject({
+        status: 'confirmed', reason: 'resident-verified',
+      })
+      expect(reclaim).toHaveBeenCalledExactlyOnceWith(tag, signal)
+      expect(warm).toHaveBeenCalledTimes(2)
+      expect(warm).toHaveBeenLastCalledWith(expect.objectContaining({ id }), 77_824, signal, 77_824)
+      expect(manager.snapshot().selectedModelId).toBe(id)
+    } finally {
+      await manager.dispose()
+    }
+  })
+
   it('reclaims idle runner memory and retries the same cold model once', async () => {
     const tag = 'fixture:auto-memory-recovery'
     const id = 'ollama:' + tag
