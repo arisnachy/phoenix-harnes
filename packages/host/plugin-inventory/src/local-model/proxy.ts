@@ -380,12 +380,11 @@ async function forward(
       body, model, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
       Number(request.headers['x-phoenix-local-required-context'] ?? 0),
       request.headers['x-phoenix-local-adaptive-output'] === '1')
-    let preflight: ReturnType<typeof toNativeOllamaChat> | undefined
     if (nativeRoute && manager.negotiateOllamaContext !== undefined) {
       const latest = manager.selectedModelMetadata?.()
       if (latest?.id === selected.id && latest.backend === 'ollama') nativeModel = latest
       try {
-        preflight = buildNative(nativeModel, preflightThinking)
+        buildNative(nativeModel, preflightThinking)
       } catch (error) {
         if (!(error instanceof NativeOllamaChatError) || error.code !== 'local_context_exceeded'
           || error.requiredContext === undefined || nativeModel.nativeContextWindow === undefined) throw error
@@ -401,7 +400,7 @@ async function forward(
         if (outcome?.status !== 'confirmed' || expanded?.backend !== 'ollama' || expanded.id !== selected.id
           || expanded.contextWindow < required || (expanded.residentContextWindow ?? 0) < required) throw error
         nativeModel = expanded
-        preflight = buildNative(nativeModel, preflightThinking)
+        buildNative(nativeModel, preflightThinking)
       }
     }
     releaseInference = manager.acquireInference?.(runtime.selectedModelId)
@@ -491,12 +490,16 @@ async function forward(
     }
     if (isOllama) await refreshOllamaHardware()
     clientClosed.signal.throwIfAborted()
-    // Native Ollama /api/chat is the authoritative way to disable Qwen
-    // reasoning. Its /v1 compatibility route has produced 64/64 hidden
-    // reasoning tokens with an empty visible answer on some Ollama versions.
-    const nativeChat = nativeRoute
-      ? preflight !== undefined && preflightThinking === thinking ? preflight : buildNative(nativeModel, thinking)
-      : undefined
+    // Startup, context negotiation and hardware refresh may have changed the
+    // physical allocation or device placement. Use fresh authoritative model
+    // metadata and the same unmodified request, not a stale preflight plan.
+    // Resizing a fitting resident allocation would invalidate its KV prefix.
+    const liveNativeModel = nativeRoute ? manager.selectedModelMetadata?.() ?? nativeModel : undefined
+    if (liveNativeModel !== undefined && (liveNativeModel.id !== selected.id || liveNativeModel.backend !== 'ollama')) {
+      jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
+      return
+    }
+    const nativeChat = liveNativeModel === undefined ? undefined : buildNative(liveNativeModel, thinking)
     const forwardedBody = nativeChat === undefined
       ? request.method === 'POST' ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking) : body
       : (() => {
@@ -584,7 +587,9 @@ async function forward(
         markActivity()
       }
       await relayNativeOllamaChat(recovered.response, response, nativeChat, async payload => {
-        const followUpDevice = ollamaHardwareOptions()
+        // Retain the effective runner placement for this admitted request.
+        // A verified CPU recovery must not switch back to GPU mid-response.
+        const followUpDevice = recovered.recovered ? { num_gpu: 0 } : device
         const followUp = await fetch(new URL('/api/chat', backendBaseUrl), {
           method: 'POST',
           headers: requestHeaders(request),
