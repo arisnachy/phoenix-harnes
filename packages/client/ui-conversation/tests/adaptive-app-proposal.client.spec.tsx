@@ -34,7 +34,7 @@ describe('App Studio model proposal', () => {
     const spec = parseAdaptiveAppProposal(proposal())!
     const events: Array<{requestId:string;title:string;sections:string[]}> = []
     const onInstall = (event: Event): void => {
-      events.push((event as CustomEvent).detail)
+      events.push((event as CustomEvent<(typeof events)[number]>).detail)
     }
     window.addEventListener('phoenix:adaptive-app-install', onInstall)
     try {

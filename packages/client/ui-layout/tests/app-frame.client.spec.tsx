@@ -245,7 +245,7 @@ describe('AppFrame', () => {
     ]
     keys.forEach(key => localStorage.removeItem(key))
     const responses: Array<{ requestId:string;phase:string;ok:boolean }> = []
-    const onReply = (event:Event) => { responses.push((event as CustomEvent).detail) }
+    const onReply = (event:Event) => { responses.push((event as CustomEvent<(typeof responses)[number]>).detail) }
     window.addEventListener('phoenix:adaptive-control-result',onReply)
     try {
       const view = mountFrame()
