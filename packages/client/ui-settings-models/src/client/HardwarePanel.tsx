@@ -56,120 +56,143 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
   const openSettings = (id: string): void => {
     window.dispatchEvent(new CustomEvent('phoenix:open-settings-section', { detail: id }))
   }
+  const capacityMeter = (label: string, free: number | null | undefined, total: number | null | undefined) => {
+    if (free == null || total == null || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0 || free < 0 || free > total) return null
+    return <meter className={styles.hardwareMeter} aria-label={label} min={0} max={total} value={free} />
+  }
   return (
-    <section className={styles.panel} aria-busy={busy}>
-      <div className={styles.header}>
-        <div><h2 className={styles.title}>{t('hardwareNav')}</h2><p className={styles.intro}>{t('hardwareIntro')}</p></div>
+    <section className={`${styles.panel} ${styles.hardwarePanel}`} aria-busy={busy}>
+      <div className={styles.hardwareHeader}>
+        <div><h2 className={styles.hardwareTitle}>{t('hardwareNav')}</h2><p className={styles.intro}>{t('hardwareIntro')}</p></div>
         <button type="button" className={styles.secondary} disabled={busy} onClick={() => { void refresh() }}>{t('hardwareRefresh')}</button>
       </div>
-      {busy && <p role="status">{t('hardwareLoading')}</p>}
-      <h3 className={styles.title}>{t('hardwareInventory')}</h3>
-      {hardware === undefined ? (!busy && <p role="status">{t('hardwareFailure')}</p>) : (
-        <dl className={styles.facts}>
-          <div><dt>{t('hardwareCpu')}</dt><dd>{hardware.cpuModel ?? unknown}</dd></div>
-          <div><dt>{t('hardwareCores')}</dt><dd>{hardware.logicalCores} / {hardware.availableParallelism}</dd></div>
-          <div><dt>{t('hardwareRam')}</dt><dd>{bytes(hardware.freeRamBytes)} / {bytes(hardware.totalRamBytes)}</dd></div>
-          <div><dt>{t('hardwareGpu')}</dt><dd>{hardware.gpuNames?.join(', ') || unknown}</dd></div>
-          <div><dt>{t('hardwareDisk')}</dt><dd>{bytes(hardware.freeDiskBytes)} / {bytes(hardware.fixedDiskBytes)}</dd></div>
-          <div><dt>{t('hardwareHost')}</dt><dd>{hardware.platform} · {hardware.architecture}</dd></div>
-          <div><dt>{t('hardwareTime')}</dt><dd>{new Date(hardware.observedAt).toLocaleString()}</dd></div>
-        </dl>
-      )}
-      <h3 className={styles.title}>{t('hardwareDedicatedVram')}</h3>
-      {hardware?.nvidiaGpus == null ? <p>{unknown}</p> : (
-        <dl className={styles.facts}>
-          {hardware.nvidiaGpus.map(gpu => (
-            <div key={gpu.index}>
-              <dt>NVIDIA GPU {gpu.index} · {t('hardwareFreeTotal')}</dt>
-              <dd>{bytes(gpu.freeVramBytes)} / {bytes(gpu.totalVramBytes)}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      <h3 className={styles.title}>{t('hardwareAccelerators')}</h3>
-      <dl className={styles.facts}>
-        <div><dt>{t('hardwareGpuPolicy')}</dt><dd>{hardware?.ollamaDevicePolicy === undefined ? unknown : t(hardware.ollamaDevicePolicy === 'cpu-only' ? 'hardwareCpuOnly' : 'hardwareBackendAuto')}</dd></div>
-        <div><dt>{t('hardwareGpuResidencyStatus')}</dt><dd>{selected?.backend !== 'ollama' || selected.residentVramBytes === undefined || (selected.residentBytes ?? 0) <= 0 ? unknown : t(selected.residentVramBytes > 0 ? 'hardwareGpuResident' : 'hardwareCpuResident')}</dd></div>
-        <div><dt>{t('hardwareActiveRequests')}</dt><dd>{count(runtime?.activeRequests)}</dd></div>
-      </dl>
-      <p className={styles.muted}>{t('hardwareAcceleratorHint')}</p>
-      <h3 className={styles.title}>{t('intelEngines')}</h3>
-      <p className={styles.muted}>{t('intelEngineHint')}</p>
-      <dl className={styles.facts}>
-        <div><dt>Ollama · {t('intelLinked')}</dt><dd>{backendCount('ollama')}</dd></div>
-        <div><dt>llama.cpp · {t('intelLinked')}</dt><dd>{backendCount('llama-server')}</dd></div>
-        <div><dt>Strata · {t('intelLinked')}</dt><dd>{backendCount('strata')}</dd></div>
-        <div><dt>{t('intelCloud')}</dt><dd>{unknown}</dd></div>
-        <div><dt>{t('intelSelectedBackend')}</dt><dd>{selected?.backend === 'llama-server' ? 'llama.cpp' : selected?.backend ?? unknown}</dd></div>
-      </dl>
-      <h3 className={styles.title}>{t('hardwareRuntime')}</h3>
-      {runtime === undefined ? (!busy && <p role="status">{t('hardwareFailure')}</p>) : (
-        <>
-          <dl className={styles.facts}>
-            <div><dt>{t('hardwareSelected')}</dt><dd>{selected?.displayName ?? unknown}</dd></div>
-            <div><dt>{t('hardwareResident')}</dt><dd>{count(selected?.residentContextWindow)}</dd></div>
-            <div><dt>{t('hardwareAllocation')}</dt><dd>{count(calibration?.maxAllocated)}</dd></div>
-            <div><dt>{t('hardwareSafe')}</dt><dd>{count(calibration?.safeContext)}</dd></div>
-            <div><dt>{t('hardwareFunctional')}</dt><dd>{probe === undefined ? unknown : t(probe.status === 'passed' ? 'hardwarePassed' : probe.status === 'failed' ? 'hardwareFailed' : 'hardwareDeferred') + ' · ' + count(probe.context)}</dd></div>
-            {selected?.residentBytes !== undefined && selected.residentVramBytes !== undefined && (
-              <div><dt>{t('hardwareResidency')}</dt><dd>{bytes(Math.max(0, selected.residentBytes - selected.residentVramBytes))} / {bytes(selected.residentVramBytes)}</dd></div>
-            )}
-            {calibration !== undefined && <div><dt>{t('hardwareTime')}</dt><dd>{new Date(calibration.checkedAt).toLocaleString()}</dd></div>}
+      {busy && <p className={styles.hardwareLoading} role="status">{t('hardwareLoading')}</p>}
+      <section className={styles.hardwareSection}>
+        <h3 className={styles.hardwareHeading}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7h18v10H3z M7 3v4m5-4v4m5-4v4M7 17v4m5-4v4m5-4v4M7 11h10v2H7z" /></svg>{t('hardwareInventory')}</h3>
+        {hardware === undefined ? (!busy && <p role="status">{t('hardwareFailure')}</p>) : (
+          <dl className={styles.hardwareFacts}>
+            <div><dt>{t('hardwareCpu')}</dt><dd>{hardware.cpuModel ?? unknown}</dd></div>
+            <div><dt>{t('hardwareCores')}</dt><dd>{hardware.logicalCores} / {hardware.availableParallelism}</dd></div>
+            <div><dt>{t('hardwareRam')}</dt><dd>{bytes(hardware.freeRamBytes)} / {bytes(hardware.totalRamBytes)}</dd>{capacityMeter(t('hardwareRam'), hardware.freeRamBytes, hardware.totalRamBytes)}</div>
+            <div><dt>{t('hardwareGpu')}</dt><dd>{hardware.gpuNames?.join(', ') || unknown}</dd></div>
+            <div><dt>{t('hardwareDisk')}</dt><dd>{bytes(hardware.freeDiskBytes)} / {bytes(hardware.fixedDiskBytes)}</dd>{capacityMeter(t('hardwareDisk'), hardware.freeDiskBytes, hardware.fixedDiskBytes)}</div>
+            <div><dt>{t('hardwareHost')}</dt><dd>{hardware.platform} · {hardware.architecture}</dd></div>
+            <div><dt>{t('hardwareTime')}</dt><dd>{new Date(hardware.observedAt).toLocaleString()}</dd></div>
           </dl>
-          {runtime.calibratingContext === true ? <p role="status">{t('hardwareCalibrating')}</p> : calibration === undefined && <p>{t('hardwareNoProfile')}</p>}
-        </>
-      )}
-      <h3 className={styles.title}>{t('hardwarePerformance')}</h3>
-      <p className={styles.muted}>{t('hardwarePerformanceHint')}</p>
-      {metrics === undefined ? <p>{unknown}</p> : (
-        <dl className={styles.facts}>
-          <div><dt>{t('hardwareFirstVisible')}</dt><dd>{metric('firstVisibleMs', ' ms')}</dd></div>
-          <div><dt>{t('hardwareDecodeRate')}</dt><dd>{metric('decodeTokensPerSecond', ' tok/s')}</dd></div>
-          <div><dt>{t('hardwareLoad')}</dt><dd>{metric('loadMs', ' ms')}</dd></div>
-          <div><dt>{t('hardwarePrefill')}</dt><dd>{metric('prefillMs', ' ms')}</dd></div>
-          <div><dt>{t('hardwareCached')}</dt><dd>{metric('cachedPromptTokens', ' tokens')}</dd></div>
-          <div><dt>{t('hardwareInput')}</dt><dd>{metric('inputTokens', ' tokens')}</dd></div>
-          <div><dt>{t('hardwareTime')}</dt><dd>{metrics['observedAtMs'] === undefined ? unknown : new Date(metrics['observedAtMs']).toLocaleString()}</dd></div>
+        )}
+      </section>
+      <section className={styles.hardwareSection}>
+        <h3 className={styles.hardwareHeading}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 5h18v13H3z M7 9h10v5H7z M7 18v3m5-3v3m5-3v3" /></svg>{t('hardwareDedicatedVram')}</h3>
+        {hardware?.nvidiaGpus == null ? <p>{unknown}</p> : (
+          <dl className={styles.hardwareFacts}>
+            {hardware.nvidiaGpus.map(gpu => (
+              <div key={gpu.index}>
+                <dt>NVIDIA GPU {gpu.index} · {t('hardwareFreeTotal')}</dt>
+                <dd>{bytes(gpu.freeVramBytes)} / {bytes(gpu.totalVramBytes)}</dd>
+                {capacityMeter(`NVIDIA GPU ${gpu.index} · ${t('hardwareFreeTotal')}`, gpu.freeVramBytes, gpu.totalVramBytes)}
+              </div>
+            ))}
+          </dl>
+        )}
+      </section>
+      <section className={styles.hardwareSection}>
+        <h3 className={styles.hardwareHeading}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2 4 14h7l-1 8 10-12h-7z" /></svg>{t('hardwareAccelerators')}</h3>
+        <dl className={styles.hardwareFacts}>
+          <div data-policy={hardware?.ollamaDevicePolicy}><dt>{t('hardwareGpuPolicy')}</dt><dd>{hardware?.ollamaDevicePolicy === undefined ? unknown : t(hardware.ollamaDevicePolicy === 'cpu-only' ? 'hardwareCpuOnly' : 'hardwareBackendAuto')}</dd></div>
+          <div><dt>{t('hardwareGpuResidencyStatus')}</dt><dd>{selected?.backend !== 'ollama' || selected.residentVramBytes === undefined || (selected.residentBytes ?? 0) <= 0 ? unknown : t(selected.residentVramBytes > 0 ? 'hardwareGpuResident' : 'hardwareCpuResident')}</dd></div>
+          <div><dt>{t('hardwareActiveRequests')}</dt><dd>{count(runtime?.activeRequests)}</dd></div>
         </dl>
-      )}
-      {calibration !== undefined && calibration.samples.length > 0 && (
-        <details>
-          <summary>{t('hardwareSamples')} · {calibration.samples.length}</summary>
-          <table>
-            <thead><tr>
-              <th scope="col">{t('hardwareSampleContext')}</th>
-              <th scope="col">{t('hardwareSampleMemory')}</th>
-              <th scope="col">{t('hardwareSampleVram')}</th>
-              <th scope="col">{t('hardwareSampleFreeRam')}</th>
-            </tr></thead>
-            <tbody>{calibration.samples.map(sample => (
-              <tr key={sample.context}>
-                <td>{count(sample.context)}</td><td>{bytes(sample.bytes)}</td>
-                <td>{bytes(sample.vramBytes)}</td><td>{bytes(sample.freeRam)}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </details>
-      )}
-      <h3 className={styles.title}>{t('intelModules')}</h3>
-      <p className={styles.muted}>{t('intelEvidence')}</p>
-      <dl className={styles.facts}>
-        <div><dt>{t('intelCompiler')}</dt><dd>{unknown}</dd></div>
-        <div><dt>{t('intelHotBrain')}</dt><dd>{metric('cachedPromptTokens', '')}</dd></div>
-        <div><dt>{t('intelLightning')}</dt><dd>{metric('firstVisibleMs', '')}</dd></div>
-        <div><dt>{t('intelTools')}</dt><dd>{calibration?.tools === undefined ? unknown : count(calibration.tools.maxTools) + ' · ' + t('intelSynthetic')}</dd></div>
-        <div><dt>{t('intelAdaptive')}</dt><dd>{count(calibration?.safeContext)}</dd></div>
-        <div><dt>{t('intelLab')}</dt><dd>{unknown}</dd></div>
-        <div><dt>{t('intelGate')}</dt><dd>{unknown}</dd></div>
-      </dl>
-      <h3 className={styles.title}>{t('hardwareDiagnostic')}</h3>
-      <p>{calibration?.stopReason === 'memory' ? t('hardwareMemoryConstraint')
-        : calibration?.stopReason === 'other-resident' ? t('hardwareOtherResident')
-          : calibration?.stopReason === 'native' ? t('hardwareNativeConstraint') : t('hardwareNoDiagnosis')}</p>
-      <p className={styles.muted}>{t('hardwareLimits')}</p>
-      <button type="button" className={styles.secondary} onClick={() => { openSettings('models-local') }}>{t('hardwareModelSettings')}</button>
-      <button type="button" className={styles.secondary} onClick={() => { openSettings('models') }}>{t('intelCloudSettings')}</button>
-      <button type="button" className={styles.secondary} onClick={() => { openSettings('telemetry') }}>{t('intelTelemetry')}</button>
+        <p className={styles.muted}>{t('hardwareAcceleratorHint')}</p>
+      </section>
+      <section className={styles.hardwareSection}>
+        <h3 className={styles.hardwareHeading}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16v6H4z M4 14h16v6H4z M7 7h.01M7 17h.01M11 7h6m-6 10h6" /></svg>{t('intelEngines')}</h3>
+        <p className={styles.muted}>{t('intelEngineHint')}</p>
+        <dl className={styles.hardwareFacts}>
+          <div><dt>Ollama · {t('intelLinked')}</dt><dd>{backendCount('ollama')}</dd></div>
+          <div><dt>llama.cpp · {t('intelLinked')}</dt><dd>{backendCount('llama-server')}</dd></div>
+          <div><dt>Strata · {t('intelLinked')}</dt><dd>{backendCount('strata')}</dd></div>
+          <div><dt>{t('intelCloud')}</dt><dd>{unknown}</dd></div>
+          <div><dt>{t('intelSelectedBackend')}</dt><dd>{selected?.backend === 'llama-server' ? 'llama.cpp' : selected?.backend ?? unknown}</dd></div>
+        </dl>
+      </section>
+      <section className={styles.hardwareSection}>
+        <h3 className={styles.hardwareHeading}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3 3 8l9 5 9-5-9-5z M3 12l9 5 9-5M3 16l9 5 9-5" /></svg>{t('hardwareRuntime')}</h3>
+        {runtime === undefined ? (!busy && <p role="status">{t('hardwareFailure')}</p>) : (
+          <>
+            <dl className={styles.hardwareFacts}>
+              <div><dt>{t('hardwareSelected')}</dt><dd>{selected?.displayName ?? unknown}</dd></div>
+              <div><dt>{t('hardwareResident')}</dt><dd>{count(selected?.residentContextWindow)}</dd></div>
+              <div><dt>{t('hardwareAllocation')}</dt><dd>{count(calibration?.maxAllocated)}</dd></div>
+              <div><dt>{t('hardwareSafe')}</dt><dd>{count(calibration?.safeContext)}</dd></div>
+              <div><dt>{t('hardwareFunctional')}</dt><dd>{probe === undefined ? unknown : t(probe.status === 'passed' ? 'hardwarePassed' : probe.status === 'failed' ? 'hardwareFailed' : 'hardwareDeferred') + ' · ' + count(probe.context)}</dd></div>
+              {selected?.residentBytes !== undefined && selected.residentVramBytes !== undefined && (
+                <div><dt>{t('hardwareResidency')}</dt><dd>{bytes(Math.max(0, selected.residentBytes - selected.residentVramBytes))} / {bytes(selected.residentVramBytes)}</dd></div>
+              )}
+              {calibration !== undefined && <div><dt>{t('hardwareTime')}</dt><dd>{new Date(calibration.checkedAt).toLocaleString()}</dd></div>}
+            </dl>
+            {runtime.calibratingContext === true ? <p role="status">{t('hardwareCalibrating')}</p> : calibration === undefined && <p>{t('hardwareNoProfile')}</p>}
+          </>
+        )}
+      </section>
+      <section className={styles.hardwareSection}>
+        <h3 className={styles.hardwareHeading}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 19V5m0 14h18M6 15l4-5 4 3 6-7" /></svg>{t('hardwarePerformance')}</h3>
+        <p className={styles.muted}>{t('hardwarePerformanceHint')}</p>
+        {metrics === undefined ? <p>{unknown}</p> : (
+          <dl className={styles.hardwareFacts}>
+            <div><dt>{t('hardwareFirstVisible')}</dt><dd>{metric('firstVisibleMs', ' ms')}</dd></div>
+            <div><dt>{t('hardwareDecodeRate')}</dt><dd>{metric('decodeTokensPerSecond', ' tok/s')}</dd></div>
+            <div><dt>{t('hardwareLoad')}</dt><dd>{metric('loadMs', ' ms')}</dd></div>
+            <div><dt>{t('hardwarePrefill')}</dt><dd>{metric('prefillMs', ' ms')}</dd></div>
+            <div><dt>{t('hardwareCached')}</dt><dd>{metric('cachedPromptTokens', ' tokens')}</dd></div>
+            <div><dt>{t('hardwareInput')}</dt><dd>{metric('inputTokens', ' tokens')}</dd></div>
+            <div><dt>{t('hardwareTime')}</dt><dd>{metrics['observedAtMs'] === undefined ? unknown : new Date(metrics['observedAtMs']).toLocaleString()}</dd></div>
+          </dl>
+        )}
+        {calibration !== undefined && calibration.samples.length > 0 && (
+          <details className={styles.hardwareDetails}>
+            <summary>{t('hardwareSamples')} · {calibration.samples.length}</summary>
+            <div className={styles.hardwareTable}><table>
+              <thead><tr>
+                <th scope="col">{t('hardwareSampleContext')}</th>
+                <th scope="col">{t('hardwareSampleMemory')}</th>
+                <th scope="col">{t('hardwareSampleVram')}</th>
+                <th scope="col">{t('hardwareSampleFreeRam')}</th>
+              </tr></thead>
+              <tbody>{calibration.samples.map(sample => (
+                <tr key={sample.context}>
+                  <td>{count(sample.context)}</td><td>{bytes(sample.bytes)}</td>
+                  <td>{bytes(sample.vramBytes)}</td><td>{bytes(sample.freeRam)}</td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+          </details>
+        )}
+      </section>
+      <section className={styles.hardwareSection}>
+        <h3 className={styles.hardwareHeading}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M9 3h6v6H9z M3 15h6v6H3z M15 15h6v6h-6z M12 9v3M6 15v-3h12v3" /></svg>{t('intelModules')}</h3>
+        <p className={styles.muted}>{t('intelEvidence')}</p>
+        <dl className={styles.hardwareFacts}>
+          <div><dt>{t('intelCompiler')}</dt><dd>{unknown}</dd></div>
+          <div><dt>{t('intelHotBrain')}</dt><dd>{metric('cachedPromptTokens', '')}</dd></div>
+          <div><dt>{t('intelLightning')}</dt><dd>{metric('firstVisibleMs', '')}</dd></div>
+          <div><dt>{t('intelTools')}</dt><dd>{calibration?.tools === undefined ? unknown : count(calibration.tools.maxTools) + ' · ' + t('intelSynthetic')}</dd></div>
+          <div><dt>{t('intelAdaptive')}</dt><dd>{count(calibration?.safeContext)}</dd></div>
+          <div><dt>{t('intelLab')}</dt><dd>{unknown}</dd></div>
+          <div><dt>{t('intelGate')}</dt><dd>{unknown}</dd></div>
+        </dl>
+      </section>
+      <section className={styles.hardwareSection}>
+        <h3 className={styles.hardwareHeading}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3 4 6v6c0 4 3 7 8 9 5-2 8-5 8-9V6z M9 12l2 2 4-4" /></svg>{t('hardwareDiagnostic')}</h3>
+        <p>{calibration?.stopReason === 'memory' ? t('hardwareMemoryConstraint')
+          : calibration?.stopReason === 'other-resident' ? t('hardwareOtherResident')
+            : calibration?.stopReason === 'native' ? t('hardwareNativeConstraint') : t('hardwareNoDiagnosis')}</p>
+        <p className={styles.muted}>{t('hardwareLimits')}</p>
+        <div className={styles.hardwareActions}>
+        <button type="button" className={styles.secondary} onClick={() => { openSettings('models-local') }}>{t('hardwareModelSettings')}</button>
+        <button type="button" className={styles.secondary} onClick={() => { openSettings('models') }}>{t('intelCloudSettings')}</button>
+        <button type="button" className={styles.secondary} onClick={() => { openSettings('telemetry') }}>{t('intelTelemetry')}</button>
+        </div>
+      </section>
     </section>
   )
 }
