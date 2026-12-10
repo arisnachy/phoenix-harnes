@@ -4,7 +4,7 @@ on:
   workflow_run:
     workflows: [PHOENIX main guard]
     types: [completed]
-    branches: [main]
+    branches: [main, stable]
   schedule:
     - cron: '11,26,41,56 * * * *'
   workflow_dispatch:
@@ -24,8 +24,8 @@ jobs:
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main' &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+       (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'stable') &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -55,6 +55,77 @@ jobs:
               echo "Retried interrupted STABLE exact-SHA guard $retry."
             fi
           fi
+          # A verified STABLE merge can leave MAIN behind even with identical trees.
+          # First restore ancestry when no promotion is already running. Only
+          # exact, successful guard checks authorize non-forced ref updates.
+          pending="$(gh pr list --repo "$repo" --base stable --state open --limit 100 --json headRefName --jq '[.[] | select(.headRefName | startswith("promotion/main-"))] | length')"
+          current_main="$main"
+          main_runs="$(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?branch=main&head_sha=$current_main&per_page=100" --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")]')"
+          if jq -e 'length == 0' <<< "$main_runs" >/dev/null; then
+            gh workflow run phoenix-main-guard.yml --repo "$repo" --ref main
+            echo "Requested missing MAIN exact-SHA guard."
+          elif jq -e 'all(.[]; .status == "completed" and .conclusion != "success")' <<< "$main_runs" >/dev/null; then
+            retry="$(jq -r '.[0] | select(.run_attempt < 3 and (.conclusion == "cancelled" or .conclusion == "timed_out" or .conclusion == "startup_failure")) | .id // empty' <<< "$main_runs")"
+            if [[ -n "$retry" ]]; then
+              gh run rerun "$retry" --repo "$repo"
+              echo "Retried interrupted MAIN exact-SHA guard $retry."
+            fi
+          fi
+          stable_verified="$(jq -r '[.[] | select(.status == "completed" and .conclusion == "success")] | length' <<< "$stable_runs")"
+          main_verified="$(jq -r '[.[] | select(.status == "completed" and .conclusion == "success")] | length' <<< "$main_runs")"
+          if [[ "$pending" == 0 && "$stable_verified" != 0 && "$main_verified" != 0 ]]; then
+            ancestry="$(gh api "repos/$repo/compare/$current_main...$stable" --jq '{status,merge_base_commit:{sha:.merge_base_commit.sha}}')"
+            relation="$(jq -r .status <<< "$ancestry")"
+            current_tree="$(gh api "repos/$repo/git/commits/$current_main" --jq .tree.sha)"
+            stable_tree="$(gh api "repos/$repo/git/commits/$stable" --jq .tree.sha)"
+            if [[ "$relation" == ahead && "$current_tree" == "$stable_tree" ]]; then
+              if [[ "$(gh api "repos/$repo/branches/main" --jq .commit.sha)" == "$current_main" && "$(gh api "repos/$repo/branches/stable" --jq .commit.sha)" == "$stable" ]]; then
+                if gh api --method PATCH "repos/$repo/git/refs/heads/main" -f sha="$stable" -F force=false >/dev/null; then
+                  echo "Reconciled MAIN ancestry with the identical verified STABLE tree."
+                  gh workflow run phoenix-main-guard.yml --repo "$repo" --ref main
+                  exit 0
+                fi
+              fi
+            elif [[ "$relation" == diverged ]]; then
+              common="$(jq -r .merge_base_commit.sha <<< "$ancestry")"
+              common_tree="$(gh api "repos/$repo/git/commits/$common" --jq .tree.sha)"
+              # Preserve STABLE's entire history; do not silently drop unique
+              # content. A bridge may reuse MAIN's tree only when STABLE adds
+              # no net tree changes since the common ancestor or equals MAIN.
+              if [[ "$stable_tree" == "$common_tree" || "$stable_tree" == "$current_tree" ]]; then
+                repair_branch="reconcile/main-$current_main-stable-$stable"
+                if ! gh api "repos/$repo/git/ref/heads/$repair_branch" >/dev/null 2>&1; then
+                  repair="$(jq -n --arg tree "$current_tree" --arg main "$current_main" --arg stable "$stable" '{message:"chore(release): reconcile verified MAIN and STABLE ancestry",tree:$tree,parents:[$main,$stable]}' | gh api --method POST "repos/$repo/git/commits" --input - --jq .sha)"
+                  gh api --method POST "repos/$repo/git/refs" -f ref="refs/heads/$repair_branch" -f sha="$repair" >/dev/null
+                fi
+                repair="$(gh api "repos/$repo/git/ref/heads/$repair_branch" --jq .object.sha)"
+                repair_commit="$(gh api "repos/$repo/git/commits/$repair")"
+                jq -e --arg tree "$current_tree" --arg main "$current_main" --arg stable "$stable" '.tree.sha == $tree and ([.parents[].sha] == [$main,$stable])' <<< "$repair_commit" >/dev/null
+                repair_runs="$(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?branch=$repair_branch&head_sha=$repair&event=workflow_dispatch&per_page=100" --jq .workflow_runs)"
+                if jq -e 'any(.[]; .status == "completed" and .conclusion == "success")' <<< "$repair_runs" >/dev/null; then
+                  if [[ "$(gh api "repos/$repo/branches/main" --jq .commit.sha)" != "$current_main" || "$(gh api "repos/$repo/branches/stable" --jq .commit.sha)" != "$stable" ]]; then
+                    echo "::notice::Branches advanced during ancestry validation; retry reconciliation."
+                    exit 0
+                  fi
+                  if gh api --method PATCH "repos/$repo/git/refs/heads/main" -f sha="$repair" -F force=false >/dev/null; then
+                    echo "Reconciled MAIN without discarding STABLE history or changing the verified MAIN tree."
+                    gh workflow run phoenix-main-guard.yml --repo "$repo" --ref main
+                    exit 0
+                  fi
+                  echo "::notice::Repository protection requires the existing protected promotion fallback."
+                elif jq -e 'length == 0' <<< "$repair_runs" >/dev/null; then
+                  gh workflow run phoenix-main-guard.yml --repo "$repo" --ref "$repair_branch"
+                  echo "::notice::Validating immutable ancestry bridge $repair."
+                  exit 0
+                elif jq -e 'any(.[]; .status != "completed")' <<< "$repair_runs" >/dev/null; then
+                  echo "::notice::Waiting for exact-SHA ancestry bridge validation."
+                  exit 0
+                else
+                  echo "::warning::Ancestry bridge did not pass its guard; keep protected promotion fallback."
+                fi
+              fi
+            fi
+          fi
           # Select the latest verified ancestor rather than waiting on an untested MAIN tip.
           current_main="$main"
           main=""
@@ -65,7 +136,7 @@ jobs:
               main="$candidate"
               break
             fi
-          done < <(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?branch=main&event=push&status=success&per_page=100" --jq '.workflow_runs[].head_sha')
+          done < <(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?branch=main&status=success&per_page=100" --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .head_sha')
           if [[ -z "$main" ]]; then
             echo "::notice::No validated MAIN ancestor available yet."
             exit 0
@@ -77,18 +148,18 @@ jobs:
           fi
           main_tree="$(gh api "repos/$repo/git/commits/$main" --jq .tree.sha)"
           stable_tree="$(gh api "repos/$repo/git/commits/$stable" --jq .tree.sha)"
-          if [[ "$main_tree" == "$stable_tree" ]]; then
+          if [[ "$main_tree" == "$stable_tree" && "$relation" != behind ]]; then
             echo "MAIN and STABLE already have identical content."
             exit 0
           fi
-          verified="$(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?head_sha=$main&event=push&status=success" --jq '.workflow_runs[].head_sha')"
+          verified="$(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?branch=main&head_sha=$main&status=success" --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .head_sha')"
           if ! grep -Fxq "$main" <<< "$verified"; then
             echo "Current MAIN has not passed its exact-SHA guard; retry on completion."
             exit 0
           fi
           # Prefer a non-forced fast-forward of the already verified commit.
           # GitHub's branch rules remain authoritative; never bypass them.
-          if [[ "$relation" == behind ]]; then
+          if [[ "$relation" == behind && "$pending" == 0 ]]; then
             if [[ "$(gh api "repos/$repo/branches/stable" --jq .commit.sha)" != "$stable" ]]; then
               echo "::notice::STABLE advanced concurrently; retry on next reconciliation."
               exit 0
@@ -99,6 +170,15 @@ jobs:
               exit 0
             fi
             echo "::notice::Repository rules require a protected promotion PR."
+          fi
+          # Do not queue another promotion behind a different active candidate.
+          # Its own automerge remains authoritative.
+          if [[ "$pending" != 0 ]]; then
+            active="$(gh pr list --repo "$repo" --base stable --head "promotion/main-$main" --state open --json number --jq '.[0].number // empty')"
+            if [[ -z "$active" ]]; then
+              echo "::notice::An earlier protected promotion is active."
+              exit 0
+            fi
           fi
           # Pin the candidate so a subsequent, unverified MAIN push cannot be promoted.
           branch="promotion/main-$main"
