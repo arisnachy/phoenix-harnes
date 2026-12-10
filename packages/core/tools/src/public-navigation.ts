@@ -35,7 +35,7 @@ export function parsePublicNavigation(text: string): PublicNavigationRequest | u
   }
   // Exact public destinations only: never treat a search, playback, account
   // action or compound instruction as a standalone navigation.
-  if (/^(?:(?:el|la|the) )?(?:(?:pagina web|sitio web|website) )?you\s*tube$/u.test(label)) {
+  if (/^(?:(?:el|la|the) )?(?:(?:pagina web|sitio web|website) )?(?:you\s*tube|youtubr)$/u.test(label)) {
     return { url: 'https://www.youtube.com/', language }
   }
   const question = spanishModal.test(request) || englishModal.test(request) || text.trimStart().startsWith('¿')

@@ -190,6 +190,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private strataInstallPromise: Promise<void> | undefined
   private installJob: Promise<void> | undefined
   private backgroundOllamaInstall = false
+  private selectionInProgress = false
   private removalInProgress = false
   private selectedRemoval = false
   private lastOllamaCatalogRead = 0
@@ -253,7 +254,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
       // the measured profile and fresh resource planner still gate allocation.
       const recoveryContextWindow = Math.min(native, typeof preference === 'number' ? preference : native)
       const probe = profile?.key === active?.key ? profile?.workingProbe : undefined
+      const verifiedBootstrapBytes = profile?.key === active?.key
+        ? profile?.samples.find(sample => sample.context === 4096 && sample.vramBytes === 0)?.bytes : undefined
       return { ...effective, recoveryContextWindow,
+        ...(verifiedBootstrapBytes === undefined ? {} : { verifiedBootstrapBytes }),
         ...(probe?.status === 'passed' ? { minimumWorkingContext: probe.context } : {}) }
     }
     if (model?.backend !== 'llama-server' || this.dependencies.resolveManagedContext === undefined) return model
@@ -308,7 +312,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   /** Inspect all linked models in rotation; never switch the user's selected model. */
   async scanContextCalibrations(): Promise<void> {
-    if (this.disposed || this.calibrationScanRunning || this.protectRecentOllamaPrefix() || this.persistent.mode === 'off'
+    if (this.disposed || this.selectionInProgress || this.calibrationScanRunning || this.protectRecentOllamaPrefix() || this.persistent.mode === 'off'
       || this.contextCalibrationController !== undefined || this.inferenceCount > 0
       || this.installJob !== undefined || this.startJob !== undefined || this.ensureRunningPromise !== undefined
       || this.removalInProgress || this.strataInstallPromise !== undefined) return
@@ -358,14 +362,14 @@ class RuntimeManager implements LocalModelRuntimeManager {
    * @returns Current snapshot; busy/unsupported automatic requests do not probe.
    */
   async refreshContextCalibration(force = false, modelId = this.persistent.selectedModelId): Promise<LocalModelRuntimeSnapshot> {
-    const keyFor = this.dependencies.contextCalibrationKey
-    const calibrate = this.dependencies.calibrateOllamaContext
+    const keyFor = this.dependencies.contextCalibrationKey?.bind(this.dependencies)
+    const calibrate = this.dependencies.calibrateOllamaContext?.bind(this.dependencies)
     if (keyFor === undefined || calibrate === undefined || this.disposed
       || (force && modelId !== this.persistent.selectedModelId)
       || this.persistent.mode === 'off' || !this.persistent.installedModelIds.includes(modelId)) return this.snapshot()
     const selectedId = this.persistent.selectedModelId
     const selected = modelId === selectedId
-    const busy = (): boolean => this.disposed || (!force && this.protectRecentOllamaPrefix())
+    const busy = (): boolean => this.disposed || this.selectionInProgress || (!force && this.protectRecentOllamaPrefix())
       || this.persistent.selectedModelId !== selectedId || this.persistent.mode === 'off'
       || this.contextCalibrationController !== undefined || this.inferenceCount > 0 || this.strataInstallPromise !== undefined
       || this.installJob !== undefined || this.removalInProgress || this.ensureRunningPromise !== undefined
@@ -450,7 +454,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
           && await keyFor(actual.ollamaModel, controller.signal) === key && !controller.signal.aborted) {
           // Save context independently; older profiles migrate without re-probing allocation.
           const toolProbe = selected && profile.safeContext > 0 && profile.stopReason !== 'other-resident'
-            ? this.dependencies.calibrateOllamaTools : undefined
+            ? this.dependencies.calibrateOllamaTools?.bind(this.dependencies) : undefined
           // Temporary RAM pressure cannot erase a stronger verified profile.
           // Live admission still checks the current free memory before reuse.
           const stronger = saved?.key === key && saved.nativeContext === profile.nativeContext
@@ -522,6 +526,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (Number.isSafeInteger(minimum) && minimum >= 4096) this.requestedContextByModel.set(modelId, minimum)
     await this.interruptAutomaticCalibration(signal)
     if (this.contextCalibrationController !== undefined) return outcome('calibration-running')
+    if (this.selectionInProgress) return outcome('lifecycle-busy')
     if (this.inferenceCount > 0) return outcome('inference-running')
     if ((this.installJob !== undefined && !this.backgroundOllamaInstall) || this.selectedRemoval
       || ['installing', 'starting', 'stopping'].includes(this.current.phase)) return outcome('lifecycle-busy')
@@ -816,7 +821,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       ? this.installBackgroundOllama(targetTag) : this.install(modelId)
     const job = operation.then(() => {
       if (!modelId.startsWith('strata:')) this.installStage(this.current.phase === 'error' ? 'failed' : 'complete')
-    }, (error) => {
+    }, (error: unknown) => {
       const failure = fault(error, 'install-failed', 'No se pudo instalar el modelo local.')
       if (background) this.publish({ ...this.current, error: { code: failure.code, message: failure.message } })
       else this.publishError(failure)
@@ -1316,7 +1321,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     // Cancel the waiting request immediately, but never release the benchmark's
     // actual inference exclusion before its cleanup settles.
     const cancelled = Promise.withResolvers<never>()
-    const onAbort = (): void => cancelled.reject(signal.reason)
+    const onAbort = (): void => { cancelled.reject(signal.reason) }
     signal.addEventListener('abort', onAbort, { once: true })
     try {
       if (signal.aborted) onAbort()
@@ -1328,7 +1333,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   acquireInference(modelId: string): () => void {
-    if (this.contextCalibrationController !== undefined || (this.installJob !== undefined && !this.backgroundOllamaInstall)
+    if (this.selectionInProgress || this.contextCalibrationController !== undefined || (this.installJob !== undefined && !this.backgroundOllamaInstall)
       || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está cambiando. Reintenta la solicitud.')
     }
@@ -1344,9 +1349,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
   }
 
-  private assertNoRemoval(): void {
-    if (this.contextCalibrationController !== undefined || this.removalInProgress || this.backgroundOllamaInstall) {
-      throw new LocalModelRuntimeFault('local-model-busy', 'Hay una calibración, instalación o eliminación de modelo en curso.')
+  private assertNoRemoval(ownsSelection = false): void {
+    if (this.selectionInProgress && !ownsSelection) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Se está seleccionando otro modelo local.')
+    }
+    if (this.contextCalibrationController !== undefined) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Hay una calibración del modelo en curso.')
+    }
+    if (this.removalInProgress || this.backgroundOllamaInstall) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Hay una instalación o eliminación de modelo en curso.')
     }
   }
 
@@ -1435,7 +1446,26 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async setDefaultModel(modelId: string, installedOnly = false): Promise<LocalModelRuntimeSnapshot> {
-    this.assertNoRemoval()
+    if (this.selectionInProgress) throw new LocalModelRuntimeFault('local-model-busy', 'Se está seleccionando otro modelo local.')
+    if (this.removalInProgress || this.installJob !== undefined || this.strataInstallPromise !== undefined) {
+      throw new LocalModelRuntimeFault('local-model-busy', 'Hay una instalación o eliminación de modelo en curso.')
+    }
+    // An automatic benchmark is subordinate to interactive model selection.
+    // Hold the selection fence until benchmark cleanup and the switch settle;
+    // never clear the real calibration exclusion while its runner is active.
+    this.selectionInProgress = true
+    try {
+      if (this.automaticCalibrationDone !== undefined) {
+        await this.interruptAutomaticCalibration(new AbortController().signal)
+      }
+      return await this.selectDefaultModel(modelId, installedOnly)
+    } finally {
+      this.selectionInProgress = false
+    }
+  }
+
+  private async selectDefaultModel(modelId: string, installedOnly: boolean): Promise<LocalModelRuntimeSnapshot> {
+    this.assertNoRemoval(true)
     if (this.strataInstallPromise || this.installJob) throw new LocalModelRuntimeFault('local-model-busy','Hay una instalación de modelo en curso.')
     if (getLocalModel(modelId) === undefined) await this.refreshCatalog()
     const model = getLocalModel(modelId)

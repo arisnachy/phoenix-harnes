@@ -269,6 +269,17 @@ describe('connector_list tool', () => {
     })
   })
 
+  it('distinguishes Outlook account authorization from a ready MCP and matches Spanish mail', async () => {
+    const auth = service({ list: () => [{ key: credentialKey('mcp-client', 'outlook-mail'), label: 'Outlook Mail', methods: [{ id: 'oauth', label: 'Microsoft' }], inFlight: false }], inspect: async () => undefined })
+    const tool = createConnectorListTool(auth, { list: () => [{ serverName: 'outlook-mail', transport: 'stdio', status: 'ready', toolNames: ['microsoft_mail_search'] }] })
+    await expect(tool.execute({ target: 'correo Outlook' }, {} as never)).resolves.toMatchObject({ connectors: [
+      { id: 'mcp-client/outlook-mail', relevant: true, recommended_action: 'connect-or-reconnect' },
+      { id: 'mcp:outlook-mail', relevant: true, status: 'auth-required', recommended_action: 'connect-or-reconnect' },
+    ] })
+    await expect(tool.execute({ target: 'mcp' }, {} as never)).resolves.toMatchObject({ connectors: [{ relevant: false }, { relevant: false }] })
+    await expect(tool.execute({ target: 'calendario Outlook' }, {} as never)).resolves.toMatchObject({ has_relevant_match: false })
+  })
+
   it('registers the inventory with only the MCP registry', async () => {
     const tool = createConnectorListTool(undefined, { list: () => [] })
     await expect(tool.execute({}, {} as never)).resolves.toEqual({ kind: 'connector_list', connectors: [] })

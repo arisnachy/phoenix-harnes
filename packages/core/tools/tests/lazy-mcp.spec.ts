@@ -705,6 +705,7 @@ describe('PHOENIX Local public-navigation focus', () => {
     ['entra a listin giario', 'https://listindiario.com/'],
     ['entra a youtube', 'https://www.youtube.com/'],
     ['entra en YouTube', 'https://www.youtube.com/'],
+    ['puedes navegar a youtubr', 'https://www.youtube.com/'],
   ] as const
   it.each(knownRequests)('opens a known URL without a local LLM adapter for %s', async (request, requestedUrl) => {
     const navigateName = 'mcp__phoenix_browser__navigate'

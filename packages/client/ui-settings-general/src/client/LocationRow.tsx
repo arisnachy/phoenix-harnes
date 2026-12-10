@@ -8,7 +8,8 @@ type Status = 'idle' | 'checking' | 'ready' | 'denied' | 'unavailable' | 'timeou
 export function LocationRow({ t }: PropsRuntime<'settings.general.item'> & PropsLocale<'settings'>) {
   const [status, setStatus] = useState<Status>('idle')
   const check = (): void => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    const geolocation = typeof navigator === 'undefined' ? undefined : (navigator as Partial<Navigator>).geolocation
+    if (!geolocation) {
       setStatus('unavailable')
       return
     }
@@ -20,18 +21,18 @@ export function LocationRow({ t }: PropsRuntime<'settings.general.item'> & Props
       clearTimeout(watchdog)
       setStatus(next)
     }
-    const watchdog = setTimeout(() => finish('timeout'), 9_000)
+    const watchdog = setTimeout(() => { finish('timeout') }, 9_000)
     try {
       // Only this explicit button may cause a browser permission dialog.
       // No coordinates are kept by the settings component.
-      navigator.geolocation.getCurrentPosition(
-        position => {
+      geolocation.getCurrentPosition(
+        (position) => {
           const { latitude, longitude, accuracy } = position.coords
           finish(Number.isFinite(latitude) && Math.abs(latitude) <= 90
             && Number.isFinite(longitude) && Math.abs(longitude) <= 180
             && Number.isFinite(accuracy) && accuracy > 0 ? 'ready' : 'unavailable')
         },
-        error => finish(error.code === 1 ? 'denied' : error.code === 3 ? 'timeout' : 'unavailable'),
+        (error) => { finish(error.code === 1 ? 'denied' : error.code === 3 ? 'timeout' : 'unavailable') },
         { enableHighAccuracy: true, maximumAge: 0, timeout: 8_000 },
       )
     } catch { finish('unavailable') }
@@ -50,7 +51,7 @@ export function LocationRow({ t }: PropsRuntime<'settings.general.item'> & Props
       <div className={css.notice} role="status">
         {status === 'checking' ? t('location.checking') : status === 'ready' ? t('location.ready')
           : status === 'denied' ? t('location.denied') : status === 'timeout' ? t('location.timeout')
-          : status === 'unavailable' ? t('location.unavailable') : t('location.idle')}
+            : status === 'unavailable' ? t('location.unavailable') : t('location.idle')}
       </div>
     </div>
   )

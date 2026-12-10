@@ -51,6 +51,26 @@ export function registerTests(test) {
     assert.equal(x.reserve,250)
     assert.equal(x.entries.length,3)
   })
+  test('reports unmatched cores and preserves every cent when no quote is admitted',()=>{
+    const absent=simulateSportsPortfolio([],['1','2'],1000,0,now)
+    assert.deepEqual(absent.missingCoreIds,['1','2'])
+    assert.equal(absent.committed,0)
+    const mixed=simulateSportsPortfolio([offer('1',1.5),offer('2',1.6,{bookmaker:'Other'})],
+      ['1','2'],1000,0,now)
+    assert.deepEqual(mixed.missingCoreIds,['2'])
+    assert.deepEqual(mixed.entries,[])
+  })
+  test('rounds tiny allocations to zero without creating empty entries',()=>{
+    const x=simulateSportsPortfolio([offer('1',1.52),offer('2',1.46)],['1','2'],0.01,0,now)
+    assert.deepEqual(x.entries,[])
+    assert.equal(x.committed,0)
+    assert.equal(x.reserve,0.01)
+  })
+  test('retains the low-price risk warning for a matched core',()=>{
+    const x=simulateSportsPortfolio([offer('1',1.1),offer('2',1.46)],['1','2'],1000,0,now)
+    assert.ok(x.warnings.some(warning=>warning.includes('Favorito con pago muy bajo')))
+    assert.equal(x.approvedForBetting,false)
+  })
   test('rejects nonsensical budgets, cores and full-ticket exposures',()=>{
     assert.throws(()=>simulateSportsPortfolio([],['1','1'],1000,0,now),/dos eventos/)
     assert.throws(()=>simulateSportsPortfolio([],['1','2'],-10,0,now),/Presupuesto/)

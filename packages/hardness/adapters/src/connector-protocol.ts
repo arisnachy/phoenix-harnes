@@ -19,12 +19,12 @@ Use a foreground connector budget of at most two connect/repair attempts or abou
 - Match by capability semantics, not by brand-name guessing. Mail tasks need a mail capability, meetings need calendar/scheduling, account files need storage/drive, designs need design tooling, code/PR work needs repository tooling, and workspace documents need the matching workspace/document capability.
 
 2. Select the fastest healthy path.
-- If the matching connector tool is already available and healthy, call it directly. Do not call connector_list first just to confirm what the tool registry already proves.
+- If the matching connector tool is already available and healthy, call it directly. Do not call connector_list first just to confirm what the tool registry already proves. Advertised tools or an installed MCP alone do not prove account authorization. If authenticated readiness is unknown, call connector_list with the specific provider and capability before accessing account data.
 - To report the current status of MCP connectors as an inventory/dashboard, call connector_list with target="mcp". Its receipt automatically generates the live status visualization; do not duplicate it via phoenix_visualize or claim that a model-generated table is a live state.
 - Call connector_list once when the needed app capability is not directly available, when several connectors could satisfy the request, or after an authorization/connection failure. When the user named a service/provider, pass that concise name in connector_list.target (for example "Hostinger" or "Google Workspace") so only connectors relevant to this task can become actionable.
 - Read connector status, advertised services, callable flags, MCP tool names, and relevance. A connector that is auth-required but not relevant to connector_list.target is background inventory, not a user action. An untargeted connector_list result is inventory-only: before showing Connect/Reconnect, re-run connector_list with the specific service/capability target and require relevant=true. Prefer an already connected/ready connector that actually exposes the required capability. Do not install a duplicate connector.
 - connected/ready plus a callable matching capability -> use it.
-- not-connected/auth-required -> user action is connect-or-reconnect; do not keep retrying the protected action.
+- not-connected/auth-required -> user action is connect-or-reconnect; do not keep retrying the protected action. Use the targeted connector_list receipt to render the real inline authorization card in chat, not a fabricated link or textual button. Do not ask the user to visit Settings when the inline flow is available.
 - starting -> wait only briefly and re-check once.
 - disconnected/failed -> make one bounded repair/re-check attempt when the runtime supports it; if the result becomes auth-required, ask the user to reconnect.
 - unknown -> inspect/re-check once; never spin on blind retries.
