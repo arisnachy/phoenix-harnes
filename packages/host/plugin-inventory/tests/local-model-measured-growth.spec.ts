@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
-import { parseWindowsOllamaGpuEvidence, selectOllamaHardwareOptions, recoverOllamaRunnerReset } from '../src/local-model/resource-plan.js'
+import { parseWindowsOllamaGpuEvidence, selectOllamaHardwareOptions, recoverOllamaRunnerReset, rebindUnsafeOllamaResidency } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -132,5 +132,35 @@ describe('Ollama Windows runner reset recovery', () => {
     }, new AbortController().signal, true)
     expect(result.response.status).toBe(500)
     expect(calls).toHaveLength(2)
+  })
+})
+
+describe('Ollama CPU residency rebind', () => {
+  const payload = { model: 'fixture:resident', messages: [{ role: 'user', content: 'hola' }],
+    stream: true, keep_alive: '30m', options: { num_ctx: 12288, num_gpu: 0 } }
+  it('does not reload a verified CPU runner or an absent runner', async () => {
+    const calls: Record<string, unknown>[] = []
+    const send = async (body: Record<string, unknown>): Promise<Response> => {
+      calls.push(body)
+      return new Response('{}')
+    }
+    for (const vram of [0, undefined]) {
+      expect(await rebindUnsafeOllamaResidency(payload, async () => vram, send, new AbortController().signal)).toBe(false)
+    }
+    expect(calls).toHaveLength(0)
+  })
+  it('rebinds a mixed resident with the same context and verifies CPU placement', async () => {
+    const calls: Record<string, unknown>[] = []
+    const vram = [512 * 1024 ** 2, 0]
+    expect(await rebindUnsafeOllamaResidency(payload, async () => vram.shift(), async body => {
+      calls.push(body)
+      return new Response('{}')
+    }, new AbortController().signal)).toBe(true)
+    expect(calls).toEqual([{ model: payload.model, messages: [], stream: false, keep_alive: 0 },
+      { model: payload.model, messages: [], stream: false, options: payload.options, keep_alive: '30m' }])
+  })
+  it('rejects a runner that remains GPU resident after the rebind', async () => {
+    await expect(rebindUnsafeOllamaResidency(payload, async () => 1, async () => new Response('{}'),
+      new AbortController().signal)).rejects.toThrow('CPU-only residency')
   })
 })

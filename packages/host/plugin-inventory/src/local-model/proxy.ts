@@ -5,8 +5,8 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { LocalContextNegotiation, LocalModelRuntimeManager } from './manager.js'
-import { getLocalModel } from './catalog.js'
-import { refreshOllamaHardware, ollamaHardwareOptions, noteOllamaServerFailure, recoverOllamaRunnerReset } from './resource-plan.js'
+import { getLocalModel, comparableOllamaTag, parseOllamaResidency } from './catalog.js'
+import { refreshOllamaHardware, ollamaHardwareOptions, noteOllamaServerFailure, recoverOllamaRunnerReset, rebindUnsafeOllamaResidency } from './resource-plan.js'
 import { describeLocalContextPolicy } from './virtual-context.js'
 import { analyzeLocalDocument, parseLocalDocument } from './virtual-document.js'
 import { VirtualMemoryGovernor } from './virtual-memory-governor.ts'
@@ -499,6 +499,26 @@ async function forward(
     ])
     const started = Date.now()
     const nativeStartedAt = performance.now()
+    // Only a known mixed resident triggers the extra bounded control path.
+    // A normal warm CPU request retains its existing fast path and cache.
+    if (nativeChat !== undefined && selected.backend === 'ollama' && (selected.residentVramBytes ?? 0) > 0
+      && (nativeChat.payload['options'] as { num_gpu?: unknown }).num_gpu === 0) {
+      const rebound = await rebindUnsafeOllamaResidency(nativeChat.payload, async () => {
+        const status = await fetch(new URL('/api/ps', backendBaseUrl), {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(3_000)]),
+        })
+        if (!status.ok) {
+          await status.body?.cancel()
+          throw new Error('Ollama residency verification failed.')
+        }
+        return parseOllamaResidency(await status.json()).get(comparableOllamaTag(selected.ollamaModel))?.residentVramBytes
+      }, payload => fetch(new URL('/api/chat', backendBaseUrl), {
+        method: 'POST', headers: requestHeaders(request), body: JSON.stringify(payload),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+      }), signal)
+      if (rebound) response.setHeader('x-phoenix-local-residency-rebound', 'cpu-only')
+      markActivity()
+    }
     const upstream = await fetch(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
       : new URL('/api/chat', backendBaseUrl), {
