@@ -295,3 +295,94 @@
 .installHeading { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
 .installName { overflow-wrap: anywhere; font-size: 14px; }
 .installCard .progress { width: 100%; height: 8px; accent-color: var(--dsw-alias-brand-primary); }
+
+/* Hardware Intelligence V3 — scoped to HardwarePanel, not the local model studio. */
+.panel.hardwarePanel,
+:global([data-phoenix-settings-page]) .panel.hardwarePanel {
+  width: 100%;
+  max-width: 1120px;
+  min-width: 0;
+  gap: 16px;
+  margin-inline: auto;
+  padding-bottom: 24px;
+}
+.hardwareHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 18px;
+  background: var(--dsw-alias-bg-base);
+  box-shadow: inset 0 3px 0 var(--dsw-alias-brand-primary);
+}
+.hardwareHeader > div { flex: 1 1 240px; min-width: 0; }
+.hardwareTitle { margin: 0 0 6px; font-size: 26px; line-height: 1.2; font-weight: 650; letter-spacing: -.035em; }
+.hardwareHeader .intro { font-size: 13px; line-height: 1.5; }
+.hardwareHeader .secondary { min-height: 36px; }
+.hardwareLoading { margin: 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.hardwareSection {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 16px;
+  background: var(--dsw-alias-bg-base);
+}
+.hardwareHeading { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 17px; line-height: 1.35; font-weight: 600; letter-spacing: -.015em; }
+.hardwareHeading svg {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  box-sizing: border-box;
+  padding: 7px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-brand-primary);
+}
+.hardwareSection > p { margin: 0; line-height: 1.5; font-size: 13px; overflow-wrap: anywhere; }
+.hardwareSection > .muted { font-size: 12px; }
+.hardwareFacts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+}
+.hardwareFacts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 13px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-module-platform);
+}
+.hardwareFacts dt { font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.hardwareFacts dd { margin: 0; font-size: 16px; line-height: 1.4; font-weight: 550; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; text-align: start; }
+.hardwareFacts [data-policy] dd { display: flex; gap: 8px; align-items: baseline; }
+.hardwareFacts [data-policy] dd::before { content: ''; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--dsw-alias-label-secondary); }
+.hardwareFacts [data-policy='backend-auto'] dd::before { background: var(--dsw-alias-brand-primary); }
+.hardwareMeter { display: block; width: 100%; height: 8px; margin-top: 8px; border: 0; appearance: none; background: var(--dsw-alias-border-l2); border-radius: 999px; overflow: hidden; }
+.hardwareMeter::-webkit-meter-bar { background: var(--dsw-alias-border-l2); border: 0; border-radius: 999px; }
+.hardwareMeter::-webkit-meter-optimum-value { background: var(--dsw-alias-brand-primary); border-radius: 999px; }
+.hardwareMeter::-moz-meter-bar { background: var(--dsw-alias-brand-primary); border-radius: 999px; }
+.hardwareDetails { min-width: 0; padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; }
+.hardwareDetails > summary { cursor: pointer; color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 550; }
+.hardwareTable { max-width: 100%; overflow-x: auto; margin-top: 10px; }
+.hardwareTable table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: start; font-variant-numeric: tabular-nums; }
+.hardwareTable th, .hardwareTable td { padding: 9px; border-bottom: 1px solid var(--dsw-alias-border-l2); text-align: start; white-space: nowrap; }
+.hardwareActions { display: flex; gap: 8px; flex-wrap: wrap; }
+.hardwarePanel .secondary:hover:not(:disabled) { border-color: var(--dsw-alias-brand-primary); }
+.hardwarePanel .secondary:focus-visible, .hardwareDetails > summary:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 3px; }
+@media (max-width: 520px) {
+  .hardwareHeader, .hardwareSection { padding: 12px; border-radius: 12px; }
+  .hardwareTitle { font-size: 22px; }
+  .hardwareHeading { font-size: 15px; }
+  .hardwareFacts { grid-template-columns: 1fr; }
+  .hardwareHeader .secondary { width: 100%; }
+}
