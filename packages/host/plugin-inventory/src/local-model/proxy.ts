@@ -5,8 +5,8 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { LocalContextNegotiation, LocalModelRuntimeManager } from './manager.js'
-import { getLocalModel } from './catalog.js'
-import { refreshOllamaHardware, ollamaHardwareOptions, noteOllamaServerFailure } from './resource-plan.js'
+import { getLocalModel, comparableOllamaTag, parseOllamaResidency } from './catalog.js'
+import { refreshOllamaHardware, ollamaHardwareOptions, noteOllamaServerFailure, recoverOllamaRunnerReset, rebindUnsafeOllamaResidency } from './resource-plan.js'
 import { describeLocalContextPolicy } from './virtual-context.js'
 import { analyzeLocalDocument, parseLocalDocument } from './virtual-document.js'
 import { VirtualMemoryGovernor } from './virtual-memory-governor.ts'
@@ -223,8 +223,11 @@ async function forward(
         jsonResponse(response, 409, { error: { message: 'Phoenix Local no reconoce el modelo seleccionado.' } })
         return
       }
+      if (selected.backend === 'ollama') await refreshOllamaHardware()
       jsonResponse(response, 200, {
         selectedModelId: selected.id,
+        ...(selected.backend === 'ollama' ? { runnerGuardian: 'windows-runner-reset-v2',
+          devicePolicy: ollamaHardwareOptions().num_gpu === 0 ? 'cpu-only' : 'backend-auto' } : {}),
         contextWindow: selected.contextWindow,
         contextPolicy: describeLocalContextPolicy(selected.contextWindow, selected.recoveryContextWindow ?? selected.nativeContextWindow),
         virtualHistorySupported: selected.backend === 'ollama' && options.virtualCheckpointRoot !== undefined,
@@ -496,6 +499,30 @@ async function forward(
     ])
     const started = Date.now()
     const nativeStartedAt = performance.now()
+    // Check actual Windows residency, not the stale catalog snapshot. A
+    // verified CPU runner keeps its cache; only a mixed runner is rebound.
+    if (nativeChat !== undefined && selected.backend === 'ollama' && process.platform === 'win32'
+      && (nativeChat.payload['options'] as { num_gpu?: unknown }).num_gpu === 0) {
+      const rebound = await rebindUnsafeOllamaResidency(nativeChat.payload, async () => {
+        const status = await fetch(new URL('/api/ps', backendBaseUrl), {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(3_000)]),
+        })
+        if (!status.ok) {
+          await status.body?.cancel()
+          throw new Error('Ollama residency verification failed.')
+        }
+        const snapshot: unknown = await status.json()
+        if (snapshot === null || typeof snapshot !== 'object' || !Array.isArray((snapshot as { models?: unknown }).models)) {
+          throw new Error('Ollama returned invalid residency metadata.')
+        }
+        return parseOllamaResidency(snapshot).get(comparableOllamaTag(selected.ollamaModel))?.residentVramBytes
+      }, payload => fetch(new URL('/api/chat', backendBaseUrl), {
+        method: 'POST', headers: requestHeaders(request), body: JSON.stringify(payload),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+      }), signal)
+      if (rebound) response.setHeader('x-phoenix-local-residency-rebound', 'cpu-only')
+      markActivity()
+    }
     const upstream = await fetch(nativeChat === undefined
       ? `${backendBaseUrl}${suffix}`
       : new URL('/api/chat', backendBaseUrl), {
@@ -507,9 +534,23 @@ async function forward(
     })
     markActivity()
     if (nativeChat !== undefined) {
-      const device = ollamaHardwareOptions()
+      const device = nativeChat.payload['options'] as { num_gpu?: unknown }
       noteOllamaServerFailure(upstream.status, device)
-      await relayNativeOllamaChat(upstream, response, nativeChat, async payload => {
+      response.setHeader('x-phoenix-local-device-policy', device.num_gpu === 0 ? 'cpu-only' : 'backend-auto')
+      const recovered = await recoverOllamaRunnerReset(upstream, nativeChat.payload, payload => {
+        const headers = requestHeaders(request)
+        headers.set('connection', 'close')
+        return fetch(new URL('/api/chat', backendBaseUrl), {
+          method: 'POST', headers, body: JSON.stringify(payload),
+          signal: payload['keep_alive'] === 0 ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : signal,
+        })
+      }, signal, process.platform === 'win32')
+      if (recovered.recovered) {
+        response.setHeader('x-phoenix-local-runner-recovery', 'cpu-retry')
+        response.setHeader('x-phoenix-local-device-policy', 'cpu-only')
+        markActivity()
+      }
+      await relayNativeOllamaChat(recovered.response, response, nativeChat, async payload => {
         const followUpDevice = ollamaHardwareOptions()
         const followUp = await fetch(new URL('/api/chat', backendBaseUrl), {
           method: 'POST',
