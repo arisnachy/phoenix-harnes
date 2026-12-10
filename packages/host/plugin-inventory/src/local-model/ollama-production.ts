@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { freemem, totalmem } from 'node:os'
 import { join } from 'node:path'
+import { access } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const GiB = 1024 ** 3
@@ -24,10 +25,15 @@ export function productionOllamaEnvironment(
   const env = { ...source }
   env['OLLAMA_HOST'] = '127.0.0.1:11434'
   env['OLLAMA_FLASH_ATTENTION'] ??= '1'
-  // Quantization is a server-wide quality tradeoff. Use a validated operator
-  // profile if present; otherwise preserve native precision/architecture defaults.
+  // Q8 is the documented low-loss option for memory-constrained servers.
+  // Q4 is deliberately not an automatic global default: its quality tradeoff
+  // varies by model, and the server setting affects every loaded model.
   const kv = source['PHOENIX_OLLAMA_KV_PROFILE']
   if (kv === 'f16' || kv === 'q8_0' || kv === 'q4_0') env['OLLAMA_KV_CACHE_TYPE'] ??= kv
+  else if (Number.isFinite(total) && Number.isFinite(free) && total > 0 && free > 0
+    && free <= total && !roomy && env['OLLAMA_FLASH_ATTENTION'] === '1') {
+    env['OLLAMA_KV_CACHE_TYPE'] ??= 'q8_0'
+  }
   env['OLLAMA_NUM_PARALLEL'] ??= '1'
   env['OLLAMA_MAX_LOADED_MODELS'] ??= roomy ? '2' : '1'
   env['OLLAMA_MAX_QUEUE'] ??= '32'
@@ -75,8 +81,11 @@ async function launch(): Promise<boolean> {
   } catch (error) {
     if (!isOllamaConnectionRefused(error)) return false
   }
-  const executable = process.platform === 'win32' && process.env['LOCALAPPDATA']
-    ? join(process.env['LOCALAPPDATA'], 'Programs', 'Ollama', 'ollama.exe') : 'ollama'
+  let executable = 'ollama'
+  if (process.platform === 'win32' && process.env['LOCALAPPDATA']) {
+    const installed = join(process.env['LOCALAPPDATA'], 'Programs', 'Ollama', 'ollama.exe')
+    try { await access(installed); executable = installed } catch { /* use PATH for other installations */ }
+  }
   const child = spawn(executable, ['serve'], {
     env: productionOllamaEnvironment(process.env, totalmem(), freemem()),
     windowsHide: true, stdio: 'ignore',
