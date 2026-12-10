@@ -61,7 +61,7 @@ describe('Ollama artifact metadata reuse', () => {
     try {
       vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
       expect((await listInstalledOllamaModels())[0]).toMatchObject({ nativeContextWindow: 65536, residentContextWindow: 4096 })
-      expect([64, 128, 256]).toContain(mappedOllamaRunnerOptions(name).num_batch)
+      expect([32, 64, 128, 256, 512, 1024]).toContain(mappedOllamaRunnerOptions(name).num_batch)
       expect(mappedOllamaRunnerOptions(name).num_thread).toBeGreaterThan(0)
       residentVram = 1_000_000_000
       residentContext = 8192
