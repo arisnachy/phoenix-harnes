@@ -433,7 +433,9 @@ export function observeOllamaRunnerPlacement(tag: string, resident: Pick<LocalMo
 export function mappedOllamaRunnerOptions(tag: string, probing = false): { use_mmap?: true; num_batch?: number; num_thread?: number } {
   if (probing || mappedRunnerTags.has(tag)) return { use_mmap: true, num_batch: MAPPED_RECOVERY_BATCH }
   const profile = cpuRunnerTags.get(comparableOllamaTag(tag))
-  return process.env['PHOENIX_LOCAL_ADAPTIVE_BATCH'] !== '0' && profile !== undefined
+  // Native defaults preserve Ollama's architecture-aware batch/thread selection.
+  // Only an explicitly selected fallback or a verified mapped recovery may override it.
+  return process.env['PHOENIX_LOCAL_ADAPTIVE_BATCH'] === '1' && profile !== undefined
     ? { ...profile } : {}
 }
 

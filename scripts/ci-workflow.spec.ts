@@ -91,28 +91,15 @@ describe('CI workflow', () => {
     expect(code).toContain('github.token')
     expect(code).not.toContain('PHOENIX_PROMOTION_TOKEN')
     if (!Array.isArray(job.steps)) throw new TypeError('Promotion steps are missing')
-    const app = job.steps.find((step: unknown) => isRecord(step) && step.id === 'release-app')
-    expect(app).toMatchObject({
-      uses: 'actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc',
-      with: {
-        'client-id': '${{ vars.PHOENIX_RELEASE_APP_CLIENT_ID }}',
-        'private-key': '${{ secrets.PHOENIX_RELEASE_APP_PRIVATE_KEY }}',
-        'permission-contents': 'write',
-        'permission-pull-requests': 'write',
-        'permission-actions': 'write',
-        'permission-checks': 'read',
-        'permission-statuses': 'read',
-        'permission-workflows': 'write',
-      },
-    })
-    const reconcile = job.steps.find((step: unknown) => isRecord(step) && step.name === 'Reconcile the verified MAIN release through a protected PR')
-    expect(reconcile).toMatchObject({
-      env: {
-        GH_TOKEN: '${{ steps.release-app.outputs.token || github.token }}',
-        RELEASE_APP_TOKEN: '${{ steps.release-app.outputs.token }}',
-      },
-    })
-    expect(code).toContain('Configure PHOENIX_RELEASE_APP_CLIENT_ID')
+    const reconcile = job.steps.find((step: unknown) => isRecord(step) && step.name === 'Promote verified MAIN or reconcile a protected PR')
+    expect(reconcile).toMatchObject({ env: { GH_TOKEN: '${{ github.token }}' } })
+    expect(code).not.toContain('PHOENIX_RELEASE_APP_CLIENT_ID')
+    expect(code).not.toContain('PHOENIX_RELEASE_APP_PRIVATE_KEY')
+    expect(code).not.toContain('create-github-app-token')
+    expect(code).toContain('git/refs/heads/stable')
+    expect(code).toContain('-F force=false')
+    expect(code).toContain('STABLE advanced concurrently')
+    expect(code).toContain('Protected promotion PR needed')
     expect(code).toContain('gh run rerun')
     expect(code).toContain('.run_attempt < 3')
     expect(code).toContain('gh workflow run phoenix-main-guard.yml --repo')

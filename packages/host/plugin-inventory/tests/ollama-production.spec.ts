@@ -4,29 +4,21 @@ import { isOllamaConnectionRefused, productionOllamaEnvironment } from '../src/l
 const GiB = 1024 ** 3
 
 describe('production Ollama acceleration environment', () => {
-  it('preserves system RAM and serializes interactive inference on a constrained host', () => {
-    const env = productionOllamaEnvironment({}, 16 * GiB, 5 * GiB)
-    expect(env).toMatchObject({
-      OLLAMA_HOST: '127.0.0.1:11434', OLLAMA_FLASH_ATTENTION: '1',
-      OLLAMA_NUM_PARALLEL: '1', OLLAMA_MAX_LOADED_MODELS: '1',
-      OLLAMA_KEEP_ALIVE: '10m', OLLAMA_MAX_QUEUE: '32', OLLAMA_GPU_OVERHEAD: String(GiB),
-    })
-    expect(env['OLLAMA_KV_CACHE_TYPE']).toBe('q8_0')
-    expect(env['OLLAMA_VULKAN']).toBeUndefined()
+  it('leaves native acceleration and scheduling unspecified on every hardware class', () => {
+    for (const [total, free] of [[16, 5], [48, 20], [256, 128], [48, 3], [NaN, NaN]] as const) {
+      const env = productionOllamaEnvironment({}, total * GiB, free * GiB)
+      expect(env).toMatchObject({ OLLAMA_HOST: '127.0.0.1:11434', OLLAMA_MAX_QUEUE: '32' })
+      for (const key of ['OLLAMA_FLASH_ATTENTION', 'OLLAMA_KV_CACHE_TYPE', 'OLLAMA_NUM_PARALLEL',
+        'OLLAMA_MAX_LOADED_MODELS', 'OLLAMA_GPU_OVERHEAD', 'OLLAMA_VULKAN']) {
+        expect(env[key]).toBeUndefined()
+      }
+    }
   })
 
-  it('permits more resident models only with substantial RAM headroom', () => {
-    expect(productionOllamaEnvironment({}, 48 * GiB, 20 * GiB)).toMatchObject({
-      OLLAMA_MAX_LOADED_MODELS: '2', OLLAMA_KEEP_ALIVE: '30m',
-    })
-    expect(productionOllamaEnvironment({}, 48 * GiB, 3 * GiB)['OLLAMA_MAX_LOADED_MODELS']).toBe('1')
-  })
-
-  it('chooses native precision with sufficient RAM and does not auto-quantize without Flash Attention', () => {
-    expect(productionOllamaEnvironment({}, 48 * GiB, 20 * GiB)['OLLAMA_KV_CACHE_TYPE']).toBeUndefined()
-    expect(productionOllamaEnvironment({}, 48 * GiB, 3 * GiB)['OLLAMA_KV_CACHE_TYPE']).toBe('q8_0')
-    expect(productionOllamaEnvironment({ OLLAMA_FLASH_ATTENTION: '0' }, 16 * GiB, 5 * GiB)['OLLAMA_KV_CACHE_TYPE']).toBeUndefined()
-    expect(productionOllamaEnvironment({}, 16 * GiB, 20 * GiB)['OLLAMA_KV_CACHE_TYPE']).toBeUndefined()
+  it('retains a bounded idle lifetime based on available memory', () => {
+    expect(productionOllamaEnvironment({}, 16 * GiB, 5 * GiB)['OLLAMA_KEEP_ALIVE']).toBe('10m')
+    expect(productionOllamaEnvironment({}, 48 * GiB, 20 * GiB)['OLLAMA_KEEP_ALIVE']).toBe('30m')
+    expect(productionOllamaEnvironment({}, 48 * GiB, 3 * GiB)['OLLAMA_KEEP_ALIVE']).toBe('10m')
   })
 
   it('supports all native KV profiles without overriding explicit settings or mutating the parent', () => {
