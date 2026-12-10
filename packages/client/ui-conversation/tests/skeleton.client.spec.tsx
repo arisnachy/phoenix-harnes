@@ -440,10 +440,18 @@ describe('ConversationRoot resident composer', () => {
     const box = b.view.getByRole('textbox')
     b.slotCalls.length = 0
 
-    fireEvent.change(box, { target: { value: 'fast typing path' } })
+    for (const value of ['f', 'fa', 'fas', 'fast typing path']) {
+      fireEvent.change(box, { target: { value } })
+    }
 
+    expect((box as HTMLTextAreaElement).value).toBe('fast typing path')
     expect(b.chat.store.getSnapshot().draft).toBe('fast typing path')
-    expect(b.slotCalls).toContain('conversation.composer.bar')
+    // InputBar subscribes directly; live extension slots still receive updates.
+    expect(b.slotCalls).toContain('conversation.input.left')
+    expect(b.slotCalls).toContain('conversation.input.right')
+    expect(b.slotCalls).toContain('conversation.input.dock')
+    expect(b.slotCalls).not.toContain('conversation.composer.bar')
+    expect(b.slotCalls).not.toContain('conversation.side.activity')
     expect(b.slotCalls).not.toContain('conversation.session')
     expect(b.slotCalls).not.toContain('conversation.session.header')
     expect(b.slotCalls).not.toContain('conversation.view')
