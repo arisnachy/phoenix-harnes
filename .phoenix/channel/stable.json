@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "34a12ebb763f7680d84ac488a4c77adcb48bf6ea",
-  "publishedAt": "2026-12-10T22:54:26Z",
+  "sourceCommit": "4a390d9bbab38adc15a21e1c35f699b934409a16",
+  "publishedAt": "2026-12-10T23:43:03Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "4a390d9bbab38adc15a21e1c35f699b934409a16",
+      "publishedAt": "2026-12-10T23:43:03Z",
+      "summary": "Merge pull request #2627 from arisnachy/promotion/main-aa7bf84729607e5631847430b53708d1b32c575f",
+      "prNumber": 2627,
+      "changes": [
+        "fix(ui): align collapsed sidebar workspace and search icons (#2622)",
+        "feat(local): private performance diagnostics and downloadable measurements (#2623)",
+        "fix(local): preserve full configured Kira identity and conversational personality (#2625)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "34a12ebb763f7680d84ac488a4c77adcb48bf6ea",
       "publishedAt": "2026-12-10T22:54:26Z",
