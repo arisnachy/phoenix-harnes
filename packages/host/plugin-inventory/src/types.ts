@@ -145,6 +145,9 @@ export interface TokenTelemetryRecord {
   readonly step?: number
   readonly contextWindow?: number
   readonly residentContextWindow?: number
+  readonly stepPreparationMs?: number
+  readonly reusedSchemaPrefixChars?: number
+  readonly reusedHistoryPrefixChars?: number
   readonly requestBuildMs?: number
   readonly firstChunkMs?: number
   readonly firstTextMs?: number
