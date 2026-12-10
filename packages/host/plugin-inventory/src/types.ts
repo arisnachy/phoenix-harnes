@@ -140,6 +140,8 @@ export interface TokenTelemetryRecord {
   readonly modelRuntimeContextChars?: number
   readonly historyMetadataChars?: number
   readonly approximateModelInputTokens?: number
+  /** Largest rendered registered instruction sections as bounded name=character-count pairs. */
+  readonly largestSystemSections?: string
   readonly inputTokens?: number
   readonly outputTokens?: number
   readonly cacheReadTokens?: number
