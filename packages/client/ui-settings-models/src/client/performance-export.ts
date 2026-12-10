@@ -67,7 +67,7 @@ export function buildPerformanceReport(
     nativeRequests: (telemetry.nativeRequests ?? []).map(record => ({
       ...pick(record, ['at', 'model']), ...pick(record.metrics, NATIVE_KEYS),
     })),
-    note: 'Agent requests and native Ollama observations are independent timelines. Missing counters are not zero.',
+    note: 'Agent requests and native Ollama observations are independent timelines. Agent inputTokens excludes cached input; native inputTokens includes it. Host common prefix lengths are not KV cache hits. Missing counters are not zero.',
   }
 }
 
