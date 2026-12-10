@@ -3,6 +3,7 @@ import { freemem, totalmem } from 'node:os'
 import { mappedOllamaRunnerOptions, planLocalOllamaResources, ollamaHardwareOptions } from './resource-plan.js'
 import { createOllamaToolFallback, parseOllamaToolFallback, type OllamaToolFallback } from './ollama-tool-fallback.ts'
 import type { ServerResponse } from 'node:http'
+import type { EventEmitter } from 'node:events'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
 
 /**
@@ -440,6 +441,11 @@ function observeNativeMetrics(model: string, chunk: NativeChatChunk, timing?: {
   }
   nativeMetrics.delete(model)
   nativeMetrics.set(model, metrics)
+  // Only the completed streaming request has aggregate bridge timing. Keep
+  // native observations separate from agent telemetry; no guessed joins.
+  if (timing !== undefined) {
+    (process as EventEmitter).emit('phoenix:telemetry:native', { at: metrics['observedAtMs'], model, metrics: { ...metrics } })
+  }
   if (nativeMetrics.size > 128) {
     const oldest = nativeMetrics.keys().next().value
     if (oldest !== undefined) nativeMetrics.delete(oldest)

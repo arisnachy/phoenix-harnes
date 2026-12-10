@@ -19,11 +19,12 @@ export class SystemPrefixObserver {
    * Compare one system prompt to the preceding prompt sent to the same route.
    * @param provider - Provider route, without credentials.
    * @param model - Model identifier.
-   * @param system - Rendered system instruction text.
+   * @param system - Rendered system instruction text or serialized request component.
+   * @param scope - Optional local session identity, retained only in memory.
    * @returns Number of leading characters known to match the prior request.
    */
-  observe(provider: string, model: string, system: string): number {
-    const key = JSON.stringify([provider, model])
+  observe(provider: string, model: string, system: string, scope?: string): number {
+    const key = JSON.stringify([provider, model, scope])
     const parts = system.split('\n\n')
     const signatures: SegmentSignature[] = []
     let end = 0

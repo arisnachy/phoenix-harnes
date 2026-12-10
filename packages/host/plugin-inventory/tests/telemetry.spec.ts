@@ -66,6 +66,62 @@ describe('Settings token telemetry collector', () => {
     expect(collector.snapshot().enabled).toBe(false)
   })
 
+  it('retains local performance and native timings without storing prompts or inferring request joins', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'phoenix-performance-'))
+    roots.push(folder)
+    const filename = join(folder, 'usage.json')
+    const collector = new TokenTelemetryCollector(filename)
+    instances.push(collector)
+    telemetryEvents.emit('phoenix:telemetry:input', {
+      id: 'local-1', at: 10, provider: 'phoenix-local', model: 'bonsai',
+      turn: 1, step: 1, contextWindow: 8192, residentContextWindow: 8192,
+      reusedHistoryPrefixChars: 0, reusedSchemaPrefixChars: 100,
+      prompt: 'PRIVATE',
+    })
+    telemetryEvents.emit('phoenix:telemetry:usage', {
+      id: 'local-1', stepPreparationMs: 12, requestBuildMs: 8, firstTextMs: 1500,
+      firstChunkMs: 0, streamMs: 2400, streamOutcome: 'completed',
+      cacheReadTokens: 3409, inputTokens: 30, failureCode: 'PRIVATE: invalid',
+    })
+    telemetryEvents.emit('phoenix:telemetry:input', { id: 'local-2', at: 11, provider: 'phoenix-local', model: 'bonsai' })
+    telemetryEvents.emit('phoenix:telemetry:usage', {
+      id: 'local-2', streamOutcome: 'error', failureCode: 'TIMEOUT', streamMs: 120000,
+      firstTextMs: -1, requestBuildMs: Number.NaN,
+    })
+    for (const invalid of [null, { at: -1, metrics: {} }, { at: 1, metrics: null }]) {
+      telemetryEvents.emit('phoenix:telemetry:native', invalid)
+    }
+    const native = { at: 12, model: 'bonsai', metrics: {
+      inputTokens: 3439, cachedPromptTokens: 3409, prefillMs: 1554, loadMs: 5, firstVisibleMs: 1586,
+      prompt: 'PRIVATE', extraCounter: 1, decodeMs: -1,
+    } }
+    telemetryEvents.emit('phoenix:telemetry:native', native)
+    expect(collector.snapshot().records[0]).toMatchObject({ streamOutcome: 'error', failureCode: 'TIMEOUT', streamMs: 120000 })
+    expect(collector.snapshot().records[0]?.firstTextMs).toBeUndefined()
+    expect(collector.snapshot().records[1]).toMatchObject({
+      turn: 1, contextWindow: 8192, firstChunkMs: 0, stepPreparationMs: 12, requestBuildMs: 8,
+      firstTextMs: 1500, cacheReadTokens: 3409, inputTokens: 30, reusedSchemaPrefixChars: 100,
+    })
+    expect(collector.snapshot().nativeRequests).toEqual([{ at: 12, model: 'bonsai', metrics: {
+      inputTokens: 3439, cachedPromptTokens: 3409, prefillMs: 1554, loadMs: 5, firstVisibleMs: 1586,
+    } }])
+    for (let i = 0; i < 601; i++) {
+      telemetryEvents.emit('phoenix:telemetry:native', { ...native, at: 13 + i })
+    }
+    expect(collector.snapshot().nativeRequests).toHaveLength(600)
+    await collector.setEnabled(false)
+    telemetryEvents.emit('phoenix:telemetry:native', native)
+    expect(collector.snapshot().nativeRequests?.[0]?.at).toBe(613)
+    const persisted = await readFile(filename, 'utf8')
+    expect(persisted).not.toContain('PRIVATE')
+    const restarted = new TokenTelemetryCollector(filename)
+    instances.push(restarted)
+    expect(restarted.snapshot().nativeRequests).toHaveLength(600)
+    expect(restarted.snapshot().records[0]?.failureCode).toBe('TIMEOUT')
+    await restarted.clear()
+    expect(restarted.snapshot().nativeRequests).toEqual([])
+  })
+
   it('records and clears sanitized learning metadata and reads worker metrics', async () => {
     const folder = await mkdtemp(join(tmpdir(), 'phoenix-telemetry-'))
     roots.push(folder)
