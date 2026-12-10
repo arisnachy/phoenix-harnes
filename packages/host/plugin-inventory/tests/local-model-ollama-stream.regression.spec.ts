@@ -152,6 +152,42 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     expect(payload.error.message).toContain('llama-server')
   })
 
+  it('uses freshly verified residency after startup while preserving the complete native request', async () => {
+    const cold = { ...explicitlyNonToolOllama(), contextWindow: 49_152, maxTokens: 2048 }
+    const warm = { ...cold, residentContextWindow: 49_152, residentBytes: 3_600_000_000, residentVramBytes: 0 }
+    let metadata: LocalModelCatalogEntry = cold
+    let forwarded: Record<string, unknown> | undefined
+    const ollama = await serve(async (request, response) => {
+      if (request.url === '/api/ps') {
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ models: [{ name: cold.ollamaModel, size: 3_600_000_000,
+          size_vram: 0, context_length: 49_152 }] }))
+        return
+      }
+      forwarded = await captureRequest(request)
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ message: { role: 'assistant', content: 'Hola' },
+        done: true, done_reason: 'stop', prompt_eval_count: 12, eval_count: 2 }))
+    })
+    const url = `http://127.0.0.1:${port(ollama)}/v1`
+    const runtime = manager(url, cold.id, cold)
+    runtime.selectedModelMetadata = () => metadata
+    runtime.ensureRunning = async () => {
+      metadata = warm
+      return url
+    }
+    const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0 })
+    servers.push(proxy)
+    const messages = [{ role: 'system', content: 'Complete cognitive instructions' }, { role: 'user', content: 'Hola' }]
+    const response = await fetch(route(proxy), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'phoenix-local', messages, max_tokens: 64, stream: false }),
+    })
+    expect(response.status).toBe(200)
+    await response.json()
+    expect(forwarded).toMatchObject({ messages, options: { num_ctx: 49_152, num_predict: 64 } })
+  })
+
   it('uses the warm physical context for automatic output instead of the old 2048-token planning reserve', async () => {
     const model = { ...explicitlyNonToolOllama(), contextWindow: 49_152, residentContextWindow: 49_152,
       residentBytes: 3_600_000_000, maxTokens: 2048 }
