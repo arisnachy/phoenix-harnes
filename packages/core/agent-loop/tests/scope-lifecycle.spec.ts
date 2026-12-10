@@ -1344,12 +1344,19 @@ describe('local capability prompt hydration', () => {
     expect(task).toContain(goal.text)
     expect(task).toContain(team.text)
     expect(task).toContain(sdk)
-    // A warm, fitting social turn must preserve the exact same authorized
-    // prompt as the task path; a cold or undersized turn still defers discovery.
+    // Warm memory alone must not promote the entire authorized catalog.
     const warmSocial = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'hola', true, true)
-    expect(warmSocial).toBe(task)
+    expect(warmSocial).toBe(social)
     expect(renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 12_288, 3072, 'hola', true, true)).not.toContain(goal.text)
-    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true, true))
-      .toBe(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'realiza una investigación', false))
+    // Even a novel utterance that the lexical classifier misses starts with
+    // discovery, not an eagerly hydrated SDK. No new phrase rules are needed.
+    const novelTurn = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'como ha estado tu dia', false, true)
+    expect(novelTurn).not.toContain('full SDK '.repeat(500))
+    expect(novelTurn).toContain('Preserve approval.')
+    expect(novelTurn).toContain('tool_search')
+    const taskStart = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'realiza una investigación', false, true)
+    expect(taskStart).not.toContain('full SDK '.repeat(500))
+    const taskContinuation = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'realiza una investigación', false)
+    expect(taskContinuation).toContain('full SDK '.repeat(500))
   })
 })

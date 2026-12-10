@@ -102,6 +102,7 @@ async function proposeStep(
   messages: UserMessage[],
   fastConversation = false,
   toolFreeConversation = fastConversation,
+  deferSkillCatalog = false,
 ): Promise<PreStepDecision> {
   const signal = new AbortController().signal
   return await agentEvents(ctx, agent).waterfall(
@@ -113,6 +114,7 @@ async function proposeStep(
       signal,
       ...fastConversation ? { fastConversation: true } : {},
       ...toolFreeConversation ? { toolFreeConversation: true } : {},
+      ...deferSkillCatalog ? { deferSkillCatalog: true } : {},
     },
     () => Promise.resolve({ kind: 'enter' as const, messages }),
   )
@@ -242,6 +244,9 @@ describe('dsh-tool-skill', () => {
 
     const contextual = await proposeStep(ctx, agent, [prompt], false, true)
     expect(contextual).toEqual({ kind: 'enter', messages: [prompt] })
+
+    const deferred = await proposeStep(ctx, agent, [prompt], false, false, true)
+    expect(deferred).toEqual({ kind: 'enter', messages: [prompt] })
 
     const normal = await proposeStep(ctx, agent, [prompt])
     expect(normal.kind).toBe('enter')

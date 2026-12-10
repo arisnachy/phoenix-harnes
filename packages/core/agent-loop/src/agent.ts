@@ -221,17 +221,19 @@ function fullLocalHarnessFits(
  * @param maxTokens - Prepared output budget.
  * @param userText - Current user request.
  * @param fastConversation - Lightweight conversation classification.
- * @param preferResidentFull - Verified resident capacity can fit the complete scoped assembly.
+ * @param deferEagerPresentation - Initial local request can discover capabilities on demand.
  * @returns Full or compact prompt without modifying the prepared call.
  */
 export function renderAdaptiveLocalHarnessPrompt(
   assembly: PromptAssembly, messages: readonly Message[], contextWindow: number | undefined,
-  maxTokens: number | undefined, userText: string, fastConversation: boolean, preferResidentFull = false,
+  maxTokens: number | undefined, userText: string, fastConversation: boolean, deferEagerPresentation = false,
 ): string {
-  // Cold social turns retain deferred discovery. A verified fitting warm
-  // assembly need not change its cognitive prefix merely because intent changed.
-  if (fastConversation && !preferResidentFull && assembly.tools.some(tool => tool.name === 'tool_search')) {
-    return renderLocalHarnessPrompt(assembly, userText, true)
+  // Available memory is not evidence that the user needs every playbook.
+  // Let the model choose authorized discovery on the initial request, even
+  // when the whole assembly would fit. Keep the existing complete fallback
+  // for deployments without a discovery gateway.
+  if ((fastConversation || deferEagerPresentation) && assembly.tools.some(tool => tool.name === 'tool_search')) {
+    return renderLocalHarnessPrompt(assembly, userText, fastConversation)
   }
   if (fullLocalHarnessFits(assembly, messages, contextWindow, maxTokens)) return renderResidentLocalPrompt(assembly)
   return renderLocalHarnessPrompt(assembly, userText, fastConversation)
@@ -698,6 +700,11 @@ export class ReactLoopAgent implements Agent {
         // Fast conversation defers auxiliary refresh, not tool authorization.
         ...fastConversation ? { fastConversation: true } : {},
         ...toolFreeConversation ? { toolFreeConversation: true } : {},
+        // The model can discover skills itself; no catalog snapshot is needed
+        // merely because a new human turn entered a native local route.
+        ...(firstTurnBoundary && requestProvider === 'phoenix-local'
+          && assembly.tools.some(tool => tool.name === 'tool_search')
+          && assembly.tools.some(tool => tool.name === 'skill_search') ? { deferSkillCatalog: true } : {}),
       },
       (): Promise<PreStepDecision> => Promise.resolve<PreStepDecision>({
         kind: 'enter',
@@ -1195,13 +1202,10 @@ export class ReactLoopAgent implements Agent {
       const localContext = preparedCall?.context
       const capacity = localContext?.localToolCapacity
       const presentationWindow = localPresentationWindow(localContext, tools.some(tool => tool.name === 'tool_search'))
-      // Keep the same complete scoped presentation on fitting warm social and
-      // task turns. Never use a logical capacity claim as proof of residency.
-      const resident = localContext?.residentContextWindow
-      const preferResidentFull = resident !== undefined && Number.isSafeInteger(resident) && resident >= 4096
-        && presentationWindow !== undefined && presentationWindow <= resident
-        && fullLocalHarnessFits(assembly, boundaryMessages, presentationWindow, config.maxTokens)
-      const deferConversation = fastConversation && !preferResidentFull && tools.some(tool => tool.name === 'tool_search')
+      // Start each local human turn with scoped discovery instead of expanding
+      // schemas and playbooks just because the runner has room. The actual
+      // tool-selection/continuation step may still hydrate the full assembly.
+      const deferConversation = (fastConversation || step === 1) && tools.some(tool => tool.name === 'tool_search')
       let localToolBudget: { maxTools: number; maxSchemaChars: number } | undefined
       // Only the freshly prepared route may authorize eager presentation. Keep
       // the ordinary deferred assembly if no calibrated profile is available.
@@ -1251,7 +1255,7 @@ export class ReactLoopAgent implements Agent {
         assembly = { ...assembly, tools }
       }
       system = renderAdaptiveLocalHarnessPrompt(assembly, boundaryMessages, presentationWindow,
-        config.maxTokens, incomingUserText, fastConversation, preferResidentFull)
+        config.maxTokens, incomingUserText, fastConversation, deferConversation)
       const locale = this.loopCtx.get('settings')?.get(settingsNamespace('locale'))
       const preference = typeof locale === 'object' && locale !== null && 'preference' in locale ? locale.preference : undefined
       const language = preference === 'es' ? 'Spanish (Español)' : preference === 'en' ? 'English' : preference === 'zh' ? 'Chinese (中文)' : undefined
@@ -1259,7 +1263,7 @@ export class ReactLoopAgent implements Agent {
       system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
       if (tools.some(tool => tool.name === 'tool_search')) {
         system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
-          + ' Discover authorized memory, skills, files and other capabilities using tool_search when needed.'
+          + ' Answer directly when no external evidence or action is needed; otherwise discover only the relevant authorized capability with tool_search. Find task skills with skill_search when offered.'
           + ' For prior facts discover memory_search; for earlier conversations discover session_search or session_event_search.'
           + ' A compact prompt is not loss of access. Never claim an unavailable capability or bypass permissions.'
       }
