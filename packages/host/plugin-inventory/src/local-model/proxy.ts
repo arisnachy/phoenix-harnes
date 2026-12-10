@@ -365,6 +365,42 @@ async function forward(
       })
       return
     }
+    // The native serializer can require more context than the adapter's
+    // estimate. Negotiate that exact requirement before acquiring the inference
+    // lease; negotiation itself owns a lease and refuses concurrent inference.
+    const nativeRoute = request.method === 'POST' && suffix.split('?')[0] === '/chat/completions'
+      && selected.backend === 'ollama'
+    let nativeModel = selected
+    const configuredThinking = manager.snapshot().thinking
+    const preflightThinking = configuredThinking === undefined ? false : configuredThinking
+    const buildNative = (model: LocalModelCatalogEntry, thinking: LocalThinking) => toNativeOllamaChat(
+      body, model, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
+      Number(request.headers['x-phoenix-local-required-context'] ?? 0),
+      request.headers['x-phoenix-local-adaptive-output'] === '1')
+    let preflight: ReturnType<typeof toNativeOllamaChat> | undefined
+    if (nativeRoute && manager.negotiateOllamaContext !== undefined) {
+      const latest = manager.selectedModelMetadata?.()
+      if (latest?.id === selected.id && latest.backend === 'ollama') nativeModel = latest
+      try {
+        preflight = buildNative(nativeModel, preflightThinking)
+      } catch (error) {
+        if (!(error instanceof NativeOllamaChatError) || error.code !== 'local_context_exceeded'
+          || error.requiredContext === undefined || nativeModel.nativeContextWindow === undefined) throw error
+        const required = error.requiredContext
+        const ceiling = Math.min(nativeModel.nativeContextWindow, nativeModel.recoveryContextWindow ?? nativeModel.nativeContextWindow)
+        if (required > ceiling || required <= nativeModel.contextWindow) throw error
+        const outcome = await manager.negotiateOllamaContext(selected.id, required, clientClosed.signal)
+        clientClosed.signal.throwIfAborted()
+        if (manager.snapshot().selectedModelId !== selected.id) {
+          throw new NativeOllamaChatError('Phoenix Local cambió de modelo durante la recuperación de contexto.', 409, 'phoenix_local_model_mismatch')
+        }
+        const expanded = manager.selectedModelMetadata?.()
+        if (outcome?.status !== 'confirmed' || expanded?.backend !== 'ollama' || expanded.id !== selected.id
+          || expanded.contextWindow < required || (expanded.residentContextWindow ?? 0) < required) throw error
+        nativeModel = expanded
+        preflight = buildNative(nativeModel, preflightThinking)
+      }
+    }
     releaseInference = manager.acquireInference?.(runtime.selectedModelId)
     const backendBaseUrl = await manager.ensureRunning()
     if (response.destroyed) return
@@ -455,11 +491,8 @@ async function forward(
     // Native Ollama /api/chat is the authoritative way to disable Qwen
     // reasoning. Its /v1 compatibility route has produced 64/64 hidden
     // reasoning tokens with an empty visible answer on some Ollama versions.
-    const nativeChat = request.method === 'POST' && suffix.split('?')[0] === '/chat/completions'
-      && selected.backend === 'ollama'
-      ? toNativeOllamaChat(body, selected, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
-        Number(request.headers['x-phoenix-local-required-context'] ?? 0),
-        request.headers['x-phoenix-local-adaptive-output'] === '1')
+    const nativeChat = nativeRoute
+      ? preflight !== undefined && preflightThinking === thinking ? preflight : buildNative(nativeModel, thinking)
       : undefined
     const forwardedBody = nativeChat === undefined
       ? request.method === 'POST' ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking) : body
