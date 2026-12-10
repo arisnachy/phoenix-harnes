@@ -147,11 +147,11 @@ function resolveMaxStepsPerTurn(value: number | undefined): number {
   return maxStepsPerTurn
 }
 
-/** Validate the finite auto-continuation budget before a settings write commits. */
+/** Validate the optional auto-continuation cap before a settings write commits. */
 function resolveAutoContinueMaxSegments(value: number | undefined): number {
   const count = value ?? DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS
-  if (!Number.isSafeInteger(count) || count < 0 || count > 8) {
-    throw new Error('autoContinueMaxSegments must be an integer from 0 to 8')
+  if (!Number.isSafeInteger(count) || count < -1 || count > 8) {
+    throw new Error('autoContinueMaxSegments must be -1 (automatic) or an integer from 0 to 8')
   }
   return count
 }
@@ -264,9 +264,9 @@ export interface AgentLoopSettings {
   maxParallelToolCalls: number
   /** Maximum model/tool iterations before the user must continue in a new turn. */
   maxStepsPerTurn: number
-  /** Number of automatic output-limit continuations per human request; zero disables them. */
+  /** Output continuation cap; -1 uses progress-based continuation, zero disables it. */
   autoContinueMaxSegments: number
-  /** Exact provider route IDs eligible for output-limit continuation. */
+  /** Provider route IDs eligible for continuation; '*' includes all routes. */
   autoContinueProviders: string[]
 }
 
@@ -274,7 +274,7 @@ export interface AgentLoopSettings {
 export const AGENT_LOOP_SETTINGS_SCHEMA: z<AgentLoopSettings> = z.object({
   maxParallelToolCalls: z.number().step(1).min(1).default(DEFAULT_MAX_PARALLEL_TOOL_CALLS),
   maxStepsPerTurn: z.number().step(1).min(1).default(DEFAULT_MAX_STEPS_PER_TURN),
-  autoContinueMaxSegments: z.number().step(1).min(0).max(8).default(DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS),
+  autoContinueMaxSegments: z.number().step(1).min(-1).max(8).default(DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS),
   autoContinueProviders: z.array(z.string().min(1)).default([...DEFAULT_AUTO_CONTINUE_PROVIDERS]),
 })
 
@@ -287,9 +287,9 @@ export interface Config {
   maxParallelToolCalls?: number
   /** Maximum model/tool iterations in one turn; omission defaults to 64. */
   maxStepsPerTurn?: number
-  /** Output-limit continuations per human request (0 disables); default 3. */
+  /** Output-limit continuations (-1 automatic, 0 disables); default -1. */
   autoContinueMaxSegments?: number
-  /** Provider route IDs eligible for automatic output-limit continuation. */
+  /** Provider route IDs eligible for automatic continuation; '*' includes all routes. */
   autoContinueProviders?: string[]
   /** Agents created or resumed at plugin startup. */
   agents: (AgentOptions & {
@@ -333,7 +333,7 @@ export class AgentLoop extends Service implements AgentFactory {
   static Config = z.object({
     maxParallelToolCalls: z.number().step(1).min(1).default(DEFAULT_MAX_PARALLEL_TOOL_CALLS),
     maxStepsPerTurn: z.number().step(1).min(1).default(DEFAULT_MAX_STEPS_PER_TURN),
-    autoContinueMaxSegments: z.number().step(1).min(0).max(8).default(DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS),
+    autoContinueMaxSegments: z.number().step(1).min(-1).max(8).default(DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS),
     autoContinueProviders: z.array(z.string().min(1)).default([...DEFAULT_AUTO_CONTINUE_PROVIDERS]),
     agents: z.array(z.object({
       id: z.string().required(),

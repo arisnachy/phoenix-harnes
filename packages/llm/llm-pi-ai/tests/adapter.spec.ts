@@ -12,6 +12,7 @@ import type {
 import LlmRuntime, { createUserMessage, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, localOfferedTools, markAgentLoopRequest, ReasoningEffortId, userAgent } from '@phoenix-ai/dsh-llm'
 import * as LlmPiAi from '@phoenix-ai/dsh-llm-pi-ai'
 import { PiAiAdapter } from '@phoenix-ai/dsh-llm-pi-ai'
+import { omitSyntheticOutputBudget, usesProviderOutputBudget } from '../src/adapter.ts'
 import { MAX_TIMER_DELAY_MS } from '@phoenix-ai/dsh-timeout'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import {
@@ -68,6 +69,18 @@ beforeEach(() => {
 })
 
 describe('PiAiAdapter provider routing', () => {
+  it('leaves official OpenRouter output sizing to the provider unless explicitly capped', () => {
+    const endpoint = 'https://openrouter.ai/api/v1'
+    expect(usesProviderOutputBudget('openrouter', 'openai-completions', endpoint, undefined)).toBe(true)
+    expect(usesProviderOutputBudget('openrouter', 'openai-completions', endpoint, 64)).toBe(false)
+    expect(usesProviderOutputBudget('openrouter', 'openai-completions', 'https://gateway.example/v1', undefined)).toBe(false)
+    expect(usesProviderOutputBudget('openrouter', 'anthropic-messages', endpoint, undefined)).toBe(false)
+    expect(usesProviderOutputBudget('phoenix-local', 'openai-completions', endpoint, undefined)).toBe(false)
+    const payload = { model: 'openrouter/free', max_tokens: 1, max_completion_tokens: 1, messages: [{ role: 'user', content: 'qué es la tiroides' }], stream: true }
+    expect(omitSyntheticOutputBudget(payload)).toEqual({ model: payload.model, messages: payload.messages, stream: true })
+    expect(payload.max_tokens).toBe(1)
+  })
+
   it('does not reject a cloud request solely because its estimated input exceeds the catalog budget', async () => {
     const server = await mockServer([{ events: textEvents }])
     const adapter = adapterOf({ deepseek: {
@@ -191,6 +204,37 @@ describe('PiAiAdapter provider routing', () => {
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'hello' } }))
   }, 20_000)
 
+  it('negotiates for original observations instead of their compact projection', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const initial = { selectedModelId: 'qwen-2b', contextWindow: 4096, maxTokens: 512 }
+    const negotiate = vi.fn(async () => ({ ...initial, contextWindow: 32768, maxTokens: 2048 }))
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ 'phoenix-local': {
+        api: 'openai-completions', baseURL: server.url,
+        headers: { Authorization: 'Bearer phoenix-local' },
+        compat: { maxTokensField: 'max_tokens', supportsStore: false },
+        models: [{ id: 'phoenix-local', contextWindow: 4096, maxTokens: 256 }],
+      } }),
+      resolveApiKey: () => Promise.resolve(undefined), resolveLocalModel: async () => initial,
+      negotiateLocalContext: negotiate, auth: memoryAuth(),
+    })
+    const current = createUserMessage({ content: [{ type: 'text', text: 'Read current facts' }], source: { kind: 'user' } })
+    const evidence = 'Verified observation. '.repeat(1000)
+    const observation = createUserMessage({
+      content: [{ type: 'text', text: evidence }],
+      source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt', form: 'snapshot',
+        sections: [{ name: 'hardness:reality-context', text: evidence }] } as never,
+    })
+    const options = markAgentLoopRequest({ provider: 'phoenix-local', model: 'phoenix-local',
+      system: 'Use actual evidence.', messages: [current, observation],
+      tools: [{ name: 'tool_search', description: 'Discover tools', parameters: { type: 'object' } }],
+    })
+    for await (const _chunk of adapter.stream(options)) { /* consume wire response */ }
+    expect(negotiate).toHaveBeenCalledTimes(1)
+    expect(negotiate.mock.calls).toHaveLength(1)
+    expect(JSON.stringify(server.requests[0])).toContain(evidence)
+  }, 20_000)
+
   it('does not reject a fitting local turn when a larger synthetic working floor is unavailable', async () => {
     const server = await mockServer([{ events: textEvents }])
     const initial = { selectedModelId: 'qwen-9b', contextWindow: 4096, maxTokens: 512,
@@ -221,37 +265,6 @@ describe('PiAiAdapter provider routing', () => {
     expect(JSON.stringify(server.requests[0])).toContain(system)
     expect(JSON.stringify(server.requests[0])).toContain('tool_search')
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: { kind: 'stop' } }))
-  }, 20_000)
-
-  it('negotiates for original observations instead of their compact projection', async () => {
-    const server = await mockServer([{ events: textEvents }])
-    const initial = { selectedModelId: 'qwen-2b', contextWindow: 4096, maxTokens: 512 }
-    const negotiate = vi.fn(async () => ({ ...initial, contextWindow: 32768, maxTokens: 2048 }))
-    const adapter = new PiAiAdapter({
-      profiles: () => resolveProfiles({ 'phoenix-local': {
-        api: 'openai-completions', baseURL: server.url,
-        headers: { Authorization: 'Bearer phoenix-local' },
-        compat: { maxTokensField: 'max_tokens', supportsStore: false },
-        models: [{ id: 'phoenix-local', contextWindow: 4096, maxTokens: 256 }],
-      } }),
-      resolveApiKey: () => Promise.resolve(undefined), resolveLocalModel: async () => initial,
-      negotiateLocalContext: negotiate, auth: memoryAuth(),
-    })
-    const current = createUserMessage({ content: [{ type: 'text', text: 'Read current facts' }], source: { kind: 'user' } })
-    const evidence = 'Verified observation. '.repeat(1000)
-    const observation = createUserMessage({
-      content: [{ type: 'text', text: evidence }],
-      source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt', form: 'snapshot',
-        sections: [{ name: 'hardness:reality-context', text: evidence }] } as never,
-    })
-    const options = markAgentLoopRequest({ provider: 'phoenix-local', model: 'phoenix-local',
-      system: 'Use actual evidence.', messages: [current, observation],
-      tools: [{ name: 'tool_search', description: 'Discover tools', parameters: { type: 'object' } }],
-    })
-    for await (const _chunk of adapter.stream(options)) { /* consume wire response */ }
-    expect(negotiate).toHaveBeenCalledTimes(1)
-    expect(negotiate.mock.calls).toHaveLength(1)
-    expect(JSON.stringify(server.requests[0])).toContain(evidence)
   }, 20_000)
 
   it('skips synchronous context negotiation for intact local turns below the preferred floor', async () => {

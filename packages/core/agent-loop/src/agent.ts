@@ -326,8 +326,8 @@ const OUTPUT_LIMIT_CONTINUATION_SOURCE = 'agent-loop-auto-continue'
 const OUTPUT_LIMIT_CONTINUATION_PROMPT = 'The previous model output was cut off by the output-token limit. Continue the unfinished answer or task without repeating previously visible text, planning, or completed actions. Previously truncated tool calls were NOT executed; emit a complete tool call if still required. Verify the final result before claiming completion.'
 
 /**
- * Only configured short-output provider routes continue; Codex models stay
- * under their native long-output behavior even behind an OpenRouter route.
+ * The wildcard enables recovery for every provider and model. Explicit legacy
+ * allowlists retain their historical Codex exclusion.
  * @param provider - Actual provider route of the truncated message.
  * @param model - Actual model that generated the truncated message.
  * @param providers - Current allowed provider route names.
@@ -335,6 +335,8 @@ const OUTPUT_LIMIT_CONTINUATION_PROMPT = 'The previous model output was cut off 
  */
 export function shouldAutoContinueOutputLimit(provider: string, model: string, providers: readonly string[]): boolean {
   const route = provider.trim().toLowerCase()
+  if (route === '') return false
+  if (providers.some(candidate => candidate.trim() === '*')) return true
   if (route.includes('codex') || /(?:^|[\\/_-])codex(?:$|[\\/_-])/i.test(model)) return false
   return providers.some(candidate => candidate.trim().toLowerCase() === route)
 }
@@ -859,13 +861,19 @@ export class ReactLoopAgent implements Agent {
                 .filter(block => block.type === 'text')
                 .map(block => block.text).join('')
               const previous = events.findLast(event =>
-                event.type === 'assistant/message' && event.data.turn === turn && event.data.step < step)
+                event.type === 'assistant/message' && event !== latest
+                  && (outputLimitContinuation || (event.data.turn === turn && event.data.step < step)))
               const previousVisible = previous?.type === 'assistant/message'
                 ? previous.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('')
                 : undefined
-              // A repeated full segment indicates no progress; never pay for
-              // further copies of the same output.
-              if (previousContinuations < maxSegments && (visible === '' || visible !== previousVisible)) {
+              // An explicit cap remains available. The default continues only
+              // while output advances, including across internal checkpoints.
+              // One empty segment may be recovered (reasoning/tool truncation),
+              // but two successive empty or identical segments indicate a stall.
+              const withinBudget = maxSegments === -1 || previousContinuations < maxSegments
+              const stalled = previousVisible !== undefined && visible.trim() === previousVisible.trim()
+                && (visible.trim() !== '' || outputLimitContinuation)
+              if (withinBudget && !stalled) {
                 this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [createUserMessage({
                   content: [{ type: 'text', text: OUTPUT_LIMIT_CONTINUATION_PROMPT }],
                   source: { kind: 'plugin', plugin: OUTPUT_LIMIT_CONTINUATION_SOURCE },
