@@ -977,8 +977,12 @@ export class ReactLoopAgent implements Agent {
         turn, step, assembly.tools, system, boundaryMessages, signal, auditId, assembly, fastConversation,
       )
       const streamStartedAt = Date.now()
-      const traceLocalLatency = request.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1'
+      const localLatency = request.provider === 'phoenix-local'
+      const traceLocalLatency = localLatency && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1'
       let firstChunkMs: number | undefined
+      let firstTextMs: number | undefined
+      let streamOutcome: 'completed' | 'error' | 'aborted' = 'error'
+      let failureCode: string | undefined
       const assembler = new BlockAssembler()
       const chunkSeqs: number[] = []
       this.modelBoundaryActive = true
@@ -987,12 +991,22 @@ export class ReactLoopAgent implements Agent {
         signal.throwIfAborted()
         for await (const chunk of stream) {
           signal.throwIfAborted()
-          if (traceLocalLatency && firstChunkMs === undefined) firstChunkMs = Date.now() - streamStartedAt
+          if (localLatency && firstChunkMs === undefined) firstChunkMs = Date.now() - streamStartedAt
+          if (localLatency && firstTextMs === undefined && chunk.type === 'text-delta' && chunk.text.length > 0) {
+            firstTextMs = Date.now() - streamStartedAt
+          }
+          if (chunk.type === 'finish') {
+            const reason = chunk.reason
+            streamOutcome = reason.kind === 'error' || reason.kind === 'aborted' ? reason.kind : 'completed'
+            if (reason.kind === 'error' || reason.kind === 'aborted') failureCode = reason.failure.code
+          }
           chunkSeqs.push(this.session.append('assistant/chunk', { turn, step, chunk }).seq)
           assembler.push(chunk)
         }
         signal.throwIfAborted()
       } catch (error: unknown) {
+        streamOutcome = signal.aborted ? 'aborted' : 'error'
+        failureCode = error instanceof LlmError ? error.code : signal.aborted ? 'ABORTED' : 'STREAM_EXCEPTION'
         if (signal.aborted) {
           const content = assembler.interruptedBlocks()
           if (content.length > 0) {
@@ -1011,6 +1025,13 @@ export class ReactLoopAgent implements Agent {
         throw error
       } finally {
         this.modelBoundaryActive = false
+        if (localLatency) {
+          (process as EventEmitter).emit('phoenix:telemetry:usage', {
+            id: auditId, requestBuildMs: streamStartedAt - requestStartedAt,
+            firstChunkMs, firstTextMs, streamMs: Date.now() - streamStartedAt,
+            streamOutcome: signal.aborted ? 'aborted' : streamOutcome, failureCode,
+          })
+        }
         if (traceLocalLatency) {
           console.info('[PHOENIX LOCAL LATENCY] ' + JSON.stringify({ id: auditId, turn, step,
             phase: 'model-stream', requestBuildMs: streamStartedAt - requestStartedAt,
@@ -1331,6 +1352,8 @@ export class ReactLoopAgent implements Agent {
       provider: config.provider,
       model: config.model,
       reasoningEffort: config.reasoningEffort,
+      turn, step, contextWindow: preparedCall?.context?.contextWindow,
+      residentContextWindow: preparedCall?.context?.residentContextWindow,
       ...auditInput,
       reusedSystemPrefixChars,
     })
