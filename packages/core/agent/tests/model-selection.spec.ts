@@ -682,6 +682,10 @@ describe('installModelSelection()', () => {
     expect(isConversationalFastPathText('Kira, hola')).toBe(true)
     expect(isConversationalFastPathText('buenas tardes Fénix')).toBe(true)
     expect(isConversationalFastPathText('hola Kira, revisa el repo')).toBe(false)
+    for (const question of ['que es la tiroides', 'que es la tiroides y sus funciones', 'Hola, ¿qué es la tiroides?', 'what is the thyroid', 'cómo funciona la memoria']) {
+      expect(isConversationalFastPathText(question), question).toBe(false)
+      expect(isContextualConversationFastPathText(question), question).toBe(false)
+    }
     expect(isConversationalFastPathText('hola Kira, ¿qué tiempo hace hoy?')).toBe(false)
     expect(isConversationalFastPathText('como te va que se cuenta')).toBe(true)
     expect(isConversationalFastPathText('¿cómo te va, qué se cuenta?')).toBe(true)
