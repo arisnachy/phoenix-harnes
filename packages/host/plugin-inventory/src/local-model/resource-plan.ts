@@ -104,6 +104,45 @@ export function noteOllamaServerFailure(status: number, options: { num_gpu?: unk
 }
 
 /**
+ * Rebind a positively observed unsafe GPU runner before inference. A
+ * verified CPU resident or an absent runner needs no extra model load.
+ * @param payload - Exact native chat request whose runner options are needed.
+ * @param readVram - Fresh exact-model residency, or undefined if absent.
+ * @param send - Bounded native chat transport for load and unload.
+ * @param signal - Request cancellation.
+ * @returns True after a verified CPU rebind, false if none was needed.
+ */
+export async function rebindUnsafeOllamaResidency(
+  payload: Record<string, unknown>, readVram: () => Promise<number | undefined>,
+  send: (body: Record<string, unknown>) => Promise<Response>, signal: AbortSignal,
+): Promise<boolean> {
+  signal.throwIfAborted()
+  const options = payload['options'] as Record<string, unknown> | undefined
+  const tag = payload['model']
+  if (options?.['num_gpu'] !== 0 || typeof tag !== 'string') return false
+  const current = await readVram()
+  signal.throwIfAborted()
+  if (current === undefined || current === 0) return false
+  const unload = await send({ model: tag, messages: [], stream: false, keep_alive: 0 })
+  if (!unload.ok) {
+    await unload.body?.cancel()
+    throw new Error('Ollama could not release an incompatible GPU runner.')
+  }
+  await unload.text()
+  signal.throwIfAborted()
+  const load = await send({ model: tag, messages: [], stream: false,
+    options, keep_alive: payload['keep_alive'] })
+  if (!load.ok) {
+    await load.body?.cancel()
+    throw new Error('Ollama could not load the required CPU runner.')
+  }
+  await load.text()
+  signal.throwIfAborted()
+  if (await readVram() !== 0) throw new Error('Ollama did not confirm CPU-only residency.')
+  return true
+}
+
+/**
  * Repair a runner reset before any downstream output is emitted. Only the
  * failed model is unloaded, never the shared daemon or another model.
  * @param response - Initial upstream HTTP response.
