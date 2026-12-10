@@ -394,9 +394,15 @@ const cpuRunnerTags = new Map<string, { num_batch: number; num_thread: number }>
  * @returns Native CPU batch and thread options.
  */
 export function selectOllamaCpuProfile(parallelism: number, free: number): { num_batch: number; num_thread: number } {
+  // Logical CPU count is affinity-aware; do not impose a workstation-sized
+  // ceiling on servers or leave a single-thread machine with no capacity.
   const threads = Number.isSafeInteger(parallelism) && parallelism > 0
-    ? Math.min(16, Math.max(1, Math.floor(parallelism / 2))) : 1
-  const batch = !Number.isFinite(free) || free < 8 * GiB ? 64 : free < 12 * GiB ? 128 : 256
+    ? Math.max(1, Math.floor(parallelism / 2)) : 1
+  // Scratch memory is bounded separately from model weights and context.
+  // This is an initial candidate, not a measured optimum.
+  const batch = !Number.isFinite(free) || free < 4 * GiB ? 32
+    : free < 8 * GiB ? 64 : free < 12 * GiB ? 128
+      : free < 32 * GiB ? 256 : free < 64 * GiB ? 512 : 1024
   return { num_batch: batch, num_thread: threads }
 }
 
