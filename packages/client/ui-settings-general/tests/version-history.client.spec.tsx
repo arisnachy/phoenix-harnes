@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { en } from '../src/client/locales.ts'
 import { VersionHistorySection } from '../src/client/VersionHistorySection.tsx'
-import { parsePhoenixVersionHistory } from '../src/client/version-history.ts'
+import { parsePhoenixPublicationHistory, parsePhoenixVersionHistory } from '../src/client/version-history.ts'
 
 const installedSha = 'a'.repeat(40)
 const publishedSha = 'b'.repeat(40)
@@ -25,12 +25,48 @@ const t = ((key: string) => (en as Record<string, string>)[key] ?? key) as never
 const kit = { useSessions: (() => { throw new Error('not needed') }) as never,
   useWorkspaces: (() => { throw new Error('not needed') }) as never }
 
+function stubLegacyHistory(fetchMock: ReturnType<typeof vi.fn>): void {
+  vi.stubGlobal('fetch', (url: string, options?: RequestInit) => url.startsWith('https://raw.githubusercontent.com/')
+    ? Promise.resolve({ ok: false, status: 404 })
+    : fetchMock(url, options))
+}
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
 })
 
 describe('published PHOENIX versions', () => {
+  it('uses real publication records, not merge commits, and rejects a mismatched channel head', () => {
+    const manifest = {
+      schema: 1, product: 'PHOENIX', channel: 'stable', sourceBranch: 'stable',
+      sourceCommit: publishedSha,
+      history: [{ sha: publishedSha, publishedAt: '2026-12-10T20:03:07Z', summary: 'release', changes: ['fix: confirmation dialog'] }],
+    }
+    expect(parsePhoenixPublicationHistory(manifest)).toEqual([
+      { sha: publishedSha, publishedAt: '2026-12-10T20:03:07Z', summary: 'release', publication: true, changes: ['fix: confirmation dialog'] },
+    ])
+    expect(parsePhoenixPublicationHistory({ ...manifest, sourceCommit: oldSha })).toBeUndefined()
+  })
+
+  it('refreshes published history on focus and filters real release notes', async () => {
+    const manifest = {
+      schema: 1, product: 'PHOENIX', channel: 'stable', sourceBranch: 'stable',
+      sourceCommit: publishedSha,
+      history: [{ sha: publishedSha, publishedAt: '2026-12-10T20:03:07Z', summary: 'release', changes: ['fix: confirmation dialog'] }],
+    }
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => manifest })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<VersionHistorySection {...kit} t={t} close={vi.fn()}
+      readUpdateState={async () => ({ status: 'current', current: publishedSha })} />)
+    expect(await screen.findByText('fix: confirmation dialog')).toBeTruthy()
+    expect(screen.getByText(en['version.archive'])).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'not found' } })
+    expect(screen.getByText(en['version.noResults'])).toBeTruthy()
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => { expect(fetchMock).toHaveBeenCalledTimes(2) })
+  })
+
   it('lists verified stable commits even when squash or direct commits have one parent', () => {
     expect(parsePhoenixVersionHistory([release, intermediate])).toEqual([
       {
@@ -110,7 +146,7 @@ describe('published PHOENIX versions', () => {
       ok: true,
       json: async () => [release, intermediate],
     })
-    vi.stubGlobal('fetch', fetchMock)
+    stubLegacyHistory(fetchMock)
     const readUpdateState = vi.fn().mockResolvedValue({
       status: 'preparing',
       phase: 'build',
@@ -126,12 +162,12 @@ describe('published PHOENIX versions', () => {
     expect(local.getByText(en['version.previous']).parentElement?.textContent).toBe(en['version.previous'] + 'cccccccccccc')
     expect(await history.findByText('feat(profile): coherencia del avatar y fotografía original')).toBeTruthy()
     const published = history.getByText('bbbbbbbbbbbb')
-    expect(published.parentElement?.textContent).toContain(en['version.published'])
+    expect(published.parentElement?.textContent).toContain(en['version.legacyHead'])
     expect(published.parentElement?.textContent).toContain(en['version.different'])
     expect(history.getByText('fix(profile): work in progress')).toBeTruthy()
     expect(fetchMock).toHaveBeenCalledWith(
       'https://api.github.com/repos/arisnachy/phoenix-harnes/commits?sha=stable&per_page=100',
-      { headers: { Accept: 'application/vnd.github+json' } },
+      expect.objectContaining({ headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' }),
     )
   })
 
@@ -141,7 +177,7 @@ describe('published PHOENIX versions', () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({
         body: 'Avatar proportions improved. <script>alert(1)</script>',
       }) })
-    vi.stubGlobal('fetch', fetchMock)
+    stubLegacyHistory(fetchMock)
     render(<VersionHistorySection
       {...kit}
       t={t}
@@ -168,7 +204,7 @@ describe('published PHOENIX versions', () => {
       },
     }
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [direct] })
-    vi.stubGlobal('fetch', fetchMock)
+    stubLegacyHistory(fetchMock)
     render(<VersionHistorySection {...kit} t={t} close={vi.fn()}
       readUpdateState={async () => ({ status: 'current', current: installedSha })} />)
     expect(await screen.findByText('feat(assurance): operational verification')).toBeTruthy()
@@ -188,7 +224,7 @@ describe('published PHOENIX versions', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({ ok: true, json: async () => [source] })
       .mockResolvedValueOnce({ ok: false, status: 403 })
-    vi.stubGlobal('fetch', fetchMock)
+    stubLegacyHistory(fetchMock)
     render(<VersionHistorySection {...kit} t={t} close={vi.fn()}
       readUpdateState={async () => ({ status: 'current', current: installedSha })} />)
     expect(await screen.findByText('fix(chat): safe format (#1333)')).toBeTruthy()
@@ -197,7 +233,7 @@ describe('published PHOENIX versions', () => {
   })
 
   it('does not mistake a published GitHub SHA for a verified installation when Host is unavailable', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+    stubLegacyHistory(vi.fn().mockResolvedValue({
       ok: true,
       json: async () => [release],
     }))

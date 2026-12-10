@@ -1,5 +1,5 @@
 /** Settings > Versions: live installed state plus published, auditable release notes. */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PhoenixUpdateSnapshot } from '@phoenix-ai/dsh-api-remotes/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@phoenix-ai/dsh-client-ui-slots'
 import { fetchPhoenixReleaseNotes, fetchPhoenixVersionHistory } from './version-history.ts'
@@ -38,6 +38,9 @@ export function VersionHistorySection({ t, readUpdateState }: VersionHistorySect
   const [releases, setReleases] = useState<readonly PhoenixVersionEntry[]>([])
   const [historyLoading, setHistoryLoading] = useState(true)
   const [historyError, setHistoryError] = useState(false)
+  const [lastSync, setLastSync] = useState<string>()
+  const [query, setQuery] = useState('')
+  const historyRequest = useRef(false)
   const [selected, setSelected] = useState<string | undefined>()
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [notesLoading, setNotesLoading] = useState<string | undefined>()
@@ -53,13 +56,17 @@ export function VersionHistorySection({ t, readUpdateState }: VersionHistorySect
   }, [readUpdateState])
 
   const readHistory = useCallback(async (): Promise<void> => {
+    if (historyRequest.current) return
+    historyRequest.current = true
     setHistoryLoading(true)
     try {
       setReleases(await fetchPhoenixVersionHistory())
+      setLastSync(new Date().toISOString())
       setHistoryError(false)
     } catch {
       setHistoryError(true)
     } finally {
+      historyRequest.current = false
       setHistoryLoading(false)
     }
   }, [])
@@ -68,7 +75,14 @@ export function VersionHistorySection({ t, readUpdateState }: VersionHistorySect
     void readLocal()
     void readHistory()
     const timer = window.setInterval(() => { void readLocal() }, 10_000)
-    return () => { window.clearInterval(timer) }
+    const historyTimer = window.setInterval(() => { void readHistory() }, 120_000)
+    const refreshOnFocus = (): void => { void readLocal(); void readHistory() }
+    window.addEventListener('focus', refreshOnFocus)
+    return () => {
+      window.clearInterval(timer)
+      window.clearInterval(historyTimer)
+      window.removeEventListener('focus', refreshOnFocus)
+    }
   }, [readLocal, readHistory])
 
   const selectRelease = async (release: PhoenixVersionEntry): Promise<void> => {
@@ -93,7 +107,11 @@ export function VersionHistorySection({ t, readUpdateState }: VersionHistorySect
   const active = update?.current
   const candidate = update?.target
   const previous = update?.previous
+  const published = releases[0]?.publication === true
   const stable = releases[0]?.sha
+  const search = query.trim().toLocaleLowerCase()
+  const visible = releases.filter(release =>
+    [release.sha, release.summary, ...(release.changes ?? [])].join(' ').toLocaleLowerCase().includes(search))
 
   return (
     <div className={css.root} data-phoenix-version-history="true">
@@ -142,19 +160,25 @@ export function VersionHistorySection({ t, readUpdateState }: VersionHistorySect
         <p className={css.subtitle}>{t('version.historyDescription')}</p>
         {stable !== undefined ? (
           <p className={css.meta}>
-            {t('version.published')}: <strong>{shortSha(stable)}</strong>
+            {t(published ? 'version.published' : 'version.legacyHead')}: <strong>{shortSha(stable)}</strong>
             {active !== undefined && active !== stable ? ' · ' + t('version.different') : ''}
           </p>
         ) : null}
+        <div className={css.toolbar}>
+          <span className={css.source}>{t(published ? 'version.archive' : 'version.legacy')}</span>
+          <span className={css.meta}>{lastSync === undefined ? '' : t('version.lastSync') + ': ' + readableDate(lastSync)}</span>
+          <input type="search" className={css.search} aria-label={t('version.search')} placeholder={t('version.search')} value={query} onChange={event => setQuery(event.currentTarget.value)} />
+        </div>
         {historyLoading ? <p role="status" className={css.muted}>{t('version.loading')}</p> : null}
         {historyError ? <p role="alert" className={css.alert}>{t('version.historyError')}</p> : null}
         {!historyLoading && !historyError && releases.length === 0
           ? <p className={css.muted}>{t('version.empty')}</p> : null}
+        {releases.length > 0 && visible.length === 0 ? <p className={css.muted}>{t('version.noResults')}</p> : null}
         <div className={css.history}>
-          {releases.map(release => (
-            <article className={css.entry} key={release.sha}>
+          {visible.map(release => (
+            <article className={css.entry} key={release.sha} data-active={active === release.sha}>
               <div className={css.entryTop}>
-                <div className={css.entryTitle}>{release.summary}</div>
+                <div className={css.entryTitle}>{release.publication === true ? t('version.release') + ' · ' + shortSha(release.sha) : release.summary}</div>
                 <span className={css.meta}>{readableDate(release.publishedAt)}</span>
               </div>
               <div className={css.meta}>
@@ -162,6 +186,12 @@ export function VersionHistorySection({ t, readUpdateState }: VersionHistorySect
                 {active === release.sha ? ' · ' + t('version.installed') : ''}
                 {candidate === release.sha && inProgress ? ' · ' + t('version.inProgress') : ''}
               </div>
+              {release.publication === true && (release.changes?.length ?? 0) > 0 ? (
+                <ul className={css.highlights}>
+                  {release.changes?.slice(0, selected === release.sha ? 100 : 3).map((change, index) => <li key={index}>{change}</li>)}
+                </ul>
+              ) : null}
+              {release.changesTruncated === true ? <p className={css.muted}>{t('version.partialChanges')}</p> : null}
               <div className={css.entryLinks}>
                 <button type="button" onClick={() => { void selectRelease(release) }}>
                   {selected === release.sha ? t('version.hideNotes') : t('version.changes')}
@@ -187,7 +217,7 @@ export function VersionHistorySection({ t, readUpdateState }: VersionHistorySect
             </article>
           ))}
         </div>
-        <p className={css.muted}>{t('version.historyLimit')}</p>
+        <p className={css.muted}>{t(published ? 'version.archiveLimit' : 'version.historyLimit')}</p>
       </section>
     </div>
   )

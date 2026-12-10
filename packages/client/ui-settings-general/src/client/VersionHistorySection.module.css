@@ -33,3 +33,13 @@
 :global([data-phoenix-settings-page]) .title { font-size: 26px; font-weight: 600; letter-spacing: -.025em; }
 :global([data-phoenix-settings-page]) .panel { border: 0; border-top: 1px solid var(--dsw-alias-border-l2); border-radius: 0; padding: 15px 0; background: transparent; }
 :global([data-phoenix-settings-page]) .refresh { border-radius: 18px; background: transparent; }
+
+/* Publication cards and a continuously refreshed source indicator. */
+.toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 16px 0; }
+.source { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-module-platform); padding: 5px 10px; border-radius: 999px; }
+.search { flex: 1 1 180px; min-width: 0; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; padding: 8px 12px; background: var(--dsw-alias-bg-layer-2); color: inherit; font: inherit; font-size: 13px; }
+.history .entry { border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px; padding: 16px; background: var(--dsw-alias-bg-layer-2); }
+.history .entry[data-active="true"] { border-color: var(--dsw-alias-brand-primary); }
+.history .entryTitle { font-weight: 650; font-size: 15px; }
+.highlights { margin: 12px 0 4px; padding-inline-start: 20px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.highlights li + li { margin-top: 4px; }

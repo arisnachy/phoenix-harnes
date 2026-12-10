@@ -94,6 +94,7 @@ jobs:
         shell: bash
         env:
           TARGET_SHA: ${{ steps.target.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git fetch --quiet --no-tags --depth=1 origin \
@@ -112,12 +113,25 @@ jobs:
           git worktree add --detach "$channel_dir" origin/phoenix/update-channel
           # Avoid writing the manifest again if this exact release is already published.
           manifest="$channel_dir/.phoenix/channel/stable.json"
-          if [[ -f "$manifest" ]] && node -e 'const fs=require("node:fs"); try { const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); const p=m.policy; process.exit(m.schema===1 && m.product==="PHOENIX" && m.channel==="stable" && m.sourceBranch==="stable" && m.sourceCommit===process.argv[2] && m.minimumNode==="22.19.0" && p?.installMode==="auto" && p.requireCleanWorktree===true && p.requireFastForward===true && p.preflightBuild===true && p.rollbackOnFailure===true ? 0 : 1) } catch { process.exit(1) }' "$manifest" "$TARGET_SHA"; then
+          if [[ -f "$manifest" ]] && node -e 'const fs=require("node:fs"); try { const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); const p=m.policy; process.exit(m.schema===1 && m.product==="PHOENIX" && m.channel==="stable" && m.sourceBranch==="stable" && m.sourceCommit===process.argv[2] && m.minimumNode==="22.19.0" && p?.installMode==="auto" && p.requireCleanWorktree===true && p.requireFastForward===true && p.preflightBuild===true && p.rollbackOnFailure===true && Array.isArray(m.history) && m.history[0]?.sha===m.sourceCommit ? 0 : 1) } catch { process.exit(1) }' "$manifest" "$TARGET_SHA"; then
             echo "Stable channel already points to $TARGET_SHA"
             exit 0
           fi
           mkdir -p "$channel_dir/.phoenix/channel"
           PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          old_manifest="$channel_dir/.phoenix/channel/.previous.json"
+          if [[ -f "$manifest" ]]; then cp "$manifest" "$old_manifest"; fi
+          previous="$(node -e 'try { const m=require(process.argv[1]); if (/^[0-9a-f]{40}$/.test(m.sourceCommit)) console.log(m.sourceCommit) } catch {}' "$old_manifest")"
+          changes="$channel_dir/.phoenix/channel/.changes.json"
+          if [[ -n "$previous" && "$previous" != "$TARGET_SHA" ]]; then
+            if ! gh api "repos/$GITHUB_REPOSITORY/compare/$previous...$TARGET_SHA?per_page=100" > "$changes"; then
+              echo "::warning::Change comparison unavailable; publish the verified release with its commit message."
+              printf '{}' > "$changes"
+            fi
+          else
+            printf '{}' > "$changes"
+          fi
+          git show -s --format=%B "$TARGET_SHA" > "$channel_dir/.phoenix/channel/.message.txt"
           cat > "$channel_dir/.phoenix/channel/stable.json" <<JSON
           {
             "schema": 1,
@@ -136,6 +150,35 @@ jobs:
             }
           }
           JSON
+          # Record real publications, not individual commits, in the same atomic manifest.
+          # Preserve the original publication date on migration/reconciliation.
+          node --input-type=module - "$manifest" "$old_manifest" "$changes" "$channel_dir/.phoenix/channel/.message.txt" <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const [manifest, previous, changes, message] = process.argv.slice(2)
+          const read = path => { try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return {} } }
+          const next = read(manifest), old = read(previous), comparison = read(changes)
+          const valid = sha => typeof sha === 'string' && /^[a-f0-9]{40}$/.test(sha)
+          const headline = readFileSync(message, 'utf8').trim().split(/\r?\n/)[0] || next.sourceCommit
+          const entry = { sha: next.sourceCommit, publishedAt: next.publishedAt, summary: headline.slice(0, 200) }
+          const pr = /(?:^Merge (?:PR|pull request) #|\(#)(\d{1,8})/.exec(headline)
+          if (pr) entry.prNumber = Number(pr[1])
+          const commits = Array.isArray(comparison.commits) ? comparison.commits : []
+          entry.changes = [...new Set(commits.map(c => c.commit?.message?.split(/\r?\n/)[0]?.trim())
+            .filter(s => typeof s === 'string' && s && !/^Merge |^chore\(release\):/.test(s)))].slice(0, 100)
+          entry.changesTruncated = Number(comparison.total_commits || 0) > commits.length || entry.changes.length >= 100
+          const prior = Array.isArray(old.history) ? old.history : []
+          if (valid(old.sourceCommit) && typeof old.publishedAt === 'string' && !prior.some(e => e?.sha === old.sourceCommit)) {
+            prior.unshift({ sha: old.sourceCommit, publishedAt: old.publishedAt, summary: old.sourceCommit })
+          }
+          if (old.sourceCommit === next.sourceCommit && typeof old.publishedAt === 'string') {
+            next.publishedAt = old.publishedAt
+            entry.publishedAt = old.publishedAt
+          }
+          const seen = new Set()
+          next.history = [entry, ...prior].filter(e => e && valid(e.sha) && typeof e.publishedAt === 'string' && !seen.has(e.sha) && seen.add(e.sha)).slice(0, 100)
+          writeFileSync(manifest, JSON.stringify(next, null, 2) + '\n')
+          JS
+          rm -f "$old_manifest" "$changes" "$channel_dir/.phoenix/channel/.message.txt"
           cd "$channel_dir"
           if git diff --quiet -- .phoenix/channel/stable.json; then
             echo "Stable channel already points to $TARGET_SHA"
