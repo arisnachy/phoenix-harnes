@@ -24,21 +24,14 @@ export function productionOllamaEnvironment(
     && total >= 32 * GiB && free >= 12 * GiB
   const env = { ...source }
   env['OLLAMA_HOST'] = '127.0.0.1:11434'
-  env['OLLAMA_FLASH_ATTENTION'] ??= '1'
-  // Q8 is the documented low-loss option for memory-constrained servers.
-  // Q4 is deliberately not an automatic global default: its quality tradeoff
-  // varies by model, and the server setting affects every loaded model.
+  // Unset Flash Attention, parallelism, residency count and VRAM overhead
+  // leave Ollama's installed backend/version in control. Explicit settings
+  // (including a previously validated KV profile) are honored without change.
   const kv = source['PHOENIX_OLLAMA_KV_PROFILE']
   if (kv === 'f16' || kv === 'q8_0' || kv === 'q4_0') env['OLLAMA_KV_CACHE_TYPE'] ??= kv
-  else if (Number.isFinite(total) && Number.isFinite(free) && total > 0 && free > 0
-    && free <= total && !roomy && env['OLLAMA_FLASH_ATTENTION'] === '1') {
-    env['OLLAMA_KV_CACHE_TYPE'] ??= 'q8_0'
-  }
-  env['OLLAMA_NUM_PARALLEL'] ??= '1'
-  env['OLLAMA_MAX_LOADED_MODELS'] ??= roomy ? '2' : '1'
+  // Bound the Phoenix-owned queue and keep warm models resident when possible.
   env['OLLAMA_MAX_QUEUE'] ??= '32'
   env['OLLAMA_KEEP_ALIVE'] ??= roomy ? '30m' : '10m'
-  env['OLLAMA_GPU_OVERHEAD'] ??= String(GiB)
   // Do not force Vulkan, ROCm, CUDA, an iGPU, or multi-GPU spreading. Native
   // discovery selects compatible devices and respects explicit visibility masks.
   return env

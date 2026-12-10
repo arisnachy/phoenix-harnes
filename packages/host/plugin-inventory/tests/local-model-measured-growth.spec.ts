@@ -20,6 +20,18 @@ describe('automatic native CPU profiles', () => {
     expect(selectOllamaCpuProfile(192, 96 * GiB)).toEqual({ num_batch: 1024, num_thread: 96 })
   })
 
+  it('leaves batch and threads to Ollama by default for a resident CPU model', () => {
+    const tag = 'fixture:native-default'
+    vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', undefined)
+    try {
+      observeOllamaRunnerPlacement(tag, { residentBytes: GiB, residentVramBytes: 0 })
+      expect(mappedOllamaRunnerOptions(tag)).toEqual({})
+    } finally {
+      observeOllamaRunnerPlacement(tag, undefined)
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('retains the selected profile across repeated residency observations', () => {
     const tag = 'fixture:stable-cpu-profile'
     const resident = { residentBytes: GiB, residentVramBytes: 0 }
