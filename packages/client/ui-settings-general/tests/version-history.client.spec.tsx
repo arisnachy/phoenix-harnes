@@ -25,7 +25,7 @@ const t = ((key: string) => (en as Record<string, string>)[key] ?? key) as never
 const kit = { useSessions: (() => { throw new Error('not needed') }) as never,
   useWorkspaces: (() => { throw new Error('not needed') }) as never }
 
-function stubLegacyHistory(fetchMock: ReturnType<typeof vi.fn>): void {
+function stubLegacyHistory(fetchMock: (url: string, options?: RequestInit) => unknown): void {
   vi.stubGlobal('fetch', (url: string, options?: RequestInit): unknown => url.startsWith('https://raw.githubusercontent.com/')
     ? Promise.resolve({ ok: false, status: 404 })
     : fetchMock(url, options))
