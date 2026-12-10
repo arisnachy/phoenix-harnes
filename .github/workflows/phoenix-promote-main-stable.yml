@@ -4,7 +4,7 @@ on:
   workflow_run:
     workflows: [PHOENIX main guard]
     types: [completed]
-    branches: [main]
+    branches: [main, stable]
   schedule:
     - cron: '11,26,41,56 * * * *'
   workflow_dispatch:
@@ -24,8 +24,8 @@ jobs:
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main' &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+       (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'stable') &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -60,10 +60,21 @@ jobs:
           # exact, successful guard checks authorize non-forced ref updates.
           pending="$(gh pr list --repo "$repo" --base stable --state open --limit 100 --json headRefName --jq '[.[] | select(.headRefName | startswith("promotion/main-"))] | length')"
           current_main="$main"
+          main_runs="$(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?branch=main&head_sha=$current_main&per_page=100" --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")]')"
+          if jq -e 'length == 0' <<< "$main_runs" >/dev/null; then
+            gh workflow run phoenix-main-guard.yml --repo "$repo" --ref main
+            echo "Requested missing MAIN exact-SHA guard."
+          elif jq -e 'all(.[]; .status == "completed" and .conclusion != "success")' <<< "$main_runs" >/dev/null; then
+            retry="$(jq -r '.[0] | select(.run_attempt < 3 and (.conclusion == "cancelled" or .conclusion == "timed_out" or .conclusion == "startup_failure")) | .id // empty' <<< "$main_runs")"
+            if [[ -n "$retry" ]]; then
+              gh run rerun "$retry" --repo "$repo"
+              echo "Retried interrupted MAIN exact-SHA guard $retry."
+            fi
+          fi
           stable_verified="$(jq -r '[.[] | select(.status == "completed" and .conclusion == "success")] | length' <<< "$stable_runs")"
-          main_verified="$(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?branch=main&head_sha=$current_main&status=success&per_page=100" --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")] | length')"
+          main_verified="$(jq -r '[.[] | select(.status == "completed" and .conclusion == "success")] | length' <<< "$main_runs")"
           if [[ "$pending" == 0 && "$stable_verified" != 0 && "$main_verified" != 0 ]]; then
-            ancestry="$(gh api "repos/$repo/compare/$current_main...$stable")"
+            ancestry="$(gh api "repos/$repo/compare/$current_main...$stable" --jq '{status,merge_base_commit:{sha:.merge_base_commit.sha}}')"
             relation="$(jq -r .status <<< "$ancestry")"
             current_tree="$(gh api "repos/$repo/git/commits/$current_main" --jq .tree.sha)"
             stable_tree="$(gh api "repos/$repo/git/commits/$stable" --jq .tree.sha)"
@@ -137,7 +148,7 @@ jobs:
           fi
           main_tree="$(gh api "repos/$repo/git/commits/$main" --jq .tree.sha)"
           stable_tree="$(gh api "repos/$repo/git/commits/$stable" --jq .tree.sha)"
-          if [[ "$main_tree" == "$stable_tree" ]]; then
+          if [[ "$main_tree" == "$stable_tree" && "$relation" != behind ]]; then
             echo "MAIN and STABLE already have identical content."
             exit 0
           fi
@@ -148,7 +159,7 @@ jobs:
           fi
           # Prefer a non-forced fast-forward of the already verified commit.
           # GitHub's branch rules remain authoritative; never bypass them.
-          if [[ "$relation" == behind ]]; then
+          if [[ "$relation" == behind && "$pending" == 0 ]]; then
             if [[ "$(gh api "repos/$repo/branches/stable" --jq .commit.sha)" != "$stable" ]]; then
               echo "::notice::STABLE advanced concurrently; retry on next reconciliation."
               exit 0
