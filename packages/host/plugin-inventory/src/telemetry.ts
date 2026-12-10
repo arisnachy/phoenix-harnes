@@ -21,6 +21,7 @@ const METRICS = [
 ] as const
 const USAGE = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens'] as const
 const PERFORMANCE = ['turn', 'step', 'contextWindow', 'residentContextWindow',
+  'stepPreparationMs', 'reusedSchemaPrefixChars', 'reusedHistoryPrefixChars',
   'requestBuildMs', 'firstChunkMs', 'firstTextMs', 'streamMs'] as const
 
 function performanceFields(input: Record<string, unknown>): Record<string, number | string> {
