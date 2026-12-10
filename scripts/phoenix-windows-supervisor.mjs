@@ -2040,12 +2040,27 @@ function startWatcher() {
   const updateMode = (process.env.PHOENIX_UPDATE_MODE ?? 'auto').trim().toLowerCase()
   const activeUpdater = join(runtimeRoot, 'scripts', 'phoenix-auto-update.mjs')
   const activeShim = join(runtimeRoot, 'scripts', 'phoenix-windows-command-shim.mjs')
-  if (
-    process.env.PHOENIX_AUTO_UPDATE === '0'
-    || updateMode === 'off'
-    || !existsSync(activeUpdater)
-    || !existsSync(activeShim)
-  ) return undefined
+  if (process.env.PHOENIX_AUTO_UPDATE === '0' || updateMode === 'off') return undefined
+
+  // An old isolated runtime can lack one of the watcher entrypoints. Use a
+  // complete pair from the official, unchanged durable checkout instead of
+  // silently disabling automatic updates for the lifetime of the Host.
+  let updater = activeUpdater
+  let shim = activeShim
+  if (!existsSync(updater) || !existsSync(shim)) {
+    const durableUpdater = join(root, 'scripts', 'phoenix-auto-update.mjs')
+    const durableShim = join(root, 'scripts', 'phoenix-windows-command-shim.mjs')
+    if (officialPhoenixRemote()
+      && existsSync(durableUpdater) && existsSync(durableShim)
+      && gitSucceeds(root, ['ls-files', '--error-unmatch', 'scripts/phoenix-auto-update.mjs', 'scripts/phoenix-windows-command-shim.mjs'])
+      && gitSucceeds(root, ['diff', '--quiet', 'HEAD', '--', 'scripts'])) {
+      updater = durableUpdater
+      shim = durableShim
+      console.error('[PHOENIX UPDATE] recovering watcher from durable checkout.')
+    } else {
+      throw new Error('No complete trusted updater entrypoint pair is available')
+    }
+  }
 
   const updateTemp = process.env.PHOENIX_UPDATE_TEMP?.trim()
   const watcherEnv = {
@@ -2059,8 +2074,8 @@ function startWatcher() {
   }
 
   return spawn(process.execPath, [
-    activeShim,
-    activeUpdater,
+    shim,
+    updater,
     '--watch',
     '--parent-pid', String(process.pid),
   ], {
@@ -2096,10 +2111,16 @@ function superviseWatcher() {
 
   const start = () => {
     if (stopping || shutdownRequested) return
-    const child = startWatcher()
+    const launchedAt = Date.now()
+    let child
+    try {
+      child = startWatcher()
+    } catch (error) {
+      scheduleRestart(error instanceof Error ? error.message : String(error), launchedAt)
+      return
+    }
     watcher = child
     if (child === undefined) return
-    const launchedAt = Date.now()
 
     child.once('error', (error) => {
       if (watcher !== child) return
