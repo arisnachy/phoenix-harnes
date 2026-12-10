@@ -81,6 +81,33 @@ describe('published PHOENIX versions', () => {
     await waitFor(() => { expect(fetchMock).toHaveBeenCalledTimes(2) })
   })
 
+  it('shows the publication change count and refreshes to a newer real publication', async () => {
+    const changes = ['fix: one', 'fix: two', 'fix: three', 'fix: four', 'fix: five', 'fix: six']
+    const first = { sha: publishedSha, publishedAt: '2026-12-10T20:03:07Z', summary: 'release', changes }
+    const manifest = {
+      schema: 1, product: 'PHOENIX', channel: 'stable', sourceBranch: 'stable',
+      sourceCommit: publishedSha, history: [first],
+    }
+    const next = { ...manifest, sourceCommit: oldSha, history: [
+      { sha: oldSha, publishedAt: '2026-12-10T21:03:07Z', summary: 'next', changes: ['fix: new publication'] }, first,
+    ] }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => manifest })
+      .mockResolvedValue({ ok: true, json: async () => next })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<VersionHistorySection {...kit} t={t} close={vi.fn()}
+      readUpdateState={async () => ({ status: 'current', current: publishedSha })} />)
+    expect(await screen.findByText('fix: four')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'What changed (6)' })).toBeTruthy()
+    expect(screen.queryByText('fix: six')).toBeNull()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'fix: six' } })
+    expect(screen.getByText('fix: six')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
+    fireEvent(window, new Event('focus'))
+    expect(await screen.findByText('fix: new publication')).toBeTruthy()
+    expect(screen.getByText('fix: four')).toBeTruthy()
+  })
+
   it('lists verified stable commits even when squash or direct commits have one parent', () => {
     expect(parsePhoenixVersionHistory([release, intermediate])).toEqual([
       {
