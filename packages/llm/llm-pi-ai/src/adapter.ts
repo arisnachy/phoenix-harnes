@@ -74,7 +74,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { CODEX_PROVIDER, isForeignCodexModel } from './codex-live-catalog.ts'
 import { codexPlatformFallbackModel, isChatGptAccessJwt, isChatGptAccountJwt } from './codex-platform.ts'
 import { applyMondayCodexMembrane, normalizeCodexToolSchemas, recoverRejectedCodexFunctionSchema, scopeCodexToolsForPaint, normalizeOpenAiFunctionToolPayload, surfaceRejectedCodexSchemaEvent, requiresMondayCodexMembrane, requiresObjectRootFunctionSchemas } from './codex-tool-schema.ts'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, measurePhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, recoverPhoenixLocalVirtualHistory, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
+import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, measurePhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
 import { toStreamChunks } from './stream.ts'
 import { isNonCodexRecoveryModel } from './provider-recovery.ts'
 
@@ -597,11 +597,11 @@ export class PiAiAdapter extends LlmAdapter {
     try {
       const localCompletions = options.provider === 'phoenix-local' && wireModel.api === 'openai-completions'
       const adaptiveOutput = localCompletions && localModel?.outputPlanningTokens !== undefined && options.maxTokens === undefined
-      let desiredMaxOutput = localCompletions
+      const desiredMaxOutput = localCompletions
         ? Math.min(options.maxTokens ?? localModel?.outputPlanningTokens ?? model.maxTokens, model.maxTokens)
         : options.maxTokens ?? model.maxTokens
-      let fitted = localCompletions
-        ? fitPhoenixLocalTextTurn(options, model.contextWindow, desiredMaxOutput, localModel?.promptTokensPerChar)
+      const fitted = localCompletions
+        ? measurePhoenixLocalTextTurn(options, model.contextWindow, desiredMaxOutput, localModel?.promptTokensPerChar)
         : fitGenerateOptionsToContext(options, model.contextWindow, desiredMaxOutput)
       if (options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT === '1') {
         // The agent-loop INPUT audit measures the assembled request BEFORE the
@@ -633,36 +633,19 @@ export class PiAiAdapter extends LlmAdapter {
         ? resolvePhoenixLocalMaxOutput(model.contextWindow, desiredMaxOutput) : desiredMaxOutput
       const estimatedMinimum = localCompletions
         ? minimumPhoenixLocalWorkingContext(fitted.estimatedTokens, workingOutput) : undefined
-      let workingMinimum = estimatedMinimum === undefined ? undefined
+      const workingMinimum = estimatedMinimum === undefined ? undefined
         : fitted.estimatedTokens <= fitted.inputBudgetTokens
           ? Math.min(estimatedMinimum, model.contextWindow) : estimatedMinimum
       if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
         const ceiling = localModel.recoveryContextWindow ?? 65_536
-        // Capacity calibration owns the preferred 64K floor. A fitting,
-        // intact turn must not synchronously reload a warm runner just to
-        // probe that preference. Keep its complete cognitive prefix and let
-        // the host reuse the native prompt cache. Negotiate only if the actual
-        // request needs more space, fitting projected part of the context,
-        // or the Host has not verified enough resident capacity for a cold load.
-        const originalInput = measurePhoenixLocalTextTurn(options, model.contextWindow, workingOutput, localModel.promptTokensPerChar).estimatedTokens
-        const fullMinimum = minimumPhoenixLocalWorkingContext(originalInput, workingOutput, ceiling)
-        const needsWorkingAdmission = workingMinimum !== undefined && workingMinimum <= ceiling
+        // Admit the intact request, or surface a concrete capacity error.
+        // A smaller projected prompt is not a valid fallback for local parity.
+        const required = workingMinimum !== undefined && workingMinimum <= ceiling
           && (workingMinimum > model.contextWindow
             || (localModel.recoveryContextWindow !== undefined && (localModel.residentContextWindow ?? 0) < workingMinimum))
-        const required = fitted.compacted && fullMinimum !== undefined && fullMinimum > model.contextWindow
-          ? fullMinimum : needsWorkingAdmission ? workingMinimum : undefined
-        let negotiated = required === undefined ? undefined
+          ? workingMinimum : undefined
+        const negotiated = required === undefined ? undefined
           : await this.config.negotiateLocalContext(profile, localModel.selectedModelId, required, options.signal)
-        options.signal?.throwIfAborted()
-        // If the intact request cannot be admitted, recover the viable projected
-        // minimum, including cold residency. Never discard a confirmed allocation.
-        if (required !== undefined && workingMinimum !== undefined && workingMinimum < required
-          && needsWorkingAdmission
-          && (negotiated?.selectedModelId !== localModel.selectedModelId
-            || negotiated.contextNegotiation?.status === 'blocked' || negotiated.contextWindow < workingMinimum)) {
-          const fallback = await this.config.negotiateLocalContext(profile, localModel.selectedModelId, workingMinimum, options.signal)
-          if (fallback?.selectedModelId === localModel.selectedModelId) negotiated = fallback
-        }
         options.signal?.throwIfAborted()
         if (negotiated?.selectedModelId === localModel.selectedModelId) localNegotiation = negotiated.contextNegotiation
         if (negotiated?.selectedModelId === localModel.selectedModelId) {
@@ -673,22 +656,6 @@ export class PiAiAdapter extends LlmAdapter {
           }
           // Residency can become verified without changing the 4K estimate.
           localModel = negotiated
-        }
-      }
-      // A blocked optional expansion must not starve an otherwise fitting
-      // local turn. If the exact model is still usable, trade reply headroom
-      // for input before rejecting the request, without replacing its policy.
-      if (localCompletions && fitted.estimatedTokens > fitted.inputBudgetTokens
-        && localNegotiation?.reason !== 'context-recovery-memory-pressure') {
-        for (const cap of [256, 128]) {
-          if (cap >= desiredMaxOutput) continue
-          const candidate = fitPhoenixLocalTextTurn(options, model.contextWindow, cap, localModel?.promptTokensPerChar)
-          if (candidate.estimatedTokens > candidate.inputBudgetTokens) continue
-          fitted = candidate
-          desiredMaxOutput = cap
-          workingMinimum = Math.min(model.contextWindow,
-            minimumPhoenixLocalWorkingContext(candidate.estimatedTokens, cap) ?? model.contextWindow)
-          break
         }
       }
       if (localCompletions && localNegotiation?.reason === 'context-recovery-memory-pressure') {
@@ -714,7 +681,7 @@ export class PiAiAdapter extends LlmAdapter {
         const localDetails = ` Desglose estimado: instrucciones ${projectedTokens({ ...fitted.options, messages: [], tools: [] })}`
           + `, mensajes/contexto ${projectedTokens({ ...fitted.options, system: '', tools: [] })}`
           + `, esquemas de herramientas ${projectedTokens({ ...fitted.options, system: '', messages: [] })}`
-          + ' tokens. No se ha cambiado de modelo ni eliminado el acceso autorizado a herramientas.' + negotiationDetail
+          + ' tokens. Se conserva la solicitud completa; no se ha cambiado de modelo ni recortado las instrucciones para hacerla caber.' + negotiationDetail
         throw new LlmError(
           `Phoenix Local: la solicitud requiere aproximadamente ${fitted.estimatedTokens} tokens de entrada. `
             + `Phoenix dispone de ${fitted.inputBudgetTokens} tokens de entrada para este turno (ventana operativa de ${model.contextWindow}). `
@@ -722,33 +689,9 @@ export class PiAiAdapter extends LlmAdapter {
           CONTEXT_WINDOW_EXCEEDED_CODE,
         )
       }
-      // Under physical pressure, recover old completed textual exchanges using
-      // the Host's encrypted disk-backed paging route. Never send trusted
-      // system policy, active tool cycles or private data to another provider.
-      if (localCompletions && localModel?.virtualHistorySupported === true
-        && profile.baseURL === 'http://127.0.0.1:17842/v1'
-        && (localModel.residentContextWindow ?? 0) >= model.contextWindow && fitted.compacted) {
-        const exactModel = localModel.selectedModelId
-        try {
-          fitted = await recoverPhoenixLocalVirtualHistory(options, fitted, model.contextWindow, desiredMaxOutput,
-            exactModel, async (document, question) => {
-              const response = await fetch('http://127.0.0.1:17842/v1/phoenix-local/virtual-context', {
-                method: 'POST', redirect: 'error',
-                signal: AbortSignal.any([watchdog.signal, AbortSignal.timeout(600_000)]),
-                headers: { authorization: 'Bearer phoenix-local', 'content-type': 'application/json',
-                  'x-phoenix-local-model-id': exactModel, 'x-phoenix-local-ephemeral-history': '1' },
-                body: JSON.stringify({ document, question }),
-              })
-              if (!response.ok) { await response.body?.cancel(); return undefined }
-              return await response.json() as unknown
-            }, localModel.promptTokensPerChar)
-        } catch (error) {
-          watchdog.signal.throwIfAborted()
-          // A failed auxiliary read must not discard an otherwise valid turn.
-          // No partial or unverified evidence is passed to the model.
-          if (process.env.PHOENIX_TOKEN_AUDIT === '1') console.info('[PHOENIX LOCAL HISTORY] recovery not verified')
-        }
-      }
+      // Never implicitly replace the assembled local request with a compact
+      // projection or auxiliary recovery summary. Explicit document paging
+      // remains a separate Host capability; it is not full native attention.
       const requiresFunctionSchemaProjection = requiresObjectRootFunctionSchemas(options.provider, model.api)
       const requiresMondayMembrane = requiresMondayCodexMembrane(options.provider, model.api)
       const projectedOptions = requiresFunctionSchemaProjection
