@@ -20,7 +20,7 @@ function driverDone(agent: Agent): Promise<void> {
   return (agent as Agent & { done: Promise<void> }).done
 }
 
-async function harness(adapter: MockAdapter, persona = '', maxStepsPerTurn?: number) {
+async function harness(adapter: MockAdapter, persona = '', maxStepsPerTurn?: number, universalOutput = false) {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
@@ -29,6 +29,7 @@ async function harness(adapter: MockAdapter, persona = '', maxStepsPerTurn?: num
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(AgentLoop, {
     agents: [],
+    ...(universalOutput ? {} : { autoContinueMaxSegments: 3, autoContinueProviders: ['openrouter', 'deepseek', 'qwen'] }),
     ...maxStepsPerTurn === undefined ? {} : { maxStepsPerTurn },
   })
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -1184,7 +1185,35 @@ describe('agent loop', () => {
     expect((() => { const ending = agent.session.events.findLast(e => e.type === 'turn/end'); return ending?.type === 'turn/end' ? ending.data.reason : undefined })()).toEqual({ kind: 'completed' })
   })
 
-  it('never auto-continues Codex even behind OpenRouter', async () => {
+  it('continues all providers by default without a three-segment output ceiling', async () => {
+    const adapter = new MockAdapter([
+      maxTokensResponse('part one'), maxTokensResponse('part two'),
+      maxTokensResponse('part three'), maxTokensResponse('part four'),
+      maxTokensResponse('part five'), textResponse('finished'),
+    ])
+    const ctx = await harness(adapter, '', undefined, true)
+    const agent = ctx.agentLoop.create(SessionId('universal-output-continuity'), { provider: 'mock', model: 'mock' })
+    send(agent, 'write a long answer')
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests).toHaveLength(6)
+    expect(agent.session.events.filter(event => event.type === 'user/message'
+      && event.data.source.kind === 'plugin'
+      && event.data.source.plugin === 'agent-loop-auto-continue')).toHaveLength(5)
+    expect((() => { const ending = agent.session.events.findLast(e => e.type === 'turn/end'); return ending?.type === 'turn/end' ? ending.data.reason : undefined })()).toEqual({ kind: 'completed' })
+  })
+
+  it('recovers a Codex output-limit finish under the universal default', async () => {
+    const adapter = new MockAdapter([maxTokensResponse('first half'), textResponse('second half')])
+    const ctx = await harness(adapter, '', undefined, true)
+    ctx.llm.registerAdapter(['openrouter'], adapter)
+    const agent = ctx.agentLoop.create(SessionId('universal-codex-output'), { provider: 'openrouter', model: 'openai/gpt-5.5-codex' })
+    send(agent, 'write a long answer')
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests).toHaveLength(2)
+    expect((() => { const ending = agent.session.events.findLast(e => e.type === 'turn/end'); return ending?.type === 'turn/end' ? ending.data.reason : undefined })()).toEqual({ kind: 'completed' })
+  })
+
+  it('never auto-continues Codex even behind OpenRouter with a legacy explicit allowlist', async () => {
     const adapter = new MockAdapter([maxTokensResponse('truncated')])
     const ctx = await harness(adapter)
     ctx.llm.registerAdapter(['openrouter'], adapter)
@@ -1773,4 +1802,7 @@ it('restricts output-limit retries to opted-in non-Codex provider routes', () =>
   expect(shouldAutoContinueOutputLimit('codex', 'gpt-6', ['codex'])).toBe(false)
   expect(shouldAutoContinueOutputLimit('gateway', 'codex/gpt-6', ['gateway'])).toBe(false)
   expect(shouldAutoContinueOutputLimit('gateway', 'gpt-6', ['deepseek'])).toBe(false)
+  expect(shouldAutoContinueOutputLimit('openai-codex', 'gpt-6', ['*'])).toBe(true)
+  expect(shouldAutoContinueOutputLimit('phoenix-local', 'any-model', ['*'])).toBe(true)
+  expect(shouldAutoContinueOutputLimit('custom-gateway', 'any-model', ['*'])).toBe(true)
 })
