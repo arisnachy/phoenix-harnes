@@ -82,6 +82,7 @@ export async function refreshOllamaHardware(): Promise<void> {
 
 /** Return the same device policy for every native Ollama request. */
 export function ollamaHardwareOptions(): { num_gpu?: 0 } {
+  if (process.env['PHOENIX_OLLAMA_CPU_ONLY'] === '1') return { num_gpu: 0 }
   return selectOllamaHardwareOptions(process.platform, gpuEvidence, Date.now() < gpuQuarantinedUntil)
 }
 
@@ -100,6 +101,44 @@ export function noteOllamaServerFailure(status: number, options: { num_gpu?: unk
   if (process.platform === 'win32' && status >= 500 && options.num_gpu !== 0) {
     gpuQuarantinedUntil = Date.now() + GPU_QUARANTINE_MS
   }
+}
+
+/**
+ * Repair a runner reset before any downstream output is emitted. Only the
+ * failed model is unloaded, never the shared daemon or another model.
+ * @param response - Initial upstream HTTP response.
+ * @param payload - Original full native chat request.
+ * @param send - Transport bound to the admitted request and its cancellation.
+ * @param signal - Overall request cancellation/deadline.
+ * @param enabled - Whether Windows runner recovery is enabled.
+ * @returns The initial response or the result of exactly one CPU retry.
+ */
+export async function recoverOllamaRunnerReset(
+  response: Response, payload: Record<string, unknown>,
+  send: (body: Record<string, unknown>) => Promise<Response>,
+  signal: AbortSignal, enabled: boolean,
+): Promise<{ response: Response; recovered: boolean }> {
+  if (!enabled || response.status !== 500 || signal.aborted || typeof payload['model'] !== 'string') {
+    return { response, recovered: false }
+  }
+  const detail = await response.clone().text()
+  if (!/error reading llama-server response/i.test(detail) || !/wsarecv|connection reset|forcibly closed/i.test(detail)) {
+    return { response, recovered: false }
+  }
+  signal.throwIfAborted()
+  // Do not restore automatic GPU placement during a failed CPU recovery.
+  gpuQuarantinedUntil = Date.now() + GPU_QUARANTINE_MS
+  const unload = await send({ model: payload['model'], messages: [], stream: false, keep_alive: 0 })
+  if (!unload.ok) {
+    await unload.body?.cancel()
+    return { response, recovered: false }
+  }
+  await unload.text()
+  signal.throwIfAborted()
+  await response.body?.cancel()
+  const options = payload['options'] as Record<string, unknown> | undefined
+  const retry = await send({ ...payload, options: { ...options, num_gpu: 0 } })
+  return { response: retry, recovered: true }
 }
 
 /** Plan request resources without pretending that RAM, VRAM and SSD are interchangeable.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { planLocalOllamaResources, admitMeasuredCpuGrowth, canBootstrapOllamaContext, canTryMappedOllamaBootstrap, canRetryColdMemory, mappedOllamaRunnerOptions, retainMappedOllamaRunner } from '../src/local-model/resource-plan.js'
-import { parseWindowsOllamaGpuEvidence, selectOllamaHardwareOptions } from '../src/local-model/resource-plan.js'
+import { parseWindowsOllamaGpuEvidence, selectOllamaHardwareOptions, recoverOllamaRunnerReset } from '../src/local-model/resource-plan.js'
 import type { LocalModelCatalogEntry } from '../src/local-model/types.js'
 
 const GiB = 1024 ** 3
@@ -94,5 +94,43 @@ describe('Windows Ollama desktop protection', () => {
   })
   it('does not authorize automatic placement on mixed unsupported adapters', () => {
     expect(parseWindowsOllamaGpuEvidence('8.6, 600.1, 12288, 10000\n3.0, 474.44, 2048, 1500')).toEqual([])
+  })
+})
+
+describe('Ollama Windows runner reset recovery', () => {
+  const failure = (): Response => new Response(JSON.stringify({ error: 'error reading llama-server response: wsarecv: connection reset' }), { status: 500 })
+  const payload = { model: 'fixture:reset', messages: [{ role: 'user', content: 'hola' }],
+    tools: [{ type: 'function', function: { name: 'fixture' } }], stream: true, options: { num_ctx: 12288, num_predict: 4096 } }
+  it('unloads only the failed model and retries the entire native payload once on CPU', async () => {
+    const calls: Record<string, unknown>[] = []
+    const result = await recoverOllamaRunnerReset(failure(), payload, async body => {
+      calls.push(body)
+      return new Response('{}', { status: 200 })
+    }, new AbortController().signal, true)
+    expect(result.recovered).toBe(true)
+    expect(calls).toEqual([{ model: 'fixture:reset', messages: [], stream: false, keep_alive: 0 },
+      { ...payload, options: { ...payload.options, num_gpu: 0 } }])
+    expect(result.response.status).toBe(200)
+  })
+  it('does not retry unrelated errors, disabled recovery, or a failed unload', async () => {
+    const calls: Record<string, unknown>[] = []
+    const send = async (body: Record<string, unknown>): Promise<Response> => {
+      calls.push(body)
+      return new Response('{}', { status: 503 })
+    }
+    const signal = new AbortController().signal
+    expect((await recoverOllamaRunnerReset(new Response('other', { status: 500 }), payload, send, signal, true)).recovered).toBe(false)
+    expect((await recoverOllamaRunnerReset(failure(), payload, send, signal, false)).recovered).toBe(false)
+    expect((await recoverOllamaRunnerReset(failure(), payload, send, signal, true)).recovered).toBe(false)
+    expect(calls).toHaveLength(1)
+  })
+  it('never loops when the second runner also fails', async () => {
+    const calls: Record<string, unknown>[] = []
+    const result = await recoverOllamaRunnerReset(failure(), payload, async body => {
+      calls.push(body)
+      return calls.length === 1 ? new Response('{}') : failure()
+    }, new AbortController().signal, true)
+    expect(result.response.status).toBe(500)
+    expect(calls).toHaveLength(2)
   })
 })
