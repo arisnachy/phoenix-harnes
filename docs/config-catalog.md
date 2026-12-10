@@ -245,7 +245,7 @@ export interface Config {
   maxStepsPerTurn?: AgentLoopConfig['maxStepsPerTurn']
   /** Number of automatic output-limit continuations allowed per human request. */
   autoContinueMaxSegments?: AgentLoopConfig['autoContinueMaxSegments']
-  /** Provider route IDs eligible for automatic output-limit continuation; * matches all. */
+  /** Provider route IDs eligible for automatic output-limit continuation. */
   autoContinueProviders?: AgentLoopConfig['autoContinueProviders']
   /** Allow the same user-requested conversation style as the system prompt. */
   matureConversation?: SystemPromptConfig['matureConversation']
