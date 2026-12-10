@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { HardwareInventorySnapshot } from './hardware-types.ts'
+import type { PhoenixUpdateSnapshot, TokenTelemetrySnapshot } from '@phoenix-ai/dsh-api-remotes/client'
+import { buildPerformanceReport, downloadPerformanceReport } from './performance-export.ts'
 import type { PhoenixLocalModelSnapshot } from './PhoenixLocalPanel.tsx'
 import type { PhoenixLocalKey } from './phoenix-local-locales.ts'
 import styles from './PhoenixLocalPanel.module.css'
@@ -7,6 +9,8 @@ import styles from './PhoenixLocalPanel.module.css'
 interface HardwarePanelProps {
   readHardware: () => Promise<HardwareInventorySnapshot>
   readRuntime: () => Promise<PhoenixLocalModelSnapshot>
+  readTelemetry?: () => Promise<TokenTelemetrySnapshot>
+  readUpdate?: () => Promise<PhoenixUpdateSnapshot>
   t: (key: PhoenixLocalKey) => string
 }
 
@@ -14,9 +18,13 @@ interface HardwarePanelProps {
  * @param props - Read-only callbacks provided by the settings plugin.
  * @returns Hardware settings page.
  */
-export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelProps) {
+export function HardwarePanel({ readHardware, readRuntime, readTelemetry, readUpdate, t }: HardwarePanelProps) {
   const [hardware, setHardware] = useState<HardwareInventorySnapshot>()
   const [runtime, setRuntime] = useState<PhoenixLocalModelSnapshot>()
+  const [telemetry, setTelemetry] = useState<TokenTelemetrySnapshot>()
+  const [update, setUpdate] = useState<PhoenixUpdateSnapshot>()
+  const [diagnosticReadError, setDiagnosticReadError] = useState(false)
+  const [downloadError, setDownloadError] = useState(false)
   const [busy, setBusy] = useState(true)
   const generation = useRef(0)
   const inFlight = useRef(false)
@@ -25,13 +33,18 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
     inFlight.current = true
     const request = ++generation.current
     setBusy(true)
-    const [h, r] = await Promise.allSettled([readHardware(), readRuntime()])
+    const [h, r, history, version] = await Promise.allSettled([
+      readHardware(), readRuntime(), readTelemetry?.(), readUpdate?.(),
+    ])
     if (request !== generation.current) return
     setHardware(h.status === 'fulfilled' ? h.value : undefined)
     setRuntime(r.status === 'fulfilled' ? r.value : undefined)
+    if (history.status === 'fulfilled') setTelemetry(history.value)
+    setDiagnosticReadError(history.status === 'rejected')
+    setUpdate(version.status === 'fulfilled' ? version.value : undefined)
     inFlight.current = false
     setBusy(false)
-  }, [readHardware, readRuntime])
+  }, [readHardware, readRuntime, readTelemetry, readUpdate])
   useEffect(() => {
     void refresh()
     const timer = window.setInterval(() => {
@@ -53,6 +66,19 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
   const backendCount = (backend: 'ollama' | 'llama-server' | 'strata'): string =>
     runtime === undefined ? unknown : count(runtime.catalog.filter(model =>
       model.backend === backend && runtime.installedModelIds.includes(model.id)).length)
+  const localRecords = telemetry?.records.filter(record => record.provider === 'phoenix-local') ?? []
+  const nativeRecords = telemetry?.nativeRequests ?? []
+  const observed = (value: number | undefined): string => value === undefined || !Number.isFinite(value)
+    ? unknown : value.toLocaleString(undefined, { maximumFractionDigits: 2 })
+  const exportDiagnostics = (format: 'json' | 'csv'): void => {
+    if (telemetry === undefined) return
+    setDownloadError(false)
+    try {
+      downloadPerformanceReport(buildPerformanceReport(telemetry, hardware, runtime, update), format)
+    } catch {
+      setDownloadError(true)
+    }
+  }
   const openSettings = (id: string): void => {
     window.dispatchEvent(new CustomEvent('phoenix:open-settings-section', { detail: id }))
   }
@@ -179,6 +205,58 @@ export function HardwarePanel({ readHardware, readRuntime, t }: HardwarePanelPro
           <div><dt>{t('intelLab')}</dt><dd>{unknown}</dd></div>
           <div><dt>{t('intelGate')}</dt><dd>{unknown}</dd></div>
         </dl>
+      </section>
+      <section className={styles.hardwareSection}>
+        <h3 className={styles.hardwareHeading}>{t('diagnosticTitle')}</h3>
+        <p className={styles.muted}>{t('diagnosticPrivacy')}</p>
+        {diagnosticReadError && <p role="status">{t('diagnosticReadError')}</p>}
+        {telemetry?.enabled === false && <p role="status">{t('diagnosticDisabled')}</p>}
+        {telemetry !== undefined ? (
+          <>
+            <dl className={styles.hardwareFacts}>
+              <div><dt>{t('diagnosticRequests')}</dt><dd>{localRecords.length}</dd></div>
+              <div><dt>{t('diagnosticNative')}</dt><dd>{nativeRecords.length}</dd></div>
+            </dl>
+            {localRecords.length === 0 && nativeRecords.length === 0 && <p>{t('diagnosticEmpty')}</p>}
+            {localRecords.length > 0 && <details className={styles.hardwareDetails}>
+              <summary>{t('diagnosticRecent')}</summary>
+              <div className={styles.hardwareTable}><table>
+                <thead><tr>
+                  <th scope="col">{t('hardwareTime')}</th><th scope="col">{t('hardwareSelected')}</th>
+                  <th scope="col">{t('diagnosticTimings')}</th><th scope="col">{t('diagnosticCache')}</th>
+                  <th scope="col">{t('diagnosticOutcome')}</th>
+                </tr></thead>
+                <tbody>{localRecords.slice(0, 12).map((record, index) => <tr key={index}>
+                  <td>{new Date(record.at).toLocaleString()}</td><td>{record.model}</td>
+                  <td>{observed(record.requestBuildMs)} / {observed(record.firstTextMs)} / {observed(record.streamMs)}</td>
+                  <td>{observed(record.cacheReadTokens)} / {observed(record.inputTokens)}</td>
+                  <td>{record.streamOutcome ?? t('diagnosticUnknown')}{record.failureCode === undefined ? '' : ' · ' + record.failureCode}</td>
+                </tr>)}</tbody>
+              </table></div>
+            </details>}
+            {nativeRecords.length > 0 && <details className={styles.hardwareDetails}>
+              <summary>{t('diagnosticNative')} · {nativeRecords.length}</summary>
+              <div className={styles.hardwareTable}><table>
+                <thead><tr>
+                  <th scope="col">{t('hardwareTime')}</th><th scope="col">{t('hardwareSelected')}</th>
+                  <th scope="col">{t('diagnosticNativeTiming')}</th><th scope="col">{t('diagnosticCache')}</th>
+                </tr></thead>
+                <tbody>{nativeRecords.slice(0, 12).map((record, index) => <tr key={index}>
+                  <td>{new Date(record.at).toLocaleString()}</td><td>{record.model}</td>
+                  <td>{observed(record.metrics['prefillMs'])} / {observed(record.metrics['loadMs'])}</td>
+                  <td>{observed(record.metrics['cachedPromptTokens'])} / {observed(record.metrics['inputTokens'])}</td>
+                </tr>)}</tbody>
+              </table></div>
+            </details>}
+          </>
+        ) : <p>{unknown}</p>}
+        <div className={styles.hardwareActions}>
+          <button type="button" className={styles.secondary} disabled={busy || telemetry === undefined}
+            onClick={() => { exportDiagnostics('json') }}>{t('diagnosticJson')}</button>
+          <button type="button" className={styles.secondary} disabled={busy || telemetry === undefined}
+            onClick={() => { exportDiagnostics('csv') }}>{t('diagnosticCsv')}</button>
+        </div>
+        {downloadError && <p role="alert">{t('diagnosticExportError')}</p>}
       </section>
       <section className={styles.hardwareSection}>
         <h3 className={styles.hardwareHeading}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3 4 6v6c0 4 3 7 8 9 5-2 8-5 8-9V6z M9 12l2 2 4-4" /></svg>{t('hardwareDiagnostic')}</h3>
