@@ -1804,10 +1804,26 @@ export class RealityContextEngine {
    * @returns serialized model-facing Reality Context block.
    */
   render(ctx: Context, assembly?: RealityAssemblyContext): string {
+    const snapshot = this.snapshot(ctx, new Date(), assembly)
+    // Update-console and event history are diagnostic records, not cognitive
+    // instructions. Keep live status and every other observation; retain the
+    // complete records in snapshot() and the authorized phoenix_reality_now
+    // tool. The automatic prompt must not replay the updater's growing log.
+    const update = asRecord(snapshot.phoenix.update)
+    let projected = snapshot
+    if (update !== undefined && (Array.isArray(update.console) || Array.isArray(update.events))) {
+      const { console: consoleLines, events, ...status } = update
+      projected = { ...snapshot, phoenix: { ...snapshot.phoenix, update: {
+        ...status,
+        ...(Array.isArray(consoleLines) ? { consoleLineCount: consoleLines.length } : {}),
+        ...(Array.isArray(events) ? { eventCount: events.length } : {}),
+        diagnosticRecords: 'Complete updater console and events remain available through phoenix_reality_now with authorized scope.',
+      } } }
+    }
     return [
       '<phoenix_reality_context>',
       'This is a fresh/best-effort machine snapshot. Every field carries its own provenance or an explicit unknown state. Treat stale/unknown fields as unavailable and verify them before environment-sensitive action. When answering, use the relevant fresh fields as evidence, not as suggestions. Do not contradict them with model guesses or older conversation history; distinguish observed facts, inference and missing values.',
-      JSON.stringify(this.snapshot(ctx, new Date(), assembly)),
+      JSON.stringify(projected),
       '</phoenix_reality_context>',
     ].join('\n')
   }
