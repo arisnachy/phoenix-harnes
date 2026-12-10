@@ -91,7 +91,7 @@ Everything that goes beyond "call the model, run the tools, repeat" belongs to p
 - Persistence: eager write-behind from `session/event`; `session/flush` is an explicit observation barrier
 - UI: `session/event` (assistant token stream, boundaries, tool activity) + `agent/*` control events (`agent/status`, `agent/created`/`agent/disposed`)
 
-For cold or capacity-limited casual greetings, Phoenix Local compacts built-in domain playbooks while retaining scoped discovery and omitting runtime snapshots. Fitting warm turns retain the full resident cognitive prefix across greetings and task turns. Requests to resume earlier work can surface authorized session and memory search without executing them.
+Phoenix Local retains authorized runtime snapshots from the first greeting onward and prefers the complete resident cognitive instructions on both conversational and task turns. Initial requests with native discovery use a consistent compact presentation only when the full instructions do not fit the admitted window. Requests to resume earlier work can surface authorized session and memory search without executing them.
 
 Phoenix Local executes a standalone request to open a known website through the scoped browser after step admission. The ordinary scheduler records its call and result. Completion requires a verified browser receipt. Unknown addresses and multi-action requests use model-driven discovery. Native tool discovery compacts built-in guidance even when the model reports a wide context window, preserving custom policy and restoring relevant playbooks as tools are offered.
 

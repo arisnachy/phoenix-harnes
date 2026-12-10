@@ -56,6 +56,22 @@ describe('resident local conversation history', () => {
     expect(canPreserveLocalConversationHistory(history, undefined, 12_000)).toBe(false)
   })
 
+  it('preserves an attributed runtime snapshot without dropping the conversation prefix', () => {
+    const snapshot = createUserMessage({
+      content: [{ type: 'text', text: 'Authorized runtime profile' }],
+      source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt', form: 'snapshot',
+        sections: [{ name: 'profile', text: 'Authorized runtime profile' }] },
+    })
+    expect(canPreserveLocalConversationHistory([snapshot], 'phoenix-local', 12_000)).toBe(true)
+    expect(canPreserveLocalConversationHistory([snapshot], 'phoenix-local', 1)).toBe(false)
+    const external = createUserMessage({
+      content: snapshot.content,
+      source: { kind: 'plugin', plugin: 'external-plugin', form: 'snapshot',
+        sections: [{ name: 'profile', text: 'Authorized runtime profile' }] },
+    })
+    expect(canPreserveLocalConversationHistory([external], 'phoenix-local', 12_000)).toBe(false)
+  })
+
   it('retains bounded projection for large transcripts and internal notices', () => {
     const long = createUserMessage({
       content: [{ type: 'text', text: 'x'.repeat(12_001) }], source: { kind: 'user' },
