@@ -6,7 +6,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { IconSearchOutline16 } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { SessionId, WorkspaceId } from '@phoenix-ai/dsh-client-runtime/client'
-import type { ConversationSlotProps, InputZone } from '../contract/slots.ts'
+import type { ConversationSlotProps } from '../contract/slots.ts'
 import {
   HeroAttentionList, HeroGlow, HeroMissionLaunchpad, HeroShell, WorkspaceChip,
   heroAttentionPrompt, workspaceLabel,
@@ -31,11 +31,9 @@ interface ScopedConversationOutletProps {
 }
 
 /**
- * Keep the heavy session surface outside the composer's render lane. The root
- * intentionally follows every input-machine update so input-region owner props
- * stay current; without this memo boundary, every keystroke also rebuilt the
- * whole transcript and header even though those seats already own their own
- * reactive session subscriptions.
+ * Keep the heavy session surface outside the composer's render lane.
+ * These seats own their own reactive session subscriptions; memoization also
+ * protects them when the root changes its layout or other chrome.
  */
 const SessionHeaderOutlet = memo(function SessionHeaderOutlet({
   sessionId, renderSlot,
@@ -51,6 +49,29 @@ const SessionBodyOutlet = memo(function SessionBodyOutlet({
   return renderSlot('conversation.session', {})
 })
 
+type LiveInputSlot = 'conversation.input.left' | 'conversation.input.right'
+  | 'conversation.input.dock' | 'conversation.composer.dock'
+
+interface LiveInputOutletProps {
+  readonly slot: LiveInputSlot
+  readonly useSession: ConversationRootProps['useSession']
+  readonly useInput: ConversationRootProps['useInput']
+  readonly renderSlot: ConversationRootProps['renderSlot']
+}
+
+/**
+ * Keep per-keystroke owner snapshots local to the input-region extension slots.
+ * Extensions still receive the exact current session and input state; the
+ * conversation root need not rebuild global chrome for every draft revision.
+ */
+function LiveInputOutlet({ slot, useSession, useInput, renderSlot }: LiveInputOutletProps) {
+  const session = useSession(s => s)
+  const input = useInput(s => s)
+  return session === undefined || input === undefined
+    ? null
+    : renderSlot(slot, { session, input })
+}
+
 export function ConversationRoot({
   sessionId, useSession, useSessions, useWorkspaces, useInput, inputActions, useComposerBlock, useUserProfile,
   useProactivityAttention, recordAttention, setSidebarFocus, loadFinixOutput, submitFinixMessage, renderSlot, renderSlotChain, selectWorkspace, t,
@@ -60,7 +81,9 @@ export function ConversationRoot({
   const composerPhase = useSession(s => s.composerPhase)
   const pending = useSession(s => s.pending) ?? []
   const session = useSession(s => s)
-  const inputState = useInput(s => s)
+  const draftPresent = useInput(s => s.draft.trim().length > 0)
+  const hasDraft = draftPresent ?? false
+  const pendingSubmitAt = useInput(s => s.pendingSubmit?.startedAt)
   const cwd = useSessions(s => sessionId === undefined ? undefined : s.byId[sessionId]?.cwd)
   const summaryBlank = useSessions(s => sessionId === undefined ? undefined : s.byId[sessionId]?.blank)
   const workspaces = useWorkspaces(s => s)
@@ -190,7 +213,6 @@ export function ConversationRoot({
     setHeaderPinnedOpen(false)
   }, [sessionId])
 
-  const pendingSubmitAt = inputState?.pendingSubmit?.startedAt
   useEffect(() => {
     const guard = firstSendGuard.current
     if (sessionId === undefined || pendingSubmitAt === undefined || guard.sessionId !== sessionId
@@ -265,21 +287,21 @@ export function ConversationRoot({
   }, [])
 
   const selectAttention = useCallback((item: (typeof proactiveAttention)[number]): void => {
-    if (inputActions === undefined || (inputState?.draft ?? '').trim() !== '') return
+    if (inputActions === undefined || hasDraft) return
     inputActions.setDraft(heroAttentionPrompt(item))
     requestAnimationFrame(() => {
       rootRef.current?.querySelector('textarea')?.focus()
     })
-  }, [inputActions, inputState?.draft])
+  }, [inputActions, hasDraft])
 
   const selectMission = useCallback((mission: HeroMissionStarter): void => {
     // Never overwrite an unsent user draft and never trigger a model request.
-    if (inputActions === undefined || (inputState?.draft ?? '').trim() !== '') return
+    if (inputActions === undefined || hasDraft) return
     inputActions.setDraft(mission.prompt)
     requestAnimationFrame(() => {
       rootRef.current?.querySelector('textarea')?.focus()
     })
-  }, [inputActions, inputState?.draft])
+  }, [inputActions, hasDraft])
 
   // Publishes the seat's live height as --dsh-composer-height on the scroll
   // body so floating controls (ChatView back-to-bottom) clear the composer as
@@ -328,8 +350,10 @@ export function ConversationRoot({
     && summaryBlank !== true
   const hero = activeApplication === 'general' && (sessionId === undefined
     || (composerPhase === 'blank' && (openState === 'open' || summaryBlank === true)))
-  const zone: InputZone | undefined =
-    session === undefined || inputState === undefined ? undefined : { session, input: inputState }
+  const hasInputZone = session !== undefined && draftPresent !== undefined
+  const inputOutlet = (slot: LiveInputSlot) => (
+    <LiveInputOutlet slot={slot} useSession={useSession} useInput={useInput} renderSlot={renderSlot} />
+  )
 
   // The chip is a selector; label resolution walks the flow top-down:
   //   1. a just-picked workspace (pending) → its title;
@@ -399,11 +423,11 @@ export function ConversationRoot({
         ? { blocked: composerBlock, placeholder: composerBlock.reason }
         : hero ? { placeholder: t('placeholder.hero') } : {}),
     overlay: renderSlot('conversation.input.overlay', {}),
-    leftItems: zone === undefined ? null : <>{renderSlot('conversation.input.left', zone)}{finixRecipient && sessionId !== undefined && <button type="button" className={css.finixRecipient} data-finix-recipient="" onClick={() => setFinixRecipient(String(sessionId), false)} aria-label="Volver a Kira" title="Conversando con Finix · pulsar para volver a Kira"><LivingMascot pose="ready" /><span>{readCompanionName()}</span><span aria-hidden="true">×</span></button>}</>,
-    rightItems: zone === undefined ? null : renderSlot('conversation.input.right', zone),
+    leftItems: !hasInputZone ? null : <>{inputOutlet('conversation.input.left')}{finixRecipient && sessionId !== undefined && <button type="button" className={css.finixRecipient} data-finix-recipient="" onClick={() => setFinixRecipient(String(sessionId), false)} aria-label="Volver a Kira" title="Conversando con Finix · pulsar para volver a Kira"><LivingMascot pose="ready" /><span>{readCompanionName()}</span><span aria-hidden="true">×</span></button>}</>,
+    rightItems: hasInputZone ? inputOutlet('conversation.input.right') : null,
     // Stats band under the card, inside the bar's width column so both
     // share one constraint (composer.dock = stats-line family).
-    footer: !hero && zone !== undefined ? renderSlot('conversation.composer.dock', zone) : null,
+    footer: !hero && hasInputZone ? inputOutlet('conversation.composer.dock') : null,
   })
 
   const composerBar = (
@@ -411,11 +435,11 @@ export function ConversationRoot({
       {hero && <HeroGlow className={css.heroGlow} />}
       {hero && <HeroShell t={t} renderSlot={renderSlot} preferredName={preferredName} profile={heroProfile} attention={proactiveAttention} blocked={composerBlock !== undefined} />}
       {hero && heroWorkspaceRow}
-      {zone !== undefined && renderSlot('conversation.input.dock', zone)}
+      {hasInputZone && inputOutlet('conversation.input.dock')}
       {inputBar}
       {hero && <HeroAttentionList attention={proactiveAttention} onSelect={selectAttention} onDismiss={(item) => { void recordAttention(item, 'dismissed') }} />}
       {hero && !inert && !blocked && proactiveAttention.length === 0
-        && (inputState?.draft ?? '').trim() === ''
+        && !hasDraft
         && <HeroMissionLaunchpad onSelect={selectMission} />}
     </div>
   )
@@ -425,7 +449,6 @@ export function ConversationRoot({
   // tools. Typing (including a restored draft) expands the complete header.
   // The first send waits for the painted user bubble so the header doesn't
   // jump during admission, then any real content/visualizer collapses it again.
-  const hasDraft = (inputState?.draft ?? '').trim().length > 0
   const [headerDraftReady, setHeaderDraftReady] = useState<{ sessionId: SessionId | undefined }>()
   useEffect(() => {
     if (!hasDraft) {
