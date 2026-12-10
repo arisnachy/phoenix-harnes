@@ -6,6 +6,23 @@ const strata = vi.hoisted(() => vi.fn(async (_query: string) => ({ entries: [], 
 vi.mock('../src/local-model/strata-library.ts', () => ({ searchStrataLibrary: strata }))
 
 describe('local model library', () => {
+  it('resolves an exact Ollama tag through its family and searches beyond the display limit', async () => {
+    const html = [
+      ...Array.from({ length: 90 }, (_, index) => `<a href="/library/qwen3:variant-${index}">variant</a>`),
+      '<a href="/library/qwen3%3A4b-instruct">target</a>',
+      '<a href="/library/qwen3:4b-instruct-q4_K_M">different variant</a>',
+      '<a href="/library/qwen3:cloud">cloud</a>',
+    ].join('')
+    const fetcher = vi.fn(async () => new Response(html))
+    const result = await searchLocalLibrary({ source: 'ollama', query: ' qwen3:4b-instruct ' }, fetcher)
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(new URL('https://ollama.com/library/qwen3/tags'), {
+      redirect: 'error', signal: expect.any(AbortSignal), headers: { accept: 'text/html' },
+    })
+    expect(result.entries.map(row => row.installId)).toEqual(['ollama:qwen3:4b-instruct'])
+    expect((await searchLocalLibrary({ source: 'ollama', query: 'qwen3:absent' }, fetcher)).entries).toEqual([])
+    expect((await searchLocalLibrary({ source: 'ollama', query: 'qwen3:cloud' }, fetcher)).entries).toEqual([])
+  })
+
   it('discovers explicit local tags, excluding cloud and MLX', () => {
     const html = '<a href="/library/qwen:2b">a</a><a href="/library/qwen:cloud">b</a><a href="/library/qwen:2b-mlx">c</a><a href="https://bad.example/library/qwen:4b">d</a>'
     expect(parseOllamaLibrary(html, 'qwen').map(row => row.installId)).toEqual(['ollama:qwen:2b'])

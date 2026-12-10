@@ -32,8 +32,10 @@ interface AuthorizationPromptView {
 function actionableConnectors(block: ToolCallViewProps['block']): ConnectorView[] {
   if (!('kind' in block) || block.isError) return []
   try {
-    const parsed = JSON.parse(resultText(block)) as { kind?: unknown; connectors?: unknown }
-    if (parsed.kind !== 'connector_list' || !Array.isArray(parsed.connectors)) return []
+    const parsed = JSON.parse(resultText(block)) as { kind?: unknown; requested_target?: unknown; connectors?: unknown }
+    if (parsed.kind !== 'connector_list' || typeof parsed.requested_target !== 'string'
+      || parsed.requested_target.trim().toLowerCase() === 'mcp' || !Array.isArray(parsed.connectors)) return []
+    if (parsed.connectors.some(value => value?.relevant === true && value?.recommended_action === 'use')) return []
     return parsed.connectors.filter((value): value is ConnectorView => {
       if (typeof value !== 'object' || value === null) return false
       const candidate = value as Partial<ConnectorView>
@@ -119,13 +121,13 @@ function ConnectorListRow({ block, authorization }: ConnectorListRowProps) {
     void authorization.list({}).then((response) => {
       if (stale || !response.result.ok) return
       const serverName = connectorServerName(connector)?.toLowerCase().replaceAll('_', '-')
-      const entry = response.result.value.entries.find(candidate =>
-        candidate.label === connector.label
-        || (serverName !== undefined && candidate.key.toLowerCase().endsWith(`/${serverName}`)),
-      )
+      setFlowKey(undefined)
+      setStored(false)
+      const key = serverName === undefined ? connector.id : `mcp-client/${serverName}`
+      const entry = response.result.value.entries.find(candidate => candidate.key === key && candidate.methods.length > 0)
       if (entry === undefined) return
       setFlowKey(entry.key)
-      setFlowMethod(entry.methods[0]?.id ?? 'oauth')
+      setFlowMethod(entry.methods.find(method => method.id === 'oauth')?.id ?? entry.methods[0]?.id ?? 'oauth')
       setStored(entry.stored !== undefined)
     })
     return () => { stale = true }
@@ -167,7 +169,7 @@ function ConnectorListRow({ block, authorization }: ConnectorListRowProps) {
         const consent = view.notices.findLast(item => item.notice.url !== undefined)?.notice
         const codeNotice = view.notices.findLast(item => item.notice.code !== undefined)?.notice
         if (latest?.message !== undefined) setDetail(latest.message)
-        if (consent?.url !== undefined) {
+        if (consent?.url !== undefined && /^https:\/\//iu.test(consent.url)) {
           setAuthorizationUrl(consent.url)
           if (consent.url !== openedUrl) {
             openedUrl = consent.url

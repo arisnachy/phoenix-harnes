@@ -59,6 +59,16 @@ pnpm exec vitest related packages/<group>/<package>/src/<changed>.ts \
 
 `vitest related` cannot discover behavior reached only through configuration, dynamic loading, subprocesses, workers, built artifacts, or external providers; select those owning tests explicitly. Do not use `--passWithNoTests`, lower coverage thresholds, or narrow `--coverage.include` merely to hide an uncovered affected file. If a selected package scope fails because one focused test does not cover it, add its other relevant owning tests or narrow the source scope only when the excluded modules cannot be affected by the change.
 
+## Prevent recurring shared CI regressions
+
+When repairing a failed shared gate, inspect the exact failed job and the current PR head before changing code. Compare sibling PRs for the same diagnostic; do not assume every red job has the same cause. A successful retry on another head is not evidence for this head.
+
+- For typed lint regressions, run `pnpm run lint` after the relevant build prerequisites; keep callback return contracts and explicit type narrowing intact. Do not increase the lint baseline or suppress errors to make a repair pass.
+- For stale generated catalogs or graphs, run `pnpm run prepare:change`, review the generated diff, and run `pnpm run doc-sync` on the final tree. Commit the generated artifacts with their source changes; never hand-edit generated files to satisfy a check.
+- For coverage failures, add behavior-level tests in the owning package and keep the configured thresholds. A green test run without coverage is not a coverage pass.
+- For paired MAIN/STABLE repairs, inspect the patch on both current bases, verify equivalent intended changes, and check both live heads. Do not claim branch parity until the actual Git tree hashes match. Do not merge a candidate with unresolved required checks or silently change their policy.
+- For local inference changes, verify cold and warm response, real tool execution, timeout/cancellation recovery, and cloud compatibility when affected. Report real-device checks as pending if the target runtime is unavailable; do not claim universal speed from a single-model benchmark.
+
 ## Full local rehearsal
 
 Run the complete local approximation only when the user explicitly requests it, while diagnosing a CI failure, or when the change spans the repository so broadly that no narrower set is credible. Use the current workflow and package scripts as the inventory; do not recreate the removed `check:pre-push` aggregate.

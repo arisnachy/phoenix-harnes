@@ -2,6 +2,8 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { listInstalledOllamaModels, readOllamaThinkingCapabilities, resolvePhoenixHome } from '../src/local-model/node-runtime.js'
 
+import { mappedOllamaRunnerOptions, observeOllamaRunnerPlacement } from '../src/local-model/resource-plan.js'
+
 describe('resolvePhoenixHome', () => {
   it('uses PHOENIX_HOME when Phoenix storage is explicitly configured', () => {
     expect(resolvePhoenixHome({ PHOENIX_HOME: '/srv/phoenix' }, '/home/phoenix')).toBe(path.resolve('/srv/phoenix'))
@@ -38,15 +40,16 @@ describe('Ollama artifact metadata reuse', () => {
     const name = 'fixture:lightning-artifact-cache'
     let digest: string | undefined = 'a'.repeat(64)
     let residentContext = 4096
+    let residentVram = 0
     let showReads = 0
     let residencyReads = 0
     let nativeContext = 65536
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = String(input)
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.endsWith('/api/tags')) return Response.json({ models: [{ name, size: 1_000_000_000, digest }] })
       if (url.endsWith('/api/ps')) {
         residencyReads++
-        return Response.json({ models: [{ name, size: 2_000_000_000, size_vram: 0, context_length: residentContext }] })
+        return Response.json({ models: [{ name, size: 2_000_000_000, size_vram: residentVram, context_length: residentContext }] })
       }
       if (url.endsWith('/api/show')) {
         showReads++
@@ -56,9 +59,13 @@ describe('Ollama artifact metadata reuse', () => {
       throw new Error('Unexpected Ollama endpoint: ' + url)
     })
     try {
+      vi.stubEnv('PHOENIX_LOCAL_ADAPTIVE_BATCH', '1')
       expect((await listInstalledOllamaModels())[0]).toMatchObject({ nativeContextWindow: 65536, residentContextWindow: 4096 })
+      expect(mappedOllamaRunnerOptions(name)).toEqual({ num_batch: 64 })
+      residentVram = 1_000_000_000
       residentContext = 8192
       expect((await listInstalledOllamaModels())[0]).toMatchObject({ nativeContextWindow: 65536, residentContextWindow: 8192 })
+      expect(mappedOllamaRunnerOptions(name)).toEqual({})
       expect(showReads).toBe(1)
       expect(residencyReads).toBe(2)
       digest = 'b'.repeat(64)
@@ -70,6 +77,8 @@ describe('Ollama artifact metadata reuse', () => {
       expect(showReads).toBe(4)
       expect(residencyReads).toBe(5)
     } finally {
+      observeOllamaRunnerPlacement(name, undefined)
+      vi.unstubAllEnvs()
       fetch.mockRestore()
     }
   }, 15_000)
