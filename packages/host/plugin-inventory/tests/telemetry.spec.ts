@@ -76,6 +76,7 @@ describe('Settings token telemetry collector', () => {
       id: 'local-1', at: 10, provider: 'phoenix-local', model: 'bonsai',
       turn: 1, step: 1, contextWindow: 8192, residentContextWindow: 8192,
       modelHistoryChars: 100, modelRuntimeContextChars: 80, historyMetadataChars: 200, approximateModelInputTokens: 125,
+      largestSystemSections: 'deployment:persona=221176;tool:voice=100',
       reusedHistoryPrefixChars: 0, reusedSchemaPrefixChars: 100,
       prompt: 'PRIVATE',
     })
@@ -103,6 +104,7 @@ describe('Settings token telemetry collector', () => {
       turn: 1, contextWindow: 8192, firstChunkMs: 0, stepPreparationMs: 12, requestBuildMs: 8,
       firstTextMs: 1500, cacheReadTokens: 3409, inputTokens: 30, reusedSchemaPrefixChars: 100,
       modelHistoryChars: 100, modelRuntimeContextChars: 80, historyMetadataChars: 200, approximateModelInputTokens: 125,
+      largestSystemSections: 'deployment:persona=221176;tool:voice=100',
     })
     expect(collector.snapshot().nativeRequests).toEqual([{ at: 12, model: 'bonsai', metrics: {
       inputTokens: 3439, cachedPromptTokens: 3409, prefillMs: 1554, loadMs: 5, firstVisibleMs: 1586,
