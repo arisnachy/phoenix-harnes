@@ -228,7 +228,7 @@ export function HardwarePanel({ readHardware, readRuntime, readTelemetry, readUp
                 </tr></thead>
                 <tbody>{localRecords.slice(0, 12).map((record, index) => <tr key={index}>
                   <td>{new Date(record.at).toLocaleString()}</td><td>{record.model}</td>
-                  <td>{observed(record.requestBuildMs)} / {observed(record.firstTextMs)} / {observed(record.streamMs)}</td>
+                  <td>{observed(record.stepPreparationMs)} / {observed(record.requestBuildMs)} / {observed(record.firstTextMs)} / {observed(record.streamMs)}</td>
                   <td>{observed(record.cacheReadTokens)} / {observed(record.inputTokens)}</td>
                   <td>{record.streamOutcome ?? t('diagnosticUnknown')}{record.failureCode === undefined ? '' : ' · ' + record.failureCode}</td>
                 </tr>)}</tbody>
@@ -239,7 +239,7 @@ export function HardwarePanel({ readHardware, readRuntime, readTelemetry, readUp
               <div className={styles.hardwareTable}><table>
                 <thead><tr>
                   <th scope="col">{t('hardwareTime')}</th><th scope="col">{t('hardwareSelected')}</th>
-                  <th scope="col">{t('diagnosticNativeTiming')}</th><th scope="col">{t('diagnosticCache')}</th>
+                  <th scope="col">{t('diagnosticNativeTiming')}</th><th scope="col">{t('diagnosticNativeCache')}</th>
                 </tr></thead>
                 <tbody>{nativeRecords.slice(0, 12).map((record, index) => <tr key={index}>
                   <td>{new Date(record.at).toLocaleString()}</td><td>{record.model}</td>
