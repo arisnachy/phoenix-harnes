@@ -7,6 +7,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { runContextCalibration } from './context-calibration.js'
 import { runToolCalibration, scoreToolCalibration } from './tool-calibration.js'
 import { admitOllamaGpuContext, retainResidentContext, admitMeasuredCpuGrowth, canBootstrapOllamaContext, ollamaBootstrapRequiredBytes, canTryMappedOllamaBootstrap, mappedOllamaRunnerOptions, retainMappedOllamaRunner, observeOllamaRunnerPlacement } from './resource-plan.js'
+import { refreshOllamaHardware, ollamaHardwareOptions, verifiedWindowsOllamaGpuFreeBytes, noteOllamaServerFailure } from './resource-plan.js'
 import path from 'node:path'
 import net from 'node:net'
 import type { LocalModelCatalogEntry, LocalThinkingCapabilities } from './types.js'
@@ -262,10 +263,13 @@ async function inspectSelectedOllamaModel(tag: string, sizeBytes: number): Promi
 
 /** Read independent dedicated NVIDIA memory measurements for Ollama admission. */
 async function ollamaDedicatedGpuFreeBytes(): Promise<number[]> {
-  if (process.platform !== 'win32' && process.platform !== 'linux') return []
+  if (process.platform === 'win32') {
+    await refreshOllamaHardware()
+    return verifiedWindowsOllamaGpuFreeBytes()
+  }
+  if (process.platform !== 'linux') return []
   try {
-    const executable = process.platform === 'win32' ? 'nvidia-smi.exe' : 'nvidia-smi'
-    const result = await promisify(execFile)(executable, [
+    const result = await promisify(execFile)('nvidia-smi', [
       '--query-gpu=memory.free', '--format=csv,noheader,nounits',
     ], { windowsHide: true, timeout: 700, maxBuffer: 32768 })
     const rows = result.stdout.trim().split(/\r?\n/u).map(row => row.trim())
@@ -555,17 +559,21 @@ async function warmOllamaContext(
     }, 250)
     watch.unref()
     try {
+      await refreshOllamaHardware()
+      attemptSignal.throwIfAborted()
+      const device = ollamaHardwareOptions()
       const load = await fetch('http://127.0.0.1:11434/api/chat', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ model: tag, stream: false,
           messages: mappedProbe ? [{ role: 'user', content: 'Reply with OK.' }] : [],
           ...(mappedProbe && model.capabilities?.includes('thinking') === true ? { think: false } : {}),
-          options: { num_ctx: context, ...mappedOllamaRunnerOptions(tag, mappedProbe),
+          options: { num_ctx: context, ...device, ...mappedOllamaRunnerOptions(tag, mappedProbe),
             ...(mappedProbe ? { num_predict: 16, temperature: 0 } : {}) },
           keep_alive: mappedProbe ? '30s' : '30m' }),
         redirect: 'error', signal: attemptSignal,
       })
       if (!load.ok) {
+        noteOllamaServerFailure(load.status, device)
         await load.body?.cancel()
         throw new LocalModelRuntimeFault('context-recovery-ollama-http', 'Ollama HTTP ' + String(load.status))
       }
@@ -795,14 +803,17 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
         return parseOllamaResidency(await response.json())
       },
       load: async (tag, context, abort) => {
+        await refreshOllamaHardware()
+        abort.throwIfAborted()
+        const device = ollamaHardwareOptions()
         const response = await fetch('http://127.0.0.1:11434/api/chat', {
           method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
           body: JSON.stringify({ model: tag, messages: [{ role: 'user', content: 'Reply with OK.' }],
             stream: false, ...(model.capabilities?.includes('thinking') === true ? { think: false } : {}),
-            options: { num_ctx: context, ...mappedOllamaRunnerOptions(tag), num_predict: 24, temperature: 0 }, keep_alive: '2m' }),
+            options: { num_ctx: context, ...device, ...mappedOllamaRunnerOptions(tag), num_predict: 24, temperature: 0 }, keep_alive: '2m' }),
           signal: AbortSignal.any([abort, AbortSignal.timeout(60_000)]),
         })
-        if (!response.ok) { await response.body?.cancel(); return false }
+        if (!response.ok) { noteOllamaServerFailure(response.status, device); await response.body?.cancel(); return false }
         const result = await response.json() as { done?: boolean; message?: { content?: unknown } }
         return result.done === true && typeof result.message?.content === 'string' && result.message.content.trim().length > 0
       },
@@ -829,6 +840,10 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
         }, 250)
         watch.unref()
         try {
+          await refreshOllamaHardware()
+          abort.throwIfAborted()
+          pressure.signal.throwIfAborted()
+          const device = ollamaHardwareOptions()
           const response = await fetch('http://127.0.0.1:11434/api/chat', {
             method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
             body: JSON.stringify({ model: tag, messages: [
@@ -836,10 +851,11 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
               { role: 'user', content: prompt },
             ], stream: false, ...(withTool ? { tools } : {}),
             ...(model.capabilities?.includes('thinking') === true ? { think: false } : {}),
-            options: { num_ctx: context, ...mappedOllamaRunnerOptions(tag), num_predict: 128, temperature: 0 }, keep_alive: '2m' }),
+            options: { num_ctx: context, ...device, ...mappedOllamaRunnerOptions(tag), num_predict: 128, temperature: 0 }, keep_alive: '2m' }),
             signal: AbortSignal.any([abort, pressure.signal, AbortSignal.timeout(100_000)]),
           })
           if (!response.ok) {
+            noteOllamaServerFailure(response.status, device)
             await response.body?.cancel()
             return { passed: false, inputTokens: 0, outputTokens: 0 }
           }
@@ -868,13 +884,16 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
         return parseOllamaResidency(await response.json())
       },
       call: async (tag, context, prompt, tools, abort) => {
+        await refreshOllamaHardware()
+        abort.throwIfAborted()
+        const device = ollamaHardwareOptions()
         const response = await fetch('http://127.0.0.1:11434/api/chat', {
           method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
           body: JSON.stringify({ model: tag, messages: [{ role: 'user', content: prompt }], tools, stream: false,
-            think: false, options: { num_ctx: context, ...mappedOllamaRunnerOptions(tag), num_predict: 256, temperature: 0 }, keep_alive: '2m' }),
+            think: false, options: { num_ctx: context, ...device, ...mappedOllamaRunnerOptions(tag), num_predict: 256, temperature: 0 }, keep_alive: '2m' }),
           signal: AbortSignal.any([abort, AbortSignal.timeout(35_000)]),
         })
-        if (!response.ok) { await response.body?.cancel(); throw new Error('Ollama synthetic call failed') }
+        if (!response.ok) { noteOllamaServerFailure(response.status, device); await response.body?.cancel(); throw new Error('Ollama synthetic call failed') }
         return response.json() as Promise<unknown>
       },
     }),

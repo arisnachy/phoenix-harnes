@@ -1,7 +1,107 @@
 import type { LocalModelCatalogEntry } from './types.js'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { join } from 'node:path'
 import { comparableOllamaTag } from './catalog.js'
 
 const GiB = 1024 ** 3
+const MiB = 1024 ** 2
+const GPU_REFRESH_MS = 30_000
+const GPU_QUARANTINE_MS = 10 * 60_000
+const runGpuQuery = promisify(execFile)
+let gpuEvidence: readonly number[] = []
+let gpuCheckedAt = Number.NEGATIVE_INFINITY
+let gpuQuarantinedUntil = 0
+let gpuRefresh: Promise<void> | undefined
+
+/**
+ * Interpret NVIDIA device evidence conservatively. Unknown/legacy or mixed
+ * unsupported devices must never authorize Windows automatic placement.
+ * @param output - CSV: compute capability, driver version, total and free MiB.
+ * @returns Dedicated free-memory measurements for supported devices only.
+ */
+export function parseWindowsOllamaGpuEvidence(output: string): number[] {
+  const rows = output.trim().split(/\r?\n/u)
+  if (rows.length > 32) return []
+  const free: number[] = []
+  for (const row of rows) {
+    const fields = row.split(',').map(value => value.trim())
+    const [capability, driver, total, available] = fields
+    if (fields.length !== 4 || capability === undefined || driver === undefined
+      || total === undefined || available === undefined
+      || !/^\d+\.\d+$/u.test(capability) || !/^\d+(?:\.\d+)+$/u.test(driver)
+      || !/^\d+$/u.test(total) || !/^\d+$/u.test(available)) return []
+    const capacity = Number(total)
+    const remaining = Number(available)
+    if (Number(capability) < 5 || Number(driver.split('.')[0]) < 531
+      || !Number.isSafeInteger(capacity) || !Number.isSafeInteger(remaining)
+      || capacity < 4096 || remaining > capacity) return []
+    free.push(remaining * MiB)
+  }
+  return free
+}
+
+/**
+ * The Windows desktop is protected unless dedicated CUDA hardware is
+ * independently confirmed and has room for an OS reserve. Other platforms
+ * retain their existing backend defaults.
+ * @param platform - Host platform.
+ * @param evidence - Verified free device bytes.
+ * @param quarantined - Whether a recent accelerated request failed.
+ * @returns CPU-only override or Ollama's automatic placement.
+ */
+export function selectOllamaHardwareOptions(platform: string, evidence: readonly number[],
+  quarantined: boolean): { num_gpu?: 0 } {
+  if (platform !== 'win32') return {}
+  return !quarantined && evidence.some(bytes => Number.isFinite(bytes) && bytes >= 2 * GiB)
+    ? {} : { num_gpu: 0 }
+}
+
+/** Refresh Windows hardware evidence at most once per interval, sharing an in-flight probe. */
+export async function refreshOllamaHardware(): Promise<void> {
+  if (process.platform !== 'win32' || Date.now() - gpuCheckedAt < GPU_REFRESH_MS) return
+  if (gpuRefresh !== undefined) return gpuRefresh
+  gpuRefresh = (async () => {
+    const args = ['--query-gpu=compute_cap,driver_version,memory.total,memory.free', '--format=csv,noheader,nounits']
+    try {
+      const result = await runGpuQuery('nvidia-smi.exe', args, { windowsHide: true, timeout: 700, maxBuffer: 32768 })
+      gpuEvidence = parseWindowsOllamaGpuEvidence(result.stdout)
+    } catch {
+      try {
+        const executable = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'nvidia-smi.exe')
+        const result = await runGpuQuery(executable, args, { windowsHide: true, timeout: 700, maxBuffer: 32768 })
+        gpuEvidence = parseWindowsOllamaGpuEvidence(result.stdout)
+      } catch {
+        gpuEvidence = []
+      }
+    } finally {
+      gpuCheckedAt = Date.now()
+    }
+  })()
+  try { await gpuRefresh } finally { gpuRefresh = undefined }
+}
+
+/** Return the same device policy for every native Ollama request. */
+export function ollamaHardwareOptions(): { num_gpu?: 0 } {
+  return selectOllamaHardwareOptions(process.platform, gpuEvidence, Date.now() < gpuQuarantinedUntil)
+}
+
+/** GPU context admission must follow the same verified placement policy. */
+export function verifiedWindowsOllamaGpuFreeBytes(): number[] {
+  return ollamaHardwareOptions().num_gpu === 0 ? [] : [...gpuEvidence]
+}
+
+/**
+ * Quarantine automatic GPU placement after an upstream server failure.
+ * Do not replay a tool-bearing request or restart a shared Ollama daemon.
+ * @param status - Upstream HTTP status.
+ * @param options - Device options actually sent for this request.
+ */
+export function noteOllamaServerFailure(status: number, options: { num_gpu?: unknown }): void {
+  if (process.platform === 'win32' && status >= 500 && options.num_gpu !== 0) {
+    gpuQuarantinedUntil = Date.now() + GPU_QUARANTINE_MS
+  }
+}
 
 /** Plan request resources without pretending that RAM, VRAM and SSD are interchangeable.
  * Ollama owns device placement; never force num_gpu based on resident VRAM.
