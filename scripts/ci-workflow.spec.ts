@@ -38,7 +38,7 @@ describe('CI workflow', () => {
     expect(commands).toContain('pnpm run check:ci:windows-blocking')
     const parity = job.steps.find((step: unknown) => isRecord(step) && step.name === 'Require STABLE promotion parity')
     expect(parity).toMatchObject({ if: "github.event_name == 'pull_request' && github.base_ref == 'stable'" })
-    expect(commands.some(command => command.includes('head_sha=$PR_HEAD&branch=main&event=push&status=success'))).toBe(true)
+    expect(commands.some(command => command.includes('head_sha=$PR_HEAD&branch=main&status=success') && command.includes('.event == "push" or .event == "workflow_dispatch"'))).toBe(true)
   })
 
   it('requires successful exact-SHA CI before stable promotion, including manual dispatch', () => {
@@ -82,7 +82,7 @@ describe('CI workflow', () => {
     expect(workflow.on).toHaveProperty('schedule')
     expect(workflow.on).toHaveProperty('workflow_run')
     const code = JSON.stringify(job.steps)
-    expect(code).toContain('branch=main&event=push&status=success')
+    expect(code).toContain('branch=main&status=success&per_page=100')
     expect(code).toContain('compare/$candidate...$current_main')
     expect(code).toContain('promotion/main-$main')
     expect(code).toContain('--match-head-commit')
@@ -108,6 +108,18 @@ describe('CI workflow', () => {
     expect(code).toContain('required exact-SHA CI checks')
     expect(code).not.toContain('--admin')
     expect(code).not.toContain('git push --force')
+    expect(workflow.on).toMatchObject({ workflow_run: { branches: ['main', 'stable'], types: ['completed'] } })
+    expect(String(job.if)).toContain("github.event.workflow_run.event == 'workflow_dispatch'")
+    expect(code).toContain('Requested missing MAIN exact-SHA guard')
+    expect(code).toContain('git/refs/heads/main')
+    expect(code).toContain('reconcile/main-$current_main-stable-$stable')
+    expect(code).toContain('$stable_tree')
+    expect(code).toContain('$common_tree')
+    expect(code).toContain('parents:[$main,$stable]')
+    expect(code).toContain('[.parents[].sha] == [$main,$stable]')
+    expect(code).toContain('branch=$repair_branch&head_sha=$repair&event=workflow_dispatch')
+    expect(code).toContain('Branches advanced during ancestry validation')
+    expect(code).toContain('An earlier protected promotion is active')
   })
 
   it('isolates every pnpm action setup destination per runner', () => {

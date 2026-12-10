@@ -86,7 +86,12 @@ export function canPreserveLocalConversationHistory(
       }
       chars += block.toolCallId.length
     } else {
-      if (pending.size > 0 || (message.source.kind !== 'user' && message.source.kind !== 'model')) return false
+      const source = message.source
+      const runtimeSnapshot = source.kind === 'plugin' && source.form === 'snapshot'
+        && (source.plugin === '@phoenix-ai/dsh-system-prompt'
+          || ((source.plugin === 'time-context' || source.plugin === 'tmux-context')
+            && source.sections.every(section => section.name === 'time-context' || section.name === 'tmux-context')))
+      if (pending.size > 0 || (source.kind !== 'user' && source.kind !== 'model' && !runtimeSnapshot)) return false
       for (const block of message.content) {
         if (block.type === 'text') {
           chars += block.text.length

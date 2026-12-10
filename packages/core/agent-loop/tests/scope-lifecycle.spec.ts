@@ -1141,6 +1141,26 @@ describe('local capability prompt hydration', () => {
     await loopFiber.dispose()
   })
 
+  it('includes unchanged local runtime context on the greeting and its ordinary followup', async () => {
+    const adapter = new MockAdapter([textResponse('Hola.'), textResponse('Bien, gracias.')])
+    const { ctx, loopFiber } = await harnessWithLoop()
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    ctx.systemPrompt.context({ name: 'test:stable-profile', order: 10, text: 'Stable authorized profile.' })
+    const agent = ctx.agentLoop.create(SessionId('local-resident-profile'), { provider: 'phoenix-local', model: 'phoenix-local' })
+    for (const prompt of ['hola', 'como ha estado tu dia']) {
+      agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
+      await waitForIdle(ctx, agent)
+    }
+    expect(adapter.requests).toHaveLength(2)
+    const first = adapter.requests[0]
+    const second = adapter.requests[1]
+    expect(first?.system).toBe(second?.system)
+    expect(JSON.stringify(first?.messages)).toContain('Stable authorized profile.')
+    expect(JSON.stringify(second?.messages)).toContain('Stable authorized profile.')
+    expect(second?.messages.slice(0, first?.messages.length)).toEqual(first?.messages)
+    await loopFiber.dispose()
+  })
+
   it('allows only passive attributed observations with an exact local greeting', () => {
     const greeting = createUserMessage({ content: text('hola'), source: { kind: 'user' } })
     const observation = createUserMessage({ content: text('Current time'), source: {
@@ -1333,30 +1353,22 @@ describe('local capability prompt hydration', () => {
     expect(wide).toContain('not the human user or the project creator')
     expect(wide).toContain('full SDK '.repeat(500))
     expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 8_192, 2048, 'realiza una investigación', false)).not.toContain('full SDK '.repeat(500))
-    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).not.toContain('full SDK '.repeat(500))
+    expect(renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'hola', true)).toContain('full SDK '.repeat(500))
     const social = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'hola', true)
-    expect(social).toContain('External writes require approval; preserve this custom policy.')
-    expect(social).toContain('tool_search')
-    expect(social).not.toContain(goal.text)
-    expect(social).not.toContain(team.text)
-    expect(social).not.toContain(sdk)
     const task = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'Realiza una investigación.', false)
+    expect(social).toBe(task)
     expect(task).toContain(goal.text)
     expect(task).toContain(team.text)
     expect(task).toContain(sdk)
-    // Warm memory alone must not promote the entire authorized catalog.
-    const warmSocial = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'hola', true, true)
-    expect(warmSocial).toBe(social)
-    expect(renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 12_288, 3072, 'hola', true, true)).not.toContain(goal.text)
-    // Even a novel utterance that the lexical classifier misses starts with
-    // discovery, not an eagerly hydrated SDK. No new phrase rules are needed.
+    expect(renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 208_896, 2048, 'hola', true, true)).toBe(task)
+    const limitedGreeting = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 12_288, 3072, 'hola', true, true)
+    const limitedFollowup = renderAdaptiveLocalHarnessPrompt(smallAssembly, [], 12_288, 3072, 'como ha estado tu dia', false, true)
+    expect(limitedGreeting).toBe(limitedFollowup)
+    expect(limitedGreeting).not.toContain(goal.text)
+    expect(limitedGreeting).toContain('External writes require approval; preserve this custom policy.')
     const novelTurn = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'como ha estado tu dia', false, true)
-    expect(novelTurn).not.toContain('full SDK '.repeat(500))
-    expect(novelTurn).toContain('Preserve approval.')
-    expect(novelTurn).toContain('tool_search')
+    expect(novelTurn).toBe(wide)
     const taskStart = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'realiza una investigación', false, true)
-    expect(taskStart).not.toContain('full SDK '.repeat(500))
-    const taskContinuation = renderAdaptiveLocalHarnessPrompt(wideAssembly, [], 131_072, 2048, 'realiza una investigación', false)
-    expect(taskContinuation).toContain('full SDK '.repeat(500))
+    expect(taskStart).toBe(wide)
   })
 })
