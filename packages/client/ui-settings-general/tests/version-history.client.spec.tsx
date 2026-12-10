@@ -25,6 +25,7 @@ const t = ((key: string) => (en as Record<string, string>)[key] ?? key) as never
 const kit = { useSessions: (() => { throw new Error('not needed') }) as never,
   useWorkspaces: (() => { throw new Error('not needed') }) as never }
 
+// vi.fn also supports constructors; use the required callable contract instead of its broad return type.
 function stubLegacyHistory(fetchMock: (url: string, options?: RequestInit) => unknown): void {
   vi.stubGlobal('fetch', (url: string, options?: RequestInit): unknown => url.startsWith('https://raw.githubusercontent.com/')
     ? Promise.resolve({ ok: false, status: 404 })
@@ -37,6 +38,19 @@ afterEach(() => {
 })
 
 describe('published PHOENIX versions', () => {
+  it('preserves the typed fetch fixture call contract for legacy history', async () => {
+    const fetchMock = vi.fn<(url: string, options?: RequestInit) => Promise<Response>>()
+    const response = new Response('[]')
+    fetchMock.mockResolvedValue(response)
+    stubLegacyHistory(fetchMock)
+    const url = 'https://api.github.com/repos/arisnachy/phoenix-harnes/commits?sha=stable'
+    const options: RequestInit = { cache: 'no-store' }
+    expect(await fetch(url, options)).toBe(response)
+    expect(fetchMock).toHaveBeenCalledWith(url, options)
+    expect((await fetch('https://raw.githubusercontent.com/arisnachy/phoenix-harnes/test')).ok).toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('uses real publication records, not merge commits, and rejects a mismatched channel head', () => {
     const manifest = {
       schema: 1, product: 'PHOENIX', channel: 'stable', sourceBranch: 'stable',
