@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "5791a724e9e10e365c73d8172482b36e4d3004ca",
-  "publishedAt": "2026-12-10T15:29:29Z",
+  "sourceCommit": "f72d177a3ab473222ecbce1fe7fce80b9cd4067d",
+  "publishedAt": "2026-12-10T17:24:31Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
