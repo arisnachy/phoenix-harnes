@@ -185,7 +185,8 @@ jobs:
 
   windows:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    # Keep Wine on a runner with the Ubuntu 24.04 wine package available.
+    runs-on: ubuntu-24.04
     name: windows node 24 / wine blocking
     timeout-minutes: 30
     steps:
