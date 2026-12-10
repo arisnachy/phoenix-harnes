@@ -1,7 +1,7 @@
 /* Workspace browsing region (fills the sidebar shell's hole): section
    header, search capsule, and the scrolling session list. Wide/rail
    variants ride the shell's fold state through the `wide` owner prop —
-   rail state renders only the two 36x36 icon controls. */
+   rail state renders only the two centered icon controls. */
 
 .root {
   --dsh-session-list-edge-inset: var(--dsh-sidebar-inline-padding);
@@ -238,45 +238,54 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-/* Rail variant (own .rail class from the wide owner prop — the region never
-   reads the shell's class names): the two icon controls stack as 36x36
-   circles matching the shell's rail rhythm. Both use the rail's shared base
-   left anchor so the outer shell can translate the whole region uniformly. */
+/* The shell supplies the shared control dimensions; the workspace region
+   centers its own controls without depending on shell class names. */
 .rail .sectionHeader {
+  align-self: center;
+  width: var(--dsh-sidebar-rail-control-width, 46px);
+  height: var(--dsh-sidebar-rail-control-height, 46px);
+  padding: 0;
+  margin: 0 0 var(--dsh-sidebar-rail-control-gap, 3px);
   gap: 0;
-  padding-left: 0;
-  margin-bottom: 12px;
-  justify-content: flex-start;
+  justify-content: center;
 }
 
 .rail .headerActions {
   max-width: none;
+  justify-content: center;
 }
 
-.rail .iconButton {
-  width: 36px;
-  height: 36px;
-  color: var(--dsw-alias-label-primary);
+.rail .iconButton,
+.rail .searchButton {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: var(--dsh-sidebar-rail-control-width, 46px);
+  height: var(--dsh-sidebar-rail-control-height, 46px);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  color: var(--dsw-specific-phoenix-nav-icon, var(--dsw-alias-label-secondary));
 }
 
 .rail .search {
-  width: 36px;
-  height: 36px;
+  align-self: center;
+  justify-content: center;
+  width: var(--dsh-sidebar-rail-control-width, 46px);
+  height: var(--dsh-sidebar-rail-control-height, 46px);
   padding: 0;
-  margin: 0 0 12px;
+  margin: 0 0 var(--dsh-sidebar-rail-control-gap, 3px);
   gap: 0;
-  border-color: transparent;
+  border-radius: 14px;
   background: transparent;
 }
 
-.rail .searchButton {
-  width: 36px;
-  height: 36px;
-  color: var(--dsw-alias-label-primary);
-}
-
-.rail .searchButton:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
+.rail .iconButton:hover,
+.rail .searchButton:hover,
+.rail .iconButton:focus-visible,
+.rail .searchButton:focus-visible {
+  background: var(--dsw-specific-sidebar-nav-item-hover);
+  color: var(--dsw-specific-phoenix-nav-ink);
 }
 
 /* List seat: always mounted so the shell foot never moves. */

@@ -1351,7 +1351,7 @@ export function WorkspaceBrowser({
         />
       </div>
 
-      {/* The collapsed rail keeps search as its own 36px control. */}
+      {/* The collapsed rail keeps search as its own centered control. */}
       {!wide && <div className={css.search}>
         <Tooltip label={t('search')}>
           <button

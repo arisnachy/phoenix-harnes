@@ -58,11 +58,15 @@ describe('SidebarRoot.module.css', () => {
     expect(css).toMatch(/@keyframes rail-fade-in\s*\{\s*from\s*\{\s*opacity: 0;\s*}\s*}/)
   })
 
-  it('gives shell rail controls the same base anchor for their shared translation', () => {
-    expect(declarations('.collapsed .logoRow')?.get('justify-content')).toBe('flex-start')
-    expect(declarations('.collapsed .newSession')?.get('align-self')).toBe('flex-start')
-    expect(declarations('.collapsed .newSession')?.get('justify-content')).toBe('center')
-    expect(declarations('.collapsed .newSession')?.get('width')).toBe('36px')
+  it('exports shared rail dimensions and centers navigation controls', () => {
+    expect(css).toContain('--dsh-sidebar-rail-control-width: 46px')
+    expect(css).toContain('--dsh-sidebar-rail-control-height: 46px')
+    expect(css).toContain('--dsh-sidebar-rail-control-height: 42px')
+    expect(declarations('.collapsed .primaryNavigation')?.get('align-self')).toBe('center')
+    expect(declarations('.collapsed .primaryNavigation')?.get('width')).toBe('var(--dsh-sidebar-rail-control-width)')
+    expect(declarations('.collapsed .navLink')?.get('width')).toBe('var(--dsh-sidebar-rail-control-width)')
+    expect(declarations('.collapsed .navLink')?.get('height')).toBe('var(--dsh-sidebar-rail-control-height)')
+    expect(declarations('.collapsed .navLink')?.get('place-items')).toBe('center')
   })
 
   it('keeps a calmer PHOENIX identity inside the existing header geometry', () => {
