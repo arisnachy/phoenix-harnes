@@ -1040,7 +1040,7 @@ export class ReactLoopAgent implements Agent {
         // Two chars/token is deliberately conservative; retain the adapter's
         // independent final fit and existing discovery path.
         const schemaBudget = Math.max(0, Math.min(capacity.maxSchemaChars,
-          Math.floor((window - reserve) * 1.6 - inventory.systemChars - inventory.historyChars - 2048)))
+          Math.floor((window - reserve) * 1.6 - inventory.systemChars - inventory.modelHistoryChars - 2048)))
         if (schemaBudget > tokenInputInventory('', tools, []).schemaChars && capacity.maxTools >= tools.length) {
           const localToolBudget = { maxTools: capacity.maxTools, maxSchemaChars: schemaBudget }
           assembly = await this.loopCtx.systemPrompt.assemble({
