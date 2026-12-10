@@ -786,8 +786,11 @@ export class PiAiAdapter extends LlmAdapter {
       const auditLocalWire = options.provider === 'phoenix-local' && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1'
       // Codex /fast selects a serving tier, not a model or reasoning level.
       const codexFast = options.provider === CODEX_PROVIDER && options.serviceTier === 'fast'
+      // The dynamic OpenRouter route owns its actual output capacity.
+      const providerOwnedOutput = options.provider === 'openrouter'
+        && wireModel.api === 'openai-completions' && options.maxTokens === undefined
       const needsPayloadProjection = requiresFunctionSchemaProjection || codexWireReasoningEffort !== undefined
-        || auditLocalWire || codexFast
+        || auditLocalWire || codexFast || providerOwnedOutput
       const streamOptions: SimpleStreamOptions = {
         ...profileOptions(profile, reasoning, apiKey),
         ...needsPayloadProjection
@@ -816,6 +819,12 @@ export class PiAiAdapter extends LlmAdapter {
                   inputBudgetTokens: fitted.inputBudgetTokens,
                   compacted: fitted.compacted,
                 }))
+              }
+              if (providerOwnedOutput && typeof accelerated === 'object' && accelerated !== null && !Array.isArray(accelerated)) {
+                const wirePayload = { ...accelerated } as Record<string, unknown>
+                delete wirePayload['max_tokens']
+                delete wirePayload['max_completion_tokens']
+                return wirePayload
               }
               return accelerated
             },
