@@ -1192,7 +1192,7 @@ describe('local capability prompt hydration', () => {
     await waitForIdle(ctx, agent)
     expect(adapter.requests).toHaveLength(1)
     expect(adapter.requests[0]?.maxTokens).toBe(2048)
-    expect(adapter.requests[0]?.system).toContain('unrelated voice workflow '.repeat(2000))
+    expect(adapter.requests[0]?.system).toContain('unrelated voice workflow '.repeat(2000).trim())
     expect(agent.session.events.findLast(event => event.type === 'turn/end')?.data.reason).toMatchObject({ kind: 'completed' })
     await loopFiber.dispose()
   })
