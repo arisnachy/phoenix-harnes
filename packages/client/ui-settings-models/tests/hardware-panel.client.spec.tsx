@@ -62,6 +62,26 @@ describe('HardwarePanel', () => {
     }
   })
 
+  it('renders accessible free-capacity meters from the observed byte counts', async () => {
+    render(<HardwarePanel readHardware={async () => hardware} readRuntime={async () => runtime} t={t} />)
+    await screen.findByText('Test Xeon')
+    const ram = screen.getByLabelText(localEn.hardwareRam)
+    const disk = screen.getByLabelText(localEn.hardwareDisk)
+    expect(ram.getAttribute('value')).toBe(String(4 * GiB))
+    expect(ram.getAttribute('max')).toBe(String(16 * GiB))
+    expect(disk.getAttribute('value')).toBe(String(200 * GiB))
+    expect(disk.getAttribute('max')).toBe(String(512 * GiB))
+  })
+
+  it('does not invent capacity readings for missing or invalid data', async () => {
+    const incomplete = { ...hardware, fixedDiskBytes: null, freeDiskBytes: null, freeRamBytes: 20 * GiB }
+    render(<HardwarePanel readHardware={async () => incomplete} readRuntime={async () => runtime} t={t} />)
+    await screen.findByText('Test Xeon')
+    expect(screen.queryByLabelText(localEn.hardwareDisk)).toBeNull()
+    expect(screen.queryByLabelText(localEn.hardwareRam)).toBeNull()
+    expect(screen.getByText('42 tok/s')).toBeTruthy()
+  })
+
   it('keeps hardware available when runtime evidence fails', async () => {
     render(<HardwarePanel readHardware={async () => hardware} readRuntime={async () => {
       throw new Error('offline')
