@@ -3,6 +3,21 @@ import { createAssistantMessage, createUserMessage } from '@phoenix-ai/dsh-llm'
 import { tokenInputInventory } from '../src/token-audit.ts'
 
 describe('privacy-safe token input audit', () => {
+  it('separates model content from duplicated runtime snapshot provenance', () => {
+    const text = 'Private observation '.repeat(1000)
+    const snapshot = createUserMessage({
+      content: [{ type: 'text', text }],
+      source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt',
+        form: 'snapshot', sections: [{ name: 'hardness:reality-context', text }] },
+    })
+    const inventory = tokenInputInventory('Full authored intelligence', [], [snapshot])
+    expect(inventory.modelHistoryChars).toBe(JSON.stringify({ role: snapshot.role, content: snapshot.content }).length)
+    expect(inventory.modelRuntimeContextChars).toBe(inventory.modelHistoryChars)
+    expect(inventory.historyMetadataChars).toBeGreaterThanOrEqual(text.length)
+    expect(inventory.approximateModelInputTokens).toBeLessThan(inventory.approximateInputTokens)
+    expect(JSON.stringify(inventory)).not.toContain('Private observation')
+  })
+
   it('attributes system, schemas, history and runtime memory without exposing private text', () => {
     const secret = 'private-clinical-token-example'
     const messages = [
