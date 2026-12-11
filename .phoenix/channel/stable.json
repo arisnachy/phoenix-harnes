@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "1babf4f9b09922f80ffd486be94eb609e90f31d8",
-  "publishedAt": "2026-12-11T00:37:02Z",
+  "sourceCommit": "da3d7ab6dade306d37f48a2dc5efa127f56b1799",
+  "publishedAt": "2026-12-11T08:39:36Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "da3d7ab6dade306d37f48a2dc5efa127f56b1799",
+      "publishedAt": "2026-12-11T08:39:36Z",
+      "summary": "fix(local): isolate cosmetic title generation from resident inference (#2633)",
+      "prNumber": 2633,
+      "changes": [
+        "fix(local): isolate cosmetic title generation from resident inference (#2633)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "1babf4f9b09922f80ffd486be94eb609e90f31d8",
       "publishedAt": "2026-12-11T00:37:02Z",
