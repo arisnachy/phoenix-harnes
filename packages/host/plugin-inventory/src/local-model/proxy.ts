@@ -382,21 +382,31 @@ async function forward(
     let nativeModel = selected
     const configuredThinking = manager.snapshot().thinking
     const preflightThinking = configuredThinking === undefined ? false : configuredThinking
+    const adaptiveNative = request.headers['x-phoenix-local-adaptive-output'] === '1'
     const buildNative = (model: LocalModelCatalogEntry, thinking: LocalThinking) => toNativeOllamaChat(
       body, model, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
       Number(request.headers['x-phoenix-local-required-context'] ?? 0),
-      request.headers['x-phoenix-local-adaptive-output'] === '1')
+      adaptiveNative)
     if (nativeRoute && manager.negotiateOllamaContext !== undefined) {
       const latest = manager.selectedModelMetadata?.()
       if (latest?.id === selected.id && latest.backend === 'ollama') nativeModel = latest
       try {
-        buildNative(nativeModel, preflightThinking)
+        const native = buildNative(nativeModel, preflightThinking)
+        // The automatic-output adapter delegates admission to this Host.
+        // Prove any necessary cold allocation or growth before forwarding.
+        if (adaptiveNative && nativeModel.recoveryContextWindow !== undefined
+          && (nativeModel.residentContextWindow ?? 0) < native.requiredContext) {
+          throw new NativeOllamaChatError('El turno requiere verificar la residencia del contexto nativo.',
+            413, 'local_context_exceeded', Math.max(4096, native.requiredContext))
+        }
       } catch (error) {
         if (!(error instanceof NativeOllamaChatError) || error.code !== 'local_context_exceeded'
           || error.requiredContext === undefined || nativeModel.nativeContextWindow === undefined) throw error
         const required = error.requiredContext
         const ceiling = Math.min(nativeModel.nativeContextWindow, nativeModel.recoveryContextWindow ?? nativeModel.nativeContextWindow)
-        if (required > ceiling || required <= nativeModel.contextWindow) throw error
+        const needsResidency = adaptiveNative && nativeModel.recoveryContextWindow !== undefined
+          && (nativeModel.residentContextWindow ?? 0) < required
+        if (required > ceiling || (required <= nativeModel.contextWindow && !needsResidency)) throw error
         const outcome = await manager.negotiateOllamaContext(selected.id, required, clientClosed.signal)
         clientClosed.signal.throwIfAborted()
         if (manager.snapshot().selectedModelId !== selected.id) {

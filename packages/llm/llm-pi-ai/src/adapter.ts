@@ -627,6 +627,11 @@ export class PiAiAdapter extends LlmAdapter {
       }
       let localNegotiation: PhoenixLocalModelMetadata['contextNegotiation']
       const canNegotiate = localCompletions && localModel != null && this.config.negotiateLocalContext !== undefined
+      // The native Ollama Host can measure the final serialized request and
+      // verify residency. For automatic output, do not turn the adapter's
+      // conservative character estimate into a second mandatory allocation.
+      // Legacy local routes and explicit output reservations keep their checks.
+      const hostOwnsAdmission = adaptiveOutput && canNegotiate && localModel?.recoveryContextWindow !== undefined
       // A representative benchmark is a quality hint, not a hard per-turn
       // requirement. Reserve the actual output budget used on the wire.
       const workingOutput = localCompletions
@@ -636,7 +641,7 @@ export class PiAiAdapter extends LlmAdapter {
       const workingMinimum = estimatedMinimum === undefined ? undefined
         : fitted.estimatedTokens <= fitted.inputBudgetTokens
           ? Math.min(estimatedMinimum, model.contextWindow) : estimatedMinimum
-      if (localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
+      if (!hostOwnsAdmission && localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
         const ceiling = localModel.recoveryContextWindow ?? 65_536
         // Admit the intact request, or surface a concrete capacity error.
         // A smaller projected prompt is not a valid fallback for local parity.
@@ -667,7 +672,7 @@ export class PiAiAdapter extends LlmAdapter {
       // Cloud token estimates are advisory, not a provider rejection.
       // Retain request fitting and the actual provider's context error/recovery
       // path; never reject a cloud request solely on this character heuristic.
-      if (options.provider === 'phoenix-local' && (fitted.estimatedTokens > fitted.inputBudgetTokens
+      if (!hostOwnsAdmission && options.provider === 'phoenix-local' && (fitted.estimatedTokens > fitted.inputBudgetTokens
         || (canNegotiate && workingMinimum !== undefined && workingMinimum > model.contextWindow))) {
         // Report aggregate request sizes only: useful for diagnosing residual
         // harness bloat without logging private instructions or tool contents.
@@ -786,7 +791,7 @@ export class PiAiAdapter extends LlmAdapter {
           ...localModel == null ? {} : { 'x-phoenix-local-model-id': localModel.selectedModelId },
           ...(localCompletions ? { 'x-phoenix-local-prefill-stream': '1' } : {}),
           ...(adaptiveOutput ? { 'x-phoenix-local-adaptive-output': '1' } : {}),
-          ...(localCompletions && workingMinimum !== undefined && workingMinimum <= model.contextWindow
+          ...(!hostOwnsAdmission && localCompletions && workingMinimum !== undefined && workingMinimum <= model.contextWindow
             ? { 'x-phoenix-local-required-context': String(workingMinimum) } : {}),
           // Only Phoenix Local gets one native Ollama length continuation.
           // Keep explicit short caps (e.g. 64 tokens) authoritative; agent
