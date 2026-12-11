@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -69,6 +69,53 @@ afterEach(async () => {
 })
 
 describe('Phoenix Local proxy metadata and model fencing', () => {
+  it('routes explicitly qualified Hearth chat without starting Ollama or changing the request', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'phoenix-hearth-proxy-'))
+    const config = join(root, 'hearth-live.json')
+    const model = getLocalModel(QWEN_ID)
+    if (model?.backend !== 'ollama') throw new Error('Expected Ollama fixture')
+    const key = 'a'.repeat(64)
+    const requests: unknown[] = []
+    const backend = await serve((incoming, response) => {
+      expect(incoming.headers.authorization).toBe('Bearer ' + key)
+      if (incoming.url === '/health') {
+        response.end(JSON.stringify({ schema: 1, ready: true, modelTag: model.ollamaModel, context: 8192, prefixTokens: 6000 }))
+        return
+      }
+      void (async () => {
+        const chunks: Buffer[] = []
+        for await (const chunk of incoming as AsyncIterable<Buffer>) chunks.push(chunk)
+        requests.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown)
+        response.writeHead(200, { 'content-type': 'text/event-stream', 'x-phoenix-local-backend': 'hearth-native' })
+        response.end('data: [DONE]\\n\\n')
+      })()
+    })
+    await writeFile(config, JSON.stringify({ schema: 1, port: port(backend), key, modelTag: model.ollamaModel, context: 8192 }))
+    vi.stubEnv('PHOENIX_LOCAL_HEARTH_CONFIG', config)
+    const startOllama = vi.fn(async () => 'http://127.0.0.1:9/v1')
+    const manager = runtimeManager(QWEN_ID, startOllama)
+    try {
+      const proxy = await startProxy(manager)
+      const base = 'http://127.0.0.1:' + String(port(proxy)) + '/v1'
+      const headers = { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION, [PHOENIX_LOCAL_MODEL_HEADER]: QWEN_ID,
+        'content-type': 'application/json' }
+      const metadata = await fetch(base + PHOENIX_LOCAL_METADATA_PATH, { headers })
+      expect(metadata.status).toBe(200)
+      await expect(metadata.json()).resolves.toMatchObject({ backend: 'hearth-native', contextWindow: 8192, selectedModelId: QWEN_ID })
+      const wire = { model: 'phoenix-local', messages: [{ role: 'system', content: 'complete instructions' },
+        { role: 'user', content: 'hello' }], stream: true }
+      const result = await fetch(base + '/chat/completions', { method: 'POST', headers, body: JSON.stringify(wire) })
+      expect(result.status).toBe(200)
+      expect(result.headers.get('x-phoenix-local-backend')).toBe('hearth-native')
+      await result.text()
+      expect(requests).toEqual([wire])
+      expect(startOllama).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('continues an encrypted document checkpoint through a new proxy instance', async () => {
     const text = 'BEGIN\n' + 'a'.repeat(5_000) + '\nMIDDLE\n' + 'b'.repeat(5_000) + '\nEND'
     const root = await mkdtemp(join(tmpdir(), 'phoenix-checkpoint-http-'))
