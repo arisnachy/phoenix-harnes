@@ -68,6 +68,14 @@ Binance is an optional, on-demand connector. Keep it dormant unless the user's t
 - For strategy review, show equity/PnL, drawdown, trade count, win rate when defined, profit factor when defined, positions, and relevant candle context rather than dumping raw JSON.
 </phoenix_binance_trading_protocol>`
 
+/** Permanent capability entry and safety boundary; the complete manual is retrieved on demand. */
+export const BINANCE_TRADING_ENTRY_POLICY = [
+  'Binance is an optional capability. Keep it dormant unless the current task genuinely requires Binance or crypto trading workflows. Do not call tools for ordinary conversation.',
+  'When a task requires a Binance trading workflow, discover and read binance_trading_protocol before acting; it returns the complete canonical operating manual unchanged. If unavailable, do not improvise a trading procedure.',
+  'Distinguish PAPER virtual fills, Spot TESTNET fake funds, CLOUD PAPER and REAL funds. Confirm the intended mode before activation; never switch modes implicitly.',
+  'REAL activation and fund-moving actions require explicit user authorization and every Host/provider approval and confirmation. Never bypass scopes, ask for production keys in chat, promise profits, or invent prices, fills or receipts.',
+].join('\n')
+
 /**
  * Install Binance trading policy only in model-facing scopes.
  * @param systemPrompt - Canonical system-prompt registrar.
@@ -77,6 +85,6 @@ export function installBinanceTradingProtocol(systemPrompt: HardnessPromptRegist
   return systemPrompt.section({
     name: 'hardness:binance-trading-protocol',
     order: 158,
-    text: BINANCE_TRADING_PROTOCOL,
+    text: BINANCE_TRADING_ENTRY_POLICY,
   })
 }
