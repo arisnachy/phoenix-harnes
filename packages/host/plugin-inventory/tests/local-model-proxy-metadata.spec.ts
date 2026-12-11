@@ -369,8 +369,38 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       body: JSON.stringify({ model: 'phoenix-local', messages: [{ role: 'user', content: 'hello' }] }),
     })
     expect(response.status).toBe(413)
-    await expect(response.json()).resolves.toMatchObject({ error: { type: 'local_context_exceeded' } })
+    await expect(response.json()).resolves.toMatchObject({ error: {
+      type: 'local_context_exceeded',
+      message: expect.stringContaining('context-recovery-memory-pressure'),
+    } })
     expect(negotiate).toHaveBeenCalledExactlyOnceWith(QWEN_ID, 74583, expect.any(AbortSignal))
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes a configured context ceiling from native model capacity', async () => {
+    const model = getLocalModel(QWEN_ID)
+    if (model?.backend !== 'ollama') throw new Error('Missing fixture')
+    const start = vi.fn(async () => 'http://127.0.0.1:9/v1')
+    const manager = runtimeManager(QWEN_ID, start)
+    manager.selectedModelMetadata = () => ({ ...model, contextWindow: 53248,
+      nativeContextWindow: 131072, recoveryContextWindow: 65536 })
+    const negotiate = vi.fn<NonNullable<LocalModelRuntimeManager['negotiateOllamaContext']>>(async (_id, required) => ({
+      status: 'blocked', reason: 'outside-context-ceiling', requested: required,
+      freeRamBytes: 2 * 1024 ** 3, phase: 'running', mode: 'always-on', linked: true,
+    }))
+    manager.negotiateOllamaContext = negotiate
+    const proxy = await startProxy(manager)
+    const response = await fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST', headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION,
+        [PHOENIX_LOCAL_MODEL_HEADER]: QWEN_ID, 'x-phoenix-local-required-context': '76969' },
+      body: JSON.stringify({ model: 'phoenix-local', messages: [{ role: 'user', content: 'hola' }] }),
+    })
+    expect(response.status).toBe(413)
+    await expect(response.json()).resolves.toMatchObject({ error: {
+      type: 'local_context_exceeded',
+      message: expect.stringContaining('máximo configurado es 65536'),
+    } })
+    expect(negotiate).not.toHaveBeenCalled()
     expect(start).not.toHaveBeenCalled()
   })
 

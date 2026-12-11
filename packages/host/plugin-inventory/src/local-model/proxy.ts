@@ -409,7 +409,16 @@ async function forward(
         const ceiling = Math.min(nativeModel.nativeContextWindow, nativeModel.recoveryContextWindow ?? nativeModel.nativeContextWindow)
         const needsResidency = adaptiveNative && nativeModel.recoveryContextWindow !== undefined
           && (nativeModel.residentContextWindow ?? 0) < required
-        if (required > ceiling || (required <= nativeModel.contextWindow && !needsResidency)) throw error
+        if (required > ceiling) {
+          const configuredCeiling = ceiling < nativeModel.nativeContextWindow
+          throw new NativeOllamaChatError(
+            `Phoenix Local: el turno requiere aproximadamente ${required} tokens; el máximo ${configuredCeiling ? 'configurado' : 'nativo'} es ${ceiling}. `
+            + (configuredCeiling ? 'Selecciona contexto automático si deseas permitir crecimiento según los recursos reales.'
+              : 'El modelo seleccionado no admite esa ventana completa.'),
+            413, 'local_context_exceeded', required,
+          )
+        }
+        if (required <= nativeModel.contextWindow && !needsResidency) throw error
         const outcome = await manager.negotiateOllamaContext(selected.id, required, clientClosed.signal)
         clientClosed.signal.throwIfAborted()
         if (manager.snapshot().selectedModelId !== selected.id) {
@@ -417,7 +426,23 @@ async function forward(
         }
         const expanded = manager.selectedModelMetadata?.()
         if (outcome?.status !== 'confirmed' || expanded?.backend !== 'ollama' || expanded.id !== selected.id
-          || expanded.contextWindow < required || (expanded.residentContextWindow ?? 0) < required) throw error
+          || expanded.contextWindow < required || (expanded.residentContextWindow ?? 0) < required) {
+          const reason = outcome?.status === 'blocked' ? outcome.reason : 'allocation-unverified'
+          const memory = outcome === undefined ? '' : ` RAM libre al negociar: ${(outcome.freeRamBytes / 1024 ** 3).toFixed(2)} GiB.`
+          const resident = expanded?.backend === 'ollama' && expanded.id === selected.id
+            ? expanded.residentContextWindow ?? 0 : nativeModel.residentContextWindow ?? 0
+          const guidance = reason === 'context-recovery-memory-pressure' || reason === 'context-recovery-admission'
+            ? ' La ampliación no superó la protección de memoria física; libera RAM o utiliza una configuración compatible de menor consumo.'
+            : reason === 'outside-context-ceiling' ? ' La solicitud supera el máximo de recuperación vigente.'
+              : reason === 'resident-below-request' || reason === 'allocation-unverified'
+                ? ' Ollama no confirmó una ventana residente suficiente.' : ' El motor no pudo completar la negociación.'
+          throw new NativeOllamaChatError(
+            `Phoenix Local: se requieren aproximadamente ${required} tokens; contexto residente verificado: ${resident}. `
+            + `Ampliación no confirmada (${reason}).` + memory + guidance
+            + ' Se conserva la solicitud original sin recortar instrucciones ni cambiar de modelo.',
+            413, 'local_context_exceeded', required,
+          )
+        }
         nativeModel = expanded
         buildNative(nativeModel, preflightThinking)
       }
