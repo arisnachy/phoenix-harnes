@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "4a390d9bbab38adc15a21e1c35f699b934409a16",
-  "publishedAt": "2026-12-10T23:43:03Z",
+  "sourceCommit": "93318a8a8c6e8c8417ae7fc14f9c2dd02a1b2bca",
+  "publishedAt": "2026-12-11T00:15:10Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,17 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "93318a8a8c6e8c8417ae7fc14f9c2dd02a1b2bca",
+      "publishedAt": "2026-12-11T00:15:10Z",
+      "summary": "Merge pull request #2631 from arisnachy/promotion/main-8360f31f190800158fd17d2e5cbf8519e9185703",
+      "prNumber": 2631,
+      "changes": [
+        "fix(ollama): preserve resident KV and deterministic native tool catalog (#2626)",
+        "fix(local): remove startup benchmark delays and retain live Ollama residency (#2628)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "4a390d9bbab38adc15a21e1c35f699b934409a16",
       "publishedAt": "2026-12-10T23:43:03Z",
