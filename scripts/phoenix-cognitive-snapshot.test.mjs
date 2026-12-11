@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { replayRequest, measureChat, qualify, verifyRuntimeContext, snapshotIdentity } from './phoenix-cognitive-snapshot.mjs'
+import { replayRequest, measureChat, qualify, verifyRuntimeContext, snapshotIdentity, commonTokenPrefix, qualifyDifferentTurn } from './phoenix-cognitive-snapshot.mjs'
 
 const original = { model: 'bonsai-2:4b', stream: true, max_tokens: 2048,
   messages: [{ role: 'system', content: 'Complete PHOENIX cognition.' }, { role: 'user', content: 'Hola' }],
@@ -68,4 +68,17 @@ test('composite cache identity changes with every incompatible artifact, runtime
   }
   assert.notEqual(snapshotIdentity(identity, { ...rendered, tokenSha256: 'tokens-b' }), base)
   assert.notEqual(snapshotIdentity(identity, { ...rendered, promptSha256: 'template-b' }), base)
+})
+
+test('different real turns must share a long native prefix and preserve the cold second-turn result', () => {
+  assert.equal(commonTokenPrefix([1, 2, 3, 5], [1, 2, 3, 6]), 3)
+  assert.equal(commonTokenPrefix([1, 2], [1, 2, 3]), 2)
+  assert.equal(commonTokenPrefix([1], [2]), 0)
+  const cold = measureChat(response(), 120100, 77000, 98304)
+  const warm = measureChat(response(76898), 600, 77000, 98304)
+  assert.equal(qualifyDifferentTurn(cold, warm, 76900).passed, true)
+  assert.equal(qualifyDifferentTurn(cold, warm, 50000).passed, false)
+  assert.equal(qualifyDifferentTurn(cold, measureChat(response(50000), 600, 77000, 98304), 50001).passed, false)
+  assert.equal(qualifyDifferentTurn(cold, measureChat(response(0), 120100, 77000, 98304), 76900).passed, false)
+  assert.equal(qualifyDifferentTurn(cold, measureChat(response(76898, 'Different'), 600, 77000, 98304), 76900).passed, false)
 })
