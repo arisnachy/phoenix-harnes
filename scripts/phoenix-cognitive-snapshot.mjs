@@ -13,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { resolveLocalArtifact, artifactIdentity, estimateKv } from './phoenix-local-artifact.mjs'
 import { preparePersistentPrefix } from './phoenix-cognitive-aot.mjs'
+import { compileKnownBlocks } from './phoenix-cognitive-authored-variants.mjs'
 
 const run = promisify(execFile)
 const sha = value => createHash('sha256').update(value).digest('hex')
@@ -204,7 +205,8 @@ async function main() {
   let captured
   try { captured = JSON.parse(await readFile(capture, 'utf8')) }
   catch { throw new Error('Cannot read valid captured request JSON') }
-  const input = replayRequest(captured)
+  const originalInput = replayRequest(captured)
+  let input = originalInput
   const persistentAot = process.env.PHOENIX_COGNITIVE_AOT === '1'
   let nextInput
   if (nextCaptureArg !== undefined) {
@@ -215,6 +217,16 @@ async function main() {
     if (JSON.stringify(nextInput) === JSON.stringify(input)) throw new Error('Second request must differ from the first')
   }
   if (persistentAot && nextInput === undefined) throw new Error('AOT requires two real captures from the same authorized local scope')
+  let compaction
+  if (process.env.PHOENIX_COGNITIVE_COMPILE === '1') {
+    if (!persistentAot || nextInput === undefined) throw new Error('Compaction is available only in the explicit AOT lab')
+    const a = compileKnownBlocks(input), b = compileKnownBlocks(nextInput)
+    if (!a.applied.length || JSON.stringify(a.applied) !== JSON.stringify(b.applied)) throw new Error('No consistent exact authored compaction candidate found')
+    compaction = { originalInput, originalNext: nextInput, applied: a.applied,
+      originalChars: b.originalChars, candidateChars: b.candidateChars }
+    input = a.request
+    nextInput = b.request
+  }
   const versionResult = await run(exe, ['--version'], { timeout: 15000, maxBuffer: 1024 * 1024 })
   const version = (versionResult.stdout + versionResult.stderr).trim()
   const helpResult = await run(exe, ['--help'], { timeout: 15000, maxBuffer: 4 * 1024 ** 2 })
@@ -316,7 +328,7 @@ async function main() {
       // change the selected live PHOENIX backend or execute captured tools.
       const { requestSha256: _requestSha256, ...runtimeIdentity } = identity
       const result = await preparePersistentPrefix({ slotDir, runtimeIdentity,
-        start, stop, template, chat, input, nextInput,
+        start, stop, template, chat, input, nextInput, compaction,
         call: (server, route, payload) => api(server.port, key, route, payload, deadline()),
         hashFile: fileSha,
         verifyArtifacts: async () => {
