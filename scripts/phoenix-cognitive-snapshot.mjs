@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
+import { resolveLocalArtifact, artifactIdentity, estimateKv } from './phoenix-local-artifact.mjs'
 
 const run = promisify(execFile)
 const sha = value => createHash('sha256').update(value).digest('hex')
@@ -143,17 +144,25 @@ async function main() {
   const [exeArg, modelArg, captureArg, stateArg, contextArg, kv = 'f16',
     batchArg = '256', microArg = '128', threadArg = '8', gpuArg = '0'] = process.argv.slice(2)
   if (!exeArg || !modelArg || !captureArg || !stateArg || !contextArg) {
-    throw new Error('Usage: node scripts/phoenix-cognitive-snapshot.mjs <llama-server> <GGUF> <request.json> <private-local-state-dir> <model-specific-context> [f16|q8_0|q4_0] [batch] [ubatch] [threads] [gpu-layers]')
+    throw new Error('Usage: node scripts/phoenix-cognitive-snapshot.mjs <llama-server> <GGUF|ollama:model:tag> <request.json> <private-local-state-dir> <model-specific-context> [f16|q8_0|q4_0] [batch] [ubatch] [threads] [gpu-layers]')
   }
   const [context, batch, micro, threads, gpu] = [contextArg, batchArg, microArg, threadArg, gpuArg].map(Number)
   if (!positive(context) || context < 128 || context > 1048576 || !positive(batch)
     || !positive(micro) || micro > batch || !positive(threads) || !Number.isSafeInteger(gpu) || gpu < 0
     || !['f16', 'q8_0', 'q4_0'].includes(kv)) throw new Error('Invalid explicit lab configuration')
 
-  const [exe, model, capture] = await Promise.all([exeArg, modelArg, captureArg].map(p => realpath(resolve(p))))
-  // Split weights need a complete artifact manifest. Until that is supported,
-  // refuse them rather than incorrectly binding only the first shard.
-  if (/-\d{5}-of-\d{5}\.gguf$/iu.test(model)) throw new Error('Split GGUF requires a complete shard manifest; native backend remains available')
+  const [exe, artifact, capture] = await Promise.all([
+    realpath(resolve(exeArg)), resolveLocalArtifact(modelArg), realpath(resolve(captureArg)),
+  ])
+  const model = artifact.path
+  const arch = artifact.metadata.values['general.architecture']
+  const declaredNative = artifact.metadata.values[arch + '.context_length']
+  if (positive(declaredNative) && context > declaredNative) throw new Error('Requested context exceeds GGUF native context')
+  // Explicitly report that Ollama overlays may differ from native Jinja.
+  // A lab replay is not permission to migrate a model's original behavior.
+  if (artifact.templateOrParameterOverlay) console.log(JSON.stringify({
+    phase: 'compatibility-notice', originalBackendParity: 'unverified-ollama-template-or-parameters',
+  }))
   if ((await stat(capture)).size > 16 * 1024 ** 2) throw new Error('Capture exceeds local lab limit')
   let captured
   try { captured = JSON.parse(await readFile(capture, 'utf8')) }
@@ -168,7 +177,8 @@ async function main() {
   }
 
   // No copies of model weights are made. File hashes are independent of names.
-  const identity = { modelSha256: await fileSha(model), executableSha256: await fileSha(exe),
+  const identity = { artifacts: await artifactIdentity(artifact), sourceManifestSha256: artifact.manifestSha256 ?? null,
+    architecture: arch, executableSha256: await fileSha(exe),
     versionSha256: sha(version), context, kv, batch, micro, threads, gpu, flashAttention: kv === 'f16' ? 'auto' : 'on',
     requestSha256: sha(JSON.stringify(input)) }
   const root = resolve(stateArg)
@@ -255,7 +265,10 @@ async function main() {
     const first = await start()
     const expected = await template(first)
     console.log(JSON.stringify({ phase: 'cold-prefill', templateTokens: expected.count, nativeContext: expected.nativeContext,
-      actualContext: expected.actualContext, startupMs: first.startupMs }))
+      actualContext: expected.actualContext, startupMs: first.startupMs,
+      architecture: arch, weightsBytes: identity.artifacts.reduce((sum, item) => sum + item.sizeBytes, 0),
+      allocatedAttentionEstimate: estimateKv(artifact.metadata, context, kv) ?? null,
+      promptAttentionEstimate: estimateKv(artifact.metadata, expected.count, kv) ?? null }))
     const cold = await chat(first, expected)
     console.log(JSON.stringify({ phase: 'cold-completed', ...cold }))
     if (cold.cached > 1) throw new Error('Cold reference unexpectedly reused a prefix')
@@ -277,7 +290,7 @@ async function main() {
     if (JSON.stringify(persisted.identity) !== JSON.stringify(identity)
       || JSON.stringify(nextTemplate) !== JSON.stringify(persisted.expected)
       || await fileSha(exe) !== identity.executableSha256
-      || await fileSha(model) !== identity.modelSha256
+      || JSON.stringify(await artifactIdentity(await resolveLocalArtifact(modelArg))) !== JSON.stringify(identity.artifacts)
       || await fileSha(snapshotPath) !== persisted.snapshotSha256
       || (await stat(snapshotPath)).size !== persisted.savedBytes) throw new Error('Snapshot identity or integrity mismatch')
     const restoreStart = performance.now()
