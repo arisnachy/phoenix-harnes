@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { replayRequest, measureChat, qualify } from './phoenix-cognitive-snapshot.mjs'
+import { replayRequest, measureChat, qualify, verifyRuntimeContext } from './phoenix-cognitive-snapshot.mjs'
 
 const original = { model: 'bonsai-2:4b', stream: true, max_tokens: 2048,
   messages: [{ role: 'system', content: 'Complete PHOENIX cognition.' }, { role: 'user', content: 'Hola' }],
@@ -15,6 +15,21 @@ test('keeps actual input messages and tool definitions intact', () => {
   assert.equal(replay.cache_prompt, true)
   assert.equal(JSON.stringify(original), snapshot)
   assert.throws(() => replayRequest({ messages: [{ role: 'user', content: 'Hola' }] }), /system instructions/)
+})
+
+test('native capability evidence works independently of model family or context size', () => {
+  for (const context of [2048, 32768, 131072, 262144]) {
+    const props = { total_slots: 1, default_generation_settings: { n_ctx: context } }
+    const models = { data: [{ id: 'phoenix-local', meta: { n_ctx_train: context } }] }
+    assert.deepEqual(verifyRuntimeContext(props, models, context), {
+      nativeContext: context, actualContext: context, modelAlias: 'phoenix-local',
+    })
+    assert.throws(() => verifyRuntimeContext(props, models, context * 2), /unverified/)
+    assert.throws(() => verifyRuntimeContext(props, { data: [{ id: 'other', meta: { n_ctx_train: context } }] }, context), /unverified/)
+    assert.throws(() => verifyRuntimeContext(props, { data: [{ id: 'phoenix-local', meta: { n_ctx_train: context / 2 } }] }, context), /unverified/)
+    assert.throws(() => verifyRuntimeContext({ ...props, total_slots: 2 }, models, context), /unverified/)
+    assert.throws(() => verifyRuntimeContext(props, { data: [{ id: 'phoenix-local' }] }, context), /unverified/)
+  }
 })
 
 const response = (cached = 0, content = 'Hola', overrides = {}) => ({
