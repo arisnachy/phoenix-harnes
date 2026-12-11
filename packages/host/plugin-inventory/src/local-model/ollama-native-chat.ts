@@ -236,9 +236,16 @@ export function toNativeOllamaChat(
   thinking: LocalThinking = false,
   harnessMinimum = 0,
   adaptiveOutput = false,
+  nativeMaxExperiment = false,
 ): NativeBridgeRequest {
   if (raw === undefined || model.backend !== 'ollama') {
     throw new NativeOllamaChatError('Modelo local incompatible.', 400, 'invalid_model')
+  }
+  // An explicit host-side experiment delegates allocation to Ollama, without
+  // claiming that the native maximum is physically resident.
+  if (nativeMaxExperiment && model.nativeContextWindow !== undefined
+    && Number.isSafeInteger(model.nativeContextWindow) && model.nativeContextWindow >= 4096) {
+    model = { ...model, contextWindow: model.nativeContextWindow }
   }
   let decoded: unknown
   try { decoded = JSON.parse(Buffer.from(raw).toString('utf8')) as unknown } catch {
@@ -379,7 +386,10 @@ export function toNativeOllamaChat(
       413, 'local_context_exceeded', requiredTokens,
     )
   }
-  const resourcePlan = planLocalOllamaResources(model, requiredTokens, freemem(), totalmem())
+  const resourcePlan = nativeMaxExperiment && model.nativeContextWindow !== undefined
+    && Number.isSafeInteger(model.nativeContextWindow) && model.nativeContextWindow >= 4096
+    ? { contextTokens: model.nativeContextWindow, keepAlive: '1m' }
+    : planLocalOllamaResources(model, requiredTokens, freemem(), totalmem())
   // Automatic generation uses the remaining admitted physical context, not
   // the provisional reply reserve. EOS still ends short replies naturally.
   // Explicit client caps keep their existing meaning.
