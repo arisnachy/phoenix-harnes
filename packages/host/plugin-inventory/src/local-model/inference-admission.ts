@@ -11,6 +11,8 @@ export interface LocalInferenceProfile {
 export interface InferenceAdmissionRequest {
   readonly profile: LocalInferenceProfile
   readonly signal: AbortSignal
+  /** Sanitized operation kind, never prompt content or a session identifier. */
+  readonly purpose?: 'chat' | 'prewarm' | 'context-negotiation' | 'document' | 'benchmark' | 'other'
   /** Optional tighter limit; the admission-wide queue timeout remains the maximum. */
   readonly timeoutMs?: number
 }
@@ -96,6 +98,7 @@ export class InferenceAdmission {
   readonly #reserveFraction: number
   readonly #sampleMemory: () => InferenceAdmissionMemory
   readonly #queue: Waiter[] = []
+  readonly #holders = new Set<{ purpose: NonNullable<InferenceAdmissionRequest['purpose']>; startedAt: number }>()
   #activeCount = 0
   #reservedBytes = 0
   #batchMemory: MemorySnapshot | undefined
@@ -110,6 +113,15 @@ export class InferenceAdmission {
       throw new RangeError('reserveFraction must be finite and in [0, 1)')
     }
     this.#sampleMemory = options.sampleMemory ?? (() => ({ freeBytes: freemem(), totalBytes: totalmem() }))
+  }
+
+  /** Read-only queue evidence; does not start, cancel or release any work.
+   * @returns Counts and sanitized active-operation ages.
+   */
+  snapshot(): { active: number; waiting: number; queueTimeoutMs: number; holders: { purpose: string; ageMs: number }[] } {
+    const now = performance.now()
+    return { active: this.#activeCount, waiting: this.#queue.length, queueTimeoutMs: this.#queueTimeoutMs,
+      holders: [...this.#holders].map(holder => ({ purpose: holder.purpose, ageMs: Math.max(0, Math.round(now - holder.startedAt)) })) }
   }
 
   /** Queue an inference request and resolve when its reservation becomes active.
@@ -212,11 +224,14 @@ export class InferenceAdmission {
       this.#cleanup(waiter)
       this.#activeCount += 1
       this.#reservedBytes += reservationBytes
+      const holder = { purpose: waiter.request.purpose ?? 'other', startedAt: performance.now() }
+      this.#holders.add(holder)
       let released = false
       waiter.resolve({
         release: () => {
           if (released) return
           released = true
+          this.#holders.delete(holder)
           this.#activeCount -= 1
           this.#reservedBytes -= reservationBytes
           if (this.#activeCount === 0) this.#batchMemory = undefined
