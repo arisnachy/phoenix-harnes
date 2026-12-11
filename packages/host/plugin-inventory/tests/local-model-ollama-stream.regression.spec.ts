@@ -17,6 +17,10 @@ function port(server: Server): number {
 
 async function serve(handler: (request: IncomingMessage, response: ServerResponse) => void | Promise<void>): Promise<Server> {
   const server = createServer((request, response) => {
+    if (request.url === '/api/ps') {
+      response.end('{"models":[]}')
+      return
+    }
     const result = handler(request, response)
     if (result !== undefined) {
       void result.catch((error: unknown) => { response.destroy(new Error('Test HTTP handler failed', { cause: error })) })
@@ -72,7 +76,7 @@ describe('Native Ollama loopback transport', () => {
     let received: unknown
     const server = await serve(async (request, response) => {
       received = await captureRequest(request)
-      await new Promise<void>(resolve => { setTimeout(resolve, 30) })
+      await new Promise<void>((resolve) => { setTimeout(resolve, 30) })
       response.writeHead(200, { 'content-type': 'application/x-ndjson' })
       response.write('{"message":{"content":"Hola"}}\n')
       response.end('{"done":true}\n')
@@ -82,6 +86,30 @@ describe('Native Ollama loopback transport', () => {
     expect(received).toEqual(JSON.parse(payload))
     expect(result.status).toBe(200)
     expect(await result.text()).toContain('"done":true')
+  })
+
+  it('keeps an opted-in Phoenix stream open during prefill without emitting model output', async () => {
+    const native = await serve(async (request, response) => {
+      await captureRequest(request)
+      await new Promise<void>((resolve) => { setTimeout(resolve, 100) })
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      response.write('{"message":{"content":"Hola"}}\n')
+      response.end('{"done":true,"done_reason":"stop"}\n')
+    })
+    const proxy = await startPhoenixLocalProxy(Promise.resolve(manager(
+      `http://127.0.0.1:${port(native)}/v1`,
+    )), { port: 0, ollamaDeadlineMs: 2000, ollamaPrefillCommentMs: 10 })
+    servers.push(proxy)
+    const response = await fetch(route(proxy), {
+      method: 'POST',
+      headers: { authorization: 'Bearer phoenix-local', 'content-type': 'application/json', 'x-phoenix-local-prefill-stream': '1' },
+      body: JSON.stringify({ model: 'phoenix-local', stream: true, messages: [{ role: 'user', content: 'Hola' }] }),
+    })
+    expect(response.status).toBe(200)
+    const body = await response.text()
+    expect(body).toMatch(/^: phoenix-local prefill\n\n/u)
+    expect(body).toContain('"content":"Hola"')
+    expect(body).toContain('data: [DONE]')
   })
 
   it('cancels a silent request and refuses non-loopback destinations', async () => {
@@ -787,16 +815,11 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
     })
   })
 
-  it('releases a timed-out inference lease and accepts the next complete request without restarting the daemon', async () => {
+  it.each([false, true])('releases a timed-out inference lease and accepts the next request (prefill=%s)', async (prefill) => {
     const model = explicitlyNonToolOllama()
     if (model.backend !== 'ollama') throw new Error('Expected Ollama model')
     const seen: Record<string, unknown>[] = []
     const ollama = await serve(async (request, response) => {
-      if (request.url === '/api/ps') {
-        response.writeHead(200, { 'content-type': 'application/json' })
-        response.end(JSON.stringify({ models: [] }))
-        return
-      }
       seen.push(await captureRequest(request))
       if (seen.length === 1) return
       response.writeHead(200, { 'content-type': 'application/x-ndjson' })
@@ -810,16 +833,16 @@ describe('Phoenix Local Ollama native chat compatibility', () => {
       active++
       return () => { active-- }
     }
-    const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0, ollamaDeadlineMs: 300 })
+    const proxy = await startPhoenixLocalProxy(Promise.resolve(runtime), { port: 0, ollamaDeadlineMs: 300, ollamaPrefillCommentMs: 10 })
     servers.push(proxy)
     const messages = [{ role: 'system', content: 'Complete cognitive instructions' }, { role: 'user', content: 'Hola' }]
     const send = () => fetch(route(proxy), {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+      method: 'POST', headers: { 'content-type': 'application/json', ...(prefill ? { 'x-phoenix-local-prefill-stream': '1' } : {}) },
       body: JSON.stringify({ model: 'phoenix-local', stream: true, max_tokens: 64, messages }),
     })
     const first = await send()
-    expect(first.status).toBe(504)
-    await first.text()
+    expect(first.status).toBe(prefill ? 200 : 504)
+    expect(await first.text()).toContain('phoenix_local_timeout')
     expect(active).toBe(0)
     const second = await send()
     expect(second.status).toBe(200)
