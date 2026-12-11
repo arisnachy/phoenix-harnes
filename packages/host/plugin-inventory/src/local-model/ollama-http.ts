@@ -18,6 +18,7 @@ export function requestOllamaChat(url: URL, headers: Headers, body: string | Uin
   }
   const outgoing = new Headers(headers)
   for (const name of ['content-length', 'transfer-encoding', 'host', 'connection', 'keep-alive', 'upgrade']) outgoing.delete(name)
+  if (headers.get('connection')?.toLowerCase() === 'close') outgoing.set('connection', 'close')
   outgoing.set('accept-encoding', 'identity')
   outgoing.set('content-length', String(typeof body === 'string' ? Buffer.byteLength(body) : body.byteLength))
   return new Promise((resolve, reject) => {
