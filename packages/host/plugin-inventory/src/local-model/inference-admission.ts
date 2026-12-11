@@ -193,13 +193,14 @@ export class InferenceAdmission {
       if (this.#activeCount === 0) this.#batchMemory = undefined
       return
     }
-    if (this.#activeCount === 0) this.#batchMemory = this.#sampleBatchMemory(this.#queue[0]?.request.nativeMaxExperiment === true)
-    const batchMemory = this.#batchMemory
-    if (!batchMemory) return
-
     while (this.#activeCount < this.#maxActive) {
       const waiter = this.#queue[0]
       if (waiter === undefined) break
+      // A rejected experimental waiter must never lend its lower floor to
+      // the next ordinary request. Re-sample at each new active batch.
+      if (this.#activeCount === 0) this.#batchMemory = this.#sampleBatchMemory(waiter.request.nativeMaxExperiment === true)
+      const batchMemory = this.#batchMemory
+      if (!batchMemory) return
       const reservationBytes = waiter.request.profile.reservationBytes
       if (!batchMemory.pressureSafe || reservationBytes > batchMemory.capacityBytes) {
         this.#queue.shift()
