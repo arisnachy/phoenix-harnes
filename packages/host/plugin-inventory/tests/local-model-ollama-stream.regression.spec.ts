@@ -121,6 +121,43 @@ describe('Native Ollama loopback transport', () => {
   })
 })
 
+describe('Cognitive prewarming evidence', () => {
+  it('preserves native tool framing and separates a one-token prefix probe from user-turn metrics', async () => {
+    const payloads: Record<string, unknown>[] = []
+    const native = await serve(async (request, response) => {
+      expect(request.headers['x-phoenix-local-cognitive-prewarm']).toBeUndefined()
+      const payload = await captureRequest(request)
+      payloads.push(payload)
+      const warm = payloads.length === 2
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      response.write(JSON.stringify({ message: { content: warm ? '{' : 'Hola' } }) + '\n')
+      response.end(JSON.stringify({ done: true, done_reason: warm ? 'length' : 'stop',
+        prompt_eval_count: warm ? 42 : 18, prompt_eval_cached_count: warm ? 100 : 12, eval_count: 1 }) + '\n')
+    })
+    const proxy = await startProxy(native, 2_000, explicitlyNonToolOllama())
+    const headers = { authorization: 'Bearer phoenix-local', 'content-type': 'application/json' }
+    const messages = [{ role: 'system', content: 'Complete original cognitive instructions.' },
+      { role: 'user', content: 'Hola' }]
+    const real = await fetch(route(proxy), { method: 'POST', headers,
+      body: JSON.stringify({ model: 'phoenix-local', messages, stream: true, max_tokens: 1 }) })
+    expect(await real.text()).toContain('Hola')
+    const probe = await fetch(route(proxy), { method: 'POST',
+      headers: { ...headers, 'x-phoenix-local-cognitive-prewarm': '1' },
+      body: JSON.stringify({ model: 'phoenix-local', messages, stream: true, max_tokens: 1,
+        tools: [{ type: 'function', function: { name: 'tool_search', description: 'Discover tools',
+          parameters: { type: 'object', properties: { query: { type: 'string' } }, additionalProperties: false } } }] }) })
+    expect(await probe.text()).toContain('data: [DONE]')
+    expect(payloads).toHaveLength(2)
+    expect(payloads[1]?.['format']).toBeDefined()
+    expect(JSON.stringify(payloads[1]?.['messages'])).toContain('Complete original cognitive instructions.')
+    const metadata = await fetch(`http://127.0.0.1:${port(proxy)}/v1/phoenix-local/metadata`, { headers })
+    const measured = await metadata.json() as { lastNativePass: Record<string, number>; lastCognitivePrewarm: Record<string, number> }
+    expect(measured.lastNativePass).toMatchObject({ inputTokens: 18, cachedPromptTokens: 12 })
+    expect(measured.lastCognitivePrewarm).toMatchObject({ inputTokens: 42, nativePasses: 1 })
+    expect(measured.lastCognitivePrewarm.cachedPromptTokens).toBeUndefined()
+  })
+})
+
 describe('Phoenix Local constrained tool schema eligibility', () => {
   it('accepts first-party tool_search, image_generation, skill_search and system_runtime_inspect schemas', () => {
     const tools = [
