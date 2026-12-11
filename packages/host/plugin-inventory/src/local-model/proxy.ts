@@ -15,7 +15,7 @@ import { LocalInferenceAdmissionError, localInferenceAdmission, type InferenceAd
   type InferenceAdmission } from './inference-admission.js'
 import { getStrataRuntimeStatus, runStrataBenchmark } from './strata-runtime.ts'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
-import { NativeOllamaChatError, nativePromptTokensPerChar, relayNativeOllamaChat, toNativeOllamaChat, getNativeLocalMetrics } from './ollama-native-chat.js'
+import { NativeOllamaChatError, nativePromptTokensPerChar, relayNativeOllamaChat, toNativeOllamaChat, getNativeLocalMetrics, getNativeLocalPrewarmMetrics } from './ollama-native-chat.js'
 
 /** Stable loopback port exposed to the normal Phoenix LLM provider. */
 export const PHOENIX_LOCAL_PROXY_PORT = 17_842
@@ -40,6 +40,7 @@ const OLLAMA_STREAM_IDLE_TIMEOUT_MS = 8 * 60_000
 /** Bound entire local requests, including non-streaming CPU inference. */
 const LOCAL_REQUEST_MAX_MS = 10 * 60_000
 const PREFILL_STREAM_HEADER = 'x-phoenix-local-prefill-stream'
+const COGNITIVE_PREWARM_HEADER = 'x-phoenix-local-cognitive-prewarm'
 const VIRTUAL_CHECKPOINT_HEADER = 'x-phoenix-local-checkpoint'
 const VIRTUAL_HISTORY_HEADER = 'x-phoenix-local-ephemeral-history'
 
@@ -75,6 +76,7 @@ function requestHeaders(request: IncomingMessage): Headers {
     if (value === undefined) continue
     if (name.toLowerCase() === 'host' || name.toLowerCase() === 'content-length'
       || name.toLowerCase() === PREFILL_STREAM_HEADER
+      || name.toLowerCase() === COGNITIVE_PREWARM_HEADER
       || name.toLowerCase() === 'x-phoenix-local-auto-continue'
       || name.toLowerCase() === 'x-phoenix-local-required-context'
       || name.toLowerCase() === VIRTUAL_HISTORY_HEADER
@@ -247,6 +249,7 @@ async function forward(
           ...(selected.residentVramBytes === undefined ? {} : { residentVramBytes: selected.residentVramBytes }),
           ...(selected.residentContextWindow === undefined ? {} : { residentContextWindow: selected.residentContextWindow }),
           lastNativePass: getNativeLocalMetrics(selected.ollamaModel),
+          lastCognitivePrewarm: getNativeLocalPrewarmMetrics(selected.ollamaModel),
         } : {}),
         nativeContextWindow: selected.nativeContextWindow,
         ...(selected.recoveryContextWindow === undefined ? {} : { recoveryContextWindow: selected.recoveryContextWindow }),
@@ -593,7 +596,10 @@ async function forward(
         JSON.stringify(nativeChat.payload), signal)
     markActivity()
     if (nativeChat !== undefined) {
-      const device = nativeChat.payload['options'] as { num_gpu?: unknown }
+      const device = nativeChat.payload['options'] as { num_gpu?: unknown; num_predict?: unknown }
+      const cognitivePrewarm = request.headers[COGNITIVE_PREWARM_HEADER] === '1'
+        && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION
+        && nativeChat.stream && device.num_predict === 1
       noteOllamaServerFailure(upstream.status, device)
       if (!response.headersSent) response.setHeader('x-phoenix-local-device-policy', device.num_gpu === 0 ? 'cpu-only' : 'backend-auto')
       const recovered = await recoverOllamaRunnerReset(upstream, nativeChat.payload, (payload) => {
@@ -617,7 +623,7 @@ async function forward(
           JSON.stringify({ ...payload, options: { ...payload['options'] as Record<string, unknown>, ...followUpDevice } }), signal)
         noteOllamaServerFailure(followUp.status, followUpDevice)
         return followUp
-      }, markActivity, nativeStartedAt)
+      }, markActivity, nativeStartedAt, cognitivePrewarm)
       return
     }
     response.statusCode = upstream.status
