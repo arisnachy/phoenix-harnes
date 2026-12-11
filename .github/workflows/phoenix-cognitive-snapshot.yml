@@ -1,0 +1,30 @@
+name: PHOENIX cognitive snapshot qualification
+
+on:
+  pull_request:
+    branches: [main, stable]
+    paths:
+      - 'scripts/phoenix-cognitive-snapshot*.mjs'
+      - '.github/workflows/phoenix-cognitive-snapshot.yml'
+  push:
+    branches: [main, stable]
+    paths:
+      - 'scripts/phoenix-cognitive-snapshot*.mjs'
+      - '.github/workflows/phoenix-cognitive-snapshot.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  evidence-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --check scripts/phoenix-cognitive-snapshot.mjs
+      - run: node --test scripts/phoenix-cognitive-snapshot.test.mjs
