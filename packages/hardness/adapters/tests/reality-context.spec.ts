@@ -248,6 +248,8 @@ describe('Phoenix reality context', () => {
               status: 'ready',
               current: 'abc123',
               target: 'def456',
+              console: [{ text: 'UPDATER_LOG_SENTINEL '.repeat(30_000) }],
+              events: [{ detail: 'UPDATER_EVENT_SENTINEL' }],
             }),
             localModelState: async () => ({
               mode: 'on-demand',
@@ -331,6 +333,16 @@ describe('Phoenix reality context', () => {
       events: null,
       availability: null,
     })
+    expect(JSON.stringify(snapshot.phoenix.update)).toContain('UPDATER_LOG_SENTINEL')
+    expect(JSON.stringify(snapshot.phoenix.update)).toContain('UPDATER_EVENT_SENTINEL')
+    const rendered = engine.render(fakeContext)
+    expect(rendered).not.toContain('UPDATER_LOG_SENTINEL')
+    expect(rendered).not.toContain('UPDATER_EVENT_SENTINEL')
+    expect(rendered).toContain('"consoleLineCount":1')
+    expect(rendered).toContain('"eventCount":1')
+    expect(rendered).toContain('"current":"abc123"')
+    expect(rendered).toContain('phoenix_reality_now')
+    expect(JSON.stringify(engine.snapshot(fakeContext).phoenix.update)).toContain('UPDATER_LOG_SENTINEL')
     expect(snapshot.phoenix).toMatchObject({
       pluginSummary: {
         total: 2,

@@ -37,12 +37,12 @@ import type { Scope } from '@phoenix-ai/dsh-scope'
 import { createScope } from '@phoenix-ai/dsh-scope'
 import type { EpochHeader, RequestContext, Session, SessionId, TurnEndReason, UserMessage } from '@phoenix-ai/dsh-session'
 import { canonicalHeader, headerEquals } from '@phoenix-ai/dsh-session'
-import { joinContextSections, renderCacheFriendlyPrompt, renderContextSections } from '@phoenix-ai/dsh-system-prompt'
+import { joinContextSections, renderCacheFriendlyPrompt, renderContextSections, renderPrompt } from '@phoenix-ai/dsh-system-prompt'
 import type { PromptAssembly } from '@phoenix-ai/dsh-system-prompt'
 import type { Context } from '@phoenix-ai/cordis'
 import { settingsNamespace } from '@phoenix-ai/dsh-settings'
 import { projectRequestHistory } from './request-history.ts'
-import { tokenInputInventory } from './token-audit.ts'
+import { largestSectionSizes, tokenInputInventory } from './token-audit.ts'
 import { SystemPrefixObserver } from './cache-prefix.ts'
 import { randomUUID } from 'node:crypto'
 import type { EventEmitter } from 'node:events'
@@ -1040,7 +1040,7 @@ export class ReactLoopAgent implements Agent {
         // Two chars/token is deliberately conservative; retain the adapter's
         // independent final fit and existing discovery path.
         const schemaBudget = Math.max(0, Math.min(capacity.maxSchemaChars,
-          Math.floor((window - reserve) * 1.6 - inventory.systemChars - inventory.historyChars - 2048)))
+          Math.floor((window - reserve) * 1.6 - inventory.systemChars - inventory.modelHistoryChars - 2048)))
         if (schemaBudget > tokenInputInventory('', tools, []).schemaChars && capacity.maxTools >= tools.length) {
           const localToolBudget = { maxTools: capacity.maxTools, maxSchemaChars: schemaBudget }
           assembly = await this.loopCtx.systemPrompt.assemble({
@@ -1129,6 +1129,9 @@ export class ReactLoopAgent implements Agent {
     // These are Host-side serialized component comparisons, not actual KV hits.
     // Store only the common prefix lengths; the observer retains bounded hashes.
     const prefixAudit = localScope === undefined ? {} : {
+      largestSystemSections: largestSectionSizes(assembly.sections.map(section => ({ name: section.name,
+        text: renderPrompt({ ...assembly, sections: [section] }),
+      }))),
       reusedSchemaPrefixChars: schemaPrefixObserver.observe(config.provider, config.model,
         tools.map(tool => JSON.stringify(tool)).join('\n\n'), localScope),
       reusedHistoryPrefixChars: historyPrefixObserver.observe(config.provider, config.model,
