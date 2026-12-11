@@ -137,7 +137,9 @@ async function main() {
 
   const [exe, model, capture] = await Promise.all([exeArg, modelArg, captureArg].map(p => realpath(resolve(p))))
   if ((await stat(capture)).size > 16 * 1024 ** 2) throw new Error('Capture exceeds local lab limit')
-  const captured = JSON.parse(await readFile(capture, 'utf8'))
+  let captured
+  try { captured = JSON.parse(await readFile(capture, 'utf8')) }
+  catch { throw new Error('Cannot read valid captured request JSON') }
   const input = replayRequest(captured)
   const versionResult = await run(exe, ['--version'], { timeout: 15000, maxBuffer: 1024 * 1024 })
   const version = (versionResult.stdout + versionResult.stderr).trim()
@@ -173,7 +175,10 @@ async function main() {
       '--cache-ram', '0', '--no-context-shift', '--slots', '--jinja', '--slot-save-path', dir,
       '--api-key-file', keyPath]
     const started = performance.now()
-    const child = spawn(exe, args, { cwd: dirname(exe), windowsHide: true, stdio: 'ignore' })
+    // Do not inherit alternate model/server options or embedded agent tools.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^LLAMA_ARG_|^LLAMA_API_KEY$/iu.test(name)))
+    if (help.includes('--no-agent')) args.push('--no-agent')
+    const child = spawn(exe, args, { cwd: dirname(exe), env, windowsHide: true, stdio: 'ignore' })
     // Register exit before any await; shutdown must prove this exact process ended.
     const exited = new Promise(ok => {
       child.once('exit', (code, signal) => ok({ code, signal }))
