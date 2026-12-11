@@ -306,7 +306,7 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(startCalls).toBe(0)
   })
 
-  it('delegates native maximum allocation only when explicitly enabled, retaining actual residency and the full prompt', async () => {
+  it('admits the native maximum while sizing the full prompt and retaining useful KV residency', async () => {
     const model = getLocalModel(QWEN_ID)
     if (model?.backend !== 'ollama') throw new Error('Missing fixture')
     vi.stubEnv('PHOENIX_LOCAL_NATIVE_MAX_EXPERIMENT', '1')
@@ -347,8 +347,8 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       expect(response.status).toBe(200)
       await response.json()
       expect(negotiate).not.toHaveBeenCalled()
-      expect(sent).toEqual([expect.objectContaining({ messages, keep_alive: '1m',
-        options: expect.objectContaining({ num_ctx: 262144, num_predict: 32 }) })])
+      expect(sent).toEqual([expect.objectContaining({ messages, keep_alive: expect.stringMatching(/^(?:2|10|30)m$/u),
+        options: expect.objectContaining({ num_ctx: 77824, num_predict: 32 }) })])
     } finally {
       vi.unstubAllEnvs()
     }
@@ -393,6 +393,7 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     const sent: unknown[] = []
     const backend = await serve((incoming, response) => {
       void (async () => {
+        if (incoming.url === '/api/ps') { response.end('{"models":[]}'); return }
         incoming.setEncoding('utf8')
         let raw = ''
         for await (const chunk of incoming as AsyncIterable<string>) raw += chunk
