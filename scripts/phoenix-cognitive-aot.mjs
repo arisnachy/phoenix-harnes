@@ -53,7 +53,7 @@ async function regularFile(path) {
  * in the existing qualification lab. Only this opt-in lab retains snapshots.
  */
 export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start, stop,
-  template, chat, input, nextInput, call, hashFile, verifyArtifacts, log }) {
+  template, chat, input, nextInput, compaction, call, hashFile, verifyArtifacts, log }) {
   await mkdir(slotDir, { recursive: true, mode: 0o700 })
   const dirInfo = await lstat(slotDir)
   if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) throw new Error('Unsafe private AOT directory')
@@ -69,6 +69,16 @@ export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start,
     const a = [], b = []
     const first = await template(server, input, a)
     const second = await template(server, nextInput, b)
+    let compilerEvidence
+    if (compaction !== undefined) {
+      const originalA = await template(server, compaction.originalInput)
+      const originalB = await template(server, compaction.originalNext)
+      compilerEvidence = { applied: compaction.applied, originalChars: compaction.originalChars,
+        candidateChars: compaction.candidateChars, originalTokens: originalB.count, candidateTokens: second.count,
+        qualityVerified: false }
+      if (originalA.count <= first.count || originalB.count <= second.count) throw new Error('Compaction did not reduce actual native token counts')
+      log({ phase: 'compiler-evidence', ...compilerEvidence })
+    }
     const prefix = nativeCommonPrefix(a, b)
     if (a.length !== first.count || b.length !== second.count
       || first.tokenSha256 === second.tokenSha256 || prefix.length < 1
@@ -87,7 +97,7 @@ export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start,
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error
     }
-    let hit = state !== undefined
+    const hit = state !== undefined
     let prefillMs = null
     let saveMs = null
     let filename = bin
@@ -150,10 +160,12 @@ export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start,
     return { phase: 'aot-complete', cacheId: id, hit, prefixTokens: prefix.length,
       secondPromptTokens: second.count, prefillMs, saveMs, snapshotBytes: state.bytes,
       restoreWallMs, restoreMs: restored.timings.restore_ms, measured, reuseVerified,
+      ...(compilerEvidence === undefined ? {} : { compilerEvidence }),
       note: 'Measured nonstreaming replay; no cold quality comparison, no production routing. Keep the private AOT directory on encrypted storage; delete it when no longer needed.' }
   } finally {
-    try { await stop() }
-    finally {
+    // Retain the lock if process termination cannot be confirmed.
+    await stop()
+    {
       if (pending !== undefined) await rm(pending, { force: true }).catch(() => undefined)
       if (manifestTemp !== undefined) await rm(manifestTemp, { force: true }).catch(() => undefined)
       if (published !== undefined && newManifest === undefined) await rm(published, { force: true }).catch(() => undefined)
