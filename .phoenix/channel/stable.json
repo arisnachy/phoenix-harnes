@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "93318a8a8c6e8c8417ae7fc14f9c2dd02a1b2bca",
-  "publishedAt": "2026-12-11T00:15:10Z",
+  "sourceCommit": "1babf4f9b09922f80ffd486be94eb609e90f31d8",
+  "publishedAt": "2026-12-11T00:37:02Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,17 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "1babf4f9b09922f80ffd486be94eb609e90f31d8",
+      "publishedAt": "2026-12-11T00:37:02Z",
+      "summary": "Merge pull request #2632 from arisnachy/promotion/main-7b2796df73eb5e6dcfda5b4f9b4280dc4be41162",
+      "prNumber": 2632,
+      "changes": [
+        "fix(local): recover resident context admission without reducing intelligence (#2629)",
+        "fix(context): prevent updater diagnostic replay and expose actual prompt attribution (#2630)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "93318a8a8c6e8c8417ae7fc14f9c2dd02a1b2bca",
       "publishedAt": "2026-12-11T00:15:10Z",
