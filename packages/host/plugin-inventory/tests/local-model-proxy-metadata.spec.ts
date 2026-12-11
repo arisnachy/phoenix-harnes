@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -351,6 +351,35 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
         options: expect.objectContaining({ num_ctx: 262144, num_predict: 32 }) })])
     } finally {
       vi.unstubAllEnvs()
+    }
+  })
+
+  it('exports the first explicitly requested real local chat unchanged, even if admission later fails', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'phoenix-local-request-'))
+    const capture = join(root, 'request.json')
+    vi.stubEnv('PHOENIX_LOCAL_CAPTURE_REQUEST', capture)
+    try {
+      const manager = runtimeManager()
+      const proxy = await startProxy(manager)
+      const url = `http://127.0.0.1:${port(proxy)}/v1/chat/completions`
+      const headers = { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION, 'content-type': 'application/json' }
+      const original = JSON.stringify({ model: 'phoenix-local', messages: [
+        { role: 'system', content: 'Full original PHOENIX test instructions' },
+        { role: 'user', content: 'Hola' },
+      ], stream: false })
+      const prewarm = await fetch(url, { method: 'POST', headers: { ...headers,
+        'x-phoenix-local-cognitive-prewarm': '1' }, body: original })
+      await prewarm.text()
+      expect(await readdir(root)).toEqual([])
+      const first = await fetch(url, { method: 'POST', headers, body: original })
+      await first.text()
+      expect(await readFile(capture, 'utf8')).toBe(original)
+      const second = await fetch(url, { method: 'POST', headers, body: original.replace('Hola', 'Adiós') })
+      await second.text()
+      expect(await readFile(capture, 'utf8')).toBe(original)
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true, force: true })
     }
   })
 
