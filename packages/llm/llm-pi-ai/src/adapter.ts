@@ -663,7 +663,11 @@ export class PiAiAdapter extends LlmAdapter {
       // verify residency. For automatic output, do not turn the adapter's
       // conservative character estimate into a second mandatory allocation.
       // Legacy local routes and explicit output reservations keep their checks.
-      const hostOwnsAdmission = adaptiveOutput && canNegotiate && localModel?.recoveryContextWindow !== undefined
+      // The bounded one-token warm probe also uses the native Host's final
+      // serialized request admission; avoid an independent speculative resize
+      // in the adapter that can invalidate the probe marker and cache state.
+      const hostOwnsAdmission = (adaptiveOutput || cognitivePrefixProbes.has(options))
+        && canNegotiate && localModel?.recoveryContextWindow !== undefined
       // A representative benchmark is a quality hint, not a hard per-turn
       // requirement. Reserve the actual output budget used on the wire.
       const workingOutput = localCompletions
