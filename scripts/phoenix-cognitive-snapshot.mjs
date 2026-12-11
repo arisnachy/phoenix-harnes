@@ -43,7 +43,8 @@ export function replayRequest(captured) {
   }
   // Generic text-chat qualification. Multimodal requests require separate
   // projector/encoder identity and native modality-specific evidence.
-  if (captured.messages.some(m => typeof m?.content !== 'string' && m?.content !== null
+  if (captured.messages.some(m => m?.images !== undefined || m?.audio !== undefined)
+    || captured.messages.some(m => typeof m?.content !== 'string' && m?.content !== null
     && !(Array.isArray(m?.content) && m.content.every(p => p?.type === 'text')))) {
     throw new Error('Use a text-only captured request for the initial qualification')
   }
@@ -179,6 +180,8 @@ function api(port, key, route, payload, signal) {
   })
 }
 
+const resolveTextArtifact = id => resolveLocalArtifact(id, undefined, undefined, { textOnly: true })
+
 async function main() {
   const [exeArg, modelArg, captureArg, stateArg, contextArg, kv = 'f16',
     batchArg = '256', microArg = '128', threadArg = '8', gpuArg = '0', nextCaptureArg] = process.argv.slice(2)
@@ -191,7 +194,7 @@ async function main() {
     || !['f16', 'q8_0', 'q4_0'].includes(kv)) throw new Error('Invalid explicit lab configuration')
 
   const [exe, artifact, capture] = await Promise.all([
-    realpath(resolve(exeArg)), resolveLocalArtifact(modelArg), realpath(resolve(captureArg)),
+    realpath(resolve(exeArg)), resolveTextArtifact(modelArg), realpath(resolve(captureArg)),
   ])
   const model = artifact.path
   const arch = artifact.metadata.values['general.architecture']
@@ -337,7 +340,7 @@ async function main() {
         call: (server, route, payload) => api(server.port, key, route, payload, deadline()),
         hashFile: fileSha,
         verifyArtifacts: async () => {
-          const current = await resolveLocalArtifact(modelArg)
+          const current = await resolveTextArtifact(modelArg)
           if ((current.manifestSha256 ?? null) !== identity.sourceManifestSha256
             || JSON.stringify(current.paths) !== JSON.stringify(artifact.paths)
             || JSON.stringify(await artifactIdentity(current)) !== JSON.stringify(identity.artifacts)
@@ -386,7 +389,7 @@ async function main() {
     const second = await start()
     const nextTemplate = await template(second)
     const persisted = JSON.parse(await readFile(manifestPath, 'utf8'))
-    const currentArtifact = await resolveLocalArtifact(modelArg)
+    const currentArtifact = await resolveTextArtifact(modelArg)
     if (persisted.cacheId !== snapshotIdentity(identity, nextTemplate)
       || (currentArtifact.manifestSha256 ?? null) !== identity.sourceManifestSha256
       || JSON.stringify(currentArtifact.paths) !== JSON.stringify(artifact.paths)

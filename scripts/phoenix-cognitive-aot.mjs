@@ -35,6 +35,16 @@ export function verifyZeroGeneration(result, expected) {
   return result.timings.prompt_ms
 }
 
+// Some runtimes sample once even at n_predict=0. The sampled token
+// must never become part of the saved sequence (checked at slot save).
+export function verifyPrefixEvaluation(result, expected) {
+  const t = result?.timings
+  if (validCount(expected) && result?.tokens_predicted === 1 && result.truncated === false
+    && result.tokens_evaluated === expected && t?.prompt_n === expected && t.cache_n === 0
+    && t.predicted_n === 1 && validTime(t.prompt_ms)) return t.prompt_ms
+  return verifyZeroGeneration(result, expected)
+}
+
 export function verifyPrefixReuse(measured, common, total) {
   return validCount(common) && validCount(total) && common <= total
     && measured?.promptTokens === total && Number.isSafeInteger(measured.cached)
@@ -115,11 +125,12 @@ export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start,
       const evaluated = await call(server, '/completion', {
         prompt: prefix, n_predict: 0, id_slot: 0, cache_prompt: true, stream: false,
       })
-      prefillMs = verifyZeroGeneration(evaluated, prefix.length)
+      prefillMs = verifyPrefixEvaluation(evaluated, prefix.length)
       filename = 'pending-' + randomBytes(16).toString('hex') + '.bin'
       pending = join(slotDir, filename)
       const saved = await call(server, '/slots/0?action=save', { filename })
       if (!validCount(saved?.n_saved) || saved.n_saved < prefix.length - 1 || saved.n_saved > prefix.length
+        || (evaluated.tokens_predicted === 1 && saved.n_saved !== prefix.length)
         || !validCount(saved.n_written) || !validTime(saved.timings?.save_ms)) {
         throw new Error('AOT native slot did not save the exact zero-generation prefix')
       }

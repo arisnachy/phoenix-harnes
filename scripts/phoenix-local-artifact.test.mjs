@@ -53,7 +53,20 @@ test('Ollama resolves the existing verified blob without copying and rejects aux
     const artifact = await resolveLocalArtifact('ollama://demo:latest', { OLLAMA_MODELS: store }, root)
     assert.equal(artifact.templateOrParameterOverlay, true)
     assert.deepEqual(await artifactIdentity(artifact), [{ sizeBytes: blob.length, sha256: digest }])
+    const projector = { ...layer, mediaType: 'application/vnd.ollama.image.projector' }
+    const original = JSON.stringify({ layers: [layer, projector] })
+    const id = createHash('sha256').update(original).digest('hex')
+    const nested = join(store, 'blobs', 'sha256-' + id)
+    await writeFile(nested, original)
+    const ref = { mediaType: 'application/vnd.docker.distribution.manifest.v2+json', digest: 'sha256:' + id, size: original.length }
+    await writeFile(manifest, JSON.stringify({ layers: [layer, projector, ref] }))
+    const resolveText = () => resolveLocalArtifact('ollama:demo', { OLLAMA_MODELS: store }, root, { textOnly: true })
+    await assert.rejects(resolveLocalArtifact('ollama:demo', { OLLAMA_MODELS: store }, root), /auxiliary/)
+    assert.equal((await resolveText()).path, artifact.path)
+    await writeFile(nested, original.replace('model', 'other'))
+    await assert.rejects(resolveText(), /manifest identity/)
     await writeFile(manifest, JSON.stringify({ layers: [layer, { mediaType: 'application/vnd.ollama.image.adapter' }] }))
+    await assert.rejects(resolveText(), /auxiliary/)
     await assert.rejects(resolveLocalArtifact('ollama:demo', { OLLAMA_MODELS: store }, root), /auxiliary/)
     await assert.rejects(resolveLocalArtifact('ollama:../demo', { OLLAMA_MODELS: store }, root), /identifier/)
   } finally { await rm(root, { recursive: true, force: true }) }

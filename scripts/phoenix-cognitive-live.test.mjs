@@ -12,6 +12,7 @@ test('live request preserves instructions, history and tools; refuses mismatches
   const wire = { model: 'phoenix-local', messages: [{ role: 'system', content: 'complete instruction' },
     { role: 'user', content: 'Hello' }], tools: [{ type: 'function', function: { name: 'tool' } }],
     stream: true, temperature: 0.3, max_tokens: 50 }
+  assert.throws(() => liveWire({ ...wire, messages: [{ role: 'user', content: 'Describe', images: ['image'] }] }, 4096, 4000, true))
   const next = liveWire(wire, 4096, 4000, true)
   assert.equal(next.max_tokens, 95)
   assert.deepEqual(next.messages, wire.messages)
@@ -37,6 +38,8 @@ test('authenticated real HTTP chat restores matching prefix and rejects changed 
     for await (const chunk of req) parts.push(chunk)
     received = JSON.parse(Buffer.concat(parts).toString())
     res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.write('data: ' + JSON.stringify({ choices: [{ delta: { reasoning_content: 'thinking' } }] }) + '\n\n')
+    res.write('data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0 }] } }] }) + '\n\n')
     res.end('data: ' + JSON.stringify({ choices: [{ delta: { content: 'hola' } }], timings: { cache_n: 2, prompt_ms: 1 } }) + '\n\ndata: [DONE]\n\n')
   })
   native.listen(0, '127.0.0.1')
@@ -81,6 +84,9 @@ test('authenticated real HTTP chat restores matching prefix and rejects changed 
     assert.equal(received.max_tokens, 25)
     const pass = await (await fetch(base + '/health', { headers: auth })).json()
     assert.equal(pass.lastPass.cachedTokens, 2)
+    assert.equal(typeof pass.lastPass.firstReasoningMs, 'number')
+    assert.ok(pass.lastPass.firstReasoningMs <= pass.lastPass.firstToolMs)
+    assert.ok(pass.lastPass.firstToolMs <= pass.lastPass.firstVisibleMs)
     assert.equal(pass.lastPass.reuseVerified, true)
   } finally {
     abort.abort()

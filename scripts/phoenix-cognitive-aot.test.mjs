@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { nativeCommonPrefix, persistentPrefixId, verifyZeroGeneration, verifyPrefixReuse, preparePersistentPrefix } from './phoenix-cognitive-aot.mjs'
+import { nativeCommonPrefix, persistentPrefixId, verifyPrefixEvaluation, verifyZeroGeneration, verifyPrefixReuse, preparePersistentPrefix } from './phoenix-cognitive-aot.mjs'
 
 test('native prefix and model configuration bind persistent identity', () => {
   assert.deepEqual(nativeCommonPrefix([1,2,3,4], [1,2,3,5]), [1,2,3])
@@ -16,6 +16,10 @@ test('native prefix and model configuration bind persistent identity', () => {
 test('native zero-generation and reuse evidence must be complete', () => {
   const result = { truncated: false, tokens_predicted: 0, tokens_evaluated: 100, timings: { prompt_ms: 123 } }
   assert.equal(verifyZeroGeneration(result, 100), 123)
+  const sampled = { ...result, tokens_predicted: 1, timings: { prompt_n: 100, cache_n: 0, predicted_n: 1, prompt_ms: 123 } }
+  assert.equal(verifyPrefixEvaluation(sampled, 100), 123)
+  assert.throws(() => verifyPrefixEvaluation({ ...sampled, tokens_predicted: 2 }, 100))
+  assert.throws(() => verifyPrefixEvaluation({ ...sampled, truncated: true }, 100))
   for (const changes of [{ truncated: true }, { tokens_predicted: 1 }, { tokens_evaluated: 99 }]) {
     assert.throws(() => verifyZeroGeneration({ ...result, ...changes }, 100))
   }

@@ -145,7 +145,7 @@ function ollamaParts(identifier) {
   return [m[1] ?? 'library', m[2], m[3] ?? 'latest']
 }
 
-async function resolveOllama(identifier, env, home) {
+async function resolveOllama(identifier, env, home, textOnly) {
   const parts = ollamaParts(identifier)
   // The explicitly configured model store takes precedence; never silently
   // fall back to a different store when an override is present.
@@ -164,6 +164,30 @@ async function resolveOllama(identifier, env, home) {
     if (!Array.isArray(record.layers) || record.layers.length > 128) throw new Error('Invalid Ollama layers')
     const models = record.layers.filter(layer => layer?.mediaType === 'application/vnd.ollama.image.model')
     const supported = new Set(['model', 'template', 'params', 'license'].map(x => 'application/vnd.ollama.image.' + x))
+    if (textOnly) {
+      const projector = 'application/vnd.ollama.image.projector'
+      if (record.layers.filter(l => l?.mediaType === projector).length === 1) supported.add(projector)
+      // Some Ollama stores append a reference to the original registry manifest.
+      // Accept it only when it authenticates the same ordered layers.
+      const type = 'application/vnd.docker.distribution.manifest.v2+json'
+      const ref = record.layers.at(-1)
+      if (ref?.mediaType === type) {
+        if (!/^sha256:[a-f0-9]{64}$/u.test(ref.digest) || !validCount(ref.size) || ref.size > 1024 ** 2) {
+          throw new Error('Invalid registry manifest identity')
+        }
+        const file = await realpath(join(base, 'blobs', ref.digest.replace(':', '-')))
+        const meta = await stat(file)
+        if (!contained(base, file) || !meta.isFile() || meta.size !== ref.size) throw new Error('Unsafe registry manifest')
+        const original = await readFile(file)
+        if (hash(original) !== ref.digest.slice(7)) throw new Error('Registry manifest identity mismatch')
+        const layers = JSON.parse(original.toString('utf8')).layers
+        record.layers.pop()
+        if (!Array.isArray(layers) || layers.length !== record.layers.length || layers.some((l, i) =>
+          ['mediaType', 'digest', 'size'].some(key => l?.[key] !== record.layers[i]?.[key]))) {
+          throw new Error('Registry manifest layers mismatch')
+        }
+      }
+    }
     if (models.length !== 1 || record.layers.some(layer => !supported.has(layer?.mediaType))) {
       throw new Error('Ollama model contains unsupported auxiliary components; use the original backend')
     }
@@ -182,8 +206,8 @@ async function resolveOllama(identifier, env, home) {
 
 /** Resolve existing local weights, including standard split GGUF names.
  * No network requests, downloads, file copies or mutations. */
-export async function resolveLocalArtifact(identifier, env = process.env, home = homedir()) {
-  const selected = /^ollama:/u.test(identifier) ? await resolveOllama(identifier, env, home) :
+export async function resolveLocalArtifact(identifier, env = process.env, home = homedir(), { textOnly = false } = {}) {
+  const selected = /^ollama:/u.test(identifier) ? await resolveOllama(identifier, env, home, textOnly) :
     { path: await realpath(resolve(identifier.startsWith('file:') ? fileURLToPath(identifier) : identifier)), source: 'file' }
   const first = await inspectGguf(selected.path)
   const split = /^(.*)-(\d{5})-of-(\d{5})\.gguf$/iu.exec(basename(selected.path))

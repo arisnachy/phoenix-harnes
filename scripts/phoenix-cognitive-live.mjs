@@ -18,7 +18,7 @@ export function matchesLivePrefix(tokens, prefix) {
 
 export function liveWire(request, context, promptTokens, adaptive) {
   if (request?.model !== 'phoenix-local' || !Array.isArray(request.messages) || !request.messages.length
-    || !request.messages.every(m => m && ['system', 'developer', 'user', 'assistant', 'tool'].includes(m.role)
+    || !request.messages.every(m => m && m.images === undefined && m.audio === undefined && ['system', 'developer', 'user', 'assistant', 'tool'].includes(m.role)
       && (typeof m.content === 'string' || m.content === null || (Array.isArray(m.content)
         && m.content.every(p => p?.type === 'text' && typeof p.text === 'string'))))
     || (request.n !== undefined && request.n !== 1)
@@ -140,10 +140,19 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
         'cache-control': 'no-store', 'x-phoenix-local-backend': 'hearth-native' })
       const decoder = new TextDecoder()
       let pending = '', cache = null, prefillMs = null, firstVisibleMs = null
+      let firstReasoningMs = null, firstToolMs = null
       const observe = line => {
         try {
           const packet = JSON.parse(line.startsWith('data: ') ? line.slice(6) : line)
-          const content = packet?.choices?.[0]?.delta?.content ?? packet?.choices?.[0]?.message?.content
+          const choice = packet?.choices?.[0]
+          const delta = choice?.delta ?? choice?.message
+          const content = delta?.content
+          if (typeof delta?.reasoning_content === 'string' && delta.reasoning_content.length && firstReasoningMs === null) {
+            firstReasoningMs = performance.now() - started
+          }
+          if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length && firstToolMs === null) {
+            firstToolMs = performance.now() - started
+          }
           if (typeof content === 'string' && content.length && firstVisibleMs === null) firstVisibleMs = performance.now() - started
           if (Number.isSafeInteger(packet?.timings?.cache_n)) cache = packet.timings.cache_n
           if (typeof packet?.timings?.prompt_ms === 'number' && Number.isFinite(packet.timings.prompt_ms)) prefillMs = packet.timings.prompt_ms
@@ -166,6 +175,8 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       } finally { reader.releaseLock() }
       lastPass = { prefixTokens: prefix.length, inputTokens: tokens.length, cachedTokens: cache,
         restoreAndTemplateMs: Math.round(restoreWallMs), prefillMs,
+        firstReasoningMs: firstReasoningMs === null ? null : Math.round(firstReasoningMs),
+        firstToolMs: firstToolMs === null ? null : Math.round(firstToolMs),
         firstVisibleMs: firstVisibleMs === null ? null : Math.round(firstVisibleMs),
         reuseVerified: cache !== null && cache >= Math.floor((prefix.length - 1) * 0.95),
         wallMs: Math.round(performance.now() - started) }
