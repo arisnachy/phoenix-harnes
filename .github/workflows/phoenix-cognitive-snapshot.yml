@@ -6,6 +6,7 @@ on:
     paths:
       - 'scripts/phoenix-cognitive-snapshot*.mjs'
       - 'scripts/phoenix-cognitive-aot*.mjs'
+      - 'scripts/phoenix-cognitive-live*.mjs'
       - 'scripts/phoenix-cognitive-authored-variants*.mjs'
       - 'scripts/phoenix-cognitive-compiler*.mjs'
       - 'scripts/phoenix-local-artifact*.mjs'
@@ -15,6 +16,7 @@ on:
     paths:
       - 'scripts/phoenix-cognitive-snapshot*.mjs'
       - 'scripts/phoenix-cognitive-aot*.mjs'
+      - 'scripts/phoenix-cognitive-live*.mjs'
       - 'scripts/phoenix-cognitive-authored-variants*.mjs'
       - 'scripts/phoenix-cognitive-compiler*.mjs'
       - 'scripts/phoenix-local-artifact*.mjs'
@@ -37,4 +39,4 @@ jobs:
       - run: node --check scripts/phoenix-cognitive-snapshot.mjs
       - run: node --check scripts/phoenix-local-artifact.mjs
       - run: node --check scripts/phoenix-cognitive-aot.mjs
-      - run: node --test scripts/phoenix-cognitive-snapshot.test.mjs scripts/phoenix-local-artifact.test.mjs scripts/phoenix-cognitive-aot.test.mjs scripts/phoenix-cognitive-authored-variants.test.mjs
+      - run: node --test scripts/phoenix-cognitive-snapshot.test.mjs scripts/phoenix-local-artifact.test.mjs scripts/phoenix-cognitive-aot.test.mjs scripts/phoenix-cognitive-authored-variants.test.mjs scripts/phoenix-cognitive-live.test.mjs
