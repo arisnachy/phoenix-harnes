@@ -12,7 +12,7 @@ import { scopeOf } from '@phoenix-ai/dsh-scope'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
-import { isLocalGreetingWithObservations, localPresentationWindow, renderResidentLocalPrompt } from '../src/agent.ts'
+import { localPresentationWindow, renderResidentLocalPrompt } from '../src/agent.ts'
 
 async function harnessWithLoop(adapter: MockAdapter = new MockAdapter([textResponse('ok')])): Promise<{ ctx: Context; loopFiber: Fiber }> {
   const ctx = new Context()
@@ -1112,7 +1112,7 @@ describe('local capability prompt hydration', () => {
     await loopFiber.dispose()
   })
 
-  it('omits greeting schemas and exposes memory on the next local request', async () => {
+  it('keeps authorized discovery during a greeting and exposes memory on the next local request', async () => {
     const adapter = new MockAdapter([
       textResponse('Hola, Aris.'), textResponse('Voy a consultar la memoria.'), textResponse('Retomo el trabajo anterior.'),
     ])
@@ -1129,8 +1129,8 @@ describe('local capability prompt hydration', () => {
       await waitForIdle(ctx, agent)
     }
     expect(adapter.requests).toHaveLength(3)
-    expect(adapter.requests[0]?.tools ?? []).toEqual([])
-    for (const request of adapter.requests.slice(1)) {
+    expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toContain('tool_search')
+    for (const request of adapter.requests) {
       expect(request.tools?.map(tool => tool.name)).toContain('tool_search')
       expect(request.system).toContain('memory_search')
       expect(request.system).not.toContain('You have no tool, file, browser')
@@ -1142,7 +1142,7 @@ describe('local capability prompt hydration', () => {
     await loopFiber.dispose()
   })
 
-  it('answers identity and capability questions with scoped facts instead of full manuals', async () => {
+  it('preserves full cognitive instructions on identity and capability questions', async () => {
     const adapter = new MockAdapter([
       textResponse('Soy Kira.'), textResponse('Me llamo Kira.'), textResponse('Sí.'), textResponse('Voy a revisar.'),
     ])
@@ -1160,19 +1160,18 @@ describe('local capability prompt hydration', () => {
       await waitForIdle(ctx, agent)
     }
     expect(adapter.requests).toHaveLength(4)
-    for (const request of adapter.requests.slice(0, 3)) {
-      expect(request.system?.length).toBeLessThan(700)
-      expect(request.tools ?? []).toEqual([])
-      expect(request.messages).toHaveLength(1)
+    for (const request of adapter.requests) {
+      expect(request.system).toContain(manual.trim())
+      expect(request.system).toContain('Assistant name: Kira')
+      expect(request.tools?.map(tool => tool.name)).toContain('tool_search')
     }
-    expect(adapter.requests[0]?.system).toContain('Assistant name: Kira')
-    expect(adapter.requests[2]?.system).toContain('registered tools')
+    expect(JSON.stringify(adapter.requests[2]?.messages)).toContain('como te llamas')
     expect(adapter.requests[3]?.system).toContain(manual.trim())
     expect(adapter.requests[3]?.tools?.map(tool => tool.name)).toContain('memory_search')
     await loopFiber.dispose()
   })
 
-  it('restores unchanged local runtime context after the standalone greeting', async () => {
+  it('preserves runtime context and history from the first local greeting', async () => {
     const adapter = new MockAdapter([textResponse('Hola.'), textResponse('Bien, gracias.')])
     const { ctx, loopFiber } = await harnessWithLoop()
     ctx.llm.registerAdapter(['phoenix-local'], adapter)
@@ -1185,30 +1184,11 @@ describe('local capability prompt hydration', () => {
     expect(adapter.requests).toHaveLength(2)
     const first = adapter.requests[0]
     const second = adapter.requests[1]
-    expect(first?.system).not.toBe(second?.system)
-    expect(JSON.stringify(first?.messages)).not.toContain('Stable authorized profile.')
+    expect(first?.system).toContain('You are the configured PHOENIX AI assistant')
+    expect(JSON.stringify(first?.messages)).toContain('Stable authorized profile.')
     expect(JSON.stringify(second?.messages)).toContain('Stable authorized profile.')
     expect(second?.messages.slice(0, first?.messages.length)).toEqual(first?.messages)
     await loopFiber.dispose()
-  })
-
-  it('allows only passive attributed observations with an exact local greeting', () => {
-    const greeting = createUserMessage({ content: text('hola'), source: { kind: 'user' } })
-    const observation = createUserMessage({ content: text('Current time'), source: {
-      kind: 'plugin', plugin: 'time-context', form: 'snapshot',
-      sections: [{ name: 'time-context', text: 'Current time' }],
-    } })
-    const policy = createUserMessage({ content: text('Workspace policy'), source: {
-      kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt', form: 'snapshot',
-      sections: [{ name: 'sandbox:policy', text: 'Workspace policy' }],
-    } })
-    const control = createUserMessage({ content: text('Resume work'), source: { kind: 'plugin', plugin: 'agent-loop' } })
-    const task = createUserMessage({ content: text('hola, abre el navegador'), source: { kind: 'user' } })
-    expect(isLocalGreetingWithObservations([observation, greeting])).toBe(true)
-    expect(isLocalGreetingWithObservations([observation])).toBe(false)
-    expect(isLocalGreetingWithObservations([greeting, policy])).toBe(false)
-    expect(isLocalGreetingWithObservations([greeting, control])).toBe(false)
-    expect(isLocalGreetingWithObservations([task, observation])).toBe(false)
   })
 
   it('dispatches a local greeting through a prepared adapter without changing its resolved config', async () => {
@@ -1223,8 +1203,7 @@ describe('local capability prompt hydration', () => {
     await waitForIdle(ctx, agent)
     expect(adapter.requests).toHaveLength(1)
     expect(adapter.requests[0]?.maxTokens).toBe(2048)
-    expect(adapter.requests[0]?.system?.length).toBeLessThan(500)
-    expect(adapter.requests[0]?.system).not.toContain('unrelated voice workflow')
+    expect(adapter.requests[0]?.system).toContain('unrelated voice workflow')
     expect(agent.session.events.findLast(event => event.type === 'turn/end')?.data.reason).toMatchObject({ kind: 'completed' })
     await loopFiber.dispose()
   })
@@ -1255,7 +1234,7 @@ describe('local capability prompt hydration', () => {
     }
   })
 
-  it('sends full authored cognitive instructions and current profile on task turns', async () => {
+  it('sends full authored cognitive instructions and current profile on casual and task turns', async () => {
     const adapter = new MockAdapter([textResponse('Hola.'), textResponse('¡Qué bien!'), textResponse('Estoy lista.')])
     const { ctx, loopFiber } = await harnessWithLoop()
     ctx.llm.registerAdapter(['phoenix-local'], adapter)
@@ -1269,7 +1248,7 @@ describe('local capability prompt hydration', () => {
     ctx.systemPrompt.section({ name: 'user-profile:assistant-identity', order: -90, text: identity })
     ctx.systemPrompt.section({ name: 'tool:voice', order: 100, text: guidance })
     ctx.systemPrompt.context({ name: 'test:profile', order: 10, text: 'Authorized user profile.' })
-    for (const prompt of ['Revisa el trabajo pendiente', 'Resume el resultado', 'Comprueba el estado']) {
+    for (const prompt of ['hola', 'yo super', 'Comprueba el estado']) {
       agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
       await waitForIdle(ctx, agent)
     }
