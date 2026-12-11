@@ -63,7 +63,7 @@ Promote reviewed MAIN trees to STABLE by PR; no independent STABLE feature patch
 
 ### Optimize without reducing intelligence
 
-Preserve complete authored cognitive instructions and authorized context across local/cloud inference. Optimize stable serialization, native KV reuse, prefill and resource admission; never silently shorten intelligence for speed. See [agent loop](packages/core/agent-loop/README.md).
+Preserve complete authored cognitive instructions and authorized context across local/cloud inference. Optimize stable serialization, native KV reuse, prefill and resource admission; never silently shorten intelligence for speed. Concise authored variants are release-review candidates only, require exact source/model/runtime evidence and behavioral equivalence tests, and retain the original as fallback. See [agent loop](packages/core/agent-loop/README.md).
 
 ## Commands
 
