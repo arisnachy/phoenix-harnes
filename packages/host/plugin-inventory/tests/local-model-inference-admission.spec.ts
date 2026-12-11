@@ -10,6 +10,21 @@ const memory = (freeBytes: number, totalBytes = freeBytes) => ({ freeBytes, tota
 describe('local inference admission', () => {
   afterEach(() => vi.useRealTimers())
 
+  it('permits the explicit serial native experiment at 0.94 GiB but never leaks its relaxed floor into ordinary work', async () => {
+    const GiB = 1024 ** 3
+    const admission = createInferenceAdmission({ sampleMemory: () => memory(0.94 * GiB, 15.73 * GiB) })
+    const signal = new AbortController().signal
+    const experimental = await admission.acquire({ profile: profile('native', 1024), signal, nativeMaxExperiment: true })
+    const rejectedExperiment = admission.acquire({ profile: profile('oversized', GiB), signal, nativeMaxExperiment: true })
+    const ordinary = admission.acquire({ profile: profile('ordinary'), signal })
+    const rejected = expect(rejectedExperiment).rejects.toMatchObject({ code: 'memory-pressure' })
+    const ordinaryRejected = expect(ordinary).rejects.toMatchObject({ code: 'memory-pressure' })
+    experimental.release()
+    await Promise.all([rejected, ordinaryRejected])
+    const next = await admission.acquire({ profile: profile('native', 1024), signal, nativeMaxExperiment: true })
+    next.release()
+  })
+
   it('grants requests in FIFO order and releases each reservation once', async () => {
     const admission = createInferenceAdmission({
       maxActive: 1,
