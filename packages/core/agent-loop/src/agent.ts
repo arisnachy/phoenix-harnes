@@ -246,7 +246,6 @@ export class ReactLoopAgent implements Agent {
   /** Whether this loop instance has appended its initial/resume request anchor. */
   private requestHeaderLogged = false
   private readonly runtimeContext: RuntimeContextProjection
-  private cognitivePrewarming = false
 
   constructor(
     private loopCtx: Context,
@@ -296,9 +295,6 @@ export class ReactLoopAgent implements Agent {
     }
     // Waking input cannot join an aborted activity, so it starts the next turn.
     // Captured before the insertion so a reentrant cancel from a splice observer cannot reclassify it.
-    if (wakeup && this.cognitivePrewarming && this.phase.kind === 'maintenance') {
-      this.phase.abort.abort({ kind: 'user' })
-    }
     const wakingAfterAbort = wakeup && this.phase.kind !== 'idle' && this.phase.abort.signal.aborted
     const resolvedTarget = wakingAfterAbort ? 'next-turn' : target
     this.inbox.splice(resolvedTarget, Infinity, 0, [message])
@@ -423,7 +419,8 @@ export class ReactLoopAgent implements Agent {
   /**
    * Controlled startup pilot: assemble the real scoped cognitive instructions
    * and schemas, then evaluate through the same local adapter without recording
-   * a synthetic conversation. User work preempts it; no cloud fallback.
+   * a synthetic conversation. User input queues behind preparation instead
+   * of restarting the expensive prefill; explicit stop still cancels it.
    * @returns Once preparation settles, including cancellation or unsupported routes.
    */
   async warmLocalCognition(): Promise<void> {
@@ -431,7 +428,14 @@ export class ReactLoopAgent implements Agent {
       || this.phase.kind !== 'idle' || this.inbox.hasPending
       || this.options.provider !== 'phoenix-local' || this.options.model !== 'phoenix-local') return
     cognitiveWarmActive = true
-    this.cognitivePrewarming = true
+    const started = performance.now()
+    const report = (state: string, detail?: string): void => {
+      if (process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1') {
+        console.info('[PHOENIX COGNITIVE PREWARM] ' + JSON.stringify({ state,
+          elapsedMs: Math.round(performance.now() - started), ...(detail === undefined ? {} : { detail }) }))
+      }
+    }
+    report('preparing')
     try {
       await this.runMaintenance(async (lifetime) => {
         const signal = AbortSignal.any([lifetime, AbortSignal.timeout(10 * 60_000)])
@@ -441,7 +445,7 @@ export class ReactLoopAgent implements Agent {
           maxTokens: 1,
         }, signal)
         signal.throwIfAborted()
-        if (prepared.warmPrefix === undefined) return
+        if (prepared.warmPrefix === undefined) { report('unsupported'); return }
         const assembly = await this.loopCtx.systemPrompt.assemble({
           ...assembleContextFor(this, signal), requestProvider: 'phoenix-local', preferFullLocalPersona: true,
           omitRuntimeContext: true,
@@ -455,15 +459,12 @@ export class ReactLoopAgent implements Agent {
         const evaluated = await prepared.warmPrefix({
           ...prepared.config, system, tools: assembly.tools, messages, signal,
         })
-        if (evaluated && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1') {
-          console.info('[PHOENIX COGNITIVE PREWARM] prefix evaluated; reuse not yet verified')
-        }
+        report(evaluated ? 'evaluated-reuse-unverified' : 'evaluation-unconfirmed')
       })
-    } catch {
-      // A speculative prefill must not fail or modify the human conversation.
-      // A later real request uses normal admission, cancellation and errors.
+    } catch (error: unknown) {
+      // Never log authored instructions or raw provider error bodies.
+      report('failed', error instanceof LlmError ? error.code : error instanceof Error ? error.name : 'unknown')
     } finally {
-      this.cognitivePrewarming = false
       cognitiveWarmActive = false
     }
   }
