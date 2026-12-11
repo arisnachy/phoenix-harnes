@@ -597,7 +597,7 @@ function compactSpillPreviews(options: GenerateOptions, previewChars: number): G
   return changed ? { ...options, messages } : options
 }
 
-/** Recover relevant completed plain-text turns from the same durable session
+/** Recover recent and relevant completed plain-text turns from the same durable session
  * when pressure forced the history projection to remove them. Preserve whole
  * pairs and original chronological order; never replay historical tool calls.
  * @param fit - Already admitted compact request.
@@ -615,7 +615,9 @@ function recoverLocalTextHistory(
     text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().match(/[\p{L}\p{N}_-]{5,}/gu) ?? [],
   )
   const terms = words(query)
-  if (terms.size < 2) return fit
+  // Short acknowledgements and pronouns often depend on the immediately
+  // preceding exchange, even when they share no searchable words.
+  const latestPriorUser = prior.findLastIndex(message => message.role === 'user' && message.source.kind === 'user')
   const present = new Set(fit.options.messages.map(message => message.id))
   const candidates: { index: number; messages: [Message, Message]; score: number }[] = []
   for (let index = Math.max(0, prior.length - 256); index + 1 < prior.length; index++) {
@@ -628,9 +630,12 @@ function recoverLocalTextHistory(
     const text = [user, answer].flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : [])).join(' ')
     const found = words(text)
     const score = [...terms].filter(term => found.has(term)).length
-    if (score >= 2) candidates.push({ index, messages: [user, answer], score })
+    if (index === latestPriorUser || score >= 2) candidates.push({ index, messages: [user, answer], score })
   }
-  candidates.sort((a, b) => b.score - a.score || b.index - a.index)
+  // Reserve the latest complete exchange first, then use lexical relevance
+  // for older turns. All candidates must still pass the existing token budget.
+  candidates.sort((a, b) => Number(b.index === latestPriorUser) - Number(a.index === latestPriorUser)
+    || b.score - a.score || b.index - a.index)
   const retained: typeof candidates = []
   const originalOrder = new Map(prior.map((message, index) => [message.id, index]))
   const budget = Math.min(fit.inputBudgetTokens, fit.estimatedTokens + Math.floor(fit.inputBudgetTokens / 4))
