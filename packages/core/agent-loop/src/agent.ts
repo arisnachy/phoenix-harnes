@@ -88,6 +88,15 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
   return LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({ ...assembly, sections: [...identity, ...stable, ...tail] })
 }
 
+function localGreetingPrompt(assembly: PromptAssembly): string {
+  const profile = assembly.sections.find(section => section.name === 'user-profile:assistant-identity')?.text
+  const identity = profile?.startsWith('<phoenix_human_presence>\n')
+    ? profile.split('\n', 4).slice(1, 3).filter(text => text.length <= 128).join('\n')
+    : undefined
+  return ['You are the PHOENIX assistant. Greet the user briefly and naturally in their language.', identity]
+    .filter(Boolean).join('\n')
+}
+
 /**
  * Prefer the observed warm allocation for optional cognitive presentation.
  * The adapter still owns actual admission, recovery, and logical capacity.
@@ -176,6 +185,7 @@ type PreparedStep =
     messages: UserMessage[]
     assembly: PromptAssembly
     fastConversation: boolean
+    localGreeting: boolean
     stepPreparationMs: number
     localNavigation?: KnownPublicNavigation
   }
@@ -472,29 +482,29 @@ export class ReactLoopAgent implements Agent {
       && !fastConversation
       && isContextualConversationFastPathText(directText)
     const requestProvider = this.session.requestContext()?.provider ?? this.options.provider
-    // Keep local discovery available even on conversational turns. A greeting
-    // is not a permission change or a reason to disable durable memory tools.
-    const toolFreeConversation = requestProvider !== 'phoenix-local' && (fastConversation || contextualConversation)
+    const localGreeting = requestProvider === 'phoenix-local' && firstTurnBoundary && !resumeInterruptedWork
+      && isLocalGreetingWithObservations(entering)
+    const toolFreeConversation = localGreeting || (requestProvider !== 'phoenix-local' && (fastConversation || contextualConversation))
     const localNavigation = firstTurnBoundary && !resumeInterruptedWork && this.options.provider === 'phoenix-local'
       ? knownLocalNavigation(entering)
       : undefined
-    // Local first turns retain the same authorized runtime context as later
-    // turns. Omitting the profile on a greeting causes a cold prefix on the
-    // following ordinary utterance. Cloud keeps its existing fast path.
-    const omitRuntimeContext = requestProvider !== 'phoenix-local' && (fastConversation || localNavigation !== undefined)
+    const omitRuntimeContext = localGreeting || (requestProvider !== 'phoenix-local' && (fastConversation || localNavigation !== undefined))
     // Contextual openers retain memory/initiative context and continuity.
-    const assembled = await this.loopCtx.systemPrompt.assemble({
+    const assemblyContext = {
       ...assembleContextFor(this, signal),
       ...(requestProvider === undefined ? {} : { requestProvider }),
       ...directText.length > 0 ? { incomingUserText: directText } : {},
       ...(requestProvider === 'phoenix-local' ? { preferFullLocalPersona: true } : {}),
+    }
+    const assembled = await this.loopCtx.systemPrompt.assemble({
+      ...assemblyContext,
       ...toolFreeConversation ? { omitTools: true } : {},
       ...omitRuntimeContext ? { omitRuntimeContext: true } : {},
     })
     signal.throwIfAborted()
     // A waterfall listener may deliberately add a schema even when providers
     // were skipped. Keep the conversational boundary strictly tool-free.
-    const assembly = toolFreeConversation && assembled.tools.length > 0
+    let assembly = toolFreeConversation && assembled.tools.length > 0
       ? { ...assembled, tools: [] }
       : assembled
     const sections = renderContextSections(assembly)
@@ -508,9 +518,7 @@ export class ReactLoopAgent implements Agent {
         messages: entering,
         ...position,
         signal,
-        // Local requests keep the same admitted instructions and skill catalog
-        // from the first turn. Catalog updates are already digest-deduplicated.
-        ...(fastConversation && requestProvider !== 'phoenix-local' ? { fastConversation: true } : {}),
+        ...(localGreeting || (fastConversation && requestProvider !== 'phoenix-local') ? { fastConversation: true } : {}),
         ...toolFreeConversation ? { toolFreeConversation: true } : {},
       },
       (): Promise<PreStepDecision> => Promise.resolve<PreStepDecision>({
@@ -524,12 +532,25 @@ export class ReactLoopAgent implements Agent {
         elapsedMs: Date.now() - preStepStartedAt, fastConversation, rejected: decision.kind === 'reject' }))
     }
     if (decision.kind === 'reject') return decision
+    let messages = decision.messages
+    const greetingApproved = localGreeting && isLocalGreetingWithObservations(messages)
+    if (localGreeting && !greetingApproved && messages.length > 0) {
+      // Middleware may attach an operational instruction after the first
+      // classification. Restore the ordinary scoped presentation in that case.
+      assembly = await this.loopCtx.systemPrompt.assemble(assemblyContext)
+      signal.throwIfAborted()
+      const sections = renderContextSections(assembly)
+      const snapshot = this.runtimeContext.project(joinContextSections(sections), sections)
+      if (snapshot !== undefined) messages = [...messages, snapshot]
+    }
     const focused = localNavigation !== undefined && this.inbox.nextStep.length === 0 && hasFocusedPublicNavigation(assembly)
     const admittedNavigation = focused ? knownLocalNavigation(decision.messages) : undefined
     return {
       ...decision,
+      messages,
       assembly,
       fastConversation,
+      localGreeting: greetingApproved,
       stepPreparationMs: Date.now() - preStepStartedAt,
       ...(admittedNavigation !== undefined && admittedNavigation.url === localNavigation?.url
         ? { localNavigation: admittedNavigation } : {}),
@@ -627,14 +648,14 @@ export class ReactLoopAgent implements Agent {
           return false
         }
         signal.throwIfAborted()
-        // Do not project away local history just because the latest message is social.
-        const projectConversation = (this.session.requestContext()?.provider ?? this.options.provider) !== 'phoenix-local'
-          && decision.fastConversation
+        const projectConversation = decision.localGreeting
+          || ((this.session.requestContext()?.provider ?? this.options.provider) !== 'phoenix-local'
+            && decision.fastConversation)
         this.session.append('step/start', {
           turn, step,
           ...(projectConversation ? { historyProjection: {
             kind: 'conversational-tail' as const,
-            maxMessages: FAST_CONVERSATION_HISTORY_MAX_MESSAGES,
+            maxMessages: decision.localGreeting ? 1 : FAST_CONVERSATION_HISTORY_MAX_MESSAGES,
             maxChars: FAST_CONVERSATION_HISTORY_MAX_CHARS,
           } } : {}),
         })
@@ -647,7 +668,7 @@ export class ReactLoopAgent implements Agent {
             message.source.kind === 'plugin' && message.source.plugin === OUTPUT_LIMIT_CONTINUATION_SOURCE)
           let stepEnd: StepEndReason | null
           if (decision.localNavigation === undefined) {
-            stepEnd = await this.step(decision.assembly, decision.stepPreparationMs)
+            stepEnd = await this.step(decision.assembly, decision.stepPreparationMs, decision.localGreeting)
           } else {
             const browserOffered = decision.assembly.tools.some(tool => tool.name === PUBLIC_BROWSER_NAVIGATE)
             this.directNavigationTurn = true
@@ -754,7 +775,7 @@ export class ReactLoopAgent implements Agent {
     return true
   }
 
-  private async step(assembly: PromptAssembly, stepPreparationMs: number): Promise<StepEndReason | null> {
+  private async step(assembly: PromptAssembly, stepPreparationMs: number, localGreeting: boolean): Promise<StepEndReason | null> {
     /* v8 ignore next -- private callers establish the running phase before executing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": step outside running phase`)
     const { turn, step, abort: { signal } } = this.phase
@@ -779,7 +800,7 @@ export class ReactLoopAgent implements Agent {
       const boundaryMessages = projectRequestHistory(derived, this.session.events.findLast(event => event.type === 'step/start')?.data.historyProjection)
       const auditId = randomUUID()
       const { request, preparedCall } = await this.buildRequest(
-        turn, step, assembly.tools, system, boundaryMessages, signal, auditId, assembly,
+        turn, step, assembly.tools, system, boundaryMessages, signal, auditId, assembly, localGreeting,
       )
       const streamStartedAt = Date.now()
       const localLatency = request.provider === 'phoenix-local'
@@ -951,6 +972,7 @@ export class ReactLoopAgent implements Agent {
     signal: AbortSignal,
     auditId: string,
     assembly: PromptAssembly,
+    localGreeting: boolean,
   ): Promise<{ request: GenerateOptions; preparedCall?: PreparedLlmCall }> {
     const { session } = this
 
@@ -1020,7 +1042,10 @@ export class ReactLoopAgent implements Agent {
       tools = assembly.tools
       system = renderCacheFriendlyPrompt(assembly)
     }
-    if (config.provider === 'phoenix-local') {
+    if (config.provider === 'phoenix-local' && localGreeting) {
+      tools = []
+      system = localGreetingPrompt(assembly)
+    } else if (config.provider === 'phoenix-local') {
       const latest = boundaryMessages.findLast(message => message.role === 'user' && message.source.kind === 'user')
       const incomingUserText = latest?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? ''
       const localContext = preparedCall?.context

@@ -1112,7 +1112,7 @@ describe('local capability prompt hydration', () => {
     await loopFiber.dispose()
   })
 
-  it('retains scoped discovery on greetings and exposes memory on the next local request', async () => {
+  it('omits greeting schemas and exposes memory on the next local request', async () => {
     const adapter = new MockAdapter([
       textResponse('Hola, Aris.'), textResponse('Voy a consultar la memoria.'), textResponse('Retomo el trabajo anterior.'),
     ])
@@ -1129,7 +1129,8 @@ describe('local capability prompt hydration', () => {
       await waitForIdle(ctx, agent)
     }
     expect(adapter.requests).toHaveLength(3)
-    for (const request of adapter.requests) {
+    expect(adapter.requests[0]?.tools ?? []).toEqual([])
+    for (const request of adapter.requests.slice(1)) {
       expect(request.tools?.map(tool => tool.name)).toContain('tool_search')
       expect(request.system).toContain('memory_search')
       expect(request.system).not.toContain('You have no tool, file, browser')
@@ -1141,7 +1142,7 @@ describe('local capability prompt hydration', () => {
     await loopFiber.dispose()
   })
 
-  it('includes unchanged local runtime context on the greeting and its ordinary followup', async () => {
+  it('restores unchanged local runtime context after the standalone greeting', async () => {
     const adapter = new MockAdapter([textResponse('Hola.'), textResponse('Bien, gracias.')])
     const { ctx, loopFiber } = await harnessWithLoop()
     ctx.llm.registerAdapter(['phoenix-local'], adapter)
@@ -1154,8 +1155,8 @@ describe('local capability prompt hydration', () => {
     expect(adapter.requests).toHaveLength(2)
     const first = adapter.requests[0]
     const second = adapter.requests[1]
-    expect(first?.system).toBe(second?.system)
-    expect(JSON.stringify(first?.messages)).toContain('Stable authorized profile.')
+    expect(first?.system).not.toBe(second?.system)
+    expect(JSON.stringify(first?.messages)).not.toContain('Stable authorized profile.')
     expect(JSON.stringify(second?.messages)).toContain('Stable authorized profile.')
     expect(second?.messages.slice(0, first?.messages.length)).toEqual(first?.messages)
     await loopFiber.dispose()
@@ -1192,7 +1193,8 @@ describe('local capability prompt hydration', () => {
     await waitForIdle(ctx, agent)
     expect(adapter.requests).toHaveLength(1)
     expect(adapter.requests[0]?.maxTokens).toBe(2048)
-    expect(adapter.requests[0]?.system).toContain('unrelated voice workflow '.repeat(2000).trim())
+    expect(adapter.requests[0]?.system?.length).toBeLessThan(500)
+    expect(adapter.requests[0]?.system).not.toContain('unrelated voice workflow')
     expect(agent.session.events.findLast(event => event.type === 'turn/end')?.data.reason).toMatchObject({ kind: 'completed' })
     await loopFiber.dispose()
   })
@@ -1223,7 +1225,7 @@ describe('local capability prompt hydration', () => {
     }
   })
 
-  it('sends full authored cognitive instructions and current profile on every local human turn', async () => {
+  it('sends full authored cognitive instructions and current profile on task turns', async () => {
     const adapter = new MockAdapter([textResponse('Hola.'), textResponse('¡Qué bien!'), textResponse('Estoy lista.')])
     const { ctx, loopFiber } = await harnessWithLoop()
     ctx.llm.registerAdapter(['phoenix-local'], adapter)
@@ -1237,7 +1239,7 @@ describe('local capability prompt hydration', () => {
     ctx.systemPrompt.section({ name: 'user-profile:assistant-identity', order: -90, text: identity })
     ctx.systemPrompt.section({ name: 'tool:voice', order: 100, text: guidance })
     ctx.systemPrompt.context({ name: 'test:profile', order: 10, text: 'Authorized user profile.' })
-    for (const prompt of ['hola', 'hoy estoy super bien', 'como estas']) {
+    for (const prompt of ['Revisa el trabajo pendiente', 'Resume el resultado', 'Comprueba el estado']) {
       agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
       await waitForIdle(ctx, agent)
     }
@@ -1270,8 +1272,9 @@ describe('local capability prompt hydration', () => {
     const b = assembly('Task B', 'Require approval')
     const original = structuredClone(a)
     const prefix = 'Stable identity\n\nRequire approval\n\nStable authored persona\n\n'
-    expect(renderResidentLocalPrompt(a)).toBe(prefix + 'Task A\n\nCurrent read guidance')
-    expect(renderResidentLocalPrompt(b)).toBe(prefix + 'Task B\n\nCurrent read guidance')
+    const boundary = renderResidentLocalPrompt({ ...a, sections: [] })
+    expect(renderResidentLocalPrompt(a)).toBe(boundary + prefix + 'Task A\n\nCurrent read guidance')
+    expect(renderResidentLocalPrompt(b)).toBe(boundary + prefix + 'Task B\n\nCurrent read guidance')
     expect(renderResidentLocalPrompt(assembly('Task B', 'Deny external writes')))
       .toContain('Deny external writes')
     expect(renderResidentLocalPrompt(assembly('Task B', 'Deny external writes')))
