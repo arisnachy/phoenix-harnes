@@ -482,8 +482,13 @@ export class PiAiAdapter extends LlmAdapter {
               if (chunk.type === 'usage') {
                 observedInput = chunk.usage.inputTokens + (chunk.usage.cacheReadTokens ?? 0) > 0
               }
-              if (chunk.type === 'finish') completed = chunk.reason.kind === 'stop'
-                || chunk.reason.kind === 'max-tokens' || chunk.reason.kind === 'tool-calls'
+              if (chunk.type === 'finish') {
+                if (chunk.reason.kind === 'error' || chunk.reason.kind === 'aborted') {
+                  throw new LlmError(chunk.reason.failure.message, chunk.reason.failure.code)
+                }
+                completed = chunk.reason.kind === 'stop'
+                  || chunk.reason.kind === 'max-tokens' || chunk.reason.kind === 'tool-calls'
+              }
             }
             return completed && observedInput
           },
