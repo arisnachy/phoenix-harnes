@@ -18,5 +18,13 @@ describe('intelligence profiles', () => {
     const max = await readFile(new URL('../config/agent-presets/kira-max/agent.cordis.yml', import.meta.url), 'utf8')
     expect(max).toContain('Perfiles integrados de inteligencia')
     expect(max).toContain('Finix')
+    const rows = yaml.load(max, { schema }) as Array<{ id: string; config?: { text?: string } }>
+    const prompt = rows.find(row => row.id === 'persona')?.config?.text ?? ''
+    expect(prompt.length).toBeGreaterThan(25_000)
+    expect(prompt.length).toBeLessThan(32_000)
+    for (const contract of ['{{model}}', '{{cwd}}', 'clinical-guidance', 'game-development',
+      'hackathon-autopilot', 'complete_form', 'autorización específica', 'verify_form',
+      'memory_search', 'memory_remember', 'phoenix_3d', 'mission_completion_contract',
+      'nunca cambies proveedor silenciosamente']) expect(prompt).toContain(contract)
   })
 })
