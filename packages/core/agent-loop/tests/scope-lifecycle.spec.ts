@@ -1095,10 +1095,10 @@ describe('agent scope lifecycle', () => {
 
 
 describe('local cognitive startup preparation', () => {
-  it('prepares the authored scoped prefix without synthetic turns and yields to human input', async () => {
+  it('prepares the authored scoped prefix without synthetic turns or restarting on human input', async () => {
     vi.stubEnv('PHOENIX_LOCAL_COGNITIVE_PREWARM', '1')
     const entered = Promise.withResolvers<GenerateOptions>()
-    const cancelled = Promise.withResolvers<void>()
+    const finishPrewarm = Promise.withResolvers<void>()
     class WarmAdapter extends MockAdapter {
       override async prepareCall(provider: string, model: string): Promise<PreparedAdapterCall> {
         const prepared = await super.prepareCall(provider, model)
@@ -1106,12 +1106,9 @@ describe('local cognitive startup preparation', () => {
           entered.resolve(request)
           const signal = request.signal
           if (signal === undefined) throw new Error('missing cancellation')
-          await new Promise<void>((resolve) => {
-            if (signal.aborted) resolve()
-            else signal.addEventListener('abort', () => { resolve() }, { once: true })
-          })
-          cancelled.resolve()
-          return false
+          await finishPrewarm.promise
+          signal.throwIfAborted()
+          return true
         } }
       }
     }
@@ -1131,13 +1128,16 @@ describe('local cognitive startup preparation', () => {
       expect(adapter.requests).toHaveLength(0)
       const idle = waitForIdle(ctx, agent)
       agent.followup(createUserMessage({ content: text('hola'), source: { kind: 'user' } }))
-      await cancelled.promise
+      expect(prewarm.signal?.aborted).toBe(false)
+      expect(adapter.requests).toHaveLength(0)
+      finishPrewarm.resolve()
       await idle
       expect(adapter.requests).toHaveLength(1)
       expect(adapter.requests[0]?.system).toContain('Preserve the entire authored cognitive core.')
       expect(JSON.stringify(agent.session.events)).not.toContain('Internal cache preparation')
       expect(agent.session.events.filter(event => event.type === 'turn/start')).toHaveLength(1)
     } finally {
+      finishPrewarm.resolve()
       await loopFiber.dispose()
       vi.unstubAllEnvs()
     }
