@@ -96,6 +96,8 @@ export interface PhoenixLocalModelMetadata {
   maxTokens: number
   /** Initial admission reserve, not a generation ceiling. Also negotiates adaptive Host support. */
   outputPlanningTokens?: number
+  /** Explicit native allocation diagnostic, advertised by the loopback Host. */
+  nativeMaxExperiment?: boolean
   /** Exact live Ollama residency, distinct from its candidate context. */
   residentContextWindow?: number
   /** Host supports encrypted ephemeral paging on the same resident model. */
@@ -622,7 +624,9 @@ export class PiAiAdapter extends LlmAdapter {
     const upstream = options.signal === undefined
       ? consumer.signal
       : AbortSignal.any([options.signal, consumer.signal])
-    const streamIdleTimeoutMs = profile.streamIdleTimeoutMs
+    const streamIdleTimeoutMs = options.provider === 'phoenix-local' && localModel?.nativeMaxExperiment === true
+      && profile.baseURL === 'http://127.0.0.1:17842/v1'
+      ? Math.max(profile.streamIdleTimeoutMs, 45 * 60_000) : profile.streamIdleTimeoutMs
     using watchdog = idleWatchdog(upstream, streamIdleTimeoutMs, 'LLM_STREAM_IDLE_TIMEOUT')
     let emittedChunk = false
 
