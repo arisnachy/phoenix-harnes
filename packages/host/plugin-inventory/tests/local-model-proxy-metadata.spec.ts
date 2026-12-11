@@ -354,12 +354,12 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     }
   })
 
-  it('exports the first explicitly requested real local chat unchanged, even if admission later fails', async () => {
+  it.each([QWEN_ID, GEMMA_ID])('exports the first real local chat unchanged for backend model %s', async (modelId) => {
     const root = await mkdtemp(join(tmpdir(), 'phoenix-local-request-'))
     const capture = join(root, 'request.json')
     vi.stubEnv('PHOENIX_LOCAL_CAPTURE_REQUEST', capture)
     try {
-      const manager = runtimeManager()
+      const manager = runtimeManager(modelId)
       const proxy = await startProxy(manager)
       const url = `http://127.0.0.1:${port(proxy)}/v1/chat/completions`
       const headers = { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION, 'content-type': 'application/json' }
