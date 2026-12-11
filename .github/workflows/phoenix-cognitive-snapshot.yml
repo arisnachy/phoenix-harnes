@@ -5,12 +5,18 @@ on:
     branches: [main, stable]
     paths:
       - 'scripts/phoenix-cognitive-snapshot*.mjs'
+      - 'scripts/phoenix-cognitive-aot*.mjs'
+      - 'scripts/phoenix-cognitive-authored-variants*.mjs'
+      - 'scripts/phoenix-cognitive-compiler*.mjs'
       - 'scripts/phoenix-local-artifact*.mjs'
       - '.github/workflows/phoenix-cognitive-snapshot.yml'
   push:
     branches: [main, stable]
     paths:
       - 'scripts/phoenix-cognitive-snapshot*.mjs'
+      - 'scripts/phoenix-cognitive-aot*.mjs'
+      - 'scripts/phoenix-cognitive-authored-variants*.mjs'
+      - 'scripts/phoenix-cognitive-compiler*.mjs'
       - 'scripts/phoenix-local-artifact*.mjs'
       - '.github/workflows/phoenix-cognitive-snapshot.yml'
 
@@ -30,4 +36,5 @@ jobs:
           node-version: 22
       - run: node --check scripts/phoenix-cognitive-snapshot.mjs
       - run: node --check scripts/phoenix-local-artifact.mjs
-      - run: node --test scripts/phoenix-cognitive-snapshot.test.mjs scripts/phoenix-local-artifact.test.mjs
+      - run: node --check scripts/phoenix-cognitive-aot.mjs
+      - run: node --test scripts/phoenix-cognitive-snapshot.test.mjs scripts/phoenix-local-artifact.test.mjs scripts/phoenix-cognitive-aot.test.mjs scripts/phoenix-cognitive-authored-variants.test.mjs
