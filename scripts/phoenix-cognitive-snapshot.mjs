@@ -305,16 +305,16 @@ async function main() {
     active = undefined
   }
   const deadline = () => AbortSignal.any([abort.signal, AbortSignal.timeout(60 * 60 * 1000)])
-  const template = async (server, wire = input, tokenSink) => {
-    const props = await api(server.port, key, '/props', undefined, deadline())
-    const models = await api(server.port, key, '/v1/models', undefined, deadline())
+  const template = async (server, wire = input, tokenSink, signal = deadline()) => {
+    const props = await api(server.port, key, '/props', undefined, signal)
+    const models = await api(server.port, key, '/v1/models', undefined, signal)
     if (typeof props.model_path !== 'string' || await realpath(resolve(dirname(exe), props.model_path)) !== model) {
       throw new Error('Native runtime loaded a different model artifact')
     }
     const capabilities = verifyRuntimeContext(props, models, context)
-    const rendered = await api(server.port, key, '/apply-template', wire, deadline())
+    const rendered = await api(server.port, key, '/apply-template', wire, signal)
     if (typeof rendered.prompt !== 'string' || !rendered.prompt.length) throw new Error('Missing native template evidence')
-    const tokens = await api(server.port, key, '/tokenize', { content: rendered.prompt, add_special: true, parse_special: true }, deadline())
+    const tokens = await api(server.port, key, '/tokenize', { content: rendered.prompt, add_special: true, parse_special: true }, signal)
     if (!Array.isArray(tokens.tokens) || !positive(tokens.tokens.length)) throw new Error('Missing native tokenizer evidence')
     if (tokenSink !== undefined) for (const token of tokens.tokens) tokenSink.push(token)
     if (tokens.tokens.length + wire.max_tokens + 1 > context) throw new Error('Full native prompt does not fit requested context; no truncation allowed')
@@ -346,7 +346,7 @@ async function main() {
         log: value => console.log(JSON.stringify(value)),
         ...(live ? { serve: state => servePersistentPrefix({ ...state,
           context, modelTag: modelArg.slice('ollama:'.length), root, template,
-          call: (server, route, payload) => api(server.port, key, route, payload, deadline()),
+          call: (server, route, payload, signal) => api(server.port, key, route, payload, signal ?? deadline()),
           nativeKey: key, signal: abort.signal, log: value => console.log(JSON.stringify(value)),
         }) } : {}),
       })
