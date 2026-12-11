@@ -1143,6 +1143,24 @@ it('recovers relevant whole prior text turns without reviving unrelated history 
   expect(options.messages).toHaveLength(4)
 })
 
+it.each(['yo super', 'sí', '¿y tú?', 'yes'])('retains the immediate conversational exchange for short follow-ups: %s', (text) => {
+  const old = createUserMessage({ content: [{ type: 'text', text: 'irrelevant '.repeat(18_000) }], source: { kind: 'user' } })
+  const previous = createUserMessage({ content: [{ type: 'text', text: '¿Todo bien?' }], source: { kind: 'user' } })
+  const answer = createMessage({ role: 'assistant', content: [{ type: 'text', text: 'Todo bien, gracias. ¿Y tú?' }],
+    source: { kind: 'model', provider: 'phoenix-local', model: 'phoenix-local' } })
+  const current = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+  const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local',
+    system: 'Conserva tu identidad y el idioma de la conversación.',
+    messages: [old, previous, answer, current], tools: [{ name: 'tool_search', description: 'Discover tools', parameters: { type: 'object' } }] }
+  const fit = fitPhoenixLocalTextTurn(options, 4096, 512)
+  expect(fit.compacted).toBe(true)
+  expect(fit.options.messages).toEqual([previous, answer, current])
+  expect(fit.options.system).toBe(options.system)
+  expect(fit.options.tools?.some(tool => tool.name === 'tool_search')).toBe(true)
+  expect(fit.estimatedTokens).toBeLessThanOrEqual(fit.inputBudgetTokens)
+  expect(options.messages).toEqual([old, previous, answer, current])
+})
+
 describe('Phoenix Local calibrated admission regression', () => {
   it('uses observed token density before admitting active browser tool results', () => {
     const task = createUserMessage({ content: [{ type: 'text', text: 'Compare browser evidence' }], source: { kind: 'user' } })
