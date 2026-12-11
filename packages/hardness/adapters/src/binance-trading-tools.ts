@@ -1,5 +1,6 @@
 import type { ApprovalService } from '@phoenix-ai/dsh-user-approval'
 import { defineTool, type JsonValue, type ToolDefinition } from '@phoenix-ai/dsh-tools'
+import { BINANCE_TRADING_PROTOCOL } from './binance-trading-protocol.ts'
 import { runBinanceAdaptiveCycle } from './binance-adaptive.ts'
 import { BinanceSpotTestnet } from './binance-spot-testnet.ts'
 import type { BinanceTestnetAutomation } from './binance-testnet-automation.ts'
@@ -250,6 +251,24 @@ function activateTool(deps: BinanceTradingToolDependencies): ToolDefinition {
         kind: args.mode === 'real' ? 'edit' : 'execute',
         rawInput: args.mode,
       }
+    },
+  })
+}
+
+function protocolTool(): ToolDefinition {
+  return defineTool({
+    name: 'binance_trading_protocol',
+    description: 'Read the complete canonical Binance operating manual before a relevant trading workflow. Read-only; no account access, activation, order, network request or approval.',
+    parameters: {},
+    output: {
+      schema: { type: 'object', properties: { protocol: { type: 'string' } }, required: ['protocol'] },
+      render: (_args, value) => [{ type: 'text', text: value.protocol }],
+    },
+    execute() {
+      return Promise.resolve({ protocol: BINANCE_TRADING_PROTOCOL })
+    },
+    presentCall() {
+      return { card: 'generic', title: 'Binance operating manual', kind: 'read' }
     },
   })
 }
@@ -840,6 +859,7 @@ function cloudControlTool(
  */
 export function createBinanceTradingTools(deps: BinanceTradingToolDependencies): readonly ToolDefinition[] {
   return [
+    protocolTool(),
     activateTool(deps),
     statusTool(deps),
     agentOsHealthTool(deps),
