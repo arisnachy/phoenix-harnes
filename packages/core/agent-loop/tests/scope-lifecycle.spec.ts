@@ -1142,6 +1142,36 @@ describe('local capability prompt hydration', () => {
     await loopFiber.dispose()
   })
 
+  it('answers identity and capability questions with scoped facts instead of full manuals', async () => {
+    const adapter = new MockAdapter([
+      textResponse('Soy Kira.'), textResponse('Me llamo Kira.'), textResponse('Sí.'), textResponse('Voy a revisar.'),
+    ])
+    const { ctx, loopFiber } = await harnessWithLoop()
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    ctx.systemPrompt.section({ name: 'user-profile:assistant-identity', order: -90,
+      text: '<phoenix_human_presence>\nAssistant name: Kira\nAssistant gender presentation: feminine\n' })
+    const manual = 'Long operational manual. '.repeat(1000)
+    ctx.systemPrompt.section({ name: 'test:manual', order: 100, text: manual })
+    ctx.tools.register(defineContentToolFixture({ name: 'memory_search', description: 'Recall', parameters: {},
+      execute: async () => text('ok') }))
+    const agent = ctx.agentLoop.create(SessionId('local-brief-facts'), { provider: 'phoenix-local', model: 'phoenix-local' })
+    for (const prompt of ['como te llamas', 'cual es tu nombre', 'puedes usar herrmeintas', 'Hola, revisa mi memoria']) {
+      agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
+      await waitForIdle(ctx, agent)
+    }
+    expect(adapter.requests).toHaveLength(4)
+    for (const request of adapter.requests.slice(0, 3)) {
+      expect(request.system?.length).toBeLessThan(700)
+      expect(request.tools ?? []).toEqual([])
+      expect(request.messages).toHaveLength(1)
+    }
+    expect(adapter.requests[0]?.system).toContain('Assistant name: Kira')
+    expect(adapter.requests[2]?.system).toContain('registered tools')
+    expect(adapter.requests[3]?.system).toContain(manual.trim())
+    expect(adapter.requests[3]?.tools?.map(tool => tool.name)).toContain('memory_search')
+    await loopFiber.dispose()
+  })
+
   it('restores unchanged local runtime context after the standalone greeting', async () => {
     const adapter = new MockAdapter([textResponse('Hola.'), textResponse('Bien, gracias.')])
     const { ctx, loopFiber } = await harnessWithLoop()
