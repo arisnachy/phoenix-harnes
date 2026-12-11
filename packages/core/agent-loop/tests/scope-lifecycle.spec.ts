@@ -1270,34 +1270,13 @@ describe('local capability prompt hydration', () => {
     const b = assembly('Task B', 'Require approval')
     const original = structuredClone(a)
     const prefix = 'Stable identity\n\nRequire approval\n\nStable authored persona\n\n'
-    const boundary = renderResidentLocalPrompt({ ...a, sections: [] })
-    expect(renderResidentLocalPrompt(a)).toBe(boundary + prefix + 'Task A\n\nCurrent read guidance')
-    expect(renderResidentLocalPrompt(b)).toBe(boundary + prefix + 'Task B\n\nCurrent read guidance')
+    expect(renderResidentLocalPrompt(a)).toBe(prefix + 'Task A\n\nCurrent read guidance')
+    expect(renderResidentLocalPrompt(b)).toBe(prefix + 'Task B\n\nCurrent read guidance')
     expect(renderResidentLocalPrompt(assembly('Task B', 'Deny external writes')))
       .toContain('Deny external writes')
     expect(renderResidentLocalPrompt(assembly('Task B', 'Deny external writes')))
       .not.toContain('Require approval')
     expect(a).toEqual(original)
-  })
-
-  it('keeps authored instructions ahead of session-specific Team state in the Ollama prefix', () => {
-    const render = (team: string) => renderResidentLocalPrompt({
-      sections: [
-        { name: 'harness:identity', text: 'Identity' },
-        { name: 'team:policy', text: 'Authorized team policy for ' + team },
-        { name: 'team:language-lock', text: 'Current language for ' + team },
-        { name: 'hardness:connector-operating-protocol', text: 'Complete stable connector manual' },
-      ],
-      contexts: [], variables: {}, tools: [],
-    })
-    const first = render('A')
-    const second = render('B')
-    const marker = 'Authorized team policy for '
-    expect(first.slice(0, first.indexOf(marker))).toBe(second.slice(0, second.indexOf(marker)))
-    expect(first.slice(0, first.indexOf(marker))).toContain('Complete stable connector manual')
-    expect(first).toContain(marker + 'A')
-    expect(second).toContain(marker + 'B')
-    expect(second).toContain('Current language for B')
   })
 
   it('does not rewrite evidence or capability instructions based on resident memory', () => {

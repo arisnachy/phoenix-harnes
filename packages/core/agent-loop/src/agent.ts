@@ -104,7 +104,7 @@ export function localPresentationWindow(context: LlmModelContext | undefined, di
 }
 
 const LOCAL_DYNAMIC_GUIDANCE = [
-  'tool:goal', 'team:policy', 'team:conversation', 'team:language-lock', 'phoenix:windows-proprioception',
+  'tool:goal', 'team:conversation', 'phoenix:windows-proprioception',
   'tool:jobs', 'tool:ralph', 'app:web-surface',
   'tool:glob', 'tool:grep', 'tool:read',
   'tool:edit', 'tool:bash', 'tool:computer:embedded-browser',
