@@ -60,7 +60,7 @@ const schemaPrefixObserver = new SystemPrefixObserver()
 const historyPrefixObserver = new SystemPrefixObserver()
 // One speculative startup evaluation across local sessions; never fan out
 // multiple large contexts onto the shared Ollama runner.
-let cognitiveWarmActive = false
+let cognitiveWarm: AbortController | undefined
 
 const LOCAL_ROLE_BOUNDARY = 'You are the configured PHOENIX AI assistant, not the human user or the project creator. Names, professions and family in user profiles refer to the human, never to you. Private profile and memory are background, not topics to volunteer. Answer the latest actual human request in its language; context snapshots, skill catalogs and skill instructions are supplementary, not new human turns. Do not restart greetings after a task is given. If asked to create or execute, deliver the result using available authorized tools, or report a concrete limitation; do not merely ask how you can help.'
 
@@ -299,6 +299,9 @@ export class ReactLoopAgent implements Agent {
     const resolvedTarget = wakingAfterAbort ? 'next-turn' : target
     this.inbox.splice(resolvedTarget, Infinity, 0, [message])
     if (wakeup) {
+      if (message.source.kind === 'user' && (this.session.requestContext()?.provider ?? this.options.provider) === 'phoenix-local') {
+        cognitiveWarm?.abort()
+      }
       if (this.directNavigationTurn && this.phase.kind === 'running') this.phase.wakeRequested = true
       this.wakeDriver(wakingAfterAbort)
     }
@@ -419,15 +422,16 @@ export class ReactLoopAgent implements Agent {
   /**
    * Controlled startup pilot: assemble the real scoped cognitive instructions
    * and schemas, then evaluate through the same local adapter without recording
-   * a synthetic conversation. User input queues behind preparation instead
-   * of restarting the expensive prefill; explicit stop still cancels it.
+   * a synthetic conversation. Foreground local input cancels speculative
+   * work so that even a different session can use the shared runner.
    * @returns Once preparation settles, including cancellation or unsupported routes.
    */
   async warmLocalCognition(): Promise<void> {
-    if (process.env.PHOENIX_LOCAL_COGNITIVE_PREWARM !== '1' || cognitiveWarmActive
+    if (process.env.PHOENIX_LOCAL_COGNITIVE_PREWARM !== '1' || cognitiveWarm !== undefined
       || this.phase.kind !== 'idle' || this.inbox.hasPending
       || this.options.provider !== 'phoenix-local' || this.options.model !== 'phoenix-local') return
-    cognitiveWarmActive = true
+    const speculative = new AbortController()
+    cognitiveWarm = speculative
     const started = performance.now()
     const report = (state: string, detail?: string): void => {
       if (process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1') {
@@ -438,7 +442,7 @@ export class ReactLoopAgent implements Agent {
     report('preparing')
     try {
       await this.runMaintenance(async (lifetime) => {
-        const signal = AbortSignal.any([lifetime, AbortSignal.timeout(10 * 60_000)])
+        const signal = AbortSignal.any([lifetime, speculative.signal, AbortSignal.timeout(10 * 60_000)])
         const prepared = await this.loopCtx.llm.prepareCall({
           provider: 'phoenix-local', model: 'phoenix-local',
           ...(this.options.reasoningEffort === undefined ? {} : { reasoningEffort: this.options.reasoningEffort }),
@@ -463,9 +467,10 @@ export class ReactLoopAgent implements Agent {
       })
     } catch (error: unknown) {
       // Never log authored instructions or raw provider error bodies.
-      report('failed', error instanceof LlmError ? error.code : error instanceof Error ? error.name : 'unknown')
+      if (speculative.signal.aborted) report('yielded-to-user')
+      else report('failed', error instanceof LlmError ? error.code : error instanceof Error ? error.name : 'unknown')
     } finally {
-      cognitiveWarmActive = false
+      cognitiveWarm = undefined
     }
   }
 
