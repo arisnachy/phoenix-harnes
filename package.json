@@ -21,6 +21,7 @@
     "server:run": "node scripts/phoenix-server.mjs run",
     "server:plan-ip": "node scripts/phoenix-server.mjs plan-ip",
     "test:server": "node --test scripts/phoenix-server.test.mjs",
+    "test:cognitive-snapshot": "node --test scripts/phoenix-cognitive-snapshot.test.mjs scripts/phoenix-local-artifact.test.mjs",
     "genesis": "node scripts/phoenix-genesis-console.mjs",
     "genesis:demo": "node scripts/phoenix-genesis-demo.mjs",
     "genesis:plan": "node scripts/phoenix-genesis-plan-cli.mjs",

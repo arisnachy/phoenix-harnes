@@ -3,8 +3,8 @@ import { requestOllamaChat } from './ollama-http.ts'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { freemem, totalmem } from 'node:os'
 import { randomBytes } from 'node:crypto'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import type { LocalContextNegotiation, LocalModelRuntimeManager } from './manager.js'
 import { getLocalModel, comparableOllamaTag, parseOllamaResidency } from './catalog.js'
 import { refreshOllamaHardware, ollamaHardwareOptions, noteOllamaServerFailure, recoverOllamaRunnerReset, rebindUnsafeOllamaResidency } from './resource-plan.js'
@@ -368,6 +368,15 @@ async function forward(
         },
       })
       return
+    }
+    // Explicit one-shot, local-only lab export. Never send content to telemetry,
+    // overwrite an existing export, or capture internal prewarm requests.
+    const capturePath = process.env['PHOENIX_LOCAL_CAPTURE_REQUEST']
+    if (capturePath !== undefined && isAbsolute(capturePath) && body !== undefined
+      && request.method === 'POST' && route === '/chat/completions'
+      && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION
+      && request.headers[COGNITIVE_PREWARM_HEADER] !== '1') {
+      await writeFile(capturePath, body, { flag: 'wx', mode: 0o600 }).catch(() => undefined)
     }
     const document = isVirtualDocument ? parseLocalDocument(body, typeof checkpointKey === 'string') : undefined
     const reservationBytes = body?.byteLength ?? 0

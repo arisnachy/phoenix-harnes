@@ -1,0 +1,71 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { replayRequest, measureChat, qualify, verifyRuntimeContext, snapshotIdentity } from './phoenix-cognitive-snapshot.mjs'
+
+const original = { model: 'bonsai-2:4b', stream: true, max_tokens: 2048,
+  messages: [{ role: 'system', content: 'Complete PHOENIX cognition.' }, { role: 'user', content: 'Hola' }],
+  tools: [{ type: 'function', function: { name: 'tool_search', parameters: { type: 'object' } } }] }
+
+test('keeps actual input messages and tool definitions intact', () => {
+  const snapshot = JSON.stringify(original)
+  const replay = replayRequest(original)
+  assert.deepEqual(replay.messages, original.messages)
+  assert.deepEqual(replay.tools, original.tools)
+  assert.equal(replay.max_tokens, 32)
+  assert.equal(replay.cache_prompt, true)
+  assert.equal(JSON.stringify(original), snapshot)
+  assert.throws(() => replayRequest({ messages: [{ role: 'user', content: 'Hola' }] }), /system instructions/)
+})
+
+test('native capability evidence works independently of model family or context size', () => {
+  for (const context of [2048, 32768, 131072, 262144]) {
+    const props = { total_slots: 1, default_generation_settings: { n_ctx: context } }
+    const models = { data: [{ id: 'phoenix-local', meta: { n_ctx_train: context } }] }
+    assert.deepEqual(verifyRuntimeContext(props, models, context), {
+      nativeContext: context, actualContext: context, modelAlias: 'phoenix-local',
+    })
+    assert.throws(() => verifyRuntimeContext(props, models, context * 2), /unverified/)
+    assert.throws(() => verifyRuntimeContext(props, { data: [{ id: 'other', meta: { n_ctx_train: context } }] }, context), /unverified/)
+    assert.throws(() => verifyRuntimeContext(props, { data: [{ id: 'phoenix-local', meta: { n_ctx_train: context / 2 } }] }, context), /unverified/)
+    assert.throws(() => verifyRuntimeContext({ ...props, total_slots: 2 }, models, context), /unverified/)
+    assert.throws(() => verifyRuntimeContext(props, { data: [{ id: 'phoenix-local' }] }, context), /unverified/)
+  }
+})
+
+const response = (cached = 0, content = 'Hola', overrides = {}) => ({
+  choices: [{ message: { content }, finish_reason: 'stop' }],
+  usage: { prompt_tokens: 77000, completion_tokens: 4 },
+  timings: { cache_n: cached, prompt_n: 77000 - cached, prompt_ms: cached > 0 ? 500 : 120000 },
+  ...overrides,
+})
+
+test('requires real native evidence and rejects truncation or inconsistent counters', () => {
+  assert.throws(() => measureChat(response(0, 'Hola', { truncated: true }), 100, 77000, 98304))
+  assert.throws(() => measureChat(response(), 100, 76000, 98304))
+  assert.throws(() => measureChat(response(0, 'Hola', { timings: { cache_n: 0, prompt_n: 1, prompt_ms: 1 } }), 100, 77000, 98304))
+  assert.throws(() => measureChat(response(), 100, 77000, 70000))
+})
+
+test('does not accept HTTP success as proof of persistent reuse or equivalent output', () => {
+  const cold = measureChat(response(), 120100, 77000, 98304)
+  const restored = measureChat(response(76900), 600, 77000, 98304)
+  assert.equal(qualify(cold, restored).passed, true)
+  assert.equal(qualify(cold, measureChat(response(0), 120100, 77000, 98304)).passed, false)
+  assert.equal(qualify(cold, measureChat(response(76900, 'Different'), 600, 77000, 98304)).passed, false)
+  assert.equal(qualify(cold, measureChat(response(50000), 600, 77000, 98304)).passed, false)
+})
+
+test('composite cache identity changes with every incompatible artifact, runtime or rendered prefix', () => {
+  const identity = { artifacts: [{ sha256: 'a', sizeBytes: 100 }, { sha256: 'b', sizeBytes: 200 }],
+    executableSha256: 'engine-a', context: 98304, kv: 'f16', flashAttention: 'auto', requestSha256: 'wire-a' }
+  const rendered = { tokenSha256: 'tokens-a', promptSha256: 'template-a', count: 77000 }
+  const base = snapshotIdentity(identity, rendered)
+  assert.match(base, /^[a-f0-9]{64}$/)
+  assert.equal(snapshotIdentity(Object.fromEntries(Object.entries(identity).reverse()), rendered), base)
+  for (const changes of [{ kv: 'q8_0' }, { context: 131072 }, { executableSha256: 'engine-b' },
+    { flashAttention: 'on' }, { requestSha256: 'wire-b' }, { artifacts: [...identity.artifacts].reverse() }]) {
+    assert.notEqual(snapshotIdentity({ ...identity, ...changes }, rendered), base)
+  }
+  assert.notEqual(snapshotIdentity(identity, { ...rendered, tokenSha256: 'tokens-b' }), base)
+  assert.notEqual(snapshotIdentity(identity, { ...rendered, promptSha256: 'template-b' }), base)
+})
