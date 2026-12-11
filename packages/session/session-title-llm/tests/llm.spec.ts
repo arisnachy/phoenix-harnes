@@ -173,6 +173,30 @@ describe('generateSessionTitleWithLlm', () => {
       })
   })
 
+  it('does not dispatch a cosmetic title to the inherited resident local runner', async () => {
+    const { ctx, adapter } = await withScript(SCRIPT)
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    const providerRequest = { ...request(ctx), route: { provider: 'phoenix-local', model: 'phoenix-local' } }
+    const result = await generateSessionTitleWithLlm(
+      ctx, resolveSessionTitleLlmConfig(CONFIG), providerRequest, providerRequest.messages, TITLE_PROVIDER,
+    )
+    expect(result).toEqual({ title: 'first prompt', messageSeqs: [providerRequest.messages[0]!.seq] })
+    expect(adapter.requests).toHaveLength(0)
+    expect(providerRequest.session.events.some(event => event.type === 'session/title-llm-request')).toBe(false)
+  })
+
+  it('honors an explicitly configured title model without silently routing to cloud', async () => {
+    const { ctx, adapter } = await withScript(SCRIPT)
+    const providerRequest = { ...request(ctx), route: { provider: 'phoenix-local', model: 'phoenix-local' } }
+    const result = await generateSessionTitleWithLlm(
+      ctx, resolveSessionTitleLlmConfig({ ...CONFIG, provider: 'current-route', model: 'explicit-title-model' }),
+      providerRequest, providerRequest.messages, TITLE_PROVIDER,
+    )
+    expect(result.model).toEqual({ provider: 'current-route', model: 'explicit-title-model' })
+    expect(adapter.requests).toHaveLength(1)
+    expect(adapter.requests[0]?.purpose).toBe('session-title')
+  })
+
   it('uses paired explicit overrides and bounds the final framed input before model dispatch', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
