@@ -4,7 +4,7 @@
 import { spawn, execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { readFile, writeFile, mkdtemp, rm, stat, realpath, mkdir } from 'node:fs/promises'
+import { readFile, writeFile, mkdtemp, rm, stat, realpath, mkdir, rename } from 'node:fs/promises'
 import { request } from 'node:http'
 import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
@@ -88,6 +88,20 @@ export function measureChat(result, elapsedMs, expectedTokens, context) {
     calls, finish: result.choices[0].finish_reason }))
   return { elapsedMs: number(elapsedMs, 'wall time'), promptTokens, cached, evaluated, generated,
     prefillMs: number(t?.prompt_ms, 'prompt_ms'), outputHash }
+}
+
+/** Canonicalize identity metadata, not chat/tool order: the latter affects
+ * model template semantics. The native rendered token digest is authoritative. */
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical)
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]))
+  }
+  return value
+}
+
+export function snapshotIdentity(identity, rendered) {
+  return sha(JSON.stringify(canonical({ schema: 1, identity, rendered })))
 }
 
 export function qualify(cold, restored) {
@@ -277,9 +291,11 @@ async function main() {
       throw new Error('Native snapshot did not save the full prompt state')
     }
     const savedBytes = (await stat(snapshotPath)).size
-    const manifest = { identity, expected, cold, savedBytes,
+    const cacheId = snapshotIdentity(identity, expected)
+    const manifest = { cacheId, identity, expected, cold, savedBytes,
       nSaved: save.n_saved, snapshotSha256: await fileSha(snapshotPath) }
-    await writeFile(manifestPath, JSON.stringify(manifest, null, 2), { flag: 'wx', mode: 0o600 })
+    await writeFile(manifestPath + '.tmp', JSON.stringify(manifest, null, 2), { flag: 'wx', mode: 0o600 })
+    await rename(manifestPath + '.tmp', manifestPath)
     console.log(JSON.stringify({ phase: 'saved', savedBytes, nSaved: save.n_saved, saveMs: number(save.timings?.save_ms, 'save_ms') }))
     await stop()
     abort.signal.throwIfAborted()
@@ -287,10 +303,14 @@ async function main() {
     const second = await start()
     const nextTemplate = await template(second)
     const persisted = JSON.parse(await readFile(manifestPath, 'utf8'))
-    if (JSON.stringify(persisted.identity) !== JSON.stringify(identity)
+    const currentArtifact = await resolveLocalArtifact(modelArg)
+    if (persisted.cacheId !== snapshotIdentity(identity, nextTemplate)
+      || (currentArtifact.manifestSha256 ?? null) !== identity.sourceManifestSha256
+      || JSON.stringify(currentArtifact.paths) !== JSON.stringify(artifact.paths)
+      || JSON.stringify(persisted.identity) !== JSON.stringify(identity)
       || JSON.stringify(nextTemplate) !== JSON.stringify(persisted.expected)
       || await fileSha(exe) !== identity.executableSha256
-      || JSON.stringify(await artifactIdentity(await resolveLocalArtifact(modelArg))) !== JSON.stringify(identity.artifacts)
+      || JSON.stringify(await artifactIdentity(currentArtifact)) !== JSON.stringify(identity.artifacts)
       || await fileSha(snapshotPath) !== persisted.snapshotSha256
       || (await stat(snapshotPath)).size !== persisted.savedBytes) throw new Error('Snapshot identity or integrity mismatch')
     const restoreStart = performance.now()
@@ -299,11 +319,17 @@ async function main() {
     if (restore.n_restored !== persisted.nSaved || !positive(restore.n_read)) throw new Error('Incomplete slot restoration')
     const restored = await chat(second, nextTemplate)
     const verdict = qualify(cold, restored)
-    const result = { phase: 'complete', cold, restored, savedBytes, saveMs: save.timings.save_ms,
+    const result = { phase: 'complete', cacheId, architecture: arch, nativeContext: expected.nativeContext,
+      actualContext: expected.actualContext, kv, cold, restored, savedBytes, saveMs: save.timings.save_ms,
       restoreMs: number(restore.timings?.restore_ms, 'restore_ms'), restoreWallMs,
       coldStartupMs: first.startupMs, restoredStartupMs: second.startupMs, ...verdict,
       note: 'Nonstreaming wall time, not TTFT. Exact replay after process restart; not OS-cold disk or cross-session prefix certification.' }
+    // Only sanitized numerical evidence and hashes survive the private lab.
+    const reportPath = join(root, 'kv-bench-' + randomBytes(8).toString('hex') + '.json')
+    await writeFile(reportPath + '.tmp', JSON.stringify(result, null, 2), { flag: 'wx', mode: 0o600 })
+    await rename(reportPath + '.tmp', reportPath)
     console.log(JSON.stringify(result, null, 2))
+    console.log('Aggregate report: ' + reportPath)
     if (!verdict.passed) process.exitCode = 2
   } finally {
     try { await stop() }
