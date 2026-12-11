@@ -11,6 +11,8 @@ export interface LocalInferenceProfile {
 export interface InferenceAdmissionRequest {
   readonly profile: LocalInferenceProfile
   readonly signal: AbortSignal
+  /** Explicit single-slot native allocation experiment; keeps a reduced emergency floor. */
+  readonly nativeMaxExperiment?: boolean
   /** Optional tighter limit; the admission-wide queue timeout remains the maximum. */
   readonly timeoutMs?: number
 }
@@ -166,14 +168,16 @@ export class InferenceAdmission {
     waiter.reject(error)
   }
 
-  #sampleBatchMemory(): MemorySnapshot {
+  #sampleBatchMemory(experimental = false): MemorySnapshot {
     try {
       const sample = this.#sampleMemory()
       if (!Number.isFinite(sample.freeBytes) || sample.freeBytes < 0 ||
           !Number.isFinite(sample.totalBytes) || sample.totalBytes <= 0) {
         return { pressureSafe: false, capacityBytes: 0 }
       }
-      const floorBytes = Math.max(this.#minFreeMemoryBytes, sample.totalBytes * this.#reserveFraction)
+      const floorBytes = experimental && this.#maxActive === 1
+        ? Math.max(Math.min(this.#minFreeMemoryBytes, GIB / 2), sample.totalBytes * Math.min(this.#reserveFraction, 0.02))
+        : Math.max(this.#minFreeMemoryBytes, sample.totalBytes * this.#reserveFraction)
       return {
         pressureSafe: sample.freeBytes >= floorBytes,
         capacityBytes: Math.max(0, sample.freeBytes - floorBytes),
@@ -189,7 +193,7 @@ export class InferenceAdmission {
       if (this.#activeCount === 0) this.#batchMemory = undefined
       return
     }
-    if (this.#activeCount === 0) this.#batchMemory = this.#sampleBatchMemory()
+    if (this.#activeCount === 0) this.#batchMemory = this.#sampleBatchMemory(this.#queue[0]?.request.nativeMaxExperiment === true)
     const batchMemory = this.#batchMemory
     if (!batchMemory) return
 
