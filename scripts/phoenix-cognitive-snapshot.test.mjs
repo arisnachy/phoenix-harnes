@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { replayRequest, measureChat, qualify, verifyRuntimeContext } from './phoenix-cognitive-snapshot.mjs'
+import { replayRequest, measureChat, qualify, verifyRuntimeContext, snapshotIdentity } from './phoenix-cognitive-snapshot.mjs'
 
 const original = { model: 'bonsai-2:4b', stream: true, max_tokens: 2048,
   messages: [{ role: 'system', content: 'Complete PHOENIX cognition.' }, { role: 'user', content: 'Hola' }],
@@ -53,4 +53,19 @@ test('does not accept HTTP success as proof of persistent reuse or equivalent ou
   assert.equal(qualify(cold, measureChat(response(0), 120100, 77000, 98304)).passed, false)
   assert.equal(qualify(cold, measureChat(response(76900, 'Different'), 600, 77000, 98304)).passed, false)
   assert.equal(qualify(cold, measureChat(response(50000), 600, 77000, 98304)).passed, false)
+})
+
+test('composite cache identity changes with every incompatible artifact, runtime or rendered prefix', () => {
+  const identity = { artifacts: [{ sha256: 'a', sizeBytes: 100 }, { sha256: 'b', sizeBytes: 200 }],
+    executableSha256: 'engine-a', context: 98304, kv: 'f16', flashAttention: 'auto', requestSha256: 'wire-a' }
+  const rendered = { tokenSha256: 'tokens-a', promptSha256: 'template-a', count: 77000 }
+  const base = snapshotIdentity(identity, rendered)
+  assert.match(base, /^[a-f0-9]{64}$/)
+  assert.equal(snapshotIdentity(Object.fromEntries(Object.entries(identity).reverse()), rendered), base)
+  for (const changes of [{ kv: 'q8_0' }, { context: 131072 }, { executableSha256: 'engine-b' },
+    { flashAttention: 'on' }, { requestSha256: 'wire-b' }, { artifacts: [...identity.artifacts].reverse() }]) {
+    assert.notEqual(snapshotIdentity({ ...identity, ...changes }, rendered), base)
+  }
+  assert.notEqual(snapshotIdentity(identity, { ...rendered, tokenSha256: 'tokens-b' }), base)
+  assert.notEqual(snapshotIdentity(identity, { ...rendered, promptSha256: 'template-b' }), base)
 })
