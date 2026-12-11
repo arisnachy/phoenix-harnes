@@ -253,7 +253,18 @@ export function toNativeOllamaChat(
   }
   const effectiveThinking = requestedThinking === undefined ? thinking : requestedThinking
   const responseFormat = nativeResponseFormat(request['response_format'])
-  const offeredTools = request['tools']
+  // The same authorized schema set should render in the same order across
+  // turns. Preserve every definition and all fields; invalid or ambiguous
+  // catalogs retain the original order and existing validation path.
+  const rawTools = request['tools']
+  const offeredTools = (() => {
+    if (!Array.isArray(rawTools)) return rawTools
+    const named = rawTools.map((tool: unknown) => ({ tool, name: record(record(tool)?.['function'])?.['name'] }))
+    if (named.some(entry => typeof entry.name !== 'string' || entry.name.length === 0)
+      || new Set(named.map(entry => entry.name)).size !== named.length) return rawTools
+    return named.sort((a, b) => String(a.name) < String(b.name) ? -1 : String(a.name) > String(b.name) ? 1 : 0)
+      .map(entry => entry.tool)
+  })()
   const toolChoice = request['tool_choice']
   const toolsForbidden = toolChoice === 'none'
   const automaticToolChoice = toolChoice === undefined || toolChoice === 'auto'

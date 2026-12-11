@@ -1021,9 +1021,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
     // effective runtime window reflects the installed tag and host memory.
     const selected = getLocalModel(this.persistent.selectedModelId)
     if (selected === undefined || selected.backend === 'ollama' || selected.backend === 'strata') await this.refreshCatalog()
-    // Explicit startup can detect new hardware; an on-demand chat startup is
-    // already owned by ensureRunning and never performs a full calibration.
-    if (this.ensureRunningPromise === undefined) await this.refreshContextCalibration()
+    // Production Ollama calibration belongs to the idle scheduler, not the
+    // first visible request or explicit startup. Refresh measured metadata
+    // instead of delaying startup with synthetic multi-allocation inference.
+    if (this.ensureRunningPromise === undefined) {
+      if (this.dependencies.automaticContextCalibration === true
+        && getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama') {
+        await this.refreshSelectedOllamaContext()
+      } else await this.refreshContextCalibration()
+    }
     if (this.current.phase === 'running' && (this.server !== undefined || getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama')) {
       if (selected?.backend !== 'strata') return this.snapshot()
       if (this.current.baseUrl && await checkStrataHealth(this.current.baseUrl, selected)) return this.snapshot()
