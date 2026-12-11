@@ -1,5 +1,6 @@
 import { once } from 'node:events'
 import { requestOllamaChat } from './ollama-http.ts'
+import { readHearthLiveRoute, verifyHearthLive, requestHearthLive } from './hearth-live.ts'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { freemem, totalmem } from 'node:os'
 import { randomBytes } from 'node:crypto'
@@ -216,6 +217,32 @@ async function forward(
         })
         return
       }
+      const hearthRuntime = manager.snapshot()
+      const hearthModel = manager.selectedModelMetadata?.() ?? getLocalModel(hearthRuntime.selectedModelId)
+      const hearth = hearthRuntime.mode === 'off' ? undefined : await readHearthLiveRoute(hearthModel)
+      if (hearth !== undefined && hearthModel !== undefined) {
+        if (request.method === 'POST') {
+          const required = Number(new URL(incomingPath, 'http://127.0.0.1').searchParams.get('required_context'))
+          if (request.headers[PHOENIX_LOCAL_MODEL_HEADER] !== hearthRuntime.selectedModelId
+            || !Number.isSafeInteger(required) || required < 4096 || required > hearth.context) {
+            jsonResponse(response, 409, { error: { type: 'hearth_context_mismatch' } })
+            return
+          }
+        }
+        await verifyHearthLive(hearth, clientClosed.signal)
+        if (manager.snapshot().selectedModelId !== hearthRuntime.selectedModelId || manager.snapshot().mode === 'off') {
+          jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
+          return
+        }
+        jsonResponse(response, 200, {
+          selectedModelId: hearthRuntime.selectedModelId, backend: 'hearth-native',
+          inferenceAdmission: queue.snapshot(), contextWindow: hearth.context,
+          residentContextWindow: hearth.context, nativeContextWindow: hearthModel.nativeContextWindow ?? hearth.context,
+          maxTokens: hearth.context - 1, outputPlanningTokens: Math.min(hearthModel.maxTokens, hearth.context - 1),
+          contextPolicy: describeLocalContextPolicy(hearth.context, hearth.context), virtualHistorySupported: false,
+        })
+        return
+      }
       let contextNegotiation: LocalContextNegotiation | void = undefined
       if (request.method === 'POST') {
         const required = Number(new URL(incomingPath, 'http://127.0.0.1').searchParams.get('required_context'))
@@ -380,6 +407,22 @@ async function forward(
       && request.headers[COGNITIVE_PREWARM_HEADER] !== '1') {
       await writeFile(capturePath, body, { flag: 'wx', mode: 0o600 }).catch(() => undefined)
     }
+    // Explicit two-capture preparation for the private live Hearth service.
+    // Write exactly two foreground requests, never overwrite or log content.
+    const captureDir = process.env['PHOENIX_LOCAL_CAPTURE_DIR']
+    if (captureDir !== undefined && isAbsolute(captureDir) && body !== undefined
+      && request.method === 'POST' && route === '/chat/completions'
+      && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION
+      && request.headers[COGNITIVE_PREWARM_HEADER] !== '1') {
+      for (const name of ['request-a.json', 'request-b.json']) {
+        try {
+          await writeFile(join(captureDir, name), body, { flag: 'wx', mode: 0o600 })
+          break
+        } catch (error: unknown) {
+          if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'EEXIST') break
+        }
+      }
+    }
     const document = isVirtualDocument ? parseLocalDocument(body, typeof checkpointKey === 'string') : undefined
     const reservationBytes = body?.byteLength ?? 0
     if (isVirtualDocument) body = undefined
@@ -403,6 +446,42 @@ async function forward(
           requested_model: selected.id,
         },
       })
+      return
+    }
+    // Explicit same-model Hearth route: use the qualified native snapshot
+    // instead of loading Ollama's separate recurrent runner. Normal requests
+    // retain the same admission lease and authorized tool execution boundary.
+    const hearth = request.method === 'POST' && route === '/chat/completions'
+      ? await readHearthLiveRoute(selected) : undefined
+    if (hearth !== undefined) {
+      backendName = 'Hearth'
+      if (request.headers.authorization !== PHOENIX_LOCAL_PROXY_AUTHORIZATION
+        || requestedModelId !== selected.id) {
+        jsonResponse(response, 401, { error: { type: 'hearth_unauthorized' } })
+        return
+      }
+      if (manager.snapshot().mode === 'off' || body === undefined
+        || request.headers[COGNITIVE_PREWARM_HEADER] === '1') {
+        jsonResponse(response, 409, { error: { type: 'hearth_unavailable_for_request' } })
+        return
+      }
+      releaseInference = manager.acquireInference?.(selected.id)
+      const signal = AbortSignal.any([clientClosed.signal, upstreamCleanup.signal, AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)])
+      await verifyHearthLive(hearth, signal)
+      const upstream = await requestHearthLive(hearth, body, request.headers['x-phoenix-local-adaptive-output'] === '1', signal)
+      response.statusCode = upstream.status
+      responseHeaders(upstream.headers, response)
+      if (upstream.body !== null) {
+        const reader = upstream.body.getReader()
+        try {
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            if (!response.write(Buffer.from(value))) await once(response, 'drain', { signal })
+          }
+        } finally { reader.releaseLock() }
+      }
+      response.end()
       return
     }
     // The native serializer can require more context than the adapter's

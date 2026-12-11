@@ -53,7 +53,7 @@ async function regularFile(path) {
  * in the existing qualification lab. Only this opt-in lab retains snapshots.
  */
 export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start, stop,
-  template, chat, input, nextInput, compaction, call, hashFile, verifyArtifacts, log }) {
+  template, chat, input, nextInput, compaction, call, hashFile, verifyArtifacts, log, serve }) {
   await mkdir(slotDir, { recursive: true, mode: 0o700 })
   const dirInfo = await lstat(slotDir)
   if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) throw new Error('Unsafe private AOT directory')
@@ -156,6 +156,13 @@ export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start,
       await rename(manifestTemp, manifest)
       manifestTemp = undefined
       newManifest = manifest
+    }
+    if (reuseVerified && serve !== undefined) {
+      // Hold the AOT lock until the live gateway shuts down. A newly
+      // published snapshot was saved before stopping the qualification runner.
+      if (!hit) server = await start()
+      await verifyArtifacts()
+      await serve({ server, prefix, filename: bin, nSaved: state.nSaved })
     }
     return { phase: 'aot-complete', cacheId: id, hit, prefixTokens: prefix.length,
       secondPromptTokens: second.count, prefillMs, saveMs, snapshotBytes: state.bytes,

@@ -800,8 +800,11 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     inspectOllamaModel: inspectSelectedOllamaModel,
     warmOllamaContext,
     reclaimIdleOllama,
-    automaticContextCalibration: true,
-    contextCalibrationKey: ollamaCalibrationKey,
+    // Explicit Hearth owns a separate native runner and its physical memory.
+    // Do not let an Ollama benchmark compete with that qualified slot.
+    automaticContextCalibration: process.env['PHOENIX_LOCAL_HEARTH_CONFIG'] === undefined,
+    contextCalibrationKey: (tag, signal) => process.env['PHOENIX_LOCAL_HEARTH_CONFIG'] === undefined
+      ? ollamaCalibrationKey(tag, signal) : Promise.resolve(undefined),
     calibrateOllamaContext: (model, key, signal) => runContextCalibration(model, key, signal, {
       freeMemory: freemem, totalMemory: totalmem,
       residency: async (abort) => {

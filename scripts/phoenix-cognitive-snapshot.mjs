@@ -13,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { resolveLocalArtifact, artifactIdentity, estimateKv } from './phoenix-local-artifact.mjs'
 import { preparePersistentPrefix } from './phoenix-cognitive-aot.mjs'
+import { servePersistentPrefix } from './phoenix-cognitive-live.mjs'
 import { compileKnownBlocks } from './phoenix-cognitive-authored-variants.mjs'
 
 const run = promisify(execFile)
@@ -208,6 +209,10 @@ async function main() {
   const originalInput = replayRequest(captured)
   let input = originalInput
   const persistentAot = process.env.PHOENIX_COGNITIVE_AOT === '1'
+  const live = process.env.PHOENIX_COGNITIVE_LIVE === '1'
+  if (live && (!persistentAot || !modelArg.startsWith('ollama:') || process.env.PHOENIX_COGNITIVE_COMPILE === '1')) {
+    throw new Error('Live Hearth requires AOT, an explicit installed Ollama artifact and unchanged production instructions')
+  }
   let nextInput
   if (nextCaptureArg !== undefined) {
     const nextCapture = await realpath(resolve(nextCaptureArg))
@@ -300,16 +305,16 @@ async function main() {
     active = undefined
   }
   const deadline = () => AbortSignal.any([abort.signal, AbortSignal.timeout(60 * 60 * 1000)])
-  const template = async (server, wire = input, tokenSink) => {
-    const props = await api(server.port, key, '/props', undefined, deadline())
-    const models = await api(server.port, key, '/v1/models', undefined, deadline())
+  const template = async (server, wire = input, tokenSink, signal = deadline()) => {
+    const props = await api(server.port, key, '/props', undefined, signal)
+    const models = await api(server.port, key, '/v1/models', undefined, signal)
     if (typeof props.model_path !== 'string' || await realpath(resolve(dirname(exe), props.model_path)) !== model) {
       throw new Error('Native runtime loaded a different model artifact')
     }
     const capabilities = verifyRuntimeContext(props, models, context)
-    const rendered = await api(server.port, key, '/apply-template', wire, deadline())
+    const rendered = await api(server.port, key, '/apply-template', wire, signal)
     if (typeof rendered.prompt !== 'string' || !rendered.prompt.length) throw new Error('Missing native template evidence')
-    const tokens = await api(server.port, key, '/tokenize', { content: rendered.prompt, add_special: true, parse_special: true }, deadline())
+    const tokens = await api(server.port, key, '/tokenize', { content: rendered.prompt, add_special: true, parse_special: true }, signal)
     if (!Array.isArray(tokens.tokens) || !positive(tokens.tokens.length)) throw new Error('Missing native tokenizer evidence')
     if (tokenSink !== undefined) for (const token of tokens.tokens) tokenSink.push(token)
     if (tokens.tokens.length + wire.max_tokens + 1 > context) throw new Error('Full native prompt does not fit requested context; no truncation allowed')
@@ -339,6 +344,11 @@ async function main() {
             || await fileSha(exe) !== identity.executableSha256) throw new Error('Native artifact changed')
         },
         log: value => console.log(JSON.stringify(value)),
+        ...(live ? { serve: state => servePersistentPrefix({ ...state,
+          context, modelTag: modelArg.slice('ollama:'.length), root, template,
+          call: (server, route, payload, signal) => api(server.port, key, route, payload, signal ?? deadline()),
+          nativeKey: key, signal: abort.signal, log: value => console.log(JSON.stringify(value)),
+        }) } : {}),
       })
       const reportPath = join(root, 'kv-aot-' + randomBytes(8).toString('hex') + '.json')
       await writeFile(reportPath + '.tmp', JSON.stringify(result, null, 2), { flag: 'wx', mode: 0o600 })
