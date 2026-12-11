@@ -1345,6 +1345,38 @@ describe('local capability prompt hydration', () => {
     expect(a).toEqual(original)
   })
 
+  it('preserves the reusable cognitive prefix across changing checkout and team identity without omitting any instruction', () => {
+    const build = (checkout: string, team: string, language: string) => ({
+      sections: [
+        { name: 'harness:identity', text: 'Stable host policy.' },
+        { name: 'harness:source', text: checkout },
+        { name: 'user-profile:assistant-identity', text: 'Authoritative configured identity.' },
+        { name: 'team:policy', text: 'Complete team policy. Current team: ' + team },
+        { name: 'deployment:persona', text: 'Complete authored persona.' },
+        { name: 'custom:approval', text: 'External actions require approval.' },
+        { name: 'team:language-lock', text: language },
+        { name: 'tool:read', text: 'Complete reading guidance.' },
+        { name: 'tools:sdk', text: 'Complete authorized SDK.' },
+      ],
+      contexts: [], variables: {}, tools: [],
+    })
+    const first = build('Checkout A', 'team-A', 'Use English.')
+    const next = build('Checkout B', 'team-B', 'Use Spanish.')
+    const original = structuredClone(next)
+    const a = renderResidentLocalPrompt(first)
+    const b = renderResidentLocalPrompt(next)
+    const stable = renderResidentLocalPrompt({ ...first, sections: first.sections.filter(section =>
+      !['harness:source', 'team:policy', 'team:language-lock', 'tools:sdk'].includes(section.name)) })
+    expect(a.startsWith(stable + '\n\n')).toBe(true)
+    expect(b.startsWith(stable + '\n\n')).toBe(true)
+    for (const section of next.sections) expect(b).toContain(section.text)
+    expect(b).not.toContain('Checkout A')
+    expect(b).not.toContain('team-A')
+    expect(b).not.toContain('Use English.')
+    expect(b.endsWith('Complete authorized SDK.')).toBe(true)
+    expect(next).toEqual(original)
+  })
+
   it('does not rewrite evidence or capability instructions based on resident memory', () => {
     const sections = [
       { name: 'hardness:reality-operating-protocol', text: '<phoenix_reality_operating_protocol>\nFull evidence policy.' },
