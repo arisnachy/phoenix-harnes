@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@phoenix-ai/dsh-agent'
+import { BINANCE_TRADING_PROTOCOL, BINANCE_TRADING_ENTRY_POLICY, installBinanceTradingProtocol } from '../src/binance-trading-protocol.ts'
 import {
   createBinanceTradingTools,
   type BinanceAgentOsHostService,
@@ -74,6 +75,31 @@ function activateTool(deps: Parameters<typeof createBinanceTradingTools>[0]) {
   if (tool === undefined) throw new Error('binance_trading_activate missing')
   return tool
 }
+
+describe('Binance on-demand operating manual', () => {
+  it('keeps discovery and safety instructions resident while returning the entire original manual on demand', async () => {
+    const section = vi.fn(() => () => undefined)
+    installBinanceTradingProtocol({ section })
+    expect(section).toHaveBeenCalledWith({
+      name: 'hardness:binance-trading-protocol', order: 158, text: BINANCE_TRADING_ENTRY_POLICY,
+    })
+    expect(BINANCE_TRADING_ENTRY_POLICY.length).toBeLessThan(BINANCE_TRADING_PROTOCOL.length)
+    expect(BINANCE_TRADING_ENTRY_POLICY).toContain('binance_trading_protocol')
+    expect(BINANCE_TRADING_ENTRY_POLICY).toContain('every Host/provider approval and confirmation')
+    const paper = broker()
+    const host = agentOs()
+    const approval = { request: vi.fn() }
+    const tool = createBinanceTradingTools({ broker: paper as never, approval, agentOs: host })
+      .find(candidate => candidate.name === 'binance_trading_protocol')
+    if (tool === undefined) throw new Error('binance_trading_protocol missing')
+    await expect(tool.execute({}, exec())).resolves.toEqual({ protocol: BINANCE_TRADING_PROTOCOL })
+    expect(paper.account).not.toHaveBeenCalled()
+    expect(paper.order).not.toHaveBeenCalled()
+    expect(approval.request).not.toHaveBeenCalled()
+    expect(host.enableBinanceAgentOs).not.toHaveBeenCalled()
+    expect(host.binanceAgentOsState).not.toHaveBeenCalled()
+  })
+})
 
 describe('Binance trading activation boundary', () => {
   it('enters PAPER without approval and removes an earlier managed REAL connector', async () => {
