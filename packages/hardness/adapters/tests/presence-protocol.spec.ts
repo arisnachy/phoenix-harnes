@@ -20,6 +20,7 @@ describe('PHOENIX human presence protocol', () => {
       order: 199,
       text: HUMAN_PRESENCE_PROTOCOL,
     })
+    expect(HUMAN_PRESENCE_PROTOCOL.length).toBeLessThan(9_000)
     expect(returned).toBe(dispose)
     returned()
     expect(dispose).toHaveBeenCalledOnce()

@@ -122,7 +122,7 @@ const LOCAL_DYNAMIC_GUIDANCE = [
   'tool:health-vision-baseline', 'tool:voice', 'phoenix:live-ui-control',
   'tool:session-learning', 'tool:cordis', 'phoenix:self-tool-library',
   'phoenix:tool-factory', 'phoenix:3d-intent-router', 'phoenix:comic-intent-router',
-  'phoenix:live-artifact-edits', 'hardness:binance-trading-protocol', 'phoenix:local-network-intelligence',
+  'phoenix:live-artifact-edits', 'phoenix:local-network-intelligence',
   'phoenix:device-network-recovery', 'phoenix:device-adapters', 'phoenix:device-intelligence',
   'hardness:routine-protocol', 'phoenix:gnosis', 'phoenix:map-publication-router',
   'phoenix:geographic-map-publication-router', 'phoenix:diagram-publication-router', 'tool:living',
