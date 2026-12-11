@@ -135,6 +135,13 @@ export interface TokenTelemetryRecord {
   readonly messageCount: number
   readonly toolCount: number
   readonly approximateInputTokens: number
+  /** Role/content estimate; older records lack this corrected breakdown. */
+  readonly modelHistoryChars?: number
+  readonly modelRuntimeContextChars?: number
+  readonly historyMetadataChars?: number
+  readonly approximateModelInputTokens?: number
+  /** Largest rendered registered instruction sections as bounded name=character-count pairs. */
+  readonly largestSystemSections?: string
   readonly inputTokens?: number
   readonly outputTokens?: number
   readonly cacheReadTokens?: number

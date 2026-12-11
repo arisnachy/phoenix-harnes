@@ -12,7 +12,7 @@ const TRAINING_PATH = dshHomePath('telemetry', 'local-training.json')
 type LearningSample = NonNullable<TokenTelemetrySnapshot['learning']>[number]
 type NativeSample = NonNullable<TokenTelemetrySnapshot['nativeRequests']>[number]
 type TrainingSample = NonNullable<TokenTelemetrySnapshot['training']>
-const FILE_BYTES_LIMIT = 1_000_000
+const FILE_BYTES_LIMIT = 2_000_000
 const FLUSH_DELAY_MS = 2_000
 const METRICS = [
   'systemChars', 'schemaChars', 'historyChars', 'humanChars', 'assistantChars',
@@ -22,6 +22,7 @@ const METRICS = [
 const USAGE = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens'] as const
 const PERFORMANCE = ['turn', 'step', 'contextWindow', 'residentContextWindow',
   'stepPreparationMs', 'reusedSchemaPrefixChars', 'reusedHistoryPrefixChars',
+  'modelHistoryChars', 'modelRuntimeContextChars', 'historyMetadataChars', 'approximateModelInputTokens',
   'requestBuildMs', 'firstChunkMs', 'firstTextMs', 'streamMs'] as const
 
 function performanceFields(input: Record<string, unknown>): Record<string, number | string> {
@@ -59,6 +60,9 @@ function parseInput(raw: unknown): InputPayload | undefined {
   return {
     ...metrics,
     ...performanceFields(input),
+    ...(typeof input.largestSystemSections === 'string' && input.largestSystemSections.length <= 640
+      && /^(?:[A-Za-z0-9_.:/-]{1,64}=\d{1,10})(?:;[A-Za-z0-9_.:/-]{1,64}=\d{1,10}){0,7}$/u.test(input.largestSystemSections)
+      ? { largestSystemSections: input.largestSystemSections } : {}),
     ...input.reusedSystemPrefixChars === undefined ? {}
       : { reusedSystemPrefixChars: count(input.reusedSystemPrefixChars) },
     id: input.id,
