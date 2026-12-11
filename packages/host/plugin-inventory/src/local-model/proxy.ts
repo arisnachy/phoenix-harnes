@@ -373,7 +373,7 @@ async function forward(
     // overwrite an existing export, or capture internal prewarm requests.
     const capturePath = process.env['PHOENIX_LOCAL_CAPTURE_REQUEST']
     if (capturePath !== undefined && isAbsolute(capturePath) && body !== undefined
-      && selected.backend === 'ollama' && request.method === 'POST' && route === '/chat/completions'
+      && request.method === 'POST' && route === '/chat/completions'
       && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION
       && request.headers[COGNITIVE_PREWARM_HEADER] !== '1') {
       await writeFile(capturePath, body, { flag: 'wx', mode: 0o600 }).catch(() => undefined)
