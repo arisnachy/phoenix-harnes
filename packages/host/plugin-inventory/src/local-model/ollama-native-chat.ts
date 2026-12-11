@@ -46,6 +46,8 @@ interface NativeBridgeRequest {
   /** Only an ordinary Phoenix Local chat turn may get one extra native pass. */
   readonly allowContinuation: boolean
   readonly promptChars: number
+  /** Native serialized prompt and output reservation, excluding optional preference. */
+  readonly requiredContext: number
   readonly toolFallback?: OllamaToolFallback
 }
 
@@ -344,18 +346,33 @@ export function toNativeOllamaChat(
   const planningOutput = typeof requested === 'number' && Number.isFinite(requested) && requested > 0
     ? Math.min(model.maxTokens, Math.floor(requested))
     : model.maxTokens
-  // Carry the fitted request minimum and the admitted model preference through to Ollama.
+  // Recalculate the actual native request instead of treating the adapter's
+  // independent planning estimate as mandatory for automatic output.
   const textMessages = imageBudget.count === 0 ? messages : messages.map((message) => {
     const { images: _images, ...textMessage } = message
     return textMessage
   })
   const promptChars = JSON.stringify(textMessages).length + (nativeTools === undefined ? 0 : JSON.stringify(nativeTools).length)
     + (format === undefined ? 0 : JSON.stringify(format).length)
-  const framingReserve = Math.min(4_096, Math.floor(model.contextWindow / 8))
-  const promptReserve = estimateNativePromptTokens(model.ollamaModel, promptChars) + framingReserve
+  const estimatedPrompt = estimateNativePromptTokens(model.ollamaModel, promptChars)
     + imageBudget.count * VISION_TOKEN_RESERVE
-  const nativeMinimum = promptReserve + planningOutput
-  const requiredTokens = Math.max(nativeMinimum, Number.isSafeInteger(harnessMinimum) && harnessMinimum > 0 ? harnessMinimum : 0)
+  // Automatic output uses a prompt-sized framing margin, stable across
+  // allocation changes. Do not make a small request pay for a large preference.
+  const framingReserve = adaptiveOutput
+    ? Math.min(4_096, Math.max(1024, Math.ceil(estimatedPrompt / 8)))
+    : Math.min(4_096, Math.floor(model.contextWindow / 8))
+  const promptReserve = estimatedPrompt + framingReserve
+  const resident = model.residentContextWindow ?? 0
+  const activeCapacity = resident >= 4096 && (model.residentBytes ?? 0) > 0
+    ? Math.min(resident, model.contextWindow) : model.contextWindow
+  const availableOutput = activeCapacity - promptReserve
+  // An automatic response can use every remaining token. Its usual planning
+  // reserve is not a reason to grow a fitting resident window unnecessarily.
+  const requiredOutput = adaptiveOutput && availableOutput >= Math.min(256, planningOutput)
+    ? Math.min(planningOutput, availableOutput) : planningOutput
+  const nativeMinimum = promptReserve + requiredOutput
+  const requiredTokens = adaptiveOutput ? nativeMinimum
+    : Math.max(nativeMinimum, Number.isSafeInteger(harnessMinimum) && harnessMinimum > 0 ? harnessMinimum : 0)
   if (requiredTokens > model.contextWindow) {
     throw new NativeOllamaChatError(
       `El turno necesita aproximadamente ${requiredTokens} tokens pero ${model.ollamaModel} tiene ${model.contextWindow} asignados. Reduce historial/herramientas o selecciona un modelo con más contexto.`,
@@ -390,6 +407,7 @@ export function toNativeOllamaChat(
     allowContinuation: !adaptiveOutput && allowContinuation && responseFormat === undefined && imageBudget.count === 0,
     // Do not contaminate the text tokenizer calibration with visual tokens.
     promptChars: imageBudget.count === 0 ? promptChars : 0,
+    requiredContext: requiredTokens,
     ...(toolFallback === undefined ? {} : { toolFallback }),
     payload: {
       model: model.ollamaModel,

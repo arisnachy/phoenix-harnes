@@ -28,6 +28,22 @@ describe('Phoenix Local Ollama proxy', () => {
     expect(() => toNativeOllamaChat(request, { ...model, contextWindow: 4096 }, false, false, 8192)).toThrow(/tokens/)
   })
 
+  it('ignores an inflated adapter minimum only for automatic output and retains the complete native payload', () => {
+    if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
+    const model = { ...qwen, contextWindow: 36864, maxTokens: 2048,
+      residentContextWindow: 8192, residentBytes: 2_000_000_000 }
+    const messages = [{ role: 'system', content: 'Preserve original identity and policy.' },
+      { role: 'user', content: '¿Cuál es tu objetivo?' }]
+    const request = encode({ model: 'phoenix-local', messages, max_tokens: 2048 })
+    const result = toNativeOllamaChat(request, model, false, false, 77824, true)
+    expect(result.requiredContext).toBeLessThanOrEqual(8192)
+    expect(result.payload.messages).toEqual(messages)
+    expect(result.payload.options).toMatchObject({ num_ctx: 8192 })
+    expect(() => toNativeOllamaChat(request, model, false, false, 77824)).toThrow(/tokens/)
+    const oversized = encode({ messages: [{ role: 'system', content: 'x'.repeat(200_000) }, messages[1]!] })
+    expect(() => toNativeOllamaChat(oversized, model, false, false, 0, true)).toThrow(/tokens/)
+  })
+
   it('keeps identical native tool catalogs in a stable order without dropping definitions', () => {
     if (qwen?.backend !== 'ollama') throw Error('Missing Ollama test model')
     const model = { ...qwen, contextWindow: 32768, capabilities: ['completion', 'tools'] }
