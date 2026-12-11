@@ -37,7 +37,8 @@ export function replayRequest(captured) {
     || !captured.messages.some(m => m?.role === 'system' && typeof m.content === 'string' && m.content.length > 0)) {
     throw new Error('Expected a real full text chat request with system instructions')
   }
-  // This is the text-only Bonsai qualification, not a vision benchmark.
+  // Generic text-chat qualification. Multimodal requests require separate
+  // projector/encoder identity and native modality-specific evidence.
   if (captured.messages.some(m => typeof m?.content !== 'string' && m?.content !== null
     && !(Array.isArray(m?.content) && m.content.every(p => p?.type === 'text')))) {
     throw new Error('Use a text-only captured request for the initial qualification')
@@ -46,6 +47,20 @@ export function replayRequest(captured) {
     n_predict: _nativeLimit, ...rest } = captured
   return { ...rest, model: 'phoenix-local', stream: false, temperature: 0, seed: 42,
     max_tokens: 32, n: 1, id_slot: 0, cache_prompt: true }
+}
+
+/** Model-agnostic capability evidence from the running native server.
+ * Unknown or incompatible configurations never qualify for persistence. */
+export function verifyRuntimeContext(props, models, requested) {
+  const entry = Array.isArray(models?.data) && models.data.length === 1 ? models.data[0] : undefined
+  const nativeContext = entry?.meta?.n_ctx_train
+  const actualContext = props?.default_generation_settings?.n_ctx
+  if (entry?.id !== 'phoenix-local' || props?.total_slots !== 1
+    || !positive(nativeContext) || !positive(actualContext) || !positive(requested)
+    || actualContext !== requested || actualContext > nativeContext) {
+    throw new Error('Native model identity or context is unverified or incompatible')
+  }
+  return { nativeContext, actualContext, modelAlias: entry.id }
 }
 
 export function measureChat(result, elapsedMs, expectedTokens, context) {
@@ -125,17 +140,20 @@ function api(port, key, route, payload, signal) {
 }
 
 async function main() {
-  const [exeArg, modelArg, captureArg, stateArg, contextArg = '98304', kv = 'f16',
+  const [exeArg, modelArg, captureArg, stateArg, contextArg, kv = 'f16',
     batchArg = '256', microArg = '128', threadArg = '8', gpuArg = '0'] = process.argv.slice(2)
-  if (!exeArg || !modelArg || !captureArg || !stateArg) {
-    throw new Error('Usage: node scripts/phoenix-cognitive-snapshot.mjs <llama-server> <GGUF> <request.json> <private-local-state-dir> [context] [f16|q8_0|q4_0] [batch] [ubatch] [threads] [gpu-layers]')
+  if (!exeArg || !modelArg || !captureArg || !stateArg || !contextArg) {
+    throw new Error('Usage: node scripts/phoenix-cognitive-snapshot.mjs <llama-server> <GGUF> <request.json> <private-local-state-dir> <model-specific-context> [f16|q8_0|q4_0] [batch] [ubatch] [threads] [gpu-layers]')
   }
   const [context, batch, micro, threads, gpu] = [contextArg, batchArg, microArg, threadArg, gpuArg].map(Number)
-  if (!positive(context) || context < 4096 || context > 1048576 || !positive(batch)
+  if (!positive(context) || context < 128 || context > 1048576 || !positive(batch)
     || !positive(micro) || micro > batch || !positive(threads) || !Number.isSafeInteger(gpu) || gpu < 0
     || !['f16', 'q8_0', 'q4_0'].includes(kv)) throw new Error('Invalid explicit lab configuration')
 
   const [exe, model, capture] = await Promise.all([exeArg, modelArg, captureArg].map(p => realpath(resolve(p))))
+  // Split weights need a complete artifact manifest. Until that is supported,
+  // refuse them rather than incorrectly binding only the first shard.
+  if (/-\d{5}-of-\d{5}\.gguf$/iu.test(model)) throw new Error('Split GGUF requires a complete shard manifest; native backend remains available')
   if ((await stat(capture)).size > 16 * 1024 ** 2) throw new Error('Capture exceeds local lab limit')
   let captured
   try { captured = JSON.parse(await readFile(capture, 'utf8')) }
@@ -213,12 +231,18 @@ async function main() {
   }
   const deadline = () => AbortSignal.any([abort.signal, AbortSignal.timeout(60 * 60 * 1000)])
   const template = async server => {
+    const props = await api(server.port, key, '/props', undefined, deadline())
+    const models = await api(server.port, key, '/v1/models', undefined, deadline())
+    if (typeof props.model_path !== 'string' || await realpath(resolve(dirname(exe), props.model_path)) !== model) {
+      throw new Error('Native runtime loaded a different model artifact')
+    }
+    const capabilities = verifyRuntimeContext(props, models, context)
     const rendered = await api(server.port, key, '/apply-template', input, deadline())
     if (typeof rendered.prompt !== 'string' || !rendered.prompt.length) throw new Error('Missing native template evidence')
     const tokens = await api(server.port, key, '/tokenize', { content: rendered.prompt, add_special: true, parse_special: true }, deadline())
     if (!Array.isArray(tokens.tokens) || !positive(tokens.tokens.length)) throw new Error('Missing native tokenizer evidence')
     if (tokens.tokens.length + input.max_tokens + 1 > context) throw new Error('Full native prompt does not fit requested context; no truncation allowed')
-    return { promptSha256: sha(rendered.prompt), tokenSha256: sha(JSON.stringify(tokens.tokens)), count: tokens.tokens.length }
+    return { ...capabilities, promptSha256: sha(rendered.prompt), tokenSha256: sha(JSON.stringify(tokens.tokens)), count: tokens.tokens.length }
   }
   const chat = async (server, expected) => {
     const start = performance.now()
@@ -230,7 +254,8 @@ async function main() {
     console.log('PHOENIX COGNITIVE SNAPSHOT | isolated candidate | no prompt logging')
     const first = await start()
     const expected = await template(first)
-    console.log(JSON.stringify({ phase: 'cold-prefill', templateTokens: expected.count, startupMs: first.startupMs }))
+    console.log(JSON.stringify({ phase: 'cold-prefill', templateTokens: expected.count, nativeContext: expected.nativeContext,
+      actualContext: expected.actualContext, startupMs: first.startupMs }))
     const cold = await chat(first, expected)
     console.log(JSON.stringify({ phase: 'cold-completed', ...cold }))
     if (cold.cached > 1) throw new Error('Cold reference unexpectedly reused a prefix')
