@@ -1,0 +1,61 @@
+import { lstat, readFile } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
+import type { LocalModelCatalogEntry } from './types.js'
+import { NativeOllamaChatError } from './ollama-native-chat.js'
+
+/** Explicit private loopback bridge; never route to a remote URL or another model. */
+export interface HearthLiveRoute {
+  port: number
+  key: string
+  modelTag: string
+  context: number
+}
+const unavailable = (): NativeOllamaChatError => new NativeOllamaChatError(
+  'Hearth: el motor persistente no está preparado o su identidad no es válida. No se cambió de motor automáticamente.',
+  503, 'hearth_live_unavailable',
+)
+
+/** Read the opt-in configuration written by the qualified live service. */
+export async function readHearthLiveRoute(model: LocalModelCatalogEntry | undefined): Promise<HearthLiveRoute | undefined> {
+  const config = process.env['PHOENIX_LOCAL_HEARTH_CONFIG']
+  if (config === undefined || model?.backend !== 'ollama') return undefined
+  if (!isAbsolute(config)) throw unavailable()
+  try {
+    const info = await lstat(config)
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 4096) throw unavailable()
+    const value = JSON.parse(await readFile(config, 'utf8')) as Partial<HearthLiveRoute> & { schema?: number } | null
+    if (value === null || value.schema !== 1 || typeof value.modelTag !== 'string'
+      || typeof value.port !== 'number' || !Number.isSafeInteger(value.port) || value.port < 1024 || value.port > 65535
+      || value.port === 17842 || value.port === 11434
+      || typeof value.key !== 'string' || !/^[a-f0-9]{64}$/u.test(value.key)
+      || typeof value.context !== 'number' || !Number.isSafeInteger(value.context) || value.context < 4096
+      || value.context > 1048576) throw unavailable()
+    if (value.modelTag !== model.ollamaModel) return undefined
+    if (model.nativeContextWindow !== undefined && value.context > model.nativeContextWindow) throw unavailable()
+    return { port: value.port, key: value.key, modelTag: value.modelTag, context: value.context }
+  } catch { throw unavailable() }
+}
+
+/** Verify the live model and actual qualified context, not just a config file. */
+export async function verifyHearthLive(route: HearthLiveRoute, signal: AbortSignal): Promise<void> {
+  try {
+    const res = await fetch('http://127.0.0.1:' + String(route.port) + '/health', {
+      headers: { authorization: 'Bearer ' + route.key },
+      redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    })
+    if (!res.ok) { await res.body?.cancel(); throw unavailable() }
+    const status = await res.json() as { schema?: number; ready?: boolean; modelTag?: string; context?: number; prefixTokens?: number } | null
+    if (status?.schema !== 1 || status.ready !== true || status.modelTag !== route.modelTag
+      || status.context !== route.context || typeof status.prefixTokens !== 'number'
+      || !Number.isSafeInteger(status.prefixTokens) || status.prefixTokens < 1 || status.prefixTokens >= route.context) throw unavailable()
+  } catch { throw unavailable() }
+}
+
+/** Relay the original chat body, including all tool schemas and messages. */
+export function requestHearthLive(route: HearthLiveRoute, body: Uint8Array<ArrayBuffer>, adaptive: boolean, signal: AbortSignal): Promise<Response> {
+  return fetch('http://127.0.0.1:' + String(route.port) + '/v1/chat/completions', {
+    method: 'POST', redirect: 'error', signal,
+    headers: { authorization: 'Bearer ' + route.key, 'content-type': 'application/json',
+      ...(adaptive ? { 'x-phoenix-local-adaptive-output': '1' } : {}) }, body,
+  })
+}
