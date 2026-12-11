@@ -101,7 +101,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
         const probe = liveWire(raw, context, 1, true)
         // Evaluate the template with one reserved output token, not the
         // adapter's approximate maximum. The actual wire is fitted afterwards.
-        const exact = await template(server, { ...probe, max_tokens: 1 }, tokens)
+        const exact = await template(server, { ...probe, max_tokens: 1 }, tokens, requestSignal)
         wire = liveWire(raw, context, exact.count, adaptive)
         if (tokens.length !== exact.count || !matchesLivePrefix(tokens, prefix)) {
           failure(res, 409, 'The live request does not match the qualified cognitive prefix; reprepare the snapshot. No instructions were discarded.', 'hearth_prefix_changed')
@@ -114,11 +114,11 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       requestSignal.throwIfAborted()
       // A cancelled request can leave native inference running briefly.
       // Never restore over a busy native slot.
-      const slots = await call(server, '/slots')
+      const slots = await call(server, '/slots', undefined, requestSignal)
       if (!Array.isArray(slots) || slots.length !== 1 || slots[0]?.id !== 0 || slots[0]?.is_processing !== false) {
         failure(res, 409, 'Native slot is not verified idle', 'hearth_native_busy'); return
       }
-      const restored = await call(server, '/slots/0?action=restore', { filename })
+      const restored = await call(server, '/slots/0?action=restore', { filename }, requestSignal)
       if (restored?.n_restored !== nSaved || !positive(restored.n_read)) {
         failure(res, 503, 'Native checkpoint restoration is incomplete', 'hearth_restore_failed'); return
       }
