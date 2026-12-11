@@ -407,6 +407,22 @@ async function forward(
       && request.headers[COGNITIVE_PREWARM_HEADER] !== '1') {
       await writeFile(capturePath, body, { flag: 'wx', mode: 0o600 }).catch(() => undefined)
     }
+    // Explicit two-capture preparation for the private live Hearth service.
+    // Write exactly two foreground requests, never overwrite or log content.
+    const captureDir = process.env['PHOENIX_LOCAL_CAPTURE_DIR']
+    if (captureDir !== undefined && isAbsolute(captureDir) && body !== undefined
+      && request.method === 'POST' && route === '/chat/completions'
+      && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION
+      && request.headers[COGNITIVE_PREWARM_HEADER] !== '1') {
+      for (const name of ['request-a.json', 'request-b.json']) {
+        try {
+          await writeFile(join(captureDir, name), body, { flag: 'wx', mode: 0o600 })
+          break
+        } catch (error: unknown) {
+          if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'EEXIST') break
+        }
+      }
+    }
     const document = isVirtualDocument ? parseLocalDocument(body, typeof checkpointKey === 'string') : undefined
     const reservationBytes = body?.byteLength ?? 0
     if (isVirtualDocument) body = undefined
