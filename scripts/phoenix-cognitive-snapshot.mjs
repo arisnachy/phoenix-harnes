@@ -13,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { resolveLocalArtifact, artifactIdentity, estimateKv } from './phoenix-local-artifact.mjs'
 import { preparePersistentPrefix } from './phoenix-cognitive-aot.mjs'
+import { servePersistentPrefix } from './phoenix-cognitive-live.mjs'
 import { compileKnownBlocks } from './phoenix-cognitive-authored-variants.mjs'
 
 const run = promisify(execFile)
@@ -208,6 +209,10 @@ async function main() {
   const originalInput = replayRequest(captured)
   let input = originalInput
   const persistentAot = process.env.PHOENIX_COGNITIVE_AOT === '1'
+  const live = process.env.PHOENIX_COGNITIVE_LIVE === '1'
+  if (live && (!persistentAot || !modelArg.startsWith('ollama:') || process.env.PHOENIX_COGNITIVE_COMPILE === '1')) {
+    throw new Error('Live Hearth requires AOT, an explicit installed Ollama artifact and unchanged production instructions')
+  }
   let nextInput
   if (nextCaptureArg !== undefined) {
     const nextCapture = await realpath(resolve(nextCaptureArg))
@@ -339,6 +344,11 @@ async function main() {
             || await fileSha(exe) !== identity.executableSha256) throw new Error('Native artifact changed')
         },
         log: value => console.log(JSON.stringify(value)),
+        ...(live ? { serve: state => servePersistentPrefix({ ...state,
+          context, modelTag: modelArg.slice('ollama:'.length), root, template,
+          call: (server, route, payload) => api(server.port, key, route, payload, deadline()),
+          nativeKey: key, signal: abort.signal, log: value => console.log(JSON.stringify(value)),
+        }) } : {}),
       })
       const reportPath = join(root, 'kv-aot-' + randomBytes(8).toString('hex') + '.json')
       await writeFile(reportPath + '.tmp', JSON.stringify(result, null, 2), { flag: 'wx', mode: 0o600 })
