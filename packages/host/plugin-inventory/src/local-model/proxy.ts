@@ -230,7 +230,7 @@ async function forward(
         }
         const target = manager.selectedModelMetadata?.() ?? getLocalModel(expected)
         if (target === undefined || !nativeMaxExperiment(target)) {
-          admission = await queue.acquire({ profile: { key: expected, reservationBytes: 0 }, signal: clientClosed.signal })
+          admission = await queue.acquire({ profile: { key: expected, reservationBytes: 0 }, purpose: 'context-negotiation', signal: clientClosed.signal })
           contextNegotiation = await manager.negotiateOllamaContext?.(expected, required, clientClosed.signal)
         }
         // Experimental metadata advertises a candidate only. The actual native
@@ -248,6 +248,7 @@ async function forward(
       const offeredContext = experiment ? selected.nativeContextWindow ?? selected.contextWindow : selected.contextWindow
       jsonResponse(response, 200, {
         selectedModelId: selected.id,
+        inferenceAdmission: queue.snapshot(),
         ...(selected.backend === 'ollama' ? { runnerGuardian: 'windows-runner-reset-v2',
           devicePolicy: ollamaHardwareOptions().num_gpu === 0 ? 'cpu-only' : 'backend-auto' } : {}),
         contextWindow: offeredContext,
@@ -313,6 +314,7 @@ async function forward(
       if (isStrataBenchmark) {
         admission = await queue.acquire({
           profile: { key: model.id, reservationBytes: 0 },
+          purpose: 'benchmark',
           signal: clientClosed.signal,
         })
         const current = manager.snapshot()
@@ -384,6 +386,8 @@ async function forward(
     if (request.method === 'POST' && (route === '/chat/completions' || route === '/responses' || isVirtualDocument)) {
       admission = await queue.acquire({
         profile: { key: selected.id, reservationBytes },
+        purpose: isVirtualDocument ? 'document' : request.headers[COGNITIVE_PREWARM_HEADER] === '1'
+          && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION ? 'prewarm' : 'chat',
         signal: clientClosed.signal,
       })
     }
@@ -544,7 +548,7 @@ async function forward(
           admission = undefined
         },
         readmit: async (signal) => {
-          admission = await queue.acquire({ profile: { key: model.id, reservationBytes }, signal })
+          admission = await queue.acquire({ profile: { key: model.id, reservationBytes }, purpose: 'document', signal })
           await manager.interruptAutomaticCalibration?.(signal)
           if (currentModel()?.id !== model.id || await manager.ensureRunning() !== backendBaseUrl) {
             throw new NativeOllamaChatError('Cambió el motor local durante la readmisión.', 409, 'virtual_admission_changed')
@@ -723,7 +727,9 @@ async function forward(
     }
     if (error instanceof LocalInferenceAdmissionError) {
       jsonResponse(response, error.code === 'wait-timeout' ? 504 : 429, {
-        error: { message: error.message, type: 'phoenix_local_' + error.code.replaceAll('-', '_') },
+        error: { message: error.message, type: 'phoenix_local_' + error.code.replaceAll('-', '_'),
+          ...(error.code === 'wait-timeout' && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION
+            ? { inferenceAdmission: queue.snapshot() } : {}) },
       })
       return
     }
@@ -744,8 +750,8 @@ async function forward(
     upstreamCleanup.abort()
     response.off('close', onClientClose)
     clearIdleTimer?.()
-    releaseInference?.()
-    admission?.release()
+    // Even if backend lifecycle cleanup throws, never strand the Host queue.
+    try { releaseInference?.() } finally { admission?.release() }
     if (ephemeralHistoryRoot !== undefined) await rm(ephemeralHistoryRoot, { recursive: true, force: true }).catch(() => undefined)
   }
 }
