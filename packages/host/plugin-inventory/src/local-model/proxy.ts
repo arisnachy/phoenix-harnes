@@ -1,4 +1,5 @@
 import { once } from 'node:events'
+import { requestOllamaChat } from './ollama-http.ts'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { freemem, totalmem } from 'node:os'
 import { randomBytes } from 'node:crypto'
@@ -500,14 +501,8 @@ async function forward(
       return
     }
     const nativeChat = liveNativeModel === undefined ? undefined : buildNative(liveNativeModel, thinking)
-    const forwardedBody = nativeChat === undefined
-      ? request.method === 'POST' ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking) : body
-      : (() => {
-        const encoded = Buffer.from(JSON.stringify(nativeChat.payload), 'utf8')
-        const copy = new Uint8Array(new ArrayBuffer(encoded.length))
-        copy.set(encoded)
-        return copy
-      })()
+    const forwardedBody = nativeChat === undefined && request.method === 'POST'
+      ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking) : body
     // Larger GGUF prompts need time for CPU prefill. Renew the idle deadline
     // on each nonempty upstream chunk. Nonstreaming cannot report progress.
     const ggufStreaming = (selected.backend === 'llama-server' || selected.backend === 'strata') && request.method === 'POST'
@@ -552,22 +547,19 @@ async function forward(
           throw new Error('Ollama returned invalid residency metadata.')
         }
         return parseOllamaResidency(snapshot).get(comparableOllamaTag(selected.ollamaModel))?.residentVramBytes
-      }, payload => fetch(new URL('/api/chat', backendBaseUrl), {
-        method: 'POST', headers: requestHeaders(request), body: JSON.stringify(payload),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
-      }), signal)
+      }, payload => requestOllamaChat(new URL('/api/chat', backendBaseUrl), requestHeaders(request),
+        JSON.stringify(payload), AbortSignal.any([signal, AbortSignal.timeout(60_000)])), signal)
       if (rebound) response.setHeader('x-phoenix-local-residency-rebound', 'cpu-only')
       markActivity()
     }
-    const upstream = await fetch(nativeChat === undefined
-      ? `${backendBaseUrl}${suffix}`
-      : new URL('/api/chat', backendBaseUrl), {
-      method: request.method ?? 'POST',
-      headers: requestHeaders(request),
-      ...(selected.backend === 'strata' ? { redirect:'error' as const } : {}),
-      ...(forwardedBody === undefined ? {} : { body: forwardedBody }),
-      signal,
-    })
+    const upstream = nativeChat === undefined
+      ? await fetch(`${backendBaseUrl}${suffix}`, {
+        method: request.method ?? 'POST', headers: requestHeaders(request),
+        ...(selected.backend === 'strata' ? { redirect: 'error' as const } : {}),
+        ...(forwardedBody === undefined ? {} : { body: forwardedBody }), signal,
+      })
+      : await requestOllamaChat(new URL('/api/chat', backendBaseUrl), requestHeaders(request),
+        JSON.stringify(nativeChat.payload), signal)
     markActivity()
     if (nativeChat !== undefined) {
       const device = nativeChat.payload['options'] as { num_gpu?: unknown }
@@ -576,10 +568,8 @@ async function forward(
       const recovered = await recoverOllamaRunnerReset(upstream, nativeChat.payload, payload => {
         const headers = requestHeaders(request)
         headers.set('connection', 'close')
-        return fetch(new URL('/api/chat', backendBaseUrl), {
-          method: 'POST', headers, body: JSON.stringify(payload),
-          signal: payload['keep_alive'] === 0 ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : signal,
-        })
+        return requestOllamaChat(new URL('/api/chat', backendBaseUrl), headers, JSON.stringify(payload),
+          payload['keep_alive'] === 0 ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : signal)
       }, signal, process.platform === 'win32')
       if (recovered.recovered) {
         response.setHeader('x-phoenix-local-runner-recovery', 'cpu-retry')
@@ -590,12 +580,8 @@ async function forward(
         // Retain the effective runner placement for this admitted request.
         // A verified CPU recovery must not switch back to GPU mid-response.
         const followUpDevice = recovered.recovered ? { num_gpu: 0 } : device
-        const followUp = await fetch(new URL('/api/chat', backendBaseUrl), {
-          method: 'POST',
-          headers: requestHeaders(request),
-          body: JSON.stringify({ ...payload, options: { ...payload['options'] as Record<string, unknown>, ...followUpDevice } }),
-          signal,
-        })
+        const followUp = await requestOllamaChat(new URL('/api/chat', backendBaseUrl), requestHeaders(request),
+          JSON.stringify({ ...payload, options: { ...payload['options'] as Record<string, unknown>, ...followUpDevice } }), signal)
         noteOllamaServerFailure(followUp.status, followUpDevice)
         return followUp
       }, markActivity, nativeStartedAt)
