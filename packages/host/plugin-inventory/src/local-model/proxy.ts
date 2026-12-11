@@ -39,12 +39,14 @@ const MAX_REQUEST_BYTES = 16 * 1024 * 1024
 const OLLAMA_STREAM_IDLE_TIMEOUT_MS = 8 * 60_000
 /** Bound entire local requests, including non-streaming CPU inference. */
 const LOCAL_REQUEST_MAX_MS = 10 * 60_000
+const PREFILL_STREAM_HEADER = 'x-phoenix-local-prefill-stream'
 const VIRTUAL_CHECKPOINT_HEADER = 'x-phoenix-local-checkpoint'
 const VIRTUAL_HISTORY_HEADER = 'x-phoenix-local-ephemeral-history'
 
 interface LocalProxyOptions {
   port?: number
   ollamaDeadlineMs?: number
+  ollamaPrefillCommentMs?: number
   ggufDeadlineMs?: number
   virtualCheckpointRoot?: string
   admission?: InferenceAdmission
@@ -72,6 +74,7 @@ function requestHeaders(request: IncomingMessage): Headers {
   for (const [name, value] of Object.entries(request.headers)) {
     if (value === undefined) continue
     if (name.toLowerCase() === 'host' || name.toLowerCase() === 'content-length'
+      || name.toLowerCase() === PREFILL_STREAM_HEADER
       || name.toLowerCase() === 'x-phoenix-local-auto-continue'
       || name.toLowerCase() === 'x-phoenix-local-required-context'
       || name.toLowerCase() === VIRTUAL_HISTORY_HEADER
@@ -179,6 +182,8 @@ async function forward(
   response: ServerResponse,
   options: LocalProxyOptions,
 ): Promise<void> {
+  let prefillTimer: ReturnType<typeof setInterval> | undefined
+  let prefillStream = false
   let admission: InferenceAdmissionLease | undefined
   let releaseInference: (() => void) | undefined
   let clearIdleTimer: (() => void) | undefined
@@ -552,6 +557,22 @@ async function forward(
       if (rebound) response.setHeader('x-phoenix-local-residency-rebound', 'cpu-only')
       markActivity()
     }
+    if (nativeChat?.stream === true && request.headers[PREFILL_STREAM_HEADER] === '1') {
+      // Send transport activity only. Ollama's deadlines and first-visible
+      // telemetry still advance exclusively on native inference events.
+      prefillTimer = setInterval(() => {
+        if (response.destroyed || response.writableEnded || response.writableNeedDrain) return
+        if (!response.headersSent) {
+          response.setHeader('content-type', 'text/event-stream; charset=utf-8')
+          response.setHeader('cache-control', 'no-cache')
+          response.setHeader('x-accel-buffering', 'no')
+          response.setHeader('x-phoenix-local-backend', 'ollama-native')
+          prefillStream = true
+        }
+        if (prefillStream) response.write(': phoenix-local prefill\n\n')
+      }, options.ollamaPrefillCommentMs ?? 30_000)
+      prefillTimer.unref()
+    }
     const upstream = nativeChat === undefined
       ? await fetch(`${backendBaseUrl}${suffix}`, {
         method: request.method ?? 'POST', headers: requestHeaders(request),
@@ -564,19 +585,21 @@ async function forward(
     if (nativeChat !== undefined) {
       const device = nativeChat.payload['options'] as { num_gpu?: unknown }
       noteOllamaServerFailure(upstream.status, device)
-      response.setHeader('x-phoenix-local-device-policy', device.num_gpu === 0 ? 'cpu-only' : 'backend-auto')
-      const recovered = await recoverOllamaRunnerReset(upstream, nativeChat.payload, payload => {
+      if (!response.headersSent) response.setHeader('x-phoenix-local-device-policy', device.num_gpu === 0 ? 'cpu-only' : 'backend-auto')
+      const recovered = await recoverOllamaRunnerReset(upstream, nativeChat.payload, (payload) => {
         const headers = requestHeaders(request)
         headers.set('connection', 'close')
         return requestOllamaChat(new URL('/api/chat', backendBaseUrl), headers, JSON.stringify(payload),
           payload['keep_alive'] === 0 ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : signal)
       }, signal, process.platform === 'win32')
       if (recovered.recovered) {
-        response.setHeader('x-phoenix-local-runner-recovery', 'cpu-retry')
-        response.setHeader('x-phoenix-local-device-policy', 'cpu-only')
+        if (!response.headersSent) {
+          response.setHeader('x-phoenix-local-runner-recovery', 'cpu-retry')
+          response.setHeader('x-phoenix-local-device-policy', 'cpu-only')
+        }
         markActivity()
       }
-      await relayNativeOllamaChat(recovered.response, response, nativeChat, async payload => {
+      await relayNativeOllamaChat(recovered.response, response, nativeChat, async (payload) => {
         // Retain the effective runner placement for this admitted request.
         // A verified CPU recovery must not switch back to GPU mid-response.
         const followUpDevice = recovered.recovered ? { num_gpu: 0 } : device
@@ -615,6 +638,15 @@ async function forward(
     response.end()
   } catch (error) {
     if (response.destroyed) return
+    if (prefillStream) {
+      const nativeError = error instanceof NativeOllamaChatError ? error : undefined
+      const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+      const message = timedOut ? 'Phoenix Local: Ollama prefill or stream timed out.'
+        : error instanceof Error ? error.message : String(error)
+      const code = nativeError?.code ?? (timedOut ? 'phoenix_local_timeout' : 'phoenix_local_unavailable')
+      response.end(`data: ${JSON.stringify({ error: { message, type: code, code } })}\n\n`)
+      return
+    }
     if (response.headersSent) {
       response.destroy(error instanceof Error ? error : new Error(String(error)))
       return
@@ -638,6 +670,7 @@ async function forward(
       },
     }))
   } finally {
+    if (prefillTimer !== undefined) clearInterval(prefillTimer)
     upstreamCleanup.abort()
     response.off('close', onClientClose)
     clearIdleTimer?.()

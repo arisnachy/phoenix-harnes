@@ -154,7 +154,9 @@ const VISION_TOKEN_RESERVE = 8192
  * @param budget - Per-request image limits shared across the history.
  * @returns Native user text and optional base64 image payloads.
  */
-function nativeUserContent(value: unknown, model: LocalModelCatalogEntry, budget: { count: number; chars: number }): Record<string, unknown> {
+function nativeUserContent(
+  value: unknown, model: LocalModelCatalogEntry, budget: { count: number; chars: number },
+): Record<string, unknown> {
   if (!Array.isArray(value)) return { content: textOf(value) }
   const parts: string[] = []
   const images: string[] = []
@@ -181,7 +183,7 @@ function nativeUserContent(value: unknown, model: LocalModelCatalogEntry, budget
     const bytes = Buffer.from(encoded, 'base64')
     const signature = mime === 'png' ? bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
       : mime === 'jpeg' ? bytes.subarray(0, 3).toString('hex') === 'ffd8ff'
-      : bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+        : bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP'
     if (!signature || bytes.toString('base64') !== encoded) {
       throw new NativeOllamaChatError('La imagen local no coincide con el formato declarado.', 400, 'invalid_local_image')
     }
@@ -343,14 +345,15 @@ export function toNativeOllamaChat(
     ? Math.min(model.maxTokens, Math.floor(requested))
     : model.maxTokens
   // Carry the fitted request minimum and the admitted model preference through to Ollama.
-  const textMessages = imageBudget.count === 0 ? messages : messages.map(message => {
+  const textMessages = imageBudget.count === 0 ? messages : messages.map((message) => {
     const { images: _images, ...textMessage } = message
     return textMessage
   })
   const promptChars = JSON.stringify(textMessages).length + (nativeTools === undefined ? 0 : JSON.stringify(nativeTools).length)
     + (format === undefined ? 0 : JSON.stringify(format).length)
   const framingReserve = Math.min(4_096, Math.floor(model.contextWindow / 8))
-  const promptReserve = estimateNativePromptTokens(model.ollamaModel, promptChars) + framingReserve + imageBudget.count * VISION_TOKEN_RESERVE
+  const promptReserve = estimateNativePromptTokens(model.ollamaModel, promptChars) + framingReserve
+    + imageBudget.count * VISION_TOKEN_RESERVE
   const nativeMinimum = promptReserve + planningOutput
   const requiredTokens = Math.max(nativeMinimum, Number.isSafeInteger(harnessMinimum) && harnessMinimum > 0 ? harnessMinimum : 0)
   if (requiredTokens > model.contextWindow) {
@@ -429,7 +432,10 @@ export function getNativeLocalMetrics(model: string): Record<string, number> | u
 }
 
 function observeNativeMetrics(model: string, chunk: NativeChatChunk, timing?: {
-  firstNativeEventMs: number | undefined; firstVisibleMs: number | undefined; nativeRequestMs: number; nativePasses: number
+  firstNativeEventMs: number | undefined
+  firstVisibleMs: number | undefined
+  nativeRequestMs: number
+  nativePasses: number
 }): void {
   const metrics: Record<string, number> = { observedAtMs: Date.now() }
   const fields = [
@@ -623,7 +629,7 @@ export async function relayNativeOllamaChat(
 ): Promise<void> {
   // Diagnostic marker: distinguish a freshly updated native bridge from an
   // old Phoenix runtime still forwarding to Ollama's /v1 endpoint.
-  downstream.setHeader('x-phoenix-local-backend', 'ollama-native')
+  if (!downstream.headersSent) downstream.setHeader('x-phoenix-local-backend', 'ollama-native')
   if (!upstream.ok) {
     const detail = (await upstream.text()).slice(0, 800)
     throw new NativeOllamaChatError(
@@ -644,7 +650,7 @@ export async function relayNativeOllamaChat(
       initialUsage = { input: initial.prompt_eval_count ?? 0, output: initial.eval_count ?? 0, cached: nativeCacheCount(initial) }
       onUpstreamActivity?.()
       const retry = await sendContinuation(emptyRecoveryPayload(request))
-      downstream.setHeader('x-phoenix-local-recovery', 'empty-output')
+      if (!downstream.headersSent) downstream.setHeader('x-phoenix-local-recovery', 'empty-output')
       if (retry.ok) {
         initial = request.toolFallback === undefined
           ? await retry.json() as NativeChatChunk : await readBoundedNativeJson(retry, 128 * 1024)
@@ -736,7 +742,7 @@ export async function relayNativeOllamaChat(
     firstVisibleMs = elapsed()
     // A reasoning-only event or partial JSON envelope is not visible output.
     // Measure the actual first answer/tool frame before committing SSE headers.
-    downstream.setHeader('x-phoenix-local-first-visible-ms', String(firstVisibleMs))
+    if (!downstream.headersSent) downstream.setHeader('x-phoenix-local-first-visible-ms', String(firstVisibleMs))
     sendSse(downstream, frame({ role: 'assistant', content: '' }, null))
   }
   const emitChunk = (chunk: NativeChatChunk): void => {
@@ -834,7 +840,7 @@ export async function relayNativeOllamaChat(
       && !fallbackText.trim() && !downstream.destroyed) {
       onUpstreamActivity?.()
       const retry = await sendContinuation(emptyRecoveryPayload(request))
-      downstream.setHeader('x-phoenix-local-recovery', 'empty-output')
+      if (!downstream.headersSent) downstream.setHeader('x-phoenix-local-recovery', 'empty-output')
       if (retry.ok && retry.body !== null) {
         visibleText = ''
         fallbackText = ''

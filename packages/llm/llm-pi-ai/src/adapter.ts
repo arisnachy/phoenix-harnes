@@ -784,6 +784,7 @@ export class PiAiAdapter extends LlmAdapter {
         headers: {
           ...requestHeaders(profile.provider, profile.headers),
           ...localModel == null ? {} : { 'x-phoenix-local-model-id': localModel.selectedModelId },
+          ...(localCompletions ? { 'x-phoenix-local-prefill-stream': '1' } : {}),
           ...(adaptiveOutput ? { 'x-phoenix-local-adaptive-output': '1' } : {}),
           ...(localCompletions && workingMinimum !== undefined && workingMinimum <= model.contextWindow
             ? { 'x-phoenix-local-required-context': String(workingMinimum) } : {}),
