@@ -39,7 +39,9 @@ describe('Phoenix reality context', () => {
     expect(realityConfigFromEnvironment({})).not.toHaveProperty('windowsLocation')
     expect(realityConfigFromEnvironment({ PHOENIX_REALITY_WINDOWS_LOCATION: '1' })).toMatchObject({ windowsLocation: true })
     const engine = new RealityContextEngine({ refreshMs: 30_000, windowsLocation: true })
-    const internal = engine as unknown as { windowsLocation: { latitude: number; longitude: number; accuracyMeters: number; observedAt: number; expiresAt: number } }
+    const internal = engine as unknown as {
+      windowsLocation: { latitude: number; longitude: number; accuracyMeters: number; observedAt: number; expiresAt: number }
+    }
     internal.windowsLocation = { latitude: 10, longitude: 20, accuracyMeters: 30, observedAt: now - 1000, expiresAt: now + 30_000 }
     const ctx = { get() { return undefined } } as never
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'))
@@ -176,7 +178,7 @@ describe('Phoenix reality context', () => {
               plan: 'plus',
               primaryLimit: { usedPercent: 42, windowDurationMins: 300 },
               credits: { hasCredits: true, unlimited: false, balance: '12.34' },
-              usage: { lifetimeTokens: 12345 },
+              usage: { lifetimeTokens: 12345, detail: 'ACCOUNT_DIAGNOSTIC_SENTINEL '.repeat(10000) },
               connectors: [{
                 id: 'calendar',
                 name: 'Calendar',
@@ -336,6 +338,9 @@ describe('Phoenix reality context', () => {
     expect(JSON.stringify(snapshot.phoenix.update)).toContain('UPDATER_LOG_SENTINEL')
     expect(JSON.stringify(snapshot.phoenix.update)).toContain('UPDATER_EVENT_SENTINEL')
     const rendered = engine.render(fakeContext)
+    expect(JSON.stringify(snapshot.authentication)).toContain('ACCOUNT_DIAGNOSTIC_SENTINEL')
+    expect(rendered).not.toContain('ACCOUNT_DIAGNOSTIC_SENTINEL')
+    expect(rendered).toContain('"accountCount":1')
     expect(rendered).not.toContain('UPDATER_LOG_SENTINEL')
     expect(rendered).not.toContain('UPDATER_EVENT_SENTINEL')
     expect(rendered).toContain('"consoleLineCount":1')

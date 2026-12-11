@@ -1810,10 +1810,24 @@ export class RealityContextEngine {
     // complete records in snapshot() and the authorized phoenix_reality_now
     // tool. The automatic prompt must not replay the updater's growing log.
     const update = asRecord(snapshot.phoenix.update)
-    let projected = snapshot
+    // Detailed provider/account records can grow with the connector inventory.
+    // Keep only their observation summary in automatic context. Explicit
+    // Reality inspection still owns the complete scoped snapshot.
+    const { accounts, mcp, ...authorizationStatus } = snapshot.authentication
+    const { accountLimits, ...aiStatus } = snapshot.ai
+    let projected: RealitySnapshot = {
+      ...snapshot,
+      authentication: {
+        ...authorizationStatus,
+        accountCount: Array.isArray(accounts) ? accounts.length : 0,
+        mcpCount: Array.isArray(mcp) ? mcp.length : 0,
+        detailsTool: 'phoenix_reality_now',
+      },
+      ai: { ...aiStatus, accountLimitCount: Array.isArray(accountLimits) ? accountLimits.length : 0 },
+    }
     if (update !== undefined && (Array.isArray(update.console) || Array.isArray(update.events))) {
       const { console: consoleLines, events, ...status } = update
-      projected = { ...snapshot, phoenix: { ...snapshot.phoenix, update: {
+      projected = { ...projected, phoenix: { ...projected.phoenix, update: {
         ...status,
         ...(Array.isArray(consoleLines) ? { consoleLineCount: consoleLines.length } : {}),
         ...(Array.isArray(events) ? { eventCount: events.length } : {}),
