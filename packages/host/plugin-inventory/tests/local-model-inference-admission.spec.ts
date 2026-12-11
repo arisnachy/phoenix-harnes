@@ -153,6 +153,30 @@ describe('local inference admission', () => {
     next.release()
   })
 
+  it('identifies a prewarm holding the slot without exposing workload identity or prematurely releasing it', async () => {
+    vi.useFakeTimers()
+    const admission = createInferenceAdmission({
+      sampleMemory: () => memory(100), minFreeMemoryBytes: 0, reserveFraction: 0,
+      queueTimeoutMs: 100,
+    })
+    const signal = new AbortController().signal
+    const lease = await admission.acquire({ profile: profile('private-model'), purpose: 'prewarm', signal })
+    const waiter = admission.acquire({ profile: profile('private-chat'), purpose: 'chat', signal })
+    const failure = expect(waiter).rejects.toMatchObject({ code: 'wait-timeout' })
+    expect(admission.snapshot()).toMatchObject({ active: 1, waiting: 1, queueTimeoutMs: 100,
+      holders: [{ purpose: 'prewarm', ageMs: expect.any(Number) }] })
+    expect(JSON.stringify(admission.snapshot())).not.toContain('private-')
+    await vi.advanceTimersByTimeAsync(100)
+    await failure
+    expect(admission.snapshot()).toMatchObject({ active: 1, waiting: 0, holders: [{ purpose: 'prewarm' }] })
+    lease.release()
+    lease.release()
+    expect(admission.snapshot()).toMatchObject({ active: 0, waiting: 0, holders: [] })
+    const next = await admission.acquire({ profile: profile('next'), purpose: 'chat', signal })
+    expect(admission.snapshot()).toMatchObject({ active: 1, holders: [{ purpose: 'chat' }] })
+    next.release()
+  })
+
   it('removes an aborted waiter and reports a typed cancellation error', async () => {
     const admission = createInferenceAdmission({
       sampleMemory: () => memory(100),
