@@ -1,0 +1,282 @@
+#!/usr/bin/env node
+// Isolated native slot-persistence qualification. Never changes the live Host,
+// executes tools, downloads a model, or uploads a prompt. Node >=22.19.
+import { spawn, execFile } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { readFile, writeFile, mkdtemp, rm, stat, realpath, mkdir } from 'node:fs/promises'
+import { request } from 'node:http'
+import { createServer } from 'node:net'
+import { dirname, join, resolve } from 'node:path'
+import { promisify } from 'node:util'
+import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+
+const run = promisify(execFile)
+const sha = value => createHash('sha256').update(value).digest('hex')
+async function fileSha(path) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  return hash.digest('hex')
+}
+const positive = value => Number.isSafeInteger(value) && value > 0
+const number = (value, name) => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('Missing or invalid evidence: ' + name)
+  return value
+}
+const count = (value, name) => {
+  const n = number(value, name)
+  if (!Number.isSafeInteger(n)) throw new Error('Invalid token count: ' + name)
+  return n
+}
+
+/** Preserve all message and tool definitions. Change only sampling and
+ * transport for the controlled A/B test. No tools are dispatched. */
+export function replayRequest(captured) {
+  if (!captured || !Array.isArray(captured.messages) || captured.messages.length === 0
+    || !captured.messages.some(m => m?.role === 'system' && typeof m.content === 'string' && m.content.length > 0)) {
+    throw new Error('Expected a real full text chat request with system instructions')
+  }
+  // This is the text-only Bonsai qualification, not a vision benchmark.
+  if (captured.messages.some(m => typeof m?.content !== 'string' && m?.content !== null
+    && !(Array.isArray(m?.content) && m.content.every(p => p?.type === 'text')))) {
+    throw new Error('Use a text-only captured request for the initial qualification')
+  }
+  const { stream_options: _streamOptions, max_completion_tokens: _alternateLimit,
+    n_predict: _nativeLimit, ...rest } = captured
+  return { ...rest, model: 'phoenix-local', stream: false, temperature: 0, seed: 42,
+    max_tokens: 32, n: 1, id_slot: 0, cache_prompt: true }
+}
+
+export function measureChat(result, elapsedMs, expectedTokens, context) {
+  if (!result || result.error || !Array.isArray(result.choices) || result.choices.length !== 1) {
+    throw new Error('Native chat did not return a single completed choice')
+  }
+  const t = result.timings
+  const promptTokens = count(result.usage?.prompt_tokens, 'usage.prompt_tokens')
+  const cached = count(t?.cache_n, 'cache_n')
+  const evaluated = count(t?.prompt_n, 'prompt_n')
+  const generated = count(result.usage?.completion_tokens, 'usage.completion_tokens')
+  // The native template/tokenizer count may differ by one implicit BOS.
+  if (Math.abs(promptTokens - expectedTokens) > 1 || cached + evaluated !== promptTokens
+    || promptTokens + generated > context || result.truncated === true
+    || result.choices[0]?.finish_reason === 'error') {
+    throw new Error('Unverified complete prompt: tokenizer, usage, cache or context disagrees')
+  }
+  const message = result.choices[0]?.message
+  if (!message || typeof message !== 'object' || generated === 0) throw new Error('No generated evidence')
+  const calls = Array.isArray(message.tool_calls) ? message.tool_calls.map(c => ({
+    type: c.type, name: c.function?.name, arguments: c.function?.arguments,
+  })) : []
+  const outputHash = sha(JSON.stringify({ content: message.content, reasoning: message.reasoning_content,
+    calls, finish: result.choices[0].finish_reason }))
+  return { elapsedMs: number(elapsedMs, 'wall time'), promptTokens, cached, evaluated, generated,
+    prefillMs: number(t?.prompt_ms, 'prompt_ms'), outputHash }
+}
+
+export function qualify(cold, restored) {
+  const reuse = restored.cached / restored.promptTokens
+  return { reuse, sameOutput: cold.outputHash === restored.outputHash,
+    samePromptSize: cold.promptTokens === restored.promptTokens,
+    speedupPrefill: restored.prefillMs > 0 ? cold.prefillMs / restored.prefillMs : null,
+    passed: cold.cached <= 1 && cold.promptTokens === restored.promptTokens
+      && reuse >= 0.95 && cold.outputHash === restored.outputHash
+      && restored.prefillMs < cold.prefillMs }
+}
+
+async function freePort() {
+  const server = createServer()
+  await new Promise((ok, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', ok) })
+  const port = server.address().port
+  await new Promise((ok, fail) => server.close(error => error ? fail(error) : ok()))
+  return port
+}
+
+// Unlike the implicit fetch header timeout, this transport has only our explicit
+// diagnostic deadline. Never expose raw prompt, generated output or server logs.
+function api(port, key, route, payload, signal) {
+  return new Promise((ok, fail) => {
+    const body = payload === undefined ? undefined : JSON.stringify(payload)
+    const req = request({ hostname: '127.0.0.1', port, path: route,
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { authorization: 'Bearer ' + key, ...(body === undefined ? {} : {
+        'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
+      }) }, signal }, res => {
+      const parts = []
+      let bytes = 0
+      res.on('data', part => {
+        bytes += part.length
+        if (bytes > 16 * 1024 ** 2) { req.destroy(new Error('Native evidence response exceeded size limit')); return }
+        parts.push(part)
+      })
+      res.on('error', fail)
+      res.on('aborted', () => fail(new Error('Native evidence response aborted')))
+      res.on('end', () => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          fail(new Error('Native route ' + route + ' returned HTTP ' + res.statusCode)); return
+        }
+        try { ok(JSON.parse(Buffer.concat(parts).toString('utf8'))) }
+        catch { fail(new Error('Invalid native JSON from ' + route)) }
+      })
+    })
+    req.on('error', fail)
+    req.end(body)
+  })
+}
+
+async function main() {
+  const [exeArg, modelArg, captureArg, stateArg, contextArg = '98304', kv = 'f16',
+    batchArg = '256', microArg = '128', threadArg = '8', gpuArg = '0'] = process.argv.slice(2)
+  if (!exeArg || !modelArg || !captureArg || !stateArg) {
+    throw new Error('Usage: node scripts/phoenix-cognitive-snapshot.mjs <llama-server> <GGUF> <request.json> <private-local-state-dir> [context] [f16|q8_0|q4_0] [batch] [ubatch] [threads] [gpu-layers]')
+  }
+  const [context, batch, micro, threads, gpu] = [contextArg, batchArg, microArg, threadArg, gpuArg].map(Number)
+  if (!positive(context) || context < 4096 || context > 1048576 || !positive(batch)
+    || !positive(micro) || micro > batch || !positive(threads) || !Number.isSafeInteger(gpu) || gpu < 0
+    || !['f16', 'q8_0', 'q4_0'].includes(kv)) throw new Error('Invalid explicit lab configuration')
+
+  const [exe, model, capture] = await Promise.all([exeArg, modelArg, captureArg].map(p => realpath(resolve(p))))
+  if ((await stat(capture)).size > 16 * 1024 ** 2) throw new Error('Capture exceeds local lab limit')
+  const captured = JSON.parse(await readFile(capture, 'utf8'))
+  const input = replayRequest(captured)
+  const versionResult = await run(exe, ['--version'], { timeout: 15000, maxBuffer: 1024 * 1024 })
+  const version = (versionResult.stdout + versionResult.stderr).trim()
+  const helpResult = await run(exe, ['--help'], { timeout: 15000, maxBuffer: 4 * 1024 ** 2 })
+  const help = helpResult.stdout + helpResult.stderr
+  for (const flag of ['--slot-save-path', '--slots', '--cache-ram', '--no-context-shift', '--api-key-file', '--jinja', '--alias']) {
+    if (!help.includes(flag)) throw new Error('Candidate runtime lacks ' + flag + '; use a compatible build')
+  }
+
+  // No copies of model weights are made. File hashes are independent of names.
+  const identity = { modelSha256: await fileSha(model), executableSha256: await fileSha(exe),
+    versionSha256: sha(version), context, kv, batch, micro, threads, gpu, flashAttention: kv === 'f16' ? 'auto' : 'on',
+    requestSha256: sha(JSON.stringify(input)) }
+  const root = resolve(stateArg)
+  await mkdir(root, { recursive: true, mode: 0o700 })
+  const dir = await mkdtemp(join(root, 'cognitive-proof-'))
+  const key = randomBytes(32).toString('hex')
+  const keyPath = join(dir, 'key.txt')
+  const snapshot = 'slot.bin'
+  const snapshotPath = join(dir, snapshot)
+  const manifestPath = join(dir, 'manifest.json')
+  const abort = new AbortController()
+  const onInterrupt = () => abort.abort()
+  process.once('SIGINT', onInterrupt)
+  process.once('SIGTERM', onInterrupt)
+  let active
+  const start = async () => {
+    const port = await freePort()
+    const args = ['--model', model, '--host', '127.0.0.1', '--port', String(port), '--alias', 'phoenix-local',
+      '--ctx-size', String(context), '--parallel', '1', '--threads', String(threads), '--threads-batch', String(threads),
+      '--batch-size', String(batch), '--ubatch-size', String(micro), '--n-gpu-layers', String(gpu),
+      '--flash-attn', identity.flashAttention, '--cache-type-k', kv, '--cache-type-v', kv,
+      '--cache-ram', '0', '--no-context-shift', '--slots', '--jinja', '--slot-save-path', dir,
+      '--api-key-file', keyPath]
+    const started = performance.now()
+    const child = spawn(exe, args, { cwd: dirname(exe), windowsHide: true, stdio: 'ignore' })
+    // Register exit before any await; shutdown must prove this exact process ended.
+    const exited = new Promise(ok => {
+      child.once('exit', (code, signal) => ok({ code, signal }))
+      child.once('error', () => ok({ code: -1 }))
+    })
+    active = { child, exited }
+    let ended = false
+    void exited.then(() => { ended = true })
+    const startup = AbortSignal.any([abort.signal, AbortSignal.timeout(180000)])
+    while (!startup.aborted && !ended) {
+      try {
+        const slots = await api(port, key, '/slots', undefined, AbortSignal.any([startup, AbortSignal.timeout(2000)]))
+        if (Array.isArray(slots) && slots.length === 1 && slots[0]?.id === 0 && !ended) {
+          return { port, startupMs: performance.now() - started }
+        }
+      } catch { /* loading */ }
+      await delay(500, undefined, { signal: startup })
+    }
+    throw new Error('Candidate failed startup or did not expose exactly one slot')
+  }
+  const stop = async () => {
+    if (!active) return
+    const { child, exited } = active
+    if (child.exitCode === null && child.signalCode === null) child.kill()
+    const result = await Promise.race([exited, delay(10000, null, { ref: false })])
+    if (result === null) {
+      child.kill('SIGKILL')
+      const forced = await Promise.race([exited, delay(10000, null, { ref: false })])
+      if (forced === null) throw new Error('Cannot confirm isolated native process stopped')
+    }
+    active = undefined
+  }
+  const deadline = () => AbortSignal.any([abort.signal, AbortSignal.timeout(60 * 60 * 1000)])
+  const template = async server => {
+    const rendered = await api(server.port, key, '/apply-template', input, deadline())
+    if (typeof rendered.prompt !== 'string' || !rendered.prompt.length) throw new Error('Missing native template evidence')
+    const tokens = await api(server.port, key, '/tokenize', { content: rendered.prompt, add_special: true, parse_special: true }, deadline())
+    if (!Array.isArray(tokens.tokens) || !positive(tokens.tokens.length)) throw new Error('Missing native tokenizer evidence')
+    if (tokens.tokens.length + input.max_tokens + 1 > context) throw new Error('Full native prompt does not fit requested context; no truncation allowed')
+    return { promptSha256: sha(rendered.prompt), tokenSha256: sha(JSON.stringify(tokens.tokens)), count: tokens.tokens.length }
+  }
+  const chat = async (server, expected) => {
+    const start = performance.now()
+    const result = await api(server.port, key, '/v1/chat/completions', input, deadline())
+    return measureChat(result, performance.now() - start, expected.count, context)
+  }
+  try {
+    await writeFile(keyPath, key, { flag: 'wx', mode: 0o600 })
+    console.log('PHOENIX COGNITIVE SNAPSHOT | isolated candidate | no prompt logging')
+    const first = await start()
+    const expected = await template(first)
+    console.log(JSON.stringify({ phase: 'cold-prefill', templateTokens: expected.count, startupMs: first.startupMs }))
+    const cold = await chat(first, expected)
+    console.log(JSON.stringify({ phase: 'cold-completed', ...cold }))
+    if (cold.cached > 1) throw new Error('Cold reference unexpectedly reused a prefix')
+    const save = await api(first.port, key, '/slots/0?action=save', { filename: snapshot }, deadline())
+    if (!positive(save.n_saved) || save.n_saved < cold.promptTokens - 1 || !positive(save.n_written)) {
+      throw new Error('Native snapshot did not save the full prompt state')
+    }
+    const savedBytes = (await stat(snapshotPath)).size
+    const manifest = { identity, expected, cold, savedBytes,
+      nSaved: save.n_saved, snapshotSha256: await fileSha(snapshotPath) }
+    await writeFile(manifestPath, JSON.stringify(manifest, null, 2), { flag: 'wx', mode: 0o600 })
+    console.log(JSON.stringify({ phase: 'saved', savedBytes, nSaved: save.n_saved, saveMs: number(save.timings?.save_ms, 'save_ms') }))
+    await stop()
+    abort.signal.throwIfAborted()
+    // Verify the exact binary, model, template and snapshot before restoration.
+    const second = await start()
+    const nextTemplate = await template(second)
+    const persisted = JSON.parse(await readFile(manifestPath, 'utf8'))
+    if (JSON.stringify(persisted.identity) !== JSON.stringify(identity)
+      || JSON.stringify(nextTemplate) !== JSON.stringify(persisted.expected)
+      || await fileSha(exe) !== identity.executableSha256
+      || await fileSha(model) !== identity.modelSha256
+      || await fileSha(snapshotPath) !== persisted.snapshotSha256
+      || (await stat(snapshotPath)).size !== persisted.savedBytes) throw new Error('Snapshot identity or integrity mismatch')
+    const restoreStart = performance.now()
+    const restore = await api(second.port, key, '/slots/0?action=restore', { filename: snapshot }, deadline())
+    const restoreWallMs = performance.now() - restoreStart
+    if (restore.n_restored !== persisted.nSaved || !positive(restore.n_read)) throw new Error('Incomplete slot restoration')
+    const restored = await chat(second, nextTemplate)
+    const verdict = qualify(cold, restored)
+    const result = { phase: 'complete', cold, restored, savedBytes, saveMs: save.timings.save_ms,
+      restoreMs: number(restore.timings?.restore_ms, 'restore_ms'), restoreWallMs,
+      coldStartupMs: first.startupMs, restoredStartupMs: second.startupMs, ...verdict,
+      note: 'Nonstreaming wall time, not TTFT. Exact replay after process restart; not OS-cold disk or cross-session prefix certification.' }
+    console.log(JSON.stringify(result, null, 2))
+    if (!verdict.passed) process.exitCode = 2
+  } finally {
+    try { await stop() }
+    finally {
+      process.removeListener('SIGINT', onInterrupt)
+      process.removeListener('SIGTERM', onInterrupt)
+      // Snapshot and API key can contain or protect private context.
+      // Delete only this run's private directory; never delete the capture.
+      if (!active) await rm(dir, { recursive: true, force: true })
+    }
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch(error => {
+    console.error('Cognitive snapshot proof failed: ' + (error instanceof Error ? error.message : 'unknown'))
+    process.exitCode = 1
+  })
+}
