@@ -1095,10 +1095,10 @@ describe('agent scope lifecycle', () => {
 
 
 describe('local cognitive startup preparation', () => {
-  it('prepares the authored scoped prefix without synthetic turns or restarting on human input', async () => {
+  it.each([false, true])('yields a speculative scoped prefix to human input (other session: %s)', async (otherSession) => {
     vi.stubEnv('PHOENIX_LOCAL_COGNITIVE_PREWARM', '1')
     const entered = Promise.withResolvers<GenerateOptions>()
-    const finishPrewarm = Promise.withResolvers<void>()
+    const finishPrewarm = Promise.withResolvers<undefined>()
     class WarmAdapter extends MockAdapter {
       override async prepareCall(provider: string, model: string): Promise<PreparedAdapterCall> {
         const prepared = await super.prepareCall(provider, model)
@@ -1106,7 +1106,9 @@ describe('local cognitive startup preparation', () => {
           entered.resolve(request)
           const signal = request.signal
           if (signal === undefined) throw new Error('missing cancellation')
-          await finishPrewarm.promise
+          await Promise.race([finishPrewarm.promise, new Promise<void>((resolve) => {
+            signal.addEventListener('abort', () => resolve(), { once: true })
+          })])
           signal.throwIfAborted()
           return true
         } }
@@ -1126,18 +1128,20 @@ describe('local cognitive startup preparation', () => {
       expect(prewarm.maxTokens).toBe(1)
       expect(agent.session.events.some(event => event.type === 'turn/start')).toBe(false)
       expect(adapter.requests).toHaveLength(0)
-      const idle = waitForIdle(ctx, agent)
-      agent.followup(createUserMessage({ content: text('hola'), source: { kind: 'user' } }))
-      expect(prewarm.signal?.aborted).toBe(false)
-      expect(adapter.requests).toHaveLength(0)
-      finishPrewarm.resolve()
+      const foreground = otherSession
+        ? ctx.agentLoop.create(SessionId('local-prefix-foreground'), { provider: 'phoenix-local', model: 'phoenix-local' })
+        : agent
+      const idle = waitForIdle(ctx, foreground)
+      foreground.followup(createUserMessage({ content: text('hola'), source: { kind: 'user' } }))
+      expect(prewarm.signal?.aborted).toBe(true)
       await idle
       expect(adapter.requests).toHaveLength(1)
       expect(adapter.requests[0]?.system).toContain('Preserve the entire authored cognitive core.')
-      expect(JSON.stringify(agent.session.events)).not.toContain('Internal cache preparation')
-      expect(agent.session.events.filter(event => event.type === 'turn/start')).toHaveLength(1)
+      expect(JSON.stringify(foreground.session.events)).not.toContain('Internal cache preparation')
+      expect(foreground.session.events.filter(event => event.type === 'turn/start')).toHaveLength(1)
+      if (otherSession) expect(agent.session.events.some(event => event.type === 'turn/start')).toBe(false)
     } finally {
-      finishPrewarm.resolve()
+      finishPrewarm.resolve(undefined)
       await loopFiber.dispose()
       vi.unstubAllEnvs()
     }
