@@ -74,16 +74,18 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
   let lastPass = null
   let published = false
   let closing = false
+  let degraded = false
   const clients = new Set()
   const gateway = createServer(async (req, res) => {
     if (!authenticated(req, key)) { failure(res, 401, 'Local Hearth authorization required', 'hearth_unauthorized'); return }
     if (req.method === 'GET' && req.url === '/health') {
-      respond(res, 200, { schema: 1, ready: !closing, modelTag, context, prefixTokens: prefix.length,
+      respond(res, 200, { schema: 1, ready: !closing && !degraded, modelTag, context, prefixTokens: prefix.length,
         busy, lastPass }); return
     }
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
       failure(res, 404, 'Unsupported local Hearth route', 'hearth_route'); return
     }
+    if (degraded) { failure(res, 503, 'Native reuse failed; requalify the snapshot before continuing', 'hearth_reuse_failed'); return }
     if (closing || busy) { failure(res, 409, 'Hearth native slot is busy', 'hearth_busy'); return }
     busy = true
     const cancellation = new AbortController()
@@ -167,6 +169,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
         firstVisibleMs: firstVisibleMs === null ? null : Math.round(firstVisibleMs),
         reuseVerified: cache !== null && cache >= Math.floor((prefix.length - 1) * 0.95),
         wallMs: Math.round(performance.now() - started) }
+      if (cache !== null && !lastPass.reuseVerified) degraded = true
       log({ phase: 'hearth-live-pass', ...lastPass })
       res.end()
     } catch {
