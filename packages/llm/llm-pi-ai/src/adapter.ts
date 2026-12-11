@@ -86,6 +86,9 @@ interface PiAiSnapshot {
   models: Models
 }
 
+// Only in-process adapter probes receive this wire marker; ordinary requests never do.
+const cognitivePrefixProbes = new WeakSet<GenerateOptions>()
+
 /** Request-time capabilities of the model selected in the local Host. */
 export interface PhoenixLocalModelMetadata {
   selectedModelId: string
@@ -467,8 +470,10 @@ export class PiAiAdapter extends LlmAdapter {
             const signal = options.signal
             let completed = false
             let observedInput = false
+            const probe = { ...options, model: selected }
+            cognitivePrefixProbes.add(probe)
             for await (const chunk of this.streamWithSnapshot(
-              { ...options, model: selected }, snapshot, liveReasoning, false, true, localModel,
+              probe, snapshot, liveReasoning, false, true, localModel,
             )) {
               signal.throwIfAborted()
               // No transcript, reasoning, tool calls or generated text is
@@ -817,6 +822,8 @@ export class PiAiAdapter extends LlmAdapter {
           ...requestHeaders(profile.provider, profile.headers),
           ...localModel == null ? {} : { 'x-phoenix-local-model-id': localModel.selectedModelId },
           ...(localCompletions ? { 'x-phoenix-local-prefill-stream': '1' } : {}),
+          ...(localCompletions && cognitivePrefixProbes.has(options)
+            ? { 'x-phoenix-local-cognitive-prewarm': '1' } : {}),
           ...(adaptiveOutput ? { 'x-phoenix-local-adaptive-output': '1' } : {}),
           ...(!hostOwnsAdmission && localCompletions && workingMinimum !== undefined && workingMinimum <= model.contextWindow
             ? { 'x-phoenix-local-required-context': String(workingMinimum) } : {}),
