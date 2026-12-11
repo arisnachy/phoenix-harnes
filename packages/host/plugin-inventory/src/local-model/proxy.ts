@@ -176,6 +176,13 @@ function responseHeaders(source: Headers, target: ServerResponse): void {
   })
 }
 
+/** Explicit local experiment, never a default or a claim of verified RAM residency. */
+function nativeMaxExperiment(model: LocalModelCatalogEntry): boolean {
+  return process.env.PHOENIX_LOCAL_NATIVE_MAX_EXPERIMENT === '1'
+    && model.backend === 'ollama' && model.nativeContextWindow !== undefined
+    && Number.isSafeInteger(model.nativeContextWindow) && model.nativeContextWindow >= 4096
+}
+
 async function forward(
   manager: LocalModelRuntimeManager,
   request: IncomingMessage,
@@ -230,15 +237,18 @@ async function forward(
         return
       }
       if (selected.backend === 'ollama') await refreshOllamaHardware()
+      const experiment = nativeMaxExperiment(selected)
+      const offeredContext = experiment ? selected.nativeContextWindow ?? selected.contextWindow : selected.contextWindow
       jsonResponse(response, 200, {
         selectedModelId: selected.id,
         ...(selected.backend === 'ollama' ? { runnerGuardian: 'windows-runner-reset-v2',
           devicePolicy: ollamaHardwareOptions().num_gpu === 0 ? 'cpu-only' : 'backend-auto' } : {}),
-        contextWindow: selected.contextWindow,
+        contextWindow: offeredContext,
+        ...(experiment ? { nativeMaxExperiment: true } : {}),
         contextPolicy: describeLocalContextPolicy(selected.contextWindow, selected.recoveryContextWindow ?? selected.nativeContextWindow),
         virtualHistorySupported: selected.backend === 'ollama' && options.virtualCheckpointRoot !== undefined,
         // Ollama's legacy reply budget is a planning reserve, not a model capability.
-        maxTokens: selected.backend === 'ollama' ? Math.max(1, selected.contextWindow - 1) : selected.maxTokens,
+        maxTokens: selected.backend === 'ollama' ? Math.max(1, offeredContext - 1) : selected.maxTokens,
         ...(selected.backend === 'ollama' ? { outputPlanningTokens: selected.maxTokens } : {}),
         ...(selected.localToolCapacity === undefined ? {} : { localToolCapacity: selected.localToolCapacity }),
         ...(selected.backend === 'ollama' ? {
@@ -379,6 +389,8 @@ async function forward(
     // lease; negotiation itself owns a lease and refuses concurrent inference.
     const nativeRoute = request.method === 'POST' && suffix.split('?')[0] === '/chat/completions'
       && selected.backend === 'ollama'
+    const experiment = nativeRoute && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION
+      && nativeMaxExperiment(selected)
     let nativeModel = selected
     const configuredThinking = manager.snapshot().thinking
     const preflightThinking = configuredThinking === undefined ? false : configuredThinking
@@ -386,8 +398,8 @@ async function forward(
     const buildNative = (model: LocalModelCatalogEntry, thinking: LocalThinking) => toNativeOllamaChat(
       body, model, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
       Number(request.headers['x-phoenix-local-required-context'] ?? 0),
-      adaptiveNative)
-    if (nativeRoute && manager.negotiateOllamaContext !== undefined) {
+      adaptiveNative, experiment)
+    if (nativeRoute && !experiment && manager.negotiateOllamaContext !== undefined) {
       const latest = manager.selectedModelMetadata?.()
       if (latest?.id === selected.id && latest.backend === 'ollama') nativeModel = latest
       try {
