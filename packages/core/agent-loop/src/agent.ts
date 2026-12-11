@@ -86,9 +86,16 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
   // operating guidance, including discovery-based sessions. The identity is
   // configured by the user, not inferred from the human profile or model.
   const identity = assembly.sections.filter(section => section.name === 'user-profile:assistant-identity')
-  const stable = assembly.sections.filter(section => !dynamic.has(section.name) && section.name !== 'user-profile:assistant-identity')
-  const tail = assembly.sections.filter(section => dynamic.has(section.name))
-  return LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({ ...assembly, sections: [...identity, ...stable, ...tail] })
+  // These registry sections contain live checkout or team/session identity.
+  // Keep them behind the other guidance, even if a new session changes an
+  // early UUID. Never reuse their old values or strip their policy text.
+  const volatile = new Set(['harness:source', 'team:policy', 'team:language-lock'])
+  const stable = assembly.sections.filter(section => !dynamic.has(section.name) && !volatile.has(section.name)
+    && section.name !== 'user-profile:assistant-identity')
+  const tail = assembly.sections.filter(section => dynamic.has(section.name) && !volatile.has(section.name))
+  const environment = assembly.sections.filter(section => volatile.has(section.name))
+  return LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({ ...assembly,
+    sections: [...identity, ...stable, ...tail, ...environment] })
 }
 
 /**
