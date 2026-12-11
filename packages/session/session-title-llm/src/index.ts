@@ -10,6 +10,7 @@ import { createUserMessage, BlockAssembler, deepFreeze } from '@phoenix-ai/dsh-l
 import type { FinishReason, GenerateOptions, Message } from '@phoenix-ai/dsh-llm'
 import { deadline, MAX_TIMER_DELAY_MS } from '@phoenix-ai/dsh-timeout'
 import {
+  fallbackSessionTitle,
   normalizeSessionTitle,
   SessionTitleProviderId,
 } from '@phoenix-ai/dsh-session-title'
@@ -243,6 +244,18 @@ export async function generateSessionTitleWithLlm(
     throw new Error(`session-title-llm: input is ${inputBytes} bytes, exceeding maxInputBytes ${config.maxInputBytes}`)
   }
   const route = resolveRoute(config, request)
+  // Inheriting the local conversation runner for a cosmetic title competes
+  // with prefill and can replace its resident KV prefix. Keep an attributed
+  // deterministic title instead, unless a deployment explicitly opts into
+  // a separate model-backed title route. Never send the text to another
+  // provider automatically.
+  if (config.provider === undefined && route.provider === 'phoenix-local') {
+    const first = selectedMessages[0]
+    if (first === undefined) throw new Error('session-title-llm: at least one source message is required')
+    const title = fallbackSessionTitle(first.text, config.targetWords, config.maxInputBytes)
+    if (title.length === 0) throw new Error('session-title-llm: title contains no visible text')
+    return { title, messageSeqs: [first.seq] }
+  }
   const messages: Message[] = [createUserMessage({
     content: [{ type: 'text', text: framedInput }],
     source: { kind: 'plugin', plugin: 'dsh-session-title-llm' },
