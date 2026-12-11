@@ -226,8 +226,13 @@ async function forward(
           jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
           return
         }
-        admission = await queue.acquire({ profile: { key: expected, reservationBytes: 0 }, signal: clientClosed.signal })
-        contextNegotiation = await manager.negotiateOllamaContext?.(expected, required, clientClosed.signal)
+        const target = manager.selectedModelMetadata?.() ?? getLocalModel(expected)
+        if (target === undefined || !nativeMaxExperiment(target)) {
+          admission = await queue.acquire({ profile: { key: expected, reservationBytes: 0 }, signal: clientClosed.signal })
+          contextNegotiation = await manager.negotiateOllamaContext?.(expected, required, clientClosed.signal)
+        }
+        // Experimental metadata advertises a candidate only. The actual native
+        // request, not this metadata operation, asks Ollama to allocate it.
       } else {
         await manager.refreshSelectedOllamaContext()
       }
