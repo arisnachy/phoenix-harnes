@@ -12,6 +12,8 @@ import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { resolveLocalArtifact, artifactIdentity, estimateKv } from './phoenix-local-artifact.mjs'
+import { preparePersistentPrefix } from './phoenix-cognitive-aot.mjs'
+import { compileKnownBlocks } from './phoenix-cognitive-authored-variants.mjs'
 
 const run = promisify(execFile)
 const sha = value => createHash('sha256').update(value).digest('hex')
@@ -203,7 +205,9 @@ async function main() {
   let captured
   try { captured = JSON.parse(await readFile(capture, 'utf8')) }
   catch { throw new Error('Cannot read valid captured request JSON') }
-  const input = replayRequest(captured)
+  const originalInput = replayRequest(captured)
+  let input = originalInput
+  const persistentAot = process.env.PHOENIX_COGNITIVE_AOT === '1'
   let nextInput
   if (nextCaptureArg !== undefined) {
     const nextCapture = await realpath(resolve(nextCaptureArg))
@@ -211,6 +215,17 @@ async function main() {
     try { nextInput = replayRequest(JSON.parse(await readFile(nextCapture, 'utf8'))) }
     catch { throw new Error('Cannot read a valid second real chat request') }
     if (JSON.stringify(nextInput) === JSON.stringify(input)) throw new Error('Second request must differ from the first')
+  }
+  if (persistentAot && nextInput === undefined) throw new Error('AOT requires two real captures from the same authorized local scope')
+  let compaction
+  if (process.env.PHOENIX_COGNITIVE_COMPILE === '1') {
+    if (!persistentAot || nextInput === undefined) throw new Error('Compaction is available only in the explicit AOT lab')
+    const a = compileKnownBlocks(input), b = compileKnownBlocks(nextInput)
+    if (!a.applied.length || JSON.stringify(a.applied) !== JSON.stringify(b.applied)) throw new Error('No consistent exact authored compaction candidate found')
+    compaction = { originalInput, originalNext: nextInput, applied: a.applied,
+      originalChars: b.originalChars, candidateChars: b.candidateChars }
+    input = a.request
+    nextInput = b.request
   }
   const versionResult = await run(exe, ['--version'], { timeout: 15000, maxBuffer: 1024 * 1024 })
   const version = (versionResult.stdout + versionResult.stderr).trim()
@@ -228,6 +243,7 @@ async function main() {
   const root = resolve(stateArg)
   await mkdir(root, { recursive: true, mode: 0o700 })
   const dir = await mkdtemp(join(root, 'cognitive-proof-'))
+  const slotDir = persistentAot ? join(root, 'aot-private') : dir
   const key = randomBytes(32).toString('hex')
   const keyPath = join(dir, 'key.txt')
   const snapshot = 'slot.bin'
@@ -244,7 +260,7 @@ async function main() {
       '--ctx-size', String(context), '--parallel', '1', '--threads', String(threads), '--threads-batch', String(threads),
       '--batch-size', String(batch), '--ubatch-size', String(micro), '--n-gpu-layers', String(gpu),
       '--flash-attn', identity.flashAttention, '--cache-type-k', kv, '--cache-type-v', kv,
-      '--cache-ram', '0', '--no-context-shift', '--slots', '--jinja', '--slot-save-path', dir,
+      '--cache-ram', '0', '--no-context-shift', '--slots', '--jinja', '--slot-save-path', slotDir,
       '--api-key-file', keyPath]
     const started = performance.now()
     // Do not inherit alternate model/server options or embedded agent tools.
@@ -306,6 +322,31 @@ async function main() {
   }
   try {
     await writeFile(keyPath, key, { flag: 'wx', mode: 0o600 })
+    if (persistentAot) {
+      // Separate optional lab: compute the exact common token prefix with zero
+      // generation, then restore it across actual process restarts. Never
+      // change the selected live PHOENIX backend or execute captured tools.
+      const { requestSha256: _requestSha256, ...runtimeIdentity } = identity
+      const result = await preparePersistentPrefix({ slotDir, runtimeIdentity,
+        start, stop, template, chat, input, nextInput, compaction,
+        call: (server, route, payload) => api(server.port, key, route, payload, deadline()),
+        hashFile: fileSha,
+        verifyArtifacts: async () => {
+          const current = await resolveLocalArtifact(modelArg)
+          if ((current.manifestSha256 ?? null) !== identity.sourceManifestSha256
+            || JSON.stringify(current.paths) !== JSON.stringify(artifact.paths)
+            || JSON.stringify(await artifactIdentity(current)) !== JSON.stringify(identity.artifacts)
+            || await fileSha(exe) !== identity.executableSha256) throw new Error('Native artifact changed')
+        },
+        log: value => console.log(JSON.stringify(value)),
+      })
+      const reportPath = join(root, 'kv-aot-' + randomBytes(8).toString('hex') + '.json')
+      await writeFile(reportPath + '.tmp', JSON.stringify(result, null, 2), { flag: 'wx', mode: 0o600 })
+      await rename(reportPath + '.tmp', reportPath)
+      console.log(JSON.stringify(result, null, 2))
+      if (!result.reuseVerified) process.exitCode = 2
+      return
+    }
     console.log('PHOENIX COGNITIVE SNAPSHOT | isolated candidate | no prompt logging')
     const first = await start()
     const firstTokens = nextInput === undefined ? undefined : []
