@@ -1,5 +1,5 @@
 import { createUserMessage } from '@phoenix-ai/dsh-llm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context, symbols, type EffectMeta, type Fiber } from '@phoenix-ai/cordis'
 import LlmRuntime from '@phoenix-ai/dsh-llm'
 import SessionStore, { SessionId, type SessionEvent } from '@phoenix-ai/dsh-session'
@@ -10,7 +10,7 @@ import AgentRegistry, { agentEvents, assembleContextFor } from '@phoenix-ai/dsh-
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import { scopeOf } from '@phoenix-ai/dsh-scope'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
-import type { ContentBlock } from '@phoenix-ai/dsh-llm'
+import type { ContentBlock, GenerateOptions, PreparedAdapterCall } from '@phoenix-ai/dsh-llm'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
 import { localPresentationWindow, renderResidentLocalPrompt } from '../src/agent.ts'
 
@@ -1093,6 +1093,56 @@ describe('agent scope lifecycle', () => {
 
 })
 
+
+describe('local cognitive startup preparation', () => {
+  it('prepares the authored scoped prefix without synthetic turns and yields to human input', async () => {
+    vi.stubEnv('PHOENIX_LOCAL_COGNITIVE_PREWARM', '1')
+    const entered = Promise.withResolvers<GenerateOptions>()
+    const cancelled = Promise.withResolvers<void>()
+    class WarmAdapter extends MockAdapter {
+      override async prepareCall(provider: string, model: string): Promise<PreparedAdapterCall> {
+        const prepared = await super.prepareCall(provider, model)
+        return { ...prepared, warmPrefix: async (request) => {
+          entered.resolve(request)
+          const signal = request.signal
+          if (signal === undefined) throw new Error('missing cancellation')
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) resolve()
+            else signal.addEventListener('abort', () => { resolve() }, { once: true })
+          })
+          cancelled.resolve()
+          return false
+        } }
+      }
+    }
+    const adapter = new WarmAdapter([textResponse('¡Hola!')])
+    const { ctx, loopFiber } = await harnessWithLoop()
+    try {
+      ctx.llm.registerAdapter(['phoenix-local'], adapter)
+      ctx.systemPrompt.section({ name: 'test:cognitive-core', order: 1, text: 'Preserve the entire authored cognitive core.' })
+      ctx.tools.register(defineContentToolFixture({ name: 'memory_search', description: 'Recall authorized information',
+        parameters: {}, execute: async () => { throw new Error('prewarm must not execute tools') } }))
+      const agent = ctx.agentLoop.create(SessionId('local-prefix-startup'), { provider: 'phoenix-local', model: 'phoenix-local' })
+      const prewarm = await entered.promise
+      expect(prewarm.system).toContain('Preserve the entire authored cognitive core.')
+      expect(prewarm.tools?.map(tool => tool.name)).toContain('tool_search')
+      expect(prewarm.maxTokens).toBe(1)
+      expect(agent.session.events.some(event => event.type === 'turn/start')).toBe(false)
+      expect(adapter.requests).toHaveLength(0)
+      const idle = waitForIdle(ctx, agent)
+      agent.followup(createUserMessage({ content: text('hola'), source: { kind: 'user' } }))
+      await cancelled.promise
+      await idle
+      expect(adapter.requests).toHaveLength(1)
+      expect(adapter.requests[0]?.system).toContain('Preserve the entire authored cognitive core.')
+      expect(JSON.stringify(agent.session.events)).not.toContain('Internal cache preparation')
+      expect(agent.session.events.filter(event => event.type === 'turn/start')).toHaveLength(1)
+    } finally {
+      await loopFiber.dispose()
+      vi.unstubAllEnvs()
+    }
+  })
+})
 
 describe('local capability prompt hydration', () => {
   it('uses inventory schemas for a capability question and restores full tool presentation for the next task', async () => {

@@ -172,6 +172,8 @@ export interface PreparedLlmCall {
   readonly inputModalities?: readonly ModelModality[]
   /** Config fields materialized by the captured adapter rather than proposed by the caller. */
   readonly adapterDefaults: LlmCallConfigAdapterDefaults
+  /** Optional local-only cache preparation. Does not create a conversation turn. */
+  warmPrefix?(options: GenerateOptions): Promise<boolean>
   /**
    * Dispatch this call once through the registration captured during
    * preparation. The request's call-config fields must match {@link config};
@@ -186,6 +188,8 @@ export interface PreparedLlmCall {
 export interface PreparedAdapterCall {
   /** Exact model metadata from the same adapter generation as {@link stream}. */
   readonly model: LlmResolvedModelInfo
+  /** Optional native local cache preparation; no tools are executed. */
+  warmPrefix?(options: GenerateOptions): Promise<boolean>
   /** Dispatch through that generation without re-reading dynamic connection facts. */
   stream(options: GenerateOptions): AsyncIterable<StreamChunk>
 }
@@ -870,6 +874,15 @@ export class LlmRuntime extends Service {
       ...modelInfo.inputModalities === undefined
         ? {}
         : { inputModalities: Object.freeze([...modelInfo.inputModalities]) },
+      ...(config.provider !== 'phoenix-local' || adapterCall.warmPrefix === undefined ? {} : {
+        warmPrefix: (options: GenerateOptions): Promise<boolean> => {
+          if (dispatched || !callConfigEquals(options, resolvedConfig)) {
+            throw new LlmError('invalid prepared local prefix call', 'INVALID_PREPARED_CALL')
+          }
+          dispatched = true
+          return adapterCall.warmPrefix?.(options) ?? Promise.resolve(false)
+        },
+      }),
       stream: (options: GenerateOptions): AsyncIterable<StreamChunk> => {
         if (dispatched) {
           throw new LlmError('a prepared LLM call can only be dispatched once', 'INVALID_PREPARED_CALL')

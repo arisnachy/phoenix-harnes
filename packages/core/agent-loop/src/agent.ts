@@ -58,6 +58,9 @@ import { runLocalPublicNavigation, type KnownPublicNavigation } from './local-we
 const systemPrefixObserver = new SystemPrefixObserver()
 const schemaPrefixObserver = new SystemPrefixObserver()
 const historyPrefixObserver = new SystemPrefixObserver()
+// One speculative startup evaluation across local sessions; never fan out
+// multiple large contexts onto the shared Ollama runner.
+let cognitiveWarmActive = false
 
 const LOCAL_ROLE_BOUNDARY = 'You are the configured PHOENIX AI assistant, not the human user or the project creator. Names, professions and family in user profiles refer to the human, never to you. Private profile and memory are background, not topics to volunteer. Answer the latest actual human request in its language; context snapshots, skill catalogs and skill instructions are supplementary, not new human turns. Do not restart greetings after a task is given. If asked to create or execute, deliver the result using available authorized tools, or report a concrete limitation; do not merely ask how you can help.'
 
@@ -243,6 +246,7 @@ export class ReactLoopAgent implements Agent {
   /** Whether this loop instance has appended its initial/resume request anchor. */
   private requestHeaderLogged = false
   private readonly runtimeContext: RuntimeContextProjection
+  private cognitivePrewarming = false
 
   constructor(
     private loopCtx: Context,
@@ -292,6 +296,9 @@ export class ReactLoopAgent implements Agent {
     }
     // Waking input cannot join an aborted activity, so it starts the next turn.
     // Captured before the insertion so a reentrant cancel from a splice observer cannot reclassify it.
+    if (wakeup && this.cognitivePrewarming && this.phase.kind === 'maintenance') {
+      this.phase.abort.abort({ kind: 'user' })
+    }
     const wakingAfterAbort = wakeup && this.phase.kind !== 'idle' && this.phase.abort.signal.aborted
     const resolvedTarget = wakingAfterAbort ? 'next-turn' : target
     this.inbox.splice(resolvedTarget, Infinity, 0, [message])
@@ -394,6 +401,71 @@ export class ReactLoopAgent implements Agent {
       wakeRequested: false,
     })
     this.loopCtx.agents.withInitiator(this, () => this.kick()).then(driver.resolve, driver.reject)
+  }
+
+  /** Shared native local prompt presentation for ordinary calls and prefix evaluation. */
+  private residentLocalSystem(assembly: PromptAssembly, tools: PromptAssembly['tools']): string {
+    let system = renderResidentLocalPrompt(assembly)
+    const locale = this.loopCtx.get('settings')?.get(settingsNamespace('locale'))
+    const preference = typeof locale === 'object' && locale !== null && 'preference' in locale ? locale.preference : undefined
+    const language = preference === 'es' ? 'Spanish (Español)' : preference === 'en' ? 'English' : preference === 'zh' ? 'Chinese (中文)' : undefined
+    if (language !== undefined) system += '\n\nUse the configured language, ' + language + ', for user-facing replies, brief progress summaries and explanations unless explicitly requested otherwise. Preserve tool identifiers, original source quotations, arguments and URLs.'
+    system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
+    if (tools.some(tool => tool.name === 'tool_search')) {
+      system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
+        + ' Answer directly when no external evidence or action is needed; otherwise discover only the relevant authorized capability with tool_search. Find task skills with skill_search when offered.'
+        + ' For prior facts discover memory_search; for earlier conversations discover session_search or session_event_search.'
+        + ' Discover missing authorized tool signatures as needed. Never claim an unavailable capability or bypass permissions.'
+    }
+    return system
+  }
+
+  /**
+   * Controlled startup pilot: assemble the real scoped cognitive instructions
+   * and schemas, then evaluate through the same local adapter without recording
+   * a synthetic conversation. User work preempts it; no cloud fallback.
+   * @returns Once preparation settles, including cancellation or unsupported routes.
+   */
+  async warmLocalCognition(): Promise<void> {
+    if (process.env.PHOENIX_LOCAL_COGNITIVE_PREWARM !== '1' || cognitiveWarmActive
+      || this.phase.kind !== 'idle' || this.inbox.hasPending
+      || this.options.provider !== 'phoenix-local' || this.options.model !== 'phoenix-local') return
+    cognitiveWarmActive = true
+    this.cognitivePrewarming = true
+    try {
+      await this.runMaintenance(async (lifetime) => {
+        const signal = AbortSignal.any([lifetime, AbortSignal.timeout(10 * 60_000)])
+        const prepared = await this.loopCtx.llm.prepareCall({
+          provider: 'phoenix-local', model: 'phoenix-local',
+          ...(this.options.reasoningEffort === undefined ? {} : { reasoningEffort: this.options.reasoningEffort }),
+          maxTokens: 1,
+        }, signal)
+        signal.throwIfAborted()
+        if (prepared.warmPrefix === undefined) return
+        const assembly = await this.loopCtx.systemPrompt.assemble({
+          ...assembleContextFor(this, signal), requestProvider: 'phoenix-local', preferFullLocalPersona: true,
+          omitRuntimeContext: true,
+        })
+        signal.throwIfAborted()
+        const system = this.residentLocalSystem(assembly, assembly.tools)
+        const messages = [createUserMessage({
+          content: [{ type: 'text', text: 'Internal cache preparation. No action requested.' }],
+          source: { kind: 'plugin', plugin: 'agent-loop' },
+        })]
+        const evaluated = await prepared.warmPrefix({
+          ...prepared.config, system, tools: assembly.tools, messages, signal,
+        })
+        if (evaluated && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1') {
+          console.info('[PHOENIX COGNITIVE PREWARM] prefix evaluated; reuse not yet verified')
+        }
+      })
+    } catch {
+      // A speculative prefill must not fail or modify the human conversation.
+      // A later real request uses normal admission, cancellation and errors.
+    } finally {
+      this.cognitivePrewarming = false
+      cognitiveWarmActive = false
+    }
   }
 
   async whenIdle(): Promise<void> {
@@ -1035,18 +1107,7 @@ export class ReactLoopAgent implements Agent {
       // Cognitive parity: the resident window is a hardware admission constraint,
       // never a license to rewrite or omit authored instructions. The exact
       // request is sent to the adapter, which owns admission and explicit errors.
-      system = renderResidentLocalPrompt(assembly)
-      const locale = this.loopCtx.get('settings')?.get(settingsNamespace('locale'))
-      const preference = typeof locale === 'object' && locale !== null && 'preference' in locale ? locale.preference : undefined
-      const language = preference === 'es' ? 'Spanish (Español)' : preference === 'en' ? 'English' : preference === 'zh' ? 'Chinese (中文)' : undefined
-      if (language !== undefined) system += '\n\nUse the configured language, ' + language + ', for user-facing replies, brief progress summaries and explanations unless explicitly requested otherwise. Preserve tool identifiers, original source quotations, arguments and URLs.'
-      system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
-      if (tools.some(tool => tool.name === 'tool_search')) {
-        system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
-          + ' Answer directly when no external evidence or action is needed; otherwise discover only the relevant authorized capability with tool_search. Find task skills with skill_search when offered.'
-          + ' For prior facts discover memory_search; for earlier conversations discover session_search or session_event_search.'
-          + ' Discover missing authorized tool signatures as needed. Never claim an unavailable capability or bypass permissions.'
-      }
+      system = this.residentLocalSystem(assembly, tools)
     }
     const header = canonicalHeader({
       config,

@@ -640,6 +640,7 @@ export class AgentLoop extends Service implements AgentFactory {
           // session-start extension point), so only the liveness recheck is owed.
           emitAgentEvent(loopCtx, agent, 'agent/session-start', { source })
           assertLive()
+          void agent.warmLocalCognition()
           return { agent, dispose }
         },
         dispose,

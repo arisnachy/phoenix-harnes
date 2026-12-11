@@ -86,6 +86,9 @@ interface PiAiSnapshot {
   models: Models
 }
 
+// Only in-process adapter probes receive this wire marker; ordinary requests never do.
+const cognitivePrefixProbes = new WeakSet<GenerateOptions>()
+
 /** Request-time capabilities of the model selected in the local Host. */
 export interface PhoenixLocalModelMetadata {
   selectedModelId: string
@@ -456,6 +459,35 @@ export class PiAiAdapter extends LlmAdapter {
     const localModel = await this.localModelFor(snapshot, provider, selected, signal)
     return {
       model: this.modelInfo(snapshot, provider, selected, liveReasoning, localModel),
+      // Only the built-in, positively identified Ollama bridge may accept a
+      // speculative prefix probe. Never forward it to a cloud/custom route.
+      ...(provider === 'phoenix-local' && selected === 'phoenix-local'
+        && localModel?.outputPlanningTokens !== undefined
+        && this.profileOf(snapshot, provider).baseURL === 'http://127.0.0.1:17842/v1' ? {
+          warmPrefix: async (options: GenerateOptions): Promise<boolean> => {
+            if (options.provider !== provider || options.model !== model || options.maxTokens !== 1
+              || options.signal === undefined || !options.system) return false
+            const signal = options.signal
+            let completed = false
+            let observedInput = false
+            const probe = { ...options, model: selected }
+            cognitivePrefixProbes.add(probe)
+            for await (const chunk of this.streamWithSnapshot(
+              probe, snapshot, liveReasoning, false, true, localModel,
+            )) {
+              signal.throwIfAborted()
+              // No transcript, reasoning, tool calls or generated text is
+              // retained or dispatched. A completed evaluation is not proof
+              // of cache retention; the next real turn supplies that evidence.
+              if (chunk.type === 'usage') {
+                observedInput = chunk.usage.inputTokens + (chunk.usage.cacheReadTokens ?? 0) > 0
+              }
+              if (chunk.type === 'finish') completed = chunk.reason.kind === 'stop'
+                || chunk.reason.kind === 'max-tokens' || chunk.reason.kind === 'tool-calls'
+            }
+            return completed && observedInput
+          },
+        } : {}),
       stream: options => this.streamWithSnapshot(
         carryLocalToolProjection(options, { ...options, model: selected }), snapshot, liveReasoning, false, false, localModel ?? null,
       ),
@@ -790,6 +822,8 @@ export class PiAiAdapter extends LlmAdapter {
           ...requestHeaders(profile.provider, profile.headers),
           ...localModel == null ? {} : { 'x-phoenix-local-model-id': localModel.selectedModelId },
           ...(localCompletions ? { 'x-phoenix-local-prefill-stream': '1' } : {}),
+          ...(localCompletions && cognitivePrefixProbes.has(options)
+            ? { 'x-phoenix-local-cognitive-prewarm': '1' } : {}),
           ...(adaptiveOutput ? { 'x-phoenix-local-adaptive-output': '1' } : {}),
           ...(!hostOwnsAdmission && localCompletions && workingMinimum !== undefined && workingMinimum <= model.contextWindow
             ? { 'x-phoenix-local-required-context': String(workingMinimum) } : {}),

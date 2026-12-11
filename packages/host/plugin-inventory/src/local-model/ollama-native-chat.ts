@@ -443,6 +443,13 @@ function openAiTools(calls: NativeToolCall[]): Array<Record<string, unknown>> {
 
 /** Most recent completed native pass, containing numeric timings only. */
 const nativeMetrics = new Map<string, Record<string, number>>()
+const nativePrewarmMetrics = new Map<string, Record<string, number>>()
+
+/** Last actual completed prefix evaluation, separate from user-turn timings. */
+export function getNativeLocalPrewarmMetrics(model: string): Record<string, number> | undefined {
+  const metrics = nativePrewarmMetrics.get(model)
+  return metrics === undefined ? undefined : { ...metrics }
+}
 
 export function getNativeLocalMetrics(model: string): Record<string, number> | undefined {
   const metrics = nativeMetrics.get(model)
@@ -454,11 +461,11 @@ function observeNativeMetrics(model: string, chunk: NativeChatChunk, timing?: {
   firstVisibleMs: number | undefined
   nativeRequestMs: number
   nativePasses: number
-}): void {
+}, cognitivePrewarm = false): void {
   const metrics: Record<string, number> = { observedAtMs: Date.now() }
   const fields = [
     ['inputTokens', chunk.prompt_eval_count], ['outputTokens', chunk.eval_count],
-    ['cachedPromptTokens', chunk.prompt_eval_cached_count],
+    ['cachedPromptTokens', nativeCacheCount(chunk)],
     ['loadMs', chunk.load_duration === undefined ? undefined : chunk.load_duration / 1e6],
     ['prefillMs', chunk.prompt_eval_duration === undefined ? undefined : chunk.prompt_eval_duration / 1e6],
     ['decodeMs', chunk.eval_duration === undefined ? undefined : chunk.eval_duration / 1e6],
@@ -474,16 +481,17 @@ function observeNativeMetrics(model: string, chunk: NativeChatChunk, timing?: {
   if (decodeMs !== undefined && decodeMs > 0 && outputTokens !== undefined) {
     metrics['decodeTokensPerSecond'] = outputTokens * 1000 / decodeMs
   }
-  nativeMetrics.delete(model)
-  nativeMetrics.set(model, metrics)
+  const target = cognitivePrewarm ? nativePrewarmMetrics : nativeMetrics
+  target.delete(model)
+  target.set(model, metrics)
   // Only the completed streaming request has aggregate bridge timing. Keep
   // native observations separate from agent telemetry; no guessed joins.
-  if (timing !== undefined) {
+  if (timing !== undefined && !cognitivePrewarm) {
     (process as EventEmitter).emit('phoenix:telemetry:native', { at: metrics['observedAtMs'], model, metrics: { ...metrics } })
   }
-  if (nativeMetrics.size > 128) {
-    const oldest = nativeMetrics.keys().next().value
-    if (oldest !== undefined) nativeMetrics.delete(oldest)
+  if (target.size > 128) {
+    const oldest = target.keys().next().value
+    if (oldest !== undefined) target.delete(oldest)
   }
 }
 
@@ -635,6 +643,7 @@ function sendSse(response: ServerResponse, payload: unknown): void {
  * @param sendContinuation - Same loopback Ollama transport for one bounded extra pass.
  * @param onUpstreamActivity - Optional idle watchdog renewal.
  * @param upstreamStartedAt - Monotonic clock at native dispatch, including prefill.
+ * @param cognitivePrewarm - Explicit bounded internal prefix probe; never a user-turn observation.
  * @returns Once the complete translated response has been sent.
  */
 export async function relayNativeOllamaChat(
@@ -644,6 +653,7 @@ export async function relayNativeOllamaChat(
   sendContinuation: (payload: Record<string, unknown>) => Promise<Response>,
   onUpstreamActivity?: () => void,
   upstreamStartedAt = performance.now(),
+  cognitivePrewarm = false,
 ): Promise<void> {
   // Diagnostic marker: distinguish a freshly updated native bridge from an
   // old Phoenix runtime still forwarding to Ollama's /v1 endpoint.
@@ -793,7 +803,7 @@ export async function relayNativeOllamaChat(
   }
   const onChunk = (chunk: NativeChatChunk): void => {
     firstNativeEventMs ??= elapsed()
-    if (request.toolFallback === undefined) { emitChunk(chunk); return }
+    if (cognitivePrewarm || request.toolFallback === undefined) { emitChunk(chunk); return }
     if ((chunk.message?.tool_calls?.length ?? 0) > 0) {
       throw new NativeOllamaChatError('El modelo local emitió una llamada nativa en la ruta estructurada.', 502, 'invalid_tool_fallback')
     }
@@ -847,13 +857,18 @@ export async function relayNativeOllamaChat(
     nativePasses += 1
     if (pass === 0) {
       firstPass = terminal
-      observeNativePromptTokens(request.model, request.promptChars, terminal.prompt_eval_count)
-      observeNativeMetrics(request.model, terminal)
+      if (!cognitivePrewarm) {
+        observeNativePromptTokens(request.model, request.promptChars, terminal.prompt_eval_count)
+        observeNativeMetrics(request.model, terminal)
+      }
     }
     totalInput += terminal.prompt_eval_count ?? 0
     totalOutput += terminal.eval_count ?? 0
     const cached = nativeCacheCount(terminal)
     if (cached !== undefined) totalCached = (totalCached ?? 0) + cached
+    // A one-token probe may legitimately end on incomplete structured JSON.
+    // Keep the exact native payload, but never retry or parse its tool output.
+    if (cognitivePrewarm) break
     if (pass === 0 && !started && !visibleText.trim() && toolCalls.length === 0
       && !fallbackText.trim() && !downstream.destroyed) {
       onUpstreamActivity?.()
@@ -887,7 +902,7 @@ export async function relayNativeOllamaChat(
   if (terminal === undefined) {
     throw new NativeOllamaChatError('La transmisión de Ollama terminó sin evento final.', 502, 'ollama_truncated_stream')
   }
-  if (request.toolFallback !== undefined) {
+  if (!cognitivePrewarm && request.toolFallback !== undefined) {
     if (!fallbackText.trim()) emptyResult()
     const decoded = parseOllamaToolFallback(fallbackText, request.toolFallback)
     if (decoded === undefined) {
@@ -897,13 +912,13 @@ export async function relayNativeOllamaChat(
       ? { message: { role: 'assistant', content: decoded.text } }
       : { message: { role: 'assistant', content: '', tool_calls: decoded.calls.map(call => ({ function: { name: call.name, arguments: call.arguments } })) } })
   }
-  if (!visibleText.trim() && toolCalls.length === 0) emptyResult()
+  if (!cognitivePrewarm && !visibleText.trim() && toolCalls.length === 0) emptyResult()
   start()
   // Preserve first-pass engine counters; separately report complete native
   // request timing including buffered fallback and any successful retry.
   if (firstPass !== undefined) observeNativeMetrics(request.model, firstPass, {
     firstNativeEventMs, firstVisibleMs, nativeRequestMs: elapsed(), nativePasses,
-  })
+  }, cognitivePrewarm)
   sendSse(downstream, frame({}, finishReason(terminal, toolCalls.length > 0)))
   sendSse(downstream, {
     id: responseId,
