@@ -306,6 +306,54 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(startCalls).toBe(0)
   })
 
+  it('delegates native maximum allocation only when explicitly enabled, retaining actual residency and the full prompt', async () => {
+    const model = getLocalModel(QWEN_ID)
+    if (model?.backend !== 'ollama') throw new Error('Missing fixture')
+    vi.stubEnv('PHOENIX_LOCAL_NATIVE_MAX_EXPERIMENT', '1')
+    try {
+      const sent: unknown[] = []
+      const backend = await serve((incoming, response) => {
+        void (async () => {
+          if (incoming.url === '/api/ps') { response.end('{"models":[]}'); return }
+          incoming.setEncoding('utf8')
+          let raw = ''
+          for await (const chunk of incoming as AsyncIterable<string>) raw += chunk
+          sent.push(JSON.parse(raw) as unknown)
+          response.end(JSON.stringify({ done: true, done_reason: 'stop', message: { content: 'OK' } }))
+        })()
+      })
+      const manager = runtimeManager(QWEN_ID, async () => `http://127.0.0.1:${port(backend)}/v1`)
+      manager.selectedModelMetadata = () => ({ ...model, contextWindow: 24576,
+        nativeContextWindow: 262144, recoveryContextWindow: 262144,
+        residentContextWindow: 12288, residentBytes: 2_000_000_000 })
+      const negotiate = vi.fn<NonNullable<LocalModelRuntimeManager['negotiateOllamaContext']>>()
+      manager.negotiateOllamaContext = negotiate
+      const proxy = await startProxy(manager)
+      const base = `http://127.0.0.1:${port(proxy)}/v1`
+      const headers = { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION, [PHOENIX_LOCAL_MODEL_HEADER]: QWEN_ID }
+      const metadata = await fetch(base + PHOENIX_LOCAL_METADATA_PATH, { headers })
+      expect(await metadata.json()).toMatchObject({
+        nativeMaxExperiment: true, contextWindow: 262144, residentContextWindow: 12288,
+      })
+      const requested = await fetch(base + PHOENIX_LOCAL_METADATA_PATH + '?required_context=76969', { method: 'POST', headers })
+      expect(requested.status).toBe(200)
+      await requested.json()
+      const messages = [{ role: 'system', content: 'Complete PHOENIX core.' + ' data'.repeat(50_000) },
+        { role: 'user', content: 'Hola' }]
+      const response = await fetch(base + '/chat/completions', {
+        method: 'POST', headers: { ...headers, 'x-phoenix-local-required-context': '76969' },
+        body: JSON.stringify({ model: 'phoenix-local', messages, max_tokens: 32, stream: false }),
+      })
+      expect(response.status).toBe(200)
+      await response.json()
+      expect(negotiate).not.toHaveBeenCalled()
+      expect(sent).toEqual([expect.objectContaining({ messages, keep_alive: '1m',
+        options: expect.objectContaining({ num_ctx: 262144, num_predict: 32 }) })])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('readmits native context overflow before inference without changing the selected model or prompt', async () => {
     const source = 'MARKER ' + 'data '.repeat(48_000)
     const messages = [{ role: 'user', content: source }]
