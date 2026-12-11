@@ -114,6 +114,28 @@ export function qualify(cold, restored) {
       && restored.prefillMs < cold.prefillMs }
 }
 
+/** Count the actual common prefix in the model's native token space. */
+export function commonTokenPrefix(a, b) {
+  let i = 0
+  while (i < a.length && i < b.length && a[i] === b[i]) i++
+  return i
+}
+
+/** A different-turn restore must outperform its own cold reference, not the
+ * unrelated first turn. Only the measured common native prefix is reusable. */
+export function qualifyDifferentTurn(cold, restored, common) {
+  const reusable = Math.max(0, common - 1)
+  const matched = Number.isSafeInteger(common) && common > 0 && common <= cold.promptTokens
+  const reuse = matched ? restored.cached / common : 0
+  const sameOutput = cold.outputHash === restored.outputHash
+  return { commonTokens: common, reusedTokens: restored.cached, reuse,
+    sameOutput, speedupPrefill: restored.prefillMs > 0 ? cold.prefillMs / restored.prefillMs : null,
+    passed: matched && cold.cached <= 1 && cold.promptTokens === restored.promptTokens
+      && restored.cached <= common + 1 && restored.cached >= Math.floor(reusable * 0.95)
+      && common / cold.promptTokens >= 0.95
+      && sameOutput && restored.prefillMs < cold.prefillMs }
+}
+
 async function freePort() {
   const server = createServer()
   await new Promise((ok, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', ok) })
@@ -156,9 +178,9 @@ function api(port, key, route, payload, signal) {
 
 async function main() {
   const [exeArg, modelArg, captureArg, stateArg, contextArg, kv = 'f16',
-    batchArg = '256', microArg = '128', threadArg = '8', gpuArg = '0'] = process.argv.slice(2)
+    batchArg = '256', microArg = '128', threadArg = '8', gpuArg = '0', nextCaptureArg] = process.argv.slice(2)
   if (!exeArg || !modelArg || !captureArg || !stateArg || !contextArg) {
-    throw new Error('Usage: node scripts/phoenix-cognitive-snapshot.mjs <llama-server> <GGUF|ollama:model:tag> <request.json> <private-local-state-dir> <model-specific-context> [f16|q8_0|q4_0] [batch] [ubatch] [threads] [gpu-layers]')
+    throw new Error('Usage: node scripts/phoenix-cognitive-snapshot.mjs <llama-server> <GGUF|ollama:model:tag> <request.json> <private-local-state-dir> <model-specific-context> [f16|q8_0|q4_0] [batch] [ubatch] [threads] [gpu-layers] [second-real-request.json]')
   }
   const [context, batch, micro, threads, gpu] = [contextArg, batchArg, microArg, threadArg, gpuArg].map(Number)
   if (!positive(context) || context < 128 || context > 1048576 || !positive(batch)
@@ -182,6 +204,14 @@ async function main() {
   try { captured = JSON.parse(await readFile(capture, 'utf8')) }
   catch { throw new Error('Cannot read valid captured request JSON') }
   const input = replayRequest(captured)
+  let nextInput
+  if (nextCaptureArg !== undefined) {
+    const nextCapture = await realpath(resolve(nextCaptureArg))
+    if ((await stat(nextCapture)).size > 16 * 1024 ** 2) throw new Error('Second capture exceeds local lab limit')
+    try { nextInput = replayRequest(JSON.parse(await readFile(nextCapture, 'utf8'))) }
+    catch { throw new Error('Cannot read a valid second real chat request') }
+    if (JSON.stringify(nextInput) === JSON.stringify(input)) throw new Error('Second request must differ from the first')
+  }
   const versionResult = await run(exe, ['--version'], { timeout: 15000, maxBuffer: 1024 * 1024 })
   const version = (versionResult.stdout + versionResult.stderr).trim()
   const helpResult = await run(exe, ['--help'], { timeout: 15000, maxBuffer: 4 * 1024 ** 2 })
@@ -254,30 +284,32 @@ async function main() {
     active = undefined
   }
   const deadline = () => AbortSignal.any([abort.signal, AbortSignal.timeout(60 * 60 * 1000)])
-  const template = async server => {
+  const template = async (server, wire = input, tokenSink) => {
     const props = await api(server.port, key, '/props', undefined, deadline())
     const models = await api(server.port, key, '/v1/models', undefined, deadline())
     if (typeof props.model_path !== 'string' || await realpath(resolve(dirname(exe), props.model_path)) !== model) {
       throw new Error('Native runtime loaded a different model artifact')
     }
     const capabilities = verifyRuntimeContext(props, models, context)
-    const rendered = await api(server.port, key, '/apply-template', input, deadline())
+    const rendered = await api(server.port, key, '/apply-template', wire, deadline())
     if (typeof rendered.prompt !== 'string' || !rendered.prompt.length) throw new Error('Missing native template evidence')
     const tokens = await api(server.port, key, '/tokenize', { content: rendered.prompt, add_special: true, parse_special: true }, deadline())
     if (!Array.isArray(tokens.tokens) || !positive(tokens.tokens.length)) throw new Error('Missing native tokenizer evidence')
-    if (tokens.tokens.length + input.max_tokens + 1 > context) throw new Error('Full native prompt does not fit requested context; no truncation allowed')
+    if (tokenSink !== undefined) for (const token of tokens.tokens) tokenSink.push(token)
+    if (tokens.tokens.length + wire.max_tokens + 1 > context) throw new Error('Full native prompt does not fit requested context; no truncation allowed')
     return { ...capabilities, promptSha256: sha(rendered.prompt), tokenSha256: sha(JSON.stringify(tokens.tokens)), count: tokens.tokens.length }
   }
-  const chat = async (server, expected) => {
+  const chat = async (server, expected, wire = input) => {
     const start = performance.now()
-    const result = await api(server.port, key, '/v1/chat/completions', input, deadline())
+    const result = await api(server.port, key, '/v1/chat/completions', wire, deadline())
     return measureChat(result, performance.now() - start, expected.count, context)
   }
   try {
     await writeFile(keyPath, key, { flag: 'wx', mode: 0o600 })
     console.log('PHOENIX COGNITIVE SNAPSHOT | isolated candidate | no prompt logging')
     const first = await start()
-    const expected = await template(first)
+    const firstTokens = nextInput === undefined ? undefined : []
+    const expected = await template(first, input, firstTokens)
     console.log(JSON.stringify({ phase: 'cold-prefill', templateTokens: expected.count, nativeContext: expected.nativeContext,
       actualContext: expected.actualContext, startupMs: first.startupMs,
       architecture: arch, weightsBytes: identity.artifacts.reduce((sum, item) => sum + item.sizeBytes, 0),
@@ -319,18 +351,38 @@ async function main() {
     if (restore.n_restored !== persisted.nSaved || !positive(restore.n_read)) throw new Error('Incomplete slot restoration')
     const restored = await chat(second, nextTemplate)
     const verdict = qualify(cold, restored)
+    let differentTurn
+    if (nextInput !== undefined) {
+      const nextTokens = []
+      const nextEvidence = await template(second, nextInput, nextTokens)
+      const common = commonTokenPrefix(firstTokens, nextTokens)
+      if (expected.tokenSha256 === nextEvidence.tokenSha256) throw new Error('Second request rendered to identical native tokens')
+      console.log(JSON.stringify({ phase: 'different-turn', commonTokens: common,
+        firstPromptTokens: expected.count, secondPromptTokens: nextEvidence.count }))
+      // Restore the original A snapshot again, not the state after replay A.
+      const again = await api(second.port, key, '/slots/0?action=restore', { filename: snapshot }, deadline())
+      if (again.n_restored !== persisted.nSaved || !positive(again.n_read)) throw new Error('Incomplete different-turn restoration')
+      const warmB = await chat(second, nextEvidence, nextInput)
+      await stop()
+      const third = await start()
+      const coldEvidence = await template(third, nextInput)
+      if (JSON.stringify(coldEvidence) !== JSON.stringify(nextEvidence)) throw new Error('Second-turn template changed across restart')
+      const coldB = await chat(third, coldEvidence, nextInput)
+      differentTurn = { cold: coldB, restored: warmB, ...qualifyDifferentTurn(coldB, warmB, common) }
+    }
     const result = { phase: 'complete', cacheId, architecture: arch, nativeContext: expected.nativeContext,
       actualContext: expected.actualContext, kv, cold, restored, savedBytes, saveMs: save.timings.save_ms,
       restoreMs: number(restore.timings?.restore_ms, 'restore_ms'), restoreWallMs,
       coldStartupMs: first.startupMs, restoredStartupMs: second.startupMs, ...verdict,
-      note: 'Nonstreaming wall time, not TTFT. Exact replay after process restart; not OS-cold disk or cross-session prefix certification.' }
+      ...(differentTurn === undefined ? {} : { differentTurn }),
+      note: 'Nonstreaming wall time, not TTFT. Restart qualification, not OS-cold disk or cross-session authorization certification.' }
     // Only sanitized numerical evidence and hashes survive the private lab.
     const reportPath = join(root, 'kv-bench-' + randomBytes(8).toString('hex') + '.json')
     await writeFile(reportPath + '.tmp', JSON.stringify(result, null, 2), { flag: 'wx', mode: 0o600 })
     await rename(reportPath + '.tmp', reportPath)
     console.log(JSON.stringify(result, null, 2))
     console.log('Aggregate report: ' + reportPath)
-    if (!verdict.passed) process.exitCode = 2
+    if (!verdict.passed || differentTurn?.passed === false) process.exitCode = 2
   } finally {
     try { await stop() }
     finally {
