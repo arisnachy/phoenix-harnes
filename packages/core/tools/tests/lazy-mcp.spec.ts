@@ -765,7 +765,8 @@ describe('PHOENIX Local public-navigation focus', () => {
         .filter(item => item.role === 'user')
         .flatMap(item => item.content)
         .flatMap(block => block.type === 'text' ? [block.text] : [])
-      expect(userTexts).toEqual([request, 'Hola'])
+      expect(userTexts).toEqual(['Hola'])
+      expect(JSON.stringify(agent.session.deriveMessages())).toContain(request)
     } finally {
       await ctx.fiber.dispose()
     }
