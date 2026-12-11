@@ -1,4 +1,5 @@
 import { once } from 'node:events'
+import { requestOllamaChat } from '../src/local-model/ollama-http.ts'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -64,6 +65,33 @@ function explicitlyNonToolOllama(): LocalModelCatalogEntry {
   if (model?.backend !== 'ollama') throw new Error('Expected installed Ollama fixture')
   return { ...model, capabilities: ['completion'] }
 }
+
+describe('Native Ollama loopback transport', () => {
+  it('preserves exact bytes and waits for headers within the owned deadline', async () => {
+    const payload = JSON.stringify({ model: 'fixture', messages: [{ role: 'system', content: 'Inteligencia completa ⚡' }] })
+    let received: unknown
+    const server = await serve(async (request, response) => {
+      received = await captureRequest(request)
+      await new Promise<void>(resolve => { setTimeout(resolve, 30) })
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' })
+      response.write('{"message":{"content":"Hola"}}\n')
+      response.end('{"done":true}\n')
+    })
+    const result = await requestOllamaChat(new URL(`http://127.0.0.1:${port(server)}/api/chat`),
+      new Headers({ 'content-type': 'application/json' }), payload, AbortSignal.timeout(1000))
+    expect(received).toEqual(JSON.parse(payload))
+    expect(result.status).toBe(200)
+    expect(await result.text()).toContain('"done":true')
+  })
+
+  it('cancels a silent request and refuses non-loopback destinations', async () => {
+    const server = await serve((_request, _response) => {})
+    await expect(requestOllamaChat(new URL(`http://127.0.0.1:${port(server)}/api/chat`),
+      new Headers(), '{}', AbortSignal.timeout(50))).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(requestOllamaChat(new URL('http://example.com/api/chat'), new Headers(), '{}',
+      AbortSignal.timeout(50))).rejects.toThrow('loopback')
+  })
+})
 
 describe('Phoenix Local constrained tool schema eligibility', () => {
   it('accepts first-party tool_search, image_generation, skill_search and system_runtime_inspect schemas', () => {
