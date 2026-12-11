@@ -403,6 +403,9 @@ async function forward(
     const configuredThinking = manager.snapshot().thinking
     const preflightThinking = configuredThinking === undefined ? false : configuredThinking
     const adaptiveNative = request.headers['x-phoenix-local-adaptive-output'] === '1'
+    const prewarmNative = request.headers[COGNITIVE_PREWARM_HEADER] === '1'
+      && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION
+    const verifyNativeResidency = adaptiveNative || prewarmNative
     const buildNative = (model: LocalModelCatalogEntry, thinking: LocalThinking) => toNativeOllamaChat(
       body, model, request.headers['x-phoenix-local-auto-continue'] === '1', thinking,
       Number(request.headers['x-phoenix-local-required-context'] ?? 0),
@@ -414,7 +417,7 @@ async function forward(
         const native = buildNative(nativeModel, preflightThinking)
         // The automatic-output adapter delegates admission to this Host.
         // Prove any necessary cold allocation or growth before forwarding.
-        if (adaptiveNative && nativeModel.recoveryContextWindow !== undefined
+        if (verifyNativeResidency && nativeModel.recoveryContextWindow !== undefined
           && (nativeModel.residentContextWindow ?? 0) < native.requiredContext) {
           throw new NativeOllamaChatError('El turno requiere verificar la residencia del contexto nativo.',
             413, 'local_context_exceeded', Math.max(4096, native.requiredContext))
@@ -424,7 +427,7 @@ async function forward(
           || error.requiredContext === undefined || nativeModel.nativeContextWindow === undefined) throw error
         const required = error.requiredContext
         const ceiling = Math.min(nativeModel.nativeContextWindow, nativeModel.recoveryContextWindow ?? nativeModel.nativeContextWindow)
-        const needsResidency = adaptiveNative && nativeModel.recoveryContextWindow !== undefined
+        const needsResidency = verifyNativeResidency && nativeModel.recoveryContextWindow !== undefined
           && (nativeModel.residentContextWindow ?? 0) < required
         if (required > ceiling) {
           const configuredCeiling = ceiling < nativeModel.nativeContextWindow
