@@ -261,8 +261,8 @@ function protocolTool(): ToolDefinition {
     description: 'Read the complete canonical Binance operating manual before a relevant trading workflow. Read-only; no account access, activation, order, network request or approval.',
     parameters: {},
     output: {
-      schema: { type: 'object', properties: { protocol: { type: 'string' } }, required: ['protocol'] },
-      render: (_args, value) => [{ type: 'text', text: value.protocol }],
+      schema: { type: 'object', additionalProperties: true },
+      render: () => [{ type: 'text', text: BINANCE_TRADING_PROTOCOL }],
     },
     execute() {
       return Promise.resolve({ protocol: BINANCE_TRADING_PROTOCOL })
