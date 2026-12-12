@@ -150,6 +150,14 @@ describe('Phoenix Local human role boundary', () => {
       .toEqual(['crea un juego sencillo', 'Private user profile: human name and family.', 'Unrelated plugin event'])
   })
 
+  it('replays the same local prefix after assistant replies and subsequent turns', () => {
+    const answer = history('assistant', [{ type: 'text', text: 'working' }])
+    const original = toPiContext({ ...request([human, profile, skill]), provider: 'phoenix-local' })
+    const later = toPiContext({ ...request([human, profile, skill, answer, human]), provider: 'phoenix-local' })
+    expect(later.messages.slice(0, 3)).toEqual(original.messages)
+    expect(later.messages[3]?.role).toBe('assistant')
+  })
+
   it('does not reorder cloud requests or cross an assistant boundary', () => {
     const cloud = toPiContext(request([human, profile]))
     expect(cloud.messages.at(-1)).toMatchObject({ role: 'user', content: 'Private user profile: human name and family.' })

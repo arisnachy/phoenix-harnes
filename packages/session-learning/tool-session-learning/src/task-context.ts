@@ -8,7 +8,7 @@ export const TASK_RELEVANCE_THRESHOLD = 0.3
 
 const STOP_WORDS = new Set([
   'about', 'again', 'al', 'algo', 'algun', 'alguna', 'algunas', 'algunos', 'and', 'anterior', 'antes', 'another',
-  'como', 'con', 'continue', 'cuando', 'de', 'del', 'desde', 'do', 'el', 'ella', 'en', 'es', 'esta', 'este', 'esto',
+  'como', 'con', 'continue', 'cuando', 'cuanto', 'cuantos', 'cuanta', 'cuantas', 'mas', 'de', 'del', 'desde', 'do', 'el', 'ella', 'en', 'es', 'esta', 'este', 'esto',
   'for', 'from', 'hacer', 'haz', 'la', 'las', 'last', 'lo', 'los', 'me', 'mi', 'more', 'otro', 'otra', 'para', 'parecido',
   'please', 'previous', 'problema', 'problem', 'que', 'resuelve', 'resolver', 'same', 'similar', 'the', 'this', 'to', 'un',
   'una', 'with', 'y', 'ya',

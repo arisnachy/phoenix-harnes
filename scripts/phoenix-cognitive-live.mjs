@@ -171,7 +171,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       const candidates = [{ filename, nSaved, prefix }, ...turns.entries]
       // Only the native runtime may match the generated suffix. Never infer
       // token IDs from decoded text or restore partial recurrent state as exact.
-      if (resident && matchesLivePrefix(tokens, resident)) {
+      if (resident) {
         candidates.unshift({ prefix: resident, nSaved: resident.length, resident: true })
       }
       resident = undefined
@@ -189,9 +189,9 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       }
       let restoredTokens = 0, prepared = 0, extensionMs = 0, initialCache = null
       let recovery = selected.exact ? 'exact' : selected.common > 0 ? 'native-rollback' : 'cold'
-      if (selected.resident) {
+      if (selected.resident && selected.common > 0) {
         prepared = selected.common
-        recovery = 'resident'
+        recovery = selected.exact ? 'resident' : 'native-rollback'
       } else if (selected.common > 0) {
         try {
           const restored = await call(server, '/slots/0?action=restore', { filename: selected.filename }, requestSignal)
@@ -220,7 +220,8 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       // Recurrent rollback is owned by llama-server. Verify its actual token
       // accounting before treating a newly prepared prefix as reusable.
       // Do not compare against the original snapshot length after a mismatch.
-      if (tokens.length > 16 && (recovery === 'native-rollback'
+      const resumesGenerated = selected.nSaved > selected.prefix.length && matchesLivePrefix(tokens, selected.prefix)
+      if (!resumesGenerated && tokens.length > 16 && (recovery === 'native-rollback'
         || (!selected.resident && wire.stream === true && tokens.length - prepared > 512))) {
         // A clean cold slot can also build a new continuation so a changed
         // deployment does not force a cold prompt on every later request.
@@ -231,15 +232,8 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
           prepared = extended.count
           extensionMs = extended.ms
           initialCache = extended.initialCache
-          // Saving an acceleration artifact is optional. A verified native
-          // state may still serve the chat even if the disk write fails.
-          try {
-            await turns.save(tokens.slice(0, prepared), name =>
-              call(server, '/slots/0?action=save', { filename: name }, requestSignal))
-          } catch {
-            requestSignal.throwIfAborted()
-            log({ phase: 'hearth-continuation-save-unavailable' })
-          }
+          // Persist once, after streaming. Saving a second multi-GB slot here
+          // delays the first token and evicts usable conversation checkpoints.
         } catch {
           // Only before generation: do not replay user-visible responses or
           // tool calls. Retry on the same model from a clean native slot.

@@ -1075,9 +1075,6 @@ function piContext(options: GenerateOptions, messages: PiMessage[]): PiContext {
  */
 function projectLocalHumanBoundary(options: GenerateOptions): GenerateOptions {
   if (options.provider !== 'phoenix-local') return options
-  const latest = options.messages.findLastIndex(message => message.role === 'user' && message.source.kind === 'user')
-  if (latest < 0 || latest === options.messages.length - 1) return options
-  const suffix = options.messages.slice(latest + 1)
   const internal = (message: Message): boolean => {
     if (message.role !== 'user' || message.content.length === 0
       || !message.content.every(block => block.type === 'text')) return false
@@ -1089,9 +1086,21 @@ function projectLocalHumanBoundary(options: GenerateOptions): GenerateOptions {
   }
   // Never move across a model/tool message or a different instruction source.
   // The relative order of injected context and the complete user payload remains intact.
-  const human = options.messages[latest]
-  if (human === undefined || !suffix.every(internal)) return options
-  return { ...options, messages: [...options.messages.slice(0, latest), ...suffix, human] }
+  const messages = [...options.messages]
+  let changed = false
+  for (let i = 0; i < messages.length; i++) {
+    const human = messages[i]
+    if (human?.role !== 'user' || human.source.kind !== 'user') continue
+    let end = i + 1
+    while (end < messages.length && messages[end]?.role === 'user' && messages[end]?.source.kind !== 'user') end++
+    const suffix = messages.slice(i + 1, end)
+    if (suffix.length && suffix.every(internal)) {
+      messages.splice(i, end - i, ...suffix, human)
+      changed = true
+    }
+    i = end - 1
+  }
+  return changed ? { ...options, messages } : options
 }
 
 function textOnlyContext(options: GenerateOptions, onReplayDegrade?: (reason: string) => void): PiContext {
