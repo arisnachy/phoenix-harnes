@@ -87,9 +87,9 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       const response = await fetch('http://127.0.0.1:' + String(port(proxy)) + '/v1' + PHOENIX_LOCAL_METADATA_PATH,
         { headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION } })
       expect(response.status).toBe(200)
-      const meta = await response.json()
+      const meta: unknown = await response.json()
       expect(meta).toMatchObject({ contextWindow: 8192, selectedModelId: QWEN_ID, preparing: true })
-      expect(meta.residentContextWindow).toBeUndefined()
+      expect(meta).not.toHaveProperty('residentContextWindow')
     } finally {
       vi.unstubAllEnvs()
       await rm(root, { recursive: true, force: true })
@@ -451,8 +451,8 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       expect(response.status).toBe(200)
       await response.json()
       expect(negotiate).not.toHaveBeenCalled()
-      expect(sent).toEqual([expect.objectContaining({ messages, keep_alive: expect.stringMatching(/^(?:2|10|30)m$/u),
-        options: expect.objectContaining({ num_ctx: 77824, num_predict: 32 }) })])
+      expect(sent).toEqual([expect.objectContaining({ messages, keep_alive: expect.stringMatching(/^(?:2|10|30)m$/u) as unknown,
+        options: expect.objectContaining({ num_ctx: 77824, num_predict: 32 }) as unknown })])
     } finally {
       vi.unstubAllEnvs()
     }
@@ -529,7 +529,7 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     await response.json()
     expect(negotiate).toHaveBeenCalledTimes(1)
     expect(sent).toEqual([expect.objectContaining({ model: 'fixture:native-readmission', messages,
-      options: expect.objectContaining({ num_ctx: contextWindow, num_predict: 2048 }) })])
+      options: expect.objectContaining({ num_ctx: contextWindow, num_predict: 2048 }) as unknown })])
   })
 
   it('does not forward an oversized native request when context expansion is denied', async () => {
@@ -553,7 +553,7 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(response.status).toBe(413)
     await expect(response.json()).resolves.toMatchObject({ error: {
       type: 'local_context_exceeded',
-      message: expect.stringContaining('context-recovery-memory-pressure'),
+      message: expect.stringContaining('context-recovery-memory-pressure') as unknown,
     } })
     expect(negotiate).toHaveBeenCalledExactlyOnceWith(QWEN_ID, 74583, expect.any(AbortSignal))
     expect(start).not.toHaveBeenCalled()
@@ -580,7 +580,7 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(response.status).toBe(413)
     await expect(response.json()).resolves.toMatchObject({ error: {
       type: 'local_context_exceeded',
-      message: expect.stringContaining('máximo configurado es 65536'),
+      message: expect.stringContaining('máximo configurado es 65536') as unknown,
     } })
     expect(negotiate).not.toHaveBeenCalled()
     expect(start).not.toHaveBeenCalled()

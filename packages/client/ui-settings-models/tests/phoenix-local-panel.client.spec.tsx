@@ -294,7 +294,7 @@ it('discovers a public GGUF repository and installs only after explicit confirma
   fireEvent.click(within(library).getByRole('button', { name:localEn.install }))
   fireEvent.change(screen.getByLabelText(localEn.studioQuant), { target:{ value:'Q4_K_M' } })
   fireEvent.click(screen.getByRole('button', { name:localEn.studioConfirm }))
-  await waitFor(() => expect(local.calls.install).toHaveBeenCalledWith('ollama:hf.co/owner/model-GGUF:Q4_K_M'))
+  await waitFor(() => { expect(local.calls.install).toHaveBeenCalledWith('ollama:hf.co/owner/model-GGUF:Q4_K_M') })
 })
 
 
@@ -311,7 +311,7 @@ it('focuses the library confirmation instead of hiding it below the catalog', as
   expect(document.activeElement).toBe(confirmation)
   expect(local.calls.install).not.toHaveBeenCalled()
   fireEvent.click(within(confirmation).getByRole('button', { name:localEn.studioConfirm }))
-  await waitFor(() => expect(local.calls.install).toHaveBeenCalledWith('ollama:gemma4:e2b'))
+  await waitFor(() => { expect(local.calls.install).toHaveBeenCalledWith('ollama:gemma4:e2b') })
 })
 
 

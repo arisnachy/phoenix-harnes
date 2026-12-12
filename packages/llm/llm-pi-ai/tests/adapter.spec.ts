@@ -32,10 +32,10 @@ it('renews only the matching local call while processing, and aborts a real stal
   vi.useFakeTimers()
   try {
     using guard = idleWatchdog(undefined, 540_000, 'LLM_STREAM_IDLE_TIMEOUT')
-    using progress = observeLocalProgress(true, () => guard.pulse())
+    using progress = observeLocalProgress(true, () => { guard.pulse() })
     const bus = channel('phoenix.local.inference.progress')
     const pending = guard.next({ next: () => new Promise<IteratorResult<never>>((resolve) => {
-      guard.signal.addEventListener('abort', () => resolve({ done: true, value: undefined }), { once: true })
+      guard.signal.addEventListener('abort', () => { resolve({ done: true, value: undefined }) }, { once: true })
     }) })
     for (let i = 0; i < 24; i++) {
       await vi.advanceTimersByTimeAsync(500_000)
@@ -150,8 +150,8 @@ describe('PiAiAdapter provider routing', () => {
 
     expect(chunks).toContainEqual(expect.objectContaining({
       type: 'finish', reason: expect.objectContaining({
-        kind: 'error', failure: expect.objectContaining({ code: CONTEXT_WINDOW_EXCEEDED_CODE }),
-      }),
+        kind: 'error', failure: expect.objectContaining({ code: CONTEXT_WINDOW_EXCEEDED_CODE }) as unknown,
+      }) as unknown,
     }))
     expect(server.paths).toEqual([])
     expect([...localOfferedTools(loopRequest) ?? []]).toEqual(['lookup'])
@@ -173,7 +173,7 @@ describe('PiAiAdapter provider routing', () => {
     expect(JSON.stringify(request.messages)).toContain('hola local')
     expect(JSON.stringify(request.messages)).toContain('Phoenix tools and instructions')
     expect(request).toHaveProperty('tools', [expect.objectContaining({
-      type: 'function', function: expect.objectContaining({ name: 'lookup' }),
+      type: 'function', function: expect.objectContaining({ name: 'lookup' }) as unknown,
     })])
     expect([...localOfferedTools(fitting) ?? []]).toEqual(['lookup'])
 
@@ -316,8 +316,8 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.paths).toEqual([])
     expect(chunks).toContainEqual(expect.objectContaining({
       type: 'finish', reason: expect.objectContaining({
-        kind: 'error', failure: expect.objectContaining({ code: CONTEXT_WINDOW_EXCEEDED_CODE }),
-      }),
+        kind: 'error', failure: expect.objectContaining({ code: CONTEXT_WINDOW_EXCEEDED_CODE }) as unknown,
+      }) as unknown,
     }))
     expect(options.messages).toEqual([current, observation])
   }, 20_000)
@@ -414,8 +414,8 @@ describe('PiAiAdapter provider routing', () => {
     for await (const chunk of ctx.llm.stream(request)) chunks.push(chunk)
     expect(server.paths).toEqual([])
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: expect.objectContaining({
-      kind: 'error', failure: expect.objectContaining({ code: 'LOCAL_MEMORY_PRESSURE' }),
-    }) }))
+      kind: 'error', failure: expect.objectContaining({ code: 'LOCAL_MEMORY_PRESSURE' }) as unknown,
+    }) as unknown }))
   }, 20_000)
 
   it('refreshes and filters the advertised catalog without removing dispatchable models', async () => {

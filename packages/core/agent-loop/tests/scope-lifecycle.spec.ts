@@ -1107,7 +1107,7 @@ describe('local cognitive startup preparation', () => {
           const signal = request.signal
           if (signal === undefined) throw new Error('missing cancellation')
           await Promise.race([finishPrewarm.promise, new Promise<void>((resolve) => {
-            signal.addEventListener('abort', () => resolve(), { once: true })
+            signal.addEventListener('abort', () => { resolve() }, { once: true })
           })])
           signal.throwIfAborted()
           return true

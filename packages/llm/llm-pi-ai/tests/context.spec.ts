@@ -855,7 +855,7 @@ describe('pi-ai request context conversion', () => {
     await expect(toPiContext(request([current]), projectionStore(readImageRequest), undefined, 8))
       .rejects.toMatchObject({
         code: 'UNSUPPORTED_CONTENT',
-        message: expect.stringContaining('No image analysis was performed'),
+        message: expect.stringContaining('No image analysis was performed') as unknown,
       })
     expect(readImageRequest).not.toHaveBeenCalled()
   })
@@ -941,7 +941,7 @@ describe('Phoenix Local budgeted tool replay', () => {
     const tools = [
       { name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } },
       ...Array.from({ length: 100 }, (_, i) => ({
-        name: 'inventory_' + i, description: 'Inventory tool', parameters: { type: 'object', properties: { value: { type: 'string', enum: Array.from({ length: 80 }, (_, n) => 'value_' + i + '_' + n) } } },
+        name: 'inventory_' + String(i), description: 'Inventory tool', parameters: { type: 'object', properties: { value: { type: 'string', enum: Array.from({ length: 80 }, (_, n) => 'value_' + String(i) + '_' + String(n)) } } },
       })),
     ]
     const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local', system: 'Respect approvals and preserve tool results.', messages: [task, call, result], tools }
@@ -1047,7 +1047,7 @@ it('projects the observed runtime and skill injection under actual context press
   const snapshot = createUserMessage({ content: [{ type: 'text', text: sections.map(section => section.text).join('\n') }],
     source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt', form: 'snapshot', sections } as never })
   const catalog = createUserMessage({ content: [{ type: 'text', text: 'catalog '.repeat(4500) }],
-    source: { kind: 'skill-catalog', form: 'catalog', entries: Array.from({ length: 70 }, (_, i) => ({ name: 'skill-' + i, description: 'summary' })) } as never })
+    source: { kind: 'skill-catalog', form: 'catalog', entries: Array.from({ length: 70 }, (_, i) => ({ name: 'skill-' + String(i), description: 'summary' })) } as never })
   const tools = ['tool_search', 'skill_search', 'web_search'].map(name => ({ name, description: 'Authorized capability', parameters: { type: 'object' } }))
   const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local', system: 'Keep the user intent and authorization.', messages: [task, snapshot, catalog], tools }
   const progressive = measurePhoenixLocalTextTurn(options, 131_072, 2048)
@@ -1070,9 +1070,9 @@ it('projects the observed runtime and skill injection under actual context press
   }, 131_072, 2048).options.messages[1]?.content
   expect(present(sections.filter(item => item.name !== 'hardness:initiative-context'))).toEqual(present(sections))
   const guidance = '<phoenix_cognitive_execution>\nGround current claims.\n</phoenix_cognitive_execution>'
-  const scoped = measurePhoenixLocalTextTurn({ ...options, system: options.system + '\n\n' + guidance + '\n\n<first_pass_quality>\nVerify.\n</first_pass_quality>',
+  const scoped = measurePhoenixLocalTextTurn({ ...options, system: String(options.system) + '\n\n' + guidance + '\n\n<first_pass_quality>\nVerify.\n</first_pass_quality>',
     messages: [snapshot, catalog, task] }, 131_072, 2048).options
-  const opening = measurePhoenixLocalTextTurn({ ...options, system: options.system + '\n\n' + guidance,
+  const opening = measurePhoenixLocalTextTurn({ ...options, system: String(options.system) + '\n\n' + guidance,
     messages: [task, snapshot, catalog] }, 131_072, 2048).options
   expect(opening.messages.slice(0, 2)).toEqual(scoped.messages.slice(0, 2))
   expect(opening.messages.at(-1)).toBe(task)
@@ -1082,7 +1082,7 @@ it('projects the observed runtime and skill injection under actual context press
   expect(progressive.options.tools).toBe(tools)
   expect(progressive.options.system).toBe(options.system)
   const address = 'Team id is session-00000000-1111-2222-3333-444444444444.'
-  const withTeam = measurePhoenixLocalTextTurn({ ...options, system: options.system + '\n\n' + address }, 131_072, 2048)
+  const withTeam = measurePhoenixLocalTextTurn({ ...options, system: String(options.system) + '\n\n' + address }, 131_072, 2048)
   expect(withTeam.options.system).toBe(options.system)
   expect(JSON.stringify(withTeam.options.messages[2]?.content)).toContain(address)
   expect(withTeam.options.messages[0]).toBe(task)
@@ -1114,8 +1114,8 @@ describe('Phoenix Local long active tool chain', () => {
     const messages: Message[] = [task]
     const originalTexts: string[] = []
     for (let index = 0; index < 12; index++) {
-      const id = CallId('browser-' + index)
-      const original = 'page evidence '.repeat(130) + '\n\n(Omitted 70000 bytes. Full formatted result stored at: /spill/page-' + index + '.txt. Use read with offset/limit.)'
+      const id = CallId('browser-' + String(index))
+      const original = 'page evidence '.repeat(130) + '\n\n(Omitted 70000 bytes. Full formatted result stored at: /spill/page-' + String(index) + '.txt. Use read with offset/limit.)'
       originalTexts.push(original)
       messages.push(history('assistant', [{ type: 'tool-call', id, name: 'browser_fetch', arguments: '{}' }]))
       messages.push(user([{ type: 'tool-result', toolCallId: id, content: [{ type: 'text', text: original }] }]))
@@ -1133,8 +1133,8 @@ describe('Phoenix Local long active tool chain', () => {
       const call = fitted.options.messages[index * 2 + 1]
       const result = fitted.options.messages[index * 2 + 2]
       expect(call).toBe(messages[index * 2 + 1])
-      expect(result?.content[0]).toMatchObject({ type: 'tool-result', toolCallId: CallId('browser-' + index) })
-      expect(JSON.stringify(result)).toContain('/spill/page-' + index + '.txt')
+      expect(result?.content[0]).toMatchObject({ type: 'tool-result', toolCallId: CallId('browser-' + String(index)) })
+      expect(JSON.stringify(result)).toContain('/spill/page-' + String(index) + '.txt')
       expect(JSON.stringify(result)).toContain('Additional preview omitted')
       expect(messages[index * 2 + 2]?.content[0]).toMatchObject({ content: [{ type: 'text', text: originalTexts[index] }] })
     }
@@ -1144,10 +1144,10 @@ describe('Phoenix Local long active tool chain', () => {
     const task = createUserMessage({ content: [{ type: 'text', text: 'Compare several tool results' }], source: { kind: 'user' } })
     const messages: Message[] = [task]
     for (let index = 0; index < 8; index++) {
-      const id = CallId('mixed-' + index)
+      const id = CallId('mixed-' + String(index))
       messages.push(history('assistant', [{ type: 'tool-call', id, name: 'browser_fetch', arguments: '{}' }]))
       messages.push(user([{ type: 'tool-result', toolCallId: id, content: [
-        { type: 'text', text: 'page evidence '.repeat(200) + '\n\n(Omitted 70000 bytes. Full formatted result stored at: /spill/mixed-' + index + '.txt. Use read with offset/limit.)' },
+        { type: 'text', text: 'page evidence '.repeat(200) + '\n\n(Omitted 70000 bytes. Full formatted result stored at: /spill/mixed-' + String(index) + '.txt. Use read with offset/limit.)' },
         { type: 'reasoning', text: 'retained metadata' },
       ] }]))
     }
@@ -1162,7 +1162,7 @@ describe('Phoenix Local long active tool chain', () => {
       expect(block?.type).toBe('tool-result')
       if (block?.type !== 'tool-result') throw new Error('expected tool result')
       expect(block.content[1]).toEqual({ type: 'reasoning', text: 'retained metadata' })
-      expect(JSON.stringify(block)).toContain('/spill/mixed-' + index + '.txt')
+      expect(JSON.stringify(block)).toContain('/spill/mixed-' + String(index) + '.txt')
     }
   })
 
@@ -1219,10 +1219,10 @@ describe('Phoenix Local calibrated admission regression', () => {
     const task = createUserMessage({ content: [{ type: 'text', text: 'Compare browser evidence' }], source: { kind: 'user' } })
     const messages: Message[] = [task]
     for (let index = 0; index < 6; index++) {
-      const id = CallId('calibrated-' + index)
+      const id = CallId('calibrated-' + String(index))
       messages.push(history('assistant', [{ type: 'tool-call', id, name: 'browser_fetch', arguments: '{}' }]))
       messages.push(user([{ type: 'tool-result', toolCallId: id, content: [{ type: 'text',
-        text: 'page evidence '.repeat(100) + '\n\n(Omitted 70000 bytes. Full formatted result stored at: /spill/calibrated-' + index + '.txt. Use read with offset/limit.)' }] }]))
+        text: 'page evidence '.repeat(100) + '\n\n(Omitted 70000 bytes. Full formatted result stored at: /spill/calibrated-' + String(index) + '.txt. Use read with offset/limit.)' }] }]))
     }
     const options: GenerateOptions = {
       ...request(messages), provider: 'phoenix-local', model: 'phoenix-local',

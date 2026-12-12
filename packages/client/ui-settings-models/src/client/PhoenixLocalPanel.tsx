@@ -177,7 +177,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
     const refreshHardware = (): void => {
       if (pending) return
       pending = true
-      void client.hardwareState?.().then(value => { if (active) setHardware(value) })
+      void client.hardwareState?.().then((value) => { if (active) setHardware(value) })
         .catch(() => { if (active) setHardware(undefined) }).finally(() => { pending = false })
     }
     refreshHardware()
@@ -237,7 +237,10 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const targetContext = cognitiveTarget(snapshot?.lastRequiredContext)
   const visibleManaged = managedModels.filter(model => [model.displayName, model.backend, model.quantization].join(' ').toLocaleLowerCase().includes(installedSearch.trim().toLocaleLowerCase())
     && matchesModelFilters(installedEvidence(model), modelFilters, hardware))
-  if (modelFilters.ranked) visibleManaged.sort((a, b) => modelRank(installedEvidence(b), targetContext, hardware) - modelRank(installedEvidence(a), targetContext, hardware))
+  if (modelFilters.ranked) {
+    visibleManaged.sort((a, b) => modelRank(installedEvidence(b), targetContext, hardware)
+      - modelRank(installedEvidence(a), targetContext, hardware))
+  }
   const removalBlocked = busy || (snapshot !== undefined && TRANSIENT_PHASES.has(snapshot.phase))
   const inOllama = selected?.backend === 'ollama'
     && snapshot?.ollamaInstalledModelIds?.includes(selected.id) === true
@@ -358,13 +361,13 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         <div className={styles['installCard']} role="status" aria-live="polite">
           <div className={styles['installHeading']}>
             <strong>{t('installActivity')}</strong>
-            {receipt !== undefined && (receipt.stage === 'complete' || receipt.stage === 'failed') && <button type="button" className={styles['secondary']} onClick={() => setDismissedInstall(receiptKey)}>{t('installDismiss')}</button>}
+            {receipt !== undefined && (receipt.stage === 'complete' || receipt.stage === 'failed') && <button type="button" className={styles['secondary']} onClick={() => { setDismissedInstall(receiptKey) }}>{t('installDismiss')}</button>}
           </div>
           {receipt !== undefined && <strong className={styles['installName']}>{snapshot.catalog.find(model => model.id === receipt.modelId)?.displayName ?? receipt.modelId}</strong>}
           <span>{receipt === undefined ? t('installing') : t(installStageLabels[receipt.stage])}</span>
           {(receipt === undefined || (receipt.stage !== 'complete' && receipt.stage !== 'failed')) && <>
             <progress aria-label={t('progress')} {...(percent === undefined ? {} : { value:percent, max:100 })} className={styles['progress']} />
-            {snapshot.progress !== undefined && <div className={styles['progressLabel']}><span>{formatBytes(snapshot.progress.receivedBytes)}{snapshot.progress.totalBytes === undefined ? '' : ' / ' + formatBytes(snapshot.progress.totalBytes)}</span><span>{percent === undefined ? '' : percent + '%'}</span></div>}
+            {snapshot.progress !== undefined && <div className={styles['progressLabel']}><span>{formatBytes(snapshot.progress.receivedBytes)}{snapshot.progress.totalBytes === undefined ? '' : ' / ' + formatBytes(snapshot.progress.totalBytes)}</span><span>{percent === undefined ? '' : `${percent}%`}</span></div>}
             {receipt?.stage === 'model-download' && receipt.modelId.startsWith('ollama:') && <span className={styles['muted']}>{t('installLayerProgress')}</span>}
             {percent === undefined && <span className={styles['muted']}>{t('installUnknownProgress')}</span>}
           </>}

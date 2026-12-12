@@ -479,7 +479,7 @@ describe('lazy MCP tool presentation', () => {
     expect(run).toHaveBeenCalledTimes(1)
     expect(result).toMatchObject({ isError: false, value: { result: { selected: 1, tools: [{ name: alpha }] } } })
     expect(agent.session.events.filter(event => event.type === 'tool/code-dispatch'))
-      .toEqual([expect.objectContaining({ data: expect.objectContaining({ name: 'tool_search', isError: false }) })])
+      .toEqual([expect.objectContaining({ data: expect.objectContaining({ name: 'tool_search', isError: false }) as unknown })])
 
     const next = await assemble()
     expect(next.tools.map(item => item.name)).toEqual(['run_code'])
@@ -649,7 +649,7 @@ describe('PHOENIX Local capability-aware discovery', () => {
     ctx.tools.register(tool('glob'))
     try {
       const assembly = await ctx.systemPrompt.assemble(
-        { scope: agent, incomingUserText: request } as Parameters<typeof ctx.systemPrompt.assemble>[0],
+        { scope: agent, incomingUserText: request },
       )
       const names = assembly.tools.map(item => item.name)
       expect(names).toContain('tool_search')
@@ -668,7 +668,7 @@ describe('PHOENIX Local capability-aware discovery', () => {
     ctx.tools.register(tool('unrelated_tool'))
     try {
       const assembly = await ctx.systemPrompt.assemble(
-        { scope: agent, incomingUserText: request } as Parameters<typeof ctx.systemPrompt.assemble>[0],
+        { scope: agent, incomingUserText: request },
       )
       expect(assembly.tools.map(item => item.name)).toEqual(expect.arrayContaining(['web_search', 'web_fetch', 'tool_search']))
       expect(assembly.tools.map(item => item.name)).not.toContain('unrelated_tool')
@@ -702,7 +702,7 @@ describe('PHOENIX Local capability-aware discovery', () => {
     ctx.tools.register({ ...tool('phoenix_windows_inspect'), execute: () => { executions++; return Promise.resolve('ok') } })
     ctx.tools.register(tool('computer'))
     ctx.tools.register(tool('spreadsheet_edit'))
-    const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Abre Paint en Windows' } as Parameters<typeof ctx.systemPrompt.assemble>[0])
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Abre Paint en Windows' })
     expect(assembly.tools.map(item => item.name)).toEqual(['phoenix_windows_inspect', 'tool_search'])
     expect(executions).toBe(0)
     const cloud = await addAgent(ctx, 'capability-cloud')
