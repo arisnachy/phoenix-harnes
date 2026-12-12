@@ -352,15 +352,16 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
   const [expanded, setExpanded] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [showSource, setShowSource] = useState(false)
+  const [expandedHeight, setExpandedHeight] = useState(900)
   const viewportRef = useRef<HTMLDivElement>(null)
-  const heightLimit = expanded || gameDiagnostics ? 900 : 600
+  const heightLimit = gameDiagnostics ? 900 : expanded ? expandedHeight : 600
   const frameRef = useRef<HTMLIFrameElement>(null)
   const srcDoc = useMemo(() => sandboxDocument(html, runScripts, gameDiagnostics, allowExternalImages),
     [html, runScripts, gameDiagnostics, allowExternalImages])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>): void => {
-      if (event.source !== frameRef.current?.contentWindow) return
+      if (event.source !== frameRef.current?.contentWindow || frameRef.current?.parentElement?.hidden === true) return
       if (typeof event.data !== 'object' || event.data === null) return
       const message = event.data as Record<string, unknown>
       if (message.type !== 'phoenix-artifact-height' || typeof message.height !== 'number' || !Number.isFinite(message.height)) return
@@ -434,7 +435,17 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
   }
 
   const downloadHtml = (): void => {
-    const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }))
+    let source = html
+    if (!runScripts) {
+      // A static preview must not become executable merely by downloading it.
+      const document = new DOMParser().parseFromString(html, 'text/html')
+      const policy = document.createElement('meta')
+      policy.httpEquiv = 'Content-Security-Policy'
+      policy.content = "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      document.head.prepend(policy)
+      source = '<!doctype html>\n' + document.documentElement.outerHTML
+    }
+    const url = URL.createObjectURL(new Blob([source], { type: 'text/html;charset=utf-8' }))
     const anchor = document.createElement('a')
     anchor.href = url
     anchor.download = (title.replace(/[^a-z0-9._-]+/gi, '-').replace(/\.html?$/i, '') || 'phoenix-artifact') + '.html'
@@ -459,9 +470,14 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
           setShowSource(false)
           setExpanded(true)
           const viewport = viewportRef.current
-          if (viewport?.requestFullscreen !== undefined) void viewport.requestFullscreen().catch(() => {})
+          if (viewport !== null && document.fullscreenElement === viewport) {
+            void document.exitFullscreen().catch(() => {})
+          } else {
+            void viewport?.requestFullscreen?.().catch(() => {})
+          }
         }}>Pantalla completa HTML</button>
         <button type="button" onClick={downloadHtml}>Descargar HTML</button>
+        {expanded && !collapsed && !showSource && <label>Altura <input type="range" aria-label="Altura del visor HTML" min={240} max={900} step={20} value={expandedHeight} onChange={event => { setExpandedHeight(Number(event.currentTarget.value)) }} /></label>}
       </div>}
       {externalImagesAvailable && <button type="button" className={styles.remoteImageToggle}
         aria-pressed={allowExternalImages}
