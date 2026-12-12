@@ -531,11 +531,20 @@ function compactLocalObservation(message: Message, proactive = false): Message {
   const block = message.content[0]
   if (message.content.length !== 1 || block?.type !== 'text') return message
   let projected = block.text
-  for (const section of source.sections as { name: string; text: string }[]) {
+  const observations = source.sections as { name: string; text: string }[]
+  const initiative = 'hardness:initiative-context'
+  const discovery = '[For current tasks or initiative status, discover phoenix_task_list / phoenix_finix_status with tool_search. Do not infer state.]'
+  for (const section of observations) {
     if (!Object.hasOwn(retrieval, section.name) || section.text.length <= (proactive ? 700 : 2400)
       || !projected.includes(section.text)) continue
     const note = '[Large observation ' + section.name + ' retained in durable history. For current facts, discover the relevant authorized tool by exact name with tool_search or use it directly: ' + retrieval[section.name] + '. Read only the necessary fields when supported; do not infer omitted facts.]'
-    projected = projected.replace(section.text, () => note)
+    // Greetings may have no initiative observation. Keep the discovery
+    // instruction identical when a full snapshot arrives on the next turn.
+    let replacement = proactive && section.name === initiative ? discovery : note
+    if (proactive && section.name === 'windows:free-capabilities' && !observations.some(item => item.name === initiative)) {
+      replacement = discovery + '\n\n' + replacement
+    }
+    projected = projected.replace(section.text, () => replacement)
   }
   return projected === block.text ? message : { ...message, content: [{ type: 'text', text: projected }] }
 }

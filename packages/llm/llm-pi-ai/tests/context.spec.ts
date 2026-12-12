@@ -1053,6 +1053,14 @@ it('projects the observed runtime and skill injection under actual context press
   const progressive = measurePhoenixLocalTextTurn(options, 131_072, 2048)
   expect(JSON.stringify(progressive.options.messages[1]?.content)).toContain('Approval-required actions')
   expect(JSON.stringify(progressive.options.messages[2]?.content)).toContain('skill_search')
+  const observation = (items: typeof sections) => createUserMessage({
+    content: [{ type: 'text', text: items.map(section => section.text).join('\n\n') }],
+    source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt', form: 'snapshot', sections: items } as never,
+  })
+  const present = (items: typeof sections) => measurePhoenixLocalTextTurn({
+    ...options, messages: [task, observation(items), catalog],
+  }, 131_072, 2048).options.messages[1]?.content
+  expect(present(sections.filter(item => item.name !== 'hardness:initiative-context'))).toEqual(present(sections))
   expect(progressive.options.tools).toBe(tools)
   expect(progressive.options.system).toBe(options.system)
   const address = 'Team id is session-00000000-1111-2222-3333-444444444444.'
