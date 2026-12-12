@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "da3d7ab6dade306d37f48a2dc5efa127f56b1799",
-  "publishedAt": "2026-12-11T08:39:36Z",
+  "sourceCommit": "54a6a68c4d1c26b30e10f9320b8aeb3684b5adf3",
+  "publishedAt": "2026-12-12T01:56:21Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,38 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "54a6a68c4d1c26b30e10f9320b8aeb3684b5adf3",
+      "publishedAt": "2026-12-12T01:56:21Z",
+      "summary": "perf(context): adaptive cognitive layers and progressive specialized guidance (#2658)",
+      "prNumber": 2658,
+      "changes": [
+        "fix(context): defer full Binance operating manual without reducing cognitive capabilities (#2634)",
+        "fix(ollama): align native prefill transport with owned deadlines (#2635)",
+        "feat(cognitive): add offline compiler and evidence gate for compact instructions (#2636)",
+        "Mantener la conexión local durante el preprocesamiento de Ollama (#2637)",
+        "fix(local): keep standalone desktop greetings responsive (#2638)",
+        "fix(local): answer scoped identity queries and defer auth diagnostics (#2639)",
+        "fix(local): delegate automatic context admission to native Ollama Host (#2640)",
+        "fix(local): preserve conversational continuity under context pressure (#2641)",
+        "fix(local): retain full resident cognition across casual and task turns (#2642)",
+        "feat(local): guarded scoped cognitive prefix preparation at session startup (#2643)",
+        "fix(local): report actual context admission failure and preserve full cognition (#2644)",
+        "experiment(local): delegate native maximum context allocation to Ollama (#2645)",
+        "fix(local): finish opted-in cognitive prewarm before first user turn (#2647)",
+        "feat(local): qualify persistent native cognitive snapshots with actual PHOENIX input (#2648)",
+        "fix(local): diagnose inference queue wait timeouts and guarantee lease cleanup (#2649)",
+        "fix(local): size native Ollama residency for the complete turn (#2650)",
+        "fix(local): yield speculative prewarm to foreground requests (#2651)",
+        "fix(local): stabilize full cognitive prefix and qualify different-turn reuse (#2652)",
+        "feat(local): Hearth-inspired persistent zero-token cognitive AOT and compact candidates (#2653)",
+        "perf(prompt): compact shared cognition and remove resident Binance instructions (#2654)",
+        "feat(local): connect qualified Hearth persistent native state to real desktop chat (#2655)",
+        "fix: bounded HTML viewer and autonomous interactive mini-apps (#2656)",
+        "perf(context): adaptive cognitive layers and progressive specialized guidance (#2658)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "da3d7ab6dade306d37f48a2dc5efa127f56b1799",
       "publishedAt": "2026-12-11T08:39:36Z",
