@@ -102,7 +102,7 @@ export async function startDesktopHearth(installRoot) {
       child = fork(script, [exe, id, b, root, context, kv, batch, micro, threads, gpu, a].map(String), {
         windowsHide: true, execArgv: [], stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         env: { ...process.env, PHOENIX_COGNITIVE_AOT: '1', PHOENIX_COGNITIVE_LIVE: '1',
-          PHOENIX_COGNITIVE_COMPILE: '0' },
+          PHOENIX_COGNITIVE_COMPILE: '0', PHOENIX_HEARTH_SUPERVISED: '1' },
       })
       child.stdout.on('data', data => console.info('[PHOENIX Hearth]', data.toString().trim()))
       child.stderr.on('data', () => console.warn('[PHOENIX Hearth] Native preparation reported an error'))
