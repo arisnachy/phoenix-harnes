@@ -1072,6 +1072,10 @@ it('projects the observed runtime and skill injection under actual context press
   const guidance = '<phoenix_cognitive_execution>\nGround current claims.\n</phoenix_cognitive_execution>'
   const scoped = measurePhoenixLocalTextTurn({ ...options, system: options.system + '\n\n' + guidance + '\n\n<first_pass_quality>\nVerify.\n</first_pass_quality>',
     messages: [snapshot, catalog, task] }, 131_072, 2048).options
+  const opening = measurePhoenixLocalTextTurn({ ...options, system: options.system + '\n\n' + guidance,
+    messages: [task, snapshot, catalog] }, 131_072, 2048).options
+  expect(opening.messages.slice(0, 2)).toEqual(scoped.messages.slice(0, 2))
+  expect(opening.messages.at(-1)).toBe(task)
   expect(scoped.system).toBe(options.system)
   expect(scoped.messages.at(-1)).toBe(task)
   expect(JSON.stringify(scoped.messages.at(-2)?.content)).toContain('Ground current claims.')
