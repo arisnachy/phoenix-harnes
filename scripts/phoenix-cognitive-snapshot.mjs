@@ -260,11 +260,14 @@ async function main() {
   const abort = new AbortController()
   const onInterrupt = () => abort.abort()
   if (process.connected) process.once('disconnect', onInterrupt)
+  else if (process.env.PHOENIX_HEARTH_SUPERVISED === '1') abort.abort()
   process.once('SIGINT', onInterrupt)
   process.once('SIGTERM', onInterrupt)
   let active
   const start = async () => {
+    abort.signal.throwIfAborted()
     const port = await freePort()
+    abort.signal.throwIfAborted()
     const args = ['--model', model, '--host', '127.0.0.1', '--port', String(port), '--alias', 'phoenix-local',
       '--ctx-size', String(context), '--parallel', '1', '--threads', String(threads), '--threads-batch', String(threads),
       '--batch-size', String(batch), '--ubatch-size', String(micro), '--n-gpu-layers', String(gpu),
