@@ -120,6 +120,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
   let lastPass = null
   let resident
   let saving = Promise.resolve()
+  let slotReleased = saving
   const turns = await turnCache(join(root, 'aot-private'), runtimeIdentity ?? filename, context)
   // Prime the last durable turn while the desktop reconnects. It remains
   // just one candidate: compare live native IDs again on every request.
@@ -140,6 +141,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       log({ phase: 'hearth-turn-resume-unavailable' })
     })
   }
+  slotReleased = saving
   let published = false
   let closing = false
   const clients = new Set()
@@ -181,13 +183,17 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       requestSignal.throwIfAborted()
       // A cancelled request can leave native inference running briefly.
       // Never restore over a busy native slot.
-      await saving
+      await slotReleased
+      // A direct continuation only needs the resident slot. For a branch,
+      // let disk verification and pruning finish before choosing a file.
+      const continuation = resident && resident.every((token, i) => token === tokens[i])
+      if (!continuation) await saving
       requestSignal.throwIfAborted()
       const slots = await call(server, '/slots', undefined, requestSignal)
       if (!Array.isArray(slots) || slots.length !== 1 || slots[0]?.id !== 0 || slots[0]?.is_processing !== false) {
         failure(res, 409, 'Native slot is not verified idle', 'hearth_native_busy'); return
       }
-      const candidates = [{ filename, nSaved, prefix }, ...turns.entries]
+      const candidates = continuation ? [] : [{ filename, nSaved, prefix }, ...turns.entries]
       // Only the native runtime may match the generated suffix. Never infer
       // token IDs from decoded text or restore partial recurrent state as exact.
       if (resident) {
@@ -338,8 +344,12 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
         resident = tokens
         // A finished stream is never delayed by disk hashing. Serialize the
         // next slot operation with this write, including after tool calls.
-        saving = turns.save(tokens, name => call(server, '/slots/0?action=save',
-          { filename: name }, signal), true).catch(() => log({ phase: 'hearth-turn-save-unavailable' }))
+        const release = Promise.withResolvers()
+        slotReleased = release.promise
+        const opening = !wire.messages.some(message => message.role === 'assistant')
+        saving = saving.then(() => turns.save(tokens, name => call(server, '/slots/0?action=save',
+          { filename: name }, signal).finally(release.resolve), true, opening))
+          .catch(() => log({ phase: 'hearth-turn-save-unavailable' })).finally(release.resolve)
       }
     } catch {
       if (res.headersSent) res.destroy()

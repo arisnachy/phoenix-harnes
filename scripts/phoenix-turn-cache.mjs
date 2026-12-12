@@ -39,7 +39,7 @@ export async function turnCache(dir, identity, context) {
     async valid(entry) {
       try { return entry.sha256 === await digest(entry) } catch { return false }
     },
-    async save(prefix, nativeSave, generated = false) {
+    async save(prefix, nativeSave, generated = false, opening = false) {
       const disk = await statfs(dir)
       if (disk.bavail * disk.bsize < (entries[0]?.bytes ?? 0) + 2 ** 30) return
       const filename = 'turn-v1-' + randomBytes(16).toString('hex') + '.bin'
@@ -48,7 +48,7 @@ export async function turnCache(dir, identity, context) {
         const saved = await nativeSave(filename)
         if (!Number.isSafeInteger(saved?.n_saved) || saved.n_saved > context || saved.n_saved < prefix.length
           || (!generated && saved.n_saved !== prefix.length) || !(saved.n_written > 0)) throw new Error('Incomplete turn')
-        const entry = { namespace, filename, prefix, bytes: saved.n_written, nSaved: saved.n_saved }
+        const entry = { namespace, filename, prefix, opening, bytes: saved.n_written, nSaved: saved.n_saved }
         entry.sha256 = await digest(entry)
         await writeFile(path(meta + '.tmp'), JSON.stringify(entry), { flag: 'wx', mode: 0o600 })
         await rename(path(meta + '.tmp'), path(meta))
@@ -58,6 +58,10 @@ export async function turnCache(dir, identity, context) {
         await rm(path(filename), { force: true }).catch(() => {})
         throw error
       }
+      // Retain the most recent fresh-session checkpoint alongside the
+      // active dialogue. A long tool chain should not evict both baselines.
+      const openingIndex = entries.findIndex(item => item.opening === true)
+      if (openingIndex >= 3) entries.splice(2, 0, ...entries.splice(openingIndex, 1))
       for (const old of entries.splice(3)) {
         for (const suffix of ['.json', '']) await rm(path(old.filename + suffix), { force: true }).catch(() => {})
       }

@@ -2,17 +2,23 @@
 // or executable paths can be supplied through the model profile.
 import { existsSync, lstatSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
 import { fork } from 'node:child_process'
-import { homedir, availableParallelism } from 'node:os'
+import { homedir, availableParallelism, freemem } from 'node:os'
 import { join } from 'node:path'
 
 const count = n => Number.isSafeInteger(n) && n > 0
 
-export function desktopPlan(profile, state, parallelism) {
+export function desktopPlan(profile, state, parallelism, memory) {
   const id = state?.selectedModelId
   const safe = state?.contextCalibrations?.[id]?.safeContext
+  const native = state?.contextCalibrations?.[id]?.nativeContext
+  // Ollama's calibration can occur during a build. Reevaluate the separate
+  // native allocation with room for recurrent buffers and the OS.
+  const fits = count(native) && profile?.context <= native && count(memory?.weights)
+    && count(memory.attentionBytes) && count(memory.free)
+    && memory.free >= memory.weights + memory.attentionBytes + 3 * 1024 ** 3
   if (profile?.schema !== 1 || state?.mode !== 'always-on' || typeof id !== 'string'
     || !id.startsWith('ollama:') || profile.model !== id || !state.installedModelIds?.includes(id)
-    || !count(safe) || !count(profile.context) || profile.context > safe || profile.context < 4096
+    || !count(safe) || !count(profile.context) || (profile.context > safe && !fits) || profile.context < 4096
     || !count(profile.threads) || !count(parallelism) || !count(profile.micro)
     || !count(profile.batch) || profile.micro > profile.batch || profile.batch > profile.context) return
   return [id, profile.context, 'f16', profile.batch, profile.micro, Math.min(profile.threads, parallelism), 0]
@@ -87,7 +93,17 @@ export async function startDesktopHearth(installRoot) {
   if (!existsSync(profile)) return {}
   try {
     if (lstatSync(root).isSymbolicLink()) return {}
-    const plan = desktopPlan(readPrivate(profile), readPrivate(join(models, 'state.json')), availableParallelism())
+    const settings = readPrivate(profile)
+    const state = readPrivate(join(models, 'state.json'))
+    let memory
+    if (settings.model === state.selectedModelId && settings.model?.startsWith('ollama:')
+      && settings.context > state.contextCalibrations?.[settings.model]?.safeContext) {
+      const { resolveLocalArtifact, estimateKv } = await import('./phoenix-local-artifact.mjs')
+      const artifact = await resolveLocalArtifact(settings.model, undefined, undefined, { textOnly: true })
+      memory = { weights: artifact.paths.reduce((sum, path) => sum + lstatSync(path).size, 0),
+        attentionBytes: estimateKv(artifact.metadata, settings.context).attentionBytes, free: freemem() }
+    }
+    const plan = desktopPlan(settings, state, availableParallelism(), memory)
     if (!plan) return {}
     const [id, context, kv, batch, micro, threads, gpu] = plan
     const exe = join(process.env.LOCALAPPDATA, 'Programs', 'Ollama', 'lib', 'ollama', 'llama-server.exe')
@@ -121,6 +137,7 @@ export async function startDesktopHearth(installRoot) {
       child.stderr.unref?.()
     }
     return { PHOENIX_LOCAL_HEARTH_CONFIG: config, PHOENIX_LOCAL_COGNITIVE_PREWARM: '0',
+      ...(child?.pid ? { PHOENIX_LOCAL_HEARTH_PID: String(child.pid) } : {}),
       PHOENIX_LOCAL_HEARTH_MODEL: id, PHOENIX_LOCAL_HEARTH_CONTEXT: String(context) }
   } catch { return {} }
 }

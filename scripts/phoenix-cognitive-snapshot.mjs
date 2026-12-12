@@ -295,6 +295,11 @@ async function main() {
     const started = performance.now()
     // Do not inherit alternate model/server options or embedded agent tools.
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^LLAMA_ARG_|^LLAMA_API_KEY$/iu.test(name)))
+    // Native rollback checkpoints are disposable hints, not a new KV format.
+    // Bound their number on CPU while keeping nearby session branches usable.
+    if (live && help.includes('--checkpoint-min-step') && help.includes('--ctx-checkpoints')) {
+      args.push('--checkpoint-min-step', String(Math.min(64, micro)), '--ctx-checkpoints', '8')
+    }
     if (instant) args.push('--chat-template-file', templatePath)
     if (help.includes('--no-agent')) args.push('--no-agent')
     const child = spawn(exe, args, { cwd: dirname(exe), env, windowsHide: true, stdio: 'ignore' })

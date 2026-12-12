@@ -1055,6 +1055,15 @@ it('projects the observed runtime and skill injection under actual context press
   expect(JSON.stringify(progressive.options.messages[2]?.content)).toContain('skill_search')
   expect(progressive.options.tools).toBe(tools)
   expect(progressive.options.system).toBe(options.system)
+  const address = 'Team id is session-00000000-1111-2222-3333-444444444444.'
+  const withTeam = measurePhoenixLocalTextTurn({ ...options, system: options.system + '\n\n' + address }, 131_072, 2048)
+  expect(withTeam.options.system).toBe(options.system)
+  expect(JSON.stringify(withTeam.options.messages[2]?.content)).toContain(address)
+  expect(withTeam.options.messages[0]).toBe(task)
+  const identity = '<phoenix_human_presence>\nAssistant name: Vega\nAssistant gender presentation: feminine'
+  const named = measurePhoenixLocalTextTurn({ ...options, system: identity }, 131_072, 2048)
+  expect(JSON.stringify(named.options.messages[2]?.content)).toContain('Your own name is Vega')
+  expect(named.options.system).toBe(identity)
   const wide = fitPhoenixLocalTextTurn(options, 131_072, 2048)
   expect(wide.options).toBe(options)
   expect(wide.compacted).toBe(false)

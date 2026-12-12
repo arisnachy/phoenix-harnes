@@ -481,7 +481,15 @@ async function forward(
     if (managedConfig && request.method === 'POST' && route === '/chat/completions'
       && selected.id === process.env['PHOENIX_LOCAL_HEARTH_MODEL']
       && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION && requestedModelId === selected.id) {
-      for (let i = 0; i < 4 && !existsSync(managedConfig); i++) {
+      const owner = Number(process.env['PHOENIX_LOCAL_HEARTH_PID'])
+      const deadline = Date.now() + 30_000
+      for (let i = 0; !existsSync(managedConfig) && Date.now() < deadline; i++) {
+        if (i >= 4) {
+          if (!Number.isSafeInteger(owner) || owner <= 0) break
+          try { process.kill(owner, 0) } catch { break }
+          const current = manager.snapshot()
+          if (current.mode === 'off' || current.selectedModelId !== selected.id) break
+        }
         await waitForDesktop(75, undefined, { signal: hearthSignal })
       }
       if (manager.snapshot().mode === 'off' || manager.snapshot().selectedModelId !== selected.id) {

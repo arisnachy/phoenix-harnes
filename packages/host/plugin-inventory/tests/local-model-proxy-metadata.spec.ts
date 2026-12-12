@@ -142,10 +142,11 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       const wire = { model: 'phoenix-local', messages: [{ role: 'system', content: 'complete instructions' },
         { role: 'user', content: 'hello' }], stream: true }
       vi.stubEnv('PHOENIX_LOCAL_HEARTH_MODEL', QWEN_ID)
+      vi.stubEnv('PHOENIX_LOCAL_HEARTH_PID', String(process.pid))
       const savedConfig = await readFile(config)
       await rm(config)
       const pending = fetch(base + '/chat/completions', { method: 'POST', headers, body: JSON.stringify(wire) })
-      await new Promise(resolve => setTimeout(resolve, 150))
+      await new Promise(resolve => setTimeout(resolve, 650))
       await writeFile(config, savedConfig)
       const result = await pending
       expect(result.status).toBe(200)

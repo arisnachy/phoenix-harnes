@@ -13,14 +13,16 @@ test('only restores intact checkpoints for this runtime across restarts', async 
     await writeFile(join(dir, filename), 'data')
     return { n_saved: 2, n_written: 4 }
   }
-  await cache.save([1,2], save)
+  await cache.save([1,2], save, true, true)
   await cache.save([1,3], save)
   assert.equal((await turnCache(dir, 'model-b', 50)).entries.length, 0)
   const restored = await turnCache(dir, 'model-a', 50)
   assert.equal(restored.entries.length, 2)
-  const entry = restored.entries[0]
+  const entry = restored.entries.find(candidate => candidate.prefix[1] === 3)
   assert.equal(await restored.valid(entry), true)
   await writeFile(join(dir, entry.filename), 'oops')
   assert.equal(await restored.valid(entry), false)
-  assert.equal(await restored.valid({ ...restored.entries[1], prefix: [5,6] }), false)
+  assert.equal(await restored.valid({ ...restored.entries.find(candidate => candidate.prefix[1] === 2), prefix: [5,6] }), false)
+  for (const n of [4,5,6]) await cache.save([1,n], save, true)
+  assert.deepEqual(cache.entries.map(e => e.prefix[1]), [6,5,2])
 })

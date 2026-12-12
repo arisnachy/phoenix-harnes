@@ -670,12 +670,25 @@ export function measurePhoenixLocalTextTurn(
     ? Math.min(2, Math.max(1 / 3.5, promptTokensPerChar)) : 1 / 3.5
   const discovery = options.provider === 'phoenix-local' && options.tools?.some(tool => tool.name === 'tool_search')
   const skills = discovery && options.tools?.some(tool => tool.name === 'skill_search')
+  // Session UUIDs are routing data. Keep them in trusted runtime-generated
+  // background context, leaving all role, authorization and tool rules intact.
+  const address = skills ? options.system?.match(/\n\n(Team id is session-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.)(?=\n|$)/u) : null
+  const ownName = options.system?.match(/<phoenix_human_presence>\nAssistant name: ([^\r\n]+)\nAssistant gender presentation:/u)?.[1]
+  const identity = ownName ? '\n\nYour own name is ' + ownName + '. You are the PHOENIX assistant. The user profile describes the human only.' : ''
+  let system = options.system
   const messages = discovery ? options.messages.map((message) => {
     const observed = compactLocalObservation(message, true)
-    return skills ? projectLocalSkillCatalog(observed) : observed
+    const catalog = skills ? projectLocalSkillCatalog(observed) : observed
+    const block = catalog.content[0]
+    if ((address || identity) && system === options.system && catalog !== observed && block?.type === 'text') {
+      if (address) system = options.system?.replace(address[0], '')
+      return { ...catalog, content: [{ ...block, text: block.text + identity + (address?.[0] ?? '') }] } as Message
+    }
+    return catalog
   }) : options.messages
   const changed = messages.some((message, i) => message !== options.messages[i])
-  return fitPhoenixLocalHeadroom(changed ? { ...options, messages } : options, contextWindow, desiredMaxOutput, changed, ratio)
+  const wire = changed ? { ...options, messages, ...(system === undefined ? {} : { system }) } : options
+  return fitPhoenixLocalHeadroom(wire, contextWindow, desiredMaxOutput, changed, ratio)
 }
 
 export function fitPhoenixLocalTextTurn(

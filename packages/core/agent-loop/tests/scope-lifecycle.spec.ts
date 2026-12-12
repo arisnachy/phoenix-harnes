@@ -1320,6 +1320,17 @@ describe('local capability prompt hydration', () => {
     await loopFiber.dispose()
   })
 
+  it('keeps one complete current language lock after stable team instructions', () => {
+    const language = 'Team conversational language: Spanish (es). All instructions.'
+    const prompt = renderResidentLocalPrompt({ sections: [
+      { name: 'team:policy', text: 'Social voice\n\n' + language },
+      { name: 'team:conversation', text: language + '\n\nShared transcript policy' },
+      { name: 'team:language-lock', text: language },
+    ], contexts: [], variables: {}, tools: [] })
+    expect(prompt.split(language)).toHaveLength(2)
+    expect(prompt).toContain('Social voice\n\nShared transcript policy\n\n' + language)
+  })
+
   it('moves only the current team address behind the complete social voice', () => {
     const render = (id: string) => renderResidentLocalPrompt({ sections: [
       { name: 'team:policy', text: 'Your Team role is lead; your Team name is lead; Team id is ' + id + '.\nYour social voice: warm' },
