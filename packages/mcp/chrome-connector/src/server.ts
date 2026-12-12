@@ -606,14 +606,17 @@ server.registerTool('read_page', {
   inputSchema: {
     tabId: z.string().optional(), sessionId: z.string().optional(),
     maxChars: z.number().int().min(1).max(100000).default(30000),
+    expectedUrl: z.url().optional(),
   },
-}, async ({ tabId, maxChars, sessionId }) => {
+}, async ({ tabId, maxChars, sessionId, expectedUrl }) => {
   const tab = await selectedTab(tabId, sessionId)
+  if (expectedUrl && (tab.id !== tabId || tab.url !== expectedUrl)) throw new Error('La pestaña verificada cambió.')
   const { dom: value, vault: credentialState } = await readPageSources(
     () => evaluate(tab, 'JSON.stringify({title: document.title, url: location.href, text: document.body?.innerText || \'\'})'),
     () => inspectVaultPresence(tab.url),
   )
   const page = JSON.parse(String(value)) as { title: string; url: string; text: string }
+  if (expectedUrl && page.url !== expectedUrl) throw new Error('La página cambió durante la lectura.')
   return { content: [{ type: 'text', text: JSON.stringify({ ...page, text: page.text.slice(0, maxChars), credentialState, credentialHint: browserVaultHint(credentialState) }, null, 2) }] }
 })
 

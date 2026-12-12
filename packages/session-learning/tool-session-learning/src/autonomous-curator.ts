@@ -60,12 +60,45 @@ export function classifyAutonomousMemory(text: string): AutonomousMemoryCandidat
   const summary = normalize(text)
   if (summary === '' || summary.length > MAX_TEXT_CHARS || containsSecret(summary)) return undefined
   const folded = fold(summary)
-  const durable = /\b(?:quiero que siempre|prefiero que|de ahora en adelante|a partir de ahora|cada vez que|siempre que|nunca quiero que|i prefer|from now on|every time|whenever|always)\b/iu.test(folded)
-  const correction = /\b(?:corrijo|correccion|eso esta mal|eso es incorrecto|te dije que no|no debe ser asi|no deberia ser asi|estas dando (?:muchas|demasiadas) vueltas|sin resultados|termina la tarea antes de narrar|no me preguntes|no preguntes|de ahora en adelante|from now on|that is wrong|that's wrong|incorrect|correction)\b/iu.test(folded)
-  const transient = /\b(?:esta vez|solo esta vez|por ahora|ahora mismo|temporalmente|this time|just this time|for now|temporarily)\b/iu.test(folded)
+  if (new RegExp(
+    String.raw`\b(?:no (?:lo )?(?:guardes|recuerdes|memorices|aprendas|retengas)|olvida (?:esto|que)|`
+    + String.raw`do not (?:save|remember|learn)|don't (?:save|remember|learn))\b`,
+    'u',
+  ).test(folded)) return undefined
+  if (new RegExp(
+    String.raw`\b(?:contrasena|password|clave (?:privada|de acceso)|pin|passcode|token|api[ _-]?key|`
+    + String.raw`codigo de (?:acceso|verificacion))\s*(?::|=|es\b|is\b|\d)`,
+    'u',
+  ).test(folded)) return undefined
+  const durable = new RegExp(
+    String.raw`\b(?:quiero que siempre|prefiero que|de ahora en adelante|a partir de ahora|cada vez que|`
+    + String.raw`siempre que|nunca quiero que|i prefer|from now on|every time|whenever|always)\b`,
+    'iu',
+  ).test(folded)
+  const correction = new RegExp(
+    String.raw`\b(?:corrijo|correccion|eso esta mal|eso es incorrecto|te dije que no|no debe ser asi|`
+    + String.raw`no deberia ser asi|estas dando (?:muchas|demasiadas) vueltas|sin resultados|`
+    + String.raw`termina la tarea antes de narrar|no me preguntes|no preguntes|de ahora en adelante|`
+    + String.raw`from now on|that is wrong|that's wrong|incorrect|correction)\b`,
+    'iu',
+  ).test(folded)
+  const transient = new RegExp(
+    String.raw`\b(?:esta vez|solo esta vez|por ahora|ahora mismo|temporalmente|this time|just this time|`
+    + String.raw`for now|temporarily)\b`,
+    'iu',
+  ).test(folded)
   if (transient) return undefined
-  const guided = /^(?:phoenix[,:]?\s+)?(?:aprende que|aprende esto:|recuerda que|memoriza que|te enseño que|te enseno que|learn that|learn this:|remember that|i want to teach you)\s+\S/iu.test(folded)
-  if (guided) return { kind: 'preference', summary, confidence: 0.98, importance: 0.98, guided: true }
+  const guided = new RegExp(
+    String.raw`^(?:phoenix[,:]?\s+)?(?:aprende que|aprende esto:|recuerda que|memoriza que|te enseño que|`
+    + String.raw`te enseno que|learn that|learn this:|remember that|i want to teach you)\s+\S`,
+    'iu',
+  ).test(folded)
+  const directTeaching = new RegExp(
+    String.raw`^(?:por favor,?\s+|please\s+)?(?:guarda en (?:tu )?memoria|aprende|memoriza|recuerda|`
+    + String.raw`remember|learn)(?: (?:esto|this))?(?:\s*:\s*|\s+(?:que|that)\s+)\S`,
+    'u',
+  ).test(folded)
+  if (guided || directTeaching) return { kind: 'preference', summary, confidence: 0.98, importance: 0.98, guided: true }
   if (correction) return { kind: 'correction', summary, confidence: 0.96, importance: 0.96 }
   if (durable) return { kind: 'preference', summary, confidence: 0.93, importance: 0.93 }
   return undefined
@@ -93,7 +126,11 @@ export class AutonomousMemoryCurator {
     const generatedSubject = `phoenix.learning.autonomous.${candidate.kind}.${memoryKey(candidate.summary)}`
     // Only an explicit reference to the preceding lesson in this conversation
     // can supersede it. A general correction must retain its own subject.
-    const refersToPrior = /^(?:corrijo (?:eso|esto)|corrige (?:eso|esto)|correction to (?:that|the previous lesson)|that previous preference)\b/iu.test(fold(candidate.summary))
+    const refersToPrior = new RegExp(
+      String.raw`^(?:corrijo (?:eso|esto)|corrige (?:eso|esto)|correction to (?:that|the previous lesson)|`
+      + String.raw`that previous preference)\b`,
+      'iu',
+    ).test(fold(candidate.summary))
     const subject = candidate.kind === 'correction' && refersToPrior
       ? this.lastDurableSubject.get(scope) ?? generatedSubject
       : generatedSubject

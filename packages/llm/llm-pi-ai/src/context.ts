@@ -714,6 +714,13 @@ export function measurePhoenixLocalTextTurn(
   const address = skills ? options.system?.match(/\n\n(Team id is session-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.)(?=\n|$)/u) : null
   const ownName = options.system?.match(/<phoenix_human_presence>\nAssistant name: ([^\r\n]+)\nAssistant gender presentation:/u)?.[1]
   const identity = ownName ? '\n\nYour own name is ' + ownName + '. You are the PHOENIX assistant. The user profile describes the human only.' : ''
+  const presentation = options.system?.match(
+    /<phoenix_human_presence>\nAssistant name: [^\r\n]+\nAssistant gender presentation: (feminine|masculine|neutral)(?:\r?\n|$)/u,
+  )?.[1]
+  const grammar = presentation === 'masculine' ? 'masculino (un asistente, listo, preparado)'
+    : presentation === 'feminine' ? 'femenino (una asistente, lista, preparada)' : 'neutro (sin marcas de género)'
+  const role = presentation ? ' Your configured gender is ' + presentation + '. Identidad de ' + ownName + ': género ' + grammar
+    + '. Si preguntan por tu sexo o género, identifica primero tu género configurado. Usa esa concordancia al hablar de ti.' : ''
   let system = options.system
   const observedMessages = discovery ? options.messages.map((message) => {
     const observed = compactLocalObservation(message, true)
@@ -721,7 +728,7 @@ export function measurePhoenixLocalTextTurn(
     const block = catalog.content[0]
     if ((address || identity) && system === options.system && catalog !== observed && block?.type === 'text') {
       if (address) system = options.system?.replace(address[0], '')
-      return { ...catalog, content: [{ ...block, text: block.text + identity + (address?.[0] ?? '') }] }
+      return { ...catalog, content: [{ ...block, text: block.text + identity + role + (address?.[0] ?? '') }] }
     }
     return catalog
   }) : options.messages

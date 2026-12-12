@@ -7,10 +7,28 @@ import { createServer } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { lstat, writeFile, rm } from 'node:fs/promises'
 import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 
 const MAX_BODY = 16 * 1024 ** 2
 const positive = n => Number.isSafeInteger(n) && n > 0
+
+// A cancelled HTTP stream can outlive its caller until the native model
+// finishes the current batch. Never overwrite an active or unidentified slot.
+export async function awaitNativeIdle(read, signal) {
+  let backoff = 40
+  for (;;) {
+    signal.throwIfAborted()
+    const slots = await read()
+    signal.throwIfAborted()
+    const slot = slots?.[0]
+    if (!Array.isArray(slots) || slots.length !== 1 || slot?.id !== 0
+      || typeof slot.is_processing !== 'boolean') throw new Error('Unverified native slot state')
+    if (!slot.is_processing) return
+    await delay(backoff, undefined, { signal })
+    backoff = Math.min(750, backoff * 2)
+  }
+}
 
 export function matchesLivePrefix(tokens, prefix) {
   return Array.isArray(tokens) && Array.isArray(prefix) && prefix.length > 0
@@ -232,10 +250,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       const continuation = resident && resident.every((token, i) => token === tokens[i])
       if (!continuation) await saving
       requestSignal.throwIfAborted()
-      const slots = await call(server, '/slots', undefined, requestSignal)
-      if (!Array.isArray(slots) || slots.length !== 1 || slots[0]?.id !== 0 || slots[0]?.is_processing !== false) {
-        failure(res, 409, 'Native slot is not verified idle', 'hearth_native_busy'); return
-      }
+      await awaitNativeIdle(() => call(server, '/slots', undefined, requestSignal), requestSignal)
       const candidates = continuation ? [] : [{ filename, nSaved, prefix, bytes: baseBytes }, ...turns.entries.map(entry => ({ ...entry, fromDisk: true }))]
       // Only the native runtime may match the generated suffix. Never infer
       // token IDs from decoded text or restore partial recurrent state as exact.

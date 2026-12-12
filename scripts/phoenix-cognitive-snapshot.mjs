@@ -6,7 +6,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { readFile, writeFile, mkdtemp, rm, stat, realpath, mkdir, rename } from 'node:fs/promises'
 import { request } from 'node:http'
-import { availableParallelism } from 'node:os'
+import { availableParallelism, freemem } from 'node:os'
+import { memoryPlan, desktopCuda, cudaEnv } from './phoenix-hearth-hardware.mjs'
 import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -16,6 +17,46 @@ import { resolveLocalArtifact, artifactIdentity, estimateKv } from './phoenix-lo
 import { preparePersistentPrefix } from './phoenix-cognitive-aot.mjs'
 import { servePersistentPrefix } from './phoenix-cognitive-live.mjs'
 import { compileKnownBlocks } from './phoenix-cognitive-authored-variants.mjs'
+
+export function stableToolTemplate(template) {
+  if (typeof template !== 'string') return template
+  const loop = String.raw`    {%- for tool in tools %}
+        {{- "\n" }}
+        {{- tool | tojson }}
+    {%- endfor %}`
+  const end = String.raw`    {{- '<|im_end|>\n' }}
+{%- else %}
+    {%- if messages[0].role == 'system' %}`
+  if (template.split(loop).length !== 2 || template.split(end).length !== 2
+    || template.indexOf(end) < template.indexOf(loop)) return template
+  // Only re-position definitions already present on this exact request. In
+  // particular, never add a tool to a restricted browser stage or replay a
+  // stale permission. Keep the native parser's complete tools array.
+  const core = "['skill_search', 'system_runtime_inspect', 'tool_search']"
+  const head = `    {%- set phoenix = namespace(count=0) %}
+    {%- for tool in tools %}
+        {%- if tool.function.name in ${core} %}
+            {%- set phoenix.count = phoenix.count + 1 %}
+        {%- endif %}
+    {%- endfor %}
+    {%- for tool in tools %}
+        {%- if phoenix.count != 3 or tool.function.name in ${core} %}
+            {{- "\\n" }}
+            {{- tool | tojson }}
+        {%- endif %}
+    {%- endfor %}`
+  const tail = `    {%- if phoenix.count == 3 and tools|length > 3 %}
+        {{- "\\n\\nAdditional available functions:\\n<tools>" }}
+        {%- for tool in tools %}
+            {%- if tool.function.name not in ${core} %}
+                {{- "\\n" }}
+                {{- tool | tojson }}
+            {%- endif %}
+        {%- endfor %}
+        {{- "\\n</tools>" }}
+    {%- endif %}`
+  return template.replace(loop, head).replace(end, tail + '\n' + end)
+}
 
 // Keep the native empty Instant marker when a generated reply becomes history.
 // Never carry hidden reasoning into older turns. Unknown templates stay intact.
@@ -36,7 +77,7 @@ const run = promisify(execFile)
 const sha = value => createHash('sha256').update(value).digest('hex')
 async function fileSha(path) {
   const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  for await (const chunk of createReadStream(path, { highWaterMark: 1024 * 1024 })) hash.update(chunk)
   return hash.digest('hex')
 }
 const positive = value => Number.isSafeInteger(value) && value > 0
@@ -274,7 +315,7 @@ async function main() {
   const dir = await mkdtemp(join(root, 'cognitive-proof-'))
   const slotDir = persistentAot ? join(root, 'aot-private') : dir
   const instant = live && help.includes('--chat-template-file')
-    ? stableInstantTemplate(artifact.metadata.values['tokenizer.chat_template']) : undefined
+    ? stableToolTemplate(stableInstantTemplate(artifact.metadata.values['tokenizer.chat_template'])) : undefined
   const templatePath = join(dir, 'instant.jinja')
   const key = randomBytes(32).toString('hex')
   const keyPath = join(dir, 'key.txt')
@@ -292,8 +333,15 @@ async function main() {
     && await fileSha(artifact.projector.path) === artifact.projector.sha256 ? artifact.projector.path : undefined
   // Thread placement for single-token generation does not change the
   // checkpoint format. Keep the qualified batch configuration for prefill.
+  const supervised = live && process.env.PHOENIX_HEARTH_SUPERVISED === '1' && gpu === 0
+  const weights = identity.artifacts.reduce((sum, item) => sum + item.sizeBytes, 0)
+  const memory = memoryPlan(weights + (projector ? (await stat(projector)).size : 0),
+    estimateKv(artifact.metadata, context, kv)?.attentionBytes, freemem())
+  const layers = artifact.metadata.values[arch + '.block_count']
+  let accelerator = supervised && positive(layers) && help.includes('--device ') && help.includes('--list-devices')
+    ? await desktopCuda(exe, memory.required, abort.signal) : undefined
   let decodeThreads = threads
-  if (live && process.env.PHOENIX_HEARTH_SUPERVISED === '1' && gpu === 0) {
+  if (supervised) {
     try {
       const path = join(root, 'profile.json')
       if ((await stat(path)).size <= 16384) {
@@ -303,23 +351,29 @@ async function main() {
     } catch { /* No measured profile. Use the qualified default. */ }
   }
   let vision = false
+  let deviceCommitted = false
+  let runtimeIdentity
   const start = async () => {
     abort.signal.throwIfAborted()
     const port = await freePort()
     abort.signal.throwIfAborted()
     const args = ['--model', model, '--host', '127.0.0.1', '--port', String(port), '--alias', 'phoenix-local',
       '--ctx-size', String(context), '--parallel', '1', '--threads', String(decodeThreads), '--threads-batch', String(threads),
-      '--batch-size', String(batch), '--ubatch-size', String(micro), '--n-gpu-layers', String(gpu),
+      '--batch-size', String(batch), '--ubatch-size', String(micro), '--n-gpu-layers', String(accelerator ? layers + 1 : gpu),
       '--flash-attn', identity.flashAttention, '--cache-type-k', kv, '--cache-type-v', kv,
       '--cache-ram', '0', '--no-context-shift', '--slots', '--jinja', '--slot-save-path', slotDir,
       '--api-key-file', keyPath]
     const started = performance.now()
     // Do not inherit alternate model/server options or embedded agent tools.
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^LLAMA_ARG_|^LLAMA_API_KEY$/iu.test(name)))
+    let env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^LLAMA_ARG_|^LLAMA_API_KEY$/iu.test(name)))
+    if (accelerator) {
+      args.push('--device', accelerator.evidence.device)
+      env = cudaEnv(env, accelerator.backend)
+    }
     // Native rollback checkpoints are disposable hints, not a new KV format.
     // Bound their number on CPU while keeping nearby session branches usable.
     if (live && help.includes('--checkpoint-min-step') && help.includes('--ctx-checkpoints')) {
-      args.push('--checkpoint-min-step', String(Math.min(64, micro)), '--ctx-checkpoints', '8')
+      args.push('--checkpoint-min-step', String(Math.min(64, micro)), '--ctx-checkpoints', String(supervised && !accelerator ? memory.checkpoints : 8))
     }
     if (projector) args.push('--mmproj', projector)
     if (instant) args.push('--chat-template-file', templatePath)
@@ -342,10 +396,22 @@ async function main() {
             const props = await api(port, key, '/props', undefined, startup)
             vision = props?.modalities?.vision === true
           }
+          deviceCommitted = true
+          if (supervised) console.log(JSON.stringify({ phase: 'desktop-hardware',
+            requestedDevice: accelerator?.evidence.device ?? 'cpu', decodeThreads,
+            checkpoints: accelerator ? 8 : memory.checkpoints }))
           return { port, startupMs: performance.now() - started }
         }
       } catch { /* loading */ }
       await delay(500, undefined, { signal: startup })
+    }
+    // Never switch backend in the middle of a verified restore. On first
+    // boot only, retry the same model, projector and context on CPU.
+    if (accelerator && !deviceCommitted && !abort.signal.aborted) {
+      await stop()
+      accelerator = undefined
+      delete runtimeIdentity.cuda
+      return start()
     }
     if (projector && ended && !abort.signal.aborted) {
       projector = undefined
@@ -393,7 +459,10 @@ async function main() {
       // Separate optional lab: compute the exact common token prefix with zero
       // generation, then restore it across actual process restarts. Never
       // change the selected live PHOENIX backend or execute captured tools.
-      const { requestSha256: _requestSha256, ...runtimeIdentity } = identity
+      const { requestSha256: _requestSha256, ...qualified } = identity
+      runtimeIdentity = qualified
+      if (accelerator) runtimeIdentity.cuda = { ...accelerator.evidence,
+        backendSha256: await fileSha(accelerator.backend) }
       const result = await preparePersistentPrefix({ slotDir, runtimeIdentity,
         desktopOnDemand: live && process.env.PHOENIX_HEARTH_SUPERVISED === '1',
         start, stop, template, chat, input, nextInput, compaction,

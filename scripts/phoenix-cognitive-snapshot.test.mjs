@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { measuredDecodeThreads, stableInstantTemplate, replayRequest, measureChat, qualify, verifyRuntimeContext, snapshotIdentity, commonTokenPrefix, qualifyDifferentTurn } from './phoenix-cognitive-snapshot.mjs'
+import { stableToolTemplate, measuredDecodeThreads, stableInstantTemplate, replayRequest, measureChat, qualify, verifyRuntimeContext, snapshotIdentity, commonTokenPrefix, qualifyDifferentTurn } from './phoenix-cognitive-snapshot.mjs'
 
 test('preserves only empty Instant markers on the recognized template', () => {
   const template = String.raw`{%- if loop.index0 > ns.last_query_index %}
@@ -108,4 +108,21 @@ test('decode tuning stays scoped to the measured model, batch plan and available
   for (const decodeThreads of [undefined, 0, 1.5, -1, '12']) {
     assert.equal(measuredDecodeThreads({ ...profile, decodeThreads }, profile.model, 8, 16), 8)
   }
+})
+
+test('only split a fully recognized native tool loop and system boundary', () => {
+  const loop = String.raw`    {%- for tool in tools %}
+        {{- "\n" }}
+        {{- tool | tojson }}
+    {%- endfor %}`
+  const end = String.raw`    {{- '<|im_end|>\n' }}
+{%- else %}
+    {%- if messages[0].role == 'system' %}`
+  for (const unknown of [undefined, '', loop, end, end + loop, loop + loop + end]) {
+    assert.equal(stableToolTemplate(unknown), unknown)
+  }
+  const split = stableToolTemplate(loop + 'SYSTEM' + end)
+  assert.ok(split.includes('phoenix.count != 3'))
+  assert.ok(split.indexOf('Additional available functions') > split.indexOf('SYSTEM'))
+  assert.equal(stableToolTemplate(split), split)
 })

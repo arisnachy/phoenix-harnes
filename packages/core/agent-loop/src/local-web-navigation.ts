@@ -6,6 +6,34 @@ import type { Session } from '@phoenix-ai/dsh-session'
 import { PUBLIC_BROWSER_NAVIGATE, type PublicNavigationRequest } from '@phoenix-ai/dsh-tools'
 import { executeToolCalls } from './tool-calls.ts'
 
+/** Submit a single admitted public reading step through normal execution and authorization. */
+export async function runLocalReadingStep(
+  ctx: Context, session: Session, turn: number, step: number, name: string, url: string,
+  signal: AbortSignal, accept: Parameters<typeof executeToolCalls>[5],
+): Promise<boolean> {
+  let args: Record<string, string> = { url }
+  if (name === 'mcp__phoenix_browser__read_page') {
+    const result = session.events.findLast(event => event.type === 'tool/result' && event.data.turn === turn)
+    const block = result?.type === 'tool/result' ? result.data.message.content[0] : undefined
+    const text = block?.type === 'tool-result' && !block.isError ? block.content[0] : undefined
+    if (text?.type !== 'text' || !isVerifiedReceipt(text.text, url)) throw new Error('Missing verified browser receipt')
+    const receipt = JSON.parse(text.text) as { tabId?: unknown; observedUrl: string }
+    if (typeof receipt.tabId !== 'string' || !receipt.tabId || new URL(receipt.observedUrl).origin !== new URL(url).origin) {
+      throw new Error('The browser did not confirm the requested tab and origin')
+    }
+    args = { tabId: receipt.tabId, expectedUrl: receipt.observedUrl }
+  }
+  const call: ToolCallBlock = {
+    type: 'tool-call', id: CallId(randomUUID()), name, arguments: JSON.stringify(args),
+  }
+  session.append('assistant/message', {
+    turn, step, message: createAssistantMessage({ content: [call], source: hostSource }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [] })
+  const result = await executeToolCalls(ctx, turn, step, [call], signal, accept, new Set([name]))
+  signal.throwIfAborted()
+  return result.concluded
+}
+
 /** A request with a deterministic, user-grounded target. */
 export type KnownPublicNavigation = PublicNavigationRequest & { readonly url: string }
 

@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { extendPrefix, liveWire, matchesLivePrefix, selectLiveCheckpoint, selectRestartCheckpoint, servePersistentPrefix } from './phoenix-cognitive-live.mjs'
+import { awaitNativeIdle, extendPrefix, liveWire, matchesLivePrefix, selectLiveCheckpoint, selectRestartCheckpoint, servePersistentPrefix } from './phoenix-cognitive-live.mjs'
 
 test('restored recurrent turns cannot outrank a verified base on a branch without rewind evidence', () => {
   const base = { prefix: [1, 2], nSaved: 2 }
@@ -188,4 +188,18 @@ test('native rollback may reuse fewer tokens but never more than the common pref
     tokens_predicted: 0, truncated: false, tokens_evaluated: body.prompt.length,
     timings: { cache_n: 1001, prompt_n: body.prompt.length - 1001, prompt_ms: 2 },
   }), () => {}, true), /reuse/)
+})
+
+test('cancelled native generation drains before slot reuse and abort stops waiting', async () => {
+  let polls = 0
+  const signal = new AbortController().signal
+  await awaitNativeIdle(async () => [{ id: 0, is_processing: ++polls < 3 }], signal)
+  assert.equal(polls, 3)
+  for (const slots of [[], [{ id: 0 }], [{ id: 1, is_processing: false }], [{ id: 0, is_processing: 'false' }]]) {
+    await assert.rejects(awaitNativeIdle(async () => slots, signal), /Unverified/)
+  }
+  const controller = new AbortController()
+  const waiting = awaitNativeIdle(async () => [{ id: 0, is_processing: true }], controller.signal)
+  controller.abort()
+  await assert.rejects(waiting, { name: 'AbortError' })
 })

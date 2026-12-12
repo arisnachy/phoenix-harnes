@@ -883,8 +883,6 @@ describe('PHOENIX Local public-navigation focus', () => {
     const navigateName = 'mcp__phoenix_browser__navigate'
     const url = 'https://listindiario.com/'
     const adapter = new NavigationAdapter([
-      { tool: { name: navigateName, arguments: { url } } },
-      { tool: { name: 'web_fetch', arguments: { url } } },
       { text: 'Resumen de la portada: titular de prueba.' },
     ])
     const ctx = await mountAgentLoop(adapter)
@@ -913,14 +911,36 @@ describe('PHOENIX Local public-navigation focus', () => {
       agent.followup(message('entra en listin diario y dime las noticias mas relevantes con un pequeno resumen', { kind: 'user' }))
       await idle
       expect(adapter.requests.map(request => request.tools?.map(item => item.name) ?? []))
-        .toEqual([[navigateName], ['web_fetch'], []])
+        .toEqual([['tool_search']])
       expect(attempts).toEqual([navigateName, 'web_fetch'])
-      expect(adapter.requests[1]?.system).toContain('original summary request')
-      expect(adapter.requests[2]?.system).toContain('only actual retrieved content')
-      expect(JSON.stringify(adapter.requests[2]?.messages)).toContain('Titular de prueba')
+      expect(adapter.requests[0]?.system).toContain('only actual retrieved content')
+      expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('Titular de prueba')
+      expect(JSON.stringify(adapter.requests[0]?.messages)).toContain(url)
     } finally {
       await ctx.fiber.dispose()
     }
+  })
+
+  it('reads the verified conversation tab when standalone web_fetch is absent', async () => {
+    const url = 'https://example.com/'
+    const calls: unknown[] = []
+    const adapter = new NavigationAdapter([{ text: 'Summary.' }])
+    const ctx = await mountAgentLoop(adapter)
+    ctx.tools.register({ ...tool('mcp__phoenix_browser__navigate'),
+      parameters: { type: 'object', properties: { url: { type: 'string' } } },
+      execute: async () => JSON.stringify({ status: 'verified', requestedUrl: url, observedUrl: url, tabId: 'verified-tab' }) })
+    ctx.tools.register({ ...tool('mcp__phoenix_browser__read_page'),
+      parameters: { type: 'object', properties: { tabId: { type: 'string' }, expectedUrl: { type: 'string' } } },
+      execute: async (args) => { calls.push(args); return 'Evidence from selected tab' } })
+    const agent = ctx.agentLoop.create(SessionId('browser-tab-reading'), { provider: 'phoenix-local', model: 'navigation-test' })
+    try {
+      const idle = waitForIdle(ctx, agent)
+      agent.followup(message('Open https://example.com/ and summarize the page', { kind: 'user' }))
+      await idle
+      expect(calls).toEqual([{ tabId: 'verified-tab', expectedUrl: url }])
+      expect(adapter.requests).toHaveLength(1)
+      expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('Evidence from selected tab')
+    } finally { await ctx.fiber.dispose() }
   })
 
   it('keeps unresolved sites model-driven, preserves focus across plugin context, then yields to a new calendar request', async () => {
