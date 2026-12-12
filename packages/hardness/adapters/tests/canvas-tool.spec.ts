@@ -46,6 +46,8 @@ describe('phoenix_canvas tool', () => {
   it('makes the in-Phoenix canvas contract explicit to the model', () => {
     const tool = createPhoenixCanvasTool()
     expect(tool.name).toBe('phoenix_canvas')
+    expect(tool.description).toContain('even without an explicit HTML request')
+    expect(tool.description).toContain('use plain text for ordinary conversation')
     expect(tool.description).toContain('directly inside Phoenix')
     expect(tool.description).toContain('inside the chat conversation')
     expect(tool.description).toContain('NEVER use phoenix_canvas for an ordinary chart')
