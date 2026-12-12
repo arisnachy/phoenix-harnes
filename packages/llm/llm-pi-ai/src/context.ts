@@ -141,7 +141,7 @@ function compactSchemaForPressure(value: unknown): unknown {
   const compacted = Object.fromEntries(Object.entries(value).flatMap(([key, child]) => {
     if (SCHEMA_DECORATION_KEYS.has(key)) return []
     if (maps.has(key) && typeof child === 'object' && child !== null && !Array.isArray(child)) {
-      return [[key, Object.fromEntries(Object.entries(child).map(([name, schema]) => [name, compactSchemaForPressure(schema)]))]]
+      return [[key, Object.fromEntries(Object.entries(child as Record<string, unknown>).map(([name, schema]) => [name, compactSchemaForPressure(schema)]))]]
     }
     return [[key, children.has(key) ? compactSchemaForPressure(child) : child]]
   }))
@@ -520,8 +520,11 @@ function fitPhoenixLocalHeadroom(
 function compactLocalObservation(message: Message, proactive = false): Message {
   if (message.source.kind !== 'plugin' || message.source.plugin !== '@phoenix-ai/dsh-system-prompt') return message
   const source = message.source as { form?: unknown; sections?: unknown }
-  if (source.form !== 'snapshot' || !Array.isArray(source.sections)
-    || !source.sections.every(section => section && typeof section.name === 'string' && typeof section.text === 'string')) return message
+  if (source.form !== 'snapshot' || !Array.isArray(source.sections)) return message
+  const sections: unknown[] = source.sections
+  if (!sections.every((section): section is { name: string; text: string } =>
+    typeof section === 'object' && section !== null && 'name' in section && 'text' in section
+    && typeof section.name === 'string' && typeof section.text === 'string')) return message
   const retrieval: Record<string, string> = {
     'hardness:humanos-self-model': 'phoenix_self_assess / system_runtime_inspect',
     'hardness:reality-context': 'phoenix_reality_now',
@@ -531,13 +534,14 @@ function compactLocalObservation(message: Message, proactive = false): Message {
   const block = message.content[0]
   if (message.content.length !== 1 || block?.type !== 'text') return message
   let projected = block.text
-  const observations = source.sections as { name: string; text: string }[]
+  const observations = sections
   const initiative = 'hardness:initiative-context'
   const discovery = '[For current tasks or initiative status, discover phoenix_task_list / phoenix_finix_status with tool_search. Do not infer state.]'
   for (const section of observations) {
-    if (!Object.hasOwn(retrieval, section.name) || section.text.length <= (proactive ? 700 : 2400)
+    const route = retrieval[section.name]
+    if (!Object.hasOwn(retrieval, section.name) || typeof route !== 'string' || section.text.length <= (proactive ? 700 : 2400)
       || !projected.includes(section.text)) continue
-    const note = '[Large observation ' + section.name + ' retained in durable history. For current facts, discover the relevant authorized tool by exact name with tool_search or use it directly: ' + retrieval[section.name] + '. Read only the necessary fields when supported; do not infer omitted facts.]'
+    const note = '[Large observation ' + section.name + ' retained in durable history. For current facts, discover the relevant authorized tool by exact name with tool_search or use it directly: ' + route + '. Read only the necessary fields when supported; do not infer omitted facts.]'
     // Greetings may have no initiative observation. Keep the discovery
     // instruction identical when a full snapshot arrives on the next turn.
     let replacement = proactive && section.name === initiative ? discovery : note
@@ -564,7 +568,7 @@ function projectLocalSkillCatalog(message: Message): Message {
   if (!isAuxiliarySkillCatalog(message)) return message
   const source = message.source as { entries?: unknown }
   if (!Array.isArray(source.entries) || source.entries.length === 0) return message
-  return { ...message, content: [{ type: 'text', text: '<system-reminder>Available task skills: ' + source.entries.length
+  return { ...message, content: [{ type: 'text', text: '<system-reminder>Available task skills: ' + String(source.entries.length)
     + '. Discover relevant skills with skill_search using a short task keyword or exact name; then discover the skill loader through tool_search if needed and call skill with the exact returned name before acting. Follow any explicitly loaded skill instructions. Do not assume a skill is available without discovery.</system-reminder>' }] }
 }
 
@@ -574,12 +578,9 @@ function projectLocalSkillCatalog(message: Message): Message {
  * wire projection, so durable history and the original spill remain intact.
  */
 function compactSpillPreviews(options: GenerateOptions, previewChars: number): GenerateOptions {
-  let changed = false
   const messages = options.messages.map((message) => {
-    let messageChanged = false
     const content = message.content.map((block) => {
       if (block.type !== 'tool-result' || block.isError === true) return block
-      let resultChanged = false
       const projectedContent = block.content.map((text) => {
         if (text.type !== 'text') return text
         const boundary = text.text.lastIndexOf('\n\n(Omitted ')
@@ -592,18 +593,14 @@ function compactSpillPreviews(options: GenerateOptions, previewChars: number): G
         const projected = preview.slice(0, head) + '\n[Additional preview omitted for context; use the original spill retrieval hint below.]\n'
           + preview.slice(-tail) + '\n\n' + notice
         if (projected.length >= text.text.length) return text
-        resultChanged = true
         return { ...text, text: projected }
       })
-      if (!resultChanged) return block
-      messageChanged = true
-      return { ...block, content: projectedContent }
+      return projectedContent.some((item, i) => item !== block.content[i])
+        ? { ...block, content: projectedContent } : block
     })
-    if (!messageChanged) return message
-    changed = true
-    return { ...message, content }
+    return content.some((item, i) => item !== message.content[i]) ? { ...message, content } : message
   })
-  return changed ? { ...options, messages } : options
+  return messages.some((item, i) => item !== options.messages[i]) ? { ...options, messages } : options
 }
 
 /** Recover recent and relevant completed plain-text turns from the same durable session
@@ -723,7 +720,7 @@ export function measurePhoenixLocalTextTurn(
     const block = catalog.content[0]
     if ((address || identity) && system === options.system && catalog !== observed && block?.type === 'text') {
       if (address) system = options.system?.replace(address[0], '')
-      return { ...catalog, content: [{ ...block, text: block.text + identity + (address?.[0] ?? '') }] } as Message
+      return { ...catalog, content: [{ ...block, text: block.text + identity + (address?.[0] ?? '') }] }
     }
     return catalog
   }) : options.messages
