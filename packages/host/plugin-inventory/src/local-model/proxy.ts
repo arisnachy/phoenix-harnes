@@ -585,7 +585,10 @@ async function forward(
             ? ' La ampliación no superó la protección de memoria física; libera RAM o utiliza una configuración compatible de menor consumo.'
             : reason === 'outside-context-ceiling' ? ' La solicitud supera el máximo de recuperación vigente.'
               : reason === 'resident-below-request' || reason === 'allocation-unverified'
-                ? ' Ollama no confirmó una ventana residente suficiente.' : ' El motor no pudo completar la negociación.'
+                ? ' Ollama no confirmó una ventana residente suficiente.'
+                : reason === 'context-recovery-timeout' ? ' Ollama no confirmó la asignación antes del plazo de negociación.'
+                  : reason === 'context-recovery-transport' ? ' Se interrumpió la conexión local con Ollama.'
+                    : ' El motor no pudo completar la negociación.'
           throw new NativeOllamaChatError(
             `Phoenix Local: se requieren aproximadamente ${required} tokens; contexto residente verificado: ${resident}. `
             + `Ampliación no confirmada (${reason}).` + memory + guidance
