@@ -261,7 +261,7 @@ describe('PHOENIX Windows updater supervisor resilience', () => {
     expect(source).toContain("writeConfigurationRecoveryReport('post-exit-port-remains-occupied', detail)")
     expect(source).toContain('refusing to launch a second Host or ')
     const wait = source.indexOf('const released = await waitForHostPortRelease(handoffPort)')
-    const nextLaunch = source.indexOf('const host = startHost()', wait)
+    const nextLaunch = source.indexOf('const host = await startHost()', wait)
     expect(wait).toBeGreaterThan(-1)
     expect(nextLaunch).toBe(-1) // next launch occurs at the top of the following loop, after this guard
   })
@@ -655,7 +655,7 @@ describe('PHOENIX Windows updater supervisor resilience', () => {
 
   it('defers expensive garbage collection until after Host startup and protects handoff paths', () => {
     const startup = source.indexOf('const initialBootChecksStartedAt = Date.now()')
-    const spawn = source.indexOf('const host = startHost()', startup)
+    const spawn = source.indexOf('const host = await startHost()', startup)
     expect(startup).toBeGreaterThan(0)
     expect(source.slice(startup, spawn)).not.toContain('cleanupObsoleteRuntimes()')
     expect(source).toContain('healthy Host checkpoint recorded as last-known-good configuration.')
@@ -667,4 +667,10 @@ describe('PHOENIX Windows updater supervisor resilience', () => {
     expect(source).toContain('clearActiveRuntime()\n    cleanupObsoleteRuntimes()')
   })
 
+})
+
+it('launches Hearth from the active runtime and retires it on supervisor exit', () => {
+  expect(source).toContain('...await startDesktopHearth(runtimeRoot)')
+  expect(source).not.toContain('startDesktopHearth(root)')
+  expect(source).toContain('await stopDesktopHearth()')
 })
