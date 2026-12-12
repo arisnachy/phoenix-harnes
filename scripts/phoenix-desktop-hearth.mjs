@@ -1,0 +1,79 @@
+// Owned by the Windows desktop supervisor. No external endpoint, credentials
+// or executable paths can be supplied through the model profile.
+import { existsSync, lstatSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
+import { fork } from 'node:child_process'
+import { homedir, availableParallelism } from 'node:os'
+import { join } from 'node:path'
+
+const count = n => Number.isSafeInteger(n) && n > 0
+
+export function desktopPlan(profile, state, parallelism) {
+  const id = state?.selectedModelId
+  const safe = state?.contextCalibrations?.[id]?.safeContext
+  if (profile?.schema !== 1 || state?.mode !== 'always-on' || typeof id !== 'string'
+    || !id.startsWith('ollama:') || profile.model !== id || !state.installedModelIds?.includes(id)
+    || !count(safe) || !count(profile.context) || profile.context > safe || profile.context < 4096
+    || !count(profile.threads) || !count(parallelism) || !count(profile.micro)
+    || !count(profile.batch) || profile.micro > profile.batch || profile.batch > profile.context) return
+  return [id, profile.context, 'f16', profile.batch, profile.micro, Math.min(profile.threads, parallelism), 0]
+}
+
+function readPrivate(file) {
+  const info = lstatSync(file)
+  if (!info.isFile() || info.isSymbolicLink() || info.size > 1024 * 1024) throw new Error('Unsafe desktop profile')
+  return JSON.parse(readFileSync(file, 'utf8'))
+}
+
+export function recoverDesktopOwner(lock, config, probe = pid => process.kill(pid, 0)) {
+  if (!existsSync(lock)) return
+  const guard = lock + '.recover'
+  writeFileSync(guard, String(process.pid), { flag: 'wx', mode: 0o600 })
+  try {
+    const pid = readPrivate(lock)
+    if (!count(pid)) return
+    try { probe(pid); return } catch (error) { if (error?.code !== 'ESRCH') return }
+    if (readPrivate(lock) !== pid) return
+    if (existsSync(config)) unlinkSync(config)
+    unlinkSync(lock)
+  } finally { unlinkSync(guard) }
+}
+
+let child
+export function startDesktopHearth(installRoot) {
+  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA || process.env.PHOENIX_LOCAL_HEARTH_CONFIG
+    || process.env.PHOENIX_LOCAL_CAPTURE_DIR || process.env.PHOENIX_DESKTOP_HEARTH === '0') return {}
+  const models = join(homedir(), '.phoenix', 'local-models')
+  const root = join(models, 'desktop-hearth')
+  const profile = join(root, 'profile.json')
+  if (!existsSync(profile)) return {}
+  try {
+    if (lstatSync(root).isSymbolicLink()) return {}
+    const plan = desktopPlan(readPrivate(profile), readPrivate(join(models, 'state.json')), availableParallelism())
+    if (!plan) return {}
+    const [id, context, kv, batch, micro, threads, gpu] = plan
+    const exe = join(process.env.LOCALAPPDATA, 'Programs', 'Ollama', 'lib', 'ollama', 'llama-server.exe')
+    const script = join(installRoot, 'scripts', 'phoenix-cognitive-snapshot.mjs')
+    const a = join(root, 'request-a.json'), b = join(root, 'request-b.json')
+    const config = join(root, 'hearth-live.json')
+    if (![exe, script, a, b].every(file => lstatSync(file).isFile())) return {}
+    const lock = join(root, 'aot-private', 'aot.lock')
+    if (!child) recoverDesktopOwner(lock, config)
+    if (!child && !existsSync(lock) && !existsSync(config)) {
+      child = fork(script, [exe, id, b, root, context, kv, batch, micro, threads, gpu, a].map(String), {
+        windowsHide: true, execArgv: [], stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+        env: { ...process.env, PHOENIX_COGNITIVE_AOT: '1', PHOENIX_COGNITIVE_LIVE: '1',
+          PHOENIX_COGNITIVE_COMPILE: '0' },
+      })
+      child.stdout.on('data', data => console.info('[PHOENIX Hearth]', data.toString().trim()))
+      child.stderr.on('data', () => console.warn('[PHOENIX Hearth] Native preparation reported an error'))
+      child.once('error', () => console.warn('[PHOENIX Hearth] Could not start native preparation'))
+      child.once('exit', () => { child = undefined })
+      child.unref()
+      child.channel?.unref()
+      child.stdout.unref?.()
+      child.stderr.unref?.()
+    }
+    return { PHOENIX_LOCAL_HEARTH_CONFIG: config, PHOENIX_LOCAL_COGNITIVE_PREWARM: '0',
+      PHOENIX_LOCAL_HEARTH_MODEL: id, PHOENIX_LOCAL_HEARTH_CONTEXT: String(context) }
+  } catch { return {} }
+}

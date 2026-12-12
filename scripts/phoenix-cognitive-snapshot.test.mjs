@@ -8,6 +8,8 @@ const original = { model: 'bonsai-2:4b', stream: true, max_tokens: 2048,
 
 test('keeps actual input messages and tool definitions intact', () => {
   const snapshot = JSON.stringify(original)
+  assert.throws(() => replayRequest({ ...original, messages: [...original.messages,
+    { role: 'user', content: 'Describe', images: ['image'] }] }), /text-only/)
   const replay = replayRequest(original)
   assert.deepEqual(replay.messages, original.messages)
   assert.deepEqual(replay.tools, original.tools)

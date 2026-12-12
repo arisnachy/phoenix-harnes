@@ -6,12 +6,13 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { liveWire, matchesLivePrefix, servePersistentPrefix } from './phoenix-cognitive-live.mjs'
+import { extendPrefix, liveWire, matchesLivePrefix, selectLiveCheckpoint, servePersistentPrefix } from './phoenix-cognitive-live.mjs'
 
-test('live request preserves instructions, history and tools; refuses mismatches', () => {
+test('live request preserves instructions, history and tools; validates native input', () => {
   const wire = { model: 'phoenix-local', messages: [{ role: 'system', content: 'complete instruction' },
     { role: 'user', content: 'Hello' }], tools: [{ type: 'function', function: { name: 'tool' } }],
     stream: true, temperature: 0.3, max_tokens: 50 }
+  assert.throws(() => liveWire({ ...wire, messages: [{ role: 'user', content: 'Describe', images: ['image'] }] }, 4096, 4000, true))
   const next = liveWire(wire, 4096, 4000, true)
   assert.equal(next.max_tokens, 95)
   assert.deepEqual(next.messages, wire.messages)
@@ -27,17 +28,19 @@ test('live request preserves instructions, history and tools; refuses mismatches
   assert.equal(matchesLivePrefix([1,2], [1,2]), false)
 })
 
-test('authenticated real HTTP chat restores matching prefix and rejects changed prefix', async () => {
+test('authenticated real HTTP chat recovers changed prefix and preserves complete request', async () => {
   const root = await mkdtemp(join(tmpdir(), 'phoenix-hearth-live-'))
   const abort = new AbortController()
-  let received, restores = 0, service
+  let received, restores = 0, erases = 0, service
   const native = createServer(async (req, res) => {
     assert.equal(req.headers.authorization, 'Bearer native-key')
     const parts = []
     for await (const chunk of req) parts.push(chunk)
     received = JSON.parse(Buffer.concat(parts).toString())
     res.writeHead(200, { 'content-type': 'text/event-stream' })
-    res.end('data: ' + JSON.stringify({ choices: [{ delta: { content: 'hola' } }], timings: { cache_n: 2, prompt_ms: 1 } }) + '\n\ndata: [DONE]\n\n')
+    res.write('data: ' + JSON.stringify({ choices: [{ delta: { reasoning_content: 'thinking' } }] }) + '\n\n')
+    res.write('data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0 }] } }] }) + '\n\n')
+    res.end('data: ' + JSON.stringify({ choices: [{ delta: { content: 'hola' } }], timings: { cache_n: received.messages[0].content === 'original' ? 2 : 0, prompt_ms: 1 } }) + '\n\ndata: [DONE]\n\n')
   })
   native.listen(0, '127.0.0.1')
   await once(native, 'listening')
@@ -45,11 +48,13 @@ test('authenticated real HTTP chat restores matching prefix and rejects changed 
     service = servePersistentPrefix({ server: { port: native.address().port }, root,
       prefix: [1,2], filename: 'snapshot.bin', nSaved: 2, context: 4096, modelTag: 'test:latest',
       template: async (_server, wire, tokens) => {
-        tokens.push(1, wire.messages[0].content === 'original' ? 2 : 9, 3)
+        tokens.push(wire.messages[0].content === 'unrelated' ? 7 : 1, wire.messages[0].content === 'original' ? 2 : 9, 3)
         return { count: 3 }
       },
       call: async (_server, route) => {
         if (route === '/slots') return [{ id: 0, is_processing: false }]
+        if (route === '/slots/0?action=erase') { erases++; return { n_erased: 2 } }
+        assert.equal(route, '/slots/0?action=restore')
         restores++
         return { n_restored: 2, n_read: 10 }
       }, nativeKey: 'native-key', signal: abort.signal, log: () => {} })
@@ -69,18 +74,36 @@ test('authenticated real HTTP chat restores matching prefix and rejects changed 
     const request = { model: 'phoenix-local', stream: true, messages: [{ role: 'system', content: 'original' },
       { role: 'user', content: 'hello' }], max_tokens: 25, tools: [{ type: 'function', function: { name: 'tool' } }] }
     const send = value => fetch(base + '/v1/chat/completions', { method: 'POST', headers: auth, body: JSON.stringify(value) })
-    const changed = await send({ ...request, messages: [{ role: 'system', content: 'changed' }] })
-    assert.equal(changed.status, 409)
-    assert.equal(restores, 0)
+    const changedRequest = { ...request, messages: [{ role: 'system', content: 'changed' }, ...request.messages.slice(1)] }
+    const changed = await send(changedRequest)
+    assert.equal(changed.status, 200)
+    assert.match(await changed.text(), /hola/)
+    assert.deepEqual(received.messages, changedRequest.messages)
+    assert.deepEqual(received.tools, request.tools)
+    assert.equal(restores, 1)
+    const recovered = await (await fetch(base + '/health', { headers: auth })).json()
+    assert.equal(recovered.lastPass.recovery, 'native-rollback')
+    assert.equal(recovered.lastPass.matchingTokens, 1)
+    assert.equal(recovered.ready, true)
+    const unrelatedRequest = { ...request, messages: [{ role: 'system', content: 'unrelated' }, ...request.messages.slice(1)] }
+    const unrelated = await send(unrelatedRequest)
+    assert.equal(unrelated.status, 200)
+    assert.match(await unrelated.text(), /hola/)
+    assert.equal(erases, 1)
+    assert.equal(received.cache_prompt, false)
+    assert.deepEqual(received.messages, unrelatedRequest.messages)
     const accepted = await send(request)
     assert.equal(accepted.status, 200)
     assert.match(await accepted.text(), /hola/)
-    assert.equal(restores, 1)
+    assert.equal(restores, 2)
     assert.deepEqual(received.messages, request.messages)
     assert.deepEqual(received.tools, request.tools)
     assert.equal(received.max_tokens, 25)
     const pass = await (await fetch(base + '/health', { headers: auth })).json()
     assert.equal(pass.lastPass.cachedTokens, 2)
+    assert.equal(typeof pass.lastPass.firstReasoningMs, 'number')
+    assert.ok(pass.lastPass.firstReasoningMs <= pass.lastPass.firstToolMs)
+    assert.ok(pass.lastPass.firstToolMs <= pass.lastPass.firstVisibleMs)
     assert.equal(pass.lastPass.reuseVerified, true)
   } finally {
     abort.abort()
@@ -91,4 +114,57 @@ test('authenticated real HTTP chat restores matching prefix and rejects changed 
       await rm(root, { recursive: true, force: true })
     }
   }
+})
+
+test('desktop extends restored token IDs in order without evaluating an assistant reply', async () => {
+  const tokens = Array.from({ length: 43000 }, (_, i) => i)
+  const seen = []
+  let cached = 37000
+  const evaluate = async body => {
+    assert.deepEqual(body.prompt, tokens.slice(0, body.prompt.length))
+    assert.equal(body.n_predict, 0)
+    const count = body.prompt.length
+    const timings = { cache_n: cached, prompt_n: count - cached, prompt_ms: 2 }
+    cached = count
+    return { tokens_predicted: 1, truncated: false, tokens_evaluated: count, timings }
+  }
+  const result = await extendPrefix(tokens, cached, evaluate, n => seen.push(n))
+  assert.equal(result.count, 42984)
+  assert.equal(seen.at(-1), result.count)
+  assert.ok(seen.length > 1)
+  await assert.rejects(extendPrefix(tokens, 37000, async body => {
+    const out = await evaluate(body)
+    out.timings.cache_n = 0
+    return out
+  }, () => {}), /reuse/)
+})
+
+test('selects the longest actual overlap, respecting saved count and exact matches', () => {
+  const base = { prefix: [1, 2, 3], nSaved: 3, filename: 'base' }
+  const recent = { prefix: [1, 2, 3, 4, 5], nSaved: 5, filename: 'recent' }
+  assert.equal(selectLiveCheckpoint([1, 2, 3, 4, 9, 6], [recent, base]).filename, 'recent')
+  assert.equal(selectLiveCheckpoint([1, 2, 3, 4, 9, 6], [recent, base]).common, 4)
+  assert.equal(selectLiveCheckpoint([1, 2, 3, 9], [recent, base]).filename, 'base')
+  assert.equal(selectLiveCheckpoint([1, 2, 9], [recent, base]).common, 2)
+  assert.equal(selectLiveCheckpoint([9, 8], [base]).common, 0)
+  assert.equal(selectLiveCheckpoint([1, 2, 3, 4], [{ ...base, nSaved: 2 }]).common, 2)
+})
+
+test('native rollback may reuse fewer tokens but never more than the common prefix', async () => {
+  const tokens = Array.from({ length: 2400 }, (_, i) => i)
+  let cached = 700
+  const evaluate = async body => {
+    assert.deepEqual(body.prompt, tokens.slice(0, body.prompt.length))
+    const count = body.prompt.length
+    const timings = { cache_n: cached, prompt_n: count - cached, prompt_ms: 2 }
+    cached = count
+    return { tokens_predicted: 0, truncated: false, tokens_evaluated: count, timings }
+  }
+  const result = await extendPrefix(tokens, 1000, evaluate, () => {}, true)
+  assert.equal(result.initialCache, 700)
+  assert.equal(result.count, 2384)
+  await assert.rejects(extendPrefix(tokens, 1000, async body => ({
+    tokens_predicted: 0, truncated: false, tokens_evaluated: body.prompt.length,
+    timings: { cache_n: 1001, prompt_n: body.prompt.length - 1001, prompt_ms: 2 },
+  }), () => {}, true), /reuse/)
 })
