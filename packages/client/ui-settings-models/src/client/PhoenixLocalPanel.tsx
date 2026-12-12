@@ -4,6 +4,9 @@ import type { PhoenixLocalKey } from './phoenix-local-locales.ts'
 import { LocalLibraryExplorer } from './LocalLibraryExplorer.tsx'
 import type { LocalLibraryRequest, LocalLibrarySnapshot } from './LocalLibraryExplorer.tsx'
 import styles from './PhoenixLocalPanel.module.css'
+import type { HardwareInventorySnapshot } from './hardware-types.ts'
+import { cognitiveTarget, defaultModelFilters, installedEvidence, matchesModelFilters, modelRank } from './model-intelligence.ts'
+import { ModelIntelligenceFilters, ModelIntelligenceSummary } from './ModelIntelligence.tsx'
 
 export type PhoenixLocalModelMode = 'off' | 'on-demand' | 'always-on'
 export type PhoenixLocalModelPhase =
@@ -86,6 +89,7 @@ export interface PhoenixLocalModelSnapshot {
 /** Browser-safe façade over the Host-owned Phoenix Local remote. */
 export interface PhoenixLocalModelClient {
   state(): Promise<PhoenixLocalModelSnapshot>
+  hardwareState?(): Promise<HardwareInventorySnapshot>
   searchLibrary?(request: LocalLibraryRequest): Promise<LocalLibrarySnapshot>
   strataMaintenance?(action: 'bootstrap' | 'check' | 'update'): Promise<{ phase: 'idle' | 'running' | 'success' | 'error'; message?: string }>
   strataMaintenanceState?(): Promise<{ phase: 'idle' | 'running' | 'success' | 'error'; message?: string }>
@@ -164,6 +168,22 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const [ollamaView, setOllamaView] = useState<'suggested' | 'installed'>('suggested')
   const [studioView, setStudioView] = useState<'installed' | 'explore' | 'runtime'>('installed')
   const [installedSearch, setInstalledSearch] = useState('')
+  const [modelFilters, setModelFilters] = useState(defaultModelFilters)
+  const [hardware, setHardware] = useState<HardwareInventorySnapshot>()
+  useEffect(() => {
+    if (client.hardwareState === undefined) return
+    let active = true
+    let pending = false
+    const refreshHardware = (): void => {
+      if (pending) return
+      pending = true
+      void client.hardwareState?.().then(value => { if (active) setHardware(value) })
+        .catch(() => { if (active) setHardware(undefined) }).finally(() => { pending = false })
+    }
+    refreshHardware()
+    const timer = window.setInterval(refreshHardware, 30_000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [client])
   const [removal, setRemoval] = useState<{ id: string; name: string; kind: 'uninstall' | 'unlink' | 'delete' }>()
 
   const refresh = useCallback(async (clearFailure = true): Promise<void> => {
@@ -214,7 +234,10 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const receiptKey = receipt === undefined ? undefined : receipt.modelId + ':' + receipt.stage
   const installStageLabels = { preparing: 'installPreparing', 'runtime-download': 'installRuntimeDownload', 'runtime-extract': 'installRuntimeExtract', 'model-download': 'installModelDownload', verifying: 'installVerifying', 'strata-setup': 'installStrataSetup', activating: 'installActivating', complete: 'installComplete', failed: 'installFailed' } as const
   const managedModels = (snapshot?.catalog ?? []).filter(model => snapshot?.installedModelIds.includes(model.id))
-  const visibleManaged = managedModels.filter(model => [model.displayName, model.backend, model.quantization].join(' ').toLocaleLowerCase().includes(installedSearch.trim().toLocaleLowerCase()))
+  const targetContext = cognitiveTarget(snapshot?.lastRequiredContext)
+  const visibleManaged = managedModels.filter(model => [model.displayName, model.backend, model.quantization].join(' ').toLocaleLowerCase().includes(installedSearch.trim().toLocaleLowerCase())
+    && matchesModelFilters(installedEvidence(model), modelFilters, hardware))
+  if (modelFilters.ranked) visibleManaged.sort((a, b) => modelRank(installedEvidence(b), targetContext, hardware) - modelRank(installedEvidence(a), targetContext, hardware))
   const removalBlocked = busy || (snapshot !== undefined && TRANSIENT_PHASES.has(snapshot.phase))
   const inOllama = selected?.backend === 'ollama'
     && snapshot?.ollamaInstalledModelIds?.includes(selected.id) === true
@@ -360,6 +383,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
             <input type="search" value={installedSearch} aria-label={t('studioSearchInstalled')} placeholder={t('studioSearchInstalled')} onChange={(event) => { setInstalledSearch(event.currentTarget.value) }} />
             <button type="button" className={styles['secondary']} onClick={() => { setStudioView('explore'); setRemoval(undefined) }}>{t('studioAddModel')}</button>
           </div>
+          <ModelIntelligenceFilters value={modelFilters} onChange={setModelFilters} target={targetContext} hardware={hardware} t={t} />
           {snapshot.phase === 'running' && <div className={styles['runningNote']}><span>{t('studioStopBeforeRemoval')}</span></div>}
           {visibleManaged.length === 0 && <p className={styles['muted']}>{managedModels.length === 0 ? t('studioNoManaged') : t('studioEmpty')}</p>}
           {visibleManaged.map((model) => {
@@ -375,7 +399,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                   if (!active) void run(() => client.setDefaultModel(model.id))
                 }}>
                 <span className={styles['modelGlyph']} aria-hidden="true">{model.displayName.slice(0, 1).toUpperCase()}</span>
-                <span className={styles['directoryIdentity']}><strong>{model.displayName}</strong><span>{[model.backend, model.quantization, model.sizeBytes > 0 ? formatBytes(model.sizeBytes) : undefined].filter(Boolean).join(' · ')}</span></span>
+                <span className={styles['directoryIdentity']}><strong>{model.displayName}</strong><span>{[model.backend, model.quantization, model.sizeBytes > 0 ? formatBytes(model.sizeBytes) : undefined].filter(Boolean).join(' · ')}</span><ModelIntelligenceSummary evidence={installedEvidence(model)} target={targetContext} hardware={hardware} t={t} /></span>
                 {active && <span className={styles['selectedMark']}>{t('studioSelected')}</span>}
               </button>
               <div className={styles['rowActions']}>
@@ -460,7 +484,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
 
       </div>
       <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'explore'}>
-        {client.searchLibrary !== undefined && <LocalLibraryExplorer {...(client.strataMaintenance ? { maintenance: client.strataMaintenance } : {})} {...(client.strataMaintenanceState ? { maintenanceState: client.strataMaintenanceState } : {})} search={client.searchLibrary} install={(id) => { void run(() => client.install(id), 'installing') }} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)} installedIds={snapshot.ollamaInstalledModelIds ?? []} t={t} />}
+        {client.searchLibrary !== undefined && <LocalLibraryExplorer {...(client.strataMaintenance ? { maintenance: client.strataMaintenance } : {})} {...(client.strataMaintenanceState ? { maintenanceState: client.strataMaintenanceState } : {})} search={client.searchLibrary} catalog={snapshot.catalog} target={targetContext} hardware={hardware} install={(id) => { void run(() => client.install(id), 'installing') }} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)} installedIds={snapshot.ollamaInstalledModelIds ?? []} t={t} />}
         <details className={styles['studioFallback']} open={client.searchLibrary === undefined}><summary>{t('studioQuick')}</summary>
           <div className={styles['ollamaPicker']}>
             <label className={styles['field']}>

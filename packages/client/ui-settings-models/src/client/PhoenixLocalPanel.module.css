@@ -386,3 +386,17 @@
   .hardwareFacts { grid-template-columns: 1fr; }
   .hardwareHeader .secondary { width: 100%; }
 }
+
+/* Advisory compatibility evidence, not an inference restriction. */
+.intelPanel { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px; margin: 8px 0; }
+.intelPanel p { margin: 0; }
+.intelPanel .field { flex: 1 1 140px; min-width: 0; }
+.intelChecks { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 12px; }
+.intelChecks label { display: flex; align-items: center; gap: 5px; }
+.intelSummary { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+.intelSummary .intelStatus { font-weight: 600; }
+.intelSummary[data-recommendation="candidate"] .intelStatus { color: #16a34a; }
+.intelSummary[data-recommendation="publishedCandidate"] .intelStatus { color: #3b82f6; }
+.intelSummary[data-recommendation="nativeShort"] .intelStatus,
+.intelSummary[data-recommendation="workingShort"] .intelStatus,
+.intelSummary[data-recommendation="memoryPressure"] .intelStatus { color: #d97706; }
