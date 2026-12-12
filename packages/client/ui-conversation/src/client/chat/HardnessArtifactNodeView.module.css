@@ -298,6 +298,53 @@
   min-width: 0;
 }
 
+.htmlToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block: 0 8px;
+}
+
+.htmlToolbar button {
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 9px;
+  border: 1px solid var(--dsw-alias-border-subtle, #dfd6ce);
+  border-radius: 8px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.htmlToolbar button:hover,
+.htmlToolbar button:focus-visible,
+.htmlToolbar button[aria-pressed=true] {
+  border-color: var(--dsw-alias-state-info-primary, #ea5b22);
+}
+
+.htmlSource {
+  max-height: min(65dvh, 600px);
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  white-space: pre;
+  border: 1px solid var(--dsw-alias-border-subtle, #dfd6ce);
+  border-radius: 10px;
+}
+
+.miniAppWrap:fullscreen {
+  box-sizing: border-box;
+  padding: 12px;
+  background: var(--dsw-alias-bg-layer-1, #faf8f5);
+  overflow: auto;
+}
+
+.miniAppWrap:fullscreen .frame {
+  height: calc(100dvh - 80px) !important;
+  max-height: none !important;
+}
+
 .remoteImageToggle {
   display: inline-flex;
   align-items: center;
