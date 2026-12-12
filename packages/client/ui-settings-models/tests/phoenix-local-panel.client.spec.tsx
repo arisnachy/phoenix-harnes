@@ -294,7 +294,7 @@ it('discovers a public GGUF repository and installs only after explicit confirma
   fireEvent.click(within(library).getByRole('button', { name:localEn.install }))
   fireEvent.change(screen.getByLabelText(localEn.studioQuant), { target:{ value:'Q4_K_M' } })
   fireEvent.click(screen.getByRole('button', { name:localEn.studioConfirm }))
-  await waitFor(() => expect(local.calls.install).toHaveBeenCalledWith('ollama:hf.co/owner/model-GGUF:Q4_K_M'))
+  await waitFor(() => { expect(local.calls.install).toHaveBeenCalledWith('ollama:hf.co/owner/model-GGUF:Q4_K_M') })
 })
 
 
@@ -311,7 +311,7 @@ it('focuses the library confirmation instead of hiding it below the catalog', as
   expect(document.activeElement).toBe(confirmation)
   expect(local.calls.install).not.toHaveBeenCalled()
   fireEvent.click(within(confirmation).getByRole('button', { name:localEn.studioConfirm }))
-  await waitFor(() => expect(local.calls.install).toHaveBeenCalledWith('ollama:gemma4:e2b'))
+  await waitFor(() => { expect(local.calls.install).toHaveBeenCalledWith('ollama:gemma4:e2b') })
 })
 
 
@@ -323,4 +323,26 @@ it('shows real installation progress for the target in all studio tabs', async (
   fireEvent.click(screen.getByRole('button', { name:localEn.studioTabExplore }))
   expect(screen.getByText(localEn.installModelDownload)).toBeTruthy()
   expect(screen.getByText('50%')).toBeTruthy()
+})
+
+it('warns about short native context without preventing selection and filters only when requested', async () => {
+  const short = 'ollama:hf.co/prism-ml/Ternary-Bonsai-1.7B-gguf:latest'
+  const wide = 'ollama:bonsai-2:4b'
+  const local = client(snapshot({ selectedModelId: short, installedModelIds: [short, wide], phase: 'ready',
+    lastRequiredContext: 71421,
+    catalog: [
+      { id: short, displayName: 'Ternary 1.7B', backend: 'ollama', sizeBytes: 500_000_000, estimatedRamBytes: 2_000_000_000,
+        contextWindow: 32768, nativeContextWindow: 32768, maxTokens: 1024, recommended: false },
+      { id: wide, displayName: 'Bonsai 2 4B', backend: 'ollama', sizeBytes: 1_600_000_000, estimatedRamBytes: 5_000_000_000,
+        contextWindow: 77824, nativeContextWindow: 262144, maxTokens: 2048, recommended: false, capabilities: ['tools'] },
+    ] }))
+  render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
+  const shortRow = await screen.findByRole('button', { name: 'Ternary 1.7B' })
+  expect(within(shortRow).getByText(localEn.intelNativeShort)).toBeTruthy()
+  fireEvent.change(screen.getByRole('combobox', { name: localEn.intelContextFilter }), { target: { value: '65536' } })
+  expect(screen.queryByRole('button', { name: 'Ternary 1.7B' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Bonsai 2 4B' })).toBeTruthy()
+  expect(local.calls.setDefaultModel).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByRole('combobox', { name: localEn.intelContextFilter }), { target: { value: '0' } })
+  expect(screen.getByRole('button', { name: 'Ternary 1.7B' }).getAttribute('aria-pressed')).toBe('true')
 })

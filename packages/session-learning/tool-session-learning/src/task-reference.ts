@@ -151,12 +151,19 @@ export class RecentTaskLedger {
 }
 
 function containsBackwardReference(text: string): boolean {
-  return /(?:\b(?:anterior|anteriores|previo|previa|previos|previas)\b|\b(?:ultimo|ultima|last|previous)\s+(?:problema|problem|tarea|task)\b|\b(?:como|igual que)\s+(?:antes|el anterior|la anterior)\b|\b(?:same as|similar to)\s+(?:before|the previous|previous)\b|\botro\s+(?:problema|caso|issue)\s+parecido\b)/iu.test(normalize(text))
+  const normalized = normalize(text)
+  return /\b(?:anterior|anteriores|previo|previa|previos|previas)\b/iu.test(normalized)
+    || /\b(?:ultimo|ultima|last|previous)\s+(?:problema|problem|tarea|task)\b/iu.test(normalized)
+    || /\b(?:como|igual que)\s+(?:antes|el anterior|la anterior)\b/iu.test(normalized)
+    || /\b(?:same as|similar to)\s+(?:before|the previous|previous)\b/iu.test(normalized)
+    || /\botro\s+(?:problema|caso|issue)\s+parecido\b/iu.test(normalized)
 }
 
 function isSubstantiveTask(text: string): boolean {
   const normalized = normalize(text)
   if (normalized.length < 8) return false
+  // A salutation plus a name is not evidence of a task for a later memory lookup.
+  if (/^[¡!¿?\s]*(?:hola|hello|hi|buenos dias|buenas tardes|buenas noches)(?:[,\s]+\p{L}+)?[.!?\s]*$/u.test(normalized)) return false
   if (containsBackwardReference(normalized)) return false
   return /[\p{L}\p{N}]/u.test(normalized)
 }

@@ -16,6 +16,10 @@ test('desktop native cache follows the active model and measured hardware capaci
   assert.equal(desktopPlan(profile, { ...current, mode: 'off' }, 16), undefined)
   assert.equal(desktopPlan(profile, { ...current, selectedModelId: 'ollama:other' }, 16), undefined)
   assert.equal(desktopPlan({ ...profile, context: 262144 }, current, 16), undefined)
+  current.contextCalibrations[id] = { safeContext: 32768, nativeContext: 262144 }
+  const memory = { weights: 1212103520, attentionBytes: 2550136832, free: 8 * 1024 ** 3 }
+  assert.equal(desktopPlan(profile, current, 16, memory)[1], profile.context)
+  assert.equal(desktopPlan(profile, current, 16, { ...memory, free: 4821100789 }), undefined)
   assert.equal(desktopPlan({ ...profile, threads: -2 }, current, 16), undefined)
 })
 

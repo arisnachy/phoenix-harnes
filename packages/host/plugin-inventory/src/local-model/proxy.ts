@@ -1,8 +1,9 @@
 import { setTimeout as waitForDesktop } from 'node:timers/promises'
 import { existsSync } from 'node:fs'
 import { once } from 'node:events'
+import { channel } from 'node:diagnostics_channel'
 import { requestOllamaChat } from './ollama-http.ts'
-import { readHearthLiveRoute, verifyHearthLive, requestHearthLive } from './hearth-live.ts'
+import { readyHearthRoute, requestHearthLive } from './hearth-live.ts'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { freemem, totalmem } from 'node:os'
 import { randomBytes } from 'node:crypto'
@@ -73,11 +74,22 @@ async function readBody(request: IncomingMessage): Promise<Uint8Array<ArrayBuffe
   return copy
 }
 
+export function hasVisualInput(body: Uint8Array): boolean {
+  try {
+    const value: unknown = JSON.parse(new TextDecoder().decode(body))
+    if (!value || typeof value !== 'object' || !('messages' in value) || !Array.isArray(value.messages)) return false
+    return value.messages.some((message: unknown) => !!message && typeof message === 'object'
+      && 'content' in message && Array.isArray(message.content)
+      && message.content.some((part: unknown) => !!part && typeof part === 'object' && 'type' in part && part.type === 'image_url'))
+  } catch { return false }
+}
+
 function requestHeaders(request: IncomingMessage): Headers {
   const headers = new Headers()
   for (const [name, value] of Object.entries(request.headers)) {
     if (value === undefined) continue
     if (name.toLowerCase() === 'host' || name.toLowerCase() === 'content-length'
+      || name.toLowerCase() === 'x-phoenix-local-progress-id'
       || name.toLowerCase() === PREFILL_STREAM_HEADER
       || name.toLowerCase() === COGNITIVE_PREWARM_HEADER
       || name.toLowerCase() === 'x-phoenix-local-auto-continue'
@@ -220,13 +232,25 @@ async function forward(
         return
       }
       const hearthRuntime = manager.snapshot()
-      const hearthModel = manager.selectedModelMetadata?.() ?? getLocalModel(hearthRuntime.selectedModelId)
       const planned = Number(process.env['PHOENIX_LOCAL_HEARTH_CONTEXT'])
       const config = process.env['PHOENIX_LOCAL_HEARTH_CONFIG']
+      let hearthModel = manager.selectedModelMetadata?.() ?? getLocalModel(hearthRuntime.selectedModelId)
+      // Resolve the installed manifest before the first metadata response,
+      // even when the catalog is still starting with an empty model entry.
+      if (config && hearthRuntime.mode !== 'off' && hearthRuntime.selectedModelId === process.env['PHOENIX_LOCAL_HEARTH_MODEL']
+        && (!hearthModel || (hearthModel.backend === 'ollama' && !hearthModel.capabilities))) {
+        await manager.refreshSelectedOllamaContext?.(clientClosed.signal)
+        if (manager.snapshot().selectedModelId !== hearthRuntime.selectedModelId) {
+          jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
+          return
+        }
+        hearthModel = manager.selectedModelMetadata?.() ?? getLocalModel(hearthRuntime.selectedModelId)
+      }
+      const hearth = hearthRuntime.mode === 'off' ? undefined : await readyHearthRoute(hearthModel, clientClosed.signal)
       if (hearthRuntime.mode !== 'off' && hearthModel?.backend === 'ollama'
         && hearthModel.id === process.env['PHOENIX_LOCAL_HEARTH_MODEL']
         && Number.isSafeInteger(planned) && planned >= 4096 && planned <= (hearthModel.nativeContextWindow ?? 1048576)
-        && config && !existsSync(config)) {
+        && config && !hearth) {
         // Startup knows the admitted allocation but cannot claim resident KV yet.
         if (request.method === 'POST' && request.headers[PHOENIX_LOCAL_MODEL_HEADER] !== hearthModel.id) {
           jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
@@ -234,6 +258,7 @@ async function forward(
         }
         jsonResponse(response, 200, {
           selectedModelId: hearthModel.id, backend: 'hearth-native', preparing: true,
+          ...(hearthModel.capabilities?.includes('vision') ? { supportsImages: true } : {}),
           contextWindow: planned, recoveryContextWindow: planned, maxTokens: planned - 1,
           outputPlanningTokens: Math.min(hearthModel.maxTokens, planned - 1),
           localToolCapacity: hearthModel.localToolCapacity, virtualHistorySupported: false,
@@ -241,7 +266,6 @@ async function forward(
         })
         return
       }
-      const hearth = hearthRuntime.mode === 'off' ? undefined : await readHearthLiveRoute(hearthModel)
       if (hearth !== undefined && hearthModel?.backend === 'ollama') {
         if (request.method === 'POST') {
           const required = Number(new URL(incomingPath, 'http://127.0.0.1').searchParams.get('required_context'))
@@ -251,13 +275,13 @@ async function forward(
             return
           }
         }
-        await verifyHearthLive(hearth, clientClosed.signal)
         if (manager.snapshot().selectedModelId !== hearthRuntime.selectedModelId || manager.snapshot().mode === 'off') {
           jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
           return
         }
         jsonResponse(response, 200, {
           selectedModelId: hearthRuntime.selectedModelId, backend: 'hearth-native',
+          ...(hearthModel.capabilities?.includes('vision') ? { supportsImages: true } : {}),
           inferenceAdmission: queue.snapshot(), contextWindow: hearth.context,
           recoveryContextWindow: hearth.context,
           ...(hearthModel.localToolCapacity === undefined ? {} : { localToolCapacity: hearthModel.localToolCapacity }),
@@ -300,6 +324,7 @@ async function forward(
       const offeredContext = experiment ? selected.nativeContextWindow ?? selected.contextWindow : selected.contextWindow
       jsonResponse(response, 200, {
         selectedModelId: selected.id,
+        ...(selected.backend === 'ollama' && selected.capabilities?.includes('vision') ? { supportsImages: true } : {}),
         inferenceAdmission: queue.snapshot(),
         ...(selected.backend === 'ollama' ? { runnerGuardian: 'windows-runner-reset-v2',
           devicePolicy: ollamaHardwareOptions().num_gpu === 0 ? 'cpu-only' : 'backend-auto' } : {}),
@@ -476,22 +501,43 @@ async function forward(
     // Explicit same-model Hearth route: use the qualified native snapshot
     // instead of loading Ollama's separate recurrent runner. Normal requests
     // retain the same admission lease and authorized tool execution boundary.
+    const progressId = request.headers['x-phoenix-local-progress-id']
+    const notifyProgress = () => {
+      if (request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION && requestedModelId === selected.id
+        && typeof progressId === 'string' && /^[a-f0-9-]{36}$/u.test(progressId)) {
+        channel('phoenix.local.inference.progress').publish(progressId)
+      }
+    }
+    const hearthSignal = AbortSignal.any([clientClosed.signal, upstreamCleanup.signal])
+    // Allow an atomic handoff to finish, but never queue behind a cold build.
     const managedConfig = process.env['PHOENIX_LOCAL_HEARTH_CONFIG']
-    const hearthSignal = AbortSignal.any([clientClosed.signal, upstreamCleanup.signal, AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)])
     if (managedConfig && request.method === 'POST' && route === '/chat/completions'
       && selected.id === process.env['PHOENIX_LOCAL_HEARTH_MODEL']
       && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION && requestedModelId === selected.id) {
-      while (!existsSync(managedConfig)) {
-        await waitForDesktop(125, undefined, { signal: hearthSignal })
-        if (manager.snapshot().mode === 'off' || manager.snapshot().selectedModelId !== selected.id) {
-          jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
-          return
+      const owner = Number(process.env['PHOENIX_LOCAL_HEARTH_PID'])
+      const deadline = Date.now() + 30_000
+      for (let i = 0; !existsSync(managedConfig) && Date.now() < deadline; i++) {
+        if (i >= 4) {
+          if (!Number.isSafeInteger(owner) || owner <= 0) break
+          try { process.kill(owner, 0) } catch { break }
+          const current = manager.snapshot()
+          if (current.mode === 'off' || current.selectedModelId !== selected.id) break
         }
+        await waitForDesktop(75, undefined, { signal: hearthSignal })
+      }
+      if (manager.snapshot().mode === 'off' || manager.snapshot().selectedModelId !== selected.id) {
+        jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
+        return
       }
     }
     const hearth = request.method === 'POST' && route === '/chat/completions'
-      ? await readHearthLiveRoute(selected) : undefined
-    if (hearth !== undefined) {
+      ? await readyHearthRoute(selected, hearthSignal) : undefined
+    // The desktop slot is text-only. Route structured images through the
+    // selected Ollama model's own projector and normal residency checks.
+    const visual = hearth !== undefined && selected.backend === 'ollama' && body !== undefined
+      && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION && requestedModelId === selected.id
+      && hasVisualInput(body)
+    if (hearth !== undefined && (!visual || hearth.vision === true)) {
       backendName = 'Hearth'
       if (request.headers.authorization !== PHOENIX_LOCAL_PROXY_AUTHORIZATION
         || requestedModelId !== selected.id) {
@@ -504,8 +550,11 @@ async function forward(
         return
       }
       releaseInference = manager.acquireInference?.(selected.id)
-      const signal = hearthSignal
-      await verifyHearthLive(hearth, signal)
+      const inactive = new AbortController()
+      const timer = setTimeout(() => { inactive.abort(new DOMException('Hearth idle', 'TimeoutError')) }, LOCAL_REQUEST_MAX_MS)
+      timer.unref()
+      clearIdleTimer = () => { clearTimeout(timer) }
+      const signal = AbortSignal.any([hearthSignal, inactive.signal])
       const upstream = await requestHearthLive(hearth, body, request.headers['x-phoenix-local-adaptive-output'] === '1', signal, runtime.thinking)
       response.statusCode = upstream.status
       responseHeaders(upstream.headers, response)
@@ -515,6 +564,10 @@ async function forward(
           while (true) {
             const { done, value } = await reader.read()
             if (done) break
+            if (value.byteLength) {
+              timer.refresh()
+              notifyProgress()
+            }
             if (!response.write(Buffer.from(value))) await once(response, 'drain', { signal })
           }
         } finally { reader.releaseLock() }
@@ -711,6 +764,7 @@ async function forward(
     let idleTimer: ReturnType<typeof setTimeout> | undefined
     const markActivity = (): void => {
       if (idleMs === undefined || streamIdle.signal.aborted) return
+      notifyProgress()
       if (idleTimer !== undefined) clearTimeout(idleTimer)
       idleTimer = setTimeout(() => {
         streamIdle.abort(new DOMException('The local model stopped streaming', 'TimeoutError'))
@@ -721,8 +775,8 @@ async function forward(
     markActivity()
     const deadline = AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)
     const signal = AbortSignal.any([
-      clientClosed.signal, deadline, upstreamCleanup.signal,
-      ...(idleMs === undefined ? [] : [streamIdle.signal]),
+      clientClosed.signal, upstreamCleanup.signal,
+      idleMs === undefined ? deadline : streamIdle.signal,
     ])
     const started = Date.now()
     const nativeStartedAt = performance.now()

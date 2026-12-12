@@ -65,6 +65,13 @@ test('build once, restart, and reuse across invocations without another prefill'
     hashFile, verifyArtifacts: async () => {}, log: () => {},
   }
   try {
+    let coldStarted = false
+    await preparePersistentPrefix({ ...deps, desktopOnDemand: true,
+      serve: async state => { assert.equal(state.nSaved, 0); coldStarted = true },
+    })
+    assert.equal(coldStarted, true)
+    assert.equal(prefills, 0)
+    starts = 0
     const first = await preparePersistentPrefix(deps)
     assert.equal(first.hit, false)
     assert.equal(first.reuseVerified, true)
@@ -82,9 +89,23 @@ test('build once, restart, and reuse across invocations without another prefill'
     assert.equal(ready, true)
     assert.equal(resumed.hit, true)
     assert.equal(resumed.measured, null)
+    await preparePersistentPrefix({ ...deps, desktopOnDemand: true,
+      call: async () => assert.fail('must not load the base before selecting the latest turn'),
+      serve: async state => {
+        assert.equal(state.baseBytes, 17)
+        assert.deepEqual(state.prefix, prefix)
+      },
+    })
     await writeFile(join(dir, 'aot-' + first.cacheId + '.bin'), 'corrupt-native-state')
     await assert.rejects(preparePersistentPrefix(deps), /integrity mismatch/)
     assert.equal(prefills, 1)
+    ready = false
+    const recovered = await preparePersistentPrefix({ ...deps,
+      serve: async state => { assert.deepEqual(state.prefix, prefix); ready = true },
+    })
+    assert.equal(ready, true)
+    assert.equal(recovered.hit, false)
+    assert.equal(prefills, 2)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 

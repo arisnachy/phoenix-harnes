@@ -2,6 +2,7 @@
  * Explicit local live gateway for a qualified Hearth-style native snapshot.
  * No cloud fallback, no tools executed here, no prompt/body logging.
  */
+import { turnCache } from './phoenix-turn-cache.mjs'
 import { createServer } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { lstat, writeFile, rm } from 'node:fs/promises'
@@ -27,12 +28,27 @@ export function selectLiveCheckpoint(tokens, candidates) {
     const limit = Math.min(tokens.length, candidate.prefix.length, candidate.nSaved)
     let common = 0
     while (common < limit && tokens[common] === candidate.prefix[common]) common++
-    const exact = matchesLivePrefix(tokens, candidate.prefix)
+    const exact = candidate.nSaved === candidate.prefix.length && matchesLivePrefix(tokens, candidate.prefix)
     if (!best || common > best.common || (common === best.common && exact && !best.exact)) {
       best = { ...candidate, common, exact }
     }
   }
   return best
+}
+
+// Recurrent rollback history may not survive a slot export. A longer
+// textual overlap alone cannot establish that the engine can rewind to it.
+export function selectRestartCheckpoint(tokens, candidates) {
+  const best = selectLiveCheckpoint(tokens, candidates)
+  if (!best || best.exact || !best.fromDisk || matchesLivePrefix(tokens, best.prefix)) return best
+  const exact = candidates.filter(item => item && item.nSaved === item.prefix.length
+    && matchesLivePrefix(tokens, item.prefix))
+  const guaranteed = selectLiveCheckpoint(tokens, exact)
+  if (guaranteed) return guaranteed
+  // With equal overlap prefer the nearest rollback boundary. A long
+  // completed dialogue may already have evicted the needed native state.
+  const nearest = candidates.filter(Boolean).sort((a, b) => a.nSaved - b.nSaved)
+  return selectLiveCheckpoint(tokens, nearest)
 }
 
 // Split native work, never messages. Keep the generation boundary for chat
@@ -61,11 +77,27 @@ export async function extendPrefix(tokens, cached, evaluate, progress, recoverin
   return { count, ms, initialCache }
 }
 
-export function liveWire(request, context, promptTokens, adaptive) {
+function inlineImage(part) {
+  if (part?.type !== 'image_url' || typeof part.image_url?.url !== 'string') return false
+  const url = part.image_url.url
+  const comma = url.indexOf(',')
+  if (comma < 0 || comma > 32) return false
+  const mime = url.slice(0, comma)
+  const encoded = url.slice(comma + 1)
+  const bytes = Buffer.from(encoded, 'base64')
+  if (!encoded || bytes.toString('base64') !== encoded) return false
+  if (mime === 'data:image/png;base64') return bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+  if (mime === 'data:image/jpeg;base64') return bytes.subarray(0, 3).toString('hex') === 'ffd8ff'
+  return mime === 'data:image/webp;base64' && bytes.subarray(0, 4).toString() === 'RIFF'
+    && bytes.subarray(8, 12).toString() === 'WEBP'
+}
+
+export function liveWire(request, context, promptTokens, adaptive, vision = false) {
   if (request?.model !== 'phoenix-local' || !Array.isArray(request.messages) || !request.messages.length
     || !request.messages.every(m => m && m.images === undefined && m.audio === undefined && ['system', 'developer', 'user', 'assistant', 'tool'].includes(m.role)
       && (typeof m.content === 'string' || m.content === null || (Array.isArray(m.content)
-        && m.content.every(p => p?.type === 'text' && typeof p.text === 'string'))))
+        && m.content.every(p => (p?.type === 'text' && typeof p.text === 'string')
+          || (vision && m.role === 'user' && inlineImage(p))))))
     || (request.n !== undefined && request.n !== 1)
     || !positive(context) || !positive(promptTokens)) throw new Error('Unsupported live text chat request')
   const available = context - promptTokens - 1
@@ -107,20 +139,43 @@ async function body(req) {
 /** Serve actual chat requests only after native cache qualification.
  * The bridge holds the private AOT lock for its entire lifetime.
  */
-export async function servePersistentPrefix({ server, prefix, filename, nSaved,
+export async function servePersistentPrefix({ server, prefix, filename, nSaved, baseBytes, runtimeIdentity, vision = false, onDemand = false,
   context, modelTag, root, template, call, nativeKey, signal, log }) {
   if (typeof modelTag !== 'string' || !modelTag || !positive(context)
-    || !positive(nSaved) || nSaved < prefix.length - 1) throw new Error('Missing qualified live identity')
+    || (onDemand ? !runtimeIdentity || nSaved !== 0 || prefix.length !== 0 : !positive(nSaved) || nSaved < prefix.length - 1)) throw new Error('Missing qualified live identity')
   const configPath = join(root, 'hearth-live.json')
   const dir = await lstat(root)
   if (!dir.isDirectory() || dir.isSymbolicLink()) throw new Error('Unsafe live state directory')
   const key = randomBytes(32).toString('hex')
   let busy = false
   let lastPass = null
-  // One bounded continuation checkpoint, private to this native process.
-  const continuation = 'turn-' + randomBytes(16).toString('hex') + '.bin'
-  const continuationPath = join(root, 'aot-private', continuation)
-  let recent
+  let currentPass = null
+  let restoredResident = false
+  let resident
+  let saving = Promise.resolve()
+  let slotReleased = saving
+  const turns = await turnCache(join(root, 'aot-private'), runtimeIdentity ?? filename, context)
+  // Prime the last durable turn while the desktop reconnects. It remains
+  // just one candidate: compare live native IDs again on every request.
+  const latest = turns.entries[0]
+  if (latest) {
+    saving = (async () => {
+      if (!await turns.valid(latest)) return
+      const loaded = await call(server, '/slots/0?action=restore', { filename: latest.filename }, signal)
+      if (loaded?.n_restored !== latest.nSaved || loaded.n_read !== latest.bytes) {
+        throw new Error('Incomplete restart checkpoint')
+      }
+      resident = latest.prefix
+      restoredResident = true
+      log({ phase: 'hearth-resumed-turn', tokens: latest.nSaved })
+    })().catch(() => {
+      // Without a verified resident prefix the normal path restores a
+      // verified slot or explicitly erases it before processing cold input.
+      resident = undefined
+      log({ phase: 'hearth-turn-resume-unavailable' })
+    })
+  }
+  slotReleased = saving
   let published = false
   let closing = false
   const clients = new Set()
@@ -128,7 +183,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
     if (!authenticated(req, key)) { failure(res, 401, 'Local Hearth authorization required', 'hearth_unauthorized'); return }
     if (req.method === 'GET' && req.url === '/health') {
       respond(res, 200, { schema: 1, ready: !closing, modelTag, context, prefixTokens: prefix.length,
-        busy, lastPass }); return
+        onDemand, vision, busy, lastPass, currentPass }); return
     }
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
       failure(res, 404, 'Unsupported local Hearth route', 'hearth_route'); return
@@ -138,20 +193,29 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
     const cancellation = new AbortController()
     const onClose = () => cancellation.abort()
     res.once('close', onClose)
-    const requestSignal = AbortSignal.any([signal, cancellation.signal, AbortSignal.timeout(10 * 60_000)])
+    const inactive = setTimeout(() => cancellation.abort(), 10 * 60_000)
+    inactive.unref()
+    let sampling
+    const requestSignal = AbortSignal.any([signal, cancellation.signal])
     const started = performance.now()
     try {
       let raw
       try { raw = await body(req) }
       catch { failure(res, 400, 'Invalid local Hearth chat JSON', 'hearth_invalid_request'); return }
       const adaptive = req.headers['x-phoenix-local-adaptive-output'] === '1'
-      let wire, tokens = []
+      let wire, tokens = [], visual = false
       try {
-        const probe = liveWire(raw, context, 1, true)
+        const probe = liveWire(raw, context, 1, true, vision)
+        const imageIndex = probe.messages.findIndex(message => Array.isArray(message.content)
+          && message.content.some(part => part.type === 'image_url'))
+        visual = imageIndex >= 0
+        // Only compare the text before the first image. The native projector
+        // owns media tokens. Never export image state as a text checkpoint.
+        if (visual) probe.messages = probe.messages.slice(0, imageIndex).concat({ role: 'user', content: '' })
         // Evaluate the template with one reserved output token, not the
         // adapter's approximate maximum. The actual wire is fitted afterwards.
         const exact = await template(server, { ...probe, max_tokens: 1 }, tokens, requestSignal)
-        wire = liveWire(raw, context, exact.count, adaptive)
+        wire = liveWire(raw, context, exact.count, adaptive, vision)
         if (tokens.length !== exact.count || !tokens.every(token => Number.isSafeInteger(token) && token >= 0)) {
           throw new Error('Unverified native token sequence')
         }
@@ -162,11 +226,29 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       requestSignal.throwIfAborted()
       // A cancelled request can leave native inference running briefly.
       // Never restore over a busy native slot.
+      await slotReleased
+      // A direct continuation only needs the resident slot. For a branch,
+      // let disk verification and pruning finish before choosing a file.
+      const continuation = resident && resident.every((token, i) => token === tokens[i])
+      if (!continuation) await saving
+      requestSignal.throwIfAborted()
       const slots = await call(server, '/slots', undefined, requestSignal)
       if (!Array.isArray(slots) || slots.length !== 1 || slots[0]?.id !== 0 || slots[0]?.is_processing !== false) {
         failure(res, 409, 'Native slot is not verified idle', 'hearth_native_busy'); return
       }
-      const selected = selectLiveCheckpoint(tokens, [recent, { filename, nSaved, prefix }])
+      const candidates = continuation ? [] : [{ filename, nSaved, prefix, bytes: baseBytes }, ...turns.entries.map(entry => ({ ...entry, fromDisk: true }))]
+      // Only the native runtime may match the generated suffix. Never infer
+      // token IDs from decoded text or restore partial recurrent state as exact.
+      if (resident) {
+        candidates.unshift({ prefix: resident, nSaved: resident.length, resident: true, fromDisk: restoredResident })
+      }
+      resident = undefined
+      restoredResident = false
+      let selected = selectRestartCheckpoint(tokens, candidates)
+      while (!selected.resident && selected.common && selected.filename !== filename && !await turns.valid(selected)) {
+        candidates.splice(candidates.findIndex(entry => entry.filename === selected.filename), 1)
+        selected = selectRestartCheckpoint(tokens, candidates)
+      }
       const clearNative = async () => {
         requestSignal.throwIfAborted()
         const erased = await call(server, '/slots/0?action=erase', {}, requestSignal)
@@ -176,10 +258,14 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       }
       let restoredTokens = 0, prepared = 0, extensionMs = 0, initialCache = null
       let recovery = selected.exact ? 'exact' : selected.common > 0 ? 'native-rollback' : 'cold'
-      if (selected.common > 0) {
+      if (selected.resident && selected.common > 0) {
+        prepared = selected.common
+        recovery = selected.exact ? 'resident' : 'native-rollback'
+      } else if (selected.common > 0) {
         try {
           const restored = await call(server, '/slots/0?action=restore', { filename: selected.filename }, requestSignal)
-          if (restored?.n_restored !== selected.nSaved || !positive(restored.n_read)) {
+          if (restored?.n_restored !== selected.nSaved || !positive(restored.n_read)
+            || (selected.bytes !== undefined && restored.n_read !== selected.bytes)) {
             throw new Error('Incomplete native restore')
           }
           restoredTokens = restored.n_restored
@@ -195,17 +281,42 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       }
       requestSignal.throwIfAborted()
       const restoreWallMs = performance.now() - started
+      currentPass = { inputTokens: tokens.length, matchingTokens: selected.common, restoredTokens,
+        recovery, baseMatches: matchesLivePrefix(tokens, prefix), processed: 0 }
       const progress = count => {
+        inactive.refresh()
+        currentPass.processed = count
         if (wire.stream !== true) return
         if (!res.headersSent) res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store',
           'x-phoenix-local-backend': 'hearth-native' })
         res.write(': native prefix ' + count + '/' + tokens.length + '\n\n')
       }
+      // Forward only measured advances. A stalled runner or an idle slot
+      // must not keep a dead request alive. SSE comments carry no user text.
+      let probing = false, previous = -1, task, betweenEvents = true
+      if (wire.stream === true) sampling = setInterval(async () => {
+        if (probing || requestSignal.aborted || !sampling || res.writableNeedDrain) return
+        probing = true
+        try {
+          const [slot] = await call(server, '/slots', undefined, requestSignal)
+          if (!sampling || !betweenEvents || requestSignal.aborted || slot?.id !== 0 || !slot.is_processing) return
+          const count = slot.n_prompt_tokens_processed
+          if (!Number.isSafeInteger(count) || count <= 0 || count > context) return
+          if (task !== slot.id_task) { previous = -1; task = slot.id_task }
+          if (count <= previous) return
+          previous = count
+          inactive.refresh()
+          progress(count)
+        } catch { /* missing telemetry is not progress */ } finally { probing = false }
+      }, 10_000)
       // Recurrent rollback is owned by llama-server. Verify its actual token
       // accounting before treating a newly prepared prefix as reusable.
       // Do not compare against the original snapshot length after a mismatch.
-      if (tokens.length > 16 && (recovery === 'native-rollback'
-        || (wire.stream === true && tokens.length - prepared > 512))) {
+      const resumesGenerated = selected.nSaved > selected.prefix.length && matchesLivePrefix(tokens, selected.prefix)
+      // Small deltas fit one native batch. Pass the complete prompt directly
+      // so the native engine can roll back and decode without a second prefill.
+      if (!visual && !resumesGenerated && tokens.length - prepared > 512 && (recovery === 'native-rollback'
+        || (!selected.resident && wire.stream === true))) {
         // A clean cold slot can also build a new continuation so a changed
         // deployment does not force a cold prompt on every later request.
         if (recovery === 'cold') progress(0)
@@ -215,17 +326,8 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
           prepared = extended.count
           extensionMs = extended.ms
           initialCache = extended.initialCache
-          // Saving an acceleration artifact is optional. A verified native
-          // state may still serve the chat even if the disk write fails.
-          recent = undefined
-          try {
-            const saved = await call(server, '/slots/0?action=save', { filename: continuation }, requestSignal)
-            if (saved?.n_saved !== prepared || !positive(saved.n_written)) throw new Error('Incomplete turn state')
-            recent = { prefix: tokens.slice(0, prepared), filename: continuation, nSaved: prepared }
-          } catch {
-            requestSignal.throwIfAborted()
-            log({ phase: 'hearth-continuation-save-unavailable' })
-          }
+          // Persist once, after streaming. Saving a second multi-GB slot here
+          // delays the first token and evicts usable conversation checkpoints.
         } catch {
           // Only before generation: do not replay user-visible responses or
           // tool calls. Retry on the same model from a clean native slot.
@@ -255,6 +357,8 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       if (!res.headersSent) res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json',
         'cache-control': 'no-store', 'x-phoenix-local-backend': 'hearth-native' })
       const decoder = new TextDecoder()
+      let verifiedInput = false
+      let measuredInput = null, generatedTokens = null, decodeTokensPerSecond = null
       let pending = '', cache = null, prefillMs = null, firstVisibleMs = null
       let firstReasoningMs = null, firstToolMs = null
       const observe = line => {
@@ -270,7 +374,16 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
             firstToolMs = performance.now() - started
           }
           if (typeof content === 'string' && content.length && firstVisibleMs === null) firstVisibleMs = performance.now() - started
-          if (Number.isSafeInteger(packet?.timings?.cache_n)) cache = packet.timings.cache_n
+          if (Number.isSafeInteger(packet?.timings?.cache_n)) {
+            cache = packet.timings.cache_n
+            if (cache >= 0 && Number.isSafeInteger(packet.timings.prompt_n) && packet.timings.prompt_n >= 0) {
+              measuredInput = cache + packet.timings.prompt_n
+            }
+            verifiedInput = Number.isSafeInteger(packet.timings.prompt_n)
+              && cache >= 0 && packet.timings.prompt_n >= 0 && cache + packet.timings.prompt_n === tokens.length
+          }
+          if (Number.isSafeInteger(packet?.timings?.predicted_n)) generatedTokens = packet.timings.predicted_n
+          if (Number.isFinite(packet?.timings?.predicted_per_second)) decodeTokensPerSecond = packet.timings.predicted_per_second
           if (typeof packet?.timings?.prompt_ms === 'number' && Number.isFinite(packet.timings.prompt_ms)) prefillMs = packet.timings.prompt_ms
         } catch { /* SSE comments / terminal marker / partial packets are not evidence */ }
       }
@@ -279,10 +392,17 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
+          inactive.refresh()
           pending += decoder.decode(value, { stream: true })
+          // Never splice a progress comment into a partial upstream SSE frame.
+          betweenEvents = pending.endsWith('\n\n') || pending.endsWith('\r\n\r\n')
           const lines = pending.split('\n')
           pending = lines.pop() ?? ''
           for (const line of lines) observe(line.trim())
+          if (sampling && (firstVisibleMs !== null || firstReasoningMs !== null || firstToolMs !== null)) {
+            clearInterval(sampling)
+            sampling = undefined
+          }
           if (pending.length > MAX_BODY) pending = ''
           if (!res.write(Buffer.from(value))) await once(res, 'drain', { signal: requestSignal })
         }
@@ -290,7 +410,8 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
         if (pending.trim()) observe(pending.trim())
       } finally { reader.releaseLock() }
       lastPass = { prefixTokens: prefix.length, restoredTokens, preparedTokens: prepared,
-        recovery, matchingTokens: selected.common, initialCache, extensionMs, inputTokens: tokens.length, cachedTokens: cache,
+        recovery, matchingTokens: selected.common, initialCache, extensionMs, inputTokens: measuredInput ?? tokens.length, cachedTokens: cache,
+        generatedTokens, decodeTokensPerSecond,
         restoreAndTemplateMs: Math.round(restoreWallMs), prefillMs,
         firstReasoningMs: firstReasoningMs === null ? null : Math.round(firstReasoningMs),
         firstToolMs: firstToolMs === null ? null : Math.round(firstToolMs),
@@ -300,11 +421,26 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       // A cache miss is a performance observation, not a broken session.
       log({ phase: 'hearth-live-pass', ...lastPass })
       res.end()
+      if (!visual && verifiedInput && !signal.aborted) {
+        resident = tokens
+        // A finished stream is never delayed by disk hashing. Serialize the
+        // next slot operation with this write, including after tool calls.
+        const release = Promise.withResolvers()
+        slotReleased = release.promise
+        const opening = !wire.messages.some(message => message.role === 'assistant')
+        saving = saving.then(() => turns.save(tokens, name => call(server, '/slots/0?action=save',
+          { filename: name }, signal).finally(release.resolve), true, opening))
+          .catch(() => log({ phase: 'hearth-turn-save-unavailable' })).finally(release.resolve)
+      }
     } catch {
       if (res.headersSent) res.destroy()
       else failure(res, 503, 'Hearth live native request failed or was cancelled', 'hearth_live_failed')
     } finally {
+      clearInterval(sampling)
+      sampling = undefined
+      clearTimeout(inactive)
       res.off('close', onClose)
+      currentPass = null
       busy = false
     }
   })
@@ -333,7 +469,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
     })
   } finally {
     stop()
-    await rm(continuationPath, { force: true }).catch(() => {})
+    await saving
     if (published) await rm(configPath, { force: true })
   }
 }

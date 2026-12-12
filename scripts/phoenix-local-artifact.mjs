@@ -198,7 +198,16 @@ async function resolveOllama(identifier, env, home, textOnly) {
     if (!contained(base, path) || !blob.isFile() || blob.size !== layer.size) throw new Error('Ollama blob identity mismatch')
     // Ollama template/parameters are not automatically equivalent to the
     // embedded Jinja template. Report this limitation for the native lab.
-    return { path, source: 'ollama', expectedDigest: layer.digest.slice(7), manifestSha256: hash(bytes),
+    const vision = record.layers.find(item => item.mediaType === 'application/vnd.ollama.image.projector')
+    let projector
+    if (vision && /^sha256:[a-f0-9]{64}$/u.test(vision.digest) && validCount(vision.size)) {
+      const file = await realpath(join(base, 'blobs', vision.digest.replace(':', '-'))).catch(() => undefined)
+      if (file && contained(base, file) && file !== path) {
+        const info = await stat(file)
+        if (info.isFile() && info.size === vision.size) projector = { path: file, sha256: vision.digest.slice(7) }
+      }
+    }
+    return { path, projector, source: 'ollama', expectedDigest: layer.digest.slice(7), manifestSha256: hash(bytes),
       templateOrParameterOverlay: record.layers.some(l => /(?:\.template|\.params)$/u.test(l.mediaType)) }
   }
   throw new Error('Installed Ollama manifest not found in supported local stores')

@@ -6,6 +6,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { readFile, writeFile, mkdtemp, rm, stat, realpath, mkdir, rename } from 'node:fs/promises'
 import { request } from 'node:http'
+import { availableParallelism } from 'node:os'
 import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -16,6 +17,21 @@ import { preparePersistentPrefix } from './phoenix-cognitive-aot.mjs'
 import { servePersistentPrefix } from './phoenix-cognitive-live.mjs'
 import { compileKnownBlocks } from './phoenix-cognitive-authored-variants.mjs'
 
+// Keep the native empty Instant marker when a generated reply becomes history.
+// Never carry hidden reasoning into older turns. Unknown templates stay intact.
+export function stableInstantTemplate(template) {
+  if (typeof template !== 'string') return
+  const marker = String.raw`{%- if loop.index0 > ns.last_query_index %}
+            {{- '<|im_start|>' + message.role + '\n<think>\n' + reasoning_content + '\n</think>\n\n' + content }}
+        {%- else %}
+            {{- '<|im_start|>' + message.role + '\n' + content }}
+        {%- endif %}`
+  if (template.split(marker).length !== 2 || !template.includes("{{- '<think>\\n\\n</think>\\n\\n' }}")) return
+  return template.replace(marker, marker.replace('{%- else %}',
+    "{%- elif enable_thinking is defined and enable_thinking is false and not reasoning_content %}\n"
+    + "            {{- '<|im_start|>' + message.role + '\\n<think>\\n\\n</think>\\n\\n' + content }}\n        {%- else %}"))
+}
+
 const run = promisify(execFile)
 const sha = value => createHash('sha256').update(value).digest('hex')
 async function fileSha(path) {
@@ -24,6 +40,11 @@ async function fileSha(path) {
   return hash.digest('hex')
 }
 const positive = value => Number.isSafeInteger(value) && value > 0
+
+export function measuredDecodeThreads(profile, model, threads, parallelism) {
+  return profile?.model === model && profile.threads === threads && positive(profile.decodeThreads)
+    && profile.decodeThreads <= parallelism ? profile.decodeThreads : threads
+}
 const number = (value, name) => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('Missing or invalid evidence: ' + name)
   return value
@@ -252,6 +273,9 @@ async function main() {
   await mkdir(root, { recursive: true, mode: 0o700 })
   const dir = await mkdtemp(join(root, 'cognitive-proof-'))
   const slotDir = persistentAot ? join(root, 'aot-private') : dir
+  const instant = live && help.includes('--chat-template-file')
+    ? stableInstantTemplate(artifact.metadata.values['tokenizer.chat_template']) : undefined
+  const templatePath = join(dir, 'instant.jinja')
   const key = randomBytes(32).toString('hex')
   const keyPath = join(dir, 'key.txt')
   const snapshot = 'slot.bin'
@@ -264,12 +288,27 @@ async function main() {
   process.once('SIGINT', onInterrupt)
   process.once('SIGTERM', onInterrupt)
   let active
+  let projector = live && help.includes('--mmproj ') && artifact.projector
+    && await fileSha(artifact.projector.path) === artifact.projector.sha256 ? artifact.projector.path : undefined
+  // Thread placement for single-token generation does not change the
+  // checkpoint format. Keep the qualified batch configuration for prefill.
+  let decodeThreads = threads
+  if (live && process.env.PHOENIX_HEARTH_SUPERVISED === '1' && gpu === 0) {
+    try {
+      const path = join(root, 'profile.json')
+      if ((await stat(path)).size <= 16384) {
+        const profile = JSON.parse(await readFile(path, 'utf8'))
+        decodeThreads = measuredDecodeThreads(profile, modelArg, threads, availableParallelism())
+      }
+    } catch { /* No measured profile. Use the qualified default. */ }
+  }
+  let vision = false
   const start = async () => {
     abort.signal.throwIfAborted()
     const port = await freePort()
     abort.signal.throwIfAborted()
     const args = ['--model', model, '--host', '127.0.0.1', '--port', String(port), '--alias', 'phoenix-local',
-      '--ctx-size', String(context), '--parallel', '1', '--threads', String(threads), '--threads-batch', String(threads),
+      '--ctx-size', String(context), '--parallel', '1', '--threads', String(decodeThreads), '--threads-batch', String(threads),
       '--batch-size', String(batch), '--ubatch-size', String(micro), '--n-gpu-layers', String(gpu),
       '--flash-attn', identity.flashAttention, '--cache-type-k', kv, '--cache-type-v', kv,
       '--cache-ram', '0', '--no-context-shift', '--slots', '--jinja', '--slot-save-path', slotDir,
@@ -277,6 +316,13 @@ async function main() {
     const started = performance.now()
     // Do not inherit alternate model/server options or embedded agent tools.
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^LLAMA_ARG_|^LLAMA_API_KEY$/iu.test(name)))
+    // Native rollback checkpoints are disposable hints, not a new KV format.
+    // Bound their number on CPU while keeping nearby session branches usable.
+    if (live && help.includes('--checkpoint-min-step') && help.includes('--ctx-checkpoints')) {
+      args.push('--checkpoint-min-step', String(Math.min(64, micro)), '--ctx-checkpoints', '8')
+    }
+    if (projector) args.push('--mmproj', projector)
+    if (instant) args.push('--chat-template-file', templatePath)
     if (help.includes('--no-agent')) args.push('--no-agent')
     const child = spawn(exe, args, { cwd: dirname(exe), env, windowsHide: true, stdio: 'ignore' })
     // Register exit before any await; shutdown must prove this exact process ended.
@@ -292,10 +338,18 @@ async function main() {
       try {
         const slots = await api(port, key, '/slots', undefined, AbortSignal.any([startup, AbortSignal.timeout(2000)]))
         if (Array.isArray(slots) && slots.length === 1 && slots[0]?.id === 0 && !ended) {
+          if (projector) {
+            const props = await api(port, key, '/props', undefined, startup)
+            vision = props?.modalities?.vision === true
+          }
           return { port, startupMs: performance.now() - started }
         }
       } catch { /* loading */ }
       await delay(500, undefined, { signal: startup })
+    }
+    if (projector && ended && !abort.signal.aborted) {
+      projector = undefined
+      return start()
     }
     throw new Error('Candidate failed startup or did not expose exactly one slot')
   }
@@ -333,6 +387,7 @@ async function main() {
     return measureChat(result, performance.now() - start, expected.count, context)
   }
   try {
+    if (instant) await writeFile(templatePath, instant, { flag: 'wx', mode: 0o600 })
     await writeFile(keyPath, key, { flag: 'wx', mode: 0o600 })
     if (persistentAot) {
       // Separate optional lab: compute the exact common token prefix with zero
@@ -340,6 +395,7 @@ async function main() {
       // change the selected live PHOENIX backend or execute captured tools.
       const { requestSha256: _requestSha256, ...runtimeIdentity } = identity
       const result = await preparePersistentPrefix({ slotDir, runtimeIdentity,
+        desktopOnDemand: live && process.env.PHOENIX_HEARTH_SUPERVISED === '1',
         start, stop, template, chat, input, nextInput, compaction,
         call: (server, route, payload) => api(server.port, key, route, payload, deadline()),
         hashFile: fileSha,
@@ -351,7 +407,7 @@ async function main() {
             || await fileSha(exe) !== identity.executableSha256) throw new Error('Native artifact changed')
         },
         log: value => console.log(JSON.stringify(value)),
-        ...(live ? { serve: state => servePersistentPrefix({ ...state,
+        ...(live ? { serve: state => servePersistentPrefix({ ...state, runtimeIdentity, vision,
           context, modelTag: modelArg.slice('ollama:'.length), root, template,
           call: (server, route, payload, signal) => api(server.port, key, route, payload, signal ?? deadline()),
           nativeKey: key, signal: abort.signal, log: value => console.log(JSON.stringify(value)),

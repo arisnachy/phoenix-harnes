@@ -82,7 +82,7 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
   // belong after long-lived capability guidance. Re-render them every time;
   // never freeze permissions or use stale session values to gain a cache hit.
   const volatile = new Set([
-    'harness:source', 'team:policy', 'team:language-lock',
+    'harness:source', 'team:policy', 'team:language-lock', 'team:conversation', 'tool:health',
     'agent-loop:first-pass-quality', 'tools:local-public-navigation',
     'tools:local-web-read-next', 'phoenix:local-capability-overview',
     'tool:cordis', 'tools:sdk',
@@ -97,9 +97,21 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
   const stable = assembly.sections.filter(section => !capabilities.has(section.name) && !volatile.has(section.name)
     && section.name !== 'user-profile:assistant-identity')
   const tail = assembly.sections.filter(section => capabilities.has(section.name) && !volatile.has(section.name))
-  const environment = assembly.sections.filter(section => volatile.has(section.name))
+  const language = assembly.sections.find(section => section.name === 'team:language-lock')?.text
+  const addresses: string[] = []
+  const environment = assembly.sections.filter(section => volatile.has(section.name)).map((section) => {
+    if (language && section.name === 'team:conversation' && section.text.startsWith(language + '\n\n')) {
+      return { ...section, text: section.text.slice(language.length + 2) }
+    }
+    if (section.name !== 'team:policy') return section
+    const text = section.text.replace(/; (Team id is [^\r\n]+\.)\nYour social voice:/u, (_, address: string) => {
+      addresses.push(address)
+      return '.\nYour social voice:'
+    })
+    return { ...section, text: language && text.endsWith('\n\n' + language) ? text.slice(0, -language.length - 2) : text }
+  })
   return LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({ ...assembly,
-    sections: [...identity, ...stable, ...tail, ...environment] })
+    sections: [...identity, ...stable, ...tail, ...environment] }) + addresses.map(address => '\n\n' + address).join('')
 }
 
 /**
@@ -342,7 +354,7 @@ export class ReactLoopAgent implements Agent {
     // cooperatively abort the active model/tool boundary, and latch a fresh
     // turn. The replay step receives a private resume contract so handling the
     // interruption does not silently abandon the mission that was in progress.
-    this.resumeInterruptedWorkAfterSteer = input.source.kind === 'user'
+    this.resumeInterruptedWorkAfterSteer = true
     this.phase.wakeRequested = true
     this.phase.abort.abort({ kind: 'user' })
   }

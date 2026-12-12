@@ -1107,7 +1107,7 @@ describe('local cognitive startup preparation', () => {
           const signal = request.signal
           if (signal === undefined) throw new Error('missing cancellation')
           await Promise.race([finishPrewarm.promise, new Promise<void>((resolve) => {
-            signal.addEventListener('abort', () => resolve(), { once: true })
+            signal.addEventListener('abort', () => { resolve() }, { once: true })
           })])
           signal.throwIfAborted()
           return true
@@ -1318,6 +1318,35 @@ describe('local capability prompt hydration', () => {
     expect(adapter.requests[1]?.system).toBe(adapter.requests[2]?.system)
     expect(agent.session.events.filter(event => event.type === 'step/start').every(event => event.data.historyProjection === undefined)).toBe(true)
     await loopFiber.dispose()
+  })
+
+  it('keeps one complete current language lock after stable team instructions', () => {
+    const language = 'Team conversational language: Spanish (es). All instructions.'
+    const prompt = renderResidentLocalPrompt({ sections: [
+      { name: 'team:policy', text: 'Social voice\n\n' + language },
+      { name: 'team:conversation', text: language + '\n\nShared transcript policy' },
+      { name: 'team:language-lock', text: language },
+    ], contexts: [], variables: {}, tools: [] })
+    expect(prompt.split(language)).toHaveLength(2)
+    expect(prompt).toContain('Social voice\n\nShared transcript policy\n\n' + language)
+  })
+
+  it('moves only the current team address behind the complete social voice', () => {
+    const render = (id: string) => renderResidentLocalPrompt({ sections: [
+      { name: 'team:policy', text: 'Your Team role is lead; your Team name is lead; Team id is ' + id + '.\nYour social voice: warm' },
+      { name: 'tool:cordis', text: 'Full guide' },
+    ], contexts: [], variables: {}, tools: [] })
+    expect(render('one')).toContain('Your social voice: warm\n\nFull guide\n\nTeam id is one.')
+    expect(render('two')).toBe(render('one').replace('one.', 'two.'))
+  })
+
+  it('keeps the active team language and clinical guidance after stable capabilities', () => {
+    const text = renderResidentLocalPrompt({ sections: [
+      { name: 'team:conversation', text: 'Spanish team' },
+      { name: 'tool:health', text: 'Clinical instructions' },
+      { name: 'tool:read', text: 'Stable read policy' },
+    ], contexts: [], variables: {}, tools: [] })
+    expect(text).toContain('Stable read policy\n\nSpanish team\n\nClinical instructions')
   })
 
   it('keeps the common local instruction prefix stable while refreshing task guidance and permissions', () => {

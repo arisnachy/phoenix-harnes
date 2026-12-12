@@ -5,6 +5,7 @@ import { NativeOllamaChatError } from './ollama-native-chat.js'
 
 /** Explicit private loopback bridge; never route to a remote URL or another model. */
 export interface HearthLiveRoute {
+  vision?: boolean
   port: number
   key: string
   modelTag: string
@@ -50,11 +51,32 @@ export async function verifyHearthLive(route: HearthLiveRoute, signal: AbortSign
       modelTag?: string
       context?: number
       prefixTokens?: number
+      onDemand?: boolean
+      vision?: boolean
     } | null
     if (status?.schema !== 1 || status.ready !== true || status.modelTag !== route.modelTag
       || status.context !== route.context || typeof status.prefixTokens !== 'number'
-      || !Number.isSafeInteger(status.prefixTokens) || status.prefixTokens < 1 || status.prefixTokens >= route.context) throw unavailable()
+      || !Number.isSafeInteger(status.prefixTokens) || status.prefixTokens < (status.onDemand === true ? 0 : 1)
+      || status.prefixTokens >= route.context) throw unavailable()
+    if (status.vision === true) route.vision = true
   } catch { throw unavailable() }
+}
+
+/** Automatic acceleration is optional until the first inference dispatch.
+ * Explicitly pinned routes retain their strict identity checks. */
+export async function readyHearthRoute(
+  model: LocalModelCatalogEntry | undefined, signal: AbortSignal,
+): Promise<HearthLiveRoute | undefined> {
+  const managed = process.env['PHOENIX_LOCAL_HEARTH_MODEL']
+  if (managed && model?.id !== managed) return undefined
+  try {
+    const route = await readHearthLiveRoute(model)
+    if (route) await verifyHearthLive(route, signal)
+    return route
+  } catch (error) {
+    if (!managed || signal.aborted) throw error
+    return undefined
+  }
 }
 
 /** Relay the original chat body, including all tool schemas and messages. */

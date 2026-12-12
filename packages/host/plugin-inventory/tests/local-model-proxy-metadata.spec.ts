@@ -16,7 +16,15 @@ import {
   PHOENIX_LOCAL_STRATA_BENCHMARK_PATH,
   PHOENIX_LOCAL_STRATA_STATUS_PATH,
   startPhoenixLocalProxy,
+  hasVisualInput,
 } from '../src/local-model/proxy.js'
+
+it('routes only actual structured image blocks away from the text-only slot', () => {
+  const wire = (content: unknown) => new TextEncoder().encode(JSON.stringify({ messages: [{ role: 'user', content }] }))
+  expect(hasVisualInput(wire([{ type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } }]))).toBe(true)
+  expect(hasVisualInput(wire([{ type: 'text', text: 'image_url' }]))).toBe(false)
+  expect(hasVisualInput(wire('image_url'))).toBe(false)
+})
 
 const servers: Server[] = []
 const QWEN_ID = 'qwen3.5-2b-ollama-q4-k-m'
@@ -79,9 +87,27 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       const response = await fetch('http://127.0.0.1:' + String(port(proxy)) + '/v1' + PHOENIX_LOCAL_METADATA_PATH,
         { headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION } })
       expect(response.status).toBe(200)
-      const meta = await response.json()
+      const meta: unknown = await response.json()
       expect(meta).toMatchObject({ contextWindow: 8192, selectedModelId: QWEN_ID, preparing: true })
-      expect(meta.residentContextWindow).toBeUndefined()
+      expect(meta).not.toHaveProperty('residentContextWindow')
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps same-model metadata usable if the supervised Hearth file is corrupt', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'phoenix-hearth-corrupt-'))
+    try {
+      const config = join(root, 'hearth-live.json')
+      await writeFile(config, '{')
+      vi.stubEnv('PHOENIX_LOCAL_HEARTH_CONFIG', config)
+      vi.stubEnv('PHOENIX_LOCAL_HEARTH_MODEL', QWEN_ID)
+      const proxy = await startProxy(runtimeManager(QWEN_ID))
+      const response = await fetch('http://127.0.0.1:' + String(port(proxy)) + '/v1' + PHOENIX_LOCAL_METADATA_PATH,
+        { headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION } })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ selectedModelId: QWEN_ID })
     } finally {
       vi.unstubAllEnvs()
       await rm(root, { recursive: true, force: true })
@@ -124,10 +150,11 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       const wire = { model: 'phoenix-local', messages: [{ role: 'system', content: 'complete instructions' },
         { role: 'user', content: 'hello' }], stream: true }
       vi.stubEnv('PHOENIX_LOCAL_HEARTH_MODEL', QWEN_ID)
+      vi.stubEnv('PHOENIX_LOCAL_HEARTH_PID', String(process.pid))
       const savedConfig = await readFile(config)
       await rm(config)
       const pending = fetch(base + '/chat/completions', { method: 'POST', headers, body: JSON.stringify(wire) })
-      await new Promise(resolve => setTimeout(resolve, 150))
+      await new Promise(resolve => setTimeout(resolve, 650))
       await writeFile(config, savedConfig)
       const result = await pending
       expect(result.status).toBe(200)
@@ -424,8 +451,8 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       expect(response.status).toBe(200)
       await response.json()
       expect(negotiate).not.toHaveBeenCalled()
-      expect(sent).toEqual([expect.objectContaining({ messages, keep_alive: expect.stringMatching(/^(?:2|10|30)m$/u),
-        options: expect.objectContaining({ num_ctx: 77824, num_predict: 32 }) })])
+      expect(sent).toEqual([expect.objectContaining({ messages, keep_alive: expect.stringMatching(/^(?:2|10|30)m$/u) as unknown,
+        options: expect.objectContaining({ num_ctx: 77824, num_predict: 32 }) as unknown })])
     } finally {
       vi.unstubAllEnvs()
     }
@@ -502,7 +529,7 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     await response.json()
     expect(negotiate).toHaveBeenCalledTimes(1)
     expect(sent).toEqual([expect.objectContaining({ model: 'fixture:native-readmission', messages,
-      options: expect.objectContaining({ num_ctx: contextWindow, num_predict: 2048 }) })])
+      options: expect.objectContaining({ num_ctx: contextWindow, num_predict: 2048 }) as unknown })])
   })
 
   it('does not forward an oversized native request when context expansion is denied', async () => {
@@ -526,7 +553,7 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(response.status).toBe(413)
     await expect(response.json()).resolves.toMatchObject({ error: {
       type: 'local_context_exceeded',
-      message: expect.stringContaining('context-recovery-memory-pressure'),
+      message: expect.stringContaining('context-recovery-memory-pressure') as unknown,
     } })
     expect(negotiate).toHaveBeenCalledExactlyOnceWith(QWEN_ID, 74583, expect.any(AbortSignal))
     expect(start).not.toHaveBeenCalled()
@@ -553,7 +580,7 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     expect(response.status).toBe(413)
     await expect(response.json()).resolves.toMatchObject({ error: {
       type: 'local_context_exceeded',
-      message: expect.stringContaining('máximo configurado es 65536'),
+      message: expect.stringContaining('máximo configurado es 65536') as unknown,
     } })
     expect(negotiate).not.toHaveBeenCalled()
     expect(start).not.toHaveBeenCalled()

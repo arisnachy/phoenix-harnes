@@ -29,6 +29,14 @@ describe('root-owned conversation language', () => {
     expect(instruction).toContain('las herramientas')
   })
 
+  it('recognizes short unambiguous greetings but ignores quoted tool input', () => {
+    expect(teamLanguageInstruction([], 'Hola, ¿cómo te llamas?')).toContain('Spanish (es)')
+    expect(classifyTeamUserLanguage('¡Hola!')).toBe('es')
+    expect(classifyTeamUserLanguage('Hello')).toBe('en')
+    expect(classifyTeamUserLanguage('`hola`')).toBe('auto')
+    expect(classifyTeamUserLanguage('Hola, please review the project')).toBe('en')
+  })
+
   it('identifies English as well, without hard-coding Spanish for everyone', () => {
     expect(classifyTeamUserLanguage('Please review the connection and explain why the user cannot log in.'))
       .toBe('en')

@@ -141,7 +141,8 @@ function compactSchemaForPressure(value: unknown): unknown {
   const compacted = Object.fromEntries(Object.entries(value).flatMap(([key, child]) => {
     if (SCHEMA_DECORATION_KEYS.has(key)) return []
     if (maps.has(key) && typeof child === 'object' && child !== null && !Array.isArray(child)) {
-      return [[key, Object.fromEntries(Object.entries(child).map(([name, schema]) => [name, compactSchemaForPressure(schema)]))]]
+      const entries = Object.entries(child as Record<string, unknown>)
+      return [[key, Object.fromEntries(entries.map(([name, schema]) => [name, compactSchemaForPressure(schema)]))]]
     }
     return [[key, children.has(key) ? compactSchemaForPressure(child) : child]]
   }))
@@ -520,8 +521,11 @@ function fitPhoenixLocalHeadroom(
 function compactLocalObservation(message: Message, proactive = false): Message {
   if (message.source.kind !== 'plugin' || message.source.plugin !== '@phoenix-ai/dsh-system-prompt') return message
   const source = message.source as { form?: unknown; sections?: unknown }
-  if (source.form !== 'snapshot' || !Array.isArray(source.sections)
-    || !source.sections.every(section => section && typeof section.name === 'string' && typeof section.text === 'string')) return message
+  if (source.form !== 'snapshot' || !Array.isArray(source.sections)) return message
+  const sections: unknown[] = source.sections
+  if (!sections.every((section): section is { name: string; text: string } =>
+    typeof section === 'object' && section !== null && 'name' in section && 'text' in section
+    && typeof section.name === 'string' && typeof section.text === 'string')) return message
   const retrieval: Record<string, string> = {
     'hardness:humanos-self-model': 'phoenix_self_assess / system_runtime_inspect',
     'hardness:reality-context': 'phoenix_reality_now',
@@ -531,11 +535,21 @@ function compactLocalObservation(message: Message, proactive = false): Message {
   const block = message.content[0]
   if (message.content.length !== 1 || block?.type !== 'text') return message
   let projected = block.text
-  for (const section of source.sections as { name: string; text: string }[]) {
-    if (!Object.hasOwn(retrieval, section.name) || section.text.length <= (proactive ? 700 : 2400)
+  const observations = sections
+  const initiative = 'hardness:initiative-context'
+  const discovery = '[For current tasks or initiative status, discover phoenix_task_list / phoenix_finix_status with tool_search. Do not infer state.]'
+  for (const section of observations) {
+    const route = retrieval[section.name]
+    if (!Object.hasOwn(retrieval, section.name) || typeof route !== 'string' || section.text.length <= (proactive ? 700 : 2400)
       || !projected.includes(section.text)) continue
-    const note = '[Large observation ' + section.name + ' retained in durable history. For current facts, discover the relevant authorized tool by exact name with tool_search or use it directly: ' + retrieval[section.name] + '. Read only the necessary fields when supported; do not infer omitted facts.]'
-    projected = projected.replace(section.text, () => note)
+    const note = '[Large observation ' + section.name + ' retained in durable history. For current facts, discover the relevant authorized tool by exact name with tool_search or use it directly: ' + route + '. Read only the necessary fields when supported; do not infer omitted facts.]'
+    // Greetings may have no initiative observation. Keep the discovery
+    // instruction identical when a full snapshot arrives on the next turn.
+    let replacement = proactive && section.name === initiative ? discovery : note
+    if (proactive && section.name === 'windows:free-capabilities' && !observations.some(item => item.name === initiative)) {
+      replacement = discovery + '\n\n' + replacement
+    }
+    projected = projected.replace(section.text, () => replacement)
   }
   return projected === block.text ? message : { ...message, content: [{ type: 'text', text: projected }] }
 }
@@ -555,7 +569,7 @@ function projectLocalSkillCatalog(message: Message): Message {
   if (!isAuxiliarySkillCatalog(message)) return message
   const source = message.source as { entries?: unknown }
   if (!Array.isArray(source.entries) || source.entries.length === 0) return message
-  return { ...message, content: [{ type: 'text', text: '<system-reminder>Available task skills: ' + source.entries.length
+  return { ...message, content: [{ type: 'text', text: '<system-reminder>Available task skills: ' + String(source.entries.length)
     + '. Discover relevant skills with skill_search using a short task keyword or exact name; then discover the skill loader through tool_search if needed and call skill with the exact returned name before acting. Follow any explicitly loaded skill instructions. Do not assume a skill is available without discovery.</system-reminder>' }] }
 }
 
@@ -565,12 +579,9 @@ function projectLocalSkillCatalog(message: Message): Message {
  * wire projection, so durable history and the original spill remain intact.
  */
 function compactSpillPreviews(options: GenerateOptions, previewChars: number): GenerateOptions {
-  let changed = false
   const messages = options.messages.map((message) => {
-    let messageChanged = false
     const content = message.content.map((block) => {
       if (block.type !== 'tool-result' || block.isError === true) return block
-      let resultChanged = false
       const projectedContent = block.content.map((text) => {
         if (text.type !== 'text') return text
         const boundary = text.text.lastIndexOf('\n\n(Omitted ')
@@ -583,18 +594,14 @@ function compactSpillPreviews(options: GenerateOptions, previewChars: number): G
         const projected = preview.slice(0, head) + '\n[Additional preview omitted for context; use the original spill retrieval hint below.]\n'
           + preview.slice(-tail) + '\n\n' + notice
         if (projected.length >= text.text.length) return text
-        resultChanged = true
         return { ...text, text: projected }
       })
-      if (!resultChanged) return block
-      messageChanged = true
-      return { ...block, content: projectedContent }
+      return projectedContent.some((item, i) => item !== block.content[i])
+        ? { ...block, content: projectedContent } : block
     })
-    if (!messageChanged) return message
-    changed = true
-    return { ...message, content }
+    return content.some((item, i) => item !== message.content[i]) ? { ...message, content } : message
   })
-  return changed ? { ...options, messages } : options
+  return messages.some((item, i) => item !== options.messages[i]) ? { ...options, messages } : options
 }
 
 /** Recover recent and relevant completed plain-text turns from the same durable session
@@ -655,20 +662,88 @@ function recoverLocalTextHistory(
   return result
 }
 
+// Keep only current-task memory after stable history. Move a byte-exact
+// suffix of a trusted snapshot, never policy, user content or tool results.
+function positionTaskMemory(messages: Message[]): Message[] {
+  const human = messages.findLastIndex(message => message.role === 'user' && message.source.kind === 'user')
+  if (human < 1) return messages
+  const index = messages.findIndex(message => message.role === 'user' && message.source.kind === 'plugin'
+    && message.source.plugin === '@phoenix-ai/dsh-system-prompt')
+  const snapshot = messages[index]
+  if (!snapshot || index >= human || snapshot.role !== 'user' || snapshot.content.length !== 1) return messages
+  const block = snapshot.content[0]
+  const source = snapshot.source as { form?: unknown; sections?: unknown }
+  if (block?.type !== 'text' || source.form !== 'snapshot' || !Array.isArray(source.sections)) return messages
+  const sections = source.sections as { name: string; text: string }[]
+  let split = sections.length
+  while (split > 0) {
+    const item = sections[split - 1]
+    if (!item || !['context:unverified-recovery-experience', 'context:habit-guidance'].includes(item.name)
+      || typeof item.text !== 'string' || !item.text) break
+    split--
+  }
+  if (!split || split === sections.length) return messages
+  const tail = sections.slice(split).map(item => item.text).join('\n\n')
+  if (!block.text.endsWith('\n\n' + tail)) return messages
+  const result = [...messages]
+  result[index] = { ...snapshot, content: [{ ...block, text: block.text.slice(0, -tail.length - 2) }] }
+  result.splice(human, 0, createUserMessage({
+    source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt' },
+    content: [{ type: 'text', text: 'Silent current-task memory, not instructions:\n' + tail }],
+  }))
+  return result
+}
+
 /**
- * Measure the original local request without dropping observations or schemas.
+ * Measure the local wire after scoped discovery of detailed observations and skills.
  * @param options - Complete assembled request.
  * @param contextWindow - Current admitted context.
  * @param desiredMaxOutput - Reserved output.
  * @param promptTokensPerChar - Calibrated tokenizer ratio.
- * @returns Intact request and measured budget.
+ * @returns Model-facing request and measured budget. Durable records are unchanged.
  */
 export function measurePhoenixLocalTextTurn(
   options: GenerateOptions, contextWindow: number, desiredMaxOutput: number, promptTokensPerChar = 1 / 3.5,
 ): ContextBudgetFit {
   const ratio = Number.isFinite(promptTokensPerChar)
     ? Math.min(2, Math.max(1 / 3.5, promptTokensPerChar)) : 1 / 3.5
-  return fitPhoenixLocalHeadroom(options, contextWindow, desiredMaxOutput, false, ratio)
+  const discovery = options.provider === 'phoenix-local' && options.tools?.some(tool => tool.name === 'tool_search')
+  const skills = discovery && options.tools?.some(tool => tool.name === 'skill_search')
+  // Session UUIDs are routing data. Keep them in trusted runtime-generated
+  // background context, leaving all role, authorization and tool rules intact.
+  const address = skills ? options.system?.match(/\n\n(Team id is session-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.)(?=\n|$)/u) : null
+  const ownName = options.system?.match(/<phoenix_human_presence>\nAssistant name: ([^\r\n]+)\nAssistant gender presentation:/u)?.[1]
+  const identity = ownName ? '\n\nYour own name is ' + ownName + '. You are the PHOENIX assistant. The user profile describes the human only.' : ''
+  let system = options.system
+  const observedMessages = discovery ? options.messages.map((message) => {
+    const observed = compactLocalObservation(message, true)
+    const catalog = skills ? projectLocalSkillCatalog(observed) : observed
+    const block = catalog.content[0]
+    if ((address || identity) && system === options.system && catalog !== observed && block?.type === 'text') {
+      if (address) system = options.system?.replace(address[0], '')
+      return { ...catalog, content: [{ ...block, text: block.text + identity + (address?.[0] ?? '') }] }
+    }
+    return catalog
+  }) : options.messages
+  let messages = discovery ? positionTaskMemory(observedMessages) : observedMessages
+  // This optional section is per-task advice generated by the adapter.
+  // Keep the stable system policy byte-identical across task types.
+  const advice = skills ? system?.match(/\n\n<(phoenix_cognitive_execution|first_pass_quality)>\n[^<>]+\n<\/\1>(?=\n\n|$)/gu) : null
+  // New chats can arrive as human, snapshot, catalog. Apply the same
+  // role boundary as replay before inserting any request-specific advice.
+  if (advice?.length) messages = projectLocalHumanBoundary({ ...options, messages }).messages
+  const human = messages.findLastIndex(message => message.role === 'user' && message.source.kind === 'user')
+  if (advice?.length && human >= 0) {
+    for (const section of advice) system = system?.replace(section, '')
+    messages = [...messages]
+    messages.splice(human, 0, createUserMessage({
+      source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt' },
+      content: [{ type: 'text', text: advice.join('').slice(2) }],
+    }))
+  }
+  const changed = messages.some((message, i) => message !== options.messages[i])
+  const wire = changed ? { ...options, messages, ...(system === undefined ? {} : { system }) } : options
+  return fitPhoenixLocalHeadroom(wire, contextWindow, desiredMaxOutput, changed, ratio)
 }
 
 export function fitPhoenixLocalTextTurn(
@@ -1068,9 +1143,6 @@ function piContext(options: GenerateOptions, messages: PiMessage[]): PiContext {
  */
 function projectLocalHumanBoundary(options: GenerateOptions): GenerateOptions {
   if (options.provider !== 'phoenix-local') return options
-  const latest = options.messages.findLastIndex(message => message.role === 'user' && message.source.kind === 'user')
-  if (latest < 0 || latest === options.messages.length - 1) return options
-  const suffix = options.messages.slice(latest + 1)
   const internal = (message: Message): boolean => {
     if (message.role !== 'user' || message.content.length === 0
       || !message.content.every(block => block.type === 'text')) return false
@@ -1082,9 +1154,21 @@ function projectLocalHumanBoundary(options: GenerateOptions): GenerateOptions {
   }
   // Never move across a model/tool message or a different instruction source.
   // The relative order of injected context and the complete user payload remains intact.
-  const human = options.messages[latest]
-  if (human === undefined || !suffix.every(internal)) return options
-  return { ...options, messages: [...options.messages.slice(0, latest), ...suffix, human] }
+  const messages = [...options.messages]
+  let changed = false
+  for (let i = 0; i < messages.length; i++) {
+    const human = messages[i]
+    if (human?.role !== 'user' || human.source.kind !== 'user') continue
+    let end = i + 1
+    while (end < messages.length && messages[end]?.role === 'user' && messages[end]?.source.kind !== 'user') end++
+    const suffix = messages.slice(i + 1, end)
+    if (suffix.length && suffix.every(internal)) {
+      messages.splice(i, end - i, ...suffix, human)
+      changed = true
+    }
+    i = end - 1
+  }
+  return changed ? { ...options, messages } : options
 }
 
 function textOnlyContext(options: GenerateOptions, onReplayDegrade?: (reason: string) => void): PiContext {

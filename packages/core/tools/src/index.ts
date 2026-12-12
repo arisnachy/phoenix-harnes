@@ -160,7 +160,11 @@ function localInitialCapability(text: string): readonly string[] {
   }
   const matched = LOCAL_DISCOVERY_DOMAINS.filter(domain => domain.words.test(query) && domain.preferred.length > 0)
   const [first] = matched
-  if (result.length === 0 && matched.length === 1 && first !== undefined) result.push(...first.preferred.slice(0, 1))
+  // A file topic alone does not imply a request to enumerate local paths.
+  // Keep glob discoverable through tool_search even when it is not seeded.
+  const fileAction = /\b(?:busca|encuentra|lista|enumera|muestra|localiza|explora|revisa|find|search|list|locate|scan|show|enumerate)\b/u
+  if (result.length === 0 && matched.length === 1 && first !== undefined
+    && (first.preferred[0] !== 'glob' || fileAction.test(query))) result.push(...first.preferred.slice(0, 1))
   return [...new Set(result)].slice(0, LOCAL_DISCOVERY_LIMIT)
 }
 

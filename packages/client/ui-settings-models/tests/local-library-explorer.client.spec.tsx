@@ -55,3 +55,28 @@ it('filters returned models by advisory architecture without installing or repea
   expect(search).toHaveBeenCalledTimes(1)
   expect(install).not.toHaveBeenCalled()
 })
+
+it('shows exact published context and filters short or unknown variants before installation', async () => {
+  const search = vi.fn(async (_request: LocalLibraryRequest) => ({
+    entries: [
+      { name: 'Bonsai 2 4B', installId: 'ollama:bonsai-2:4b', url: 'https://ollama.com/library/bonsai-2:4b' },
+      { name: 'Ternary Bonsai 1.7B', installId: 'ollama:hf.co/prism-ml/Ternary-Bonsai-1.7B-gguf:latest', url: 'https://huggingface.co/prism-ml/Ternary-Bonsai-1.7B-gguf' },
+      { name: 'Unknown context', installId: 'ollama:unknown:latest', url: 'https://ollama.com/library/unknown' },
+    ],
+    fetchedAt: '2026-12-11T00:00:00Z',
+  }))
+  const install = vi.fn()
+  render(<LocalLibraryExplorer search={search} install={install} disabled={false} installedIds={[]} t={key => key} target={70146} />)
+  fireEvent.click(screen.getByRole('button', { name: 'studioSearchAction' }))
+  await screen.findByText('Ternary Bonsai 1.7B')
+  expect(screen.getByText('intelNativeShort')).toBeTruthy()
+  fireEvent.change(screen.getByRole('combobox', { name: 'intelContextFilter' }), { target: { value: '65536' } })
+  expect(screen.getByText('Bonsai 2 4B')).toBeTruthy()
+  expect(screen.queryByText('Ternary Bonsai 1.7B')).toBeNull()
+  expect(screen.queryByText('Unknown context')).toBeNull()
+  fireEvent.change(screen.getByRole('combobox', { name: 'intelContextFilter' }), { target: { value: '0' } })
+  expect(screen.getByText('Ternary Bonsai 1.7B')).toBeTruthy()
+  expect(screen.getByText('Unknown context')).toBeTruthy()
+  expect(install).not.toHaveBeenCalled()
+  expect(search).toHaveBeenCalledTimes(1)
+})

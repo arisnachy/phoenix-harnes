@@ -26,6 +26,8 @@
  * @module dsh-llm-pi-ai/adapter
  */
 
+import { channel } from 'node:diagnostics_channel'
+import { randomUUID } from 'node:crypto'
 import { createModels, getSupportedThinkingLevels } from '@earendil-works/pi-ai'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
@@ -89,8 +91,19 @@ interface PiAiSnapshot {
 // Only in-process adapter probes receive this wire marker; ordinary requests never do.
 const cognitivePrefixProbes = new WeakSet<GenerateOptions>()
 
+// The OpenAI SSE parser drops comment frames. The in-process Host can
+// attest to ongoing native work without injecting text into the dialogue.
+export function observeLocalProgress(enabled: boolean, pulse: () => void) {
+  const id = enabled ? randomUUID() : undefined
+  const bus = channel('phoenix.local.inference.progress')
+  const receive = (value: unknown) => { if (id && value === id) pulse() }
+  if (id) bus.subscribe(receive)
+  return { id, [Symbol.dispose]() { if (id) bus.unsubscribe(receive) } }
+}
+
 /** Request-time capabilities of the model selected in the local Host. */
 export interface PhoenixLocalModelMetadata {
+  supportsImages?: boolean
   selectedModelId: string
   contextWindow: number
   maxTokens: number
@@ -387,11 +400,12 @@ export class PiAiAdapter extends LlmAdapter {
         const model = available.find(candidate => candidate.id === id)
         return model === undefined ? [] : [model]
       })
+    const local = provider === 'phoenix-local' ? await this.localModelFor(snapshot, provider, 'phoenix-local') : undefined
     return ordered.filter(model => provider !== CODEX_PROVIDER || !isForeignCodexModel(model.id)).map(model => ({
       provider,
       id: model.id,
       name: model.name,
-      inputModalities: [...model.input],
+      inputModalities: model.id === 'phoenix-local' && local?.supportsImages ? ['text', 'image'] : [...model.input],
     }))
   }
 
@@ -435,7 +449,7 @@ export class PiAiAdapter extends LlmAdapter {
       provider,
       id: model,
       name: resolvedModel.name,
-      inputModalities: [...resolvedModel.input],
+      inputModalities: localModel?.supportsImages ? ['text', 'image'] : [...resolvedModel.input],
       context: { contextWindow: localModel?.contextWindow ?? resolvedModel.contextWindow,
         ...(localModel?.residentContextWindow === undefined ? {} : { residentContextWindow: localModel.residentContextWindow }),
         ...(localModel?.localToolCapacity === undefined ? {} : { localToolCapacity: localModel.localToolCapacity }) },
@@ -561,7 +575,8 @@ export class PiAiAdapter extends LlmAdapter {
     }
     const model = localModel == null
       ? descriptor
-      : { ...descriptor, contextWindow: localModel.contextWindow, maxTokens: localModel.maxTokens }
+      : { ...descriptor, contextWindow: localModel.contextWindow, maxTokens: localModel.maxTokens,
+        ...(localModel.supportsImages ? { input: ['text', 'image'] as ('text' | 'image')[] } : {}) }
     const requestedReasoning = options.reasoningEffort ?? profile.reasoning
     let reasoning: ModelThinkingLevel | undefined
     let codexWireReasoningEffort: string | undefined
@@ -633,6 +648,7 @@ export class PiAiAdapter extends LlmAdapter {
 
     try {
       const localCompletions = options.provider === 'phoenix-local' && wireModel.api === 'openai-completions'
+      using progress = observeLocalProgress(localCompletions && localModel != null, () => { watchdog.pulse() })
       const adaptiveOutput = localCompletions && localModel?.outputPlanningTokens !== undefined && options.maxTokens === undefined
       const desiredMaxOutput = localCompletions
         ? Math.min(options.maxTokens ?? localModel?.outputPlanningTokens ?? model.maxTokens, model.maxTokens)
@@ -682,7 +698,8 @@ export class PiAiAdapter extends LlmAdapter {
       const workingMinimum = estimatedMinimum === undefined ? undefined
         : fitted.estimatedTokens <= fitted.inputBudgetTokens
           ? Math.min(estimatedMinimum, model.contextWindow) : estimatedMinimum
-      if (!hostOwnsAdmission && localCompletions && !recoveredLocalContext && localModel != null && this.config.negotiateLocalContext !== undefined) {
+      if (!hostOwnsAdmission && localCompletions && !recoveredLocalContext && localModel != null
+        && this.config.negotiateLocalContext !== undefined) {
         const ceiling = localModel.recoveryContextWindow ?? 65_536
         // Admit the intact request, or surface a concrete capacity error.
         // A smaller projected prompt is not a valid fallback for local parity.
@@ -830,6 +847,7 @@ export class PiAiAdapter extends LlmAdapter {
         headers: {
           ...requestHeaders(profile.provider, profile.headers),
           ...localModel == null ? {} : { 'x-phoenix-local-model-id': localModel.selectedModelId },
+          ...(progress.id ? { 'x-phoenix-local-progress-id': progress.id } : {}),
           ...(localCompletions ? { 'x-phoenix-local-prefill-stream': '1' } : {}),
           ...(localCompletions && cognitivePrefixProbes.has(options)
             ? { 'x-phoenix-local-cognitive-prewarm': '1' } : {}),

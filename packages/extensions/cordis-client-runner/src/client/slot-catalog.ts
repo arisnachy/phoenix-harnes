@@ -1758,6 +1758,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-settings-general TokenTelemetrySection id \'telemetry\'',
       'client-ui-settings-models ModelsSection id \'models\'',
       'client-ui-settings-models ModelsWithLocalSection id \'models-local\'',
+      'client-ui-settings-models HardwarePanel id \'hardware\'',
       'client-ui-settings-models CliAccountsSection id \'agents-cli\'',
       'client-ui-settings-models EclipseRoutingPanel id \'eclipse\'',
       'client-ui-settings-models ConnectorsSettingsSection id \'connectors\'',
