@@ -434,7 +434,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                   <button type="button" className={styles['danger']} disabled={removalBlocked}
                     onClick={() => {
                       const target = removal
-                      if (target === undefined || removalBlocked || !snapshot.installedModelIds.includes(target.id)) return
+                      if (removalBlocked || !snapshot.installedModelIds.includes(target.id)) return
                       setRemoval(undefined)
                       if (target.kind === 'delete') {
                         const remove = client.removeFromOllama?.bind(client)
@@ -487,7 +487,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
 
       </div>
       <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'explore'}>
-        {client.searchLibrary !== undefined && <LocalLibraryExplorer {...(client.strataMaintenance ? { maintenance: client.strataMaintenance } : {})} {...(client.strataMaintenanceState ? { maintenanceState: client.strataMaintenanceState } : {})} search={client.searchLibrary} catalog={snapshot.catalog} target={targetContext} hardware={hardware} install={(id) => { void run(() => client.install(id), 'installing') }} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)} installedIds={snapshot.ollamaInstalledModelIds ?? []} t={t} />}
+        {client.searchLibrary !== undefined && <LocalLibraryExplorer {...(client.strataMaintenance ? { maintenance: client.strataMaintenance.bind(client) } : {})} {...(client.strataMaintenanceState ? { maintenanceState: client.strataMaintenanceState.bind(client) } : {})} search={client.searchLibrary.bind(client)} catalog={snapshot.catalog} target={targetContext} hardware={hardware} install={(id) => { void run(() => client.install(id), 'installing') }} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)} installedIds={snapshot.ollamaInstalledModelIds ?? []} t={t} />}
         <details className={styles['studioFallback']} open={client.searchLibrary === undefined}><summary>{t('studioQuick')}</summary>
           <div className={styles['ollamaPicker']}>
             <label className={styles['field']}>
@@ -582,7 +582,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                     onChange={(event) => {
                       const raw = event.currentTarget.value
                       const preference = raw === 'auto' || raw === 'max' ? raw : Number(raw)
-                      const change = client.setContextPreference
+                      const change = client.setContextPreference?.bind(client)
                       if (change !== undefined) void run(() => change(selected.id, preference))
                     }}>
                     <option value="auto">{t('contextAuto')}</option>
@@ -622,7 +622,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                   </>}
                 </>}
                 <button type="button" className={styles['secondary']} disabled={busy || snapshot.calibratingContext === true || TRANSIENT_PHASES.has(snapshot.phase) || !snapshot.installedModelIds.includes(selected.id)}
-                  onClick={() => { const recalibrate = client.recalibrateContext; if (recalibrate !== undefined) void run(() => recalibrate(selected.id)) }}>{t('contextRecalibrate')}</button>
+                  onClick={() => { const recalibrate = client.recalibrateContext?.bind(client); if (recalibrate !== undefined) void run(() => recalibrate(selected.id)) }}>{t('contextRecalibrate')}</button>
               </div>
             )}
             <label className={styles['field']}>

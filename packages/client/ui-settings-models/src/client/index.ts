@@ -504,7 +504,8 @@ export function apply(ctx: ClientContext): void {
         || !(value.account.contacts as unknown[]).every(contact => typeof contact === 'string')
         || ![value.account.inboxId, value.account.ownerEmail, value.account.ownerLink, value.account.sessionId].every(stringOrAbsent)
         || (value.account.ownerLink !== undefined
-          && !['attached', 'pending', 'provider-conflict'].includes(String(value.account.ownerLink)))
+          && (typeof value.account.ownerLink !== 'string'
+             || !['attached', 'pending', 'provider-conflict'].includes(value.account.ownerLink)))
         || !(value.jobs as unknown[]).every(job => assistantMailRecord(job)
           && typeof job.id === 'string' && typeof job.title === 'string' && typeof job.state === 'string'
           && stringOrAbsent(job.summary) && stringOrAbsent(job.error))
@@ -530,7 +531,8 @@ export function apply(ctx: ClientContext): void {
         || typeof value.capacityAvailable !== 'boolean'
         || typeof value.inboxRead !== 'boolean'
         || (value.reusableInboxId !== undefined && typeof value.reusableInboxId !== 'string')
-        || (value.scopeType !== undefined && !['organization', 'pod', 'inbox'].includes(String(value.scopeType)))
+        || (value.scopeType !== undefined && (typeof value.scopeType !== 'string'
+           || !['organization', 'pod', 'inbox'].includes(value.scopeType)))
         || (value.inboxCreate !== undefined && typeof value.inboxCreate !== 'boolean')
         || (value.messageSend !== undefined && typeof value.messageSend !== 'boolean')
         || (value.currentInboxAccess !== undefined && typeof value.currentInboxAccess !== 'boolean')
@@ -632,7 +634,7 @@ export function apply(ctx: ClientContext): void {
     id: 'hardware',
     order: 30,
     label: () => localT('hardwareNav'),
-    inject: () => ({ readHardware, readRuntime: localModel.state, readTelemetry, readUpdate, t: localT }),
+    inject: () => ({ readHardware, readRuntime: localModel.state.bind(localModel), readTelemetry, readUpdate, t: localT }),
   }, HardwarePanel))
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',

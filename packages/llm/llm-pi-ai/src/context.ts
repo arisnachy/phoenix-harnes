@@ -141,7 +141,8 @@ function compactSchemaForPressure(value: unknown): unknown {
   const compacted = Object.fromEntries(Object.entries(value).flatMap(([key, child]) => {
     if (SCHEMA_DECORATION_KEYS.has(key)) return []
     if (maps.has(key) && typeof child === 'object' && child !== null && !Array.isArray(child)) {
-      return [[key, Object.fromEntries(Object.entries(child as Record<string, unknown>).map(([name, schema]) => [name, compactSchemaForPressure(schema)]))]]
+      const entries = Object.entries(child as Record<string, unknown>)
+      return [[key, Object.fromEntries(entries.map(([name, schema]) => [name, compactSchemaForPressure(schema)]))]]
     }
     return [[key, children.has(key) ? compactSchemaForPressure(child) : child]]
   }))
