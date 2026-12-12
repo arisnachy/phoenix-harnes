@@ -204,9 +204,11 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       // Recurrent rollback is owned by llama-server. Verify its actual token
       // accounting before treating a newly prepared prefix as reusable.
       // Do not compare against the original snapshot length after a mismatch.
-      if (recovery !== 'cold' && tokens.length > 16
-        && (recovery === 'native-rollback' || (wire.stream === true && tokens.length - prepared > 512))) {
-        progress(prepared)
+      if (tokens.length > 16 && (recovery === 'native-rollback'
+        || (wire.stream === true && tokens.length - prepared > 512))) {
+        // A clean cold slot can also build a new continuation so a changed
+        // deployment does not force a cold prompt on every later request.
+        if (recovery === 'cold') progress(0)
         try {
           const extended = await extendPrefix(tokens, prepared,
             body => call(server, '/completion', body, requestSignal), progress, recovery === 'native-rollback')
@@ -237,7 +239,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       // Short or cold prompts go directly to the native engine with every
       // original message/schema. For a partial match the native tokenizer
       // and slot cache own the rollback; no incompatible state is asserted.
-      if (recovery === 'cold') wire = { ...wire, cache_prompt: false }
+      if (recovery === 'cold' && prepared === 0) wire = { ...wire, cache_prompt: false }
       log({ phase: 'hearth-live-recovery', recovery, matchingTokens: selected.common, restoredTokens, preparedTokens: prepared })
       const upstream = await fetch('http://127.0.0.1:' + server.port + '/v1/chat/completions', {
         method: 'POST', redirect: 'error', signal: requestSignal,
