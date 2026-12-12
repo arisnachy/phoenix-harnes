@@ -252,7 +252,7 @@ function sandboxDocument(html: string, executable: boolean, gameDiagnostics = fa
   // Low-specificity defaults for generated documents and widgets; authored CSS wins.
   const documentStyle = !gameDiagnostics
     ? '<style data-phoenix-document-defaults="true">'
-      + ':root{color-scheme:light dark;font-family:system-ui,sans-serif}'
+      + ':root{color-scheme:light dark;font-family:system-ui,sans-serif;overflow:auto;scrollbar-width:thin}'
       + ':where(body){line-height:1.55;overflow-wrap:anywhere}'
       + ':where(main,article,section){min-width:0;max-width:100%;box-sizing:border-box}'
       + ':where(h1,h2,h3){line-height:1.25;letter-spacing:-.02em}'
@@ -349,17 +349,23 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
   const allowExternalImages = runScripts && approvedExternalImagesFor === html
   const externalImagesAvailable = runScripts && remoteImages
   const [frameHeight, setFrameHeight] = useState(1)
+  const [expanded, setExpanded] = useState(false)
+  const [collapsed, setCollapsed] = useState(false)
+  const [showSource, setShowSource] = useState(false)
+  const [expandedHeight, setExpandedHeight] = useState(900)
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const heightLimit = gameDiagnostics ? 900 : expanded ? expandedHeight : 600
   const frameRef = useRef<HTMLIFrameElement>(null)
   const srcDoc = useMemo(() => sandboxDocument(html, runScripts, gameDiagnostics, allowExternalImages),
     [html, runScripts, gameDiagnostics, allowExternalImages])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>): void => {
-      if (event.source !== frameRef.current?.contentWindow) return
+      if (event.source !== frameRef.current?.contentWindow || frameRef.current?.parentElement?.hidden === true) return
       if (typeof event.data !== 'object' || event.data === null) return
       const message = event.data as Record<string, unknown>
       if (message.type !== 'phoenix-artifact-height' || typeof message.height !== 'number' || !Number.isFinite(message.height)) return
-      setFrameHeight(Math.max(1, Math.ceil(message.height)))
+      setFrameHeight(Math.min(900, Math.max(1, Math.ceil(message.height))))
     }
     window.addEventListener('message', onMessage)
     return () => { window.removeEventListener('message', onMessage) }
@@ -412,7 +418,7 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
     const body = frame?.contentDocument?.body
     if (documentElement === undefined || body === undefined) return
     const measure = (): void => {
-      setFrameHeight(Math.max(
+      setFrameHeight(Math.min(900, Math.max(
         1,
         Math.ceil(
           Math.max(
@@ -422,29 +428,79 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
             body.offsetHeight,
           ),
         ),
-      ))
+      )))
     }
     measure()
     requestAnimationFrame(measure)
   }
 
+  const downloadHtml = (): void => {
+    let source = html
+    if (!runScripts) {
+      // A static preview must not become executable merely by downloading it.
+      const document = new DOMParser().parseFromString(html, 'text/html')
+      const policy = document.createElement('meta')
+      policy.httpEquiv = 'Content-Security-Policy'
+      policy.content = "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      document.head.prepend(policy)
+      source = '<!doctype html>\n' + document.documentElement.outerHTML
+    }
+    const url = URL.createObjectURL(new Blob([source], { type: 'text/html;charset=utf-8' }))
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = (title.replace(/[^a-z0-9._-]+/gi, '-').replace(/\.html?$/i, '') || 'phoenix-artifact') + '.html'
+    anchor.click()
+    window.setTimeout(() => { URL.revokeObjectURL(url) }, 1000)
+  }
+
   return (
-    <div className={styles.miniAppWrap}>
+    <div className={styles.miniAppWrap} ref={viewportRef} data-phoenix-html-viewer="true">
+      {!gameDiagnostics && <div className={styles.htmlToolbar} role="group" aria-label="Controles del visor HTML">
+        <button type="button" aria-expanded={!collapsed} onClick={() => { setCollapsed(value => !value) }}>
+          {collapsed ? 'Mostrar HTML' : 'Plegar HTML'}
+        </button>
+        <button type="button" aria-pressed={expanded} onClick={() => { setExpanded(value => !value); setCollapsed(false) }}>
+          {expanded ? 'Vista compacta' : 'Ampliar HTML'}
+        </button>
+        <button type="button" aria-pressed={showSource} onClick={() => { setShowSource(value => !value); setCollapsed(false) }}>
+          {showSource ? 'Vista visual' : 'Código HTML'}
+        </button>
+        <button type="button" onClick={() => {
+          setCollapsed(false)
+          setShowSource(false)
+          setExpanded(true)
+          const viewport = viewportRef.current
+          if (viewport !== null && document.fullscreenElement === viewport) {
+            void document.exitFullscreen().catch(() => {})
+          } else {
+            void viewport?.requestFullscreen?.().catch(() => {})
+          }
+        }}>Pantalla completa HTML</button>
+        <button type="button" onClick={downloadHtml}>Descargar HTML</button>
+        {expanded && !collapsed && !showSource && <label>Altura <input type="range" aria-label="Altura del visor HTML" min={240} max={900} step={20} value={expandedHeight} onChange={event => { setExpandedHeight(Number(event.currentTarget.value)) }} /></label>}
+      </div>}
       {externalImagesAvailable && <button type="button" className={styles.remoteImageToggle}
         aria-pressed={allowExternalImages}
         onClick={() => { setApprovedExternalImagesFor(value => value === html ? undefined : html) }}>
         {allowExternalImages ? 'Bloquear imágenes externas' : 'Cargar imágenes externas'}
       </button>}
+      <div hidden={collapsed || showSource}>
       <iframe
         ref={frameRef}
         className={styles.frame}
+        data-phoenix-html-frame="true"
         title={title}
         srcDoc={srcDoc}
         sandbox={runScripts ? 'allow-scripts' : 'allow-same-origin'}
         referrerPolicy="no-referrer"
-        style={{ height: Math.max(frameHeight, minimumHeight) }}
+        style={{
+          height: Math.min(heightLimit, Math.max(frameHeight, minimumHeight)),
+          maxHeight: expanded || gameDiagnostics ? '85dvh' : '65dvh',
+        }}
         onLoad={() => { measureStaticDocument(); syncTheme() }}
       />
+      </div>
+      {showSource && !collapsed && <pre className={styles.htmlSource} tabIndex={0} aria-label="Código fuente HTML">{html}</pre>}
     </div>
   )
 }

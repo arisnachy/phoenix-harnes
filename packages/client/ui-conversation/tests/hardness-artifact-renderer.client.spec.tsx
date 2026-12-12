@@ -116,7 +116,7 @@ describe('HARDNESS inline artifact renderer', () => {
     expect(screen.getByRole('img', { name: 'donut chart' })).toBeTruthy()
   })
 
-  it('renders a Phoenix canvas inline in chat and auto-fits its reported content height', () => {
+  it('renders a Phoenix canvas inline with a bounded adaptive height', () => {
     const openCanvas = vi.fn(() => true)
     render(<HardnessArtifactNodeView
       {...props({
@@ -139,7 +139,8 @@ describe('HARDNESS inline artifact renderer', () => {
       source: frame.contentWindow,
       data: { type: 'phoenix-artifact-height', height: 760 },
     }))
-    expect(frame.style.height).toBe('760px')
+    expect(frame.style.height).toBe('600px')
+    expect(frame.style.maxHeight).toBe('65dvh')
   })
 
   it('keeps interactive questionnaires in the Phoenix palette and preserves iframe sandboxing', () => {
@@ -539,7 +540,7 @@ describe('HARDNESS inline artifact renderer', () => {
     expect(screen.getByRole('link', { name: 'Open page' }).getAttribute('href')).toBe('https://example.test/app')
   })
 
-  it('renders HTML with only the filename and content, without preview chrome', () => {
+  it('renders HTML with a compact viewer toolbar and without redundant preview chrome', () => {
     render(<HardnessArtifactNodeView {...props({
       artifactId: 'app-2',
       mime: 'text/html',
@@ -552,11 +553,12 @@ describe('HARDNESS inline artifact renderer', () => {
     expect(screen.queryByText(/Preview ready|Loading preview/i)).toBeNull()
     expect(screen.queryByRole('button', { name: /Reload preview/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /Copy/i })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Download/i })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Descargar HTML' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Código HTML' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Acciones del resultado' })).toBeNull()
   })
 
-  it('lets an HTML preview size itself to reported content height without a compact cap', () => {
+  it('caps long HTML previews and preserves the same iframe across viewer modes', () => {
     render(<HardnessArtifactNodeView {...props({
       artifactId: 'app-tall',
       mime: 'text/html',
@@ -570,7 +572,22 @@ describe('HARDNESS inline artifact renderer', () => {
       data: { type: 'phoenix-artifact-height', height: 980 },
     }))
 
-    expect(frame.style.height).toBe('980px')
+    expect(frame.style.height).toBe('600px')
+    expect(frame.style.maxHeight).toBe('65dvh')
+    fireEvent.click(screen.getByRole('button', { name: 'Ampliar HTML' }))
+    expect(frame.style.height).toBe('900px')
+    expect(frame.style.maxHeight).toBe('85dvh')
+    fireEvent.click(screen.getByRole('button', { name: 'Plegar HTML' }))
+    expect(frame.parentElement?.hidden).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Mostrar HTML' }))
+    expect(frame.parentElement?.hidden).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Código HTML' }))
+    expect(screen.getByLabelText('Código fuente HTML').textContent).toContain('Report')
+    expect(frame.parentElement?.hidden).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Vista visual' }))
+    expect(screen.getByTitle('Tall report')).toBe(frame)
+    fireEvent.click(screen.getByRole('button', { name: 'Vista compacta' }))
+    expect(frame.style.height).toBe('600px')
   })
 
   it('renders a Codex image attachment through the session image slot', () => {
