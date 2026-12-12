@@ -760,6 +760,58 @@ describe('LocalModelRuntimeManager', () => {
     }
   })
 
+  it('recovers a timed-out context allocation only when fresh residency confirms the complete request', async () => {
+    const tag = 'fixture:late-context-allocation'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    const initial = { tag, sizeBytes: 1_579_008_522, estimatedRamBytes: 5_000_000_000,
+      contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512 }
+    let resident = false
+    dependencies.inspectOllamaModel = async () => resident
+      ? { ...initial, contextWindow: 69632, residentContextWindow: 69632, residentBytes: 5_000_000_000 }
+      : initial
+    const warm = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['warmOllamaContext']>>(async () => {
+      resident = true
+      throw new DOMException('Timed out', 'TimeoutError')
+    })
+    dependencies.warmOllamaContext = warm
+    vi.mocked(dependencies.freeMemoryBytes).mockReturnValue(8_500_000_000)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    try {
+      expect(await manager.negotiateOllamaContext?.(id, 65383, new AbortController().signal)).toMatchObject({
+        status: 'confirmed', reason: 'resident-verified',
+      })
+      expect(manager.selectedModelMetadata?.()).toMatchObject({ residentContextWindow: 69632 })
+      expect(warm).toHaveBeenCalledTimes(1)
+    } finally {
+      await manager.dispose()
+    }
+  })
+
+  it('distinguishes a timeout from context overflow without inventing resident capacity', async () => {
+    const tag = 'fixture:unconfirmed-context-timeout'
+    const id = 'ollama:' + tag
+    const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
+    dependencies.inspectOllamaModel = async () => ({
+      tag, sizeBytes: 1_579_008_522, estimatedRamBytes: 5_000_000_000,
+      contextWindow: 4096, nativeContextWindow: 262144, maxTokens: 512,
+    })
+    const warm = vi.fn<NonNullable<LocalModelRuntimeManagerDependencies['warmOllamaContext']>>(async () => {
+      throw new DOMException('Timed out', 'TimeoutError')
+    })
+    dependencies.warmOllamaContext = warm
+    vi.mocked(dependencies.freeMemoryBytes).mockReturnValue(8_500_000_000)
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    try {
+      expect(await manager.negotiateOllamaContext?.(id, 69581, new AbortController().signal)).toMatchObject({
+        status: 'blocked', reason: 'context-recovery-timeout',
+      })
+      expect(warm).toHaveBeenCalledTimes(1)
+    } finally {
+      await manager.dispose()
+    }
+  })
+
   it('does not reload a cold model repeatedly after a physical memory abort', async () => {
     const tag = 'fixture:cold-pressure-cooldown'
     const id = 'ollama:' + tag
