@@ -1057,6 +1057,14 @@ it('projects the observed runtime and skill injection under actual context press
     content: [{ type: 'text', text: items.map(section => section.text).join('\n\n') }],
     source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt', form: 'snapshot', sections: items } as never,
   })
+  const recall = observation([...sections, { name: 'context:habit-guidance', text: 'Relevant past attempt' }])
+  const second = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Next question' }] })
+  const ordered = measurePhoenixLocalTextTurn({ ...options, messages: [task, recall, catalog, second] }, 131_072, 2048)
+  expect(ordered.options.messages.at(-1)).toBe(second)
+  expect(JSON.stringify(ordered.options.messages.at(-2)?.content)).toContain('Relevant past attempt')
+  expect(JSON.stringify(ordered.options.messages[1]?.content)).not.toContain('Relevant past attempt')
+  expect(JSON.stringify(ordered.options.messages[1]?.content)).toContain('Approval-required actions')
+  expect(JSON.stringify(recall.content)).toContain('Relevant past attempt')
   const present = (items: typeof sections) => measurePhoenixLocalTextTurn({
     ...options, messages: [task, observation(items), catalog],
   }, 131_072, 2048).options.messages[1]?.content

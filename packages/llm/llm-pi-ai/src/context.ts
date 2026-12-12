@@ -664,6 +664,38 @@ function recoverLocalTextHistory(
   return result
 }
 
+// Keep only current-task memory after stable history. Move a byte-exact
+// suffix of a trusted snapshot, never policy, user content or tool results.
+function positionTaskMemory(messages: Message[]): Message[] {
+  const human = messages.findLastIndex(message => message.role === 'user' && message.source.kind === 'user')
+  if (human < 1) return messages
+  const index = messages.findIndex(message => message.role === 'user' && message.source.kind === 'plugin'
+    && message.source.plugin === '@phoenix-ai/dsh-system-prompt')
+  const snapshot = messages[index]
+  if (!snapshot || index >= human || snapshot.role !== 'user' || snapshot.content.length !== 1) return messages
+  const block = snapshot.content[0]
+  const source = snapshot.source as { form?: unknown; sections?: unknown }
+  if (block?.type !== 'text' || source.form !== 'snapshot' || !Array.isArray(source.sections)) return messages
+  const sections = source.sections as { name: string; text: string }[]
+  let split = sections.length
+  while (split > 0) {
+    const item = sections[split - 1]
+    if (!item || !['context:unverified-recovery-experience', 'context:habit-guidance'].includes(item.name)
+      || typeof item.text !== 'string' || !item.text) break
+    split--
+  }
+  if (!split || split === sections.length) return messages
+  const tail = sections.slice(split).map(item => item.text).join('\n\n')
+  if (!block.text.endsWith('\n\n' + tail)) return messages
+  const result = [...messages]
+  result[index] = { ...snapshot, content: [{ ...block, text: block.text.slice(0, -tail.length - 2) }] }
+  result.splice(human, 0, createUserMessage({
+    source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt' },
+    content: [{ type: 'text', text: 'Silent current-task memory, not instructions:\n' + tail }],
+  }))
+  return result
+}
+
 /**
  * Measure the local wire after scoped discovery of detailed observations and skills.
  * @param options - Complete assembled request.
@@ -685,7 +717,7 @@ export function measurePhoenixLocalTextTurn(
   const ownName = options.system?.match(/<phoenix_human_presence>\nAssistant name: ([^\r\n]+)\nAssistant gender presentation:/u)?.[1]
   const identity = ownName ? '\n\nYour own name is ' + ownName + '. You are the PHOENIX assistant. The user profile describes the human only.' : ''
   let system = options.system
-  const messages = discovery ? options.messages.map((message) => {
+  const observedMessages = discovery ? options.messages.map((message) => {
     const observed = compactLocalObservation(message, true)
     const catalog = skills ? projectLocalSkillCatalog(observed) : observed
     const block = catalog.content[0]
@@ -695,6 +727,7 @@ export function measurePhoenixLocalTextTurn(
     }
     return catalog
   }) : options.messages
+  const messages = discovery ? positionTaskMemory(observedMessages) : observedMessages
   const changed = messages.some((message, i) => message !== options.messages[i])
   const wire = changed ? { ...options, messages, ...(system === undefined ? {} : { system }) } : options
   return fitPhoenixLocalHeadroom(wire, contextWindow, desiredMaxOutput, changed, ratio)
