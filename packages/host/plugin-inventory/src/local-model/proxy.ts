@@ -223,10 +223,11 @@ async function forward(
       const hearthModel = manager.selectedModelMetadata?.() ?? getLocalModel(hearthRuntime.selectedModelId)
       const planned = Number(process.env['PHOENIX_LOCAL_HEARTH_CONTEXT'])
       const config = process.env['PHOENIX_LOCAL_HEARTH_CONFIG']
+      const hearth = hearthRuntime.mode === 'off' ? undefined : await readyHearthRoute(hearthModel, clientClosed.signal)
       if (hearthRuntime.mode !== 'off' && hearthModel?.backend === 'ollama'
         && hearthModel.id === process.env['PHOENIX_LOCAL_HEARTH_MODEL']
         && Number.isSafeInteger(planned) && planned >= 4096 && planned <= (hearthModel.nativeContextWindow ?? 1048576)
-        && config && !existsSync(config)) {
+        && config && !hearth) {
         // Startup knows the admitted allocation but cannot claim resident KV yet.
         if (request.method === 'POST' && request.headers[PHOENIX_LOCAL_MODEL_HEADER] !== hearthModel.id) {
           jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
@@ -241,7 +242,6 @@ async function forward(
         })
         return
       }
-      const hearth = hearthRuntime.mode === 'off' ? undefined : await readyHearthRoute(hearthModel, clientClosed.signal)
       if (hearth !== undefined && hearthModel?.backend === 'ollama') {
         if (request.method === 'POST') {
           const required = Number(new URL(incomingPath, 'http://127.0.0.1').searchParams.get('required_context'))

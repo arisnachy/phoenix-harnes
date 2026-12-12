@@ -1,6 +1,20 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { replayRequest, measureChat, qualify, verifyRuntimeContext, snapshotIdentity, commonTokenPrefix, qualifyDifferentTurn } from './phoenix-cognitive-snapshot.mjs'
+import { stableInstantTemplate, replayRequest, measureChat, qualify, verifyRuntimeContext, snapshotIdentity, commonTokenPrefix, qualifyDifferentTurn } from './phoenix-cognitive-snapshot.mjs'
+
+test('preserves only empty Instant markers on the recognized template', () => {
+  const template = String.raw`{%- if loop.index0 > ns.last_query_index %}
+            {{- '<|im_start|>' + message.role + '\n<think>\n' + reasoning_content + '\n</think>\n\n' + content }}
+        {%- else %}
+            {{- '<|im_start|>' + message.role + '\n' + content }}
+        {%- endif %}
+    {{- '<think>\n\n</think>\n\n' }}`
+  const replay = stableInstantTemplate(template)
+  assert.match(replay, /enable_thinking is false and not reasoning_content/)
+  assert.equal(replay.split('+ reasoning_content +').length, 2)
+  assert.equal(stableInstantTemplate(template.replace('last_query_index', 'other')), undefined)
+  assert.equal(stableInstantTemplate(''), undefined)
+})
 
 const original = { model: 'bonsai-2:4b', stream: true, max_tokens: 2048,
   messages: [{ role: 'system', content: 'Complete PHOENIX cognition.' }, { role: 'user', content: 'Hola' }],

@@ -16,6 +16,21 @@ import { preparePersistentPrefix } from './phoenix-cognitive-aot.mjs'
 import { servePersistentPrefix } from './phoenix-cognitive-live.mjs'
 import { compileKnownBlocks } from './phoenix-cognitive-authored-variants.mjs'
 
+// Keep the native empty Instant marker when a generated reply becomes history.
+// Never carry hidden reasoning into older turns. Unknown templates stay intact.
+export function stableInstantTemplate(template) {
+  if (typeof template !== 'string') return
+  const marker = String.raw`{%- if loop.index0 > ns.last_query_index %}
+            {{- '<|im_start|>' + message.role + '\n<think>\n' + reasoning_content + '\n</think>\n\n' + content }}
+        {%- else %}
+            {{- '<|im_start|>' + message.role + '\n' + content }}
+        {%- endif %}`
+  if (template.split(marker).length !== 2 || !template.includes("{{- '<think>\\n\\n</think>\\n\\n' }}")) return
+  return template.replace(marker, marker.replace('{%- else %}',
+    "{%- elif enable_thinking is defined and enable_thinking is false and not reasoning_content %}\n"
+    + "            {{- '<|im_start|>' + message.role + '\\n<think>\\n\\n</think>\\n\\n' + content }}\n        {%- else %}"))
+}
+
 const run = promisify(execFile)
 const sha = value => createHash('sha256').update(value).digest('hex')
 async function fileSha(path) {
@@ -252,6 +267,9 @@ async function main() {
   await mkdir(root, { recursive: true, mode: 0o700 })
   const dir = await mkdtemp(join(root, 'cognitive-proof-'))
   const slotDir = persistentAot ? join(root, 'aot-private') : dir
+  const instant = live && help.includes('--chat-template-file')
+    ? stableInstantTemplate(artifact.metadata.values['tokenizer.chat_template']) : undefined
+  const templatePath = join(dir, 'instant.jinja')
   const key = randomBytes(32).toString('hex')
   const keyPath = join(dir, 'key.txt')
   const snapshot = 'slot.bin'
@@ -277,6 +295,7 @@ async function main() {
     const started = performance.now()
     // Do not inherit alternate model/server options or embedded agent tools.
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^LLAMA_ARG_|^LLAMA_API_KEY$/iu.test(name)))
+    if (instant) args.push('--chat-template-file', templatePath)
     if (help.includes('--no-agent')) args.push('--no-agent')
     const child = spawn(exe, args, { cwd: dirname(exe), env, windowsHide: true, stdio: 'ignore' })
     // Register exit before any await; shutdown must prove this exact process ended.
@@ -333,6 +352,7 @@ async function main() {
     return measureChat(result, performance.now() - start, expected.count, context)
   }
   try {
+    if (instant) await writeFile(templatePath, instant, { flag: 'wx', mode: 0o600 })
     await writeFile(keyPath, key, { flag: 'wx', mode: 0o600 })
     if (persistentAot) {
       // Separate optional lab: compute the exact common token prefix with zero

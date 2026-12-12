@@ -121,6 +121,25 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
   let resident
   let saving = Promise.resolve()
   const turns = await turnCache(join(root, 'aot-private'), runtimeIdentity ?? filename, context)
+  // Prime the last durable turn while the desktop reconnects. It remains
+  // just one candidate: compare live native IDs again on every request.
+  const latest = turns.entries[0]
+  if (latest) {
+    saving = (async () => {
+      if (!await turns.valid(latest)) return
+      const loaded = await call(server, '/slots/0?action=restore', { filename: latest.filename }, signal)
+      if (loaded?.n_restored !== latest.nSaved || loaded.n_read !== latest.bytes) {
+        throw new Error('Incomplete restart checkpoint')
+      }
+      resident = latest.prefix
+      log({ phase: 'hearth-resumed-turn', tokens: latest.nSaved })
+    })().catch(() => {
+      // Without a verified resident prefix the normal path restores a
+      // verified slot or explicitly erases it before processing cold input.
+      resident = undefined
+      log({ phase: 'hearth-turn-resume-unavailable' })
+    })
+  }
   let published = false
   let closing = false
   const clients = new Set()
@@ -221,8 +240,10 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       // accounting before treating a newly prepared prefix as reusable.
       // Do not compare against the original snapshot length after a mismatch.
       const resumesGenerated = selected.nSaved > selected.prefix.length && matchesLivePrefix(tokens, selected.prefix)
-      if (!resumesGenerated && tokens.length > 16 && (recovery === 'native-rollback'
-        || (!selected.resident && wire.stream === true && tokens.length - prepared > 512))) {
+      // Small deltas fit one native batch. Pass the complete prompt directly
+      // so the native engine can roll back and decode without a second prefill.
+      if (!resumesGenerated && tokens.length - prepared > 512 && (recovery === 'native-rollback'
+        || (!selected.resident && wire.stream === true))) {
         // A clean cold slot can also build a new continuation so a changed
         // deployment does not force a cold prompt on every later request.
         if (recovery === 'cold') progress(0)
