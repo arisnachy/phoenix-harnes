@@ -6,6 +6,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { readFile, writeFile, mkdtemp, rm, stat, realpath, mkdir, rename } from 'node:fs/promises'
 import { request } from 'node:http'
+import { availableParallelism } from 'node:os'
 import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -39,6 +40,11 @@ async function fileSha(path) {
   return hash.digest('hex')
 }
 const positive = value => Number.isSafeInteger(value) && value > 0
+
+export function measuredDecodeThreads(profile, model, threads, parallelism) {
+  return profile?.model === model && profile.threads === threads && positive(profile.decodeThreads)
+    && profile.decodeThreads <= parallelism ? profile.decodeThreads : threads
+}
 const number = (value, name) => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('Missing or invalid evidence: ' + name)
   return value
@@ -284,13 +290,25 @@ async function main() {
   let active
   let projector = live && help.includes('--mmproj ') && artifact.projector
     && await fileSha(artifact.projector.path) === artifact.projector.sha256 ? artifact.projector.path : undefined
+  // Thread placement for single-token generation does not change the
+  // checkpoint format. Keep the qualified batch configuration for prefill.
+  let decodeThreads = threads
+  if (live && process.env.PHOENIX_HEARTH_SUPERVISED === '1' && gpu === 0) {
+    try {
+      const path = join(root, 'profile.json')
+      if ((await stat(path)).size <= 16384) {
+        const profile = JSON.parse(await readFile(path, 'utf8'))
+        decodeThreads = measuredDecodeThreads(profile, modelArg, threads, availableParallelism())
+      }
+    } catch { /* No measured profile. Use the qualified default. */ }
+  }
   let vision = false
   const start = async () => {
     abort.signal.throwIfAborted()
     const port = await freePort()
     abort.signal.throwIfAborted()
     const args = ['--model', model, '--host', '127.0.0.1', '--port', String(port), '--alias', 'phoenix-local',
-      '--ctx-size', String(context), '--parallel', '1', '--threads', String(threads), '--threads-batch', String(threads),
+      '--ctx-size', String(context), '--parallel', '1', '--threads', String(decodeThreads), '--threads-batch', String(threads),
       '--batch-size', String(batch), '--ubatch-size', String(micro), '--n-gpu-layers', String(gpu),
       '--flash-attn', identity.flashAttention, '--cache-type-k', kv, '--cache-type-v', kv,
       '--cache-ram', '0', '--no-context-shift', '--slots', '--jinja', '--slot-save-path', slotDir,
