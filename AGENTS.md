@@ -4,7 +4,7 @@ PHOENIX runs on vendored Cordis: **everything is a plugin**. Before editing `pac
 
 ## Pre-release stance: foundation over blast radius
 
-**Remove at the first tagged release.** Without external consumers, prefer foundations over shims; rename or repackage and update all references together. Backends reject old disk formats. SQLite uses monotonic `SCHEMA_VERSION`; `dsh-session` retains `SESSION_FORMAT_VERSION=0` without compatibility promises.
+**Remove at first tagged release.** Before external adoption, prefer foundations over shims; rename or repackage with all references. Reject old disk formats. SQLite uses monotonic `SCHEMA_VERSION`; `dsh-session` keeps `SESSION_FORMAT_VERSION=0` without compatibility promises.
 
 ## Repository layout
 
@@ -90,14 +90,14 @@ pnpm run demo:acp       # ACP automation server (needs DEEPSEEK_API_KEY)
 
 ### Host sandbox failures
 
-If sandbox restrictions on credentials, network, IPC, watching or nested `sandbox-exec` block required `gh`, `pnpm`, build, test or generator commands, retry unchanged with minimal host escalation before diagnosing authentication or project failure. Require sandbox evidence; never bypass actual failures or the product sandbox under test.
+When sandbox restrictions (credentials, network, IPC, watching, nested `sandbox-exec`) block required `gh`, `pnpm`, build, test or generator commands, require evidence and retry unchanged with minimal host escalation before diagnosis. Never bypass real failures or the product sandbox under test.
 
 ### Run relevant checks locally
 
-Run checks before pushes via [dsh-pre-push-checks](.agents/skills/dsh-pre-push-checks/SKILL.md); report only commands run. After `gh stack sync`, validate immediately; do not merge before checks pass.
+Before pushes, run [dsh-pre-push-checks](.agents/skills/dsh-pre-push-checks/SKILL.md); report only executed commands. Validate immediately after `gh stack sync`; merge only after checks pass.
 
 - Match evidence to the surface: focused tests for behavior, snapshots for model or user output, `doc-sync` for docs, build/hygiene and built smokes for published paths, and real-API e2e for provider behavior.
-- Never default to the full suite or repeat a passing check for commit or push. CI owns exhaustive coverage and the platform matrix; rehearse all locally only by explicit request, for CI diagnosis, or for an irreducibly repository-wide change.
+- Avoid default full-suite runs and repeated passing checks before commits/pushes. CI owns exhaustive coverage and platforms; run all locally only on request, for CI diagnosis or irreducible repo-wide changes.
 - `test:coverage`, not `test`, is the CI coverage gate ([why](docs/testing.md)).
 
 ## Secrets / .env
@@ -145,9 +145,9 @@ Read [docs/defensive-patterns.md](docs/defensive-patterns.md) before lifecycle, 
 
 ## Type safety and documentation
 
-Everything compiles under `strict: true` with `noImplicitAny`; every remaining `any` explains why narrowing is infeasible. Every module and export has concise JSDoc for its non-obvious contract; function-like exports include `@param`/`@returns`, as enforced by `verify-export-jsdoc`. Heritage-declared members, plugin-protocol slots, and constructors keep their docs at the declaring Service Definition, protocol, or class.
+Everything compiles under `strict: true` with `noImplicitAny`; every remaining `any` explains why narrowing is infeasible. Document non-obvious module/export contracts; function-like exports require `@param`/`@returns` (`verify-export-jsdoc`). Document inherited members, protocol slots and constructors at their declaring Service Definition, protocol or class.
 
-Use direct, concrete prose without metaphors or reasoning transcripts. Reserve `contract` for obligations and `boundary` for literal process, wire, security, transaction, or lifecycle boundaries; prefer precise terms such as `response fields`, `JSON validation`, and `ESM exports`. Document behavior, failures, timing, ownership and safe use; link rationale instead of narrating code, tests or review history. Follow [dsh-prose-standard](.agents/skills/dsh-prose-standard/SKILL.md). Enforce mechanical invariants in executed top-level gates and test rejection of invalid cases; justify narrow exceptions rather than disabling rules globally.
+Use concrete prose, not metaphors or reasoning transcripts. Reserve `contract` for obligations and `boundary` for literal process, wire, security, transaction or lifecycle boundaries; otherwise name precise concepts. Document behavior, failures, timing, ownership and safe use; link rationale, not code/test/review narration. Follow [dsh-prose-standard](.agents/skills/dsh-prose-standard/SKILL.md). Enforce invariants in executed top-level gates, test invalid-case rejection and justify narrow exceptions instead of global disables.
 
 Docs accompany every code change: update affected README and JSDoc contracts together. Routine bilingual work follows [docs/AGENTS.md](docs/AGENTS.md); only explicit user invocation may run `dsh-translate-docs`. Current-state prose, one physical line per paragraph, one home per fact, and word budgets live there.
 
@@ -155,7 +155,7 @@ Merge CI reports translation pairing, export JSDoc and paragraph wrapping as non
 
 ## Editing these instructions
 
-`CLAUDE.md` symlinks `AGENTS.md` at root, `packages/`, and `examples/`; edit the real file. Keep each rule self-contained while linking high-level docs. Condense when clarity survives; raise a `verify-doc-budgets` ceiling when the required content genuinely needs more space.
+Edit real `AGENTS.md` files, not `CLAUDE.md` symlinks (root, `packages/`, `examples/`). Keep rules self-contained with doc links. Condense without losing clarity; raise ceilings only for necessary content.
 
 ## Vendoring policy
 
