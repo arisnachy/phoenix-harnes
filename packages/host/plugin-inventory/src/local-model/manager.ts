@@ -532,8 +532,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
       || ['installing', 'starting', 'stopping'].includes(this.current.phase)) return outcome('lifecycle-busy')
     const release = this.acquireInference(modelId)
     let coldAttemptFree: number | undefined
+    let attemptedModel: LocalModelCatalogEntry | undefined
     try {
-      await this.refreshSelectedOllamaContext()
+      await this.refreshSelectedOllamaContext(signal)
       signal.throwIfAborted()
       let model = this.selectedModelMetadata()
       if (model?.backend !== 'ollama' || model.id !== modelId) return outcome('not-ollama')
@@ -575,6 +576,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return outcome('metadata-unavailable')
       let observed: OllamaDiscoveredModel | undefined
       try {
+        attemptedModel = model
         observed = await this.dependencies.warmOllamaContext(model, target, signal, minimum)
       } catch (error) {
         signal.throwIfAborted()
@@ -591,6 +593,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
         if (coldAttemptFree !== undefined) coldAttemptFree = this.dependencies.freeMemoryBytes()
         if ((fresh.residentContextWindow ?? 0) >= minimum && fresh.contextWindow >= minimum
           && (fresh.residentBytes ?? 0) > 0) return outcome('already-resident', 'confirmed')
+        attemptedModel = fresh
         observed = await this.dependencies.warmOllamaContext(fresh, target, signal, minimum)
       }
       signal.throwIfAborted()
@@ -615,7 +618,33 @@ class RuntimeManager implements LocalModelRuntimeManager {
         }
         return outcome(error.code, 'blocked', error.message)
       }
-      return outcome('negotiation-failed')
+      const timeout = error instanceof Error && error.name === 'TimeoutError'
+      const transport = error instanceof TypeError && error.message === 'fetch failed'
+      // A timed-out or disconnected HTTP caller does not prove that the daemon
+      // failed to allocate its runner. Read live residency once, without a
+      // second load or a second inference. Never recover explicit RAM failures.
+      if ((timeout || transport) && attemptedModel?.backend === 'ollama'
+        && this.dependencies.inspectOllamaModel !== undefined) {
+        const fresh = await this.dependencies.inspectOllamaModel(attemptedModel.ollamaModel, attemptedModel.sizeBytes)
+          .catch(() => undefined)
+        signal.throwIfAborted()
+        if (this.persistent.selectedModelId === modelId && fresh?.nativeContextWindow !== undefined
+          && fresh.nativeContextWindow >= minimum
+          && comparableOllamaTag(fresh.tag) === comparableOllamaTag(attemptedModel.ollamaModel)
+          && (fresh.residentContextWindow ?? 0) >= minimum && (fresh.residentBytes ?? 0) > 0) {
+          registerOllamaCandidate(attemptedModel.ollamaModel, fresh)
+          const effective = this.selectedModelMetadata()
+          if (effective?.id === modelId && effective.contextWindow >= minimum
+            && (effective.residentContextWindow ?? 0) >= minimum) {
+            this.coldMemoryFailures.delete(modelId)
+            this.publish(this.current)
+            return outcome('resident-verified', 'confirmed')
+          }
+        }
+      }
+      if (timeout) return outcome('context-recovery-timeout', 'blocked', 'Ollama did not confirm context before the negotiation deadline.')
+      if (transport) return outcome('context-recovery-transport', 'blocked', 'The loopback Ollama connection failed during context negotiation.')
+      return outcome('negotiation-failed', 'blocked', 'Unexpected context negotiation failure.')
     } finally {
       release()
     }
