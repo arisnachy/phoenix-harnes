@@ -22,6 +22,12 @@ export function nativeCommonPrefix(a, b) {
   return a.slice(0, i)
 }
 
+// Leave the token boundary around variable session identifiers for the
+// live request, including incidental shared digits and tokenizer merges.
+export function desktopPrefix(common) {
+  return common.length >= 4096 ? common.slice(0, -16) : common
+}
+
 export function persistentPrefixId(runtimeIdentity, prefix) {
   return sha({ schema: 1, runtimeIdentity, prefixHash: sha(prefix), count: prefix.length })
 }
@@ -37,19 +43,26 @@ export function verifyZeroGeneration(result, expected) {
 
 // Some runtimes sample once even at n_predict=0. The sampled token
 // must never become part of the saved sequence (checked at slot save).
-export function verifyPrefixEvaluation(result, expected) {
+export function verifyPrefixEvaluation(result, expected, migrating = false) {
   const t = result?.timings
   if (validCount(expected) && result?.tokens_predicted === 1 && result.truncated === false
-    && result.tokens_evaluated === expected && t?.prompt_n === expected && t.cache_n === 0
+    && result.tokens_evaluated === expected && Number.isSafeInteger(t?.cache_n) && t.cache_n >= 0 && (migrating || t.cache_n === 0)
+    && validCount(t.prompt_n) && t.prompt_n + t.cache_n === expected
     && t.predicted_n === 1 && validTime(t.prompt_ms)) return t.prompt_ms
   return verifyZeroGeneration(result, expected)
 }
 
-export function verifyPrefixReuse(measured, common, total) {
+// A real desktop request appends session IDs, memory, skills and user input.
+// Measure reuse against the invariant portion, never discard the dynamic tail.
+function sufficientPrefix(common, total, live) {
+  return common / total >= 0.95 || (live && common >= 4096 && common > total / 2)
+}
+
+export function verifyPrefixReuse(measured, common, total, live = false) {
   return validCount(common) && validCount(total) && common <= total
     && measured?.promptTokens === total && Number.isSafeInteger(measured.cached)
     && measured.cached >= Math.max(1, Math.floor((common - 1) * 0.95))
-    && measured.cached <= common + 1 && common / total >= 0.95
+    && measured.cached <= common + 1 && sufficientPrefix(common, total, live)
 }
 
 async function regularFile(path) {
@@ -89,11 +102,12 @@ export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start,
       if (originalA.count <= first.count || originalB.count <= second.count) throw new Error('Compaction did not reduce actual native token counts')
       log({ phase: 'compiler-evidence', ...compilerEvidence })
     }
-    const prefix = nativeCommonPrefix(a, b)
+    const common = nativeCommonPrefix(a, b)
+    const prefix = serve === undefined ? common : desktopPrefix(common)
     if (a.length !== first.count || b.length !== second.count
       || first.tokenSha256 === second.tokenSha256 || prefix.length < 1
       || prefix.length >= Math.min(a.length, b.length)
-      || prefix.length / second.count < 0.95) {
+      || !sufficientPrefix(prefix.length, second.count, serve !== undefined)) {
       throw new Error('Two distinct real requests do not share a sufficiently long native prefix; stabilize input first')
     }
     const id = persistentPrefixId(runtimeIdentity, prefix)
@@ -120,12 +134,31 @@ export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start,
       }
       await verifyArtifacts()
     } else {
+      // A previously qualified longer state may contain a native checkpoint
+      // before the variable boundary. Never reuse its mismatching tail.
+      let migrating = false
+      if (prefix.length < common.length) {
+        const oldId = persistentPrefixId(runtimeIdentity, common)
+        const oldBase = 'aot-' + oldId
+        try {
+          const meta = join(slotDir, oldBase + '.json')
+          if ((await regularFile(meta)).size > 65536) throw new Error('Invalid previous manifest')
+          const old = JSON.parse(await readFile(meta, 'utf8'))
+          const blob = join(slotDir, oldBase + '.bin')
+          if (old.id === oldId && old.schema === 1 && old.nSaved === common.length
+            && old.bytes === (await regularFile(blob)).size && old.sha256 === await hashFile(blob)) {
+            const loaded = await call(server, '/slots/0?action=restore', { filename: oldBase + '.bin' })
+            if (loaded.n_restored !== old.nSaved) throw new Error('Incomplete prior state')
+            migrating = true
+          }
+        } catch (error) { if (error?.code !== 'ENOENT') throw error }
+      }
       // Never prefill an approximate text prefix; use exact native token IDs.
       log({ phase: 'aot-prefill', tokens: prefix.length })
       const evaluated = await call(server, '/completion', {
         prompt: prefix, n_predict: 0, id_slot: 0, cache_prompt: true, stream: false,
       })
-      prefillMs = verifyPrefixEvaluation(evaluated, prefix.length)
+      prefillMs = verifyPrefixEvaluation(evaluated, prefix.length, migrating)
       filename = 'pending-' + randomBytes(16).toString('hex') + '.bin'
       pending = join(slotDir, filename)
       const saved = await call(server, '/slots/0?action=save', { filename })
@@ -153,8 +186,17 @@ export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start,
     const restoreWallMs = performance.now() - restoreStart
     if (restored?.n_restored !== state.nSaved || !validCount(restored.n_read)
       || !validTime(restored.timings?.restore_ms)) throw new Error('Incomplete AOT slot restoration')
+    // Manifests are published only after successful cross-process reuse.
+    // The exact runtime, tokens, native file hash and restored length have
+    // been checked again. Do not generate a response to a stale conversation.
+    if (hit && serve !== undefined) {
+      log({ phase: 'desktop-restored', prefixTokens: prefix.length, restoreWallMs })
+      await serve({ server, prefix, filename: bin, nSaved: state.nSaved })
+      return { phase: 'desktop-stopped', cacheId: id, hit, prefixTokens: prefix.length,
+        snapshotBytes: state.bytes, restoreWallMs, measured: null, reuseVerified: false }
+    }
     const measured = await chat(server, second, nextInput)
-    const reuseVerified = verifyPrefixReuse(measured, prefix.length, second.count)
+    const reuseVerified = verifyPrefixReuse(measured, prefix.length, second.count, serve !== undefined)
     // Do not retain a snapshot that only claims success in the restore API.
     // Qualification here is reuse only, not cognitive equivalence or TTFT.
     if (!hit && reuseVerified) {

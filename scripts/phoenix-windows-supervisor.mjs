@@ -9,6 +9,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { startDesktopHearth } from './phoenix-desktop-hearth.mjs'
 import { retireIntegratedWorkspaces } from './phoenix-retire-integrated-workspaces.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import {
@@ -2031,6 +2032,7 @@ function startHost() {
     windowsHide: hideRuntimeWindows,
     env: {
       ...hydratePhoenixEnvironment(process.env),
+      ...startDesktopHearth(root),
       PHOENIX_RUNTIME_ROOT: runtimeRoot,
       PHOENIX_INSTALL_ROOT: root,
       PHOENIX_UPDATE_SUPERVISED: '1',

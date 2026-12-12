@@ -69,6 +69,25 @@ afterEach(async () => {
 })
 
 describe('Phoenix Local proxy metadata and model fencing', () => {
+  it('reports the calibrated desktop allocation during startup without inventing residency', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'phoenix-hearth-start-'))
+    try {
+      vi.stubEnv('PHOENIX_LOCAL_HEARTH_CONFIG', join(root, 'hearth-live.json'))
+      vi.stubEnv('PHOENIX_LOCAL_HEARTH_MODEL', QWEN_ID)
+      vi.stubEnv('PHOENIX_LOCAL_HEARTH_CONTEXT', '8192')
+      const proxy = await startProxy(runtimeManager(QWEN_ID))
+      const response = await fetch('http://127.0.0.1:' + String(port(proxy)) + '/v1' + PHOENIX_LOCAL_METADATA_PATH,
+        { headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION } })
+      expect(response.status).toBe(200)
+      const meta = await response.json()
+      expect(meta).toMatchObject({ contextWindow: 8192, selectedModelId: QWEN_ID, preparing: true })
+      expect(meta.residentContextWindow).toBeUndefined()
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('routes explicitly qualified Hearth chat without starting Ollama or changing the request', async () => {
     const root = await mkdtemp(join(tmpdir(), 'phoenix-hearth-proxy-'))
     const config = join(root, 'hearth-live.json')
@@ -101,14 +120,25 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
         'content-type': 'application/json' }
       const metadata = await fetch(base + PHOENIX_LOCAL_METADATA_PATH, { headers })
       expect(metadata.status).toBe(200)
-      await expect(metadata.json()).resolves.toMatchObject({ backend: 'hearth-native', contextWindow: 8192, selectedModelId: QWEN_ID })
+      await expect(metadata.json()).resolves.toMatchObject({ backend: 'hearth-native', contextWindow: 8192, recoveryContextWindow: 8192, selectedModelId: QWEN_ID })
       const wire = { model: 'phoenix-local', messages: [{ role: 'system', content: 'complete instructions' },
         { role: 'user', content: 'hello' }], stream: true }
-      const result = await fetch(base + '/chat/completions', { method: 'POST', headers, body: JSON.stringify(wire) })
+      vi.stubEnv('PHOENIX_LOCAL_HEARTH_MODEL', QWEN_ID)
+      const savedConfig = await readFile(config)
+      await rm(config)
+      const pending = fetch(base + '/chat/completions', { method: 'POST', headers, body: JSON.stringify(wire) })
+      await new Promise(resolve => setTimeout(resolve, 150))
+      await writeFile(config, savedConfig)
+      const result = await pending
       expect(result.status).toBe(200)
       expect(result.headers.get('x-phoenix-local-backend')).toBe('hearth-native')
       await result.text()
       expect(requests).toEqual([wire])
+      const snapshot = manager.snapshot()
+      vi.spyOn(manager, 'snapshot').mockReturnValue({ ...snapshot, thinking: false })
+      const instant = await fetch(base + '/chat/completions', { method: 'POST', headers, body: JSON.stringify(wire) })
+      await instant.text()
+      expect(requests[1]).toEqual({ ...wire, chat_template_kwargs: { enable_thinking: false } })
       expect(startOllama).not.toHaveBeenCalled()
     } finally {
       vi.unstubAllEnvs()

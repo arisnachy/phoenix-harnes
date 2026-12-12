@@ -259,6 +259,7 @@ async function main() {
   const manifestPath = join(dir, 'manifest.json')
   const abort = new AbortController()
   const onInterrupt = () => abort.abort()
+  if (process.connected) process.once('disconnect', onInterrupt)
   process.once('SIGINT', onInterrupt)
   process.once('SIGTERM', onInterrupt)
   let active
@@ -357,7 +358,7 @@ async function main() {
       await writeFile(reportPath + '.tmp', JSON.stringify(result, null, 2), { flag: 'wx', mode: 0o600 })
       await rename(reportPath + '.tmp', reportPath)
       console.log(JSON.stringify(result, null, 2))
-      if (!result.reuseVerified) process.exitCode = 2
+      if (result.phase !== 'desktop-stopped' && !result.reuseVerified) process.exitCode = 2
       return
     }
     console.log('PHOENIX COGNITIVE SNAPSHOT | isolated candidate | no prompt logging')
@@ -440,6 +441,7 @@ async function main() {
   } finally {
     try { await stop() }
     finally {
+      process.removeListener('disconnect', onInterrupt)
       process.removeListener('SIGINT', onInterrupt)
       process.removeListener('SIGTERM', onInterrupt)
       // Snapshot and API key can contain or protect private context.

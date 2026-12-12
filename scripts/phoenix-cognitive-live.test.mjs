@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { liveWire, matchesLivePrefix, servePersistentPrefix } from './phoenix-cognitive-live.mjs'
+import { extendPrefix, liveWire, matchesLivePrefix, servePersistentPrefix } from './phoenix-cognitive-live.mjs'
 
 test('live request preserves instructions, history and tools; refuses mismatches', () => {
   const wire = { model: 'phoenix-local', messages: [{ role: 'system', content: 'complete instruction' },
@@ -97,4 +97,27 @@ test('authenticated real HTTP chat restores matching prefix and rejects changed 
       await rm(root, { recursive: true, force: true })
     }
   }
+})
+
+test('desktop extends restored token IDs in order without evaluating an assistant reply', async () => {
+  const tokens = Array.from({ length: 43000 }, (_, i) => i)
+  const seen = []
+  let cached = 37000
+  const evaluate = async body => {
+    assert.deepEqual(body.prompt, tokens.slice(0, body.prompt.length))
+    assert.equal(body.n_predict, 0)
+    const count = body.prompt.length
+    const timings = { cache_n: cached, prompt_n: count - cached, prompt_ms: 2 }
+    cached = count
+    return { tokens_predicted: 1, truncated: false, tokens_evaluated: count, timings }
+  }
+  const result = await extendPrefix(tokens, cached, evaluate, n => seen.push(n))
+  assert.equal(result.count, 42984)
+  assert.equal(seen.at(-1), result.count)
+  assert.ok(seen.length > 1)
+  await assert.rejects(extendPrefix(tokens, 37000, async body => {
+    const out = await evaluate(body)
+    out.timings.cache_n = 0
+    return out
+  }, () => {}), /reuse/)
 })

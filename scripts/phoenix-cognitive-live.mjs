@@ -16,6 +16,26 @@ export function matchesLivePrefix(tokens, prefix) {
     && tokens.length > prefix.length && prefix.every((token, i) => token === tokens[i])
 }
 
+// Split native work, never messages. Keep the generation boundary for chat
+// so a recurrent backend never needs to rewind a completely cached prompt.
+export async function extendPrefix(tokens, cached, evaluate, progress) {
+  let count = cached, ms = 0
+  while (count < tokens.length - 16) {
+    const end = Math.min(count + 1024, tokens.length - 16)
+    const result = await evaluate({ prompt: tokens.slice(0, end), n_predict: 0,
+      id_slot: 0, cache_prompt: true, stream: false })
+    const t = result?.timings
+    if (result?.truncated !== false || ![0, 1].includes(result.tokens_predicted)
+      || result.tokens_evaluated !== end || !Number.isSafeInteger(t?.cache_n)
+      || t.cache_n < count - 1 || t.cache_n > count || t.cache_n + t.prompt_n !== end
+      || !Number.isFinite(t.prompt_ms) || t.prompt_ms < 0) throw new Error('Unverified prefix reuse')
+    count = end
+    ms += t.prompt_ms
+    progress(count)
+  }
+  return { count, ms }
+}
+
 export function liveWire(request, context, promptTokens, adaptive) {
   if (request?.model !== 'phoenix-local' || !Array.isArray(request.messages) || !request.messages.length
     || !request.messages.every(m => m && m.images === undefined && m.audio === undefined && ['system', 'developer', 'user', 'assistant', 'tool'].includes(m.role)
@@ -72,6 +92,10 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
   const key = randomBytes(32).toString('hex')
   let busy = false
   let lastPass = null
+  // One bounded continuation checkpoint, private to this native process.
+  const continuation = 'turn-' + randomBytes(16).toString('hex') + '.bin'
+  const continuationPath = join(root, 'aot-private', continuation)
+  let recent
   let published = false
   let closing = false
   let degraded = false
@@ -120,12 +144,31 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       if (!Array.isArray(slots) || slots.length !== 1 || slots[0]?.id !== 0 || slots[0]?.is_processing !== false) {
         failure(res, 409, 'Native slot is not verified idle', 'hearth_native_busy'); return
       }
-      const restored = await call(server, '/slots/0?action=restore', { filename }, requestSignal)
-      if (restored?.n_restored !== nSaved || !positive(restored.n_read)) {
+      const selected = recent && matchesLivePrefix(tokens, recent.prefix)
+        ? recent : { filename, nSaved, prefix }
+      const restored = await call(server, '/slots/0?action=restore', { filename: selected.filename }, requestSignal)
+      if (restored?.n_restored !== selected.nSaved || !positive(restored.n_read)) {
         failure(res, 503, 'Native checkpoint restoration is incomplete', 'hearth_restore_failed'); return
       }
       requestSignal.throwIfAborted()
       const restoreWallMs = performance.now() - started
+      let prepared = selected.prefix.length, extensionMs = 0
+      if (wire.stream === true && tokens.length - prepared > 512) {
+        // SSE comments report actual native progress and cannot be rendered
+        // as assistant text or tool calls by the OpenAI stream decoder.
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store',
+          'x-phoenix-local-backend': 'hearth-native' })
+        const progress = count => res.write(': native prefix ' + count + '/' + tokens.length + '\n\n')
+        progress(prepared)
+        const extended = await extendPrefix(tokens, prepared,
+          body => call(server, '/completion', body, requestSignal), progress)
+        prepared = extended.count
+        extensionMs = extended.ms
+        recent = undefined
+        const saved = await call(server, '/slots/0?action=save', { filename: continuation }, requestSignal)
+        if (saved?.n_saved !== prepared || !positive(saved.n_written)) throw new Error('Incomplete turn state')
+        recent = { prefix: tokens.slice(0, prepared), filename: continuation, nSaved: prepared }
+      }
       const upstream = await fetch('http://127.0.0.1:' + server.port + '/v1/chat/completions', {
         method: 'POST', redirect: 'error', signal: requestSignal,
         headers: { authorization: 'Bearer ' + nativeKey, 'content-type': 'application/json' },
@@ -133,10 +176,11 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       })
       if (!upstream.ok || upstream.body === null) {
         await upstream.body?.cancel()
+        if (res.headersSent) throw new Error('Upstream failed after native preparation')
         failure(res, 502, 'Native live chat rejected the request (HTTP ' + upstream.status + ')', 'hearth_native_error')
         return
       }
-      res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json',
+      if (!res.headersSent) res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json',
         'cache-control': 'no-store', 'x-phoenix-local-backend': 'hearth-native' })
       const decoder = new TextDecoder()
       let pending = '', cache = null, prefillMs = null, firstVisibleMs = null
@@ -173,12 +217,13 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
         pending += decoder.decode()
         if (pending.trim()) observe(pending.trim())
       } finally { reader.releaseLock() }
-      lastPass = { prefixTokens: prefix.length, inputTokens: tokens.length, cachedTokens: cache,
+      lastPass = { prefixTokens: prefix.length, restoredTokens: selected.nSaved, preparedTokens: prepared,
+        extensionMs, inputTokens: tokens.length, cachedTokens: cache,
         restoreAndTemplateMs: Math.round(restoreWallMs), prefillMs,
         firstReasoningMs: firstReasoningMs === null ? null : Math.round(firstReasoningMs),
         firstToolMs: firstToolMs === null ? null : Math.round(firstToolMs),
         firstVisibleMs: firstVisibleMs === null ? null : Math.round(firstVisibleMs),
-        reuseVerified: cache !== null && cache >= Math.floor((prefix.length - 1) * 0.95),
+        reuseVerified: cache !== null && cache >= Math.floor((prepared - 1) * 0.95),
         wallMs: Math.round(performance.now() - started) }
       if (cache !== null && !lastPass.reuseVerified) degraded = true
       log({ phase: 'hearth-live-pass', ...lastPass })
@@ -216,6 +261,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
     })
   } finally {
     stop()
+    await rm(continuationPath, { force: true }).catch(() => {})
     if (published) await rm(configPath, { force: true })
   }
 }

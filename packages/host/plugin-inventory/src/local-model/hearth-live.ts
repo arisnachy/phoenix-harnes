@@ -44,7 +44,13 @@ export async function verifyHearthLive(route: HearthLiveRoute, signal: AbortSign
       redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
     })
     if (!res.ok) { await res.body?.cancel(); throw unavailable() }
-    const status = await res.json() as { schema?: number; ready?: boolean; modelTag?: string; context?: number; prefixTokens?: number } | null
+    const status = await res.json() as {
+      schema?: number
+      ready?: boolean
+      modelTag?: string
+      context?: number
+      prefixTokens?: number
+    } | null
     if (status?.schema !== 1 || status.ready !== true || status.modelTag !== route.modelTag
       || status.context !== route.context || typeof status.prefixTokens !== 'number'
       || !Number.isSafeInteger(status.prefixTokens) || status.prefixTokens < 1 || status.prefixTokens >= route.context) throw unavailable()
@@ -52,7 +58,18 @@ export async function verifyHearthLive(route: HearthLiveRoute, signal: AbortSign
 }
 
 /** Relay the original chat body, including all tool schemas and messages. */
-export function requestHearthLive(route: HearthLiveRoute, body: Uint8Array<ArrayBuffer>, adaptive: boolean, signal: AbortSignal): Promise<Response> {
+export function requestHearthLive(route: HearthLiveRoute, body: Uint8Array<ArrayBuffer>, adaptive: boolean, signal: AbortSignal,
+  thinking?: boolean | string | null): Promise<Response> {
+  // Keep the selected desktop reasoning mode when bypassing Ollama.
+  if (thinking != null) {
+    const wire = JSON.parse(new TextDecoder().decode(body)) as {
+      chat_template_kwargs?: Record<string, unknown>
+      reasoning_effort?: string
+    }
+    wire.chat_template_kwargs = { ...wire.chat_template_kwargs, enable_thinking: thinking !== false }
+    if (typeof thinking === 'string') wire.reasoning_effort = thinking
+    body = new TextEncoder().encode(JSON.stringify(wire))
+  }
   return fetch('http://127.0.0.1:' + String(route.port) + '/v1/chat/completions', {
     method: 'POST', redirect: 'error', signal,
     headers: { authorization: 'Bearer ' + route.key, 'content-type': 'application/json',
