@@ -176,7 +176,7 @@ async function resolvePhoenixLocalModel(
       || typeof metadata.maxTokens !== 'number' || !Number.isSafeInteger(metadata.maxTokens)
       || metadata.maxTokens < 1 || metadata.maxTokens >= metadata.contextWindow) return undefined
     const outcome: unknown = metadata.contextNegotiation
-    const contextNegotiation = typeof outcome === 'object' && outcome !== null
+    const contextNegotiation: PhoenixLocalModelMetadata['contextNegotiation'] = typeof outcome === 'object' && outcome !== null
       && 'status' in outcome && (outcome.status === 'blocked' || outcome.status === 'confirmed')
       && 'reason' in outcome && typeof outcome.reason === 'string' && /^[a-z0-9-]{1,100}$/u.test(outcome.reason)
       && 'requested' in outcome && typeof outcome.requested === 'number' && Number.isSafeInteger(outcome.requested) && outcome.requested > 0
