@@ -1,19 +1,21 @@
-name: PHOENIX Hearth candidate catalog repair
+name: PHOENIX Hearth isolated lint validation
 on:
   push:
     branches: ['fix/hearth-desktop-continuity']
     paths: ['.github/workflows/phoenix-hearth-catalog-repair.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: phoenix-hearth-catalog-repair
+  group: phoenix-hearth-lint-validation
   cancel-in-progress: false
 jobs:
-  generate:
+  validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 65
     env:
       DSH_TELEMETRY_DISABLED: '1'
+      DSH_OXLINT_THREADS: '2'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -25,27 +27,67 @@ jobs:
           node-version: '24'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Generate and verify official metadata
+      - uses: actions/download-artifact@v4
+        with:
+          name: hearth-lint-review
+          run-id: 49009497134
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/hearth-lint-input
+      - name: Apply the reviewed exact Oxlint patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          patch="$RUNNER_TEMP/hearth-lint-input/lint.patch"
+          printf '%s  %s\n' 'c227026c02bb7f58dbfd5c0f62d41cd246f7f3b5e704e8d264bfddad5ef98a11' "$patch" | sha256sum -c -
+          # This file already has a more complete manual correction on the candidate.
+          git apply --check --exclude=packages/llm/llm-pi-ai/src/context.ts "$patch"
+          git apply --index --exclude=packages/llm/llm-pi-ai/src/context.ts "$patch"
+          python3 - <<'PY'
+          import subprocess, re
+          rows = subprocess.check_output(['git','diff','--cached','--name-status']).decode().splitlines()
+          for row in rows:
+              status, path = row.split('\t', 1)
+              if status != 'M' or not re.fullmatch(r'(apps|packages|examples|scripts)/[^\n]+\.tsx?', path):
+                  raise RuntimeError('Unexpected lint patch change: '+row)
+          diff = subprocess.check_output(['git','diff','--cached','--unified=0']).decode()
+          for line in diff.splitlines():
+              if line.startswith('+') and not line.startswith('+++') and re.search(r'@ts-(?:ignore|nocheck)|(?:eslint|oxlint)-disable|\.(?:skip|todo)\(', line):
+                  raise RuntimeError('Unexpected suppression: '+line)
+          PY
+          git diff --cached --check
+      - name: Verify TypeScript and local regression behavior
+        run: |
+          pnpm run typecheck
+          pnpm run build:lib:host
+          pnpm exec vitest run packages/llm/llm-pi-ai/tests/context.spec.ts packages/llm/llm-pi-ai/tests/adapter.spec.ts packages/host/plugin-inventory/tests/local-model-proxy-metadata.spec.ts packages/core/tools/tests/lazy-mcp.spec.ts
+      - name: Regenerate catalogs against the actual repaired source
         shell: bash
         run: |
           set -euo pipefail
           for task in doc-graphs cordis-catalog client-catalog tool-catalog config-catalog persistence-catalog; do
             pnpm run "gen-$task"
           done
-          for task in doc-graphs cordis-catalog client-catalog tool-catalog config-catalog persistence-catalog; do
+          for task in doc-graphs cordis-catalog client-catalog tool-catalog config-catalog persistence-catalog type-equiv doc-budgets; do
             pnpm run "verify-$task"
           done
-          git diff --check
-          mkdir -p "$RUNNER_TEMP/hearth-repair"
-          git diff --binary > "$RUNNER_TEMP/hearth-repair/catalogs.patch"
-          git diff --stat
+      - name: Record remaining lint failures without weakening the required check
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/hearth-lint-output"
+          status=0
+          pnpm run lint:contracts-ready > "$RUNNER_TEMP/hearth-lint-output/remaining.log" 2>&1 || status=$?
+          printf '%s\n' "$status" > "$RUNNER_TEMP/hearth-lint-output/lint-status.txt"
+          git diff HEAD --check
+          git diff HEAD --binary > "$RUNNER_TEMP/hearth-lint-output/validated.patch"
+          git diff HEAD --stat
       - uses: actions/upload-artifact@v4
         with:
-          name: hearth-catalogs
-          path: ${{ runner.temp }}/hearth-repair/catalogs.patch
+          name: hearth-lint-validated
+          path: ${{ runner.temp }}/hearth-lint-output
           if-no-files-found: error
-  publish-generated:
-    needs: generate
+  stage:
+    needs: validate
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -56,72 +98,32 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: hearth-catalogs
-          path: ${{ runner.temp }}/hearth-repair
-      - name: Publish only validated generated files to the exact candidate
+          name: hearth-lint-validated
+          path: ${{ runner.temp }}/hearth-lint-output
+      - name: Publish only to an isolated repair branch
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           START: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ref=refs/heads/fix/hearth-desktop-continuity
-          test "$GITHUB_REF" = "$ref"
+          test "$GITHUB_REF" = refs/heads/fix/hearth-desktop-continuity
           test "$(git rev-parse HEAD)" = "$START"
-          test "$(git ls-remote origin "$ref" | cut -f1)" = "$START"
-          patch="$RUNNER_TEMP/hearth-repair/catalogs.patch"
-          if [ ! -s "$patch" ]; then exit 0; fi
+          patch="$RUNNER_TEMP/hearth-lint-output/validated.patch"
           git apply --check "$patch"
           git apply --index "$patch"
           python3 - <<'PY'
-          import subprocess
-          allowed = {
-            'docs/event-producer-consumer.md', 'docs/subsystems/core.md',
-            'docs/subsystems/core.zh.md', 'docs/subsystems/core.i18n.yaml',
-            'docs/tool-catalog.md', 'docs/config-catalog.md',
-            'docs/persistence-catalog.md', 'packages/extensions/tool-cordis/src/api-catalog.ts',
-            'packages/extensions/cordis-client-runner/src/client/slot-catalog.ts',
-          }
-          rows = subprocess.check_output(['git','diff','--cached','--name-status']).decode().splitlines()
-          for row in rows:
-              status, path = row.split('\t', 1)
-              if status != 'M' or path not in allowed:
-                  raise RuntimeError('Unexpected generated change: '+row)
+          import subprocess, re
+          docs = {'docs/event-producer-consumer.md','docs/subsystems/core.md','docs/subsystems/core.zh.md','docs/subsystems/core.i18n.yaml','docs/tool-catalog.md','docs/config-catalog.md','docs/persistence-catalog.md'}
+          for row in subprocess.check_output(['git','diff','--cached','--name-status']).decode().splitlines():
+              status,path=row.split('\t',1)
+              if status!='M' or not (path in docs or re.fullmatch(r'(apps|packages|examples|scripts)/[^\n]+\.tsx?',path)):
+                  raise RuntimeError('Unexpected staging change: '+row)
           PY
           git diff --cached --check
-          git -c core.hooksPath=/dev/null -c user.name='PHOENIX CI' -c user.email='ci@example.invalid' commit -m 'fix(ci): regenerate verified Hearth candidate catalogs'
+          git -c core.hooksPath=/dev/null -c user.name='PHOENIX CI' -c user.email='ci@example.invalid' commit -m 'fix(ci): validated mechanical lint repairs and regenerated metadata'
+          ref="refs/heads/ci-repair/hearth-lint-${START}"
           auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "HEAD:$ref"
-  lint-candidate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      DSH_TELEMETRY_DISABLED: '1'
-      DSH_OXLINT_THREADS: '2'
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Collect safe automatic lint fixes for review
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/hearth-lint"
-          status=0
-          pnpm run lint:fix > "$RUNNER_TEMP/hearth-lint/autofix.log" 2>&1 || status=$?
-          printf '%s\n' "$status" > "$RUNNER_TEMP/hearth-lint/autofix-status.txt"
-          git diff --binary > "$RUNNER_TEMP/hearth-lint/lint.patch"
-          git diff --stat
-          pnpm run lint:contracts-ready > "$RUNNER_TEMP/hearth-lint/remaining.log" 2>&1
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: hearth-lint-review
-          path: ${{ runner.temp }}/hearth-lint
+          printf 'Validated repair: %s\nCandidate parent: %s\nRemaining lint exit: %s\n' "$(git rev-parse HEAD)" "$START" "$(cat "$RUNNER_TEMP/hearth-lint-output/lint-status.txt")" >> "$GITHUB_STEP_SUMMARY"
