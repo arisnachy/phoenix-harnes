@@ -638,6 +638,25 @@ describe('PHOENIX Local capability-aware discovery', () => {
     expect(executed).toMatchObject({ isError: false, value: 'ran:spreadsheet_edit' })
   })
 
+  it.each([
+    ['Explica en una sola frase cómo organizar archivos por fecha y proyecto.', false],
+    ['How do I organize files into folders?', false],
+    ['Busca los archivos de mi carpeta Descargas', true],
+    ['List files in this directory', true],
+  ] as const)('keeps file discovery available without seeding a disk search for advice: %s', async (request, seed) => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    ctx.tools.register(tool('glob'))
+    try {
+      const assembly = await ctx.systemPrompt.assemble(
+        { scope: agent, incomingUserText: request } as Parameters<typeof ctx.systemPrompt.assemble>[0],
+      )
+      const names = assembly.tools.map(item => item.name)
+      expect(names).toContain('tool_search')
+      expect(names.includes('glob')).toBe(seed)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it.each(['navega a diariolibre y dime las noticias mas relevantes con un pqequeno resumen',
     'visita BBC y resume las noticias', 'open https://example.com and summarize the website',
     'consulta el periódico local y dame las noticias'])('offers general web reading tools without executing them: %s', async (request) => {
@@ -765,7 +784,10 @@ describe('PHOENIX Local public-navigation focus', () => {
         .filter(item => item.role === 'user')
         .flatMap(item => item.content)
         .flatMap(block => block.type === 'text' ? [block.text] : [])
-      expect(userTexts).toEqual(['Hola'])
+      // Local greetings retain human history and the clock. The browser
+      // receipt and resolved URL must never be attributed to the human.
+      expect(userTexts).toEqual([request, 'Current time: 12:00 PM', 'Hola'])
+      expect(userTexts?.join('\n')).not.toContain(requestedUrl)
       expect(JSON.stringify(agent.session.deriveMessages())).toContain(request)
     } finally {
       await ctx.fiber.dispose()
