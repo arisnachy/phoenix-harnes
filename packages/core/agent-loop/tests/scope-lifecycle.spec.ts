@@ -1336,8 +1336,8 @@ describe('local capability prompt hydration', () => {
     const original = structuredClone(a)
     const prefix = 'Stable identity\n\nRequire approval\n\nStable authored persona\n\n'
     const boundary = renderResidentLocalPrompt({ ...a, sections: [] })
-    expect(renderResidentLocalPrompt(a)).toBe(boundary + prefix + 'Task A\n\nCurrent read guidance')
-    expect(renderResidentLocalPrompt(b)).toBe(boundary + prefix + 'Task B\n\nCurrent read guidance')
+    expect(renderResidentLocalPrompt(a)).toBe(boundary + prefix + 'Current read guidance\n\nTask A')
+    expect(renderResidentLocalPrompt(b)).toBe(boundary + prefix + 'Current read guidance\n\nTask B')
     expect(renderResidentLocalPrompt(assembly('Task B', 'Deny external writes')))
       .toContain('Deny external writes')
     expect(renderResidentLocalPrompt(assembly('Task B', 'Deny external writes')))
@@ -1375,6 +1375,33 @@ describe('local capability prompt hydration', () => {
     expect(b).not.toContain('Use English.')
     expect(b.endsWith('Complete authorized SDK.')).toBe(true)
     expect(next).toEqual(original)
+  })
+
+  it('keeps stable policy and long capability text ahead of changing live navigation and discovered workflow', () => {
+    const build = (url: string, guide: string) => ({
+      sections: [
+        { name: 'harness:identity', text: 'Stable identity' },
+        { name: 'tools:local-web-read-next', text: 'Read ' + url },
+        { name: 'tool:cordis', text: guide },
+        { name: 'tool:read', text: 'Complete reading policy' },
+        { name: 'custom:policy', text: 'Current approval rules' },
+        { name: 'tools:sdk', text: 'Authorized SDK' },
+      ],
+      contexts: [], variables: {}, tools: [],
+    })
+    const first = build('https://example.org/a', 'Entry guide')
+    const next = build('https://example.org/b', 'Full discovered guide')
+    const original = structuredClone(next)
+    const stable = 'Stable identity\n\nCurrent approval rules\n\nComplete reading policy'
+    for (const assembly of [first, next]) {
+      const rendered = renderResidentLocalPrompt(assembly)
+      expect(rendered).toContain(stable)
+      expect(rendered.indexOf(stable)).toBeLessThan(rendered.indexOf('Read https://'))
+      for (const section of assembly.sections) expect(rendered).toContain(section.text)
+      expect(rendered.endsWith('Authorized SDK')).toBe(true)
+    }
+    expect(next).toEqual(original)
+    expect(renderResidentLocalPrompt(next)).not.toContain('https://example.org/a')
   })
 
   it('does not rewrite evidence or capability instructions based on resident memory', () => {
