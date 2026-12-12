@@ -9,7 +9,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { startDesktopHearth } from './phoenix-desktop-hearth.mjs'
+import { startDesktopHearth, stopDesktopHearth } from './phoenix-desktop-hearth.mjs'
 import { retireIntegratedWorkspaces } from './phoenix-retire-integrated-workspaces.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import {
@@ -2003,7 +2003,7 @@ async function waitForHostPortRelease(port, timeoutMs = HOST_PORT_RELEASE_WAIT_M
   return false
 }
 
-function startHost() {
+async function startHost() {
   // The installed stable runtime can outlive its update source checkout.
   // Start the optional Sports sources installer without blocking model startup.
   // Prepared runtime directories contain only the built app on some
@@ -2032,7 +2032,7 @@ function startHost() {
     windowsHide: hideRuntimeWindows,
     env: {
       ...hydratePhoenixEnvironment(process.env),
-      ...startDesktopHearth(root),
+      ...await startDesktopHearth(runtimeRoot),
       PHOENIX_RUNTIME_ROOT: runtimeRoot,
       PHOENIX_INSTALL_ROOT: root,
       PHOENIX_UPDATE_SUPERVISED: '1',
@@ -2593,7 +2593,7 @@ while (true) {
   if (watcherSupervisor === undefined) watcherSupervisor = superviseWatcher()
   const startedAt = Date.now()
   const hostRuntimeRoot = runtimeRoot
-  const host = startHost()
+  const host = await startHost()
   reportSupervisorHeartbeat(host, hostRuntimeRoot)
   // Forward the real Host console as usual, but retain a bounded stderr tail
   // so an early crash can display the actual exception/stack in the updater.
@@ -2925,6 +2925,8 @@ while (true) {
 }
 
 await stopWatcherSupervisor()
+try { await stopDesktopHearth() }
+catch (error) { console.error('[PHOENIX Hearth] Worker retirement failed: ' + String(error)) }
 // After the Host and watcher have exited, Windows finally releases many
 // runtime DLL/cwd handles that caused EBUSY during live sweeps. Re-run the
 // ownership-aware janitor here to release storage for the next boot/update.

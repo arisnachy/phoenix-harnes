@@ -39,7 +39,46 @@ export function recoverDesktopOwner(lock, config, probe = pid => process.kill(pi
 }
 
 let child
-export function startDesktopHearth(installRoot) {
+let childRoot
+
+/** Retire only the subprocess this supervisor owns. Disconnect lets the
+ * snapshot worker abort native inference and release its private AOT lock.
+ * Do not delete the saved cognitive state or kill a foreign PID.
+ */
+export async function retireDesktopWorker(owned, timeoutMs = 30_000) {
+  if (!owned) return
+  if (owned.exitCode !== null || owned.signalCode !== null) return
+  await new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer)
+      owned.off('exit', onExit)
+      owned.off('error', onError)
+    }
+    const onExit = () => { cleanup(); resolve() }
+    const onError = error => { cleanup(); reject(error) }
+    const timer = setTimeout(() => {
+      cleanup()
+      reject(new Error('Could not confirm prior Hearth worker retired'))
+    }, timeoutMs)
+    owned.once('exit', onExit)
+    owned.once('error', onError)
+    try {
+      if (owned.connected) owned.disconnect()
+    } catch (error) {
+      onError(error)
+    }
+  })
+}
+
+export function stopDesktopHearth() {
+  return retireDesktopWorker(child)
+}
+
+/** Launch the worker from the same verified runtime as the desktop Host,
+ * not the durable checkout that may intentionally be several releases old.
+ */
+export async function startDesktopHearth(installRoot) {
+  if (child && childRoot !== installRoot) await stopDesktopHearth()
   if (process.platform !== 'win32' || !process.env.LOCALAPPDATA || process.env.PHOENIX_LOCAL_HEARTH_CONFIG
     || process.env.PHOENIX_LOCAL_CAPTURE_DIR || process.env.PHOENIX_DESKTOP_HEARTH === '0') return {}
   const models = join(homedir(), '.phoenix', 'local-models')
@@ -59,15 +98,23 @@ export function startDesktopHearth(installRoot) {
     const lock = join(root, 'aot-private', 'aot.lock')
     if (!child) recoverDesktopOwner(lock, config)
     if (!child && !existsSync(lock) && !existsSync(config)) {
+      childRoot = installRoot
       child = fork(script, [exe, id, b, root, context, kv, batch, micro, threads, gpu, a].map(String), {
         windowsHide: true, execArgv: [], stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         env: { ...process.env, PHOENIX_COGNITIVE_AOT: '1', PHOENIX_COGNITIVE_LIVE: '1',
-          PHOENIX_COGNITIVE_COMPILE: '0' },
+          PHOENIX_COGNITIVE_COMPILE: '0', PHOENIX_HEARTH_SUPERVISED: '1' },
       })
       child.stdout.on('data', data => console.info('[PHOENIX Hearth]', data.toString().trim()))
       child.stderr.on('data', () => console.warn('[PHOENIX Hearth] Native preparation reported an error'))
-      child.once('error', () => console.warn('[PHOENIX Hearth] Could not start native preparation'))
-      child.once('exit', () => { child = undefined })
+      const owned = child
+      const clearOwned = () => {
+        if (child === owned) { child = undefined; childRoot = undefined }
+      }
+      child.once('error', () => {
+        console.warn('[PHOENIX Hearth] Could not start native preparation')
+        if (!owned.pid) clearOwned()
+      })
+      child.once('exit', clearOwned)
       child.unref()
       child.channel?.unref()
       child.stdout.unref?.()
