@@ -89,6 +89,13 @@ test('build once, restart, and reuse across invocations without another prefill'
     assert.equal(ready, true)
     assert.equal(resumed.hit, true)
     assert.equal(resumed.measured, null)
+    await preparePersistentPrefix({ ...deps, desktopOnDemand: true,
+      call: async () => assert.fail('must not load the base before selecting the latest turn'),
+      serve: async state => {
+        assert.equal(state.baseBytes, 17)
+        assert.deepEqual(state.prefix, prefix)
+      },
+    })
     await writeFile(join(dir, 'aot-' + first.cacheId + '.bin'), 'corrupt-native-state')
     await assert.rejects(preparePersistentPrefix(deps), /integrity mismatch/)
     assert.equal(prefills, 1)

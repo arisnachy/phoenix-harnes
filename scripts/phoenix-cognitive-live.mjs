@@ -108,7 +108,7 @@ async function body(req) {
 /** Serve actual chat requests only after native cache qualification.
  * The bridge holds the private AOT lock for its entire lifetime.
  */
-export async function servePersistentPrefix({ server, prefix, filename, nSaved, runtimeIdentity, onDemand = false,
+export async function servePersistentPrefix({ server, prefix, filename, nSaved, baseBytes, runtimeIdentity, onDemand = false,
   context, modelTag, root, template, call, nativeKey, signal, log }) {
   if (typeof modelTag !== 'string' || !modelTag || !positive(context)
     || (onDemand ? !runtimeIdentity || nSaved !== 0 || prefix.length !== 0 : !positive(nSaved) || nSaved < prefix.length - 1)) throw new Error('Missing qualified live identity')
@@ -193,7 +193,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       if (!Array.isArray(slots) || slots.length !== 1 || slots[0]?.id !== 0 || slots[0]?.is_processing !== false) {
         failure(res, 409, 'Native slot is not verified idle', 'hearth_native_busy'); return
       }
-      const candidates = continuation ? [] : [{ filename, nSaved, prefix }, ...turns.entries]
+      const candidates = continuation ? [] : [{ filename, nSaved, prefix, bytes: baseBytes }, ...turns.entries]
       // Only the native runtime may match the generated suffix. Never infer
       // token IDs from decoded text or restore partial recurrent state as exact.
       if (resident) {
@@ -220,7 +220,8 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       } else if (selected.common > 0) {
         try {
           const restored = await call(server, '/slots/0?action=restore', { filename: selected.filename }, requestSignal)
-          if (restored?.n_restored !== selected.nSaved || !positive(restored.n_read)) {
+          if (restored?.n_restored !== selected.nSaved || !positive(restored.n_read)
+            || (selected.bytes !== undefined && restored.n_read !== selected.bytes)) {
             throw new Error('Incomplete native restore')
           }
           restoredTokens = restored.n_restored

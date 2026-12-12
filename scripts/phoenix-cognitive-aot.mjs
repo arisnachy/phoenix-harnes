@@ -200,6 +200,13 @@ export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start,
         || persistentPrefixId(runtimeIdentity, check.slice(0, prefix.length)) !== id
         || await hashFile(pending) !== state.sha256) throw new Error('AOT restart identity mismatch')
     }
+    // The live gateway verifies and restores the most recent compatible
+    // turn. Keep the qualified base as a fallback, avoiding two slot loads.
+    if (hit && desktopOnDemand && serve) {
+      await serve({ server, prefix, filename: bin, nSaved: state.nSaved, baseBytes: state.bytes })
+      return { phase: 'desktop-stopped', cacheId: id, hit, prefixTokens: prefix.length,
+        snapshotBytes: state.bytes, restoreWallMs: 0, measured: null, reuseVerified: false }
+    }
     const restoreStart = performance.now()
     const restored = await call(server, '/slots/0?action=restore', { filename })
     const restoreWallMs = performance.now() - restoreStart
