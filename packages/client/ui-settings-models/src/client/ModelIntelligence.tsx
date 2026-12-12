@@ -55,6 +55,7 @@ export function ModelIntelligenceSummary({ evidence, target, hardware, t }: {
   const fit = modelHardwareFit(evidence, hardware)
   return <span className={styles['intelSummary']} data-recommendation={recommendation}>
     <span>{t('intelNative')}: {evidence.native?.toLocaleString() ?? t('studioUnknown')}{evidence.contextSource === 'publisher' ? ' (' + t('intelPublisher') + ')' : ''}</span>
+    <span>{t('studioArchitecture')}: {evidence.architectures?.map(value => value === 'moe' ? 'MoE' : value === 'dense' ? t('studioArchitectureDense') : value === 'hybrid' ? t('intelHybrid') : t('intelTernary')).join(' · ') || t('studioArchitectureUnknown')}</span>
     {evidence.operational !== undefined && <span>{t('studioAllocated')}: {evidence.operational.toLocaleString()}</span>}
     {evidence.resident !== undefined && <span>{t('hardwareResident')}: {evidence.resident.toLocaleString()}</span>}
     <span>{t(evidence.tools === true ? 'intelToolsReported' : 'intelToolsUnknown')} · {t(fit === 'estimated' ? 'intelRamEstimated' : fit === 'pressure' ? 'intelRamPressure' : 'intelHardwareUnknown')}</span>
