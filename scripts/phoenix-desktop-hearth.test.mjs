@@ -1,9 +1,10 @@
 import { test } from 'node:test'
+import { EventEmitter } from 'node:events'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { recoverDesktopOwner, desktopPlan } from './phoenix-desktop-hearth.mjs'
+import { recoverDesktopOwner, desktopPlan, retireDesktopWorker } from './phoenix-desktop-hearth.mjs'
 
 test('desktop native cache follows the active model and measured hardware capacity', () => {
   const id = 'ollama:bonsai-2:4b'
@@ -29,4 +30,23 @@ test('Windows tree termination leaves a stale owner but never replaces a live on
     recoverDesktopOwner(lock, config, () => { throw Object.assign(new Error(), { code: 'ESRCH' }) })
     assert.ok(!existsSync(config) && !existsSync(lock))
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('owned worker shutdown disconnects and waits for native cleanup before replacement', async () => {
+  const worker = new EventEmitter()
+  Object.assign(worker, { exitCode: null, signalCode: null, connected: true })
+  let disconnected = false
+  worker.disconnect = () => { disconnected = true; worker.connected = false }
+  let retired = false
+  const done = retireDesktopWorker(worker, 1000).then(() => { retired = true })
+  assert.equal(disconnected, true)
+  await Promise.resolve()
+  assert.equal(retired, false)
+  worker.exitCode = 0
+  worker.emit('exit', 0, null)
+  await done
+  assert.equal(retired, true)
+  const stuck = new EventEmitter()
+  Object.assign(stuck, { exitCode: null, signalCode: null, connected: true, disconnect() {} })
+  await assert.rejects(retireDesktopWorker(stuck, 5), /Could not confirm/)
 })
