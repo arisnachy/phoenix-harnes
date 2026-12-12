@@ -45,8 +45,7 @@ let childRoot
  * snapshot worker abort native inference and release its private AOT lock.
  * Do not delete the saved cognitive state or kill a foreign PID.
  */
-export async function stopDesktopHearth() {
-  const owned = child
+export async function retireDesktopWorker(owned, timeoutMs = 30_000) {
   if (!owned) return
   if (owned.exitCode !== null || owned.signalCode !== null) return
   await new Promise((resolve, reject) => {
@@ -60,7 +59,7 @@ export async function stopDesktopHearth() {
     const timer = setTimeout(() => {
       cleanup()
       reject(new Error('Could not confirm prior Hearth worker retired'))
-    }, 30_000)
+    }, timeoutMs)
     owned.once('exit', onExit)
     owned.once('error', onError)
     try {
@@ -69,6 +68,10 @@ export async function stopDesktopHearth() {
       onError(error)
     }
   })
+}
+
+export function stopDesktopHearth() {
+  return retireDesktopWorker(child)
 }
 
 /** Launch the worker from the same verified runtime as the desktop Host,
@@ -103,11 +106,15 @@ export async function startDesktopHearth(installRoot) {
       })
       child.stdout.on('data', data => console.info('[PHOENIX Hearth]', data.toString().trim()))
       child.stderr.on('data', () => console.warn('[PHOENIX Hearth] Native preparation reported an error'))
-      child.once('error', () => console.warn('[PHOENIX Hearth] Could not start native preparation'))
       const owned = child
-      child.once('exit', () => {
+      const clearOwned = () => {
         if (child === owned) { child = undefined; childRoot = undefined }
+      }
+      child.once('error', () => {
+        console.warn('[PHOENIX Hearth] Could not start native preparation')
+        if (!owned.pid) clearOwned()
       })
+      child.once('exit', clearOwned)
       child.unref()
       child.channel?.unref()
       child.stdout.unref?.()
