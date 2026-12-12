@@ -43,5 +43,6 @@ describe('PHOENIX capability operating protocol', () => {
     expect(CAPABILITY_OPERATING_PROTOCOL).toContain('Batch independent read-only operations')
     expect(CAPABILITY_OPERATING_PROTOCOL).toContain('One primary agent is the default')
     expect(CAPABILITY_OPERATING_PROTOCOL).toContain('Do not promise future work unless it has actually been scheduled')
+    expect(CAPABILITY_OPERATING_PROTOCOL.length).toBeLessThan(5500)
   })
 })

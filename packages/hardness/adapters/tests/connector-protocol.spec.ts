@@ -42,5 +42,6 @@ describe('PHOENIX connector operating protocol', () => {
     expect(CONNECTOR_OPERATING_PROTOCOL).toContain('do not enumerate hundreds of connector schemas')
     expect(CONNECTOR_OPERATING_PROTOCOL).toContain('Do not browse unrelated private data')
     expect(CONNECTOR_OPERATING_PROTOCOL).toContain('A connector provides access to an external system; a durable PHOENIX task/scheduler decides when')
+    expect(CONNECTOR_OPERATING_PROTOCOL.length).toBeLessThan(5000)
   })
 })

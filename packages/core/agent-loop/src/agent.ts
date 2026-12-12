@@ -77,10 +77,15 @@ function hasFocusedPublicNavigation(assembly: PromptAssembly): boolean {
  * @returns Complete rendered text in cache-friendly local order.
  */
 export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
-  const dynamic = new Set([
+  const capabilities = new Set(LOCAL_DYNAMIC_GUIDANCE)
+  // Task directives, live environment identifiers and discovered schemas
+  // belong after long-lived capability guidance. Re-render them every time;
+  // never freeze permissions or use stale session values to gain a cache hit.
+  const volatile = new Set([
+    'harness:source', 'team:policy', 'team:language-lock',
     'agent-loop:first-pass-quality', 'tools:local-public-navigation',
-    'phoenix:local-capability-overview', 'tools:sdk',
-    ...LOCAL_DYNAMIC_GUIDANCE,
+    'tools:local-web-read-next', 'phoenix:local-capability-overview',
+    'tool:cordis', 'tools:sdk',
   ])
   // Keep the persisted human-presence contract intact and ahead of optional
   // operating guidance, including discovery-based sessions. The identity is
@@ -89,10 +94,9 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
   // These registry sections contain live checkout or team/session identity.
   // Keep them behind the other guidance, even if a new session changes an
   // early UUID. Never reuse their old values or strip their policy text.
-  const volatile = new Set(['harness:source', 'team:policy', 'team:language-lock'])
-  const stable = assembly.sections.filter(section => !dynamic.has(section.name) && !volatile.has(section.name)
+  const stable = assembly.sections.filter(section => !capabilities.has(section.name) && !volatile.has(section.name)
     && section.name !== 'user-profile:assistant-identity')
-  const tail = assembly.sections.filter(section => dynamic.has(section.name) && !volatile.has(section.name))
+  const tail = assembly.sections.filter(section => capabilities.has(section.name) && !volatile.has(section.name))
   const environment = assembly.sections.filter(section => volatile.has(section.name))
   return LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({ ...assembly,
     sections: [...identity, ...stable, ...tail, ...environment] })

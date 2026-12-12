@@ -10,6 +10,7 @@ on:
       - 'scripts/phoenix-cognitive-authored-variants*.mjs'
       - 'scripts/phoenix-cognitive-compiler*.mjs'
       - 'scripts/phoenix-local-artifact*.mjs'
+      - 'scripts/phoenix-prompt-size*.mjs'
       - '.github/workflows/phoenix-cognitive-snapshot.yml'
   push:
     branches: [main, stable]
@@ -20,6 +21,7 @@ on:
       - 'scripts/phoenix-cognitive-authored-variants*.mjs'
       - 'scripts/phoenix-cognitive-compiler*.mjs'
       - 'scripts/phoenix-local-artifact*.mjs'
+      - 'scripts/phoenix-prompt-size*.mjs'
       - '.github/workflows/phoenix-cognitive-snapshot.yml'
 
 permissions:
@@ -39,4 +41,5 @@ jobs:
       - run: node --check scripts/phoenix-cognitive-snapshot.mjs
       - run: node --check scripts/phoenix-local-artifact.mjs
       - run: node --check scripts/phoenix-cognitive-aot.mjs
+      - run: node --test scripts/phoenix-prompt-size.test.mjs
       - run: node --test scripts/phoenix-cognitive-snapshot.test.mjs scripts/phoenix-local-artifact.test.mjs scripts/phoenix-cognitive-aot.test.mjs scripts/phoenix-cognitive-authored-variants.test.mjs scripts/phoenix-cognitive-live.test.mjs

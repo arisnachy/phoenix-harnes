@@ -20,7 +20,7 @@ import {
   presentDefineCall, presentInspectListCall, presentInspectQueryCall, presentInspectSelfCall, presentRunCall,
   presentStopCall, presentUndefineCall,
 } from './present.ts'
-import { CORDIS_SYSTEM_PROMPT } from './prompt.ts'
+import { CORDIS_SYSTEM_PROMPT, projectCordisGuidance } from './prompt.ts'
 import { registerSelfToolLibrary } from './self-tool-library.ts'
 import { hostInspectProviders } from './providers.ts'
 
@@ -91,6 +91,21 @@ function requireAgent(exec: ToolExecution): Agent {
 /** Register the Cordis tools and explicit `@pluginId` context injection. */
 export function apply(ctx: Context): void {
   ctx.systemPrompt.section({ name: 'tool:cordis', order: 115, text: CORDIS_SYSTEM_PROMPT })
+  // Work from the final scoped assembly, not user keywords or an assumed
+  // catalog. A complete scoped override remains authoritative.
+  ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+    const assembled = await next()
+    if (context.requestProvider !== 'phoenix-local' || context.scope === undefined
+      || !assembled.tools.some(tool => tool.name === 'tool_search')) return assembled
+    const names = assembled.tools.map(tool => tool.name)
+    const inspectAvailable = ctx.tools.get('cordis_inspect_list', context.scope) !== undefined
+    const sections = assembled.sections.map(section => {
+      if (section.name !== 'tool:cordis') return section
+      const text = projectCordisGuidance(section.text, context.requestProvider, names, inspectAvailable)
+      return text === section.text ? section : { ...section, text }
+    })
+    return { ...assembled, sections }
+  })
   registerSelfToolLibrary(ctx)
   ctx.effect(() => shareHostInspectProviders(ctx), 'tool-cordis: shared Host inspect providers')
 
@@ -101,14 +116,14 @@ export function apply(ctx: Context): void {
       + 'manifests synchronized from the Client. Each entry includes its platform, purpose, read-only methods, and '
       + 'input/output schemas. Call this Tool before creating or modifying a Package, then select the provider and '
       + 'method for cordis_inspect_query from its result. Do not guess names or treat an Inspect method as a business '
-      + 'Service that Plugin code can call.',
+      + 'Service that Plugin code can call. Also returns the complete Cordis workflow guide; read it before creation or repair.',
     parameters: {},
     output: {
       schema: { type: 'json' },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
     },
     execute(_args, _exec): Promise<JsonValue> {
-      return Promise.resolve({ providers: ctx.cordisInspect.list() } as unknown as JsonValue)
+      return Promise.resolve({ providers: ctx.cordisInspect.list(), workflowGuide: CORDIS_SYSTEM_PROMPT } as unknown as JsonValue)
     },
     presentCall: presentInspectListCall,
   }))
