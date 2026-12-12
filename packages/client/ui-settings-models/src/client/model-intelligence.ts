@@ -40,14 +40,15 @@ const candidate = (name: string, native: number, tools: boolean, weightsBytes: n
 // Published context/weights: official Ollama model cards, reviewed 2026-12-11.
 // Weights are approximate download sizes, NOT required runtime RAM or throughput.
 export const publishedModels: readonly PublishedModel[] = [
-  candidate('bonsai-2:2b', 262144, true, 911_000_000, ['hybrid', 'ternary']),
+  candidate('bonsai-2:2b', 262144, true, 911_000_000, ['ternary']),
   candidate('bonsai-2:4b', 262144, true, 1_600_000_000, ['hybrid', 'ternary']),
-  candidate('bonsai-2:9b', 262144, true, 3_200_000_000, ['hybrid', 'ternary']),
+  candidate('bonsai-2:9b', 262144, true, 3_200_000_000, ['ternary']),
   candidate('qwen3.5:2b', 262144, true, 3_100_000_000, ['dense', 'hybrid']),
   candidate('qwen3.5:4b', 262144, true, 4_000_000_000, ['dense', 'hybrid']),
   candidate('qwen3.5:9b', 262144, true, 7_600_000_000, ['dense', 'hybrid']),
   candidate('gemma4:e2b', 131072, true, 7_500_000_000),
   candidate('gemma4:e4b', 131072, true, 9_500_000_000),
+  candidate('gemma4:26b', 262144, true, 19_000_000_000, ['moe']),
 ]
 const ternary17: ModelEvidence = {
   native: 32768, architectures: ['ternary'], contextSource: 'publisher',
@@ -95,7 +96,7 @@ export function modelHardwareFit(evidence: ModelEvidence, hardware: HardwareInve
   if (!valid(evidence.estimatedRamBytes)) return 'unknown'
   return evidence.estimatedRamBytes <= capacity ? 'estimated' : 'pressure'
 }
-export type Recommendation = 'nativeShort' | 'workingShort' | 'memoryPressure' | 'candidate' | 'review'
+export type Recommendation = 'nativeShort' | 'workingShort' | 'memoryPressure' | 'candidate' | 'publishedCandidate' | 'review'
 /** Advisory recommendation, never a claim of benchmarked reasoning or Hearth support. */
 export function modelRecommendation(evidence: ModelEvidence, target: number, hardware: HardwareInventorySnapshot | undefined): Recommendation {
   if (valid(evidence.native) && evidence.native < target) return 'nativeShort'
@@ -104,6 +105,7 @@ export function modelRecommendation(evidence: ModelEvidence, target: number, har
   if (fit === 'pressure') return 'memoryPressure'
   if (valid(evidence.native) && evidence.native >= target && evidence.tools === true && fit === 'estimated'
     && valid(evidence.operational) && evidence.operational >= target) return 'candidate'
+  if (valid(evidence.native) && evidence.native >= target && evidence.tools === true) return 'publishedCandidate'
   return 'review'
 }
 export function matchesModelFilters(evidence: ModelEvidence, filters: ModelFilters, hardware: HardwareInventorySnapshot | undefined): boolean {
