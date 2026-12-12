@@ -11,7 +11,7 @@ import type {
 } from '@phoenix-ai/dsh-attachment'
 import { CallId, createMessage, createUserMessage, OFFLOADED_IMAGE_TEXT } from '@phoenix-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, Message } from '@phoenix-ai/dsh-llm'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalRecoveryContext, minimumPhoenixLocalWorkingContext, recoverPhoenixLocalVirtualHistory, toPiContext } from '../src/context.ts'
+import { measurePhoenixLocalTextTurn, estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalRecoveryContext, minimumPhoenixLocalWorkingContext, recoverPhoenixLocalVirtualHistory, toPiContext } from '../src/context.ts'
 import { toPiAssistant } from '../src/replay.ts'
 
 describe('local recovery window sizing', () => {
@@ -1017,6 +1017,11 @@ it('retains fitting runtime observations and tool catalogs even below 32K', () =
     source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt', form: 'snapshot', sections: [{ name: 'hardness:reality-context', text: observation }] } as never })
   const options: GenerateOptions = { ...request([task, snapshot]), provider: 'phoenix-local', model: 'phoenix-local',
     tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } }] }
+  const live = measurePhoenixLocalTextTurn(options, 77824, 512)
+  expect(JSON.stringify(live.options.messages[1]?.content)).toContain('phoenix_reality_now')
+  expect(live.options.messages[0]).toBe(task)
+  expect(live.options.tools).toBe(options.tools)
+  expect(measurePhoenixLocalTextTurn({ ...options, tools: [] }, 77824, 512).options.messages[1]).toBe(snapshot)
   const fit = fitPhoenixLocalTextTurn(options, 8192, 512)
   expect(fit.options).toBe(options)
   expect(fit.compacted).toBe(false)
@@ -1037,6 +1042,11 @@ it('projects the observed runtime and skill injection under actual context press
     source: { kind: 'skill-catalog', form: 'catalog', entries: Array.from({ length: 70 }, (_, i) => ({ name: 'skill-' + i, description: 'summary' })) } as never })
   const tools = ['tool_search', 'skill_search', 'web_search'].map(name => ({ name, description: 'Authorized capability', parameters: { type: 'object' } }))
   const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local', system: 'Keep the user intent and authorization.', messages: [task, snapshot, catalog], tools }
+  const progressive = measurePhoenixLocalTextTurn(options, 131_072, 2048)
+  expect(JSON.stringify(progressive.options.messages[1]?.content)).toContain('Approval-required actions')
+  expect(JSON.stringify(progressive.options.messages[2]?.content)).toContain('skill_search')
+  expect(progressive.options.tools).toBe(tools)
+  expect(progressive.options.system).toBe(options.system)
   const wide = fitPhoenixLocalTextTurn(options, 131_072, 2048)
   expect(wide.options).toBe(options)
   expect(wide.compacted).toBe(false)

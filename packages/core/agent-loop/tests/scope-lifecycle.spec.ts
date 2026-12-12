@@ -1320,6 +1320,15 @@ describe('local capability prompt hydration', () => {
     await loopFiber.dispose()
   })
 
+  it('moves only the current team address behind the complete social voice', () => {
+    const render = (id: string) => renderResidentLocalPrompt({ sections: [
+      { name: 'team:policy', text: 'Your Team role is lead; your Team name is lead; Team id is ' + id + '.\nYour social voice: warm' },
+      { name: 'tool:cordis', text: 'Full guide' },
+    ], contexts: [], variables: {}, tools: [] })
+    expect(render('one')).toContain('Your social voice: warm\n\nFull guide\n\nTeam id is one.')
+    expect(render('two')).toBe(render('one').replace('one.', 'two.'))
+  })
+
   it('keeps the active team language and clinical guidance after stable capabilities', () => {
     const text = renderResidentLocalPrompt({ sections: [
       { name: 'team:conversation', text: 'Spanish team' },

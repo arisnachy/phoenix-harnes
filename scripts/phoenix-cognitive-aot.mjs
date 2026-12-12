@@ -76,7 +76,7 @@ async function regularFile(path) {
  * in the existing qualification lab. Only this opt-in lab retains snapshots.
  */
 export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start, stop,
-  template, chat, input, nextInput, compaction, call, hashFile, verifyArtifacts, log, serve }) {
+  template, chat, input, nextInput, compaction, call, hashFile, verifyArtifacts, log, serve, desktopOnDemand = false }) {
   await mkdir(slotDir, { recursive: true, mode: 0o700 })
   const dirInfo = await lstat(slotDir)
   if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) throw new Error('Unsafe private AOT directory')
@@ -143,6 +143,13 @@ export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start,
     let prefillMs = null
     let saveMs = null
     let filename = bin
+    if (!hit && desktopOnDemand && serve) {
+      // Do not replay stale private conversations on a supervised cache miss.
+      // The live gateway can recover compatible turns or evaluate live input.
+      await verifyArtifacts()
+      await serve({ server, prefix: [], nSaved: 0, onDemand: true })
+      return { phase: 'desktop-stopped', hit: false, prefixTokens: 0, reuseVerified: false }
+    }
     if (hit) {
       await verifyArtifacts()
     } else {

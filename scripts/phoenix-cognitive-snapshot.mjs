@@ -340,6 +340,7 @@ async function main() {
       // change the selected live PHOENIX backend or execute captured tools.
       const { requestSha256: _requestSha256, ...runtimeIdentity } = identity
       const result = await preparePersistentPrefix({ slotDir, runtimeIdentity,
+        desktopOnDemand: live && process.env.PHOENIX_HEARTH_SUPERVISED === '1',
         start, stop, template, chat, input, nextInput, compaction,
         call: (server, route, payload) => api(server.port, key, route, payload, deadline()),
         hashFile: fileSha,

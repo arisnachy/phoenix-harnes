@@ -108,10 +108,10 @@ async function body(req) {
 /** Serve actual chat requests only after native cache qualification.
  * The bridge holds the private AOT lock for its entire lifetime.
  */
-export async function servePersistentPrefix({ server, prefix, filename, nSaved, runtimeIdentity,
+export async function servePersistentPrefix({ server, prefix, filename, nSaved, runtimeIdentity, onDemand = false,
   context, modelTag, root, template, call, nativeKey, signal, log }) {
   if (typeof modelTag !== 'string' || !modelTag || !positive(context)
-    || !positive(nSaved) || nSaved < prefix.length - 1) throw new Error('Missing qualified live identity')
+    || (onDemand ? !runtimeIdentity || nSaved !== 0 || prefix.length !== 0 : !positive(nSaved) || nSaved < prefix.length - 1)) throw new Error('Missing qualified live identity')
   const configPath = join(root, 'hearth-live.json')
   const dir = await lstat(root)
   if (!dir.isDirectory() || dir.isSymbolicLink()) throw new Error('Unsafe live state directory')
@@ -128,7 +128,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
     if (!authenticated(req, key)) { failure(res, 401, 'Local Hearth authorization required', 'hearth_unauthorized'); return }
     if (req.method === 'GET' && req.url === '/health') {
       respond(res, 200, { schema: 1, ready: !closing, modelTag, context, prefixTokens: prefix.length,
-        busy, lastPass }); return
+        onDemand, busy, lastPass }); return
     }
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
       failure(res, 404, 'Unsupported local Hearth route', 'hearth_route'); return

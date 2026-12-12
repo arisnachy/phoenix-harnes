@@ -656,19 +656,26 @@ function recoverLocalTextHistory(
 }
 
 /**
- * Measure the original local request without dropping observations or schemas.
+ * Measure the local wire after scoped discovery of detailed observations and skills.
  * @param options - Complete assembled request.
  * @param contextWindow - Current admitted context.
  * @param desiredMaxOutput - Reserved output.
  * @param promptTokensPerChar - Calibrated tokenizer ratio.
- * @returns Intact request and measured budget.
+ * @returns Model-facing request and measured budget. Durable records are unchanged.
  */
 export function measurePhoenixLocalTextTurn(
   options: GenerateOptions, contextWindow: number, desiredMaxOutput: number, promptTokensPerChar = 1 / 3.5,
 ): ContextBudgetFit {
   const ratio = Number.isFinite(promptTokensPerChar)
     ? Math.min(2, Math.max(1 / 3.5, promptTokensPerChar)) : 1 / 3.5
-  return fitPhoenixLocalHeadroom(options, contextWindow, desiredMaxOutput, false, ratio)
+  const discovery = options.provider === 'phoenix-local' && options.tools?.some(tool => tool.name === 'tool_search')
+  const skills = discovery && options.tools?.some(tool => tool.name === 'skill_search')
+  const messages = discovery ? options.messages.map((message) => {
+    const observed = compactLocalObservation(message, true)
+    return skills ? projectLocalSkillCatalog(observed) : observed
+  }) : options.messages
+  const changed = messages.some((message, i) => message !== options.messages[i])
+  return fitPhoenixLocalHeadroom(changed ? { ...options, messages } : options, contextWindow, desiredMaxOutput, changed, ratio)
 }
 
 export function fitPhoenixLocalTextTurn(

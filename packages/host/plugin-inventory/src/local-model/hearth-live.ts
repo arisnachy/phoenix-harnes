@@ -50,10 +50,12 @@ export async function verifyHearthLive(route: HearthLiveRoute, signal: AbortSign
       modelTag?: string
       context?: number
       prefixTokens?: number
+      onDemand?: boolean
     } | null
     if (status?.schema !== 1 || status.ready !== true || status.modelTag !== route.modelTag
       || status.context !== route.context || typeof status.prefixTokens !== 'number'
-      || !Number.isSafeInteger(status.prefixTokens) || status.prefixTokens < 1 || status.prefixTokens >= route.context) throw unavailable()
+      || !Number.isSafeInteger(status.prefixTokens) || status.prefixTokens < (status.onDemand === true ? 0 : 1)
+      || status.prefixTokens >= route.context) throw unavailable()
   } catch { throw unavailable() }
 }
 

@@ -65,6 +65,13 @@ test('build once, restart, and reuse across invocations without another prefill'
     hashFile, verifyArtifacts: async () => {}, log: () => {},
   }
   try {
+    let coldStarted = false
+    await preparePersistentPrefix({ ...deps, desktopOnDemand: true,
+      serve: async state => { assert.equal(state.nSaved, 0); coldStarted = true },
+    })
+    assert.equal(coldStarted, true)
+    assert.equal(prefills, 0)
+    starts = 0
     const first = await preparePersistentPrefix(deps)
     assert.equal(first.hit, false)
     assert.equal(first.reuseVerified, true)
