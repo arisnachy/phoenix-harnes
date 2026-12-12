@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "54a6a68c4d1c26b30e10f9320b8aeb3684b5adf3",
-  "publishedAt": "2026-12-12T01:56:21Z",
+  "sourceCommit": "83dd628168db89413b4241c3957921761948fa39",
+  "publishedAt": "2026-12-12T16:44:55Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "83dd628168db89413b4241c3957921761948fa39",
+      "publishedAt": "2026-12-12T16:44:55Z",
+      "summary": "fix(local): recover confirmed context after negotiation timeout (#2661)",
+      "prNumber": 2661,
+      "changes": [
+        "fix(local): recover Hearth prefix changes in real Windows desktop chat (#2659)",
+        "fix(windows): launch Hearth from active runtime and retire old owned worker (#2660)",
+        "fix(local): recover confirmed context after negotiation timeout (#2661)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "54a6a68c4d1c26b30e10f9320b8aeb3684b5adf3",
       "publishedAt": "2026-12-12T01:56:21Z",
