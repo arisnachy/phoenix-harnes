@@ -293,13 +293,13 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       }
       // Forward only measured advances. A stalled runner or an idle slot
       // must not keep a dead request alive. SSE comments carry no user text.
-      let probing = false, previous = -1, task
+      let probing = false, previous = -1, task, betweenEvents = true
       if (wire.stream === true) sampling = setInterval(async () => {
         if (probing || requestSignal.aborted || !sampling || res.writableNeedDrain) return
         probing = true
         try {
           const [slot] = await call(server, '/slots', undefined, requestSignal)
-          if (!sampling || requestSignal.aborted || slot?.id !== 0 || !slot.is_processing) return
+          if (!sampling || !betweenEvents || requestSignal.aborted || slot?.id !== 0 || !slot.is_processing) return
           const count = slot.n_prompt_tokens_processed
           if (!Number.isSafeInteger(count) || count <= 0 || count > context) return
           if (task !== slot.id_task) { previous = -1; task = slot.id_task }
@@ -358,6 +358,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
         'cache-control': 'no-store', 'x-phoenix-local-backend': 'hearth-native' })
       const decoder = new TextDecoder()
       let verifiedInput = false
+      let measuredInput = null, generatedTokens = null, decodeTokensPerSecond = null
       let pending = '', cache = null, prefillMs = null, firstVisibleMs = null
       let firstReasoningMs = null, firstToolMs = null
       const observe = line => {
@@ -375,9 +376,14 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
           if (typeof content === 'string' && content.length && firstVisibleMs === null) firstVisibleMs = performance.now() - started
           if (Number.isSafeInteger(packet?.timings?.cache_n)) {
             cache = packet.timings.cache_n
+            if (cache >= 0 && Number.isSafeInteger(packet.timings.prompt_n) && packet.timings.prompt_n >= 0) {
+              measuredInput = cache + packet.timings.prompt_n
+            }
             verifiedInput = Number.isSafeInteger(packet.timings.prompt_n)
               && cache >= 0 && packet.timings.prompt_n >= 0 && cache + packet.timings.prompt_n === tokens.length
           }
+          if (Number.isSafeInteger(packet?.timings?.predicted_n)) generatedTokens = packet.timings.predicted_n
+          if (Number.isFinite(packet?.timings?.predicted_per_second)) decodeTokensPerSecond = packet.timings.predicted_per_second
           if (typeof packet?.timings?.prompt_ms === 'number' && Number.isFinite(packet.timings.prompt_ms)) prefillMs = packet.timings.prompt_ms
         } catch { /* SSE comments / terminal marker / partial packets are not evidence */ }
       }
@@ -386,13 +392,17 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
-          clearInterval(sampling)
-          sampling = undefined
           inactive.refresh()
           pending += decoder.decode(value, { stream: true })
+          // Never splice a progress comment into a partial upstream SSE frame.
+          betweenEvents = pending.endsWith('\n\n') || pending.endsWith('\r\n\r\n')
           const lines = pending.split('\n')
           pending = lines.pop() ?? ''
           for (const line of lines) observe(line.trim())
+          if (sampling && (firstVisibleMs !== null || firstReasoningMs !== null || firstToolMs !== null)) {
+            clearInterval(sampling)
+            sampling = undefined
+          }
           if (pending.length > MAX_BODY) pending = ''
           if (!res.write(Buffer.from(value))) await once(res, 'drain', { signal: requestSignal })
         }
@@ -400,7 +410,8 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
         if (pending.trim()) observe(pending.trim())
       } finally { reader.releaseLock() }
       lastPass = { prefixTokens: prefix.length, restoredTokens, preparedTokens: prepared,
-        recovery, matchingTokens: selected.common, initialCache, extensionMs, inputTokens: tokens.length, cachedTokens: cache,
+        recovery, matchingTokens: selected.common, initialCache, extensionMs, inputTokens: measuredInput ?? tokens.length, cachedTokens: cache,
+        generatedTokens, decodeTokensPerSecond,
         restoreAndTemplateMs: Math.round(restoreWallMs), prefillMs,
         firstReasoningMs: firstReasoningMs === null ? null : Math.round(firstReasoningMs),
         firstToolMs: firstToolMs === null ? null : Math.round(firstToolMs),

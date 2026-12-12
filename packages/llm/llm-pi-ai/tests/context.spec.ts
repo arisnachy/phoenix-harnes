@@ -1069,6 +1069,12 @@ it('projects the observed runtime and skill injection under actual context press
     ...options, messages: [task, observation(items), catalog],
   }, 131_072, 2048).options.messages[1]?.content
   expect(present(sections.filter(item => item.name !== 'hardness:initiative-context'))).toEqual(present(sections))
+  const guidance = '<phoenix_cognitive_execution>\nGround current claims.\n</phoenix_cognitive_execution>'
+  const scoped = measurePhoenixLocalTextTurn({ ...options, system: options.system + '\n\n' + guidance + '\n\n<first_pass_quality>\nVerify.\n</first_pass_quality>',
+    messages: [snapshot, catalog, task] }, 131_072, 2048).options
+  expect(scoped.system).toBe(options.system)
+  expect(scoped.messages.at(-1)).toBe(task)
+  expect(JSON.stringify(scoped.messages.at(-2)?.content)).toContain('Ground current claims.')
   expect(progressive.options.tools).toBe(tools)
   expect(progressive.options.system).toBe(options.system)
   const address = 'Team id is session-00000000-1111-2222-3333-444444444444.'
