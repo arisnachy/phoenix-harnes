@@ -36,6 +36,21 @@ export function selectLiveCheckpoint(tokens, candidates) {
   return best
 }
 
+// Recurrent rollback history may not survive a slot export. A longer
+// textual overlap alone cannot establish that the engine can rewind to it.
+export function selectRestartCheckpoint(tokens, candidates) {
+  const best = selectLiveCheckpoint(tokens, candidates)
+  if (!best || best.exact || !best.fromDisk || matchesLivePrefix(tokens, best.prefix)) return best
+  const exact = candidates.filter(item => item && item.nSaved === item.prefix.length
+    && matchesLivePrefix(tokens, item.prefix))
+  const guaranteed = selectLiveCheckpoint(tokens, exact)
+  if (guaranteed) return guaranteed
+  // With equal overlap prefer the nearest rollback boundary. A long
+  // completed dialogue may already have evicted the needed native state.
+  const nearest = candidates.filter(Boolean).sort((a, b) => a.nSaved - b.nSaved)
+  return selectLiveCheckpoint(tokens, nearest)
+}
+
 // Split native work, never messages. Keep the generation boundary for chat
 // so a recurrent backend never needs to rewind a completely cached prompt.
 export async function extendPrefix(tokens, cached, evaluate, progress, recovering = false) {
@@ -118,6 +133,8 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
   const key = randomBytes(32).toString('hex')
   let busy = false
   let lastPass = null
+  let currentPass = null
+  let restoredResident = false
   let resident
   let saving = Promise.resolve()
   let slotReleased = saving
@@ -133,6 +150,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
         throw new Error('Incomplete restart checkpoint')
       }
       resident = latest.prefix
+      restoredResident = true
       log({ phase: 'hearth-resumed-turn', tokens: latest.nSaved })
     })().catch(() => {
       // Without a verified resident prefix the normal path restores a
@@ -149,7 +167,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
     if (!authenticated(req, key)) { failure(res, 401, 'Local Hearth authorization required', 'hearth_unauthorized'); return }
     if (req.method === 'GET' && req.url === '/health') {
       respond(res, 200, { schema: 1, ready: !closing, modelTag, context, prefixTokens: prefix.length,
-        onDemand, busy, lastPass }); return
+        onDemand, busy, lastPass, currentPass }); return
     }
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
       failure(res, 404, 'Unsupported local Hearth route', 'hearth_route'); return
@@ -193,17 +211,18 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       if (!Array.isArray(slots) || slots.length !== 1 || slots[0]?.id !== 0 || slots[0]?.is_processing !== false) {
         failure(res, 409, 'Native slot is not verified idle', 'hearth_native_busy'); return
       }
-      const candidates = continuation ? [] : [{ filename, nSaved, prefix, bytes: baseBytes }, ...turns.entries]
+      const candidates = continuation ? [] : [{ filename, nSaved, prefix, bytes: baseBytes }, ...turns.entries.map(entry => ({ ...entry, fromDisk: true }))]
       // Only the native runtime may match the generated suffix. Never infer
       // token IDs from decoded text or restore partial recurrent state as exact.
       if (resident) {
-        candidates.unshift({ prefix: resident, nSaved: resident.length, resident: true })
+        candidates.unshift({ prefix: resident, nSaved: resident.length, resident: true, fromDisk: restoredResident })
       }
       resident = undefined
-      let selected = selectLiveCheckpoint(tokens, candidates)
+      restoredResident = false
+      let selected = selectRestartCheckpoint(tokens, candidates)
       while (!selected.resident && selected.common && selected.filename !== filename && !await turns.valid(selected)) {
         candidates.splice(candidates.findIndex(entry => entry.filename === selected.filename), 1)
-        selected = selectLiveCheckpoint(tokens, candidates)
+        selected = selectRestartCheckpoint(tokens, candidates)
       }
       const clearNative = async () => {
         requestSignal.throwIfAborted()
@@ -237,7 +256,10 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       }
       requestSignal.throwIfAborted()
       const restoreWallMs = performance.now() - started
+      currentPass = { inputTokens: tokens.length, matchingTokens: selected.common, restoredTokens,
+        recovery, baseMatches: matchesLivePrefix(tokens, prefix), processed: 0 }
       const progress = count => {
+        currentPass.processed = count
         if (wire.stream !== true) return
         if (!res.headersSent) res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store',
           'x-phoenix-local-backend': 'hearth-native' })
@@ -357,6 +379,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       else failure(res, 503, 'Hearth live native request failed or was cancelled', 'hearth_live_failed')
     } finally {
       res.off('close', onClose)
+      currentPass = null
       busy = false
     }
   })

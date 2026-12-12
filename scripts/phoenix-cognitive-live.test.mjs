@@ -6,7 +6,17 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { extendPrefix, liveWire, matchesLivePrefix, selectLiveCheckpoint, servePersistentPrefix } from './phoenix-cognitive-live.mjs'
+import { extendPrefix, liveWire, matchesLivePrefix, selectLiveCheckpoint, selectRestartCheckpoint, servePersistentPrefix } from './phoenix-cognitive-live.mjs'
+
+test('restored recurrent turns cannot outrank a verified base on a branch without rewind evidence', () => {
+  const base = { prefix: [1, 2], nSaved: 2 }
+  const turn = { prefix: [1, 2, 3, 4], nSaved: 6, fromDisk: true }
+  assert.equal(selectRestartCheckpoint([1, 2, 3, 5], [turn, base]).common, 2)
+  assert.equal(selectRestartCheckpoint([1, 2, 3, 4, 5], [turn, base]).common, 4)
+  assert.equal(selectRestartCheckpoint([1, 2, 3, 5], [{ ...turn, fromDisk: false }, base]).common, 3)
+  assert.equal(selectRestartCheckpoint([1, 2, 3, 5], [turn]).common, 3)
+  assert.equal(selectRestartCheckpoint([1, 9], [turn, base]).nSaved, 2)
+})
 
 test('live request preserves instructions, history and tools; validates native input', () => {
   const wire = { model: 'phoenix-local', messages: [{ role: 'system', content: 'complete instruction' },
