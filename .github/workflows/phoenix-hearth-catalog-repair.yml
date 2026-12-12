@@ -42,6 +42,36 @@ jobs:
           # This file already has a more complete manual correction on the candidate.
           git apply --check --exclude=packages/llm/llm-pi-ai/src/context.ts "$patch"
           git apply --index --exclude=packages/llm/llm-pi-ai/src/context.ts "$patch"
+          # Oxlint's type-based autofix removed four annotations required by tsc.
+          # Repair the exact known regressions; abort if the artifact changes.
+          python3 - <<'PY'
+          from pathlib import Path
+          repairs = {
+              'packages/core/tools/src/index.ts': (
+                  '  const agent = scope\n  return (requestProvider',
+                  '  const agent = scope as Partial<Agent> | undefined\n  return (requestProvider',
+              ),
+              'packages/core/tool-living/src/codex-quota.ts': (
+                  'const email=(telemetry)?.email',
+                  "const email=telemetry && 'email' in telemetry ? telemetry.email : undefined",
+              ),
+              'packages/core/tool-sports/src/sports-daily-preload.ts': (
+                  'plan.slice(i,i+6).map(async (target)=>{',
+                  "plan.slice(i,i+6).map(async (target): Promise<DailyPreloadResult['rows'][number]>=>{",
+              ),
+              'packages/hardness/adapters/src/index.ts': (
+                  "const secretProvider = ctx.get('credentials')\n",
+                  "const secretProvider: CredentialProvider | undefined = ctx.get('credentials')\n",
+              ),
+          }
+          for filename, (old, new) in repairs.items():
+              path = Path(filename)
+              text = path.read_text()
+              if text.count(old) != 1:
+                  raise RuntimeError('Unexpected autofix output: '+filename)
+              path.write_text(text.replace(old, new))
+          PY
+          git add -- packages/core/tools/src/index.ts packages/core/tool-living/src/codex-quota.ts packages/core/tool-sports/src/sports-daily-preload.ts packages/hardness/adapters/src/index.ts
           python3 - <<'PY'
           import subprocess, re
           rows = subprocess.check_output(['git','diff','--cached','--name-status']).decode().splitlines()
