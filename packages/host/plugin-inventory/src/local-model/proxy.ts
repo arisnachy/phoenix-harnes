@@ -2,7 +2,7 @@ import { setTimeout as waitForDesktop } from 'node:timers/promises'
 import { existsSync } from 'node:fs'
 import { once } from 'node:events'
 import { requestOllamaChat } from './ollama-http.ts'
-import { readHearthLiveRoute, verifyHearthLive, requestHearthLive } from './hearth-live.ts'
+import { readyHearthRoute, requestHearthLive } from './hearth-live.ts'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { freemem, totalmem } from 'node:os'
 import { randomBytes } from 'node:crypto'
@@ -241,7 +241,7 @@ async function forward(
         })
         return
       }
-      const hearth = hearthRuntime.mode === 'off' ? undefined : await readHearthLiveRoute(hearthModel)
+      const hearth = hearthRuntime.mode === 'off' ? undefined : await readyHearthRoute(hearthModel, clientClosed.signal)
       if (hearth !== undefined && hearthModel?.backend === 'ollama') {
         if (request.method === 'POST') {
           const required = Number(new URL(incomingPath, 'http://127.0.0.1').searchParams.get('required_context'))
@@ -251,7 +251,6 @@ async function forward(
             return
           }
         }
-        await verifyHearthLive(hearth, clientClosed.signal)
         if (manager.snapshot().selectedModelId !== hearthRuntime.selectedModelId || manager.snapshot().mode === 'off') {
           jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
           return
@@ -476,21 +475,22 @@ async function forward(
     // Explicit same-model Hearth route: use the qualified native snapshot
     // instead of loading Ollama's separate recurrent runner. Normal requests
     // retain the same admission lease and authorized tool execution boundary.
-    const managedConfig = process.env['PHOENIX_LOCAL_HEARTH_CONFIG']
     const hearthSignal = AbortSignal.any([clientClosed.signal, upstreamCleanup.signal, AbortSignal.timeout(LOCAL_REQUEST_MAX_MS)])
+    // Allow an atomic handoff to finish, but never queue behind a cold build.
+    const managedConfig = process.env['PHOENIX_LOCAL_HEARTH_CONFIG']
     if (managedConfig && request.method === 'POST' && route === '/chat/completions'
       && selected.id === process.env['PHOENIX_LOCAL_HEARTH_MODEL']
       && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION && requestedModelId === selected.id) {
-      while (!existsSync(managedConfig)) {
-        await waitForDesktop(125, undefined, { signal: hearthSignal })
-        if (manager.snapshot().mode === 'off' || manager.snapshot().selectedModelId !== selected.id) {
-          jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
-          return
-        }
+      for (let i = 0; i < 4 && !existsSync(managedConfig); i++) {
+        await waitForDesktop(75, undefined, { signal: hearthSignal })
+      }
+      if (manager.snapshot().mode === 'off' || manager.snapshot().selectedModelId !== selected.id) {
+        jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
+        return
       }
     }
     const hearth = request.method === 'POST' && route === '/chat/completions'
-      ? await readHearthLiveRoute(selected) : undefined
+      ? await readyHearthRoute(selected, hearthSignal) : undefined
     if (hearth !== undefined) {
       backendName = 'Hearth'
       if (request.headers.authorization !== PHOENIX_LOCAL_PROXY_AUTHORIZATION
@@ -505,7 +505,6 @@ async function forward(
       }
       releaseInference = manager.acquireInference?.(selected.id)
       const signal = hearthSignal
-      await verifyHearthLive(hearth, signal)
       const upstream = await requestHearthLive(hearth, body, request.headers['x-phoenix-local-adaptive-output'] === '1', signal, runtime.thinking)
       response.statusCode = upstream.status
       responseHeaders(upstream.headers, response)

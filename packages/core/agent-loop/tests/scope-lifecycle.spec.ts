@@ -1320,6 +1320,15 @@ describe('local capability prompt hydration', () => {
     await loopFiber.dispose()
   })
 
+  it('keeps the active team language and clinical guidance after stable capabilities', () => {
+    const text = renderResidentLocalPrompt({ sections: [
+      { name: 'team:conversation', text: 'Spanish team' },
+      { name: 'tool:health', text: 'Clinical instructions' },
+      { name: 'tool:read', text: 'Stable read policy' },
+    ], contexts: [], variables: {}, tools: [] })
+    expect(text).toContain('Stable read policy\n\nSpanish team\n\nClinical instructions')
+  })
+
   it('keeps the common local instruction prefix stable while refreshing task guidance and permissions', () => {
     const assembly = (task: string, approval: string) => ({
       sections: [

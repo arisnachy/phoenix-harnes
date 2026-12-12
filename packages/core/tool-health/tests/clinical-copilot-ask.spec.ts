@@ -18,6 +18,14 @@ async function clinic() {
 }
 
 describe('Kira Clinical Copilot through existing ASK', () => {
+  it('distinguishes runtime inspection from SPECT imaging', async () => {
+    const ctx = await clinic()
+    const guidance = async (incomingUserText: string) =>
+      (await ctx.systemPrompt.assemble({ incomingUserText })).sections.find(s => s.name === 'tool:health')?.text ?? ''
+    expect(await guidance('Usa system_runtime_inspect con query skill_search')).toBe('')
+    expect(await guidance('SPECT')).not.toBe('')
+  })
+
   it('registers the tool and routes a sensitive mode choice to the genuine ASK service', async () => {
     const ctx=await clinic()
     const seen:AskUserQuestionRequest[]=[]

@@ -118,20 +118,32 @@ export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start,
       const info = await regularFile(manifest)
       if (info.size > 64 * 1024) throw new Error('Oversized AOT manifest')
       state = JSON.parse(await readFile(manifest, 'utf8'))
+      const blob = await regularFile(join(slotDir, bin))
+      if (state.schema !== 1 || state.id !== id || state.prefixCount !== prefix.length
+        || !validCount(state.nSaved) || state.nSaved < prefix.length - 1 || state.nSaved > prefix.length
+        || state.bytes !== blob.size || state.sha256 !== await hashFile(join(slotDir, bin))) {
+        throw new Error('AOT snapshot integrity mismatch; do not restore')
+      }
     } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
+      if (serve === undefined && (error?.code !== 'ENOENT' || state !== undefined)) throw error
+      if (serve !== undefined) {
+        // Under the exclusive owner lock, retire broken regular files only.
+        // Never ask the native engine to load an unverified blob.
+        for (const path of [manifest, join(slotDir, bin)]) {
+          try {
+            await regularFile(path)
+            await rename(path, path + '.invalid-' + randomBytes(8).toString('hex'))
+            log({ phase: 'desktop-corrupt-cache-retired' })
+          } catch (failure) { if (failure?.code !== 'ENOENT') throw failure }
+        }
+      }
+      state = undefined
     }
     const hit = state !== undefined
     let prefillMs = null
     let saveMs = null
     let filename = bin
     if (hit) {
-      const info = await regularFile(join(slotDir, bin))
-      if (state.schema !== 1 || state.id !== id || state.prefixCount !== prefix.length
-        || !validCount(state.nSaved) || state.nSaved < prefix.length - 1 || state.nSaved > prefix.length
-        || state.bytes !== info.size || state.sha256 !== await hashFile(join(slotDir, bin))) {
-        throw new Error('AOT snapshot integrity mismatch; do not restore')
-      }
       await verifyArtifacts()
     } else {
       // A previously qualified longer state may contain a native checkpoint

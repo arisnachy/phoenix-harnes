@@ -82,7 +82,7 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
   // belong after long-lived capability guidance. Re-render them every time;
   // never freeze permissions or use stale session values to gain a cache hit.
   const volatile = new Set([
-    'harness:source', 'team:policy', 'team:language-lock',
+    'harness:source', 'team:policy', 'team:language-lock', 'team:conversation', 'tool:health',
     'agent-loop:first-pass-quality', 'tools:local-public-navigation',
     'tools:local-web-read-next', 'phoenix:local-capability-overview',
     'tool:cordis', 'tools:sdk',

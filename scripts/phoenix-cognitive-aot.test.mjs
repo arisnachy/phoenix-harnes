@@ -85,6 +85,13 @@ test('build once, restart, and reuse across invocations without another prefill'
     await writeFile(join(dir, 'aot-' + first.cacheId + '.bin'), 'corrupt-native-state')
     await assert.rejects(preparePersistentPrefix(deps), /integrity mismatch/)
     assert.equal(prefills, 1)
+    ready = false
+    const recovered = await preparePersistentPrefix({ ...deps,
+      serve: async state => { assert.deepEqual(state.prefix, prefix); ready = true },
+    })
+    assert.equal(ready, true)
+    assert.equal(recovered.hit, false)
+    assert.equal(prefills, 2)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 

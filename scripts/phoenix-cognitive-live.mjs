@@ -2,6 +2,7 @@
  * Explicit local live gateway for a qualified Hearth-style native snapshot.
  * No cloud fallback, no tools executed here, no prompt/body logging.
  */
+import { turnCache } from './phoenix-turn-cache.mjs'
 import { createServer } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { lstat, writeFile, rm } from 'node:fs/promises'
@@ -27,7 +28,7 @@ export function selectLiveCheckpoint(tokens, candidates) {
     const limit = Math.min(tokens.length, candidate.prefix.length, candidate.nSaved)
     let common = 0
     while (common < limit && tokens[common] === candidate.prefix[common]) common++
-    const exact = matchesLivePrefix(tokens, candidate.prefix)
+    const exact = candidate.nSaved === candidate.prefix.length && matchesLivePrefix(tokens, candidate.prefix)
     if (!best || common > best.common || (common === best.common && exact && !best.exact)) {
       best = { ...candidate, common, exact }
     }
@@ -107,7 +108,7 @@ async function body(req) {
 /** Serve actual chat requests only after native cache qualification.
  * The bridge holds the private AOT lock for its entire lifetime.
  */
-export async function servePersistentPrefix({ server, prefix, filename, nSaved,
+export async function servePersistentPrefix({ server, prefix, filename, nSaved, runtimeIdentity,
   context, modelTag, root, template, call, nativeKey, signal, log }) {
   if (typeof modelTag !== 'string' || !modelTag || !positive(context)
     || !positive(nSaved) || nSaved < prefix.length - 1) throw new Error('Missing qualified live identity')
@@ -117,10 +118,9 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
   const key = randomBytes(32).toString('hex')
   let busy = false
   let lastPass = null
-  // One bounded continuation checkpoint, private to this native process.
-  const continuation = 'turn-' + randomBytes(16).toString('hex') + '.bin'
-  const continuationPath = join(root, 'aot-private', continuation)
-  let recent
+  let resident
+  let saving = Promise.resolve()
+  const turns = await turnCache(join(root, 'aot-private'), runtimeIdentity ?? filename, context)
   let published = false
   let closing = false
   const clients = new Set()
@@ -162,11 +162,24 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       requestSignal.throwIfAborted()
       // A cancelled request can leave native inference running briefly.
       // Never restore over a busy native slot.
+      await saving
+      requestSignal.throwIfAborted()
       const slots = await call(server, '/slots', undefined, requestSignal)
       if (!Array.isArray(slots) || slots.length !== 1 || slots[0]?.id !== 0 || slots[0]?.is_processing !== false) {
         failure(res, 409, 'Native slot is not verified idle', 'hearth_native_busy'); return
       }
-      const selected = selectLiveCheckpoint(tokens, [recent, { filename, nSaved, prefix }])
+      const candidates = [{ filename, nSaved, prefix }, ...turns.entries]
+      // Only the native runtime may match the generated suffix. Never infer
+      // token IDs from decoded text or restore partial recurrent state as exact.
+      if (resident && matchesLivePrefix(tokens, resident)) {
+        candidates.unshift({ prefix: resident, nSaved: resident.length, resident: true })
+      }
+      resident = undefined
+      let selected = selectLiveCheckpoint(tokens, candidates)
+      while (!selected.resident && selected.common && selected.filename !== filename && !await turns.valid(selected)) {
+        candidates.splice(candidates.findIndex(entry => entry.filename === selected.filename), 1)
+        selected = selectLiveCheckpoint(tokens, candidates)
+      }
       const clearNative = async () => {
         requestSignal.throwIfAborted()
         const erased = await call(server, '/slots/0?action=erase', {}, requestSignal)
@@ -176,7 +189,10 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       }
       let restoredTokens = 0, prepared = 0, extensionMs = 0, initialCache = null
       let recovery = selected.exact ? 'exact' : selected.common > 0 ? 'native-rollback' : 'cold'
-      if (selected.common > 0) {
+      if (selected.resident) {
+        prepared = selected.common
+        recovery = 'resident'
+      } else if (selected.common > 0) {
         try {
           const restored = await call(server, '/slots/0?action=restore', { filename: selected.filename }, requestSignal)
           if (restored?.n_restored !== selected.nSaved || !positive(restored.n_read)) {
@@ -205,7 +221,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       // accounting before treating a newly prepared prefix as reusable.
       // Do not compare against the original snapshot length after a mismatch.
       if (tokens.length > 16 && (recovery === 'native-rollback'
-        || (wire.stream === true && tokens.length - prepared > 512))) {
+        || (!selected.resident && wire.stream === true && tokens.length - prepared > 512))) {
         // A clean cold slot can also build a new continuation so a changed
         // deployment does not force a cold prompt on every later request.
         if (recovery === 'cold') progress(0)
@@ -217,11 +233,9 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
           initialCache = extended.initialCache
           // Saving an acceleration artifact is optional. A verified native
           // state may still serve the chat even if the disk write fails.
-          recent = undefined
           try {
-            const saved = await call(server, '/slots/0?action=save', { filename: continuation }, requestSignal)
-            if (saved?.n_saved !== prepared || !positive(saved.n_written)) throw new Error('Incomplete turn state')
-            recent = { prefix: tokens.slice(0, prepared), filename: continuation, nSaved: prepared }
+            await turns.save(tokens.slice(0, prepared), name =>
+              call(server, '/slots/0?action=save', { filename: name }, requestSignal))
           } catch {
             requestSignal.throwIfAborted()
             log({ phase: 'hearth-continuation-save-unavailable' })
@@ -255,6 +269,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       if (!res.headersSent) res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json',
         'cache-control': 'no-store', 'x-phoenix-local-backend': 'hearth-native' })
       const decoder = new TextDecoder()
+      let verifiedInput = false
       let pending = '', cache = null, prefillMs = null, firstVisibleMs = null
       let firstReasoningMs = null, firstToolMs = null
       const observe = line => {
@@ -270,7 +285,11 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
             firstToolMs = performance.now() - started
           }
           if (typeof content === 'string' && content.length && firstVisibleMs === null) firstVisibleMs = performance.now() - started
-          if (Number.isSafeInteger(packet?.timings?.cache_n)) cache = packet.timings.cache_n
+          if (Number.isSafeInteger(packet?.timings?.cache_n)) {
+            cache = packet.timings.cache_n
+            verifiedInput = Number.isSafeInteger(packet.timings.prompt_n)
+              && cache >= 0 && packet.timings.prompt_n >= 0 && cache + packet.timings.prompt_n === tokens.length
+          }
           if (typeof packet?.timings?.prompt_ms === 'number' && Number.isFinite(packet.timings.prompt_ms)) prefillMs = packet.timings.prompt_ms
         } catch { /* SSE comments / terminal marker / partial packets are not evidence */ }
       }
@@ -300,6 +319,13 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
       // A cache miss is a performance observation, not a broken session.
       log({ phase: 'hearth-live-pass', ...lastPass })
       res.end()
+      if (verifiedInput && !signal.aborted) {
+        resident = tokens
+        // A finished stream is never delayed by disk hashing. Serialize the
+        // next slot operation with this write, including after tool calls.
+        saving = turns.save(tokens, name => call(server, '/slots/0?action=save',
+          { filename: name }, signal), true).catch(() => log({ phase: 'hearth-turn-save-unavailable' }))
+      }
     } catch {
       if (res.headersSent) res.destroy()
       else failure(res, 503, 'Hearth live native request failed or was cancelled', 'hearth_live_failed')
@@ -333,7 +359,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved,
     })
   } finally {
     stop()
-    await rm(continuationPath, { force: true }).catch(() => {})
+    await saving
     if (published) await rm(configPath, { force: true })
   }
 }

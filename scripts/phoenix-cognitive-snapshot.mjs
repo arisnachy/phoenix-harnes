@@ -351,7 +351,7 @@ async function main() {
             || await fileSha(exe) !== identity.executableSha256) throw new Error('Native artifact changed')
         },
         log: value => console.log(JSON.stringify(value)),
-        ...(live ? { serve: state => servePersistentPrefix({ ...state,
+        ...(live ? { serve: state => servePersistentPrefix({ ...state, runtimeIdentity,
           context, modelTag: modelArg.slice('ollama:'.length), root, template,
           call: (server, route, payload, signal) => api(server.port, key, route, payload, signal ?? deadline()),
           nativeKey: key, signal: abort.signal, log: value => console.log(JSON.stringify(value)),

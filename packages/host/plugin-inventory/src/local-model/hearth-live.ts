@@ -57,6 +57,23 @@ export async function verifyHearthLive(route: HearthLiveRoute, signal: AbortSign
   } catch { throw unavailable() }
 }
 
+/** Automatic acceleration is optional until the first inference dispatch.
+ * Explicitly pinned routes retain their strict identity checks. */
+export async function readyHearthRoute(
+  model: LocalModelCatalogEntry | undefined, signal: AbortSignal,
+): Promise<HearthLiveRoute | undefined> {
+  const managed = process.env['PHOENIX_LOCAL_HEARTH_MODEL']
+  if (managed && model?.id !== managed) return undefined
+  try {
+    const route = await readHearthLiveRoute(model)
+    if (route) await verifyHearthLive(route, signal)
+    return route
+  } catch (error) {
+    if (!managed || signal.aborted) throw error
+    return undefined
+  }
+}
+
 /** Relay the original chat body, including all tool schemas and messages. */
 export function requestHearthLive(route: HearthLiveRoute, body: Uint8Array<ArrayBuffer>, adaptive: boolean, signal: AbortSignal,
   thinking?: boolean | string | null): Promise<Response> {

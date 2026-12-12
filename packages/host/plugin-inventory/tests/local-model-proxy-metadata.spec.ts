@@ -88,6 +88,24 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     }
   })
 
+  it('keeps same-model metadata usable if the supervised Hearth file is corrupt', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'phoenix-hearth-corrupt-'))
+    try {
+      const config = join(root, 'hearth-live.json')
+      await writeFile(config, '{')
+      vi.stubEnv('PHOENIX_LOCAL_HEARTH_CONFIG', config)
+      vi.stubEnv('PHOENIX_LOCAL_HEARTH_MODEL', QWEN_ID)
+      const proxy = await startProxy(runtimeManager(QWEN_ID))
+      const response = await fetch('http://127.0.0.1:' + String(port(proxy)) + '/v1' + PHOENIX_LOCAL_METADATA_PATH,
+        { headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION } })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ selectedModelId: QWEN_ID })
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('routes explicitly qualified Hearth chat without starting Ollama or changing the request', async () => {
     const root = await mkdtemp(join(tmpdir(), 'phoenix-hearth-proxy-'))
     const config = join(root, 'hearth-live.json')
