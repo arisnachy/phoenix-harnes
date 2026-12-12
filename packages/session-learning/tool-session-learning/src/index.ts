@@ -68,6 +68,9 @@ export function apply(ctx: Context, config: Config): void {
   // A memory search must be driven by the owning conversation's most recent
   // HUMAN message, never by a previous task from a different chat or an agent.
   const userTextForAssembly = (assembly: unknown): string | undefined => {
+    // The prompt is assembled before the new message enters durable history.
+    const incoming = (assembly as { incomingUserText?: unknown }).incomingUserText
+    if (typeof incoming === 'string' && incoming.trim()) return incoming
     const agent = (assembly as { agent?: { session?: { events?: readonly {
       type: string
       data: unknown
@@ -409,7 +412,10 @@ export function apply(ctx: Context, config: Config): void {
       const currentMessage = userTextForAssembly({ agent: execution.agent })
       const taskContext = tasks.resolvedReference(owner)?.task.text ?? currentMessage
       const projectId = ctx.learningMemory.projectIdForSession(owner)
-      return JSON.stringify({ ...reviewCognition(taskContext === undefined ? undefined : experience.matchTask(taskContext, projectId)), resident: resident.inspect(owner, projectId) })
+      return JSON.stringify({
+        ...reviewCognition(taskContext === undefined ? undefined : experience.matchTask(taskContext, projectId)),
+        resident: resident.inspect(owner, projectId),
+      })
     },
     presentCall: () => ({ card: 'generic', title: 'Cognitive review', kind: 'read' }),
   }))
@@ -428,7 +434,9 @@ export function apply(ctx: Context, config: Config): void {
       await ctx.learningMemory.ready()
       execution.signal.throwIfAborted()
       const hits = filterProceduralSearchHits(filterAdaptiveSearchHits(ctx.learningMemory.searchCognitiveForSession(owner, query, 32)))
-      return JSON.stringify(projectGnosisMemory(hits.filter(hit => hit.reasons.some(reason => /^(?:lexical:|entity-match|relation-match)/.test(reason))), owner))
+      return JSON.stringify(projectGnosisMemory(
+        hits.filter(hit => hit.reasons.some(reason => /^(?:lexical:|entity-match|relation-match)/.test(reason))), owner,
+      ))
     },
     presentCall: () => ({ card: 'generic', title: 'GNOSIS memory relations', kind: 'read' }),
   }))
@@ -488,7 +496,7 @@ export function apply(ctx: Context, config: Config): void {
       execution.signal.throwIfAborted()
       // Re-read the authoritative ledger after I/O; forgetting and changes win.
       const live = new Map(candidates().map(record => [record.id, record]))
-      return formatMemorySearchResult(hits.flatMap(hit => {
+      return formatMemorySearchResult(hits.flatMap((hit) => {
         const record = live.get(hit.record.id)
         return record !== undefined && record.summary === hit.record.summary ? [{ ...hit, record }] : []
       }).slice(0, resultLimit))

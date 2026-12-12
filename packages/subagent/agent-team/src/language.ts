@@ -40,6 +40,10 @@ export function classifyTeamUserLanguage(text: string): TeamUserLanguage {
     if (ENGLISH.has(token)) english += 1
     if (/[áéíóúñ¿¡]/u.test(token)) spanish += 2
   }
+  if (!english && !spanish && tokens.length === 1) {
+    if (tokens[0] === 'hola') return 'es'
+    if (tokens[0] === 'hello') return 'en'
+  }
   if (spanish >= 2 && spanish >= english * 1.35) return 'es'
   if (english >= 2 && english >= spanish * 1.35) return 'en'
   return 'auto'
@@ -72,10 +76,12 @@ export function teamUserLanguage(events: readonly SessionEvent[]): TeamUserLangu
 /**
  * A root-owned conversational constraint for the Lead and every child worker.
  * @param events - Current root Session events.
+ * @param incomingUserText - Genuine root input before its session event is appended.
  * @returns Model-facing instruction, with no private message content copied.
  */
-export function teamLanguageInstruction(events: readonly SessionEvent[]): string {
-  return languageInstruction(teamUserLanguage(events))
+export function teamLanguageInstruction(events: readonly SessionEvent[], incomingUserText?: string): string {
+  const current = incomingUserText ? classifyTeamUserLanguage(incomingUserText) : 'auto'
+  return languageInstruction(current === 'auto' ? teamUserLanguage(events) : current)
 }
 
 /**
