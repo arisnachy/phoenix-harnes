@@ -301,7 +301,7 @@ export function buildPrompt(request: Pick<GenerateOptions, 'system' | 'messages'
       + 'Para solicitar herramientas: {"kind":"tools","calls":[{"name":"nombre","arguments":"objeto JSON serializado"}]}. '
       + 'Para una respuesta puramente conversacional o después de verificar el resultado del host, usa kind=final.')
     if (request.tools.some(tool => tool.name === 'phoenix_canvas')) {
-      turns.push('Para crear y mostrar una página web o mini-app en este chat, solicita phoenix_canvas con el título y el HTML autocontenido. '
+      turns.push('Cuando la interacción aporte valor, incluso sin pedir HTML explícitamente, solicita phoenix_canvas con título y HTML autocontenido; usa texto para conversación normal. '
         + 'Un nombre de archivo o una descripción no presenta una vista previa.')
     }
   }
