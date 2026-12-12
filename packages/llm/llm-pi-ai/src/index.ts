@@ -185,6 +185,7 @@ async function resolvePhoenixLocalModel(
         ...(typeof outcome.detail === 'string' ? { detail: outcome.detail.slice(0, 1600) } : {}) } : undefined
     return {
       selectedModelId: metadata.selectedModelId,
+      ...(metadata.supportsImages === true ? { supportsImages: true } : {}),
       contextWindow: metadata.contextWindow,
       maxTokens: metadata.maxTokens,
       ...(typeof metadata.outputPlanningTokens === 'number' && Number.isSafeInteger(metadata.outputPlanningTokens)

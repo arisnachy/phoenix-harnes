@@ -282,6 +282,9 @@ async function main() {
   process.once('SIGINT', onInterrupt)
   process.once('SIGTERM', onInterrupt)
   let active
+  let projector = live && help.includes('--mmproj ') && artifact.projector
+    && await fileSha(artifact.projector.path) === artifact.projector.sha256 ? artifact.projector.path : undefined
+  let vision = false
   const start = async () => {
     abort.signal.throwIfAborted()
     const port = await freePort()
@@ -300,6 +303,7 @@ async function main() {
     if (live && help.includes('--checkpoint-min-step') && help.includes('--ctx-checkpoints')) {
       args.push('--checkpoint-min-step', String(Math.min(64, micro)), '--ctx-checkpoints', '8')
     }
+    if (projector) args.push('--mmproj', projector)
     if (instant) args.push('--chat-template-file', templatePath)
     if (help.includes('--no-agent')) args.push('--no-agent')
     const child = spawn(exe, args, { cwd: dirname(exe), env, windowsHide: true, stdio: 'ignore' })
@@ -316,10 +320,18 @@ async function main() {
       try {
         const slots = await api(port, key, '/slots', undefined, AbortSignal.any([startup, AbortSignal.timeout(2000)]))
         if (Array.isArray(slots) && slots.length === 1 && slots[0]?.id === 0 && !ended) {
+          if (projector) {
+            const props = await api(port, key, '/props', undefined, startup)
+            vision = props?.modalities?.vision === true
+          }
           return { port, startupMs: performance.now() - started }
         }
       } catch { /* loading */ }
       await delay(500, undefined, { signal: startup })
+    }
+    if (projector && ended && !abort.signal.aborted) {
+      projector = undefined
+      return start()
     }
     throw new Error('Candidate failed startup or did not expose exactly one slot')
   }
@@ -377,7 +389,7 @@ async function main() {
             || await fileSha(exe) !== identity.executableSha256) throw new Error('Native artifact changed')
         },
         log: value => console.log(JSON.stringify(value)),
-        ...(live ? { serve: state => servePersistentPrefix({ ...state, runtimeIdentity,
+        ...(live ? { serve: state => servePersistentPrefix({ ...state, runtimeIdentity, vision,
           context, modelTag: modelArg.slice('ollama:'.length), root, template,
           call: (server, route, payload, signal) => api(server.port, key, route, payload, signal ?? deadline()),
           nativeKey: key, signal: abort.signal, log: value => console.log(JSON.stringify(value)),

@@ -16,7 +16,15 @@ import {
   PHOENIX_LOCAL_STRATA_BENCHMARK_PATH,
   PHOENIX_LOCAL_STRATA_STATUS_PATH,
   startPhoenixLocalProxy,
+  hasVisualInput,
 } from '../src/local-model/proxy.js'
+
+it('routes only actual structured image blocks away from the text-only slot', () => {
+  const wire = (content: unknown) => new TextEncoder().encode(JSON.stringify({ messages: [{ role: 'user', content }] }))
+  expect(hasVisualInput(wire([{ type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } }]))).toBe(true)
+  expect(hasVisualInput(wire([{ type: 'text', text: 'image_url' }]))).toBe(false)
+  expect(hasVisualInput(wire('image_url'))).toBe(false)
+})
 
 const servers: Server[] = []
 const QWEN_ID = 'qwen3.5-2b-ollama-q4-k-m'

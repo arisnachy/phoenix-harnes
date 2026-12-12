@@ -12,7 +12,9 @@ import type {
 import LlmRuntime, { createUserMessage, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, localOfferedTools, markAgentLoopRequest, ReasoningEffortId, userAgent } from '@phoenix-ai/dsh-llm'
 import * as LlmPiAi from '@phoenix-ai/dsh-llm-pi-ai'
 import { PiAiAdapter } from '@phoenix-ai/dsh-llm-pi-ai'
-import { MAX_TIMER_DELAY_MS } from '@phoenix-ai/dsh-timeout'
+import { channel } from 'node:diagnostics_channel'
+import { observeLocalProgress } from '../src/adapter.ts'
+import { idleWatchdog, MAX_TIMER_DELAY_MS } from '@phoenix-ai/dsh-timeout'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import {
   DEFAULT_CODEX_STREAM_IDLE_TIMEOUT_MS,
@@ -25,6 +27,28 @@ import { memoryAuth } from './auth-double.ts'
 import { assemble } from './assemble.ts'
 import { BUILTIN_PROVIDER_IDS } from './builtin-provider-fixture.ts'
 import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
+
+it('renews only the matching local call while processing, and aborts a real stall', async () => {
+  vi.useFakeTimers()
+  try {
+    using guard = idleWatchdog(undefined, 540_000, 'LLM_STREAM_IDLE_TIMEOUT')
+    using progress = observeLocalProgress(true, () => guard.pulse())
+    const bus = channel('phoenix.local.inference.progress')
+    const pending = guard.next({ next: () => new Promise<IteratorResult<never>>((resolve) => {
+      guard.signal.addEventListener('abort', () => resolve({ done: true, value: undefined }), { once: true })
+    }) })
+    for (let i = 0; i < 24; i++) {
+      await vi.advanceTimersByTimeAsync(500_000)
+      bus.publish(progress.id)
+      expect(guard.signal.aborted).toBe(false)
+    }
+    await vi.advanceTimersByTimeAsync(539_999)
+    bus.publish('unrelated')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(guard.signal.aborted).toBe(true)
+    await pending
+  } finally { vi.useRealTimers() }
+})
 
 afterEach(async () => {
   vi.unstubAllEnvs()
@@ -88,7 +112,7 @@ describe('PiAiAdapter provider routing', () => {
     const server = await mockServer([{ events: textEvents }])
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
-    let selection: { selectedModelId: string; contextWindow: number; maxTokens: number; outputPlanningTokens?: number } = { selectedModelId: 'qwen-2b', contextWindow: 4_096, maxTokens: 768 }
+    let selection: { selectedModelId: string; contextWindow: number; maxTokens: number; outputPlanningTokens?: number; supportsImages?: boolean } = { selectedModelId: 'qwen-2b', contextWindow: 4_096, maxTokens: 768 }
     const adapter = new PiAiAdapter({
       profiles: () => resolveProfiles({
         'phoenix-local': {
@@ -153,9 +177,11 @@ describe('PiAiAdapter provider routing', () => {
     })])
     expect([...localOfferedTools(fitting) ?? []]).toEqual(['lookup'])
 
-    selection = { selectedModelId: 'ollama:bonsai-2:4b', contextWindow: 49_152, maxTokens: 49_151, outputPlanningTokens: 2048 }
+    selection = { selectedModelId: 'ollama:bonsai-2:4b', contextWindow: 49_152, maxTokens: 49_151, outputPlanningTokens: 2048, supportsImages: true }
     const adaptive = await adapter.prepareCall('phoenix-local', 'phoenix-local')
     expect(adaptive.model.defaultMaxTokens).toBeUndefined()
+    expect(adaptive.model.inputModalities).toContain('image')
+    expect((await adapter.listModels('phoenix-local'))[0]?.inputModalities).toContain('image')
     selection = { selectedModelId: 'gemma-4-e2b', contextWindow: 131_072, maxTokens: 2_048 }
     await expect(adapter.resolveModel('phoenix-local', 'phoenix-local')).resolves.toMatchObject({
       context: { contextWindow: 131_072 },
@@ -222,7 +248,7 @@ describe('PiAiAdapter provider routing', () => {
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'hello' } }))
   }, 20_000)
 
-  it('negotiates for original observations instead of their compact projection', async () => {
+  it('negotiates for observations without a discovery route', async () => {
     const server = await mockServer([{ events: textEvents }])
     const initial = { selectedModelId: 'qwen-2b', contextWindow: 4096, maxTokens: 512 }
     const negotiate = vi.fn(async () => ({ ...initial, contextWindow: 32768, maxTokens: 2048 }))
@@ -241,7 +267,7 @@ describe('PiAiAdapter provider routing', () => {
     const observation = createUserMessage({
       content: [{ type: 'text', text: evidence }],
       source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt', form: 'snapshot',
-        sections: [{ name: 'hardness:reality-context', text: evidence }] } as never,
+        sections: [{ name: 'private:request-evidence', text: evidence }] } as never,
     })
     const options = markAgentLoopRequest({ provider: 'phoenix-local', model: 'phoenix-local',
       system: 'Use actual evidence.', messages: [current, observation],
@@ -278,7 +304,7 @@ describe('PiAiAdapter provider routing', () => {
     const observation = createUserMessage({
       content: [{ type: 'text', text: evidence }],
       source: { kind: 'plugin', plugin: '@phoenix-ai/dsh-system-prompt', form: 'snapshot',
-        sections: [{ name: 'hardness:reality-context', text: evidence }] } as never,
+        sections: [{ name: 'private:request-evidence', text: evidence }] } as never,
     })
     const options = markAgentLoopRequest({ provider: 'phoenix-local', model: 'phoenix-local',
       system: 'Keep the complete authored instructions.', messages: [current, observation],

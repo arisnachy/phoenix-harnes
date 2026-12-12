@@ -5,6 +5,7 @@ import { NativeOllamaChatError } from './ollama-native-chat.js'
 
 /** Explicit private loopback bridge; never route to a remote URL or another model. */
 export interface HearthLiveRoute {
+  vision?: boolean
   port: number
   key: string
   modelTag: string
@@ -51,11 +52,13 @@ export async function verifyHearthLive(route: HearthLiveRoute, signal: AbortSign
       context?: number
       prefixTokens?: number
       onDemand?: boolean
+      vision?: boolean
     } | null
     if (status?.schema !== 1 || status.ready !== true || status.modelTag !== route.modelTag
       || status.context !== route.context || typeof status.prefixTokens !== 'number'
       || !Number.isSafeInteger(status.prefixTokens) || status.prefixTokens < (status.onDemand === true ? 0 : 1)
       || status.prefixTokens >= route.context) throw unavailable()
+    if (status.vision === true) route.vision = true
   } catch { throw unavailable() }
 }
 

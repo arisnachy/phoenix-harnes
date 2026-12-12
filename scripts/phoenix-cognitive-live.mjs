@@ -77,11 +77,27 @@ export async function extendPrefix(tokens, cached, evaluate, progress, recoverin
   return { count, ms, initialCache }
 }
 
-export function liveWire(request, context, promptTokens, adaptive) {
+function inlineImage(part) {
+  if (part?.type !== 'image_url' || typeof part.image_url?.url !== 'string') return false
+  const url = part.image_url.url
+  const comma = url.indexOf(',')
+  if (comma < 0 || comma > 32) return false
+  const mime = url.slice(0, comma)
+  const encoded = url.slice(comma + 1)
+  const bytes = Buffer.from(encoded, 'base64')
+  if (!encoded || bytes.toString('base64') !== encoded) return false
+  if (mime === 'data:image/png;base64') return bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+  if (mime === 'data:image/jpeg;base64') return bytes.subarray(0, 3).toString('hex') === 'ffd8ff'
+  return mime === 'data:image/webp;base64' && bytes.subarray(0, 4).toString() === 'RIFF'
+    && bytes.subarray(8, 12).toString() === 'WEBP'
+}
+
+export function liveWire(request, context, promptTokens, adaptive, vision = false) {
   if (request?.model !== 'phoenix-local' || !Array.isArray(request.messages) || !request.messages.length
     || !request.messages.every(m => m && m.images === undefined && m.audio === undefined && ['system', 'developer', 'user', 'assistant', 'tool'].includes(m.role)
       && (typeof m.content === 'string' || m.content === null || (Array.isArray(m.content)
-        && m.content.every(p => p?.type === 'text' && typeof p.text === 'string'))))
+        && m.content.every(p => (p?.type === 'text' && typeof p.text === 'string')
+          || (vision && m.role === 'user' && inlineImage(p))))))
     || (request.n !== undefined && request.n !== 1)
     || !positive(context) || !positive(promptTokens)) throw new Error('Unsupported live text chat request')
   const available = context - promptTokens - 1
@@ -123,7 +139,7 @@ async function body(req) {
 /** Serve actual chat requests only after native cache qualification.
  * The bridge holds the private AOT lock for its entire lifetime.
  */
-export async function servePersistentPrefix({ server, prefix, filename, nSaved, baseBytes, runtimeIdentity, onDemand = false,
+export async function servePersistentPrefix({ server, prefix, filename, nSaved, baseBytes, runtimeIdentity, vision = false, onDemand = false,
   context, modelTag, root, template, call, nativeKey, signal, log }) {
   if (typeof modelTag !== 'string' || !modelTag || !positive(context)
     || (onDemand ? !runtimeIdentity || nSaved !== 0 || prefix.length !== 0 : !positive(nSaved) || nSaved < prefix.length - 1)) throw new Error('Missing qualified live identity')
@@ -167,7 +183,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
     if (!authenticated(req, key)) { failure(res, 401, 'Local Hearth authorization required', 'hearth_unauthorized'); return }
     if (req.method === 'GET' && req.url === '/health') {
       respond(res, 200, { schema: 1, ready: !closing, modelTag, context, prefixTokens: prefix.length,
-        onDemand, busy, lastPass, currentPass }); return
+        onDemand, vision, busy, lastPass, currentPass }); return
     }
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
       failure(res, 404, 'Unsupported local Hearth route', 'hearth_route'); return
@@ -177,20 +193,29 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
     const cancellation = new AbortController()
     const onClose = () => cancellation.abort()
     res.once('close', onClose)
-    const requestSignal = AbortSignal.any([signal, cancellation.signal, AbortSignal.timeout(10 * 60_000)])
+    const inactive = setTimeout(() => cancellation.abort(), 10 * 60_000)
+    inactive.unref()
+    let sampling
+    const requestSignal = AbortSignal.any([signal, cancellation.signal])
     const started = performance.now()
     try {
       let raw
       try { raw = await body(req) }
       catch { failure(res, 400, 'Invalid local Hearth chat JSON', 'hearth_invalid_request'); return }
       const adaptive = req.headers['x-phoenix-local-adaptive-output'] === '1'
-      let wire, tokens = []
+      let wire, tokens = [], visual = false
       try {
-        const probe = liveWire(raw, context, 1, true)
+        const probe = liveWire(raw, context, 1, true, vision)
+        const imageIndex = probe.messages.findIndex(message => Array.isArray(message.content)
+          && message.content.some(part => part.type === 'image_url'))
+        visual = imageIndex >= 0
+        // Only compare the text before the first image. The native projector
+        // owns media tokens. Never export image state as a text checkpoint.
+        if (visual) probe.messages = probe.messages.slice(0, imageIndex).concat({ role: 'user', content: '' })
         // Evaluate the template with one reserved output token, not the
         // adapter's approximate maximum. The actual wire is fitted afterwards.
         const exact = await template(server, { ...probe, max_tokens: 1 }, tokens, requestSignal)
-        wire = liveWire(raw, context, exact.count, adaptive)
+        wire = liveWire(raw, context, exact.count, adaptive, vision)
         if (tokens.length !== exact.count || !tokens.every(token => Number.isSafeInteger(token) && token >= 0)) {
           throw new Error('Unverified native token sequence')
         }
@@ -259,19 +284,38 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       currentPass = { inputTokens: tokens.length, matchingTokens: selected.common, restoredTokens,
         recovery, baseMatches: matchesLivePrefix(tokens, prefix), processed: 0 }
       const progress = count => {
+        inactive.refresh()
         currentPass.processed = count
         if (wire.stream !== true) return
         if (!res.headersSent) res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store',
           'x-phoenix-local-backend': 'hearth-native' })
         res.write(': native prefix ' + count + '/' + tokens.length + '\n\n')
       }
+      // Forward only measured advances. A stalled runner or an idle slot
+      // must not keep a dead request alive. SSE comments carry no user text.
+      let probing = false, previous = -1, task
+      if (wire.stream === true) sampling = setInterval(async () => {
+        if (probing || requestSignal.aborted || !sampling || res.writableNeedDrain) return
+        probing = true
+        try {
+          const [slot] = await call(server, '/slots', undefined, requestSignal)
+          if (!sampling || requestSignal.aborted || slot?.id !== 0 || !slot.is_processing) return
+          const count = slot.n_prompt_tokens_processed
+          if (!Number.isSafeInteger(count) || count <= 0 || count > context) return
+          if (task !== slot.id_task) { previous = -1; task = slot.id_task }
+          if (count <= previous) return
+          previous = count
+          inactive.refresh()
+          progress(count)
+        } catch { /* missing telemetry is not progress */ } finally { probing = false }
+      }, 10_000)
       // Recurrent rollback is owned by llama-server. Verify its actual token
       // accounting before treating a newly prepared prefix as reusable.
       // Do not compare against the original snapshot length after a mismatch.
       const resumesGenerated = selected.nSaved > selected.prefix.length && matchesLivePrefix(tokens, selected.prefix)
       // Small deltas fit one native batch. Pass the complete prompt directly
       // so the native engine can roll back and decode without a second prefill.
-      if (!resumesGenerated && tokens.length - prepared > 512 && (recovery === 'native-rollback'
+      if (!visual && !resumesGenerated && tokens.length - prepared > 512 && (recovery === 'native-rollback'
         || (!selected.resident && wire.stream === true))) {
         // A clean cold slot can also build a new continuation so a changed
         // deployment does not force a cold prompt on every later request.
@@ -342,6 +386,9 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
         while (true) {
           const { done, value } = await reader.read()
           if (done) break
+          clearInterval(sampling)
+          sampling = undefined
+          inactive.refresh()
           pending += decoder.decode(value, { stream: true })
           const lines = pending.split('\n')
           pending = lines.pop() ?? ''
@@ -363,7 +410,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       // A cache miss is a performance observation, not a broken session.
       log({ phase: 'hearth-live-pass', ...lastPass })
       res.end()
-      if (verifiedInput && !signal.aborted) {
+      if (!visual && verifiedInput && !signal.aborted) {
         resident = tokens
         // A finished stream is never delayed by disk hashing. Serialize the
         // next slot operation with this write, including after tool calls.
@@ -378,6 +425,9 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       if (res.headersSent) res.destroy()
       else failure(res, 503, 'Hearth live native request failed or was cancelled', 'hearth_live_failed')
     } finally {
+      clearInterval(sampling)
+      sampling = undefined
+      clearTimeout(inactive)
       res.off('close', onClose)
       currentPass = null
       busy = false

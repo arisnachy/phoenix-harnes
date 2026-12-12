@@ -18,6 +18,17 @@ test('restored recurrent turns cannot outrank a verified base on a branch withou
   assert.equal(selectRestartCheckpoint([1, 9], [turn, base]).nSaved, 2)
 })
 
+test('visual input needs a confirmed projector and accepts only inlined image data', () => {
+  const image = url => ({ model: 'phoenix-local', messages: [
+    { role: 'user', content: [{ type: 'image_url', image_url: { url } }] },
+  ] })
+  const png = image('data:image/png;base64,iVBORw0KGgo=')
+  assert.throws(() => liveWire(png, 4096, 50, true))
+  assert.throws(() => liveWire(image('https://example.invalid/image'), 4096, 50, true, true))
+  assert.throws(() => liveWire(image('data:image/png;base64,YWJj'), 4096, 50, true, true))
+  assert.deepEqual(liveWire(png, 4096, 50, true, true).messages, png.messages)
+})
+
 test('live request preserves instructions, history and tools; validates native input', () => {
   const wire = { model: 'phoenix-local', messages: [{ role: 'system', content: 'complete instruction' },
     { role: 'user', content: 'Hello' }], tools: [{ type: 'function', function: { name: 'tool' } }],
