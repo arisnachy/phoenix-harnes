@@ -401,6 +401,7 @@ function localModelClient(ctx: ClientContext): PhoenixLocalModelClient {
   const remote = (): PluginInventoryLocalRemote => pluginInventoryLocalRemote(ctx)
   return {
     state: async () => unwrapPluginInventory('localModelState', await remote().localModelState()),
+    hardwareState: async () => unwrapPluginInventory('hardwareState', await remote().hardwareState()),
     searchLibrary: async request => unwrapPluginInventory('searchLocalModelLibrary', await remote().searchLocalModelLibrary(request)),
     strataMaintenance: async action => unwrapPluginInventory('strataMaintenance', await remote().strataMaintenance({ action })),
     strataMaintenanceState: async () => unwrapPluginInventory('strataMaintenanceState', await remote().strataMaintenanceState()),
