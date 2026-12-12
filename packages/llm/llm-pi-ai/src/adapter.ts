@@ -648,7 +648,7 @@ export class PiAiAdapter extends LlmAdapter {
 
     try {
       const localCompletions = options.provider === 'phoenix-local' && wireModel.api === 'openai-completions'
-      using progress = observeLocalProgress(localCompletions && localModel != null, () => watchdog.pulse())
+      using progress = observeLocalProgress(localCompletions && localModel != null, () => { watchdog.pulse() })
       const adaptiveOutput = localCompletions && localModel?.outputPlanningTokens !== undefined && options.maxTokens === undefined
       const desiredMaxOutput = localCompletions
         ? Math.min(options.maxTokens ?? localModel?.outputPlanningTokens ?? model.maxTokens, model.maxTokens)

@@ -551,9 +551,9 @@ async function forward(
       }
       releaseInference = manager.acquireInference?.(selected.id)
       const inactive = new AbortController()
-      const timer = setTimeout(() => inactive.abort(new DOMException('Hearth idle', 'TimeoutError')), LOCAL_REQUEST_MAX_MS)
+      const timer = setTimeout(() => { inactive.abort(new DOMException('Hearth idle', 'TimeoutError')) }, LOCAL_REQUEST_MAX_MS)
       timer.unref()
-      clearIdleTimer = () => clearTimeout(timer)
+      clearIdleTimer = () => { clearTimeout(timer) }
       const signal = AbortSignal.any([hearthSignal, inactive.signal])
       const upstream = await requestHearthLive(hearth, body, request.headers['x-phoenix-local-adaptive-output'] === '1', signal, runtime.thinking)
       response.statusCode = upstream.status

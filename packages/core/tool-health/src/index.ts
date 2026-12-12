@@ -48,12 +48,14 @@ function prepareAnatomy(component?:string):Promise<string>{
       windowsHide:true,shell:false,env:process.env,
       stdio:['ignore','pipe','pipe'],
     })
-    task.stdout?.on('data',(v:Buffer)=>{output+=v.toString('utf8').slice(0,8192)})
-    task.stderr?.on('data',(v:Buffer)=>{errors+=v.toString('utf8').slice(0,2000)})
-    task.once('error',(e:Error)=>resolve(JSON.stringify({ status:'error',reason:e.message })))
+    task.stdout.on('data',(v:Buffer)=>{output+=v.toString('utf8').slice(0,8192)})
+    task.stderr.on('data',(v:Buffer)=>{errors+=v.toString('utf8').slice(0,2000)})
+    task.once('error',(e:Error)=>{ resolve(JSON.stringify({ status:'error',reason:e.message })) })
     task.once('close',(code:number|null)=>{
-      if(code!==0)return resolve(JSON.stringify({ status:'error',exitCode:code,
-        reason:errors.slice(0,2000) }))
+      if(code!==0){
+        resolve(JSON.stringify({ status:'error',exitCode:code, reason:errors.slice(0,2000) }))
+        return
+      }
       try{
         const receipt=JSON.parse(output) as Record<string,unknown>
         resolve(JSON.stringify({ status:receipt.status,installer:ANATOMY_INSTALLER,

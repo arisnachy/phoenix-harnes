@@ -33,7 +33,9 @@ export interface PublishedModel {
   readonly name: string
   readonly evidence: ModelEvidence
 }
-const candidate = (name: string, native: number, tools: boolean, weightsBytes: number, architectures: readonly ModelArchitecture[] = []): PublishedModel => ({
+const candidate = (
+  name: string, native: number, tools: boolean, weightsBytes: number, architectures: readonly ModelArchitecture[] = [],
+): PublishedModel => ({
   id: 'ollama:' + name, name,
   evidence: { native, tools, weightsBytes, architectures, contextSource: 'publisher', publishedUrl: 'https://ollama.com/library/' + name },
 })
@@ -98,7 +100,9 @@ export function modelHardwareFit(evidence: ModelEvidence, hardware: HardwareInve
 }
 export type Recommendation = 'nativeShort' | 'workingShort' | 'memoryPressure' | 'candidate' | 'publishedCandidate' | 'review'
 /** Advisory recommendation, never a claim of benchmarked reasoning or Hearth support. */
-export function modelRecommendation(evidence: ModelEvidence, target: number, hardware: HardwareInventorySnapshot | undefined): Recommendation {
+export function modelRecommendation(
+  evidence: ModelEvidence, target: number, hardware: HardwareInventorySnapshot | undefined,
+): Recommendation {
   if (valid(evidence.native) && evidence.native < target) return 'nativeShort'
   if (valid(evidence.operational) && evidence.operational < target) return 'workingShort'
   const fit = modelHardwareFit(evidence, hardware)
@@ -108,7 +112,9 @@ export function modelRecommendation(evidence: ModelEvidence, target: number, har
   if (valid(evidence.native) && evidence.native >= target && evidence.tools === true) return 'publishedCandidate'
   return 'review'
 }
-export function matchesModelFilters(evidence: ModelEvidence, filters: ModelFilters, hardware: HardwareInventorySnapshot | undefined): boolean {
+export function matchesModelFilters(
+  evidence: ModelEvidence, filters: ModelFilters, hardware: HardwareInventorySnapshot | undefined,
+): boolean {
   return (filters.minimum === 0 || (valid(evidence.native) && evidence.native >= filters.minimum))
     && (filters.architecture === 'all' || (filters.architecture === 'unknown'
       ? (evidence.architectures?.length ?? 0) === 0 : evidence.architectures?.includes(filters.architecture) === true))

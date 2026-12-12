@@ -55,7 +55,10 @@ interface Props {
  * @param props - Host-backed directory and existing install action.
  * @returns Model library explorer.
  */
-export function LocalLibraryExplorer({ search, install, disabled, installedIds, catalog = [], target = cognitiveTarget(undefined), hardware, t, maintenance, maintenanceState }: Props): ReactNode {
+export function LocalLibraryExplorer({
+  search, install, disabled, installedIds, catalog = [], target = cognitiveTarget(undefined),
+  hardware, t, maintenance, maintenanceState,
+}: Props): ReactNode {
   const [source, setSource] = useState<LocalLibraryRequest['source']>('ollama')
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<'popular' | 'recent'>('popular')
@@ -120,7 +123,9 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
     name: model.name, installId: model.id, url: model.evidence.publishedUrl ?? 'https://ollama.com/library/' + model.name,
   })) : [])
   const visibleEntries = entries.filter(entry => matchesModelFilters(evidenceFor(entry), filters, hardware))
-  if (filters.ranked || showingSuggestions) visibleEntries.sort((a, b) => modelRank(evidenceFor(b), target, hardware) - modelRank(evidenceFor(a), target, hardware))
+  if (filters.ranked || showingSuggestions) {
+    visibleEntries.sort((a, b) => modelRank(evidenceFor(b), target, hardware) - modelRank(evidenceFor(a), target, hardware))
+  }
   return <section className={styles['studio']} aria-label={t('studioLibrary')}>
     <div className={styles['studioHeader']}><div><strong>{t('studioLibrary')}</strong><p className={styles['muted']}>{t('studioLibraryHint')}</p></div><span className={styles['badge']} >{source === 'strata' ? 'Strata' : 'GGUF'}</span></div>
     <div className={styles['sourceTabs']} role="group" aria-label={t('studioSource')}>
@@ -139,7 +144,10 @@ export function LocalLibraryExplorer({ search, install, disabled, installedIds, 
       {source === 'huggingface' && <label className={styles['field']}><span className={styles['label']}>{t('studioSort')}</span><select value={sort} onChange={(event) => { setSort(event.currentTarget.value as 'popular' | 'recent') }}><option value="popular">{t('studioPopular')}</option><option value="recent">{t('studioRecent')}</option></select></label>}
       <button type="submit" className={styles['primary']} disabled={pending}>{t('studioSearchAction')}</button>
     </form>
-    <ModelIntelligenceFilters value={filters} onChange={next => { setFilters(next); setChoice(undefined) }} target={target} hardware={hardware} t={t} />
+    <ModelIntelligenceFilters value={filters} onChange={(next) => {
+      setFilters(next)
+      setChoice(undefined)
+    }} target={target} hardware={hardware} t={t} />
     <p className={styles['muted']}>{t('studioArchitectureHint')}</p>
     {family !== undefined && <button type="button" className={styles['secondary']} disabled={pending} onClick={() => { void lookup() }}>← {t('studioFamilies')} · {family}</button>}
     {pending && <p role="status" className={styles['muted']}>{t('studioSearching')}</p>}

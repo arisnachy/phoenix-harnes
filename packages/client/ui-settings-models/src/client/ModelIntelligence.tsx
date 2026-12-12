@@ -13,8 +13,11 @@ const recommendationKeys = {
 
 /** Non-destructive filters, all disabled by default. */
 export function ModelIntelligenceFilters({ value, onChange, target, hardware, t }: {
-  value: ModelFilters; onChange: (next: ModelFilters) => void; target: number
-  hardware: HardwareInventorySnapshot | undefined; t: Translate
+  value: ModelFilters
+  onChange: (next: ModelFilters) => void
+  target: number
+  hardware: HardwareInventorySnapshot | undefined
+  t: Translate
 }): ReactNode {
   const architectures: readonly { value: ModelArchitectureFilter; label: string }[] = [
     { value: 'all', label: t('studioArchitectureAll') }, { value: 'moe', label: 'MoE' },
@@ -26,22 +29,22 @@ export function ModelIntelligenceFilters({ value, onChange, target, hardware, t 
     <p className={styles['muted']}>{t('intelTargetHint')}</p>
     <div className={styles['studioSearch']}>
       <label className={styles['field']}><span className={styles['label']}>{t('intelContextFilter')}</span>
-        <select value={value.minimum} onChange={event => {
+        <select value={value.minimum} onChange={(event) => {
           const minimum = Number(event.currentTarget.value)
           if (contextChoices.some(choice => choice === minimum)) onChange({ ...value, minimum })
         }}>{contextChoices.map(choice => <option key={choice} value={choice}>{choice === 0 ? t('intelAllContexts') : choice === 1048576 ? '1M+' : String(choice / 1024) + 'K+'}</option>)}</select>
       </label>
       <label className={styles['field']}><span className={styles['label']}>{t('studioArchitecture')}</span>
-        <select value={value.architecture} onChange={event => {
+        <select value={value.architecture} onChange={(event) => {
           const architecture = architectures.find(choice => choice.value === event.currentTarget.value)?.value
           if (architecture !== undefined) onChange({ ...value, architecture })
         }}>{architectures.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select>
       </label>
     </div>
     <div className={styles['intelChecks']}>
-      <label><input type="checkbox" checked={value.tools} onChange={event => { onChange({ ...value, tools: event.currentTarget.checked }) }} /> {t('intelToolsFilter')}</label>
-      <label><input type="checkbox" checked={value.hardware} disabled={hardware === undefined} onChange={event => { onChange({ ...value, hardware: event.currentTarget.checked }) }} /> {t('intelHardwareFilter')}</label>
-      <label><input type="checkbox" checked={value.ranked} onChange={event => { onChange({ ...value, ranked: event.currentTarget.checked }) }} /> {t('intelRank')}</label>
+      <label><input type="checkbox" checked={value.tools} onChange={(event) => { onChange({ ...value, tools: event.currentTarget.checked }) }} /> {t('intelToolsFilter')}</label>
+      <label><input type="checkbox" checked={value.hardware} disabled={hardware === undefined} onChange={(event) => { onChange({ ...value, hardware: event.currentTarget.checked }) }} /> {t('intelHardwareFilter')}</label>
+      <label><input type="checkbox" checked={value.ranked} onChange={(event) => { onChange({ ...value, ranked: event.currentTarget.checked }) }} /> {t('intelRank')}</label>
     </div>
     <p className={styles['muted']}>{hardware === undefined ? t('intelHardwareUnknown') : t('intelDetectedRam').replace('{ram}', (hardware.totalRamBytes / 1024 ** 3).toFixed(1))} · {t('intelFilterHint')}</p>
   </section>
@@ -49,7 +52,10 @@ export function ModelIntelligenceFilters({ value, onChange, target, hardware, t 
 
 /** Explain the evidence on the exact row before the user selects or installs it. */
 export function ModelIntelligenceSummary({ evidence, target, hardware, t }: {
-  evidence: ModelEvidence; target: number; hardware: HardwareInventorySnapshot | undefined; t: Translate
+  evidence: ModelEvidence
+  target: number
+  hardware: HardwareInventorySnapshot | undefined
+  t: Translate
 }): ReactNode {
   const recommendation = modelRecommendation(evidence, target, hardware)
   const fit = modelHardwareFit(evidence, hardware)
