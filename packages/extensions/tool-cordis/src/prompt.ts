@@ -35,3 +35,25 @@ At runtime use actual Services/Events, never cache/display Inspect results as bu
 
 ## Recovery
 Async success/refusal/runtime errors update Run and notify via steering context. On technical failure inspect same Package source/message/stack, define corrected Package under same Plugin and retry autonomously; use Skill for remaining repair guidance. No claim of recovery without receipt.`
+
+
+/**
+ * Stable entry policy for discovery-based local agents. The original manual
+ * remains authoritative and is hydrated once a Cordis schema is offered.
+ * cordis_inspect_list also returns the exact manual for code-mode callers.
+ */
+export const CORDIS_DISCOVERY_PROMPT = `Cordis is optional: use it only for requested temporary runtime extensions, never for ordinary chat or just because tools exist. Discover authorized cordis_inspect_list and read its complete workflow guide before modifying/creating/repairing an extension; load cordis-plugin-development Skill and inspect exact API contracts. Use existing @pluginId and immutable package versions; define never executes, run/update the exact package under native approval rules; respect refusals and user stops. Never guess services, serialize live runtime objects, bypass permissions, fabricate success, or use Cordis as a malicious-code security boundary. Host/Client choice follows the actual outcome. All effects must belong to the current Fiber, cleaned on stop/update; use plain JS and queried platform APIs. Inspect data is contract evidence, not business data. For errors inspect and repair the same Plugin, verify the receipt; no silent replacements or retry loops. Full procedure is automatically presented when Cordis tools are discovered, or returned by cordis_inspect_list.`
+
+/** Only replace this exact built-in guide, never a scoped custom override.
+ * @param text - Current registered guidance.
+ * @param provider - Effective request provider.
+ * @param offered - Actual model-facing tool names.
+ * @param inspectAvailable - The scoped registry exposes the guide retrieval path.
+ * @returns Stable entry or full current guidance.
+ */
+export function projectCordisGuidance(text: string, provider: string | undefined,
+  offered: readonly string[], inspectAvailable: boolean): string {
+  if (text !== CORDIS_SYSTEM_PROMPT || provider !== 'phoenix-local' || !inspectAvailable
+    || !offered.includes('tool_search') || offered.some(name => name.startsWith('cordis_'))) return text
+  return CORDIS_DISCOVERY_PROMPT
+}
