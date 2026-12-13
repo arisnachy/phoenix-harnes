@@ -10,6 +10,19 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('follows the observed work without clicks and scopes paint to each character', () => {
+  const { container, rerender } = render(<><LivingMascot pose="welcome" /><LivingMascot pose="browse" /></>)
+  const ids = Array.from(container.querySelectorAll('radialGradient'), gradient => gradient.id)
+  expect(ids.length).toBeGreaterThan(10)
+  expect(new Set(ids).size).toBe(ids.length)
+  expect(container.querySelector('[data-finix-motion="twirl"]')).not.toBeNull()
+  expect(container.querySelector('[data-finix-motion="scan"]')).not.toBeNull()
+  rerender(<LivingMascot pose="settled" />)
+  expect(container.querySelector('[data-finix-motion="dance"]')).not.toBeNull()
+  rerender(<LivingMascot pose="sleep" />)
+  expect(container.querySelector('[data-finix-motion="rest"]')).not.toBeNull()
+})
+
 it('rotates within the active gallery and switches immediately when the observed task changes', () => {
   vi.useFakeTimers()
   vi.spyOn(Math, 'random').mockReturnValue(0)
@@ -50,4 +63,18 @@ it('renders the laptop for the native browser operation from the first frame', (
   expect(container.querySelector('[data-finix-gallery="browsing"]')).not.toBeNull()
   expect(container.querySelector('[data-finix-screen="screen-page"]')).not.toBeNull()
   expect(container.querySelector('svg[data-large]')).toBeNull()
+})
+
+it('changes welcome rituals with local time and yields to work and calendar events', () => {
+  const { container, rerender } = render(<LivingMascot pose="coffee" large hour={6} />)
+  const ritual = () => container.querySelector('[data-finix-ritual]')?.getAttribute('data-finix-ritual')
+  expect(ritual()).toBe('coffee')
+  for (const [hour, name] of [[12,'butterfly'],[19,'fireflies'],[22,'moon'],[5,'moon']] as const) {
+    rerender(<LivingMascot pose="welcome" large hour={hour} />)
+    expect(ritual()).toBe(name)
+  }
+  for (const pose of ['tools','celebrate','plan','respectful','ready'] as const) {
+    rerender(<LivingMascot pose={pose} large hour={14} />)
+    expect(ritual()).toBeUndefined()
+  }
 })

@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-finix-motion.md
+2026-12-13-finix-motion.md: 4a648a7ca8d9795cee56b65649e1512237d469eb
+2026-12-13-finix-motion.zh.md: 546adbe44c0978c62ca3ab9ed1ef762f83b7c37d

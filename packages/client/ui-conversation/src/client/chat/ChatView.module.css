@@ -854,6 +854,68 @@
 @keyframes mascot-hop { 50% { transform: translateY(-6px); } }
 @media (prefers-reduced-motion: reduce) { .livingMascot, .livingMascot * { animation: none !important; } }
 
+/* Additional motion follows observed activity independently of rotating props. */
+.finixRig { transform-origin: 60px 80px; }
+.finixFace { transform-origin: 60px 46px; }
+@media (prefers-reduced-motion: no-preference) {
+  .finixRig[data-finix-motion='curious'] .finixFace { animation: finix-peek 6.6s ease-in-out infinite; }
+  .finixRig[data-finix-motion='scan'] .finixFace { animation: finix-track 4.4s ease-in-out infinite; }
+  .finixRig[data-finix-motion='craft'] .finixFace { animation: finix-inspect 3s ease-in-out infinite; }
+  .finixRig[data-finix-motion='twirl'] { animation: finix-pivot 1.5s ease-in-out 1; }
+  .finixRig[data-finix-motion='twirl'] .finixFace { animation: finix-turn-face 1.5s ease-in-out 1; }
+  .finixRig[data-finix-motion='twirl'] .mascotTail { animation: finix-turn-tail 1.5s ease-in-out 1; }
+  .finixRig[data-finix-motion='dance'] { animation: finix-two-step 1.12s ease-in-out 2; }
+  .finixRig[data-finix-motion='dance'] .mascotFootLeft { animation: finix-kick .56s alternate ease-in-out 4; }
+  .finixRig[data-finix-motion='dance'] .mascotFootRight { animation: finix-kick .56s alternate-reverse ease-in-out 4; }
+  .livingMascot .finixRig[data-finix-motion='dance'] .mascotWingLeft { animation: finix-flap-left .56s ease-in-out 4; }
+  .livingMascot .finixRig[data-finix-motion='dance'] .mascotWingRight { animation: finix-flap-right .56s ease-in-out 4; }
+}
+@keyframes finix-peek {
+  0%, 22%, 54%, 100% { transform: none; }
+  30%, 43% { transform: translate(4px,-2px) scaleX(.94); }
+  72%, 82% { transform: translate(-4px,1px) scaleX(.93); }
+}
+@keyframes finix-track {
+  0%, 100% { transform: translate(-3px,1px) scaleX(.95); }
+  38%, 50% { transform: translate(3px,2px) scale(.94,.97); }
+  63% { transform: translate(-3px,2px) scale(.95,.96); }
+  86% { transform: translate(2px,0); }
+}
+@keyframes finix-inspect {
+  0%, 72%, 100% { transform: none; }
+  28%, 52% { transform: translate(3px,3px) scale(.94,.9) rotate(5deg); }
+}
+@keyframes finix-pivot {
+  0%, 100% { transform: none; }
+  16% { transform: translateY(2px) scale(1.04,.94) rotate(-6deg); }
+  35% { transform: translateY(-4px) scale(.82,1) rotate(5deg); }
+  50% { transform: translateY(-5px) scale(.98,.98); }
+  65% { transform: translateY(-4px) scale(.82,1) rotate(-5deg); }
+  82% { transform: translateY(1px) scale(1.04,.95) rotate(4deg); }
+}
+@keyframes finix-turn-face {
+  0%, 14%, 86%, 100% { transform: none; opacity: 1; }
+  32% { transform: translateX(20px) scaleX(.47); opacity: 1; }
+  41% { transform: translateX(30px) scaleX(.12); opacity: 0; }
+  59% { transform: translateX(-30px) scaleX(.12); opacity: 0; }
+  68% { transform: translateX(-20px) scaleX(.47); opacity: 1; }
+}
+.finixNape { animation: finix-feathers 1.5s ease-in-out 1; }
+@keyframes finix-feathers { 0%, 34%, 66%, 100% { opacity: 0; } 43%, 57% { opacity: 1; } }
+@keyframes finix-turn-tail {
+  0%, 18%, 100% { transform: none; }
+  47%, 58% { transform: translateX(24px) scaleX(-1) rotate(-12deg); }
+  80% { transform: scaleX(.4); }
+}
+@keyframes finix-two-step {
+  0%, 50%, 100% { transform: none; }
+  15% { transform: translate(-4px,-3px) rotate(-8deg); }
+  32% { transform: translate(-3px,2px) scale(1.03,.95); }
+  65% { transform: translate(4px,-3px) rotate(8deg); }
+  82% { transform: translate(3px,2px) scale(1.03,.95); }
+}
+@keyframes finix-kick { 0%, 40% { transform: none; } 82%, 100% { transform: translateY(-6px) rotate(17deg); } }
+
 /* Finix living motion: the existing SVG rig follows the observed pose.
    All motion stays inside the existing layout box; no timers, model calls or DOM layout writes. */
 .mascotBody { animation: finix-breathe 3.4s ease-in-out infinite; }
@@ -1251,4 +1313,28 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .finixScreenFlight, .finixSiteFlight { animation: none !important; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .finixSip { transform-origin: 76px 78px; animation: finix-sip 6s ease-in-out infinite; }
+  .finixSteam { animation: finix-vapour 2s ease-out infinite; }
+  .finixButterfly { transform-origin: 100px 28px; animation: finix-flight 7s ease-in-out infinite; }
+  .finixGlow { animation: finix-drift 6s ease-in-out infinite; }
+}
+@keyframes finix-sip {
+  0%, 25%, 75%, 100% { transform: none; }
+  46%, 54% { transform: translate(-14px,-15px) rotate(-12deg); }
+}
+@keyframes finix-vapour {
+  0%, 100% { opacity: 0; }
+  35% { opacity: .85; }
+  100% { transform: translate(3px,-8px); }
+}
+@keyframes finix-flight {
+  25% { transform: translate(3px,18px) rotate(18deg) scaleX(.48); }
+  50% { transform: translate(-12px,-7px) rotate(-15deg); }
+  75% { transform: translate(4px,5px) scaleX(.65); }
+}
+@keyframes finix-drift {
+  50% { transform: translate(-4px,-5px); opacity: .55; }
 }
