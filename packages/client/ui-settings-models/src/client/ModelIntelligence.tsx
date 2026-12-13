@@ -46,7 +46,7 @@ export function ModelIntelligenceFilters({ value, onChange, target, hardware, t 
       <label><input type="checkbox" checked={value.hardware} disabled={hardware === undefined} onChange={(event) => { onChange({ ...value, hardware: event.currentTarget.checked }) }} /> {t('intelHardwareFilter')}</label>
       <label><input type="checkbox" checked={value.ranked} onChange={(event) => { onChange({ ...value, ranked: event.currentTarget.checked }) }} /> {t('intelRank')}</label>
     </div>
-    <p className={styles['muted']}>{hardware === undefined ? t('intelHardwareUnknown') : t('intelDetectedRam').replace('{ram}', (hardware.totalRamBytes / 1024 ** 3).toFixed(1))} · {t('intelFilterHint')}</p>
+    <p className={styles['muted']}>{hardware === undefined ? t('intelHardwareUnknown') : t('intelDetectedRam').replace('{ram}', (hardware.totalRamBytes / 1024 ** 3).toFixed(1))} · {hardware?.nvidiaGpus?.map(gpu => 'VRAM ' + (gpu.freeVramBytes / 1024 ** 3).toFixed(1) + '/' + (gpu.totalVramBytes / 1024 ** 3).toFixed(1) + ' GiB').join(' · ')} · {t('intelFilterHint')}</p>
   </section>
 }
 
@@ -59,15 +59,24 @@ export function ModelIntelligenceSummary({ evidence, target, hardware, t, native
   target: number
   hardware: HardwareInventorySnapshot | undefined
   t: Translate
+  nativeSamples?: readonly NativeDecodeSample[]
 }): ReactNode {
   const recommendation = modelRecommendation(evidence, target, hardware)
   const fit = modelHardwareFit(evidence, hardware)
+  const placement = modelPlacementHint(evidence, hardware)
+  const reference = modelDecodeReference(evidence, hardware)
+  const history = historicalDecodeMean(evidence.modelId, nativeSamples)
   return <span className={styles['intelSummary']} data-recommendation={recommendation}>
     <span>{t('intelNative')}: {evidence.native?.toLocaleString() ?? t('studioUnknown')}{evidence.contextSource === 'publisher' ? ' (' + t('intelPublisher') + ')' : ''}</span>
     <span>{t('studioArchitecture')}: {evidence.architectures?.map(value => value === 'moe' ? 'MoE' : value === 'dense' ? t('studioArchitectureDense') : value === 'hybrid' ? t('intelHybrid') : t('intelTernary')).join(' · ') || t('studioArchitectureUnknown')}</span>
     {evidence.operational !== undefined && <span>{t('studioAllocated')}: {evidence.operational.toLocaleString()}</span>}
     {evidence.resident !== undefined && <span>{t('hardwareResident')}: {evidence.resident.toLocaleString()}</span>}
     <span>{t(evidence.tools === true ? 'intelToolsReported' : 'intelToolsUnknown')} · {t(fit === 'estimated' ? 'intelRamEstimated' : fit === 'pressure' ? 'intelRamPressure' : 'intelHardwareUnknown')}</span>
+    <span>{t(placementKeys[placement])}{evidence.weightsBytes === undefined ? '' : ' · ' + (evidence.weightsBytes / 1024 ** 3).toFixed(1) + ' GiB'}</span>
+    {history !== undefined && <span>{t('intelHistoricalSpeed')}: {history.mean.toLocaleString(undefined, { maximumFractionDigits: 1 })} tok/s · n={history.count}</span>}
+    {reference !== undefined
+      ? <span>{t('intelExternalSpeed')}: {(reference.samples.reduce((sum, value) => sum + value, 0) / reference.samples.length).toLocaleString(undefined, { maximumFractionDigits: 1 })} tok/s · n={reference.samples.length} · {reference.setup} · <a href={reference.source} target="_blank" rel="noopener noreferrer">{t('studioDetails')}</a></span>
+      : history === undefined && <span>{t('intelSpeedUnknown')}</span>}
     <span className={styles['intelStatus']}>{t(recommendationKeys[recommendation])}</span>
   </span>
 }
