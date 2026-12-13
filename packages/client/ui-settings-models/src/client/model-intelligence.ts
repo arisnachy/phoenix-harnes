@@ -129,8 +129,8 @@ export interface DecodeReference {
 export function modelDecodeReference(evidence: ModelEvidence, hardware: HardwareInventorySnapshot | undefined): DecodeReference | undefined {
   const gpu = hardware?.nvidiaGpus?.length === 1 ? hardware.nvidiaGpus[0] : undefined
   if (gpu === undefined || gpu.totalVramBytes < 11.5 * GiB || gpu.totalVramBytes > 12.5 * GiB
-    || hardware?.gpuNames?.some(name => /\\bRTX 3060\\b(?!\\s*Ti)/iu.test(name)) !== true
-    || hardware.ollamaDevicePolicy === 'cpu-only') return undefined
+    || hardware?.gpuNames?.some(name => /\bRTX 3060\b(?!\s*Ti)/iu.test(name)) !== true
+    || hardware?.ollamaDevicePolicy === 'cpu-only') return undefined
   if (evidence.modelId === 'ollama:bonsai-2:27b') return {
     samples: [27], setup: 'RTX 3060 12GB · Ollama · Q2_0 · 32K context · 2026-11-07',
     source: 'https://llm-bench.io/benchmarks/cmw6ubhtz005601rwe1dnnzlh',
