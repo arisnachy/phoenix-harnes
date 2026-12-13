@@ -43,7 +43,7 @@ export async function capturePresenceFrame(signal:AbortSignal,source:'screen'|'c
     // Stop sharing before encoding the single still frame.
     for(const track of stream.getTracks())track.stop()
     element.pause();element.srcObject=null
-    const blob=await new Promise<Blob>((resolve,reject)=>{ canvas.toBlob(value=>{ if(value) resolve(value); else reject(Error('CAPTURE_FRAME_UNAVAILABLE')) },'image/jpeg',0.82) })
+    const blob=await new Promise<Blob>((resolve,reject)=>{ canvas.toBlob((value)=>{ if(value) resolve(value); else reject(Error('CAPTURE_FRAME_UNAVAILABLE')) },'image/jpeg',0.82) })
     if(isAborted())throw Error('CAPTURE_CANCELLED')
     if(blob.type!=='image/jpeg'||blob.size>4_000_000)throw Error('CAPTURE_FRAME_LIMIT')
     return new File([blob],source==='screen'?'phoenix-screen.jpg':'phoenix-camera.jpg',{ type:'image/jpeg' })
