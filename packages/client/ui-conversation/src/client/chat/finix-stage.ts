@@ -132,13 +132,18 @@ export function mountFinix(canvas: HTMLCanvasElement, season: AmbientSeason, cur
     head.rotation.y=scan?.17*Math.sin(t*3):rest?0:.17*gaze+.14*Math.sin(elapsed*1.7)
     head.rotation.x=scan?.21+.05*Math.cos(4*t):work?.14+.1*Math.sin(6*t):.045*Math.sin(2*t)
     head.rotation.z=rest?-.15:.08*Math.sin(t*2)-.08*beat
+    if (pose === 'coffee') {
+      const sip = Math.max(0, -Math.cos(t*tau/6))
+      head.rotation.x += .16*sip
+      head.rotation.z -= .09*sip
+    }
     tail.rotation.z=.18*Math.sin(elapsed*3)
     crest.rotation.z=.12*Math.sin(elapsed*4)
     const blink=pose==='sleep'?.065:Math.max(.07,Math.min(1,Math.abs(elapsed%4.7-3.9)*10))
     for(const { s,eye,wing,foot } of sides){
       eye.scale.y=blink
       wing.rotation.z=s*(.14+.12*Math.sin(elapsed*3)+jump*.84+Math.abs(beat)*.94)
-      wing.rotation.x=work?.65+s*.36*Math.sin(t*7):scan?.58:.18
+      wing.rotation.x=pose==='coffee'&&s===1?1.1:work?.65+s*.36*Math.sin(t*7):scan?.58:.18
       foot.position.y=-20+Math.max(0,s*beat)*5
       foot.rotation.x=s*beat*.6
     }

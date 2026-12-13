@@ -77,9 +77,10 @@ function useGalleryScene(gallery: FinixGallery): GalleryScene {
 }
 
 /** Local SVG rig: fixed canvas and independent eyes, head, wings, tail and props. */
-export function LivingMascot({ pose: observedPose, large = false, activity, toolName, observedUrl }: {
+export function LivingMascot({ pose: observedPose, large = false, hour, activity, toolName, observedUrl }: {
   readonly pose: MascotPose
   readonly large?: boolean
+  readonly hour?: number
   readonly activity?: TurnActivity | undefined
   readonly toolName?: string | undefined
   readonly observedUrl?: string | undefined
@@ -97,6 +98,10 @@ export function LivingMascot({ pose: observedPose, large = false, activity, tool
       : observedPose === 'sleep' || observedPose === 'respectful' ? 'rest'
         : screenScene !== undefined || observedPose === 'code' || observedPose === 'read' ? 'scan'
           : observedPose === 'tools' || observedPose === 'paint' || observedPose === 'verify' ? 'craft' : 'curious'
+  const ritual = !large || activity !== undefined || hour === undefined ? undefined
+    : observedPose === 'coffee' ? 'coffee'
+      : observedPose !== 'welcome' ? undefined
+        : hour < 6 || hour >= 22 ? 'moon' : hour >= 19 ? 'fireflies' : hour >= 12 ? 'butterfly' : undefined
   const stage = useRef<HTMLCanvasElement>(null)
   const live = useRef({ pose: observedPose, motion })
   const enabled = large || activity !== undefined
@@ -258,7 +263,23 @@ export function LivingMascot({ pose: observedPose, large = false, activity, tool
           {pose === 'listen' && <g fill="#8495a5" stroke="#8495a5" strokeWidth="4"><path d="M26 47a34 34 0 0 1 68 0" fill="none"/><rect x="22" y="42" width="9" height="18" rx="4"/><rect x="89" y="42" width="9" height="18" rx="4"/></g>}
           {pose === 'talk' && <g className={css.mascotProp} fill="none" stroke="#d68d40" strokeWidth="2.5" strokeLinecap="round"><path d="M99 43q10 8 0 16M106 38q15 13 0 26"/></g>}
           {(pose === 'idea' || (pose === 'thinking' && gesture === 'spark')) && <g className={css.mascotProp}><circle cx="105" cy="18" r="9" fill="#ffce52"/><path d="M102 26h6m-5 3h4" stroke="#9e7850" strokeWidth="2" strokeLinecap="round"/></g>}
-          {pose === 'coffee' && <g><path d="M84 75q14-2 12 8-1 7-12 7" fill="none" stroke="#b78960" strokeWidth="3"/><rect x="64" y="72" width="23" height="22" rx="5" fill="#fff5df"/><ellipse cx="75.5" cy="73" rx="10" ry="3" fill="#98633c"/><path className={css.mascotProp} d="M72 66q-4-5 0-10M80 66q-4-5 0-10" fill="none" stroke="#ac9887" strokeWidth="1.8" strokeLinecap="round"/></g>}
+          {ritual === 'butterfly' && <g data-finix-ritual={ritual} className={css.finixButterfly}>
+            <path d="M99 27C78 2 81 39 98 30C88 44 107 43 99 27" fill="#6ccddd" stroke="#30538d"/>
+            <path d="M100 27C111 0 120 32 101 29Q118 40 103 38Z" fill="#9a8bf5" stroke="#483780"/>
+            <path d="M98 22l4 12" stroke="#442548" strokeWidth="3" strokeLinecap="round"/>
+          </g>}
+          {ritual === 'moon' && <g data-finix-ritual={ritual} className={css.finixGlow}>
+            <path d="M103 7a13 13 0 1 0 11 17Q97 28 103 7" fill="#ffcb50" stroke="#e69120"/>
+            <path d="M111 6l2 5 5 2-5 2-2 5-2-5-5-2 5-2Z" fill="#bc8beb"/>
+          </g>}
+          {ritual === 'fireflies' && <g data-finix-ritual={ritual}>
+            {[12,102,17,109].map((x,i)=><g key={x} className={css.finixGlow} style={{ animationDelay: i * -1.7 + 's' }}>
+              <circle cx={x} cy={23+i*18} r="7" fill="#ffc02e" opacity=".32"/>
+              <circle cx={x} cy={23+i*18} r="3" fill="#fff997" stroke="#e9992a"/>
+            </g>)}
+          </g>}
+          {pose === 'coffee' && <g data-finix-ritual={ritual} className={css.finixSip}><path d="M84 75q14-2 12 8-1 7-12 7" fill="none" stroke="#b78960" strokeWidth="3"/><rect x="64" y="72" width="23" height="22" rx="5" fill="#fff5df"/><path fill="#ef6841" d="M75 90C61 80 74 78 75 83C79 77 89 81 75 90"/>
+            <ellipse cx="75.5" cy="73" rx="10" ry="3" fill="#98633c"/><path className={css.finixSteam} d="M72 66q-4-5 0-10M80 66q-4-5 0-10" fill="none" stroke="#ac9887" strokeWidth="1.8" strokeLinecap="round"/></g>}
           {pose === 'thinking' && gesture === 'weigh-options' && <g className={css.mascotObjectScene}><path d="M60 68v32m-16 1h32" stroke="#966e47" strokeWidth="4" strokeLinecap="round"/><g className={css.mascotSceneEffect}><path d="M31 74h58M36 74l-11 19h22ZM84 74L73 93h22Z" stroke="#a27b4b" strokeWidth="2.5" fill="#f8db99"/><rect x="30" y="83" width="10" height="8" rx="2" fill="#7ab1c7"/><rect x="80" y="83" width="10" height="8" rx="2" fill="#89b98b"/></g><g className={css.mascotSceneGrip}><path d="M86 65q-9 7-25 9" stroke="#ed7027" strokeWidth="11" strokeLinecap="round" fill="none"/></g></g>}
           {pose === 'thinking' && gesture === 'notes' && <g>
             <rect x="24" y="72" width="68" height="29" rx="3" fill="#fff5df" stroke="#ad8054" strokeWidth="2"/>

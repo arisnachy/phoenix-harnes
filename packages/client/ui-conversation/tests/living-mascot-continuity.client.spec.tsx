@@ -64,3 +64,17 @@ it('renders the laptop for the native browser operation from the first frame', (
   expect(container.querySelector('[data-finix-screen="screen-page"]')).not.toBeNull()
   expect(container.querySelector('svg[data-large]')).toBeNull()
 })
+
+it('changes welcome rituals with local time and yields to work and calendar events', () => {
+  const { container, rerender } = render(<LivingMascot pose="coffee" large hour={6} />)
+  const ritual = () => container.querySelector('[data-finix-ritual]')?.getAttribute('data-finix-ritual')
+  expect(ritual()).toBe('coffee')
+  for (const [hour, name] of [[12,'butterfly'],[19,'fireflies'],[22,'moon'],[5,'moon']] as const) {
+    rerender(<LivingMascot pose="welcome" large hour={hour} />)
+    expect(ritual()).toBe(name)
+  }
+  for (const pose of ['tools','celebrate','plan','respectful','ready'] as const) {
+    rerender(<LivingMascot pose={pose} large hour={14} />)
+    expect(ritual()).toBeUndefined()
+  }
+})

@@ -282,7 +282,7 @@ export function HeroShell({ preferredName, profile, attention = [], blocked = fa
     if (countries.length === 0) { setExternal([]); return }
     const controller = new AbortController()
     void Promise.all(countries.map(country => fetchCountryHolidays(year, country, controller.signal).catch(() => [])))
-      .then(results => { if (!controller.signal.aborted) setExternal(results.flat()) })
+      .then((results) => { if (!controller.signal.aborted) setExternal(results.flat()) })
     return () => { controller.abort() }
   }, [countryOfOrigin, countryOfResidence, year])
 
@@ -302,14 +302,14 @@ export function HeroShell({ preferredName, profile, attention = [], blocked = fa
   const scene = adaptiveWelcome(hour, attention, selected, blocked)
   const overlayId = selected === undefined ? undefined
     : selected.source === 'curated' ? selected.id
-    : selected.source === 'personal' ? selected.id === 'birthday' ? 'birthday' : 'personal-default'
-    : `fallback-${selected.theme}`
+      : selected.source === 'personal' ? selected.id === 'birthday' ? 'birthday' : 'personal-default'
+        : `fallback-${selected.theme}`
 
   return (
     <div className={css.root}>
       <div className={css.stack}>
         <button type="button" className={`${css.fishHitbox} ${css.welcomeMascot}`} aria-label="Abrir actividad de Fénix" data-celebration={selected?.theme} style={appearance} onClick={() => window.dispatchEvent(new Event('phoenix:open-companion'))}>
-          <LivingMascot pose={scene.pose} large />
+          <LivingMascot pose={scene.pose} large hour={hour} />
           {overlayId && <img src={`/assets/celebrations/${overlayId}.svg`} className={css.welcomeDecoration} alt="" aria-hidden="true" draggable={false} />}
         </button>
         <h1 className={css.headline}>
