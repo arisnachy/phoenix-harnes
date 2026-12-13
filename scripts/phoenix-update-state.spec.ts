@@ -167,11 +167,12 @@ describe('PHOENIX updater state persistence', () => {
     const path = join(root, 'phoenix-update-state.json')
     const now = Date.parse('2026-10-25T16:00:00Z')
     const target = 'b'.repeat(40)
-    const setStatus = (status: string, ageMinutes: number) =>
+    const setStatus = (status: string, ageMinutes: number) => {
       writeFileSync(path, JSON.stringify({
         schema: 1, status, phase: 'restart', target,
         at: new Date(now - ageMinutes * 60_000).toISOString(),
       }))
+    }
     setStatus('restarting', 2)
     expect(diagnoseStalledPhoenixActivation(path, now)).toBe(false)
     setStatus('updated', 55)
@@ -191,18 +192,22 @@ describe('PHOENIX updater state persistence', () => {
     const marker = join(root, 'phoenix-update-command-heartbeat.json')
     const target = 'c'.repeat(40)
     const now = Date.parse('2026-10-25T16:00:00Z')
-    const reset = () => writeFileSync(path, JSON.stringify({
-      schema: 1, status: 'applying', phase: 'restart', target,
-      at: new Date(now - 25 * 60_000).toISOString(),
-    }))
-    const mark = (sha: string, age: number) => writeFileSync(marker, JSON.stringify({
-      schema: 1, target: sha, step: 'build', pid: 123, childPid: 124,
-      at: new Date(now - age).toISOString(),
-    }))
+    const reset = () => {
+      writeFileSync(path, JSON.stringify({
+        schema: 1, status: 'applying', phase: 'restart', target,
+        at: new Date(now - 25 * 60_000).toISOString(),
+      }))
+    }
+    const mark = (sha: string, age: number) => {
+      writeFileSync(marker, JSON.stringify({
+        schema: 1, target: sha, step: 'build', pid: 123, childPid: 124,
+        at: new Date(now - age).toISOString(),
+      }))
+    }
     reset()
     mark(target, 10_000)
     expect(diagnoseStalledPhoenixActivation(path, now)).toBe(false)
-    expect(JSON.parse(readFileSync(path, 'utf8')).status).toBe('applying')
+    expect(JSON.parse(readFileSync(path, 'utf8')) as unknown).toMatchObject({ status: 'applying' })
     mark(target, 61_000)
     expect(diagnoseStalledPhoenixActivation(path, now)).toBe(true)
     reset()
