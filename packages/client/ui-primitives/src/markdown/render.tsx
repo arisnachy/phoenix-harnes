@@ -217,7 +217,7 @@ function renderRecoveredMath(value: string): ReactNode {
   if (!value.includes('[') || !value.includes('\\')) return value
   const parts: ReactNode[] = []
   let cursor = 0
-  for (const match of value.matchAll(/\[ ([^\[\]\r\n]{1,4096}?) \]/gu)) {
+  for (const match of value.matchAll(/\[ ([^[\]\r\n]{1,4096}?) \]/gu)) {
     const tex = match[1]?.trim()
     if (tex === undefined || !/\\(?:sqrt|frac|dfrac|tfrac|sum|prod|int|lim|alpha|beta|gamma|theta|pi|sigma|mu|lambda|infty|partial|nabla|pm|times|cdot|log|ln|sin|cos|tan|mathbf|mathbb)\b/u.test(tex)) continue
     const start = match.index
