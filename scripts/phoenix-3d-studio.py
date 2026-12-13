@@ -75,7 +75,9 @@ def load_scene(filename, allow_empty=False):
 
 def color(hex_color):
     components = [int(hex_color[i:i + 2], 16) / 255.0 for i in (1, 3, 5)]
-    return (*components, 1.0)
+    # Color pickers and the web viewer use sRGB. Blender sockets use linear RGB.
+    return tuple(c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+                 for c in components) + (1.0,)
 
 
 def material(node):
@@ -89,6 +91,10 @@ def material(node):
         shader.inputs["Base Color"].default_value = rgba
         shader.inputs["Metallic"].default_value = max(0, min(1, float(options.get("metallic", 0))))
         shader.inputs["Roughness"].default_value = max(.02, min(1, float(options.get("roughness", .5))))
+        emission = shader.inputs.get("Emission Color")
+        if emission is not None and options.get("emissive"):
+            emission.default_value = color(options["emissive"])
+            shader.inputs["Emission Strength"].default_value = 1.0
         if "Alpha" in shader.inputs:
             shader.inputs["Alpha"].default_value = max(0, min(1, float(options.get("opacity", 1))))
         transmission = shader.inputs.get("Transmission Weight")
@@ -127,14 +133,19 @@ def make_node(node):
     obj.name = str(node.get("name", kind))[:63]
     obj.data.materials.append(material(node))
     # Blender's cylinder and torus start Z-up. PHOENIX's primitives use Y-up.
-    local = (Matrix.Rotation(math.pi / 2, 4, "X")
+    local = (Matrix.Rotation(-math.pi / 2, 4, "X")
              if kind in ("cylinder", "cone", "torus") else Matrix.Identity(4))
     transform = Matrix.Translation(Vector(node["position"])) @ (
         Euler(tuple(math.radians(v) for v in node.get("rotation", [0, 0, 0])), "XYZ").to_matrix().to_4x4()
     ) @ Matrix.Diagonal((*node["size"], 1.0)) @ local
     obj.matrix_world = CONVERSION @ transform
     for face in obj.data.polygons:
-        face.use_smooth = kind in ("sphere", "cylinder", "cone", "torus")
+        face.use_smooth = kind in ("sphere", "torus") or (
+            kind in ("cylinder", "cone") and abs(face.normal.z) < .999)
+    if kind in ("cylinder", "cone"):
+        for edge in obj.data.edges:
+            a, b = (obj.data.vertices[i].co for i in edge.vertices)
+            edge.use_edge_sharp = abs(a.z - b.z) < 1e-6
     return obj
 
 
@@ -152,12 +163,14 @@ def lights_and_camera(objects):
     lo = Vector(tuple(min(p[i] for p in corners) for i in range(3)))
     hi = Vector(tuple(max(p[i] for p in corners) for i in range(3)))
     center = (lo + hi) / 2
-    radius = max((hi - lo).length / 2, 1.0)
+    radius = max((hi - lo).length / 2, .001)
     bpy.ops.object.camera_add(location=center + Vector((radius * 1.8, -radius * 2.5, radius * 1.4)))
     camera = bpy.context.object
     point_camera(camera, center)
     camera.data.type = "PERSP"
     camera.data.lens = 42
+    camera.data.clip_start = radius * .01
+    camera.data.clip_end = radius * 20
     bpy.context.scene.camera = camera
     for name, offset, energy, size in (
         ("Key", (1.5, -2.5, 3), 950, 5),
@@ -167,7 +180,7 @@ def lights_and_camera(objects):
         bpy.ops.object.light_add(type="AREA", location=center + Vector(offset) * radius)
         light = bpy.context.object
         light.name = "PHOENIX " + name
-        light.data.energy = energy * radius
+        light.data.energy = energy * radius ** 2
         light.data.shape = "DISK"
         light.data.size = size * radius
         point_camera(light, center)
@@ -248,7 +261,14 @@ def run():
     ctx.render.resolution_percentage = 100
     ctx.render.image_settings.file_format = "PNG"
     ctx.render.filepath = str(target / "render.png")
-    ctx.world.color = color(scene.get("background", "#f5f5f5"))[:3]
+    if ctx.world is None:
+        ctx.world = bpy.data.worlds.new("PHOENIX Studio")
+    ctx.world.use_nodes = True
+    background = ctx.world.node_tree.nodes.get("Background")
+    if background:
+        background.inputs["Color"].default_value = color(scene.get("background", "#f5f5f5"))
+        background.inputs["Strength"].default_value = .45
+    ctx.cycles.use_denoising = True
     bpy.ops.wm.save_as_mainfile(filepath=str(target / "scene.blend"))
     bpy.ops.wm.gltf_export(filepath=str(target / "scene.glb"), export_format="GLB",
                            export_animations=bool(scene.get("animations") or args.asset_glb))

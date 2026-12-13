@@ -50,12 +50,11 @@ export interface Scene {
   readonly camera?: 'perspective' | 'isometric' | 'front' | 'top'
 }
 const hex = /^#[0-9a-f]{6}$/iu
-const validVector = (value: unknown, min: number, max: number): value is number[] =>
+const validVector = (value: unknown, min: number, max: number): value is [number, number, number] =>
   Array.isArray(value) && value.length === 3 && value.every(
     entry => typeof entry === 'number' && Number.isFinite(entry) && entry >= min && entry <= max,
   )
-function normalizeAnimations(raw: unknown, nodes: readonly SceneNode[]): SceneAnimation[] | undefined {
-  if (raw === undefined) return undefined
+function normalizeAnimations(raw: unknown, nodes: readonly SceneNode[]): SceneAnimation[] {
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > 8) {
     throw new ToolArgsError(['La escena admite entre 1 y 8 animaciones.'])
   }
@@ -86,7 +85,7 @@ function normalizeAnimations(raw: unknown, nodes: readonly SceneNode[]): SceneAn
         throw new ToolArgsError(['La pista requiere un nodo con nombre único y entre 2 y 32 claves.'])
       }
       let previousTime = -1
-      const keys: Array<{time:number;value:[number,number,number]}> = []
+      const keys: Array<{ time:number;value:[number,number,number] }> = []
       for (const rawKey of track.keys) {
         if (typeof rawKey !== 'object' || rawKey === null || Array.isArray(rawKey)) {
           throw new ToolArgsError(['Fotograma clave 3D inválido.'])
@@ -100,7 +99,7 @@ function normalizeAnimations(raw: unknown, nodes: readonly SceneNode[]): SceneAn
           throw new ToolArgsError(['Tiempos o valores de fotogramas 3D inválidos.'])
         }
         previousTime = time
-        keys.push({ time, value: [key.value[0]!, key.value[1]!, key.value[2]!] })
+        keys.push({ time, value: [key.value[0], key.value[1], key.value[2]] })
       }
       totalKeys += keys.length
       if (totalKeys > 3000) throw new ToolArgsError(['Máximo 3000 fotogramas clave por escena.'])
@@ -108,10 +107,47 @@ function normalizeAnimations(raw: unknown, nodes: readonly SceneNode[]): SceneAn
     }
     clips.push({ name: typeof clip.name === 'string' && clip.name.trim() !== ''
       ? clip.name.slice(0,80) : `Animación ${index + 1}`,
-      duration, loop: clip.loop !== false, tracks })
+    duration, loop: clip.loop !== false, tracks })
   }
   return clips
 }
+// Expand compact cross-sections to the same portable triangle data as authored meshes.
+function loftVertices(profile: unknown, available: number): number[] {
+  const slices = 48
+  if (!Array.isArray(profile) || profile.length < 2 || profile.length > 64
+      || profile.length * slices * 18 > available) {
+    throw new ToolArgsError(['Loft necesita de 2 a 64 secciones dentro del presupuesto de la escena.'])
+  }
+  const vertices: number[] = []
+  let previous: number[][] | undefined
+  let lastY = -Infinity
+  for (const section of profile as unknown[]) {
+    if (!Array.isArray(section) || (section.length !== 3 && section.length !== 5)
+      || !section.every(n => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1)) {
+      throw new ToolArgsError(['Sección inválida. Usa [y,radioX,radioZ] o [y,radioX,radioZ,centroX,centroZ].'])
+    }
+    const [y,rx,rz,cx=0,cz=0] = section as [number,number,number,number?,number?]
+    if (y <= lastY || rx <= 0 || rz <= 0) {
+      throw new ToolArgsError(['Ordena las secciones por altura creciente y usa radios positivos.'])
+    }
+    const ring = Array.from({ length:slices }, (_,i) => {
+      const angle = Math.PI*2*i/slices
+      return [cx+rx*Math.cos(angle),y,cz+rz*Math.sin(angle)]
+    })
+    for (let i=0;i<slices;i++) {
+      const j=(i+1)%slices
+      const a=ring[i], b=ring[j], c=previous?.[i], d=previous?.[j]
+      if (!a || !b) throw new Error('Missing loft sector')
+      if (c && d) vertices.push(...c,...a,...b,...c,...b,...d)
+      else vertices.push(cx,y,cz,...a,...b)
+      if (section === profile.at(-1)) vertices.push(cx,y,cz,...b,...a)
+    }
+    previous=ring
+    lastY=y
+  }
+  return vertices
+}
+
 function normalizeScene(raw: unknown, fallbackName: string): Scene {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new ToolArgsError(['La escena 3D debe contener nodes: una lista de objetos geométricos.'])
@@ -125,7 +161,9 @@ function normalizeScene(raw: unknown, fallbackName: string): Scene {
     if (typeof item !== 'object' || item === null || Array.isArray(item)) {
       throw new ToolArgsError([`Objeto 3D ${index + 1}: geometría inválida.`])
     }
-    const node = item as Record<string, unknown>
+    const source = item as Record<string, unknown>
+    const node: Record<string, unknown> = source.type === 'loft'
+      ? { ...source, type:'mesh', vertices: loftVertices(source.profile, 180_000 - meshValues) } : source
     if (!['box', 'sphere', 'cylinder', 'cone', 'mesh', 'torus'].includes(String(node.type))) {
       throw new ToolArgsError([`Objeto 3D ${index + 1}: usa box, sphere, cylinder, cone, mesh o torus.`])
     }
@@ -138,17 +176,17 @@ function normalizeScene(raw: unknown, fallbackName: string): Scene {
       const vertices = node.vertices
       if (!Array.isArray(vertices) || vertices.length < 9 || vertices.length % 9 !== 0
         || vertices.length > 180_000 || !vertices.every(value =>
-          typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 10_000)) {
+        typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 10_000)) {
         throw new ToolArgsError([`Objeto 3D ${index + 1}: mesh requiere triángulos xyz finitos.`])
       }
       meshValues += vertices.length
       if (meshValues > 180_000) throw new ToolArgsError(['La escena supera 60 000 vértices.'])
       let hasArea = false
       for (let i = 0; i < vertices.length; i += 9) {
-        const ax = vertices[i + 3]! - vertices[i]!, ay = vertices[i + 4]! - vertices[i + 1]!
-        const az = vertices[i + 5]! - vertices[i + 2]!
-        const bx = vertices[i + 6]! - vertices[i]!, by = vertices[i + 7]! - vertices[i + 1]!
-        const bz = vertices[i + 8]! - vertices[i + 2]!
+        const ax = (vertices[i + 3] ?? NaN) - (vertices[i] ?? NaN), ay = (vertices[i + 4] ?? NaN) - (vertices[i + 1] ?? NaN)
+        const az = (vertices[i + 5] ?? NaN) - (vertices[i + 2] ?? NaN)
+        const bx = (vertices[i + 6] ?? NaN) - (vertices[i] ?? NaN), by = (vertices[i + 7] ?? NaN) - (vertices[i + 1] ?? NaN)
+        const bz = (vertices[i + 8] ?? NaN) - (vertices[i + 2] ?? NaN)
         const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx
         if (cx * cx + cy * cy + cz * cz > 1e-16) { hasArea = true; break }
       }
@@ -171,22 +209,22 @@ function normalizeScene(raw: unknown, fallbackName: string): Scene {
         throw new ToolArgsError([`Objeto 3D ${index + 1}: parámetros PBR inválidos.`])
       }
       material={
-        ...(typeof value.preset==='string'?{preset:value.preset.slice(0,40)}:{}),
-        ...(typeof value.baseColor==='string'?{baseColor:value.baseColor}:{}),
-        ...(typeof value.emissive==='string'?{emissive:value.emissive}:{}),
+        ...(typeof value.preset==='string'?{ preset:value.preset.slice(0,40) }:{}),
+        ...(typeof value.baseColor==='string'?{ baseColor:value.baseColor }:{}),
+        ...(typeof value.emissive==='string'?{ emissive:value.emissive }:{}),
         ...Object.fromEntries(props.filter(key=>typeof value[key]==='number').map(key=>[key,value[key]])),
       }
     }
     return {
       type: node.type as Primitive,
-      position: [node.position[0]!, node.position[1]!, node.position[2]!],
-      size: [node.size[0]!, node.size[1]!, node.size[2]!],
+      position: [node.position[0], node.position[1], node.position[2]],
+      size: [node.size[0], node.size[1], node.size[2]],
       color: node.color,
       ...(node.type === 'mesh' ? { vertices: node.vertices as number[] } : {}),
-      ...(material===undefined?{}:{material}),
+      ...(material===undefined?{}:{ material }),
       ...(typeof node.name === 'string' && node.name.length <= 100 ? { name: node.name } : {}),
       ...(typeof node.objectId === 'string' && /^[a-z0-9_-]{1,64}$/iu.test(node.objectId) ? { objectId:node.objectId } : {}),
-      ...(node.rotation === undefined ? {} : { rotation: [node.rotation[0]!, node.rotation[1]!, node.rotation[2]!] }),
+      ...(node.rotation === undefined ? {} : { rotation: [node.rotation[0], node.rotation[1], node.rotation[2]] }),
     }
   })
   return {
@@ -195,9 +233,9 @@ function normalizeScene(raw: unknown, fallbackName: string): Scene {
     name: typeof data.name === 'string' && data.name.trim() !== '' ? data.name.slice(0, 140) : fallbackName,
     background: typeof data.background === 'string' && hex.test(data.background) ? data.background : '#f7f2eb',
     nodes,
-    ...(data.animations === undefined ? {} : { animations:normalizeAnimations(data.animations,nodes)! }),
-    ...(data.environment==='studio'||data.environment==='sunset'||data.environment==='daylight'?{environment:data.environment}:{}),
-    ...(data.camera==='perspective'||data.camera==='isometric'||data.camera==='front'||data.camera==='top'?{camera:data.camera}:{}),
+    ...(data.animations === undefined ? {} : { animations:normalizeAnimations(data.animations,nodes) }),
+    ...(data.environment==='studio'||data.environment==='sunset'||data.environment==='daylight'?{ environment:data.environment }:{}),
+    ...(data.camera==='perspective'||data.camera==='isometric'||data.camera==='front'||data.camera==='top'?{ camera:data.camera }:{}),
   }
 }
 
@@ -262,18 +300,18 @@ export function createPhoenix3DTool(): ToolDefinition {
       demo: { type: 'boolean', description: 'True generates a complete tropical villa concept scene in 3D without another model call.' },
       preset: { type: 'string', description: 'Legacy single-subject demonstration: pelican. Do NOT use when scene includes secondary objects.' },
       qualityMode: { type: 'string', enum: ['preview','studio','fidelity'], description: 'Native tool implements preview only; studio/fidelity require a separate Blender and reference verification workflow.' },
-      requiredObjects: { type: 'array', items: {type:'string'}, description: 'Optional legacy list of required objectId values. For universal scenes prefer compositionContract.' },
+      requiredObjects: { type: 'array', items: { type:'string' }, description: 'Optional legacy list of required objectId values. For universal scenes prefer compositionContract.' },
       compositionContract: { type: 'object', additionalProperties: true, description: 'Universal data-only composition spec: objects:[{id,minParts?,minTriangles?,animated?}],relations:[{from,to,relation:above|below|on|inside|near|attached|left-of|right-of|in-front-of|behind,tolerance?:number}]. Checks required components, geometry and approximate spatial relationships, independently of object category.' },
       subject: { type: 'string', description: 'Subject requested by the user, for geometric fidelity checks.' },
       scene: { type: 'object', additionalProperties: true,
-        description: 'Serializable scene. Required unless demo:true or preset:pelican. Nodes support box/sphere/cylinder/cone/torus/mesh, metric position/size and hex color; mesh vertices are xyz triangle triples.' },
+        description: 'Serializable scene. Required unless demo:true or preset:pelican. Nodes support box/sphere/cylinder/cone/torus/mesh, metric position/size and hex color; mesh vertices are xyz triangle triples. For continuous curved silhouettes use type loft with profile of increasing [y,radiusX,radiusZ,optionalCenterX,optionalCenterZ] sections in local units, e.g. [[-0.5,0.3,0.25],[0,0.5,0.4],[0.5,0.18,0.16]]. Positive radii. Shape edges with tight neighboring rings, then add seams, fittings and contrasting finishes at real attachment points.' },
       continueAfterDisplay: { type: 'boolean',
         description: 'False by default: presentation finishes turn, interactive controls are local. True only if further separate work is requested.' },
     },
     output: {
       schema: { type:'object', additionalProperties:false, properties: {
-        artifactId:{type:'string',required:true},title:{type:'string',required:true},scene:{type:'json',required:true},
-        qualityReport:{type:'json',required:true},
+        artifactId:{ type:'string',required:true },title:{ type:'string',required:true },scene:{ type:'json',required:true },
+        qualityReport:{ type:'json',required:true },
       } },
       render: (_args, result) => [{ type:'text', text:`Previsualización 3D interactiva: ${result.title}. No se ha certificado calidad de producción ni exactitud de referencia. Arrastra para girar o ampliar.` }],
       presentationMeta: (_args, result) => ({ artifact: {
@@ -298,7 +336,9 @@ export function createPhoenix3DTool(): ToolDefinition {
         || requestedPelican(title + ' ' + (typeof args.subject === 'string' ? args.subject : ''))
       const supplied = args.scene === undefined ? undefined : normalizeScene(args.scene, title)
       // A standalone bird may use the demo; a compound request must retain its other objects.
-      const isolatedPelican = /^(?:un\s+|una\s+|modelo\s+(?:de\s+)?|crea\s+(?:un\s+)?)?pel[ií]can(?:o|a)?(?:\s+(?:en\s+)?(?:3d|tridimensional|giratorio))?$/iu.test(title)
+      const isolatedPelican =
+        /^(?:un\s+|una\s+|modelo\s+(?:de\s+)?|crea\s+(?:un\s+)?)?pel[ií]can(?:o|a)?(?:\s+(?:en\s+)?(?:3d|tridimensional|giratorio))?$/iu
+          .test(title)
       const alone = isolatedPelican && (!Array.isArray(args.requiredObjects) || args.requiredObjects.length <= 1)
       const scene = (alone && args.preset === 'pelican' && supplied === undefined)
         || (pelican && alone && (supplied === undefined || (supplied.nodes.length === 1 && !recognizablePelican(supplied))))
@@ -327,7 +367,8 @@ export function createPhoenix3DTool(): ToolDefinition {
         if (!compositionAudit.passed) throw new ToolArgsError([...compositionAudit.errors])
       }
       const subject = title + ' ' + (typeof args.subject === 'string' ? args.subject : '')
-      const organic = /\b(?:animal|bird|ave|p[aá]jaro|organico|orgánico|elefante|gato|perro|rostro|human(?:o|a)?|dog|cat|horse|dinosaurio|tortuga|delf[ií]n)\b/iu.test(subject)
+      const organic = /\b(?:animal|bird|ave|p[aá]jaro|org[aá]nico|elefante|gato|perro|rostro|human(?:o|a)?)\b/iu.test(subject)
+        || /\b(?:dog|cat|horse|dinosaurio|tortuga|delf[ií]n)\b/iu.test(subject)
       if (!pelican && organic && trivialOrganicScene(scene)) {
         throw new ToolArgsError(['Modelo orgánico insuficiente: usa una malla o varias partes anatómicas, nunca solo una caja.'])
       }

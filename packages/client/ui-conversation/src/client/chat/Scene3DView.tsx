@@ -227,6 +227,16 @@ function torusNormal(point: Vec3,node:Scene3DNode):Vec3 {
     point[0]-.41*point[0]/radius,point[1],point[2]-.41*point[2]/radius,
   ],node)
 }
+function sideNormals(vertices: Vec3[], node: Scene3DNode): Vec3[] | undefined {
+  const [a,b] = vertices
+  if (!a || !b || vertices.every(point => point[1] === a[1])) return undefined
+  return vertices.map(([x,,z]) => {
+    // At the cone tip the radial direction belongs to the current sector.
+    const angle = x === 0 && z === 0
+      ? Math.atan2(a[2] + b[2], a[0] + b[0]) : Math.atan2(z, x)
+    return sphereNormal([Math.cos(angle), node.type === 'cone' ? .5 : 0, Math.sin(angle)], node)
+  })
+}
 function meshVertex(vertices: ArrayLike<number>, i: number): Vec3 | undefined {
   const x = vertices[i], y = vertices[i + 1], z = vertices[i + 2]
   return x === undefined || y === undefined || z === undefined ? undefined : [x, y, z]
@@ -269,7 +279,9 @@ function mesh(node: Scene3DNode): Face[] {
   return faces.map(vertices => ({
     vertices: vertices.map(point => transform(point,node)), color:node.material?.baseColor??node.color,
     ...(node.type==='sphere'?{ smoothNormals:vertices.map(point=>sphereNormal(point,node)) }
-      :node.type==='torus'?{ smoothNormals:vertices.map(point=>torusNormal(point,node)) }:{}),
+      :node.type==='torus'?{ smoothNormals:vertices.map(point=>torusNormal(point,node)) }
+        :node.type==='cone'||node.type==='cylinder'?{ smoothNormals:sideNormals(vertices,node) ?? vertices.map(point =>
+          sphereNormal([0,point[1],0],node)) }:{}),
     alpha: node.material?.opacity??(/cristal|acristalad|glass|window/iu.test(node.name ?? '') ? .77 : 1),
     ...(node.material===undefined?{}:{ material:node.material }),
   }))

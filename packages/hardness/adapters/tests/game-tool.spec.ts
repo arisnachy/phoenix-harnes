@@ -20,6 +20,17 @@ ctx.fillRect(0,0,12,12);
 document.addEventListener('keydown', e => { if(e.key==='Enter') ctx.fillRect(12,0,12,12); });
 </script></body></html>`
 
+it('embeds offline canvas helpers only on request and still requires a playable script', () => {
+  const marked = runnable.replace('<script>', '<!--phoenix-canvas--><script>')
+  const prepared = preparePhoenixGameSubmission(marked)
+  expect(prepared).toContain('window.Phoenix2D')
+  expect(preparePhoenixGameSubmission(prepared)).toBe(prepared)
+  expect(preparePhoenixGameSubmission(runnable)).toBe(runnable)
+  expect(() => preparePhoenixGameSubmission(marked.replace(/<script>[\s\S]*?<\/script>/u, ''))).toThrow()
+  expect(() => preparePhoenixGameSubmission(marked + '<!--phoenix-canvas-->')).toThrow()
+  expect(validateGameHtml(prepared).title).toBe('Luz de selva')
+})
+
 function execution(conclude = vi.fn()): ToolRunContext {
   const callId = CallId('game-call-1')
   return {
@@ -48,7 +59,9 @@ describe('Phoenix Game Studio publisher', () => {
     const conclude = vi.fn()
     const args = { title: 'Luz de selva', html: runnable }
     const result = await tool.execute(args, execution(conclude)) as {
-      artifactId: string; title: string; preflight: string
+      artifactId: string
+      title: string
+      preflight: string
     }
     expect(result).toEqual({
       artifactId: 'phoenix-game:game-call-1',
