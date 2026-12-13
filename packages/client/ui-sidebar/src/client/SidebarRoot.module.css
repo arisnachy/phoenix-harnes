@@ -446,7 +446,7 @@
 .root:not(.collapsed) .brandMark img {
   width: 42px;
   height: 42px;
-  filter: sepia(1) saturate(2.8) hue-rotate(337deg) drop-shadow(0 3px 6px rgba(225, 109, 45, .13));
+  filter: drop-shadow(0 3px 6px rgba(54, 46, 40, .10));
 }
 .root:not(.collapsed) .brandName {
   padding-left: 0;
@@ -594,14 +594,11 @@
   width: 34px;
   height: 34px;
   object-fit: contain;
-  /* Sepia retains feather highlights: do not flatten the emblem into an
-     orange silhouette with brightness(0). */
-  filter: sepia(1) saturate(1.45) hue-rotate(8deg) brightness(1.12)
-    contrast(1.06) drop-shadow(0 2px 2px rgba(143, 102, 26, .25));
+  /* Preserve the approved copper artwork in every theme. */
+  filter: drop-shadow(0 2px 2px rgba(54, 46, 40, .10));
 }
 .root:not(.collapsed) .brandMark img {
-  filter: sepia(1) saturate(1.45) hue-rotate(8deg) brightness(1.12)
-    contrast(1.06) drop-shadow(0 2px 3px rgba(143, 102, 26, .18));
+  filter: drop-shadow(0 2px 3px rgba(54, 46, 40, .10));
 }
 .collapsed .newSession {
   display: grid;

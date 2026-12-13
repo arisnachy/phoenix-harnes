@@ -7,7 +7,7 @@ const css = readFileSync(fileURLToPath(new URL('../src/client/SidebarRoot.module
 const component = readFileSync(fileURLToPath(new URL('../src/client/SidebarRoot.tsx', import.meta.url)), 'utf8')
 const finalRail = css.slice(css.indexOf('/* Compact Phoenix icon rail'))
 
-describe('Phoenix compact golden rail', () => {
+describe('Phoenix compact copper rail', () => {
   it('keeps every real navigation action and accessible toggle', () => {
     const menu = readNativeMenu({ getItem: () => null, setItem: () => {} })
     expect(menu.entries.map(entry => entry.target)).toEqual(['home', 'tasks', 'connectors', 'team', 'library'])
@@ -39,12 +39,17 @@ describe('Phoenix compact golden rail', () => {
     expect(finalRail).not.toContain('width: 24px;')
   })
 
-  it('keeps the official feathered emblem gold rather than a flattened orange silhouette', () => {
+  it('preserves the official copper emblem colors in collapsed and expanded rails', () => {
     expect(component).toContain("renderSlot('sidebar.brand.mark', { size: 34 }")
     expect(finalRail).toContain('width: 34px;')
     expect(finalRail).toContain('height: 34px;')
-    expect(finalRail).toContain('filter: sepia(1) saturate(1.45) hue-rotate(8deg) brightness(1.12)')
-    expect(finalRail).not.toContain('filter: brightness(0)')
+    const markRules = [...css.matchAll(/(?:\.brandMark|\.railMark)[^{]*\{([^}]+)\}/gu)]
+    expect(markRules.length).toBeGreaterThanOrEqual(4)
+    for (const rule of markRules) {
+      expect(rule[1]).not.toMatch(/(?:sepia|saturate|hue-rotate|brightness|contrast|grayscale|invert|opacity)\s*\(/u)
+    }
+    expect(finalRail).toContain('filter: drop-shadow(0 2px 2px rgba(54, 46, 40, .10));')
+    expect(finalRail).toContain('filter: drop-shadow(0 2px 3px rgba(54, 46, 40, .10));')
     expect(finalRail).toContain('.root:not(.collapsed) .brandMark img')
   })
 
