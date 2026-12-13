@@ -719,7 +719,7 @@ export function measurePhoenixLocalTextTurn(
   )?.[1]
   const grammar = presentation === 'masculine' ? 'masculino (un asistente, listo, preparado)'
     : presentation === 'feminine' ? 'femenino (una asistente, lista, preparada)' : 'neutro (sin marcas de género)'
-  const role = presentation ? ' Your configured gender is ' + presentation + '. Identidad de ' + ownName + ': género ' + grammar
+  const role = presentation && ownName ? ' Your configured gender is ' + presentation + '. Identidad de ' + ownName + ': género ' + grammar
     + '. Si preguntan por tu sexo o género, identifica primero tu género configurado. Usa esa concordancia al hablar de ti.' : ''
   let system = options.system
   const observedMessages = discovery ? options.messages.map((message) => {
