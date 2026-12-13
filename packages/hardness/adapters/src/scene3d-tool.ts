@@ -39,6 +39,7 @@ interface SceneAnimation {
   readonly loop: boolean
   readonly tracks: readonly AnimationTrack[]
 }
+/** Portable metric scene shared by the interactive viewer and exporters. */
 export interface Scene {
   readonly version: 1
   readonly units: 'meters'
@@ -239,7 +240,9 @@ function normalizeScene(raw: unknown, fallbackName: string): Scene {
   }
 }
 
-/** An actual 3D *concept model* rather than a 2D image or a claimed CAD reconstruction. */
+/** Build a tropical villa concept.
+ * @returns Editable villa geometry in meters.
+ */
 export function tropicalVillaScene(): Scene {
   const nodes: SceneNode[] = []
   const box = (name: string, position: [number,number,number], size: [number,number,number], color: string): void => {
@@ -290,7 +293,9 @@ function trivialOrganicScene(scene: Scene): boolean {
   return !detailedMesh(scene) && (scene.nodes.length < 6 || scene.nodes.every(node => node.type === 'box'))
 }
 
-/** Model-facing 3D creation; geometry remains portable to other Phoenix applications. */
+/** Create the interactive scene publisher.
+ * @returns Tool definition for validating and publishing portable 3D scenes.
+ */
 export function createPhoenix3DTool(): ToolDefinition {
   return defineTool({
     name: 'phoenix_3d',

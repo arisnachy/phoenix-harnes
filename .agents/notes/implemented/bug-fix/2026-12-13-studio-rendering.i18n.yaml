@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-13-studio-rendering.md
-2026-12-13-studio-rendering.md: 1bb5a693a9a512fa665c2df689264ad4411e8db4
-2026-12-13-studio-rendering.zh.md: 3a2830a0c262bd0bd259edffac2c7c83ace469cd
+2026-12-13-studio-rendering.md: 6712252289e38d7cf156e980cf6c784643c0d04b
+2026-12-13-studio-rendering.zh.md: bfea3869b5f0eebde56cd025a8a3c2ace514a9eb

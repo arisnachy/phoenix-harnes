@@ -42,7 +42,7 @@ describe('phoenix_3d actual geometry tool',()=>{
     expect(done).toHaveBeenCalledOnce()
     expect(tool.output.presentationMeta?.(args,value as never)).toMatchObject({
       artifact:{ id:value.artifactId,mime:PHOENIX_SCENE3D_MIME,executable:false,
-        data:{ nodes:expect.any(Array),version:1 } },
+        data:{ nodes:value.scene.nodes,version:1 } },
     })
   })
   it('accepts original portable geometry and rejects malformed or malicious scene entries',async()=>{
