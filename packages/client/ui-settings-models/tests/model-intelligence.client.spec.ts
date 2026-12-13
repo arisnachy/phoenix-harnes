@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { NativeDecodeSample } from '../src/client/model-intelligence.ts'
 import type { HardwareInventorySnapshot } from '../src/client/hardware-types.ts'
 import { cognitiveTarget, defaultModelFilters, installedEvidence, historicalDecodeMean, modelDecodeReference, modelPlacementHint, matchesModelFilters, modelHardwareFit, modelRank, modelRecommendation, publishedEvidence } from '../src/client/model-intelligence.ts'
 
@@ -78,7 +79,7 @@ describe('hardware and throughput evidence', () => {
     expect(modelDecodeReference(publishedEvidence('ollama:custom-qwen3.6:35b'), rtx)).toBeUndefined()
   })
   it('averages only valid exact-tag native observations and bounds the latest sample count', () => {
-    const rows = [{ at: 1, model: 'bonsai-2:4b', metrics: { decodeTokensPerSecond: 10 } },
+    const rows: readonly NativeDecodeSample[] = [{ at: 1, model: 'bonsai-2:4b', metrics: { decodeTokensPerSecond: 10 } },
       { at: 2, model: 'ollama:bonsai-2:4b', metrics: { decodeTokensPerSecond: 30 } },
       { at: 3, model: 'bonsai-2:4b-custom', metrics: { decodeTokensPerSecond: 100 } },
       { at: 4, model: 'bonsai-2:4b', metrics: { decodeTokensPerSecond: 0 } },
