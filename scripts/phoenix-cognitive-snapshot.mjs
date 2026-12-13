@@ -156,6 +156,45 @@ export function measureChat(result, elapsedMs, expectedTokens, context) {
     prefillMs: number(t?.prompt_ms, 'prompt_ms'), outputHash }
 }
 
+/** Require explicit runtime and model evidence before an isolated trial. */
+export function speculativeTrialArgs(mode, help, metadata) {
+  if (mode !== 'mtp' && mode !== 'ngram') throw new Error('Unknown speculative trial mode')
+  const kind = mode === 'mtp' ? 'draft-mtp' : 'ngram-simple'
+  if (!help.includes('--spec-type') || !help.includes(kind)) throw new Error('Runtime lacks ' + kind)
+  if (mode === 'mtp') {
+    const values = metadata.values
+    const architecture = values['general.architecture']
+    if (typeof architecture !== 'string' || !positive(values[architecture + '.nextn_predict_layers'])) {
+      throw new Error('GGUF does not declare an embedded MTP head')
+    }
+  }
+  return ['--spec-type', kind]
+}
+
+/** Decode evidence is measured by the native runtime, not wall time or prefill. */
+export function speculativeMetrics(t) {
+  const predicted = count(t?.predicted_n, 'predicted_n')
+  const decodeMs = number(t?.predicted_ms, 'predicted_ms')
+  const drafted = count(t?.draft_n ?? 0, 'draft_n')
+  const accepted = count(t?.draft_n_accepted ?? 0, 'draft_n_accepted')
+  if (predicted === 0 || decodeMs <= 0 || accepted > drafted || accepted > predicted) {
+    throw new Error('Invalid native speculative counters')
+  }
+  return { predicted, decodeMs, tokensPerSecond: predicted * 1000 / decodeMs,
+    drafted, accepted, acceptance: drafted > 0 ? accepted / drafted : null }
+}
+
+export function qualifySpeculative(baseline, candidate) {
+  const speedup = candidate.decode.tokensPerSecond / baseline.decode.tokensPerSecond
+  const sameOutput = baseline.outputHash === candidate.outputHash
+  const samePrompt = baseline.promptTokens === candidate.promptTokens
+  const passed = sameOutput && samePrompt && baseline.generated === candidate.generated
+    && baseline.cached <= 1 && candidate.cached <= 1 && baseline.decode.drafted === 0
+    && candidate.decode.accepted > 0 && baseline.decode.predicted >= 32
+    && candidate.decode.predicted === baseline.decode.predicted && speedup >= 1.1
+  return { speedup, sameOutput, samePrompt, passed }
+}
+
 /** Canonicalize identity metadata, not chat/tool order: the latter affects
  * model template semantics. The native rendered token digest is authoritative. */
 function canonical(value) {
@@ -275,6 +314,13 @@ async function main() {
   let input = originalInput
   const persistentAot = process.env.PHOENIX_COGNITIVE_AOT === '1'
   const live = process.env.PHOENIX_COGNITIVE_LIVE === '1'
+  const speculativeTrial = process.env.PHOENIX_SPECULATIVE_TRIAL
+  if (speculativeTrial !== undefined) {
+    if (live || persistentAot || nextCaptureArg !== undefined || process.env.PHOENIX_COGNITIVE_COMPILE === '1') {
+      throw new Error('Speculative qualification is isolated from live inference, AOT and compaction')
+    }
+    input = { ...input, max_tokens: 256 }
+  }
   if (live && (!persistentAot || !modelArg.startsWith('ollama:') || process.env.PHOENIX_COGNITIVE_COMPILE === '1')) {
     throw new Error('Live Hearth requires AOT, an explicit installed Ollama artifact and unchanged production instructions')
   }
@@ -304,6 +350,10 @@ async function main() {
   for (const flag of ['--slot-save-path', '--slots', '--cache-ram', '--no-context-shift', '--api-key-file', '--jinja', '--alias']) {
     if (!help.includes(flag)) throw new Error('Candidate runtime lacks ' + flag + '; use a compatible build')
   }
+
+  const speculativeCandidate = speculativeTrial === undefined ? undefined
+    : speculativeTrialArgs(speculativeTrial, help, artifact.metadata)
+  let speculativeArgs = speculativeCandidate === undefined ? [] : ['--spec-type', 'none']
 
   // No copies of model weights are made. File hashes are independent of names.
   const identity = { artifacts: await artifactIdentity(artifact), sourceManifestSha256: artifact.manifestSha256 ?? null,
@@ -362,7 +412,7 @@ async function main() {
       '--batch-size', String(batch), '--ubatch-size', String(micro), '--n-gpu-layers', String(accelerator ? layers + 1 : gpu),
       '--flash-attn', identity.flashAttention, '--cache-type-k', kv, '--cache-type-v', kv,
       '--cache-ram', '0', '--no-context-shift', '--slots', '--jinja', '--slot-save-path', slotDir,
-      '--api-key-file', keyPath]
+      '--api-key-file', keyPath, ...speculativeArgs]
     const started = performance.now()
     // Do not inherit alternate model/server options or embedded agent tools.
     let env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^LLAMA_ARG_|^LLAMA_API_KEY$/iu.test(name)))
@@ -450,11 +500,41 @@ async function main() {
   const chat = async (server, expected, wire = input) => {
     const start = performance.now()
     const result = await api(server.port, key, '/v1/chat/completions', wire, deadline())
-    return measureChat(result, performance.now() - start, expected.count, context)
+    const measured = measureChat(result, performance.now() - start, expected.count, context)
+    return speculativeCandidate === undefined ? measured : { ...measured, decode: speculativeMetrics(result.timings) }
   }
   try {
     if (instant) await writeFile(templatePath, instant, { flag: 'wx', mode: 0o600 })
     await writeFile(keyPath, key, { flag: 'wx', mode: 0o600 })
+    if (speculativeCandidate !== undefined) {
+      // Use identical full native input, executable, weights, context and GPU
+      // settings in both cold runs. No tool calls are executed by the lab.
+      const first = await start()
+      const expected = await template(first)
+      const baseline = await chat(first, expected)
+      await stop()
+      abort.signal.throwIfAborted()
+      speculativeArgs = speculativeCandidate
+      const second = await start()
+      const actual = await template(second)
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('Speculative trial changed native input')
+      const candidate = await chat(second, actual)
+      await stop()
+      const current = await resolveTextArtifact(modelArg)
+      if ((current.manifestSha256 ?? null) !== identity.sourceManifestSha256
+        || JSON.stringify(current.paths) !== JSON.stringify(artifact.paths)
+        || JSON.stringify(await artifactIdentity(current)) !== JSON.stringify(identity.artifacts)
+        || await fileSha(exe) !== identity.executableSha256) throw new Error('Speculative trial artifact changed')
+      const result = { phase: 'speculative-trial', mode: speculativeTrial, identity,
+        baseline, candidate, ...qualifySpeculative(baseline, candidate), applied: false,
+        note: 'Single isolated greedy A/B; not TTFT, tool execution, production activation or quality certification.' }
+      const reportPath = join(root, 'speculative-bench-' + randomBytes(8).toString('hex') + '.json')
+      await writeFile(reportPath + '.tmp', JSON.stringify(result, null, 2), { flag: 'wx', mode: 0o600 })
+      await rename(reportPath + '.tmp', reportPath)
+      console.log(JSON.stringify(result, null, 2))
+      if (!result.passed) process.exitCode = 2
+      return
+    }
     if (persistentAot) {
       // Separate optional lab: compute the exact common token prefix with zero
       // generation, then restore it across actual process restarts. Never
