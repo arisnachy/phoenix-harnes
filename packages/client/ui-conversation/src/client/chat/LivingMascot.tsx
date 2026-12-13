@@ -70,8 +70,8 @@ function useGalleryScene(gallery: FinixGallery): GalleryScene {
       if (!motion?.matches && scenes.length > 1) schedule(3500)
     }
     reset()
-    motion?.addEventListener?.('change', reset)
-    return () => { clear(); motion?.removeEventListener?.('change', reset) }
+    motion?.addEventListener('change', reset)
+    return () => { clear(); motion?.removeEventListener('change', reset) }
   }, [gallery, opening])
   return selection.gallery === gallery ? selection.scene : opening
 }
@@ -273,7 +273,7 @@ export function LivingMascot({ pose: observedPose, large = false, hour, activity
             <path d="M111 6l2 5 5 2-5 2-2 5-2-5-5-2 5-2Z" fill="#bc8beb"/>
           </g>}
           {ritual === 'fireflies' && <g data-finix-ritual={ritual}>
-            {[12,102,17,109].map((x,i)=><g key={x} className={css.finixGlow} style={{ animationDelay: i * -1.7 + 's' }}>
+            {[12,102,17,109].map((x,i)=><g key={x} className={css.finixGlow} style={{ animationDelay: `${i * -1.7}s` }}>
               <circle cx={x} cy={23+i*18} r="7" fill="#ffc02e" opacity=".32"/>
               <circle cx={x} cy={23+i*18} r="3" fill="#fff997" stroke="#e9992a"/>
             </g>)}

@@ -66,7 +66,7 @@ export function AmbientStatus() {
       const enabled = (event as CustomEvent<boolean>).detail
       setMessage(enabled ? 'Finix · Ambientación automática activada. Los adornos aparecen en Inicio cuando corresponda.' : 'Finix · Diseño original restaurado.')
       if (timer !== undefined) clearTimeout(timer)
-      timer = setTimeout(() => setMessage(''), 6000)
+      timer = setTimeout(() => { setMessage('') }, 6000)
     }
     window.addEventListener(EVENT, update)
     return () => { window.removeEventListener(EVENT, update); if (timer !== undefined) clearTimeout(timer) }
@@ -108,9 +108,9 @@ export function AmbientWelcome({ season }: { readonly season: AmbientSeason }) {
   return <div data-ambient-welcome={season} aria-hidden="true" className="phoenix-ambient-welcome">
     <style>{'.phoenix-ambient-welcome{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:0}.phoenix-ambient-welcome svg{display:block;position:absolute}.phoenix-ambient-top{top:0;left:0;width:100%;height:52px}.phoenix-ambient-corner{bottom:8px;right:12px;width:clamp(48px,9%,118px);height:auto}.phoenix-ambient-left{top:66px;left:12px;width:clamp(30px,6%,78px);height:auto}.phoenix-ambient-glow{animation:phoenixAmbientGlow 3.5s ease-in-out infinite alternate}@keyframes phoenixAmbientGlow{from{opacity:.45}to{opacity:1}}@media(max-width:700px){.phoenix-ambient-corner,.phoenix-ambient-left{display:none!important}.phoenix-ambient-top{height:26px}}@media(prefers-reduced-motion:reduce){.phoenix-ambient-glow{animation:none}}'}</style>
     <svg className="phoenix-ambient-top" viewBox="0 0 800 60" preserveAspectRatio="none">
-      {yearEnd ? Array.from({ length: 28 }, (_, i) => <path key={i} d={'M'+(i*30)+' 0l'+(i%2?8:-8)+' '+(12+i%4*7)} stroke={i%2?'#d7b66b':'#9aa6bc'} strokeWidth="2" />)
-        : <>{Array.from({ length: 4 }, (_, i) => <path key={i} d={'M'+i*200+' 0q100 62 200 0'} fill="none" stroke={kings?'#c6a15a':'#4c6b51'} strokeWidth={kings?1.5:5}/>)}
-          {Array.from({ length: 39 }, (_, i) => { const x = i*21, t = x%200/200, y = 124*t*(1-t); return <g key={i} transform={'translate('+x+' '+y+')'}>{!kings && <path d="M-12 -5Q-5 -15 0 0Q8 12 13 3Q5 -2 0 0Z" fill="#698567"/>}<circle className="phoenix-ambient-glow" cy="5" r={i%3===0?3:1.6} fill="#d9b66a" style={{ animationDelay:(i%5)*.4+'s' }}/></g> })}
+      {yearEnd ? Array.from({ length: 28 }, (_, i) => <path key={i} d={`M${i * 30} 0l${i % 2 ? 8 : -8} ${12 + i % 4 * 7}`} stroke={i%2?'#d7b66b':'#9aa6bc'} strokeWidth="2" />)
+        : <>{Array.from({ length: 4 }, (_, i) => <path key={i} d={`M${i * 200} 0q100 62 200 0`} fill="none" stroke={kings?'#c6a15a':'#4c6b51'} strokeWidth={kings?1.5:5}/>)}
+          {Array.from({ length: 39 }, (_, i) => { const x = i*21, t = x%200/200, y = 124*t*(1-t); return <g key={i} transform={`translate(${x} ${y})`}>{!kings && <path d="M-12 -5Q-5 -15 0 0Q8 12 13 3Q5 -2 0 0Z" fill="#698567"/>}<circle className="phoenix-ambient-glow" cy="5" r={i%3===0?3:1.6} fill="#d9b66a" style={{ animationDelay: `${(i % 5) * .4}s` }}/></g> })}
         </>}
     </svg>
     <svg className="phoenix-ambient-corner" viewBox="0 0 120 160">
