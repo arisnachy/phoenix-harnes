@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stableToolTemplate, measuredDecodeThreads, stableInstantTemplate, replayRequest, measureChat, qualify, verifyRuntimeContext, snapshotIdentity, commonTokenPrefix, qualifyDifferentTurn } from './phoenix-cognitive-snapshot.mjs'
+import { speculativeTrialArgs, speculativeMetrics, qualifySpeculative, stableToolTemplate, measuredDecodeThreads, stableInstantTemplate, replayRequest, measureChat, qualify, verifyRuntimeContext, snapshotIdentity, commonTokenPrefix, qualifyDifferentTurn } from './phoenix-cognitive-snapshot.mjs'
 
 test('preserves only empty Instant markers on the recognized template', () => {
   const template = String.raw`{%- if loop.index0 > ns.last_query_index %}
@@ -125,4 +125,39 @@ test('only split a fully recognized native tool loop and system boundary', () =>
   assert.ok(split.includes('phoenix.count != 3'))
   assert.ok(split.indexOf('Additional available functions') > split.indexOf('SYSTEM'))
   assert.equal(stableToolTemplate(split), split)
+})
+
+test('MTP requires both embedded head metadata and runtime support, not a model name', () => {
+  const help = '--spec-type none,draft-mtp,ngram-simple'
+  const metadata = { values: { 'general.architecture': 'qwen35', 'qwen35.nextn_predict_layers': 1 } }
+  assert.deepEqual(speculativeTrialArgs('mtp', help, metadata), ['--spec-type', 'draft-mtp'])
+  assert.deepEqual(speculativeTrialArgs('ngram', help, { values: {} }), ['--spec-type', 'ngram-simple'])
+  assert.throws(() => speculativeTrialArgs('mtp', '--spec-type none', metadata), /Runtime lacks/)
+  assert.throws(() => speculativeTrialArgs('mtp', help, { values: { 'general.architecture': 'qwen35' } }), /embedded MTP/)
+  assert.throws(() => speculativeTrialArgs('mtp', help, { values: { 'general.architecture': 'qwen35', 'qwen35.nextn_predict_layers': 0 } }), /embedded MTP/)
+  assert.throws(() => speculativeTrialArgs('other', help, metadata), /Unknown/)
+})
+
+test('native decode timings separate prefill and verify actual draft acceptance', () => {
+  assert.deepEqual(speculativeMetrics({ predicted_n: 100, predicted_ms: 2000, draft_n: 80, draft_n_accepted: 60 }),
+    { predicted: 100, decodeMs: 2000, tokensPerSecond: 50, drafted: 80, accepted: 60, acceptance: 0.75 })
+  assert.equal(speculativeMetrics({ predicted_n: 100, predicted_ms: 4000 }).acceptance, null)
+  assert.throws(() => speculativeMetrics({ predicted_n: 100, predicted_ms: 0 }), /Invalid/)
+  assert.throws(() => speculativeMetrics({ predicted_n: 100, predicted_ms: 2000, draft_n: 8, draft_n_accepted: 9 }), /Invalid/)
+  assert.throws(() => speculativeMetrics({ predicted_n: 2, predicted_ms: 2000, draft_n: 8, draft_n_accepted: 3 }), /Invalid/)
+  assert.throws(() => speculativeMetrics({ predicted_n: 100 }))
+})
+
+test('speculative A/B requires equivalent complete output and positive measured benefit', () => {
+  const baseline = { promptTokens: 77000, generated: 100, cached: 0, outputHash: 'equal',
+    decode: speculativeMetrics({ predicted_n: 100, predicted_ms: 4000 }) }
+  const candidate = { ...baseline, decode: speculativeMetrics({ predicted_n: 100, predicted_ms: 2000, draft_n: 80, draft_n_accepted: 60 }) }
+  assert.deepEqual(qualifySpeculative(baseline, candidate), { speedup: 2, sameOutput: true, samePrompt: true, passed: true })
+  for (const bad of [{ outputHash: 'different' }, { promptTokens: 4000 }, { cached: 4000 },
+    { generated: 99 }, { decode: { ...candidate.decode, accepted: 0 } },
+    { decode: { ...candidate.decode, tokensPerSecond: 26 } }, { decode: { ...candidate.decode, predicted: 99 } }]) {
+    assert.equal(qualifySpeculative(baseline, { ...candidate, ...bad }).passed, false)
+  }
+  assert.equal(qualifySpeculative({ ...baseline, decode: { ...baseline.decode, drafted: 1 } }, candidate).passed, false)
+  assert.equal(qualifySpeculative({ ...baseline, decode: { ...baseline.decode, predicted: 10 } }, candidate).passed, false)
 })
