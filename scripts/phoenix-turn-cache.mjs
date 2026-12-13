@@ -17,7 +17,7 @@ export async function turnCache(dir, identity, context) {
   const digest = async ({ filename, prefix, bytes, nSaved }) => {
     if ((await inspect(filename)).size !== bytes) throw new Error('Incomplete checkpoint')
     const hash = createHash('sha256').update(JSON.stringify([namespace, filename, prefix, bytes, nSaved]))
-    for await (const chunk of createReadStream(path(filename))) hash.update(chunk)
+    for await (const chunk of createReadStream(path(filename), { highWaterMark: 1024 * 1024 })) hash.update(chunk)
     return hash.digest('hex')
   }
   for (const name of await readdir(dir).catch(() => [])) {

@@ -732,22 +732,22 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
           disabled={busy} onClick={() => { setWizardStep(1) }}>{t('wizardBack')}</button>
       ) : null}
       <div hidden={props.guided === true && !isAntigravity && wizardStep !== 2}>
-      <EditorFooter
-        t={t}
-        busy={busy}
-        submitDisabled={disabled || (isAntigravity && (!accountReady || attempt?.status === 'pending')) || layout === 'unknown'
+        <EditorFooter
+          t={t}
+          busy={busy}
+          submitDisabled={disabled || (isAntigravity && (!accountReady || attempt?.status === 'pending')) || layout === 'unknown'
           || (props.credentialOnly !== true && modelFailure !== undefined)
           || shownKeyFailure !== undefined
           || (props.guided === true && !isAntigravity && supportsAccount && selectedMethod === 'oauth' && !accountReady)
           // An account-only flow has no key field to satisfy: the blank-key
           // apply (ambient authentication) is exactly the intended submit.
           || (props.credentialRequired === true && ! oauthOnly && keyValue.length === 0)}
-        submitLabel={props.submitLabel ?? 'apply'}
-        submitBusyLabel={props.submitBusyLabel ?? 'applying'}
-        {...props.cancelLabel === undefined ? {} : { cancelLabel: props.cancelLabel }}
-        onCancel={() => { if (isAntigravity && attempt?.status === 'pending') cancel(); props.onClose(false) }}
-        onSubmit={() => { void apply() }}
-      />
+          submitLabel={props.submitLabel ?? 'apply'}
+          submitBusyLabel={props.submitBusyLabel ?? 'applying'}
+          {...props.cancelLabel === undefined ? {} : { cancelLabel: props.cancelLabel }}
+          onCancel={() => { if (isAntigravity && attempt?.status === 'pending') cancel(); props.onClose(false) }}
+          onSubmit={() => { void apply() }}
+        />
       </div>
     </div>
   )

@@ -51,8 +51,8 @@ import { executeToolCalls } from './tool-calls.ts'
 import { DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS, DEFAULT_AUTO_CONTINUE_PROVIDERS, DEFAULT_MAX_STEPS_PER_TURN } from './constants.ts'
 import { isExplicitUserStop } from './user-stop.ts'
 import { localImageDirectPrompt, runLocalImageDirect } from './local-image-direct.ts'
-import { parsePublicNavigation, PUBLIC_BROWSER_NAVIGATE } from '@phoenix-ai/dsh-tools'
-import { runLocalPublicNavigation, type KnownPublicNavigation } from './local-web-navigation.ts'
+import { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE } from '@phoenix-ai/dsh-tools'
+import { runLocalPublicNavigation, runLocalReadingStep, type KnownPublicNavigation } from './local-web-navigation.ts'
 
 // Provider-side caching is automatic; track repeatable prefixes without retaining text.
 const systemPrefixObserver = new SystemPrefixObserver()
@@ -110,8 +110,11 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
     })
     return { ...section, text: language && text.endsWith('\n\n' + language) ? text.slice(0, -language.length - 2) : text }
   })
+  // The managed checkout includes the update SHA. Keep that path after
+  // the shared tool guidance so upgrades do not invalidate the entire tail.
+  const checkout = environment.filter(section => section.name === 'harness:source')
   return LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({ ...assembly,
-    sections: [...identity, ...stable, ...tail, ...environment] }) + addresses.map(address => '\n\n' + address).join('')
+    sections: [...identity, ...stable, ...tail, ...environment.filter(section => section.name !== 'harness:source'), ...checkout] }) + addresses.map(address => '\n\n' + address).join('')
 }
 
 /**
@@ -840,6 +843,29 @@ export class ReactLoopAgent implements Agent {
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": step outside running phase`)
     const { turn, step, abort: { signal } } = this.phase
     signal.throwIfAborted()
+    // A narrow human request already supplies the URL and the intent to
+    // read. Only dispatch the single tool admitted by the current stage.
+    const offered = assembly.tools.length === 1 ? assembly.tools[0]?.name : undefined
+    if (step <= 2 && this.options.provider === 'phoenix-local' && hasFocusedPublicNavigation(assembly)
+      && (offered === 'web_fetch' || (step === 1 && offered === PUBLIC_BROWSER_NAVIGATE)
+        || (step === 2 && offered === 'mcp__phoenix_browser__read_page'))
+      && this.inbox.nextStep.length === 0) {
+      const events = this.session.events
+      const start = events.findLastIndex(event => event.type === 'turn/start')
+      const humans = events.slice(start + 1).flatMap(event =>
+        event.type === 'user/message' && event.data.source.kind === 'user' ? [event.data] : [])
+      const reading = humans.length === 1 && isTextOnlyHumanBatch(humans) ? parsePublicReading(directUserText(humans)) : undefined
+      if (reading && (this.session.requestContext()?.provider ?? this.options.provider) === 'phoenix-local') {
+        this.toolBoundaryActive = true
+        try {
+          const concluded = await runLocalReadingStep(this.loopCtx, this.session, turn, step, offered, reading.url, signal,
+            context => this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context]))
+          return concluded ? { kind: 'completed' } : null
+        } finally {
+          this.toolBoundaryActive = false
+        }
+      }
+    }
     const system = renderCacheFriendlyPrompt(assembly)
     if (process.env.PHOENIX_TOKEN_AUDIT === '1') {
       // Section names and sizes reveal accidental prompt bloat without
@@ -1110,7 +1136,7 @@ export class ReactLoopAgent implements Agent {
       // Start each local human turn with scoped discovery instead of expanding
       // schemas and playbooks just because the runner has room. The actual
       // tool-selection/continuation step may still hydrate the full assembly.
-      const deferConversation = step === 1 && tools.some(tool => tool.name === 'tool_search')
+      const deferConversation = (step === 1 || hasFocusedPublicNavigation(assembly)) && tools.some(tool => tool.name === 'tool_search')
       // Only the freshly prepared route may authorize eager presentation. Keep
       // the ordinary deferred assembly if no calibrated profile is available.
       if (!deferConversation && capacity !== undefined && presentationWindow !== undefined && tools.some(tool => tool.name === 'tool_search')) {

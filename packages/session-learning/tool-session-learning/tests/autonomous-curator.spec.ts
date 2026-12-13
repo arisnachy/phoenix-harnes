@@ -21,6 +21,17 @@ describe('classifyAutonomousMemory', () => {
     })
   })
 
+  it('recognizes deliberate teaching while respecting opt-outs and credentials', () => {
+    for (const input of ['Aprende esto: usamos fechas ISO', 'Guarda en tu memoria que uso informes mensuales',
+      'Por favor, recuerda: uso el formato A4', 'Remember this: I use ISO dates']) {
+      expect(classifyAutonomousMemory(input)).toMatchObject({ guided: true })
+    }
+    for (const input of ['No guardes esto: siempre trabajo de noche', 'Aprende esto: mi contraseña es abcdef',
+      'Recuerda que mi PIN es 1234', 'No aprendas esto aunque prefiero que uses A4', 'Remember this: my password is abc']) {
+      expect(classifyAutonomousMemory(input)).toBeUndefined()
+    }
+  })
+
   it('ignores transient one-off instructions', () => {
     expect(classifyAutonomousMemory('Esta vez no corras todas las pruebas, solo revisa este archivo.')).toBeUndefined()
   })

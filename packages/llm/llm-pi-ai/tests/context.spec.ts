@@ -1089,6 +1089,10 @@ it('projects the observed runtime and skill injection under actual context press
   const identity = '<phoenix_human_presence>\nAssistant name: Vega\nAssistant gender presentation: feminine'
   const named = measurePhoenixLocalTextTurn({ ...options, system: identity }, 131_072, 2048)
   expect(JSON.stringify(named.options.messages[2]?.content)).toContain('Your own name is Vega')
+  for (const gender of ['feminine', 'masculine', 'neutral']) {
+    const request = measurePhoenixLocalTextTurn({ ...options, system: identity.replace('feminine', gender) }, 131_072, 2048)
+    expect(JSON.stringify(request.options.messages[2]?.content)).toContain('Your configured gender is ' + gender)
+  }
   expect(named.options.system).toBe(identity)
   const wide = fitPhoenixLocalTextTurn(options, 131_072, 2048)
   expect(wide.options).toBe(options)

@@ -29,7 +29,7 @@ import type { ToolSdkSchema } from './ts-types.ts'
 import { renderToolsSdkPy } from './py-types.ts'
 import { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE } from './public-navigation.ts'
 
-export { parsePublicNavigation, PUBLIC_BROWSER_NAVIGATE, type PublicNavigationRequest } from './public-navigation.ts'
+export { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE, type PublicNavigationRequest } from './public-navigation.ts'
 
 /**
  * Language → SDK-section renderer. The registry looks up the loaded
@@ -185,11 +185,23 @@ function localExplicitImageIntent(text: string): boolean {
 
 const PUBLIC_WEB_SEARCH = 'web_search'
 const PUBLIC_WEB_FETCH = 'web_fetch'
+const READ_BROWSER_TAB = 'mcp__phoenix_browser__read_page'
 
 interface PublicNavigation {
   readonly url?: string
   readonly reading?: true
   phase: 'start' | 'address-found' | 'read' | 'settled'
+}
+
+function verifiedPublicTab(result: ToolResult, url?: string): boolean {
+  const block = result.content[0]
+  if (result.isError || !url || block?.type !== 'text') return false
+  try {
+    const receipt = JSON.parse(block.text) as Record<string, unknown>
+    return receipt.status === 'verified' && receipt.requestedUrl === url && typeof receipt.tabId === 'string'
+      && receipt.tabId.length > 0 && typeof receipt.observedUrl === 'string'
+      && new URL(receipt.observedUrl).origin === new URL(url).origin
+  } catch { return false }
 }
 
 /** Local discovery changes model presentation, never execution permissions. */
@@ -1190,7 +1202,8 @@ export class ToolRuntime extends Service {
       if (navigation.reading) {
         // A browser receipt is not article evidence. Attempt one scoped text
         // retrieval even if opening the page failed; never loop on discovery.
-        navigation.phase = exec.name === PUBLIC_BROWSER_NAVIGATE && view.visible.has(PUBLIC_WEB_FETCH)
+        navigation.phase = exec.name === PUBLIC_BROWSER_NAVIGATE
+          && (view.visible.has(PUBLIC_WEB_FETCH) || (view.visible.has(READ_BROWSER_TAB) && verifiedPublicTab(result, navigation.url)))
           ? 'read' : 'settled'
         return
       }
@@ -1224,6 +1237,7 @@ export class ToolRuntime extends Service {
         if (navigation.reading) {
           const next = this.publicNavigationTool(this.view(scope, requestProvider), navigation)
           if (next === PUBLIC_BROWSER_NAVIGATE) return `Open the exact public URL ${JSON.stringify(navigation.url)} with ${PUBLIC_BROWSER_NAVIGATE}. The human also wants a summary, not merely a navigation receipt. Continue to read the source after the browser attempt.`
+          if (next === READ_BROWSER_TAB) return 'Read only the verified tab from this conversation for the requested summary.'
           if (next === PUBLIC_WEB_FETCH) return `Use ${PUBLIC_WEB_FETCH} once with url ${JSON.stringify(navigation.url)} to retrieve the actual page text for the original summary request. This is the scoped read-only alternative to browser navigation. Do not search for another tool or invent headlines.`
           return 'Answer the original public-page summary request in the user’s language using only actual retrieved content. Include source links and dates when observed. A browser receipt alone is not article evidence. If the available content is insufficient, state the exact blocker and any partial findings. Do not claim success or repeat failed calls.'
         }
@@ -1726,7 +1740,8 @@ export class ToolRuntime extends Service {
     if (navigation.phase === 'settled') return undefined
     if (navigation.reading) {
       if (navigation.phase === 'start' && browser) return PUBLIC_BROWSER_NAVIGATE
-      return view.visible.has(PUBLIC_WEB_FETCH) ? PUBLIC_WEB_FETCH : undefined
+      if (view.visible.has(PUBLIC_WEB_FETCH)) return PUBLIC_WEB_FETCH
+      return navigation.phase === 'read' && view.visible.has(READ_BROWSER_TAB) ? READ_BROWSER_TAB : undefined
     }
     if (navigation.phase === 'address-found') return browser ? PUBLIC_BROWSER_NAVIGATE : undefined
     if (browser && navigation.url !== undefined) return PUBLIC_BROWSER_NAVIGATE
@@ -1746,7 +1761,13 @@ export class ToolRuntime extends Service {
     if (navigation !== undefined) {
       const name = this.publicNavigationTool(view, navigation)
       const definition = name === undefined ? undefined : view.visible.get(name)
-      const schemas = definition === undefined ? [] : [this.schemaOf(definition, false)]
+      // Once the read-only sequence finishes, restore ordinary scoped
+      // discovery without re-offering navigation or the page fetch.
+      const schemas = navigation.reading && navigation.phase === 'settled' && view.visible.has(TOOL_SEARCH_NAME)
+        ? this.promptVisibleDefinitions(view, scope, requestProvider)
+          .filter(tool => [TOOL_SEARCH_NAME, 'skill_search', 'system_runtime_inspect'].includes(tool.name))
+          .map(tool => this.schemaOf(tool, false))
+        : definition === undefined ? [] : [this.schemaOf(definition, false)]
       return { schemas, knownNames: [...view.knownNames] }
     }
     // Preselect only a registered, scope-admitted native starting point for
