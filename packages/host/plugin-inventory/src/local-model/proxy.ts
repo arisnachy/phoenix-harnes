@@ -207,7 +207,7 @@ async function forward(
   options: LocalProxyOptions,
 ): Promise<void> {
   let prefillTimer: ReturnType<typeof setInterval> | undefined
-  let prefillStream = false
+  const streamState = { prefill: false }
   let admission: InferenceAdmissionLease | undefined
   let releaseInference: (() => void) | undefined
   let clearIdleTimer: (() => void) | undefined
@@ -812,9 +812,9 @@ async function forward(
           response.setHeader('cache-control', 'no-cache')
           response.setHeader('x-accel-buffering', 'no')
           response.setHeader('x-phoenix-local-backend', 'ollama-native')
-          prefillStream = true
+          streamState.prefill = true
         }
-        if (prefillStream) response.write(': phoenix-local prefill\n\n')
+        if (streamState.prefill) response.write(': phoenix-local prefill\n\n')
       }, options.ollamaPrefillCommentMs ?? 30_000)
       prefillTimer.unref()
     }
@@ -886,7 +886,7 @@ async function forward(
     response.end()
   } catch (error) {
     if (response.destroyed) return
-    if (prefillStream) {
+    if (streamState.prefill) {
       const nativeError = error instanceof NativeOllamaChatError ? error : undefined
       const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
       const message = timedOut ? 'Phoenix Local: Ollama prefill or stream timed out.'

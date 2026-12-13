@@ -6,19 +6,20 @@
  * @returns A JPEG file containing the single captured frame.
  */
 export async function capturePresenceFrame(signal:AbortSignal,source:'screen'|'camera'='screen'):Promise<File>{
-  if(signal.aborted)throw Error('CAPTURE_CANCELLED')
-  const media=navigator.mediaDevices
-  if(source==='screen'&&!media?.getDisplayMedia||source==='camera'&&!media?.getUserMedia)throw Error('CAPTURE_UNSUPPORTED')
+  const isAborted = (): boolean => signal.aborted
+  if(isAborted())throw Error('CAPTURE_CANCELLED')
+  const media: MediaDevices | undefined = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices
+  if(!media || (source==='screen' && typeof media.getDisplayMedia !== 'function') || (source==='camera' && typeof media.getUserMedia !== 'function'))throw Error('CAPTURE_UNSUPPORTED')
   const stream=source==='screen'?await media.getDisplayMedia({ video:true,audio:false }):await media.getUserMedia({ video:{ width:{ ideal:1280 },height:{ ideal:720 } },audio:false })
   let video:HTMLVideoElement|undefined
   try{
-    if(signal.aborted)throw Error('CAPTURE_CANCELLED')
+    if(isAborted())throw Error('CAPTURE_CANCELLED')
     video=document.createElement('video');video.muted=true;video.playsInline=true
     const element=video
     await new Promise<void>((resolve,reject)=>{
-      const track=stream.getVideoTracks()[0]
-      if(!track||track.readyState==='ended'||signal.aborted){reject(Error('CAPTURE_CANCELLED'));return}
-      const cleanup=()=>{clearTimeout(timer);element.removeEventListener('loadeddata',ready);element.removeEventListener('error',failed);signal.removeEventListener('abort',cancelled);track?.removeEventListener('ended',cancelled)}
+      const track=stream.getVideoTracks().at(0)
+      if(!track||track.readyState==='ended'||isAborted()){reject(Error('CAPTURE_CANCELLED'));return}
+      const cleanup=()=>{clearTimeout(timer);element.removeEventListener('loadeddata',ready);element.removeEventListener('error',failed);signal.removeEventListener('abort',cancelled);track.removeEventListener('ended',cancelled)}
       const ready=()=>{cleanup();resolve()}
       const failed=()=>{cleanup();reject(Error('CAPTURE_FRAME_UNAVAILABLE'))}
       const cancelled=()=>{cleanup();reject(Error('CAPTURE_CANCELLED'))}
@@ -31,7 +32,7 @@ export async function capturePresenceFrame(signal:AbortSignal,source:'screen'|'c
       void element.play().catch(failed)
       if(element.readyState>=2)ready()
     })
-    if(signal.aborted||!element.videoWidth||!element.videoHeight)throw Error('CAPTURE_FRAME_UNAVAILABLE')
+    if(isAborted()||!element.videoWidth||!element.videoHeight)throw Error('CAPTURE_FRAME_UNAVAILABLE')
     const scale=Math.min(1,1600/Math.max(element.videoWidth,element.videoHeight))
     const canvas=document.createElement('canvas')
     canvas.width=Math.max(1,Math.round(element.videoWidth*scale))
@@ -42,8 +43,8 @@ export async function capturePresenceFrame(signal:AbortSignal,source:'screen'|'c
     // Stop sharing before encoding the single still frame.
     for(const track of stream.getTracks())track.stop()
     element.pause();element.srcObject=null
-    const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error('CAPTURE_FRAME_UNAVAILABLE')),'image/jpeg',0.82))
-    if(signal.aborted)throw Error('CAPTURE_CANCELLED')
+    const blob=await new Promise<Blob>((resolve,reject)=>{ canvas.toBlob(value=>{ if(value) resolve(value); else reject(Error('CAPTURE_FRAME_UNAVAILABLE')) },'image/jpeg',0.82) })
+    if(isAborted())throw Error('CAPTURE_CANCELLED')
     if(blob.type!=='image/jpeg'||blob.size>4_000_000)throw Error('CAPTURE_FRAME_LIMIT')
     return new File([blob],source==='screen'?'phoenix-screen.jpg':'phoenix-camera.jpg',{ type:'image/jpeg' })
   }finally{
