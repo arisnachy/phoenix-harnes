@@ -5,6 +5,7 @@ import { LocalLibraryExplorer } from './LocalLibraryExplorer.tsx'
 import type { LocalLibraryRequest, LocalLibrarySnapshot } from './LocalLibraryExplorer.tsx'
 import styles from './PhoenixLocalPanel.module.css'
 import type { HardwareInventorySnapshot } from './hardware-types.ts'
+import type { NativeDecodeSample } from './model-intelligence.ts'
 import { cognitiveTarget, defaultModelFilters, installedEvidence, matchesModelFilters, modelRank } from './model-intelligence.ts'
 import { ModelIntelligenceFilters, ModelIntelligenceSummary } from './ModelIntelligence.tsx'
 
@@ -90,6 +91,7 @@ export interface PhoenixLocalModelSnapshot {
 export interface PhoenixLocalModelClient {
   state(): Promise<PhoenixLocalModelSnapshot>
   hardwareState?(): Promise<HardwareInventorySnapshot>
+  nativeDecodeSamples?(): Promise<readonly NativeDecodeSample[]>
   searchLibrary?(request: LocalLibraryRequest): Promise<LocalLibrarySnapshot>
   strataMaintenance?(action: 'bootstrap' | 'check' | 'update'): Promise<{ phase: 'idle' | 'running' | 'success' | 'error'; message?: string }>
   strataMaintenanceState?(): Promise<{ phase: 'idle' | 'running' | 'success' | 'error'; message?: string }>
@@ -170,6 +172,22 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const [installedSearch, setInstalledSearch] = useState('')
   const [modelFilters, setModelFilters] = useState(defaultModelFilters)
   const [hardware, setHardware] = useState<HardwareInventorySnapshot>()
+  const [nativeSamples, setNativeSamples] = useState<readonly NativeDecodeSample[]>([])
+  useEffect(() => {
+    const read = client.nativeDecodeSamples
+    if (read === undefined) return
+    let active = true
+    let pending = false
+    const refreshSamples = (): void => {
+      if (pending) return
+      pending = true
+      void read.call(client).then(value => { if (active) setNativeSamples(value) })
+        .catch(() => { if (active) setNativeSamples([]) }).finally(() => { pending = false })
+    }
+    refreshSamples()
+    const timer = window.setInterval(refreshSamples, 30_000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [client])
   useEffect(() => {
     if (client.hardwareState === undefined) return
     let active = true
@@ -402,7 +420,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                   if (!active) void run(() => client.setDefaultModel(model.id))
                 }}>
                 <span className={styles['modelGlyph']} aria-hidden="true">{model.displayName.slice(0, 1).toUpperCase()}</span>
-                <span className={styles['directoryIdentity']}><strong>{model.displayName}</strong><span>{[model.backend, model.quantization, model.sizeBytes > 0 ? formatBytes(model.sizeBytes) : undefined].filter(Boolean).join(' · ')}</span><ModelIntelligenceSummary evidence={installedEvidence(model)} target={targetContext} hardware={hardware} t={t} /></span>
+                <span className={styles['directoryIdentity']}><strong>{model.displayName}</strong><span>{[model.backend, model.quantization, model.sizeBytes > 0 ? formatBytes(model.sizeBytes) : undefined].filter(Boolean).join(' · ')}</span><ModelIntelligenceSummary evidence={installedEvidence(model)} target={targetContext} hardware={hardware} t={t} nativeSamples={nativeSamples} /></span>
                 {active && <span className={styles['selectedMark']}>{t('studioSelected')}</span>}
               </button>
               <div className={styles['rowActions']}>
@@ -487,7 +505,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
 
       </div>
       <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'explore'}>
-        {client.searchLibrary !== undefined && <LocalLibraryExplorer {...(client.strataMaintenance ? { maintenance: client.strataMaintenance.bind(client) } : {})} {...(client.strataMaintenanceState ? { maintenanceState: client.strataMaintenanceState.bind(client) } : {})} search={client.searchLibrary.bind(client)} catalog={snapshot.catalog} target={targetContext} hardware={hardware} install={(id) => { void run(() => client.install(id), 'installing') }} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)} installedIds={snapshot.ollamaInstalledModelIds ?? []} t={t} />}
+        {client.searchLibrary !== undefined && <LocalLibraryExplorer {...(client.strataMaintenance ? { maintenance: client.strataMaintenance.bind(client) } : {})} {...(client.strataMaintenanceState ? { maintenanceState: client.strataMaintenanceState.bind(client) } : {})} search={client.searchLibrary.bind(client)} catalog={snapshot.catalog} target={targetContext} hardware={hardware} nativeSamples={nativeSamples} install={(id) => { void run(() => client.install(id), 'installing') }} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)} installedIds={snapshot.ollamaInstalledModelIds ?? []} t={t} />}
         <details className={styles['studioFallback']} open={client.searchLibrary === undefined}><summary>{t('studioQuick')}</summary>
           <div className={styles['ollamaPicker']}>
             <label className={styles['field']}>

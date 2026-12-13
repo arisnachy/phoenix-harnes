@@ -4,7 +4,7 @@ import type { PhoenixLocalKey } from './phoenix-local-locales.ts'
 import styles from './PhoenixLocalPanel.module.css'
 import type { HardwareInventorySnapshot } from './hardware-types.ts'
 import { cognitiveTarget, defaultModelFilters, installedEvidence, matchesModelFilters, modelRank, publishedEvidence, publishedModels } from './model-intelligence.ts'
-import type { InstalledModelEvidence, ModelEvidence } from './model-intelligence.ts'
+import type { InstalledModelEvidence, ModelEvidence, NativeDecodeSample } from './model-intelligence.ts'
 import { ModelIntelligenceFilters, ModelIntelligenceSummary } from './ModelIntelligence.tsx'
 
 /** Browser-safe public directory query. */
@@ -48,6 +48,7 @@ interface Props {
   catalog?: readonly InstalledModelEvidence[]
   target?: number
   hardware?: HardwareInventorySnapshot | undefined
+  nativeSamples?: readonly NativeDecodeSample[]
   t: (key: PhoenixLocalKey) => string
 }
 
@@ -57,7 +58,7 @@ interface Props {
  */
 export function LocalLibraryExplorer({
   search, install, disabled, installedIds, catalog = [], target = cognitiveTarget(undefined),
-  hardware, t, maintenance, maintenanceState,
+  hardware, t, nativeSamples = [], maintenance, maintenanceState,
 }: Props): ReactNode {
   const [source, setSource] = useState<LocalLibraryRequest['source']>('ollama')
   const [query, setQuery] = useState('')
@@ -152,7 +153,7 @@ export function LocalLibraryExplorer({
     {family !== undefined && <button type="button" className={styles['secondary']} disabled={pending} onClick={() => { void lookup() }}>← {t('studioFamilies')} · {family}</button>}
     {pending && <p role="status" className={styles['muted']}>{t('studioSearching')}</p>}
     {error && <p role="alert" className={styles['muted']}>{t('studioSearchError')}</p>}
-    {choice !== undefined && <div ref={confirmRef} tabIndex={-1} role="alertdialog" aria-label={t('studioConfirm')} className={styles['confirm']}><strong>{t('studioConfirm')} · {choice.name}</strong><ModelIntelligenceSummary evidence={evidenceFor(choice)} target={target} hardware={hardware} t={t} /><p>{source === 'strata' ? 'Strata will verify this exact variant, prepare it if needed and activate it. ' + (choice.downloadGb === undefined ? '' : `Download: up to ${choice.downloadGb} GB.`) : t('studioConfirmHint')}</p>
+    {choice !== undefined && <div ref={confirmRef} tabIndex={-1} role="alertdialog" aria-label={t('studioConfirm')} className={styles['confirm']}><strong>{t('studioConfirm')} · {choice.name}</strong><ModelIntelligenceSummary evidence={evidenceFor(choice)} target={target} hardware={hardware} t={t} nativeSamples={nativeSamples} /><p>{source === 'strata' ? 'Strata will verify this exact variant, prepare it if needed and activate it. ' + (choice.downloadGb === undefined ? '' : `Download: up to ${choice.downloadGb} GB.`) : t('studioConfirmHint')}</p>
       {source === 'huggingface' && <label className={styles['field']}><span className={styles['label']}>{t('studioQuant')}</span><input aria-label={t('studioQuant')} aria-describedby={quantHintId} maxLength={40} value={quant} placeholder="Q4_K_M" onChange={(event) => { setQuant(event.currentTarget.value) }} /><span id={quantHintId} className={styles['muted']}>{t('studioQuantHint')}</span></label>}
       <div className={styles['actions']}><button type="button" className={styles['secondary']} onClick={() => { setChoice(undefined) }}>{t('cancel')}</button><button type="button" className={styles['primary']} disabled={disabled || (quant !== '' && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/u.test(quant))} onClick={installChoice}>{t('studioConfirm')}</button></div></div>}
     {(result !== undefined || showingSuggestions) && <><div className={styles['directoryMeta']}><span>{visibleEntries.length} / {entries.length} · {t(showingSuggestions ? 'intelSuggested' : 'studioResults')}{result?.stale ? ' · Offline / stale' : ''}</span>{result !== undefined && <time dateTime={result.fetchedAt}>{new Date(result.fetchedAt).toLocaleString()}</time>}</div>
@@ -160,7 +161,7 @@ export function LocalLibraryExplorer({
       {visibleEntries.length === 0 && <p className={styles['muted']}>{t('studioEmpty')}</p>}
       <div className={styles['directoryRows']}>{visibleEntries.map(entry => <div className={styles['directoryRow']} key={entry.strataId ?? entry.name}>
         <div className={styles['modelGlyph']} aria-hidden="true">{entry.name.split('/').at(-1)?.slice(0,1).toUpperCase()}</div>
-        <div className={styles['directoryIdentity']}><strong>{entry.name}</strong><span>{source === 'strata' ? 'Strata' : source === 'ollama' ? 'Ollama' : 'Hugging Face · GGUF'}{entry.downloads === undefined ? '' : ' · ↓ ' + entry.downloads.toLocaleString()}{entry.strataInstalled ? ' · Installed' : ''}{entry.strataUpdate ? ' · Update available' : ''}{entry.strataOffered === false ? ' · Retired' : ''}{entry.downloadGb === undefined ? '' : ` · ${entry.downloadGb} GB`}{entry.fit ? ' · ' + entry.fit : ''}</span><a href={entry.url} target="_blank" rel="noopener noreferrer">{t('studioDetails')}</a><ModelIntelligenceSummary evidence={evidenceFor(entry)} target={target} hardware={hardware} t={t} /></div>
+        <div className={styles['directoryIdentity']}><strong>{entry.name}</strong><span>{source === 'strata' ? 'Strata' : source === 'ollama' ? 'Ollama' : 'Hugging Face · GGUF'}{entry.downloads === undefined ? '' : ' · ↓ ' + entry.downloads.toLocaleString()}{entry.strataInstalled ? ' · Installed' : ''}{entry.strataUpdate ? ' · Update available' : ''}{entry.strataOffered === false ? ' · Retired' : ''}{entry.downloadGb === undefined ? '' : ` · ${entry.downloadGb} GB`}{entry.fit ? ' · ' + entry.fit : ''}</span><a href={entry.url} target="_blank" rel="noopener noreferrer">{t('studioDetails')}</a><ModelIntelligenceSummary evidence={evidenceFor(entry)} target={target} hardware={hardware} t={t} nativeSamples={nativeSamples} /></div>
         {entry.family !== undefined ? <button type="button" className={styles['secondary']} disabled={pending} onClick={() => { void lookup(entry.family) }}>{t('studioVariants')} ›</button>
           : entry.installId !== undefined && <button type="button" className={styles['secondary']} disabled={disabled || (source === 'strata' && result?.stale === true)} onClick={() => { setChoice(entry); setQuant('') }}>{source === 'strata' && entry.strataInstalled ? 'Activate' : installedIds.includes(entry.installId) ? t('connectOllama') : t('install')}</button>}
       </div>)}</div></>}
