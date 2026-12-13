@@ -239,7 +239,7 @@ async function forward(
       // even when the catalog is still starting with an empty model entry.
       if (config && hearthRuntime.mode !== 'off' && hearthRuntime.selectedModelId === process.env['PHOENIX_LOCAL_HEARTH_MODEL']
         && (!hearthModel || (hearthModel.backend === 'ollama' && !hearthModel.capabilities))) {
-        await manager.refreshSelectedOllamaContext?.(clientClosed.signal)
+        await manager.refreshSelectedOllamaContext(clientClosed.signal)
         if (manager.snapshot().selectedModelId !== hearthRuntime.selectedModelId) {
           jsonResponse(response, 409, { error: { type: 'phoenix_local_model_mismatch' } })
           return
