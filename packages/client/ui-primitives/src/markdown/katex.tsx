@@ -88,3 +88,28 @@ export function renderTexToReact(value: string, displayMode: boolean): ReactNode
   const parsed = new DOMParser().parseFromString(html, 'text/html')
   return [...parsed.body.childNodes].map(domToReact)
 }
+/**
+ * Render a recovered, explicitly TeX-looking expression only if it parses.
+ * Invalid model output stays literal; speculative rendering never emits an
+ * error span or enables trusted commands.
+ * @param value - Candidate expression without its surrounding brackets.
+ * @param displayMode - Whether the candidate occupies the entire text node.
+ * @returns Rendered math or null if the candidate cannot be typeset safely.
+ */
+export function tryRenderRecoveredTex(value: string, displayMode: boolean): ReactNode {
+  try {
+    const html = katex.renderToString(value, {
+      displayMode,
+      throwOnError: true,
+      strict: 'error',
+      trust: false,
+      maxExpand: 100,
+      maxSize: 20,
+    })
+    const parsed = new DOMParser().parseFromString(html, 'text/html')
+    return [...parsed.body.childNodes].map(domToReact)
+  } catch {
+    return null
+  }
+}
+
