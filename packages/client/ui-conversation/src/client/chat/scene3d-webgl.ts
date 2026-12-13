@@ -47,6 +47,7 @@ uniform mat4 uProjection;
 uniform vec3 uLight;
 out vec4 vColor;
 out vec3 vNormal;
+out vec3 vEye;
 out vec3 vMaterial;
 out vec3 vEmissive;
 void main(){
@@ -57,7 +58,8 @@ void main(){
   float z1=sy*p.x+cy*p.z;
   float y2=cp*p.y-sp*z1;
   float z2=sp*p.y+cp*z1;
-  gl_Position=uProjection*vec4(x1+uPan.x,y2+uPan.y,z2-uDistance,1.0);
+  vEye=vec3(-x1-uPan.x,-y2-uPan.y,uDistance-z2);
+  gl_Position=uProjection*vec4(-vEye,1.0);
   // Rotate the normals with the geometry. Previously the surface rotated
   // while its lighting normals remained fixed in world coordinates.
   vec3 n=aNormal;
@@ -72,6 +74,7 @@ const fragmentShader = `#version 300 es
 precision highp float;
 in vec4 vColor;
 in vec3 vNormal;
+in vec3 vEye;
 in vec3 vMaterial;
 in vec3 vEmissive;
 uniform vec3 uLight;
@@ -80,7 +83,8 @@ void main(){
   vec3 n=normalize(vNormal);
   vec3 key=normalize(uLight);
   vec3 fill=normalize(vec3(.72,.22,-.51));
-  vec3 viewDir=vec3(0.0,0.0,1.0);
+  vec3 viewDir=normalize(vEye);
+  if(dot(n,viewDir)<0.0)n=-n;
   float roughness=clamp(vMaterial.x,.04,1.0);
   float metallic=clamp(vMaterial.y,0.0,1.0);
   float clearcoat=clamp(vMaterial.z,0.0,1.0);
@@ -91,10 +95,24 @@ void main(){
   float coat=pow(max(dot(n,normalize(fill+viewDir)),0.0),100.0);
   vec3 base=pow(vColor.rgb,vec3(2.2));
   vec3 reflection=mix(vec3(.04),base,metallic);
-  vec3 lit=base*(.28+.57*diffuseKey+.18*diffuseFill)*(1.0-.7*metallic)
+  // Analytic softboxes keep reflections stable at any resolution, offline.
+  vec3 r=reflect(-viewDir,n);
+  float edge=pow(1.0-clamp(dot(n,viewDir),0.0,1.0),5.0);
+  float spread=roughness*roughness;
+  float strip=1.0-smoothstep(.07,.13+.45*spread,abs(r.x+.55*r.y-.38));
+  float sky=smoothstep(-.16-spread,.14+spread,r.y);
+  vec3 studio=mix(vec3(.085,.075,.07),vec3(.54,.66,.83),sky)
+    +vec3(1.28,1.24,1.17)*strip*(1.0-.78*roughness);
+  vec3 fresnel=mix(reflection,vec3(1.0),edge*(1.0-.65*roughness));
+  vec3 ambient=mix(vec3(.14,.115,.12),vec3(.36,.41,.49),n.y*.5+.5);
+  vec3 lit=base*(ambient+vec3(.79,.74,.67)*diffuseKey+vec3(.2,.26,.34)*diffuseFill)
+    *(1.0-metallic)*(1.0-fresnel)+fresnel*studio
     +reflection*specular*(1.0-roughness)*1.5
-    +vec3(.16)*coat*clearcoat;
-  fragColor=vec4(pow(clamp(lit+pow(vEmissive,vec3(2.2)),0.0,1.0),vec3(1.0/2.2)),vColor.a);
+    +vec3(.24*coat+.13*edge)*clearcoat+pow(vEmissive,vec3(2.2));
+  // Soft shoulder retains detail in bright metals without lifting shadows.
+  vec3 excess=max(lit-.72,vec3(0.0));
+  lit=min(lit,vec3(.72))+.28*excess/(excess+.28);
+  fragColor=vec4(pow(max(lit,vec3(0.0)),vec3(1.0/2.2)),vColor.a);
 }`
 
 function pipeline(canvas: HTMLCanvasElement): Pipeline | undefined {
