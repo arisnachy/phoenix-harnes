@@ -10,6 +10,19 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('follows the observed work without clicks and scopes paint to each character', () => {
+  const { container, rerender } = render(<><LivingMascot pose="welcome" /><LivingMascot pose="browse" /></>)
+  const ids = Array.from(container.querySelectorAll('radialGradient'), gradient => gradient.id)
+  expect(ids.length).toBeGreaterThan(10)
+  expect(new Set(ids).size).toBe(ids.length)
+  expect(container.querySelector('[data-finix-motion="twirl"]')).not.toBeNull()
+  expect(container.querySelector('[data-finix-motion="scan"]')).not.toBeNull()
+  rerender(<LivingMascot pose="settled" />)
+  expect(container.querySelector('[data-finix-motion="dance"]')).not.toBeNull()
+  rerender(<LivingMascot pose="sleep" />)
+  expect(container.querySelector('[data-finix-motion="rest"]')).not.toBeNull()
+})
+
 it('rotates within the active gallery and switches immediately when the observed task changes', () => {
   vi.useFakeTimers()
   vi.spyOn(Math, 'random').mockReturnValue(0)
