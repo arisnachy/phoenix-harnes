@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 import type { HardwareInventorySnapshot } from './hardware-types.ts'
 import type { PhoenixLocalKey } from './phoenix-local-locales.ts'
-import { contextChoices, modelHardwareFit, modelRecommendation } from './model-intelligence.ts'
-import type { ModelArchitectureFilter, ModelEvidence, ModelFilters, Recommendation } from './model-intelligence.ts'
+import { contextChoices, historicalDecodeMean, modelDecodeReference, modelHardwareFit, modelPlacementHint, modelRecommendation } from './model-intelligence.ts'
+import type { ModelArchitectureFilter, ModelEvidence, ModelFilters, NativeDecodeSample, PlacementHint, Recommendation } from './model-intelligence.ts'
 import styles from './PhoenixLocalPanel.module.css'
 
 type Translate = (key: PhoenixLocalKey) => string
@@ -50,8 +50,11 @@ export function ModelIntelligenceFilters({ value, onChange, target, hardware, t 
   </section>
 }
 
+const placementKeys = { gpuWeights: 'intelGpuWeights', hybridWeights: 'intelHybridWeights',
+  cpuWeights: 'intelCpuWeights', unknown: 'intelPlacementUnknown' } as const satisfies Record<PlacementHint, PhoenixLocalKey>
+
 /** Explain the evidence on the exact row before the user selects or installs it. */
-export function ModelIntelligenceSummary({ evidence, target, hardware, t }: {
+export function ModelIntelligenceSummary({ evidence, target, hardware, t, nativeSamples = [] }: {
   evidence: ModelEvidence
   target: number
   hardware: HardwareInventorySnapshot | undefined
