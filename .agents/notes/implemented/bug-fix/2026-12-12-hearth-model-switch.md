@@ -1,0 +1,23 @@
+# Agent Note: Release idle Hearth memory between local models
+
+Status: implemented
+
+English | [中文](2026-12-12-hearth-model-switch.zh.md)
+
+## Problem
+
+A supervised native runner retained RAM after selection moved to another Ollama tag. The host also suppressed calibration for every tag, reset the reasoning preference and retrieved unrelated failed procedures from answer-format words.
+
+## Decision
+
+The authenticated gateway serializes parking with checkpoint saves and verifies the native slot is idle. The supervisor retains ownership. The next chat verifies artifacts and starts the same backend before evaluating native token overlap. A parked runner permits calibration of a different tag. The manager persists thinking by model. A constrained discovery turn selects the configured local persona and relevant procedure manuals while preserving unknown policy sections and tool permissions. A cold native request can place the variable identity block later without migrating warm checkpoints.
+
+## Alternatives considered
+
+**Unload all local processes.** Other applications own some of them and an active generation can lose work.
+
+**Force compressed cache on every machine.** Changing format invalidates the existing checkpoint and can hurt throughput. CUDA uses Q8 only when the estimated full model fits with Q8 and does not fit with F16.
+
+## Consequences
+
+Parking trades a cold worker launch for RAM. It cannot guarantee admission of a second model. Model and hardware checks remain mandatory. A profile edit to a legacy prompt may still require one cold migration. Procedure selection depends on the user text and available tool names. Matching output format alone no longer retrieves unrelated attempts.

@@ -6,6 +6,7 @@ import { NativeOllamaChatError } from './ollama-native-chat.js'
 /** Explicit private loopback bridge; never route to a remote URL or another model. */
 export interface HearthLiveRoute {
   vision?: boolean
+  parked?: boolean
   port: number
   key: string
   modelTag: string
@@ -52,12 +53,14 @@ export async function verifyHearthLive(route: HearthLiveRoute, signal: AbortSign
       context?: number
       prefixTokens?: number
       onDemand?: boolean
+      parked?: boolean
       vision?: boolean
     } | null
     if (status?.schema !== 1 || status.ready !== true || status.modelTag !== route.modelTag
       || status.context !== route.context || typeof status.prefixTokens !== 'number'
       || !Number.isSafeInteger(status.prefixTokens) || status.prefixTokens < (status.onDemand === true ? 0 : 1)
       || status.prefixTokens >= route.context) throw unavailable()
+    if (status.parked === true) route.parked = true
     if (status.vision === true) route.vision = true
   } catch { throw unavailable() }
 }
@@ -97,4 +100,18 @@ export function requestHearthLive(route: HearthLiveRoute, body: Uint8Array<Array
     headers: { authorization: 'Bearer ' + route.key, 'content-type': 'application/json',
       ...(adaptive ? { 'x-phoenix-local-adaptive-output': '1' } : {}) }, body,
   })
+}
+
+/** Release only our idle native model. Older bridges can decline without blocking selection. */
+export async function parkManagedHearth(model: LocalModelCatalogEntry | undefined): Promise<void> {
+  if (!model || model.id !== process.env['PHOENIX_LOCAL_HEARTH_MODEL']) return
+  try {
+    const signal = AbortSignal.timeout(15000)
+    const route = await readyHearthRoute(model, signal)
+    if (!route) return
+    const res = await fetch('http://127.0.0.1:' + String(route.port) + '/park', {
+      method: 'POST', headers: { authorization: 'Bearer ' + route.key }, redirect: 'error', signal,
+    })
+    await res.body?.cancel()
+  } catch { /* A stale bridge must not prevent moving to a different model. */ }
 }

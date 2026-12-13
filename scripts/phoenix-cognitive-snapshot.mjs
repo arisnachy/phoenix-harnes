@@ -335,11 +335,13 @@ async function main() {
   // checkpoint format. Keep the qualified batch configuration for prefill.
   const supervised = live && process.env.PHOENIX_HEARTH_SUPERVISED === '1' && gpu === 0
   const weights = identity.artifacts.reduce((sum, item) => sum + item.sizeBytes, 0)
-  const memory = memoryPlan(weights + (projector ? (await stat(projector)).size : 0),
-    estimateKv(artifact.metadata, context, kv)?.attentionBytes, freemem())
+  const footprint = weights + (projector ? (await stat(projector)).size : 0)
+  const memory = memoryPlan(footprint, estimateKv(artifact.metadata, context, kv)?.attentionBytes, freemem())
+  const compact = supervised && kv === 'f16' && help.includes('q8_0') && help.includes('--flash-attn')
+    ? memoryPlan(footprint, estimateKv(artifact.metadata, context, 'q8_0')?.attentionBytes, freemem()).required : undefined
   const layers = artifact.metadata.values[arch + '.block_count']
   let accelerator = supervised && positive(layers) && help.includes('--device ') && help.includes('--list-devices')
-    ? await desktopCuda(exe, memory.required, abort.signal) : undefined
+    ? await desktopCuda(exe, memory.required, abort.signal, compact) : undefined
   let decodeThreads = threads
   if (supervised) {
     try {
@@ -360,7 +362,8 @@ async function main() {
     const args = ['--model', model, '--host', '127.0.0.1', '--port', String(port), '--alias', 'phoenix-local',
       '--ctx-size', String(context), '--parallel', '1', '--threads', String(decodeThreads), '--threads-batch', String(threads),
       '--batch-size', String(batch), '--ubatch-size', String(micro), '--n-gpu-layers', String(accelerator ? layers + 1 : gpu),
-      '--flash-attn', identity.flashAttention, '--cache-type-k', kv, '--cache-type-v', kv,
+      '--flash-attn', runtimeIdentity?.flashAttention ?? identity.flashAttention,
+      '--cache-type-k', runtimeIdentity?.kv ?? kv, '--cache-type-v', runtimeIdentity?.kv ?? kv,
       '--cache-ram', '0', '--no-context-shift', '--slots', '--jinja', '--slot-save-path', slotDir,
       '--api-key-file', keyPath]
     const started = performance.now()
@@ -411,6 +414,8 @@ async function main() {
       await stop()
       accelerator = undefined
       delete runtimeIdentity.cuda
+      runtimeIdentity.kv = kv
+      runtimeIdentity.flashAttention = identity.flashAttention
       return start()
     }
     if (projector && ended && !abort.signal.aborted) {
@@ -461,22 +466,31 @@ async function main() {
       // change the selected live PHOENIX backend or execute captured tools.
       const { requestSha256: _requestSha256, ...qualified } = identity
       runtimeIdentity = qualified
+      if (accelerator?.kv === 'q8_0') {
+        runtimeIdentity.kv = 'q8_0'
+        runtimeIdentity.flashAttention = 'on'
+      }
       if (accelerator) runtimeIdentity.cuda = { ...accelerator.evidence,
         backendSha256: await fileSha(accelerator.backend) }
+      const verifyWorker = async () => {
+        const current = await resolveTextArtifact(modelArg)
+        if ((current.manifestSha256 ?? null) !== identity.sourceManifestSha256
+          || JSON.stringify(current.paths) !== JSON.stringify(artifact.paths)
+          || JSON.stringify(await artifactIdentity(current)) !== JSON.stringify(identity.artifacts)
+          || await fileSha(exe) !== identity.executableSha256) throw new Error('Native artifact changed')
+      }
       const result = await preparePersistentPrefix({ slotDir, runtimeIdentity,
         desktopOnDemand: live && process.env.PHOENIX_HEARTH_SUPERVISED === '1',
         start, stop, template, chat, input, nextInput, compaction,
         call: (server, route, payload) => api(server.port, key, route, payload, deadline()),
         hashFile: fileSha,
-        verifyArtifacts: async () => {
-          const current = await resolveTextArtifact(modelArg)
-          if ((current.manifestSha256 ?? null) !== identity.sourceManifestSha256
-            || JSON.stringify(current.paths) !== JSON.stringify(artifact.paths)
-            || JSON.stringify(await artifactIdentity(current)) !== JSON.stringify(identity.artifacts)
-            || await fileSha(exe) !== identity.executableSha256) throw new Error('Native artifact changed')
-        },
+        verifyArtifacts: verifyWorker,
         log: value => console.log(JSON.stringify(value)),
         ...(live ? { serve: state => servePersistentPrefix({ ...state, runtimeIdentity, vision,
+          ...(supervised ? { park: stop, wake: async () => {
+            await verifyWorker()
+            try { return await start() } catch (error) { await stop(); throw error }
+          } } : {}),
           context, modelTag: modelArg.slice('ollama:'.length), root, template,
           call: (server, route, payload, signal) => api(server.port, key, route, payload, signal ?? deadline()),
           nativeKey: key, signal: abort.signal, log: value => console.log(JSON.stringify(value)),

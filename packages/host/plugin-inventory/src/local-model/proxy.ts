@@ -286,7 +286,8 @@ async function forward(
           recoveryContextWindow: hearth.context,
           ...(hearthModel.localToolCapacity === undefined ? {} : { localToolCapacity: hearthModel.localToolCapacity }),
           promptTokensPerChar: nativePromptTokensPerChar(hearthModel.ollamaModel),
-          residentContextWindow: hearth.context, nativeContextWindow: hearthModel.nativeContextWindow ?? hearth.context,
+          ...(hearth.parked ? { preparing: true } : { residentContextWindow: hearth.context }),
+          nativeContextWindow: hearthModel.nativeContextWindow ?? hearth.context,
           maxTokens: hearth.context - 1, outputPlanningTokens: Math.min(hearthModel.maxTokens, hearth.context - 1),
           contextPolicy: describeLocalContextPolicy(hearth.context, hearth.context), virtualHistorySupported: false,
         })

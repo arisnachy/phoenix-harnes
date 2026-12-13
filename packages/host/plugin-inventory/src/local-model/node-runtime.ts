@@ -18,7 +18,8 @@ import { prepareWindowsVulkan } from './accelerator.js'
 import { planManagedContext } from './context-plan.js'
 import { prepareDflashDraft } from './dflash-draft.js'
 import { resolveLearnedAdapter, rejectLearnedAdapter, resolveLearnedThreads } from './learned-adapter.js'
-import { getRuntimeManifest, comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext, parseOllamaResidency, type OllamaDiscoveredModel } from './catalog.js'
+import { readyHearthRoute } from './hearth-live.js'
+import { getLocalModel, getRuntimeManifest, comparableOllamaTag, validOllamaTag, estimateLocalKvBytesPerToken, resolveAdaptiveLocalContext, parseOllamaResidency, type OllamaDiscoveredModel } from './catalog.js'
 import { createLocalModelStateStore } from './state.js'
 import { downloadVerifiedArtifact } from './download.js'
 import { extractArchiveWithTar } from './extract.js'
@@ -800,11 +801,19 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
     inspectOllamaModel: inspectSelectedOllamaModel,
     warmOllamaContext,
     reclaimIdleOllama,
-    // Explicit Hearth owns a separate native runner and its physical memory.
-    // Do not let an Ollama benchmark compete with that qualified slot.
-    automaticContextCalibration: process.env['PHOENIX_LOCAL_HEARTH_CONFIG'] === undefined,
-    contextCalibrationKey: (tag, signal) => process.env['PHOENIX_LOCAL_HEARTH_CONFIG'] === undefined
-      ? ollamaCalibrationKey(tag, signal) : Promise.resolve(undefined),
+    // Never compete with a resident Hearth runner. Other tags can calibrate
+    // once the private bridge confirms that its native memory was released.
+    automaticContextCalibration: !process.env['PHOENIX_LOCAL_HEARTH_CONFIG'] || !!process.env['PHOENIX_LOCAL_HEARTH_MODEL'],
+    contextCalibrationKey: async (tag, signal) => {
+      if (process.env['PHOENIX_LOCAL_HEARTH_CONFIG'] !== undefined) {
+        const id = process.env['PHOENIX_LOCAL_HEARTH_MODEL']
+        const owner = id && getLocalModel(id)
+        if (!owner || owner.backend !== 'ollama' || comparableOllamaTag(owner.ollamaModel) === comparableOllamaTag(tag)) return
+        const route = await readyHearthRoute(owner, signal ?? AbortSignal.timeout(3000))
+        if (!route?.parked) return
+      }
+      return ollamaCalibrationKey(tag, signal)
+    },
     calibrateOllamaContext: (model, key, signal) => runContextCalibration(model, key, signal, {
       freeMemory: freemem, totalMemory: totalmem,
       residency: async (abort) => {

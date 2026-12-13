@@ -46,6 +46,7 @@ export function recoverDesktopOwner(lock, config, probe = pid => process.kill(pi
 
 let child
 let childRoot
+let ownedEnvironment
 
 /** Retire only the subprocess this supervisor owns. Disconnect lets the
  * snapshot worker abort native inference and release its private AOT lock.
@@ -95,6 +96,12 @@ export async function startDesktopHearth(installRoot) {
     if (lstatSync(root).isSymbolicLink()) return {}
     const settings = readPrivate(profile)
     const state = readPrivate(join(models, 'state.json'))
+    // A Host reload while another model is selected must retain the private
+    // route back to the parked worker. The Host checks the selected tag.
+    if (child?.connected && childRoot === installRoot && ownedEnvironment
+      && state.mode === 'always-on' && state.selectedModelId !== settings.model
+      && settings.model === ownedEnvironment.PHOENIX_LOCAL_HEARTH_MODEL
+      && state.installedModelIds?.includes(settings.model)) return { ...ownedEnvironment }
     let memory
     if (settings.model === state.selectedModelId && settings.model?.startsWith('ollama:')
       && settings.context > state.contextCalibrations?.[settings.model]?.safeContext) {
@@ -124,7 +131,7 @@ export async function startDesktopHearth(installRoot) {
       child.stderr.on('data', () => console.warn('[PHOENIX Hearth] Native preparation reported an error'))
       const owned = child
       const clearOwned = () => {
-        if (child === owned) { child = undefined; childRoot = undefined }
+        if (child === owned) { child = undefined; childRoot = undefined; ownedEnvironment = undefined }
       }
       child.once('error', () => {
         console.warn('[PHOENIX Hearth] Could not start native preparation')
@@ -136,8 +143,9 @@ export async function startDesktopHearth(installRoot) {
       child.stdout.unref?.()
       child.stderr.unref?.()
     }
-    return { PHOENIX_LOCAL_HEARTH_CONFIG: config, PHOENIX_LOCAL_COGNITIVE_PREWARM: '0',
+    ownedEnvironment = { PHOENIX_LOCAL_HEARTH_CONFIG: config, PHOENIX_LOCAL_COGNITIVE_PREWARM: '0',
       ...(child?.pid ? { PHOENIX_LOCAL_HEARTH_PID: String(child.pid) } : {}),
       PHOENIX_LOCAL_HEARTH_MODEL: id, PHOENIX_LOCAL_HEARTH_CONTEXT: String(context) }
+    return { ...ownedEnvironment }
   } catch { return {} }
 }

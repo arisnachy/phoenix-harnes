@@ -122,6 +122,7 @@ export interface LocalModelPersistentState {
   installedModelIds: string[]
   /** User choice; existing Qwen installations keep their previous off default. */
   thinking?: LocalThinking
+  thinkingPreferences?: Record<string, LocalThinking>
   /** Persist explicit context choices by stable model id. */
   contextPreferences?: Record<string, LocalContextPreference>
   /** Exact model artifact and hardware profiles; no periodic full benchmark. */

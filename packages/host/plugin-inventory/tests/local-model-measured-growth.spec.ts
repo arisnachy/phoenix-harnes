@@ -119,6 +119,8 @@ describe('cold memory recovery cooldown', () => {
   it('does not repeat an unsuccessful cold load under unchanged pressure', () => {
     expect(canRetryColdMemory(7.51 * GiB, 7.6 * GiB, 1000, 2000)).toBe(false)
     expect(canRetryColdMemory(7.51 * GiB, 8.6 * GiB, 1000, 2000)).toBe(true)
+    expect(canRetryColdMemory(5 * GiB, 5.6 * GiB, 1000, 17000)).toBe(true)
+    expect(canRetryColdMemory(5 * GiB, 5.1 * GiB, 1000, 17000)).toBe(false)
     expect(canRetryColdMemory(7.51 * GiB, 7.6 * GiB, 1000, 121000)).toBe(true)
     expect(canRetryColdMemory(7.51 * GiB, NaN, 1000, 121000)).toBe(false)
   })
@@ -219,7 +221,7 @@ describe('Ollama Windows runner reset recovery', () => {
     tools: [{ type: 'function', function: { name: 'fixture' } }], stream: true, options: { num_ctx: 12288, num_predict: 4096 } }
   it('unloads only the failed model and retries the entire native payload once on CPU', async () => {
     const calls: Record<string, unknown>[] = []
-    const result = await recoverOllamaRunnerReset(failure(), payload, async body => {
+    const result = await recoverOllamaRunnerReset(failure(), payload, async (body) => {
       calls.push(body)
       return new Response('{}', { status: 200 })
     }, new AbortController().signal, true)
@@ -242,7 +244,7 @@ describe('Ollama Windows runner reset recovery', () => {
   })
   it('never loops when the second runner also fails', async () => {
     const calls: Record<string, unknown>[] = []
-    const result = await recoverOllamaRunnerReset(failure(), payload, async body => {
+    const result = await recoverOllamaRunnerReset(failure(), payload, async (body) => {
       calls.push(body)
       return calls.length === 1 ? new Response('{}') : failure()
     }, new AbortController().signal, true)
@@ -268,7 +270,7 @@ describe('Ollama CPU residency rebind', () => {
   it('rebinds a mixed resident with the same context and verifies CPU placement', async () => {
     const calls: Record<string, unknown>[] = []
     const vram = [512 * 1024 ** 2, 0]
-    expect(await rebindUnsafeOllamaResidency(payload, async () => vram.shift(), async body => {
+    expect(await rebindUnsafeOllamaResidency(payload, async () => vram.shift(), async (body) => {
       calls.push(body)
       return new Response('{}')
     }, new AbortController().signal)).toBe(true)

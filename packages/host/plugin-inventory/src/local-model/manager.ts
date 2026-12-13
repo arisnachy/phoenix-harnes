@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { parkManagedHearth } from './hearth-live.js'
 import { synchronizeStrataCatalog } from './catalog.js'
 import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact } from './strata-runtime.ts'
 import { managedRequiredMemory } from './context-plan.js'
@@ -788,8 +789,14 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   private async savePersistent(next: LocalModelPersistentState): Promise<void> {
+    const previous = this.persistent.selectedModelId
+    if (previous !== next.selectedModelId) {
+      const preferences = { ...this.persistent.thinkingPreferences, [previous]: this.persistent.thinking ?? null }
+      const thinking = Object.hasOwn(preferences, next.selectedModelId) ? preferences[next.selectedModelId] ?? null : null
+      next = { ...next, thinking, thinkingPreferences: preferences }
+    }
     await this.dependencies.stateStore.save(next)
-    if (this.persistent.selectedModelId !== next.selectedModelId) this.contextPlan = undefined
+    if (previous !== next.selectedModelId) this.contextPlan = undefined
     this.persistent = structuredClone(next)
     this.current = { ...this.current, ...structuredClone(next) }
   }
@@ -1247,7 +1254,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
         })
         this.server = handle
         await this.dependencies.probeHealth(base, HEALTH_TIMEOUT_MS)
-        if (candidate.executable === staged && await this.dependencies.probeStagedRuntime?.(base, modelPath, model.contextWindow) !== true) {
+        if (candidate.executable === staged
+          && await this.dependencies.probeStagedRuntime?.(base, modelPath, model.contextWindow) !== true) {
           throw new LocalModelRuntimeFault('candidate-validation-failed', 'El runtime candidato no superó la prueba funcional.')
         }
         if (this.server !== handle) throw new LocalModelRuntimeFault('runtime-exited', 'El servidor local terminó antes de estar listo.')
@@ -1375,7 +1383,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   acquireInference(modelId: string): () => void {
-    if (this.selectionInProgress || this.contextCalibrationController !== undefined || (this.installJob !== undefined && !this.backgroundOllamaInstall)
+    if (this.selectionInProgress || this.contextCalibrationController !== undefined
+      || (this.installJob !== undefined && !this.backgroundOllamaInstall)
       || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está cambiando. Reintenta la solicitud.')
     }
@@ -1536,7 +1545,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
     if (this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy','El modelo local está respondiendo.')
     if (this.current.phase === 'running' || this.server !== undefined) await this.stop()
-    await this.savePersistent({ ...this.persistent, selectedModelId: modelId, installedModelIds, thinking: null })
+    if (modelId !== this.persistent.selectedModelId) await parkManagedHearth(getLocalModel(this.persistent.selectedModelId))
+    const thinking = modelId === this.persistent.selectedModelId ? this.persistent.thinking ?? null : null
+    await this.savePersistent({ ...this.persistent, selectedModelId: modelId, installedModelIds, thinking })
     const phase = this.persistent.installedModelIds.includes(modelId) ? 'ready' : 'not-installed'
     // exactOptionalPropertyTypes: removing an optional capability is not the
     // same as assigning undefined to its property.

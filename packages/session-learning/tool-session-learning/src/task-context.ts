@@ -29,7 +29,12 @@ export interface TaskFingerprint {
 export function fingerprintTask(source: string | readonly string[]): TaskFingerprint {
   const joined = (typeof source === 'string' ? source : source.join(' ')).slice(0, MAX_SOURCE_CHARS)
   const normalized = normalize(joined)
-  const tokens = [...new Set(normalized
+  // Output-format instructions are not a topic. Keep the normalized
+  // original intact for exact phrase evidence and never edit the user turn.
+  const topic = normalized
+    .replace(/\b(?:(?:responde|devuelve|dame) )?(?:solo|solamente|unicamente) (?:el |la )?(?:numero|resultado|respuesta|texto)(?=[.!?\s]*$)/u, '')
+    .replace(/\b(?:(?:reply with|return|give me) )?(?:only|just) (?:the )?(?:number|result|answer|text)(?=[.!?\s]*$)/u, '')
+  const tokens = [...new Set(topic
     .split(/[^a-z0-9._/-]+/u)
     .map(token => token.replace(/^[-./_]+|[-./_]+$/gu, ''))
     .filter(token => token.length >= 3 && !STOP_WORDS.has(token)))]
