@@ -59,6 +59,11 @@ function normalizeState(value: unknown, migrateLegacyDefault = false): LocalMode
   const thinking = rawThinking === null || typeof rawThinking === 'boolean'
     || (typeof rawThinking === 'string' && rawThinking.length > 0 && rawThinking.length <= 64)
     ? rawThinking : (DEFAULT_STATE.thinking ?? false)
+  const rawPreferences = record['thinkingPreferences']
+  const thinkingPreferences = typeof rawPreferences === 'object' && rawPreferences !== null && !Array.isArray(rawPreferences)
+    ? Object.fromEntries(Object.entries(rawPreferences).filter(([id, value]) => id.length > 0 && id.length <= 512
+      && (value === null || typeof value === 'boolean' || (typeof value === 'string' && value.length > 0 && value.length <= 64)))
+      .slice(-128)) : {}
   const rawContexts = record['contextPreferences']
   const contextPreferences = typeof rawContexts === 'object' && rawContexts !== null && !Array.isArray(rawContexts)
     ? Object.fromEntries(Object.entries(rawContexts)
@@ -69,6 +74,7 @@ function normalizeState(value: unknown, migrateLegacyDefault = false): LocalMode
     ? Object.fromEntries(Object.entries(rawCalibrations)
       .filter(([id, profile]) => id.length > 0 && id.length <= 512 && isContextCalibration(profile)).slice(0, 128)) : {}
   return { mode, selectedModelId, installedModelIds, thinking,
+    ...(Object.keys(thinkingPreferences).length === 0 ? {} : { thinkingPreferences }),
     ...(Object.keys(contextPreferences).length === 0 ? {} : { contextPreferences }),
     ...(Object.keys(contextCalibrations).length === 0 ? {} : { contextCalibrations }) }
 }

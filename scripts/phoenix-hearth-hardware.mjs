@@ -29,7 +29,16 @@ export function cudaDevice(list, required) {
   return { device: 'CUDA0', name: match[1], totalMiB: total }
 }
 
-export async function desktopCuda(exe, required, signal) {
+export function cudaCachePlan(list, required, compact) {
+  if (!valid(required)) return
+  const full = cudaDevice(list, required)
+  if (full) return { evidence: full, kv: 'f16' }
+  if (!valid(compact) || compact >= required) return
+  const evidence = cudaDevice(list, compact)
+  if (evidence) return { evidence, kv: 'q8_0' }
+}
+
+export async function desktopCuda(exe, required, signal, compact) {
   if (process.platform !== 'win32' || !valid(required) || process.env.PHOENIX_OLLAMA_CPU_ONLY === '1'
     || process.env.CUDA_VISIBLE_DEVICES === '-1') return
   const system = process.env.SystemRoot
@@ -39,7 +48,7 @@ export async function desktopCuda(exe, required, signal) {
       ['--query-gpu=driver_version,memory.free', '--format=csv,noheader,nounits'],
       { windowsHide: true, timeout: 1200, maxBuffer: 32768, signal })
     const row = /^(\d+)\.\d+(?:\.\d+)?,\s*(\d+)$/u.exec(stdout.trim())
-    if (!row || Number(row[1]) < 531 || Number(row[2]) * MiB < required) return
+    if (!row || Number(row[1]) < 531 || Number(row[2]) * MiB < (valid(compact) ? Math.min(required, compact) : required)) return
     for (const version of Number(row[1]) >= 580 ? [13, 12] : [12]) {
       const folder = join(dirname(exe), 'cuda_v' + version)
       const backend = join(folder, 'ggml-cuda.dll')
@@ -48,8 +57,8 @@ export async function desktopCuda(exe, required, signal) {
         const env = cudaEnv(process.env, backend)
         const probe = await run(exe, ['--list-devices'], { env, cwd: dirname(exe), windowsHide: true,
           timeout: 4000, maxBuffer: 65536, signal })
-        const evidence = cudaDevice(probe.stdout + '\n' + probe.stderr, required)
-        if (evidence) return { backend, evidence: { ...evidence, driver: row[1], version } }
+        const plan = cudaCachePlan(probe.stdout + '\n' + probe.stderr, required, compact)
+        if (plan) return { backend, kv: plan.kv, evidence: { ...plan.evidence, driver: row[1], version } }
       } catch { if (signal.aborted) return }
     }
   } catch { /* No verified device. The ordinary CPU route stays available. */ }

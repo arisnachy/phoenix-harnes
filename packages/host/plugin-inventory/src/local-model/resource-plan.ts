@@ -450,5 +450,8 @@ export function canRetryColdMemory(failedFreeBytes: number, freeBytes: number, f
   if (![failedFreeBytes, freeBytes, failedAtMs, nowMs].every(Number.isFinite)) return false
   // The previous probe is not proof of permanent incompatibility. Allow an
   // immediate retry after materially improved headroom, or a periodic retry.
-  return freeBytes >= failedFreeBytes + GiB || nowMs - failedAtMs >= 120_000
+  const elapsed = nowMs - failedAtMs
+  return freeBytes >= failedFreeBytes + GiB
+    || (elapsed >= 15_000 && freeBytes >= failedFreeBytes + GiB / 2)
+    || elapsed >= 120_000
 }

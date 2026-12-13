@@ -150,6 +150,34 @@ const LOCAL_DYNAMIC_GUIDANCE = [
   'phoenix:self-initiative', 'phoenix:meta-counterfactual',
 ]
 
+// Only known procedure manuals may be deferred. Permission, role, safety,
+// user-defined and deployment-specific sections remain authoritative.
+const procedures: [string[], RegExp][] = [
+  [['hardness:assistant-mail-protocol'], /mail|correo|inbox|outlook/u],
+  [['phoenix:comic-intent-router'], /comic|cómic|manga|viñeta/u],
+  [['phoenix:3d-intent-router'], /3d|blender|mesh|modelado/u],
+  [['phoenix:map-publication-router', 'phoenix:geographic-map-publication-router'], /map|geogr|cartogr/u],
+  [['phoenix:diagram-publication-router'], /diagram|mermaid|flowchart/u],
+  [['tool:voice'], /voice|voz|audio|habla|speech|tts/u],
+  [['tool:health-vision-baseline'], /health|medical|salud|radiogr|imagen|image|diagn[oó]st/u],
+  [['app:web-surface', 'tool:computer:embedded-browser', 'phoenix:live-ui-control'], /web|http|browser|computer|naveg|página|screen/u],
+  [['tool:research_search', 'tool:research_federated'], /research|investig|search|busca|fuentes/u],
+  [['tool:session-learning', 'phoenix:evolution-evidence'], /learn|aprend|recuer|memor|session|evol/u],
+  [['phoenix:device-intelligence', 'phoenix:device-network-recovery', 'phoenix:device-adapters',
+    'phoenix:local-network-intelligence'], /network|device|dispositiv|wifi|router|conexión/u],
+  [['tool:goal', 'tool:jobs', 'tool:ralph', 'hardness:routine-protocol', 'hardness:wake-protocol',
+    'hardness:proactivity-protocol', 'phoenix:self-initiative'], /goal|job|task|tarea|objetivo|rutina|programa|schedul|wake|iniciativa/u],
+  [['phoenix:live-artifact-edits'], /artifact|artefact|edit/u],
+  [['phoenix:codex-quota-awareness', 'phoenix:antigravity-quota-awareness'], /quota|cuota|codex|antigravity/u],
+]
+
+/** Select authored procedures again after every discovery step. */
+export function progressiveSections(sections: PromptAssembly['sections'], input: string, names: string[], visual: boolean) {
+  const hint = (input + ' ' + names.join(' ') + (visual ? ' image' : '')).toLowerCase()
+  const deferred = new Set(procedures.flatMap(([keys, match]) => match.test(hint) ? [] : keys))
+  return sections.filter(section => !deferred.has(section.name))
+}
+
 type Phase =
   | { kind: 'idle'; lastTurn: number }
   | {
@@ -1159,9 +1187,19 @@ export class ReactLoopAgent implements Agent {
           tools = assembly.tools
         }
       }
-      // Cognitive parity: the resident window is a hardware admission constraint,
-      // never a license to rewrite or omit authored instructions. The exact
-      // request is sent to the adapter, which owns admission and explicit errors.
+      if (presentationWindow !== undefined && tools.some(tool => tool.name === 'tool_search')
+        && tokenInputInventory(system, tools, []).approximateInputTokens > presentationWindow) {
+        const local = await this.loopCtx.systemPrompt.assemble({
+          ...assembleContextFor(this, signal), requestProvider: config.provider, omitRuntimeContext: true,
+          preferFullLocalPersona: false, ...(incomingUserText ? { incomingUserText } : {}),
+        })
+        signal.throwIfAborted()
+        const persona = local.sections.find(section => section.name === 'deployment:persona' && section.text.trim())
+        const sections = progressiveSections(assembly.sections, incomingUserText, tools.map(tool => tool.name),
+          latest?.content.some(block => block.type === 'image') === true)
+        assembly = { ...assembly, sections: sections.map(section =>
+          persona && section.name === persona.name ? persona : section) }
+      }
       system = this.residentLocalSystem(assembly, tools)
     }
     const header = canonicalHeader({

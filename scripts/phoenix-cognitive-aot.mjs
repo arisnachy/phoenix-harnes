@@ -89,6 +89,11 @@ export async function preparePersistentPrefix({ slotDir, runtimeIdentity, start,
   try {
     log({ phase: 'aot-start', privacy: 'local private unencrypted snapshot; use encrypted storage' })
     let server = await start()
+    if (desktopOnDemand && serve && input === undefined && nextInput === undefined) {
+      await verifyArtifacts()
+      await serve({ server, prefix: [], nSaved: 0, onDemand: true })
+      return { phase: 'desktop-stopped', hit: false, prefixTokens: 0, reuseVerified: false }
+    }
     const a = [], b = []
     const first = await template(server, input, a)
     const second = await template(server, nextInput, b)

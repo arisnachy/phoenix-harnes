@@ -6,10 +6,24 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { awaitNativeIdle, extendPrefix, liveWire, matchesLivePrefix, selectLiveCheckpoint, selectRestartCheckpoint, servePersistentPrefix } from './phoenix-cognitive-live.mjs'
+import { accountPrefixUsage, profileTail, awaitNativeIdle, extendPrefix, liveWire, matchesLivePrefix, selectLiveCheckpoint, selectRestartCheckpoint, servePersistentPrefix } from './phoenix-cognitive-live.mjs'
+
+test('SSE reports reuse before extension and preserves generated text', () => {
+  const line = 'data: {"usage":{"prompt_tokens_details":{"cached_tokens":36661}},"choices":[]}'
+  assert.equal(accountPrefixUsage(line, 35581), line.replace('36661', '35581'))
+  assert.equal(accountPrefixUsage(line, 0), line.replace('36661', '0'))
+  assert.equal(accountPrefixUsage(line, 37000), line)
+  for (const part of ['data: [DONE]', 'data: {"choices":[{"delta":{"content":"á"}}]}', 'data: {']) {
+    assert.equal(accountPrefixUsage(part, 0), part)
+  }
+})
 
 test('restored recurrent turns cannot outrank a verified base on a branch without rewind evidence', () => {
   const base = { prefix: [1, 2], nSaved: 2 }
+  const prompt = Array.from({ length: 37000 }, (_, i) => i)
+  const old = { prefix: [...prompt.slice(0, 35888), 9], nSaved: 38500, fromDisk: true }
+  const recent = { prefix: [...prompt.slice(0, 35871), 9], nSaved: 36669, fromDisk: true }
+  assert.equal(selectRestartCheckpoint(prompt, [old, recent]).nSaved, 36669)
   const turn = { prefix: [1, 2, 3, 4], nSaved: 6, fromDisk: true }
   assert.equal(selectRestartCheckpoint([1, 2, 3, 5], [turn, base]).common, 2)
   assert.equal(selectRestartCheckpoint([1, 2, 3, 4, 5], [turn, base]).common, 4)
@@ -52,6 +66,7 @@ test('live request preserves instructions, history and tools; validates native i
 test('authenticated real HTTP chat recovers changed prefix and preserves complete request', async () => {
   const root = await mkdtemp(join(tmpdir(), 'phoenix-hearth-live-'))
   const abort = new AbortController()
+  let parks = 0, wakes = 0
   let received, restores = 0, erases = 0, service
   const native = createServer(async (req, res) => {
     assert.equal(req.headers.authorization, 'Bearer native-key')
@@ -67,6 +82,7 @@ test('authenticated real HTTP chat recovers changed prefix and preserves complet
   await once(native, 'listening')
   try {
     service = servePersistentPrefix({ server: { port: native.address().port }, root,
+      park: async () => { parks++ }, wake: async () => { wakes++; return { port: native.address().port } },
       prefix: [1,2], filename: 'snapshot.bin', nSaved: 2, context: 4096, modelTag: 'test:latest',
       template: async (_server, wire, tokens) => {
         tokens.push(wire.messages[0].content === 'unrelated' ? 7 : 1, wire.messages[0].content === 'original' ? 2 : 9, 3)
@@ -96,7 +112,14 @@ test('authenticated real HTTP chat recovers changed prefix and preserves complet
       { role: 'user', content: 'hello' }], max_tokens: 25, tools: [{ type: 'function', function: { name: 'tool' } }] }
     const send = value => fetch(base + '/v1/chat/completions', { method: 'POST', headers: auth, body: JSON.stringify(value) })
     const changedRequest = { ...request, messages: [{ role: 'system', content: 'changed' }, ...request.messages.slice(1)] }
+    assert.equal((await fetch(base + '/park', { method: 'POST' })).status, 401)
+    for (let i = 0; i < 2; i++) {
+      assert.equal((await fetch(base + '/park', { method: 'POST', headers: auth })).status, 200)
+    }
+    assert.equal(parks, 1)
+    assert.equal(wakes, 0)
     const changed = await send(changedRequest)
+    assert.equal(wakes, 1)
     assert.equal(changed.status, 200)
     assert.match(await changed.text(), /hola/)
     assert.deepEqual(received.messages, changedRequest.messages)
@@ -202,4 +225,21 @@ test('cancelled native generation drains before slot reuse and abort stops waiti
   const waiting = awaitNativeIdle(async () => [{ id: 0, is_processing: true }], controller.signal)
   controller.abort()
   await assert.rejects(waiting, { name: 'AbortError' })
+})
+
+test('profile changes preserve the stable system prefix and never move human text', () => {
+  const input = name => ({ messages: [
+    { role: 'system', content: 'Boundary\n<phoenix_human_presence>\nAssistant name: ' + name
+      + '\nAssistant gender presentation: neutral\nTreat this persisted identity as authoritative.'
+      + '\nBe warm, natural, socially aware, kind.\n</phoenix_human_presence>\nTools and policy' },
+    { role: 'user', content: 'Private user input' },
+  ] })
+  const a = input('Alpha'), b = input('Beta')
+  const split = profileTail(a)
+  assert.equal(split.messages[1], a.messages[1])
+  assert.equal(split.messages[0].content.split('Alpha')[0], profileTail(b).messages[0].content.split('Beta')[0])
+  assert.ok(split.messages[0].content.indexOf('Tools and policy') < split.messages[0].content.indexOf('Alpha'))
+  assert.deepEqual(split.messages[0].content.split('\n').sort(), a.messages[0].content.split('\n').sort())
+  assert.equal(profileTail(split), undefined)
+  assert.equal(profileTail({ messages: [{ ...a.messages[0], role: 'user' }] }), undefined)
 })

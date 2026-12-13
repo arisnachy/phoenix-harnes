@@ -12,7 +12,7 @@ import { scopeOf } from '@phoenix-ai/dsh-scope'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
 import type { ContentBlock, GenerateOptions, PreparedAdapterCall } from '@phoenix-ai/dsh-llm'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
-import { localPresentationWindow, renderResidentLocalPrompt } from '../src/agent.ts'
+import { localPresentationWindow, progressiveSections, renderResidentLocalPrompt } from '../src/agent.ts'
 
 async function harnessWithLoop(adapter: MockAdapter = new MockAdapter([textResponse('ok')])): Promise<{ ctx: Context; loopFiber: Fiber }> {
   const ctx = new Context()
@@ -1456,5 +1456,19 @@ describe('local capability prompt hydration', () => {
     expect(localPresentationWindow({ contextWindow: 65_536, residentContextWindow: 0 }, true)).toBe(65_536)
     expect(localPresentationWindow(undefined, true)).toBeUndefined()
     expect(renderResidentLocalPrompt(assembly)).toBe(full)
+  })
+})
+
+describe('progressive local procedures', () => {
+  it('preserves unrecognized policy and hydrates the manual for the discovered tool', () => {
+    const sections = ['custom:permissions', 'team:policy', 'user-profile:assistant-identity',
+      'hardness:assistant-mail-protocol', 'phoenix:comic-intent-router', 'tool:health-vision-baseline']
+      .map(name => ({ name, text: name }))
+    const base = progressiveSections(sections, '', [], false)
+    expect(base.map(s => s.name)).toEqual(['custom:permissions', 'team:policy', 'user-profile:assistant-identity'])
+    expect(progressiveSections(sections, '', ['gmail_search'], false)).toContain(sections[3])
+    expect(progressiveSections(sections, 'dibuja un cómic', [], false)).toContain(sections[4])
+    expect(progressiveSections(sections, '', [], true)).toContain(sections[5])
+    expect(sections).toHaveLength(6)
   })
 })
