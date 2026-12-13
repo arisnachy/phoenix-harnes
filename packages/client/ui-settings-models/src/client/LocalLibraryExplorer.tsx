@@ -148,7 +148,7 @@ export function LocalLibraryExplorer({
     <ModelIntelligenceFilters value={filters} onChange={(next) => {
       setFilters(next)
       setChoice(undefined)
-    }} target={target} hardware={hardware} t={t} nativeSamples={nativeSamples} />
+    }} target={target} hardware={hardware} t={t} />
     <p className={styles['muted']}>{t('studioArchitectureHint')}</p>
     {family !== undefined && <button type="button" className={styles['secondary']} disabled={pending} onClick={() => { void lookup() }}>← {t('studioFamilies')} · {family}</button>}
     {pending && <p role="status" className={styles['muted']}>{t('studioSearching')}</p>}
