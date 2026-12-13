@@ -539,6 +539,35 @@ describe('MarkdownText', () => {
     expect(container.querySelector('pre code')?.textContent).toContain('$$x \\tag{1}$$')
   })
 
+  it('recovers complete spaced local-model bracket formulas during streaming and replay', () => {
+    const tex = String.raw`\sqrt{abc} + \sqrt{ab} + \sqrt{bc} + \sqrt{ac} + \sqrt{bc} + \sqrt{ab} = \sqrt{2}(a + b + c)`
+    const source = '[ ' + tex + ' ]'
+    const live = render(<MarkdownText text={source.slice(0, -2)} streaming />)
+    expect(live.container.querySelector('.katex')).toBeNull()
+    live.rerender(<MarkdownText text={source} streaming />)
+    expect(live.container.querySelectorAll('.katex-display')).toHaveLength(1)
+    expect(live.container.querySelector('annotation')?.textContent).toBe(tex)
+    live.rerender(<MarkdownText text={'Ecuación: ' + source} />)
+    expect(live.container.querySelectorAll('.katex')).toHaveLength(1)
+    expect(live.container.querySelector('.katex-display')).toBeNull()
+    expect(live.container.textContent).toContain('Ecuación: ')
+  })
+
+  it('preserves malformed formulas, ordinary brackets, prices, code and link labels', () => {
+    const tex = String.raw`[ \sqrt{2} ]`
+    const invalid = String.raw`[ \frac{1}{ ]`
+    const source = ['[ ordinary text ] RD$23,730', invalid, '\x60' + tex + '\x60', '[formula ' + tex + '](https://example.com)', '\x60\x60\x60tex\n' + tex + '\n\x60\x60\x60'].join('\n\n')
+    for (const streaming of [false, true]) {
+      const result = render(<MarkdownText text={source} streaming={streaming} />)
+      expect(result.container.querySelector('.katex')).toBeNull()
+      expect(result.container.querySelector('.katex-error')).toBeNull()
+      expect(result.container.textContent).toContain(invalid)
+      expect(result.container.textContent).toContain('RD$23,730')
+      expect(result.container.querySelector('code')?.textContent).toBe(tex)
+      result.unmount()
+    }
+  })
+
   it('exposes the compatibility syntax as a micromark extension', () => {
     const extension = mathCompatibility()
 

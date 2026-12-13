@@ -23,7 +23,7 @@ import type * as Md from 'mdast'
 import type {} from 'mdast-util-math'
 import { normalizeUri } from 'micromark-util-sanitize-uri'
 import { CodeBlock } from './CodeBlock.tsx'
-import { renderTexToReact } from './katex.tsx'
+import { renderTexToReact, tryRenderRecoveredTex } from './katex.tsx'
 import type { PositionedBlock } from './incremental.ts'
 import css from './MarkdownText.module.css'
 
@@ -122,7 +122,7 @@ export interface MarkdownFileMentions {
  * numbering accumulated in document order while references render.
  */
 export interface MarkdownRenderContext {
-  /** Streaming arm: fences render plain and TeX stays literal. */
+  /** Streaming arm: fences render plain; complete recovered bracket math can render. */
   readonly streaming: boolean
   /** Localized fence copy-button labels. */
   readonly codeLabels: MarkdownCodeLabels | undefined
@@ -207,10 +207,36 @@ function renderChildren(
   return nodes.map((node, index) => renderNode(node, index, context))
 }
 
+/**
+ * Recover the spaced square-bracket notation emitted by some local models.
+ * Restrict recovery to complete, single-line text spans containing explicit
+ * math commands; Markdown links, code, ordinary brackets and incomplete
+ * expressions retain their existing behavior. Never alter the stored reply.
+ */
+function renderRecoveredMath(value: string): ReactNode {
+  if (!value.includes('[') || !value.includes('\\')) return value
+  const parts: ReactNode[] = []
+  let cursor = 0
+  for (const match of value.matchAll(/\[ ([^[\]\r\n]{1,4096}?) \]/gu)) {
+    const tex = match[1]?.trim()
+    if (tex === undefined || !/\\(?:sqrt|frac|dfrac|tfrac|sum|prod|int|lim|alpha|beta|gamma|theta|pi|sigma|mu|lambda|infty|partial|nabla|pm|times|cdot|log|ln|sin|cos|tan|mathbf|mathbb)\b/u.test(tex)) continue
+    const start = match.index
+    const end = start + match[0].length
+    const display = value.slice(0, start).trim() === '' && value.slice(end).trim() === ''
+    const rendered = tryRenderRecoveredTex(tex, display)
+    if (rendered === null) continue
+    parts.push(value.slice(cursor, start), <Fragment key={start}>{rendered}</Fragment>)
+    cursor = end
+  }
+  if (cursor === 0) return value
+  parts.push(value.slice(cursor))
+  return parts
+}
+
 function renderNode(node: Md.RootContent, key: Key, context: MarkdownRenderContext): ReactNode {
   switch (node.type) {
     case 'text':
-      return node.value
+      return context.inLink === true ? node.value : renderRecoveredMath(node.value)
     case 'paragraph':
       return <p key={key}>{renderChildren(node.children, context)}</p>
     case 'heading':
