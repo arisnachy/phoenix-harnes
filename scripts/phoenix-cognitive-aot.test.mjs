@@ -115,3 +115,15 @@ test('desktop cache does not bind to coincidentally shared session ID digits', (
   assert.ok(stable.length < 36996)
   assert.deepEqual(stable, shared.slice(0, stable.length))
 })
+
+test('supervised first use verifies the runner without saved chat captures', async t => {
+  const slotDir = await mkdtemp(join(tmpdir(), 'live-first-'))
+  t.after(() => rm(slotDir, { recursive: true, force: true }))
+  const events = []
+  const result = await preparePersistentPrefix({ slotDir, runtimeIdentity: { kv: 'q8_0' },
+    desktopOnDemand: true, start: async () => ({ port: 1 }), stop: async () => events.push('stop'),
+    verifyArtifacts: async () => events.push('verify'), log() {},
+    serve: async state => { assert.equal(state.nSaved, 0); assert.equal(state.onDemand, true); events.push('serve') } })
+  assert.equal(result.hit, false)
+  assert.deepEqual(events, ['verify','serve','stop'])
+})

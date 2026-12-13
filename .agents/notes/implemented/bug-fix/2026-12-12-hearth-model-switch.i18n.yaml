@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-hearth-model-switch.md
-2026-12-12-hearth-model-switch.md: 3881559d2d4bdc1d1b5431ea693fa877a888d01c
-2026-12-12-hearth-model-switch.zh.md: a34170e2ce139da583665bb8f200a042fc4318ea
+2026-12-12-hearth-model-switch.md: 1f8382dbf31a30ff2f1bbac5fbee0e93040dc371
+2026-12-12-hearth-model-switch.zh.md: 5552a1b2e5c762815def343748696ffe86895e9a

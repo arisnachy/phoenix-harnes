@@ -63,6 +63,38 @@ test('Ollama resolves the existing verified blob without copying and rejects aux
     const resolveText = () => resolveLocalArtifact('ollama:demo', { OLLAMA_MODELS: store }, root, { textOnly: true })
     await assert.rejects(resolveLocalArtifact('ollama:demo', { OLLAMA_MODELS: store }, root), /auxiliary/)
     assert.equal((await resolveText()).path, artifact.path)
+    const overlay = async (type, text) => {
+      const digest = 'sha256:' + createHash('sha256').update(text).digest('hex')
+      await writeFile(join(store, 'blobs', digest.replace(':', '-')), text)
+      return { mediaType: 'application/vnd.ollama.image.' + type, digest, size: Buffer.byteLength(text) }
+    }
+    const direct = await overlay('template', '{{ .Prompt }}')
+    const params = await overlay('params', '{"temperature":0,"top_k":20}')
+    await writeFile(manifest, JSON.stringify({ layers: [layer, direct, params] }))
+    assert.deepEqual((await resolveText()).samplingDefaults, { temperature: 0, top_k: 20 })
+    for (const item of [await overlay('params', '{"stop":["a"]}'), await overlay('template', 'custom {{ .Prompt }}'),
+      { ...params, size: 1 }]) {
+      await writeFile(manifest, JSON.stringify({ layers: [layer, item] }))
+      assert.equal((await resolveText()).samplingDefaults, undefined)
+    }
+    await writeFile(manifest, JSON.stringify({ layers: [layer, projector, ref] }))
+    const listType = 'application/vnd.ollama.manifest.list.v2+json'
+    const addIndex = async runner => {
+      const list = JSON.stringify({ schemaVersion: 2, mediaType: listType,
+        manifests: [{ mediaType: ref.mediaType, digest: ref.digest, runner, format: 'gguf' }] })
+      const sha = createHash('sha256').update(list).digest('hex')
+      const file = join(store, 'blobs', 'sha256-' + sha)
+      await writeFile(file, list)
+      const index = { mediaType: listType, digest: 'sha256:' + sha, size: list.length }
+      await writeFile(manifest, JSON.stringify({ layers: [layer, projector, index, ref] }))
+      return file
+    }
+    await addIndex('mlx')
+    await assert.rejects(resolveText(), /manifest/)
+    const index = await addIndex('llamacpp')
+    assert.equal((await resolveText()).path, artifact.path)
+    await writeFile(index, 'invalid')
+    await assert.rejects(resolveText(), /manifest/)
     await writeFile(nested, original.replace('model', 'other'))
     await assert.rejects(resolveText(), /manifest identity/)
     await writeFile(manifest, JSON.stringify({ layers: [layer, { mediaType: 'application/vnd.ollama.image.adapter' }] }))

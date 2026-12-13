@@ -1,6 +1,6 @@
 // Owned by the Windows desktop supervisor. No external endpoint, credentials
 // or executable paths can be supplied through the model profile.
-import { existsSync, lstatSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
 import { fork } from 'node:child_process'
 import { homedir, availableParallelism, freemem } from 'node:os'
 import { join } from 'node:path'
@@ -22,6 +22,51 @@ export function desktopPlan(profile, state, parallelism, memory) {
     || !count(profile.threads) || !count(parallelism) || !count(profile.micro)
     || !count(profile.batch) || profile.micro > profile.batch || profile.batch > profile.context) return
   return [id, profile.context, 'f16', profile.batch, profile.micro, Math.min(profile.threads, parallelism), 0]
+}
+
+// Use a measured window for a newly selected model. Never copy another
+// tag's geometry, context, acceleration profile or captured conversation.
+export function calibratedPlan(state, parallelism, memory) {
+  const id = state?.selectedModelId
+  const calibration = state?.contextCalibrations?.[id]
+  const context = calibration?.safeContext
+  const preference = state?.contextPreferences?.[id]
+  if (state?.mode !== 'always-on' || typeof id !== 'string' || !id.startsWith('ollama:')
+    || !state.installedModelIds?.includes(id) || !count(context) || context < 4096
+    || !count(calibration.nativeContext) || context > calibration.nativeContext
+    || (preference !== undefined && preference !== 'auto') || !count(parallelism)
+    || !count(memory?.weights) || !count(memory?.free) || !count(memory?.full)) return
+  const fits = bytes => count(bytes) && memory.free >= memory.weights + bytes + 3 * 1024 ** 3
+  const kv = fits(memory.full) ? 'f16' : fits(memory.compact) ? 'q8_0' : undefined
+  if (!kv) return
+  const threads = Math.max(1, Math.floor(parallelism / 2))
+  return [id, context, kv, 512, 256, threads, 0]
+}
+
+async function newModelPlan(state) {
+  const id = state.selectedModelId
+  const context = state.contextCalibrations?.[id]?.safeContext
+  if (!id?.startsWith('ollama:') || !count(context) || state.mode !== 'always-on') return
+  // Avoid starting a second copy beside an already loaded Ollama runner.
+  if (process.env.OLLAMA_HOST) return
+  try {
+    const response = await fetch('http://127.0.0.1:11434/api/ps', {
+      redirect: 'error', signal: AbortSignal.timeout(750),
+    })
+    if (!response.ok) return
+    const { models } = await response.json()
+    if (!Array.isArray(models) || models.length) return
+  } catch (error) {
+    if (error?.cause?.code !== 'ECONNREFUSED') return
+  }
+  const { resolveLocalArtifact, estimateKv } = await import('./phoenix-local-artifact.mjs')
+  const artifact = await resolveLocalArtifact(id, undefined, undefined, { textOnly: true })
+  if (!artifact.samplingDefaults || !artifact.metadata.values['tokenizer.chat_template']) return
+  const weights = artifact.paths.reduce((sum, path) => sum + lstatSync(path).size, 0)
+    + (artifact.projector ? lstatSync(artifact.projector.path).size : 0)
+  return calibratedPlan(state, availableParallelism(), { weights, free: freemem(),
+    full: estimateKv(artifact.metadata, context)?.attentionBytes,
+    compact: estimateKv(artifact.metadata, context, 'q8_0')?.attentionBytes })
 }
 
 function readPrivate(file) {
@@ -91,17 +136,14 @@ export async function startDesktopHearth(installRoot) {
   const models = join(homedir(), '.phoenix', 'local-models')
   const root = join(models, 'desktop-hearth')
   const profile = join(root, 'profile.json')
-  if (!existsSync(profile)) return {}
   try {
-    if (lstatSync(root).isSymbolicLink()) return {}
-    const settings = readPrivate(profile)
+    if (existsSync(root) && lstatSync(root).isSymbolicLink()) return {}
+    const settings = existsSync(profile) ? readPrivate(profile) : {}
     const state = readPrivate(join(models, 'state.json'))
     // A Host reload while another model is selected must retain the private
     // route back to the parked worker. The Host checks the selected tag.
     if (child?.connected && childRoot === installRoot && ownedEnvironment
-      && state.mode === 'always-on' && state.selectedModelId !== settings.model
-      && settings.model === ownedEnvironment.PHOENIX_LOCAL_HEARTH_MODEL
-      && state.installedModelIds?.includes(settings.model)) return { ...ownedEnvironment }
+      && state.mode === 'always-on' && state.installedModelIds?.includes(ownedEnvironment.PHOENIX_LOCAL_HEARTH_MODEL)) return { ...ownedEnvironment }
     let memory
     if (settings.model === state.selectedModelId && settings.model?.startsWith('ollama:')
       && settings.context > state.contextCalibrations?.[settings.model]?.safeContext) {
@@ -110,19 +152,23 @@ export async function startDesktopHearth(installRoot) {
       memory = { weights: artifact.paths.reduce((sum, path) => sum + lstatSync(path).size, 0),
         attentionBytes: estimateKv(artifact.metadata, settings.context).attentionBytes, free: freemem() }
     }
-    const plan = desktopPlan(settings, state, availableParallelism(), memory)
+    const existing = settings.model === state.selectedModelId
+    const plan = existing ? desktopPlan(settings, state, availableParallelism(), memory) : await newModelPlan(state)
     if (!plan) return {}
     const [id, context, kv, batch, micro, threads, gpu] = plan
     const exe = join(process.env.LOCALAPPDATA, 'Programs', 'Ollama', 'lib', 'ollama', 'llama-server.exe')
     const script = join(installRoot, 'scripts', 'phoenix-cognitive-snapshot.mjs')
     const a = join(root, 'request-a.json'), b = join(root, 'request-b.json')
     const config = join(root, 'hearth-live.json')
-    if (![exe, script, a, b].every(file => lstatSync(file).isFile())) return {}
+    if (![exe, script].every(file => lstatSync(file).isFile())) return {}
+    const replay = existing && [a, b].every(file => existsSync(file) && lstatSync(file).isFile())
+    if (!existsSync(root)) mkdirSync(root, { mode: 0o700 })
     const lock = join(root, 'aot-private', 'aot.lock')
     if (!child) recoverDesktopOwner(lock, config)
     if (!child && !existsSync(lock) && !existsSync(config)) {
       childRoot = installRoot
-      child = fork(script, [exe, id, b, root, context, kv, batch, micro, threads, gpu, a].map(String), {
+      child = fork(script, [exe, id, replay ? b : '--live-input', root, context, kv,
+        batch, micro, threads, gpu, ...(replay ? [a] : [])].map(String), {
         windowsHide: true, execArgv: [], stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
         env: { ...process.env, PHOENIX_COGNITIVE_AOT: '1', PHOENIX_COGNITIVE_LIVE: '1',
           PHOENIX_COGNITIVE_COMPILE: '0', PHOENIX_HEARTH_SUPERVISED: '1' },

@@ -255,8 +255,10 @@ async function main() {
     || !positive(micro) || micro > batch || !positive(threads) || !Number.isSafeInteger(gpu) || gpu < 0
     || !['f16', 'q8_0', 'q4_0'].includes(kv)) throw new Error('Invalid explicit lab configuration')
 
+  const firstUse = captureArg === '--live-input' && process.env.PHOENIX_HEARTH_SUPERVISED === '1'
+    && process.env.PHOENIX_COGNITIVE_LIVE === '1' && nextCaptureArg === undefined && gpu === 0
   const [exe, artifact, capture] = await Promise.all([
-    realpath(resolve(exeArg)), resolveTextArtifact(modelArg), realpath(resolve(captureArg)),
+    realpath(resolve(exeArg)), resolveTextArtifact(modelArg), firstUse ? undefined : realpath(resolve(captureArg)),
   ])
   const model = artifact.path
   const arch = artifact.metadata.values['general.architecture']
@@ -264,14 +266,18 @@ async function main() {
   if (positive(declaredNative) && context > declaredNative) throw new Error('Requested context exceeds GGUF native context')
   // Explicitly report that Ollama overlays may differ from native Jinja.
   // A lab replay is not permission to migrate a model's original behavior.
-  if (artifact.templateOrParameterOverlay) console.log(JSON.stringify({
+  if (firstUse && !artifact.samplingDefaults) throw new Error('Unsupported Ollama overlay')
+  if (!firstUse && artifact.templateOrParameterOverlay) console.log(JSON.stringify({
     phase: 'compatibility-notice', originalBackendParity: 'unverified-ollama-template-or-parameters',
   }))
-  if ((await stat(capture)).size > 16 * 1024 ** 2) throw new Error('Capture exceeds local lab limit')
-  let captured
-  try { captured = JSON.parse(await readFile(capture, 'utf8')) }
-  catch { throw new Error('Cannot read valid captured request JSON') }
-  const originalInput = replayRequest(captured)
+  let originalInput
+  if (!firstUse) {
+    if ((await stat(capture)).size > 16 * 1024 ** 2) throw new Error('Capture exceeds local lab limit')
+    let captured
+    try { captured = JSON.parse(await readFile(capture, 'utf8')) }
+    catch { throw new Error('Cannot read valid captured request JSON') }
+    originalInput = replayRequest(captured)
+  }
   let input = originalInput
   const persistentAot = process.env.PHOENIX_COGNITIVE_AOT === '1'
   const live = process.env.PHOENIX_COGNITIVE_LIVE === '1'
@@ -286,7 +292,7 @@ async function main() {
     catch { throw new Error('Cannot read a valid second real chat request') }
     if (JSON.stringify(nextInput) === JSON.stringify(input)) throw new Error('Second request must differ from the first')
   }
-  if (persistentAot && nextInput === undefined) throw new Error('AOT requires two real captures from the same authorized local scope')
+  if (persistentAot && !firstUse && nextInput === undefined) throw new Error('AOT requires two real captures from the same authorized local scope')
   let compaction
   if (process.env.PHOENIX_COGNITIVE_COMPILE === '1') {
     if (!persistentAot || nextInput === undefined) throw new Error('Compaction is available only in the explicit AOT lab')
@@ -309,7 +315,7 @@ async function main() {
   const identity = { artifacts: await artifactIdentity(artifact), sourceManifestSha256: artifact.manifestSha256 ?? null,
     architecture: arch, executableSha256: await fileSha(exe),
     versionSha256: sha(version), context, kv, batch, micro, threads, gpu, flashAttention: kv === 'f16' ? 'auto' : 'on',
-    requestSha256: sha(JSON.stringify(input)) }
+    requestSha256: firstUse ? null : sha(JSON.stringify(input)) }
   const root = resolve(stateArg)
   await mkdir(root, { recursive: true, mode: 0o700 })
   const dir = await mkdtemp(join(root, 'cognitive-proof-'))
@@ -331,6 +337,7 @@ async function main() {
   let active
   let projector = live && help.includes('--mmproj ') && artifact.projector
     && await fileSha(artifact.projector.path) === artifact.projector.sha256 ? artifact.projector.path : undefined
+  if (firstUse && artifact.projector && !projector) throw new Error('Cannot verify vision projector')
   // Thread placement for single-token generation does not change the
   // checkpoint format. Keep the qualified batch configuration for prefill.
   const supervised = live && process.env.PHOENIX_HEARTH_SUPERVISED === '1' && gpu === 0
@@ -342,6 +349,7 @@ async function main() {
   const layers = artifact.metadata.values[arch + '.block_count']
   let accelerator = supervised && positive(layers) && help.includes('--device ') && help.includes('--list-devices')
     ? await desktopCuda(exe, memory.required, abort.signal, compact) : undefined
+  let cpuCompact = false
   let decodeThreads = threads
   if (supervised) {
     try {
@@ -349,6 +357,8 @@ async function main() {
       if ((await stat(path)).size <= 16384) {
         const profile = JSON.parse(await readFile(path, 'utf8'))
         decodeThreads = measuredDecodeThreads(profile, modelArg, threads, availableParallelism())
+        cpuCompact = !accelerator && profile.model === modelArg && profile.context === context
+          && profile.cpuKv === 'q8_0' && positive(compact) && compact <= freemem()
       }
     } catch { /* No measured profile. Use the qualified default. */ }
   }
@@ -392,11 +402,20 @@ async function main() {
     void exited.then(() => { ended = true })
     const startup = AbortSignal.any([abort.signal, AbortSignal.timeout(180000)])
     while (!startup.aborted && !ended) {
+      let validating = false
       try {
         const slots = await api(port, key, '/slots', undefined, AbortSignal.any([startup, AbortSignal.timeout(2000)]))
         if (Array.isArray(slots) && slots.length === 1 && slots[0]?.id === 0 && !ended) {
-          if (projector) {
+          if (projector || firstUse) {
             const props = await api(port, key, '/props', undefined, startup)
+            if (firstUse) {
+              validating = true
+              if (projector && props?.modalities?.vision !== true) throw new Error('Missing native vision support')
+              if (typeof props.model_path !== 'string' || await realpath(resolve(dirname(exe), props.model_path)) !== model) {
+                throw new Error('Unexpected loaded model')
+              }
+              verifyRuntimeContext(props, await api(port, key, '/v1/models', undefined, startup), context)
+            }
             vision = props?.modalities?.vision === true
           }
           deviceCommitted = true
@@ -405,7 +424,10 @@ async function main() {
             checkpoints: accelerator ? 8 : memory.checkpoints }))
           return { port, startupMs: performance.now() - started }
         }
-      } catch { /* loading */ }
+      } catch (error) {
+        if (validating) throw error
+        // Native service has not finished loading.
+      }
       await delay(500, undefined, { signal: startup })
     }
     // Never switch backend in the middle of a verified restore. On first
@@ -418,7 +440,14 @@ async function main() {
       runtimeIdentity.flashAttention = identity.flashAttention
       return start()
     }
-    if (projector && ended && !abort.signal.aborted) {
+    if (cpuCompact && !deviceCommitted && !abort.signal.aborted) {
+      await stop()
+      cpuCompact = false
+      runtimeIdentity.kv = kv
+      runtimeIdentity.flashAttention = identity.flashAttention
+      return start()
+    }
+    if (!firstUse && projector && ended && !abort.signal.aborted) {
       projector = undefined
       return start()
     }
@@ -466,7 +495,7 @@ async function main() {
       // change the selected live PHOENIX backend or execute captured tools.
       const { requestSha256: _requestSha256, ...qualified } = identity
       runtimeIdentity = qualified
-      if (accelerator?.kv === 'q8_0') {
+      if (cpuCompact || accelerator?.kv === 'q8_0') {
         runtimeIdentity.kv = 'q8_0'
         runtimeIdentity.flashAttention = 'on'
       }
@@ -491,6 +520,7 @@ async function main() {
             await verifyWorker()
             try { return await start() } catch (error) { await stop(); throw error }
           } } : {}),
+          samplingDefaults: firstUse ? artifact.samplingDefaults : undefined,
           context, modelTag: modelArg.slice('ollama:'.length), root, template,
           call: (server, route, payload, signal) => api(server.port, key, route, payload, signal ?? deadline()),
           nativeKey: key, signal: abort.signal, log: value => console.log(JSON.stringify(value)),

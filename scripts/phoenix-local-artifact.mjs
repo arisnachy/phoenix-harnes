@@ -145,6 +145,38 @@ function ollamaParts(identifier) {
   return [m[1] ?? 'library', m[2], m[3] ?? 'latest']
 }
 
+// A custom template or unsupported generation setting stays on Ollama.
+async function readSamplingDefaults(base, layers) {
+  const seen = new Set()
+  let defaults = {}
+  for (const layer of layers) {
+    if (!/(?:\.template|\.params)$/u.test(layer.mediaType)) continue
+    if (seen.has(layer.mediaType) || !/^sha256:[a-f0-9]{64}$/u.test(layer.digest)
+      || !validCount(layer.size) || layer.size > 65536) return
+    seen.add(layer.mediaType)
+    const path = await realpath(join(base, 'blobs', layer.digest.replace(':', '-')))
+    const info = await stat(path)
+    if (!contained(base, path) || !info.isFile() || info.size !== layer.size) return
+    const bytes = await readFile(path)
+    if (hash(bytes) !== layer.digest.slice(7)) return
+    if (layer.mediaType.endsWith('.template')) {
+      if (!/^\{\{\s*\.Prompt\s*\}\}$/u.test(bytes.toString().trim())) return
+      continue
+    }
+    defaults = JSON.parse(bytes.toString())
+    if (!defaults || typeof defaults !== 'object' || Array.isArray(defaults)) return
+    for (const [key, value] of Object.entries(defaults)) {
+      if (!Number.isFinite(value)) return
+      if (key === 'top_k' && Number.isSafeInteger(value) && value >= 0 && value <= 2147483647) continue
+      if (key === 'top_p' && value >= 0 && value <= 1) continue
+      if (key === 'temperature' && value >= 0 && value <= 2) continue
+      if (key === 'presence_penalty' && Math.abs(value) <= 2) continue
+      return
+    }
+  }
+  return defaults
+}
+
 async function resolveOllama(identifier, env, home, textOnly) {
   const parts = ollamaParts(identifier)
   // The explicitly configured model store takes precedence; never silently
@@ -182,6 +214,24 @@ async function resolveOllama(identifier, env, home, textOnly) {
         if (hash(original) !== ref.digest.slice(7)) throw new Error('Registry manifest identity mismatch')
         const layers = JSON.parse(original.toString('utf8')).layers
         record.layers.pop()
+        const index = record.layers.at(-1)
+        if (index?.mediaType === 'application/vnd.ollama.manifest.list.v2+json') {
+          if (!/^sha256:[a-f0-9]{64}$/u.test(index.digest) || !validCount(index.size) || index.size > 1024 ** 2) {
+            throw new Error('Invalid manifest index')
+          }
+          const location = await realpath(join(base, 'blobs', index.digest.replace(':', '-')))
+          const info = await stat(location)
+          if (!contained(base, location) || !info.isFile() || info.size !== index.size) throw new Error('Unsafe manifest index')
+          const data = await readFile(location)
+          if (hash(data) !== index.digest.slice(7)) throw new Error('Invalid manifest index hash')
+          const list = JSON.parse(data.toString('utf8'))
+          const entries = Array.isArray(list?.manifests) ? list.manifests.filter(item => item?.digest === ref.digest) : []
+          if (list?.schemaVersion !== 2 || list.mediaType !== index.mediaType || entries.length !== 1
+            || entries[0].mediaType !== type || entries[0].runner !== 'llamacpp' || entries[0].format !== 'gguf') {
+            throw new Error('Incompatible manifest index')
+          }
+          record.layers.pop()
+        }
         if (!Array.isArray(layers) || layers.length !== record.layers.length || layers.some((l, i) =>
           ['mediaType', 'digest', 'size'].some(key => l?.[key] !== record.layers[i]?.[key]))) {
           throw new Error('Registry manifest layers mismatch')
@@ -208,6 +258,7 @@ async function resolveOllama(identifier, env, home, textOnly) {
       }
     }
     return { path, projector, source: 'ollama', expectedDigest: layer.digest.slice(7), manifestSha256: hash(bytes),
+      samplingDefaults: textOnly ? await readSamplingDefaults(base, record.layers).catch(() => undefined) : undefined,
       templateOrParameterOverlay: record.layers.some(l => /(?:\.template|\.params)$/u.test(l.mediaType)) }
   }
   throw new Error('Installed Ollama manifest not found in supported local stores')

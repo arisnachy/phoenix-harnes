@@ -177,7 +177,7 @@ async function body(req) {
 /** Serve actual chat requests only after native cache qualification.
  * The bridge holds the private AOT lock for its entire lifetime.
  */
-export async function servePersistentPrefix({ server, prefix, filename, nSaved, baseBytes, runtimeIdentity, vision = false, onDemand = false,
+export async function servePersistentPrefix({ server, samplingDefaults, prefix, filename, nSaved, baseBytes, runtimeIdentity, vision = false, onDemand = false,
   context, modelTag, root, template, call, nativeKey, signal, log, park, wake }) {
   let parked = false
   if (typeof modelTag !== 'string' || !modelTag || !positive(context)
@@ -265,6 +265,7 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
       const adaptive = req.headers['x-phoenix-local-adaptive-output'] === '1'
       let wire, tokens = [], visual = false
       try {
+        if (samplingDefaults && raw && typeof raw === 'object' && !Array.isArray(raw)) raw = { ...samplingDefaults, ...raw }
         const probe = liveWire(raw, context, 1, true, vision)
         const imageIndex = probe.messages.findIndex(message => Array.isArray(message.content)
           && message.content.some(part => part.type === 'image_url'))
@@ -384,7 +385,9 @@ export async function servePersistentPrefix({ server, prefix, filename, nSaved, 
           if (count <= previous) return
           previous = count
           inactive.refresh()
-          progress(count)
+          const cached = slot.n_prompt_tokens_cache
+          progress(Number.isSafeInteger(cached) && cached >= 0 && cached + count <= tokens.length
+            ? cached + count : count)
         } catch { /* missing telemetry is not progress */ } finally { probing = false }
       }, 10_000)
       // Recurrent rollback is owned by llama-server. Verify its actual token

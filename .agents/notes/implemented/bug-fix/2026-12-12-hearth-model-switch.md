@@ -18,6 +18,10 @@ The authenticated gateway serializes parking with checkpoint saves and verifies 
 
 **Force compressed cache on every machine.** Changing format invalidates the existing checkpoint and can hurt throughput. CUDA uses Q8 only when the estimated full model fits with Q8 and does not fit with F16.
 
+## Desktop startup for new tags
+
+The supervisor can admit an installed GGUF with a measured context and enough free RAM without another model's captures. It verifies registry references, plain prompt wrappers, sampling defaults, the native model path and context. Unsupported overlays stay with Ollama. An automatic plan prefers F16 and can select Q8 when only that allocation fits. A matching CPU profile can opt into Q8 with Flash Attention. Cache identities separate the formats. A change of format requires a cold pass.
+
 ## Consequences
 
 Parking trades a cold worker launch for RAM. It cannot guarantee admission of a second model. Model and hardware checks remain mandatory. A profile edit to a legacy prompt may still require one cold migration. Procedure selection depends on the user text and available tool names. Matching output format alone no longer retrieves unrelated attempts.

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { recoverDesktopOwner, desktopPlan, retireDesktopWorker } from './phoenix-desktop-hearth.mjs'
+import { calibratedPlan, recoverDesktopOwner, desktopPlan, retireDesktopWorker } from './phoenix-desktop-hearth.mjs'
 
 test('desktop native cache follows the active model and measured hardware capacity', () => {
   const id = 'ollama:bonsai-2:4b'
@@ -53,4 +53,20 @@ test('owned worker shutdown disconnects and waits for native cleanup before repl
   const stuck = new EventEmitter()
   Object.assign(stuck, { exitCode: null, signalCode: null, connected: true, disconnect() {} })
   await assert.rejects(retireDesktopWorker(stuck, 5), /Could not confirm/)
+})
+
+test('new tags use only measured capacity with a verified memory budget', () => {
+  const id = 'ollama:future:8b'
+  const state = { selectedModelId: id, installedModelIds: [id], mode: 'always-on',
+    contextCalibrations: { [id]: { safeContext: 65536, nativeContext: 131072 } } }
+  const GiB = 1024 ** 3
+  const memory = { weights: 3 * GiB, full: 2 * GiB, compact: 1.0625 * GiB, free: 7.5 * GiB }
+  assert.deepEqual(calibratedPlan(state, 8, memory), [id, 65536, 'q8_0', 512, 256, 4, 0])
+  assert.equal(calibratedPlan(state, 8, { ...memory, free: 10 * GiB })[2], 'f16')
+  assert.equal(calibratedPlan(state, 8, { ...memory, compact: undefined }), undefined)
+  assert.equal(calibratedPlan(state, 8, { ...memory, free: 3 * GiB }), undefined)
+  assert.equal(calibratedPlan({ ...state, mode: 'off' }, 8, memory), undefined)
+  assert.equal(calibratedPlan({ ...state, installedModelIds: [] }, 8, memory), undefined)
+  assert.equal(calibratedPlan({ ...state, contextPreferences: { [id]: 8192 } }, 8, memory), undefined)
+  assert.equal(calibratedPlan({ ...state, contextCalibrations: {} }, 8, memory), undefined)
 })
