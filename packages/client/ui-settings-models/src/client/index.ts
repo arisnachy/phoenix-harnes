@@ -402,6 +402,7 @@ function localModelClient(ctx: ClientContext): PhoenixLocalModelClient {
   return {
     state: async () => unwrapPluginInventory('localModelState', await remote().localModelState()),
     hardwareState: async () => unwrapPluginInventory('hardwareState', await remote().hardwareState()),
+    nativeDecodeSamples: async () => (unwrapPluginInventory('tokenTelemetry', await remote().tokenTelemetry()).nativeRequests ?? []),
     searchLibrary: async request => unwrapPluginInventory('searchLocalModelLibrary', await remote().searchLocalModelLibrary(request)),
     strataMaintenance: async action => unwrapPluginInventory('strataMaintenance', await remote().strataMaintenance({ action })),
     strataMaintenanceState: async () => unwrapPluginInventory('strataMaintenanceState', await remote().strataMaintenanceState()),
