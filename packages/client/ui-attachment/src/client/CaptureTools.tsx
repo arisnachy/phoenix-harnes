@@ -19,8 +19,8 @@ export function CaptureTools({ canAcceptDrop, onAddImages, t }: ComposerCaptureP
   }, [canAcceptDrop])
   useEffect(() => {
     if (!error) return
-    const timer = window.setTimeout(() => setError(false), 5000)
-    return () => window.clearTimeout(timer)
+    const timer = window.setTimeout(() => { setError(false) }, 5000)
+    return () => { window.clearTimeout(timer) }
   }, [error])
 
   const media = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices

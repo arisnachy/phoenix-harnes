@@ -271,7 +271,7 @@ export function toNativeOllamaChat(
   // turns. Preserve every definition and all fields; invalid or ambiguous
   // catalogs retain the original order and existing validation path.
   const rawTools = request['tools']
-  const offeredTools = (() => {
+  const offeredTools = ((): unknown => {
     if (!Array.isArray(rawTools)) return rawTools
     const named = rawTools.map((tool: unknown) => ({ tool, name: record(record(tool)?.['function'])?.['name'] }))
     if (named.some(entry => typeof entry.name !== 'string' || entry.name.length === 0)
@@ -754,6 +754,8 @@ export async function relayNativeOllamaChat(
   }
 
   let started = false
+  // Stream callbacks can change this flag between awaited reads.
+  const hasStarted = (): boolean => started
   let firstNativeEventMs: number | undefined
   let firstVisibleMs: number | undefined
   let firstPass: NativeChatChunk | undefined
@@ -879,7 +881,7 @@ export async function relayNativeOllamaChat(
     // A one-token probe may legitimately end on incomplete structured JSON.
     // Keep the exact native payload, but never retry or parse its tool output.
     if (cognitivePrewarm) break
-    if (pass === 0 && !started && !visibleText.trim() && toolCalls.length === 0
+    if (pass === 0 && !hasStarted() && !visibleText.trim() && toolCalls.length === 0
       && !fallbackText.trim() && !downstream.destroyed) {
       onUpstreamActivity?.()
       const retry = await sendContinuation(emptyRecoveryPayload(request))

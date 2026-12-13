@@ -85,10 +85,12 @@ async function launch(): Promise<boolean> {
   })
   let failed = false
   child.once('error', () => { failed = true })
+  // The child can emit an error while the readiness poll is suspended.
+  const launchFailed = (): boolean => failed
   const stop = (): void => { if (child.exitCode === null && child.signalCode === null) child.kill() }
   process.once('exit', stop)
   child.once('close', () => { process.removeListener('exit', stop) })
-  for (let attempt = 0; attempt < 40 && !failed && child.exitCode === null && child.signalCode === null; attempt++) {
+  for (let attempt = 0; attempt < 40 && !launchFailed() && child.exitCode === null && child.signalCode === null; attempt++) {
     if (await ready()) {
       // Do not prevent a graceful Host exit merely because Ollama is resident.
       child.unref()

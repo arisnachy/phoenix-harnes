@@ -87,9 +87,11 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
     'tools:local-web-read-next', 'phoenix:local-capability-overview',
     'tool:cordis', 'tools:sdk',
   ])
-  // Keep the persisted human-presence contract intact and ahead of optional
-  // operating guidance, including discovery-based sessions. The identity is
-  // configured by the user, not inferred from the human profile or model.
+  // Keep the full authoritative identity in the system prompt, but place it
+  // after stable instructions. A legitimate name, gender or addressing change
+  // must not invalidate the much larger reusable cognitive prefix. The current
+  // identity still precedes per-task/environment guidance and is never cached
+  // as a preference independent of the actual request.
   const identity = assembly.sections.filter(section => section.name === 'user-profile:assistant-identity')
   // These registry sections contain live checkout or team/session identity.
   // Keep them behind the other guidance, even if a new session changes an
@@ -114,7 +116,7 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
   // the shared tool guidance so upgrades do not invalidate the entire tail.
   const checkout = environment.filter(section => section.name === 'harness:source')
   return LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({ ...assembly,
-    sections: [...identity, ...stable, ...tail, ...environment.filter(section => section.name !== 'harness:source'), ...checkout] }) + addresses.map(address => '\n\n' + address).join('')
+    sections: [...stable, ...tail, ...identity, ...environment.filter(section => section.name !== 'harness:source'), ...checkout] }) + addresses.map(address => '\n\n' + address).join('')
 }
 
 /**
