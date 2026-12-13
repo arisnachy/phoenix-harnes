@@ -1283,9 +1283,53 @@ describe('local capability prompt hydration', () => {
       const original = structuredClone(assembly)
       const prompt = renderResidentLocalPrompt(assembly)
       for (const section of assembly.sections) expect(prompt).toContain(section.text)
-      expect(prompt.indexOf(identity)).toBeLessThan(prompt.indexOf('Generic host identity'))
+      expect(prompt.indexOf(identity)).toBeGreaterThan(prompt.indexOf('Generic host identity'))
+      expect(prompt.indexOf(identity)).toBeLessThan(prompt.indexOf('large optional SDK'))
       expect(assembly).toEqual(original)
     }
+  })
+
+  it('preserves the full stable cognitive prefix when configured identity changes', () => {
+    const core = 'Complete stable cognitive instructions. '.repeat(1200).trim()
+    const capability = 'Complete authorized read guidance.'
+    const makeIdentity = (name: string, gender: string, addressing: string) =>
+      '<phoenix_human_presence>\nAssistant name: ' + name
+      + '\nAssistant gender presentation: ' + gender
+      + '\n' + addressing + '\nTreat this persisted identity as authoritative.\n</phoenix_human_presence>'
+    const before = makeIdentity('Kira', 'masculine', 'Use the authorized name.')
+    const after = makeIdentity('Kira', 'feminine', 'Use the authorized professional title.')
+    const render = (identity: string, task: string) => renderResidentLocalPrompt({
+      sections: [
+        { name: 'user-profile:assistant-identity', text: identity },
+        { name: 'deployment:persona', text: core },
+        { name: 'tool:read', text: capability },
+        { name: 'agent-loop:first-pass-quality', text: task },
+      ],
+      contexts: [], variables: {}, tools: [],
+    })
+    const a = render(before, 'Previous task.')
+    const b = render(after, 'Current task.')
+    const stable = renderResidentLocalPrompt({
+      sections: [
+        { name: 'deployment:persona', text: core },
+        { name: 'tool:read', text: capability },
+      ],
+      contexts: [], variables: {}, tools: [],
+    })
+    expect(a.startsWith(stable + '\n\n')).toBe(true)
+    expect(b.startsWith(stable + '\n\n')).toBe(true)
+    expect(a).toContain(before)
+    expect(b).toContain(after)
+    expect(b).not.toContain(before)
+    expect(b).not.toContain('Previous task.')
+    expect(b).toContain('Current task.')
+    expect(b.indexOf(after)).toBeLessThan(b.indexOf('Current task.'))
+    expect(render(makeIdentity('Vega', 'neutral', 'Do not use personal address.'), 'Current task.'))
+      .toMatch(/^You are the configured PHOENIX AI assistant/)
+    const renamed = render(makeIdentity('Vega', 'neutral', 'Do not use personal address.'), 'Current task.')
+    expect(renamed.startsWith(stable + '\n\n')).toBe(true)
+    expect(renamed).toContain('Assistant name: Vega')
+    expect(renamed).not.toContain('Assistant name: Kira')
   })
 
   it('sends full authored cognitive instructions and current profile on casual and task turns', async () => {
