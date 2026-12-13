@@ -6,10 +6,24 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { profileTail, awaitNativeIdle, extendPrefix, liveWire, matchesLivePrefix, selectLiveCheckpoint, selectRestartCheckpoint, servePersistentPrefix } from './phoenix-cognitive-live.mjs'
+import { accountPrefixUsage, profileTail, awaitNativeIdle, extendPrefix, liveWire, matchesLivePrefix, selectLiveCheckpoint, selectRestartCheckpoint, servePersistentPrefix } from './phoenix-cognitive-live.mjs'
+
+test('SSE reports reuse before extension and preserves generated text', () => {
+  const line = 'data: {"usage":{"prompt_tokens_details":{"cached_tokens":36661}},"choices":[]}'
+  assert.equal(accountPrefixUsage(line, 35581), line.replace('36661', '35581'))
+  assert.equal(accountPrefixUsage(line, 0), line.replace('36661', '0'))
+  assert.equal(accountPrefixUsage(line, 37000), line)
+  for (const part of ['data: [DONE]', 'data: {"choices":[{"delta":{"content":"á"}}]}', 'data: {']) {
+    assert.equal(accountPrefixUsage(part, 0), part)
+  }
+})
 
 test('restored recurrent turns cannot outrank a verified base on a branch without rewind evidence', () => {
   const base = { prefix: [1, 2], nSaved: 2 }
+  const prompt = Array.from({ length: 37000 }, (_, i) => i)
+  const old = { prefix: [...prompt.slice(0, 35888), 9], nSaved: 38500, fromDisk: true }
+  const recent = { prefix: [...prompt.slice(0, 35871), 9], nSaved: 36669, fromDisk: true }
+  assert.equal(selectRestartCheckpoint(prompt, [old, recent]).nSaved, 36669)
   const turn = { prefix: [1, 2, 3, 4], nSaved: 6, fromDisk: true }
   assert.equal(selectRestartCheckpoint([1, 2, 3, 5], [turn, base]).common, 2)
   assert.equal(selectRestartCheckpoint([1, 2, 3, 4, 5], [turn, base]).common, 4)

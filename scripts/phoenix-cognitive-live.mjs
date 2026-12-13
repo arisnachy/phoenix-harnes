@@ -65,8 +65,15 @@ export function selectRestartCheckpoint(tokens, candidates) {
   if (guaranteed) return guaranteed
   // With equal overlap prefer the nearest rollback boundary. A long
   // completed dialogue may already have evicted the needed native state.
-  const nearest = candidates.filter(Boolean).sort((a, b) => a.nSaved - b.nSaved)
-  return selectLiveCheckpoint(tokens, nearest)
+  let nearest = best
+  for (const candidate of candidates) {
+    if (!candidate) continue
+    const match = selectLiveCheckpoint(tokens, [candidate])
+    // Within one checkpoint stride prefer the smaller recurrent rewind.
+    if (match.common > 0 && (best.common === match.common || (candidate.fromDisk && best.common - match.common <= 64))
+      && match.nSaved - match.common < nearest.nSaved - nearest.common) nearest = match
+  }
+  return nearest
 }
 
 // Split native work, never messages. Keep the generation boundary for chat
@@ -93,6 +100,20 @@ export async function extendPrefix(tokens, cached, evaluate, progress, recoverin
     progress(count)
   }
   return { count, ms, initialCache }
+}
+
+export function accountPrefixUsage(line, initialCache) {
+  if (!line.startsWith('data:') || !line.includes('"cached_tokens"')) return line
+  try {
+    const packet = JSON.parse(line.slice(5))
+    const details = packet?.usage?.prompt_tokens_details
+    if (Number.isSafeInteger(initialCache) && initialCache >= 0
+      && Number.isSafeInteger(details?.cached_tokens) && details.cached_tokens > initialCache) {
+      details.cached_tokens = initialCache
+      return 'data: ' + JSON.stringify(packet) + (line.endsWith('\r') ? '\r' : '')
+    }
+  } catch { /* Preserve unknown SSE data verbatim. */ }
+  return line
 }
 
 function inlineImage(part) {
@@ -319,7 +340,7 @@ export async function servePersistentPrefix({ server, samplingDefaults, prefix, 
       // Only the native runtime may match the generated suffix. Never infer
       // token IDs from decoded text or restore partial recurrent state as exact.
       if (resident) {
-        candidates.unshift({ prefix: resident, nSaved: resident.length, resident: true, fromDisk: restoredResident })
+        candidates.unshift({ prefix: resident, nSaved: restoredResident ? latest.nSaved : resident.length, resident: true, fromDisk: restoredResident })
       }
       resident = undefined
       restoredResident = false
@@ -468,6 +489,7 @@ export async function servePersistentPrefix({ server, samplingDefaults, prefix, 
           if (typeof packet?.timings?.prompt_ms === 'number' && Number.isFinite(packet.timings.prompt_ms)) prefillMs = packet.timings.prompt_ms
         } catch { /* SSE comments / terminal marker / partial packets are not evidence */ }
       }
+      const adjustUsage = wire.stream === true && initialCache !== null
       const reader = upstream.body.getReader()
       try {
         while (true) {
@@ -484,14 +506,22 @@ export async function servePersistentPrefix({ server, samplingDefaults, prefix, 
             clearInterval(sampling)
             sampling = undefined
           }
-          if (pending.length > MAX_BODY) pending = ''
-          if (!res.write(Buffer.from(value))) await once(res, 'drain', { signal: requestSignal })
+          let chunk = Buffer.from(value)
+          if (adjustUsage) {
+            chunk = Buffer.from(lines.map(line => accountPrefixUsage(line, initialCache) + '\n').join(''))
+            if (pending.length > MAX_BODY) {
+              chunk = Buffer.concat([chunk, Buffer.from(pending)])
+              pending = ''
+            }
+          } else if (pending.length > MAX_BODY) pending = ''
+          if (chunk.length && !res.write(chunk)) await once(res, 'drain', { signal: requestSignal })
         }
         pending += decoder.decode()
         if (pending.trim()) observe(pending.trim())
+        if (adjustUsage && pending) res.write(accountPrefixUsage(pending, initialCache))
       } finally { reader.releaseLock() }
       lastPass = { prefixTokens: prefix.length, restoredTokens, preparedTokens: prepared,
-        recovery, matchingTokens: selected.common, initialCache, extensionMs, inputTokens: measuredInput ?? tokens.length, cachedTokens: cache,
+        recovery, matchingTokens: selected.common, initialCache, extensionMs, inputTokens: measuredInput ?? tokens.length, cachedTokens: initialCache === null || cache === null ? cache : Math.min(cache, initialCache),
         generatedTokens, decodeTokensPerSecond,
         restoreAndTemplateMs: Math.round(restoreWallMs), prefillMs,
         firstReasoningMs: firstReasoningMs === null ? null : Math.round(firstReasoningMs),
