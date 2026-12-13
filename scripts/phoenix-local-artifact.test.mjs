@@ -87,3 +87,9 @@ test('split GGUF identities include every shard and reject incomplete sets', asy
     await assert.rejects(resolveLocalArtifact(second), /first standard shard/)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+test('GGUF metadata preserves embedded MTP head depth without guessing from names', () => {
+  const metadata = parseGgufMetadata(gguf({ ...geometry('qwen35'), 'qwen35.nextn_predict_layers': 1 }))
+  assert.equal(metadata.values['qwen35.nextn_predict_layers'], 1)
+  assert.equal(parseGgufMetadata(gguf(geometry('qwen35'))).values['qwen35.nextn_predict_layers'], undefined)
+})
