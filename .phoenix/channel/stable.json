@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "197f310aad37b970bb5952c04c425b05b4d6940d",
-  "publishedAt": "2026-12-13T22:20:28Z",
+  "sourceCommit": "28c18e39c44ceb9705cd38378d9df6e9d5c66ec7",
+  "publishedAt": "2026-12-14T10:09:22Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "28c18e39c44ceb9705cd38378d9df6e9d5c66ec7",
+      "publishedAt": "2026-12-14T10:09:22Z",
+      "summary": "Merge pull request #2672 from arisnachy/feat/finix-motion",
+      "prNumber": 2672,
+      "changes": [
+        "Animate Finix with local 3D geometry and activity-driven gestures",
+        "Give Finix a morning coffee and time-aware welcome scenes",
+        "fix(finix): satisfy typed lint without changing mascot motion"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "197f310aad37b970bb5952c04c425b05b4d6940d",
       "publishedAt": "2026-12-13T22:20:28Z",
