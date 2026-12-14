@@ -205,3 +205,24 @@
 :global([data-phoenix-settings-page]) .group { padding: 14px 0; }
 :global([data-phoenix-settings-page]) .input, :global([data-phoenix-settings-page]) .textarea { background: var(--dsw-alias-bg-layer-1); }
 :global([data-phoenix-settings-page]) .primary, :global([data-phoenix-settings-page]) .secondary, :global([data-phoenix-settings-page]) .danger { border-radius: 18px; }
+
+/* Profile workbench: local navigation; theme tokens follow the application. */
+.identity { display: flex; align-items: center; gap: 14px; padding: 20px 0; }
+.identityText { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.identityText strong { font-size: 18px; }
+.identityText span { font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 16px; border-bottom: 1px solid var(--dsw-alias-border-l2); }
+.tab { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border: 1px solid transparent; border-radius: 9px; background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; cursor: pointer; }
+.tab[aria-pressed="true"] { background: #AE5838; color: #fff; }
+.tab:focus-visible, .secondary:focus-visible, .primary:focus-visible { outline: 2px solid #AE5838; outline-offset: 2px; }
+.panel[hidden] { display: none; }
+.section > .notice { margin-top: 12px; }
+.details { padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; }
+.details summary { cursor: pointer; color: var(--dsw-alias-label-primary); }
+.structured { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
+.entry { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.entry .input { flex: 1 1 120px; min-width: 0; }
+.dateEntry { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; }
+.confirm { padding: 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; color: var(--dsw-alias-label-primary); }
+.footer { position: sticky; bottom: 0; z-index: 1; justify-content: flex-end; padding: 12px 0; background: var(--dsw-alias-bg-layer-1); border-top: 1px solid var(--dsw-alias-border-l2); }
+.footer .primary { background: #AE5838; border-color: #AE5838; color: #fff; }

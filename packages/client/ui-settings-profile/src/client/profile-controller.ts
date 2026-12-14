@@ -190,6 +190,16 @@ export class UserProfileForm {
 
   private edit(field: TextField | 'family' | 'specialDates', text: string): void {
     this.draft[field] = text
+    // Saving an explicitly edited value authorizes its conversational use.
+    // Untouched legacy fields retain their persisted privacy choices.
+    const prior = toDraft(this.source)
+    if (field === 'countryCode' || field === 'momentsTimeZone' || field === 'specialDates') {
+      const fields = ['countryCode', 'momentsTimeZone', 'specialDates'] as const
+      const changed = fields.some(key => this.draft[key].trim() !== prior[key].trim())
+      this.draft.consent.moments = changed ? fields.some(key => this.draft[key].trim() !== '') : prior.consent.moments
+    } else if (field !== 'assistantName') {
+      this.draft.consent[field] = text.trim() !== prior[field].trim() ? text.trim() !== '' : prior.consent[field]
+    }
     this.failed = false
     this.saved = false
     this.publish()
