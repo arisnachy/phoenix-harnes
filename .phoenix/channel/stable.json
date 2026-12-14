@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "28c18e39c44ceb9705cd38378d9df6e9d5c66ec7",
-  "publishedAt": "2026-12-14T10:09:22Z",
+  "sourceCommit": "b8a0a99fbf069b94b738b2e5963bcca2d858c31d",
+  "publishedAt": "2026-12-14T14:38:28Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "b8a0a99fbf069b94b738b2e5963bcca2d858c31d",
+      "publishedAt": "2026-12-14T14:38:28Z",
+      "summary": "Merge pull request #2674 from arisnachy/feat/profile-workbench-stable-20261214",
+      "prNumber": 2674,
+      "changes": [
+        "feat(profile): organize personal settings into five tabs and simplify privacy",
+        "fix(profile): resolve CI style errors and strengthen save/reset assertions",
+        "fix(profile): honor the shared translation keys in tests"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "28c18e39c44ceb9705cd38378d9df6e9d5c66ec7",
       "publishedAt": "2026-12-14T10:09:22Z",
