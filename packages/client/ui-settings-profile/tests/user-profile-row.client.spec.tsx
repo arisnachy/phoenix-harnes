@@ -80,7 +80,7 @@ function view(options: {
   const props = {
     ...rows,
     close: () => {},
-    t: (key: keyof typeof en) => en[key],
+    t: key => Object.hasOwn(en, key) ? en[key as keyof typeof en] : key,
     useSessions: () => { throw new Error('Unexpected sessions use in Profile') },
     useWorkspaces: () => { throw new Error('Unexpected workspaces use in Profile') },
     useUserProfile: select => select(useSyncExternalStore(listener => form.store.subscribe(listener), () => form.store.getSnapshot())),
