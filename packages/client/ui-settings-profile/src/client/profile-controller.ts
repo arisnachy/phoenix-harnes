@@ -337,7 +337,7 @@ export class UserProfileForm {
       const family = values.family
       if (family === undefined) await this.scope.unset('family')
       else await this.scope.set('family', family)
-      const specialDates = values.specialDates as PersonalMoment[] | undefined
+      const specialDates = values.specialDates
       if (specialDates === undefined || specialDates.length === 0) await this.scope.unset('specialDates')
       else await this.scope.set('specialDates', specialDates)
       await this.scope.set('consent', values.consent)
@@ -370,12 +370,12 @@ export class UserProfileForm {
       ? value.assistantGenderSource === 'manual'
       : this.draft.assistantGender !== value.assistantGender
         || this.draft.assistantGenderSource !== value.assistantGenderSource
-    return this.draft.specialDates.trim() !== (value.specialDates?.map(row => `${row.date} | ${row.label}${row.solemn ? ' | solemn' : ''}`).join('\n') ?? '')
+    return JSON.stringify(parseSpecialDates(this.draft.specialDates) ?? []) !== JSON.stringify(value.specialDates ?? [])
       || this.draft.assistantName.trim() !== textValue(value.assistantName)
       || genderMismatch
       || this.draft.addressingMode !== (value.addressingMode ?? 'automatic')
       || this.draft.dateOfBirth.trim() !== textValue(value.dateOfBirth)
-      || this.draft.family.trim() !== (value.family?.map(member => member.name === undefined ? member.relationship : `${member.relationship} | ${member.name}`).join('\n') ?? '')
+      || JSON.stringify(parseFamily(this.draft.family) ?? []) !== JSON.stringify(value.family ?? [])
   }
 
   private isDirty(): boolean {
