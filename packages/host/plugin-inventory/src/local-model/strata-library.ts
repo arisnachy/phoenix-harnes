@@ -11,6 +11,7 @@ const maxOutput = 4_000_000
 const ttl = 5 * 60_000
 let cached: LocalLibrarySnapshot | undefined
 export function invalidateStrataLibrary(): void { cached = undefined }
+let snapshotRoot: string | undefined
 let inflight: Promise<LocalLibrarySnapshot> | undefined
 
 function object(value: unknown): Record<string, unknown> {
@@ -140,13 +141,14 @@ export function callStrataTool(tool: 'strata_models' | 'strata_status' | 'strata
 }
 
 export async function searchStrataLibrary(query: string): Promise<LocalLibrarySnapshot> {
-  await ensureStrataControl()
+  const control = await ensureStrataControl()
   refreshStrataFeedIfDue()
-  if (!cached || cached.stale || Date.now() - Date.parse(cached.fetchedAt) >= ttl) {
+  if (snapshotRoot !== control.root || !cached || cached.stale || Date.now() - Date.parse(cached.fetchedAt) >= ttl) {
     inflight ??= (async () => {
       const entries = parseStrataLibrary(await callStrataTool('strata_models', {}))
       const snapshot = { entries, fetchedAt: new Date().toISOString() }
       await saveCache(snapshot)
+      snapshotRoot = control.root
       return snapshot
     })().finally(() => { inflight = undefined })
     try { cached = await inflight } catch (error) {
@@ -155,6 +157,8 @@ export async function searchStrataLibrary(query: string): Promise<LocalLibrarySn
       cached = { ...cached, stale: true }
     }
   }
-  const q = query.trim().toLowerCase()
-  return { ...cached, entries: cached.entries.filter(entry => !q || (entry.name + ' ' + (entry.strataId ?? '')).toLowerCase().includes(q)).slice(0, 100) }
+  const normalized = (value: string): string => value.toLowerCase().replace(/[\s_.-]+/gu, '')
+  const q = normalized(query)
+  const matches = cached.entries.filter(entry => !q || normalized(entry.name).includes(q) || normalized(entry.strataId ?? '').includes(q))
+  return { ...cached, entries: matches.slice(0, 100) }
 }
