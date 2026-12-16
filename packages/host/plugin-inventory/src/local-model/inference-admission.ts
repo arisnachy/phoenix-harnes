@@ -65,6 +65,7 @@ export class LocalInferenceAdmissionError extends Error {
 }
 
 interface MemorySnapshot {
+  readonly maxCapacity?: number
   readonly pressureSafe: boolean
   readonly capacityBytes: number
 }
@@ -75,6 +76,7 @@ interface Waiter {
   readonly reject: (error: LocalInferenceAdmissionError) => void
   readonly onAbort: () => void
   timer: ReturnType<typeof setTimeout> | undefined
+  retry?: ReturnType<typeof setTimeout>
   settled: boolean
 }
 
@@ -143,7 +145,9 @@ export class InferenceAdmission {
       const waiter: Waiter = { request, resolve, reject, onAbort, timer: undefined, settled: false }
       waiter.timer = setTimeout(() => {
         if (waiter.settled || !this.#remove(waiter)) return
-        this.#settleRejected(waiter, new LocalInferenceAdmissionError('wait-timeout', 'Timed out waiting for local inference capacity'))
+        this.#settleRejected(waiter, waiter.retry !== undefined
+          ? new LocalInferenceAdmissionError('memory-pressure', 'No se recuperó suficiente RAM para continuar el turno local.')
+          : new LocalInferenceAdmissionError('wait-timeout', 'Timed out waiting for local inference capacity'))
         this.#drain()
       }, timeoutMs)
       request.signal.addEventListener('abort', onAbort, { once: true })
@@ -168,6 +172,8 @@ export class InferenceAdmission {
   #cleanup(waiter: Waiter): void {
     if (waiter.timer !== undefined) clearTimeout(waiter.timer)
     waiter.timer = undefined
+    if (waiter.retry !== undefined) clearTimeout(waiter.retry)
+    delete waiter.retry
     waiter.request.signal.removeEventListener('abort', waiter.onAbort)
   }
 
@@ -187,6 +193,7 @@ export class InferenceAdmission {
       }
       const floorBytes = Math.max(this.#minFreeMemoryBytes, sample.totalBytes * this.#reserveFraction)
       return {
+        maxCapacity: Math.max(0, sample.totalBytes - floorBytes),
         pressureSafe: sample.freeBytes >= floorBytes,
         capacityBytes: Math.max(0, sample.freeBytes - floorBytes),
       }
@@ -210,6 +217,17 @@ export class InferenceAdmission {
       if (waiter === undefined) break
       const reservationBytes = waiter.request.profile.reservationBytes
       if (!batchMemory.pressureSafe || reservationBytes > batchMemory.capacityBytes) {
+        // Keep the same FIFO position, cancellation and original deadline. No model or tool replay.
+        if (waiter.request.purpose === 'chat' && batchMemory.maxCapacity !== undefined
+          && reservationBytes >= 0 && reservationBytes <= batchMemory.maxCapacity) {
+          if (this.#activeCount === 0 && waiter.retry === undefined) {
+            waiter.retry = setTimeout(() => {
+              delete waiter.retry
+              if (!waiter.settled) this.#drain()
+            }, 250)
+          }
+          return
+        }
         this.#queue.shift()
         this.#settleRejected(waiter, new LocalInferenceAdmissionError(
           'memory-pressure',

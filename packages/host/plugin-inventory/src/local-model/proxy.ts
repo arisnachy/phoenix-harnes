@@ -292,6 +292,7 @@ async function forward(
         })
         return
       }
+      if (hearthRuntime.selectedModelId.startsWith('strata:') && !hearthModel) await manager.refreshCatalog()
       let contextNegotiation: LocalContextNegotiation | void = undefined
       if (request.method === 'POST') {
         const required = Number(new URL(incomingPath, 'http://127.0.0.1').searchParams.get('required_context'))
@@ -900,7 +901,7 @@ async function forward(
       return
     }
     if (error instanceof LocalInferenceAdmissionError) {
-      jsonResponse(response, error.code === 'wait-timeout' ? 504 : 429, {
+      jsonResponse(response, error.code === 'wait-timeout' ? 504 : error.code === 'memory-pressure' ? 503 : 429, {
         error: { message: error.message, type: 'phoenix_local_' + error.code.replaceAll('-', '_'),
           ...(error.code === 'wait-timeout' && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION
             ? { inferenceAdmission: queue.snapshot() } : {}) },

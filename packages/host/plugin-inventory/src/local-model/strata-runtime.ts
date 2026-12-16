@@ -1,5 +1,8 @@
 /** Exact Strata artifacts; never infer identity from Ollama names or quantization. */
 import { freemem } from 'node:os'
+import { readFile, writeFile, rename, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { callStrataTool, invalidateStrataLibrary } from './strata-library.ts'
 import { discoverStrata, ensureStrataControl, holdStrataLifecycle, waitForStrataMaintenance } from './strata-manager.ts'
 import type { LocalModelCatalogEntry } from './types.js'
@@ -306,7 +309,19 @@ export async function startInstalledStrata(
       throw new Error('Strata compatibility or context changed; select the model again')
     }
     const status = obj(await callStrataTool('strata_status', { hardware:false }))
-    if (rows(status.running).length || status.loading || obj(status.install).running === true) {
+    const running = rows(status.running)
+    if (running.length === 1 && !status.loading && obj(status.install).running !== true) {
+      const live = running[0]
+      const previous = await previousStrataServer(live, model)
+      if (previous && await checkStrataHealth(previous.baseUrl, model)) {
+        handedOff = true
+        return { ...previous, stop: async () => {
+          await callStrataTool('strata_stop', { port: previous.port, force: false }, 120_000)
+          release()
+        } }
+      }
+    }
+    if (running.length || status.loading || obj(status.install).running === true) {
       throw new Error('Another Strata process is running or being installed; no process was stopped')
     }
     const baseUrl = `http://127.0.0.1:${port}/v1`
@@ -323,6 +338,7 @@ export async function startInstalledStrata(
         await new Promise(resolve => setTimeout(resolve, 1500))
       }
       const pid = positive(server.pid) ? server.pid : positive(loading.pid) ? loading.pid : undefined
+      if (pid !== undefined) await rememberStrataServer(model, port, pid)
       handedOff = true
       return { baseUrl, ...(pid === undefined ? {} : { pid }), stop:async () => {
       // Official MCP owns PID/start-time validation; never use force.
@@ -383,4 +399,44 @@ export async function installStrataArtifact(modelId: string): Promise<StrataEntr
     }
     throw new Error('Strata setup is still running; reopen the same variant to resume checking its progress')
   } finally { release() }
+}
+
+async function serverIdentity(model: StrataEntry, port: number, pid: number): Promise<string | undefined> {
+  const file = join(discoverStrata().installRoot, '.strata-mcp', 'server.json')
+  const state = obj(JSON.parse(await readFile(file, 'utf8')))
+  if (state.port !== port || state.pid !== pid || state.model !== model.strataId
+    || typeof state.ident !== 'string' || !state.ident) return
+  return JSON.stringify([model.id, model.contextWindow, port, pid, state.ident])
+}
+
+function receiptPath(): string {
+  return join(discoverStrata().installRoot, '.strata-mcp', 'phoenix-owner.json')
+}
+
+async function rememberStrataServer(model: StrataEntry, port: number, pid: number): Promise<void> {
+  try {
+    const identity = await serverIdentity(model, port, pid)
+    if (!identity) return
+    const path = receiptPath()
+    const tmp = path + '.' + randomUUID()
+    try {
+      await writeFile(tmp, identity, { flag: 'wx', mode: 0o600 })
+      await rename(tmp, path)
+    } finally {
+      await rm(tmp, { force: true }).catch(() => undefined)
+    }
+  } catch { /* A missing receipt disables reattachment only. */ }
+}
+
+async function previousStrataServer(live: Row | undefined, model: StrataEntry) {
+  if (!live || !positive(live.port) || live.port > 65535 || live.loaded !== true || live.busy !== false
+    || live.api_key_required !== false || live.model !== model.strataModelName || live.context !== model.contextWindow
+    || live.url !== 'http://127.0.0.1:' + String(live.port) || typeof live.started_by !== 'string') return
+  const pid = Number(/^this MCP server \(pid (\d+)\)$/u.exec(live.started_by)?.[1])
+  if (!positive(pid)) return
+  try {
+    const identity = await serverIdentity(model, live.port, pid)
+    if (!identity || await readFile(receiptPath(), 'utf8') !== identity) return
+    return { baseUrl: live.url + '/v1', port: live.port, pid }
+  } catch { return }
 }

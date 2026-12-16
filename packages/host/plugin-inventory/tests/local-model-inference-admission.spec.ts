@@ -10,6 +10,39 @@ const memory = (freeBytes: number, totalBytes = freeBytes) => ({ freeBytes, tota
 describe('local inference admission', () => {
   afterEach(() => vi.useRealTimers())
 
+  it('resumes a waiting chat after temporary memory pressure without changing FIFO order', async () => {
+    vi.useFakeTimers()
+    let free = 14
+    const queue = createInferenceAdmission({ sampleMemory: () => memory(free, 100), minFreeMemoryBytes: 15 })
+    const req = { purpose: 'chat' as const, signal: new AbortController().signal, profile: profile('local', 5) }
+    const first = queue.acquire(req)
+    const second = queue.acquire(req)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(queue.snapshot()).toMatchObject({ active: 0, waiting: 2 })
+    free = 21
+    await vi.advanceTimersByTimeAsync(250)
+    const lease = await first
+    expect(queue.snapshot()).toMatchObject({ active: 1, waiting: 1 })
+    lease.release()
+    const next = await second
+    next.release()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('honors cancellation and the original chat deadline during memory recovery', async () => {
+    vi.useFakeTimers()
+    const queue = createInferenceAdmission({ sampleMemory: () => memory(1, 100), minFreeMemoryBytes: 15 })
+    const ctrl = new AbortController()
+    const req = { purpose: 'chat' as const, signal: ctrl.signal, profile: profile('local', 5), timeoutMs: 600 }
+    const cancelled = queue.acquire(req)
+    ctrl.abort()
+    await expect(cancelled).rejects.toMatchObject({ code: 'aborted' })
+    const deadline = expect(queue.acquire({ ...req, signal: new AbortController().signal })).rejects.toMatchObject({ code: 'memory-pressure' })
+    await vi.advanceTimersByTimeAsync(600)
+    await deadline
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('grants requests in FIFO order and releases each reservation once', async () => {
     const admission = createInferenceAdmission({
       maxActive: 1,
