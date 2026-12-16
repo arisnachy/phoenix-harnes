@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "b8a0a99fbf069b94b738b2e5963bcca2d858c31d",
-  "publishedAt": "2026-12-14T14:38:28Z",
+  "sourceCommit": "27a124f4f9a98485b6cc4d110e66489a52a731db",
+  "publishedAt": "2026-12-16T03:14:47Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "27a124f4f9a98485b6cc4d110e66489a52a731db",
+      "publishedAt": "2026-12-16T03:14:47Z",
+      "summary": "Merge pull request #2676 from arisnachy/fix/strata-desktop-chat",
+      "prNumber": 2676,
+      "changes": [
+        "Use activated Strata Control and refresh the signed model catalog across upgrades",
+        "Validate unknown Strata activation metadata before resolving the control path",
+        "Resolve Strata context identifiers and start the managed server from active Control"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "b8a0a99fbf069b94b738b2e5963bcca2d858c31d",
       "publishedAt": "2026-12-14T14:38:28Z",
