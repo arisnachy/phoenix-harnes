@@ -252,7 +252,14 @@ class RuntimeManager implements LocalModelRuntimeManager {
       const preference = this.persistent.contextPreferences?.[model.id]
       const effective = applyLocalContextPreference(calibrated, preference)
       const native = model.nativeContextWindow
-      if (native === undefined) return effective
+      if (native === undefined) {
+        // An initial estimate is not a native limit. Keep an explicit user cap,
+        // but leave automatic recovery open for request-sized verification.
+        if (typeof preference !== 'number') return effective
+        const contextWindow = Math.min(effective.contextWindow, preference)
+        return { ...effective, contextWindow, recoveryContextWindow: preference,
+          maxTokens: Math.min(effective.maxTokens, Math.max(1, Math.floor(contextWindow / 4))) }
+      }
       // A partial benchmark is not a hard limit: available RAM may have been
       // lower during calibration. The native/user ceiling is only a candidate;
       // the measured profile and fresh resource planner still gate allocation.
@@ -287,7 +294,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (tag === undefined || !validOllamaTag(tag)) return
     const observed = await this.dependencies.inspectOllamaModel(tag, selected?.sizeBytes ?? 0)
     signal?.throwIfAborted()
-    if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== selectedId
+    if (observed === undefined || this.persistent.selectedModelId !== selectedId
       || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)) return
     registerOllamaCandidate(tag, observed)
     // Cheap fingerprint checks never execute a calibration inside a chat turn.
@@ -556,12 +563,14 @@ class RuntimeManager implements LocalModelRuntimeManager {
         signal.throwIfAborted()
         return this.dependencies.freeMemoryBytes() >= before + 256 * 1024 ** 2
       }
-      const ceiling = model.recoveryContextWindow ?? model.contextWindow
-      if (!Number.isSafeInteger(minimum) || minimum < 4096 || minimum > ceiling) return outcome('outside-context-ceiling')
+      const ceiling = model.recoveryContextWindow ?? model.nativeContextWindow
+      if (!Number.isSafeInteger(minimum) || minimum < 4096) return outcome('outside-context-ceiling')
+      if (ceiling !== undefined && minimum > ceiling) return outcome('outside-context-ceiling')
       // Interactive admission proves only the allocation this turn needs.
       // Idle calibration owns the preferred 64K+ capacity; do not reload a
       // warm runner to chase an estimated ceiling or optional preference.
-      const target = Math.min(ceiling, Math.ceil(minimum / 4096) * 4096)
+      const rounded = Math.ceil(minimum / 4096) * 4096
+      const target = ceiling === undefined ? minimum : Math.min(ceiling, rounded)
       if ((model.residentContextWindow ?? 0) >= 4096) this.coldMemoryFailures.delete(modelId)
       else {
         coldAttemptFree = this.dependencies.freeMemoryBytes()
@@ -573,12 +582,14 @@ class RuntimeManager implements LocalModelRuntimeManager {
           await this.refreshSelectedOllamaContext(signal)
           model = this.selectedModelMetadata()
           if (model?.backend !== 'ollama' || model.id !== modelId) return outcome('not-ollama')
+          const refreshedCeiling = model.recoveryContextWindow ?? model.nativeContextWindow
+          if (refreshedCeiling !== undefined && target > refreshedCeiling) return outcome('outside-context-ceiling')
           coldAttemptFree = this.dependencies.freeMemoryBytes()
         }
       }
       if (model.contextWindow >= minimum && (model.residentContextWindow ?? 0) >= minimum
         && (model.residentBytes ?? 0) > 0) return outcome('already-resident', 'confirmed')
-      if (this.dependencies.warmOllamaContext === undefined || model.nativeContextWindow === undefined) return outcome('metadata-unavailable')
+      if (this.dependencies.warmOllamaContext === undefined) return outcome('metadata-unavailable')
       let observed: OllamaDiscoveredModel | undefined
       try {
         attemptedModel = model
@@ -594,7 +605,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
           || !await reclaim(model.ollamaModel)) throw error
         await this.refreshSelectedOllamaContext(signal)
         const fresh = this.selectedModelMetadata()
-        if (fresh?.backend !== 'ollama' || fresh.id !== modelId || fresh.nativeContextWindow === undefined) throw error
+        if (fresh?.backend !== 'ollama' || fresh.id !== modelId) throw error
+        const freshCeiling = fresh.recoveryContextWindow ?? fresh.nativeContextWindow
+        if (freshCeiling !== undefined && target > freshCeiling) return outcome('outside-context-ceiling')
         if (coldAttemptFree !== undefined) coldAttemptFree = this.dependencies.freeMemoryBytes()
         if ((fresh.residentContextWindow ?? 0) >= minimum && fresh.contextWindow >= minimum
           && (fresh.residentBytes ?? 0) > 0) return outcome('already-resident', 'confirmed')
@@ -602,14 +615,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
         observed = await this.dependencies.warmOllamaContext(fresh, target, signal, minimum)
       }
       signal.throwIfAborted()
-      if (observed?.nativeContextWindow === undefined || this.persistent.selectedModelId !== modelId
+      if (observed === undefined || this.persistent.selectedModelId !== modelId
         || comparableOllamaTag(observed.tag) !== comparableOllamaTag(model.ollamaModel)
-        || (observed.residentContextWindow ?? 0) < 4096) return outcome('allocation-unverified')
+        || (observed.residentContextWindow ?? 0) < 4096 || (observed.residentBytes ?? 0) <= 0
+        || (observed.nativeContextWindow !== undefined && observed.nativeContextWindow < (observed.residentContextWindow ?? 0))) return outcome('allocation-unverified')
       // A smaller real allocation is valuable even when it cannot satisfy the
       // original request. Publish it so the adapter can refit without fiction.
       const resident = observed.residentContextWindow ?? 0
       this.coldMemoryFailures.delete(modelId)
-      registerOllamaCandidate(model.ollamaModel, resident < minimum
+      registerOllamaCandidate(model.ollamaModel, resident < minimum || observed.nativeContextWindow === undefined
         ? { ...observed, contextWindow: resident, maxTokens: Math.min(observed.maxTokens, Math.max(1, Math.floor(resident / 8))) }
         : observed)
       this.publish(this.current)
@@ -633,8 +647,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
         const fresh = await this.dependencies.inspectOllamaModel(attemptedModel.ollamaModel, attemptedModel.sizeBytes)
           .catch(() => undefined)
         signal.throwIfAborted()
-        if (this.persistent.selectedModelId === modelId && fresh?.nativeContextWindow !== undefined
-          && fresh.nativeContextWindow >= minimum
+        if (this.persistent.selectedModelId === modelId && fresh !== undefined
+          && (fresh.nativeContextWindow === undefined || fresh.nativeContextWindow >= minimum)
           && comparableOllamaTag(fresh.tag) === comparableOllamaTag(attemptedModel.ollamaModel)
           && (fresh.residentContextWindow ?? 0) >= minimum && (fresh.residentBytes ?? 0) > 0) {
           registerOllamaCandidate(attemptedModel.ollamaModel, fresh)

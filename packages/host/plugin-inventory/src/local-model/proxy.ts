@@ -617,13 +617,13 @@ async function forward(
         }
       } catch (error) {
         if (!(error instanceof NativeOllamaChatError) || error.code !== 'local_context_exceeded'
-          || error.requiredContext === undefined || nativeModel.nativeContextWindow === undefined) throw error
+          || error.requiredContext === undefined) throw error
         const required = error.requiredContext
-        const ceiling = Math.min(nativeModel.nativeContextWindow, nativeModel.recoveryContextWindow ?? nativeModel.nativeContextWindow)
+        const ceiling = nativeModel.recoveryContextWindow ?? nativeModel.nativeContextWindow
         const needsResidency = verifyNativeResidency && nativeModel.recoveryContextWindow !== undefined
           && (nativeModel.residentContextWindow ?? 0) < required
-        if (required > ceiling) {
-          const configuredCeiling = ceiling < nativeModel.nativeContextWindow
+        if (ceiling !== undefined && required > ceiling) {
+          const configuredCeiling = nativeModel.nativeContextWindow === undefined || ceiling < nativeModel.nativeContextWindow
           throw new NativeOllamaChatError(
             `Phoenix Local: el turno requiere aproximadamente ${required} tokens; el máximo ${configuredCeiling ? 'configurado' : 'nativo'} es ${ceiling}. `
             + (configuredCeiling ? 'Selecciona contexto automático si deseas permitir crecimiento según los recursos reales.'

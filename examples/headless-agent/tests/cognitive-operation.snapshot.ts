@@ -28,6 +28,7 @@ interface PersistedSession {
 }
 
 const TASK = 'Recover context from the two supplied source fragments and preserve their source IDs.'
+const LOCAL_TASK = TASK + '\n' + 'Synthetic evidence for intact context admission. '.repeat(900)
 const MODEL = 'cognitive-fixture-model'
 const COGNITIVE_TOOL = 'phoenix_cognitive_execute'
 const configPath = fileURLToPath(new URL('./fixtures/cognitive-operation.cordis.yml', import.meta.url))
@@ -126,13 +127,22 @@ function requestBody(request: IncomingMessage): Promise<JsonObject> {
 async function fakeBackend(route: CognitiveRoute): Promise<FakeBackend> {
   const requests: FakeRequest[] = []
   let workerRequests = 0
+  let localContext = 4096
   const server = createServer((request, response) => {
     void (async () => {
       const path = request.url ?? '/'
       if (request.method === 'GET' && path === '/v1/phoenix-local/metadata') {
         requests.push({ method: 'GET', path, authorization: request.headers.authorization })
         response.writeHead(200, { 'content-type': 'application/json' })
-        response.end(JSON.stringify({ selectedModelId: 'phoenix-local', contextWindow: 32768, maxTokens: 2048 }))
+        response.end(JSON.stringify({ selectedModelId: 'phoenix-local', contextWindow: localContext, maxTokens: Math.min(2048, localContext - 1) }))
+        return
+      }
+      if (request.method === 'POST' && path.startsWith('/v1/phoenix-local/metadata?required_context=')) {
+        requests.push({ method: 'POST', path, authorization: request.headers.authorization })
+        const required = Number(new URL(path, 'http://localhost').searchParams.get('required_context'))
+        localContext = Math.max(65_536, required)
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ selectedModelId: 'phoenix-local', contextWindow: localContext, maxTokens: 2048 }))
         return
       }
       if (request.method === 'GET' && path === '/v1/models') {
@@ -287,7 +297,7 @@ async function runScenario(route: CognitiveRoute): Promise<{
       binScript,
       libBinScript: binScript,
       configPath,
-      binArgs: [configPath, TASK],
+      binArgs: [configPath, route === 'phoenix-local' ? LOCAL_TASK : TASK],
       tsconfigPath,
       env: {
         DSH_COGNITIVE_PROVIDER: route,
@@ -397,7 +407,11 @@ describe('assembled HARDNESS cognitive operation snapshots', () => {
   it('runs the exact Phoenix Local text-only route through fresh in-process workers', async () => {
     const run = await runScenario('phoenix-local')
     try {
-      const chat = run.backend.requests.filter(request => request.method === 'POST')
+      const negotiation = run.backend.requests.filter(request => request.method === 'POST' && request.path.startsWith('/v1/phoenix-local/metadata?'))
+      expect(negotiation).toHaveLength(1)
+      expect(Number(new URL(negotiation[0]!.path, 'http://localhost').searchParams.get('required_context'))).toBeGreaterThan(4096)
+      const chat = run.backend.requests.filter(request => request.method === 'POST' && request.path === '/v1/chat/completions')
+      expect(JSON.stringify(chat[0]?.body)).toContain(JSON.stringify(LOCAL_TASK).slice(1, -1))
       expect(chat).toHaveLength(6)
       expect(chat.every(request => request.path === '/v1/chat/completions')).toBe(true)
       expect(chat.every(request => request.authorization === 'Bearer phoenix-local')).toBe(true)

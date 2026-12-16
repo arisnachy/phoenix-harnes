@@ -487,7 +487,7 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     }
   })
 
-  it('readmits native context overflow before inference without changing the selected model or prompt', async () => {
+  it.each([true, false])('readmits native context overflow before inference without changing the model or prompt (known native: %s)', async (knownNative) => {
     const source = 'MARKER ' + 'data '.repeat(48_000)
     const messages = [{ role: 'user', content: source }]
     const model = getLocalModel(QWEN_ID)
@@ -506,8 +506,9 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
       })()
     })
     const manager = runtimeManager(QWEN_ID, async () => `http://127.0.0.1:${port(backend)}/v1`)
-    manager.selectedModelMetadata = () => ({ ...model, ollamaModel: 'fixture:native-readmission',
-      contextWindow, nativeContextWindow: 131072, recoveryContextWindow: 131072, maxTokens: 2048,
+    const { nativeContextWindow: _native, recoveryContextWindow: _recovery, ...baseModel } = model
+    manager.selectedModelMetadata = () => ({ ...baseModel, ollamaModel: 'fixture:native-readmission',
+      contextWindow, ...(knownNative ? { nativeContextWindow: 131072, recoveryContextWindow: 131072 } : {}), maxTokens: 2048,
       residentContextWindow: contextWindow, residentBytes: 2_000_000_000 })
     manager.acquireInference = () => { leases++; return () => { leases-- } }
     const negotiate = vi.fn<NonNullable<LocalModelRuntimeManager['negotiateOllamaContext']>>(async (id, required) => {

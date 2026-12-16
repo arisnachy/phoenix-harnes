@@ -4,7 +4,7 @@ The Phoenix Local loopback proxy uses an eight-minute resettable Ollama stream i
 
 The chat model picker reads Ollama thinking controls independently of idle context calibration. The selector offers the exact named or Boolean choices confirmed for the selected model.
 
-A chat request takes priority over background context calibration. Allocation probes stop when physical memory reaches the system reserve. A small bootstrap can supply measured resident memory when the cold estimate is too conservative.
+A chat request takes priority over background context calibration. Allocation probes stop when physical memory reaches the system reserve. A small bootstrap can supply measured resident memory when the cold estimate is too conservative. If Ollama omits the native context limit, the initial 4K estimate is not a recovery ceiling: the Host plans against the complete turn's requested window, preserves the RAM reserve, and verifies the exact model's live allocation via /api/ps before accepting it. A verified allocation is not advertised as a native architecture limit.
 
 English | [中文](README.zh.md)
 

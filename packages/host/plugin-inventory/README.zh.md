@@ -6,7 +6,7 @@ Phoenix Local 在空闲时或收到手动请求后校准已连接的 Ollama 模�
 
 聊天模型选择器独立于空闲上下文校准读取 Ollama 推理选项。选择器显示已为当前模型确认的命名级别或布尔选项。
 
-聊天请求优先于后台上下文校准。物理内存达到系统保留量时，窗口分配探测停止。冷启动估算过于保守时，可先加载一个小窗口来测量驻留内存。
+聊天请求优先于后台上下文校准。物理内存达到系统保留量时，窗口分配探测停止。冷启动估算过于保守时，可先加载一个小窗口来测量驻留内存。如果 Ollama 未提供原生上下文上限，初始 4K 估算不是恢复上限：Host 按完整轮次所需窗口规划内存，保持系统内存保留量，并通过 /api/ps 验证所选模型的实际驻留窗口后才接受分配结果。实测分配量不作为原生架构上限发布。
 
 用于当前 Cordis Loader 树与 PHOENIX stable 更新生命周期的 Host 诊断服务。`PluginInventoryGateway` 注册 `pluginInventory` Remote 命名空间。`pluginInventory/list` 仍是对非 group Loader 条目的只读即时投影；`pluginInventory/updateState` 暴露经过清理的仓库本地更新器状态；`pluginInventory/restartForUpdate` 只有在受信任状态恰好为 `ready` 且带有有效的已准备 target 时才接受重启请求。
 

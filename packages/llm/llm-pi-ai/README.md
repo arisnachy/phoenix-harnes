@@ -12,6 +12,8 @@ The `image_generation` tool persists each successful Codex raster in the durable
 
 The `image_generation` tool description explicitly admits eligible, user-initiated adult-oriented artwork and nude studies instead of applying a blanket PHOENIX-level rejection. It does not override the configured raster provider's content requirements or permit sexualized minors or non-consensual intimate depictions of identifiable people.
 
+For Phoenix Local, the adapter requests recovery for the intact turn when the operational context is insufficient. It honors a reported recovery ceiling but does not substitute a fixed 64K ceiling when the Host has not reported one. The Host owns physical allocation and validation; cloud provider admission is unchanged.
+
 ## Config
 
 Configure credentials, the model catalog, and deployment-specific transport settings per provider, keyed by the provider route itself. Each profile may set a `retryPolicy`; omission uses normal mode with two retries. `apiKeyEnv` is a credential *reference* resolved per request, so no secret enters this file. Omitting it leaves the route unauthenticated, which for an installed catalog route means pi-ai's provider-native ambient discovery; a configured reference that resolves to nothing fails the request with `MISSING_CREDENTIAL` instead, because falling through would authenticate with whatever unrelated key the environment happens to hold. One credential serves every model on its route.
