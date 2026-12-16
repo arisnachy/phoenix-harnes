@@ -27,6 +27,20 @@ function dataRoot(): string {
 function privatePython(root: string): string {
   return process.platform === 'win32' ? join(root, 'python', 'python.exe') : join(root, 'python', 'bin', 'python3')
 }
+function activeControl(): string | undefined {
+  try {
+    const parent = realpathSync(join(dataRoot(), 'components', 'control'))
+    const marker: unknown = JSON.parse(readFileSync(join(parent, 'active.json'), 'utf8'))
+    if (!marker || typeof marker !== 'object' || !('version' in marker) || !('folder' in marker)) return
+    if (typeof marker.folder !== 'string' || !/^\d+\.\d+\.\d+$/u.test(marker.folder) || marker.folder !== marker.version) return
+    const path = realpathSync(join(parent, marker.folder))
+    if (relative(parent, path) !== marker.folder || !existsSync(privatePython(path)) || !existsSync(join(path, 'strata.py'))) return
+    const manifest: unknown = JSON.parse(readFileSync(join(path, 'BUNDLE.json'), 'utf8'))
+    if (!manifest || typeof manifest !== 'object' || !('version' in manifest) || !('component' in manifest)) return
+    if (manifest.component === 'strata-control' && manifest.version === marker.version) return path
+  } catch { /* The original Terminal remains usable before the first managed update. */ }
+}
+
 /** Discover the official terminal bundle, including the Windows current.txt fallback. */
 export function discoverStrata(): StrataControl {
   const explicit = process.env.PHOENIX_STRATA_SOURCE
@@ -35,6 +49,8 @@ export function discoverStrata(): StrataControl {
   const terminal = join(dataRoot(), 'terminal')
   const current = join(terminal, 'current')
   const candidates = explicit ? [explicit, join(explicit, 'terminal')] : [current]
+  const active = explicit ? undefined : activeControl()
+  if (active) candidates.unshift(active)
   if (!explicit && existsSync(join(current, 'current.txt'))) {
     try {
       const target = readFileSync(join(current, 'current.txt'), 'utf8').trim()
@@ -56,6 +72,11 @@ export function controlEnv(control: StrataControl): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, PYTHONUTF8: '1', PYTHONNOUSERSITE: '1' }
   delete env.PYTHONHOME; delete env.PYTHONPATH
   if (control.packaged) {
+    if (!env.STRATA_UPDATE_FEED && !process.env.PHOENIX_STRATA_SOURCE) {
+      const arm = process.platform === 'linux' && process.arch === 'arm64'
+      const file = arm ? 'strata-feed-linux-aarch64.json' : 'strata-feed.json'
+      env.STRATA_UPDATE_FEED = 'https://github.com/Niko1221/Strata/releases/latest/download/' + file
+    }
     Object.assign(env, { STRATA_CONTROL_INSTALL: '1', STRATA_INSTALL_DIR: control.installRoot })
   }
   return env
@@ -137,7 +158,7 @@ export function strataJobState(): StrataJob { return job }
 export function startStrataOperation(action: StrataOperation): StrataJob {
   if (!['bootstrap', 'check', 'update'].includes(action)) throw new Error('Invalid Strata operation')
   if (job.phase === 'running') return job
-  if (lifecycleHolds > 0 && action !== 'check') return {phase:'error',action,message:'Strata is preparing or serving a model; maintenance was deferred.'}
+  if (lifecycleHolds > 0 && action !== 'check') return { phase:'error',action,message:'Strata is preparing or serving a model; maintenance was deferred.' }
   job = { phase: 'running', action }
   void (async () => {
     try {
