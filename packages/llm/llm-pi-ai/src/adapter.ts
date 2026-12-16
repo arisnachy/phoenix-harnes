@@ -700,10 +700,10 @@ export class PiAiAdapter extends LlmAdapter {
           ? Math.min(estimatedMinimum, model.contextWindow) : estimatedMinimum
       if (!hostOwnsAdmission && localCompletions && !recoveredLocalContext && localModel != null
         && this.config.negotiateLocalContext !== undefined) {
-        const ceiling = localModel.recoveryContextWindow ?? 65_536
+        const ceiling = localModel.recoveryContextWindow
         // Admit the intact request, or surface a concrete capacity error.
         // A smaller projected prompt is not a valid fallback for local parity.
-        const required = workingMinimum !== undefined && workingMinimum <= ceiling
+        const required = workingMinimum !== undefined && (ceiling === undefined || workingMinimum <= ceiling)
           && (workingMinimum > model.contextWindow
             || (localModel.recoveryContextWindow !== undefined && (localModel.residentContextWindow ?? 0) < workingMinimum))
           ? workingMinimum : undefined

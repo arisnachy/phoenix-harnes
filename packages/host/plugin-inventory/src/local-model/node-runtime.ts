@@ -359,9 +359,13 @@ async function inspectOllamaModels(
       const sizeBytes = typeof entry.size === 'number' && Number.isFinite(entry.size) && entry.size > 0 ? entry.size : 0
       const coldContext = resolveAdaptiveLocalContext(nativeContextWindow, memory, sizeBytes, kvBytesPerToken)
       const cpuContext = retainResidentContext(coldContext, nativeContextWindow, resident, memory, totalmem(), kvBytesPerToken)
-      const contextWindow = admitOllamaGpuContext(
+      const admitted = admitOllamaGpuContext(
         cpuContext, nativeContextWindow, sizeBytes, memory, await gpuMemory, resident, kvBytesPerToken,
       )
+      // /api/ps proves operational capacity even if /api/show omits the
+      // architecture limit. It does not establish a native maximum.
+      const contextWindow = nativeContextWindow === undefined
+        ? Math.max(admitted, resident?.residentContextWindow ?? 0) : admitted
       return {
         tag: entry.name, sizeBytes,
         ...resident,
@@ -498,15 +502,22 @@ async function reclaimIdleOllama(selectedTag: string, signal: AbortSignal): Prom
 async function warmOllamaContext(
   model: LocalModelCatalogEntry, target: number, signal: AbortSignal, minimum = target,
 ): Promise<OllamaDiscoveredModel | undefined> {
-  if (model.backend !== 'ollama' || model.nativeContextWindow === undefined
-    || !Number.isSafeInteger(target) || target > model.nativeContextWindow
-    || target > (model.recoveryContextWindow ?? model.nativeContextWindow) || target < 4096
+  if (model.backend !== 'ollama'
+    || !Number.isSafeInteger(target) || target > (model.nativeContextWindow ?? target)
+    || target > (model.recoveryContextWindow ?? target) || target < 4096
     || !Number.isSafeInteger(minimum) || minimum < 4096 || minimum > target) return undefined
   const tag = model.ollamaModel
   const GiB = 1024 ** 3
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(60_000)])
   const reserveNow = (): number => Math.max(2 * GiB, totalmem() * 0.08)
-  const plan = async (current: LocalModelCatalogEntry): Promise<number> => {
+  // Use the requested allocation as a private planning bound when the
+  // architecture limit is unknown. Never publish it as a native capability.
+  const planningModel = (current: LocalModelCatalogEntry): LocalModelCatalogEntry => ({
+    ...current, nativeContextWindow: current.nativeContextWindow ?? target,
+  })
+  const plan = async (observed: LocalModelCatalogEntry): Promise<number> => {
+    const current = planningModel(observed)
+    if ((current.nativeContextWindow ?? 0) < minimum) return 0
     const free = freemem()
     if (free < 2 * GiB || !Number.isFinite(current.sizeBytes) || current.sizeBytes <= 0) return 0
     const reclaim = current.residentBytes !== undefined && current.residentVramBytes !== undefined
@@ -527,9 +538,10 @@ async function warmOllamaContext(
     // an optimistic cold estimate. Only measured incremental CPU growth can
     // extend its resident window until a normal hardware calibration succeeds.
     if (resident >= 4096 && mappedOllamaRunnerOptions(tag).use_mmap === true) {
-      return Math.min(target, Math.max(resident, admitMeasuredCpuGrowth(current, free, totalmem())))
+      return Math.min(target, current.nativeContextWindow ?? target, Math.max(resident, admitMeasuredCpuGrowth(current, free, totalmem())))
     }
-    const candidate = Math.min(target, Math.max(current.contextWindow, gpuCap, admitMeasuredCpuGrowth(current, free, totalmem())))
+    const candidate = Math.min(target, current.nativeContextWindow ?? target,
+      Math.max(current.contextWindow, gpuCap, admitMeasuredCpuGrowth(current, free, totalmem())))
     if (resident === 0 && candidate <= 4096 && !canBootstrapOllamaContext(current, free, totalmem())) return 0
     return candidate
   }
@@ -602,7 +614,8 @@ async function warmOllamaContext(
     deadline.throwIfAborted()
     const observed = await inspectSelectedOllamaModel(tag, model.sizeBytes)
     deadline.throwIfAborted()
-    if (observed?.nativeContextWindow === undefined
+    if (observed === undefined
+      || (observed.nativeContextWindow !== undefined && observed.nativeContextWindow < context)
       || comparableOllamaTag(observed.tag) !== comparableOllamaTag(tag)
       || (observed.residentContextWindow ?? 0) < context) {
       throw new LocalModelRuntimeFault('context-recovery-residency', 'Ollama no confirmó la ventana solicitada: ' + String(context))
@@ -626,13 +639,13 @@ async function warmOllamaContext(
   }
   let admitted = await plan(model)
   let bootstrapObserved: OllamaDiscoveredModel | undefined
-  if (admitted < minimum && canBootstrapOllamaContext(model, freemem(), totalmem())) {
+  if (admitted < minimum && canBootstrapOllamaContext(planningModel(model), freemem(), totalmem())) {
     // Cold estimates may double-charge startup overhead. Verify a small
     // allocation first, then re-plan from actual resident memory and fresh RAM.
     // This is request recovery, not a repeated model benchmark.
     // Do not evict or resize another externally owned running model.
     await assertEmptyResidency()
-    if (!canBootstrapOllamaContext(model, freemem(), totalmem())) {
+    if (!canBootstrapOllamaContext(planningModel(model), freemem(), totalmem())) {
       throw new LocalModelRuntimeFault('context-recovery-bootstrap-memory', 'La memoria disponible cambió antes de la carga inicial.')
     }
     const base = await loadVerified(4096)
@@ -650,10 +663,10 @@ async function warmOllamaContext(
     // Never treat pagefile capacity as VRAM or force allocation by lowering
     // the OS reserve. The daemon remains responsible for device placement.
     const commit = await windowsCommitHeadroom(deadline)
-    if (commit !== undefined && canTryMappedOllamaBootstrap(model, freemem(), totalmem(), commit)) {
+    if (commit !== undefined && canTryMappedOllamaBootstrap(planningModel(model), freemem(), totalmem(), commit)) {
       await assertEmptyResidency()
       const freshCommit = await windowsCommitHeadroom(deadline)
-      if (freshCommit !== undefined && canTryMappedOllamaBootstrap(model, freemem(), totalmem(), freshCommit)) {
+      if (freshCommit !== undefined && canTryMappedOllamaBootstrap(planningModel(model), freemem(), totalmem(), freshCommit)) {
         const mapped = await loadVerified(4096, true)
         if (mapped !== undefined) {
           const resident = mapped.residentContextWindow ?? 4096
@@ -670,7 +683,7 @@ async function warmOllamaContext(
     if (bootstrapObserved !== undefined) return bootstrapObserved
     const free = freemem()
     const total = totalmem()
-    const bootstrap = canBootstrapOllamaContext(model, free, total)
+    const bootstrap = canBootstrapOllamaContext(planningModel(model), free, total)
     const reserve = Math.max(2 * GiB, total * 0.08, free * 0.25)
     const cold = model.residentContextWindow === undefined && model.residentBytes === undefined
     const bootstrapRequiredBytes = ollamaBootstrapRequiredBytes(model, free, total)
@@ -693,7 +706,8 @@ async function warmOllamaContext(
       || (error instanceof LocalModelRuntimeFault && error.code === 'context-recovery-memory-pressure')) throw error
     const current = await inspectSelectedOllamaModel(tag, model.sizeBytes)
     deadline.throwIfAborted()
-    if (current?.nativeContextWindow === undefined || comparableOllamaTag(current.tag) !== comparableOllamaTag(tag)) throw error
+    if (current === undefined || comparableOllamaTag(current.tag) !== comparableOllamaTag(tag)
+      || (current.nativeContextWindow !== undefined && current.nativeContextWindow < minimum)) throw error
     if ((current.residentContextWindow ?? 0) >= minimum) observed = current
     else if (admitted > minimum && await plan({ ...model, ...current }) >= minimum) observed = await loadVerified(minimum)
     else if ((current.residentContextWindow ?? 0) >= 4096) return current

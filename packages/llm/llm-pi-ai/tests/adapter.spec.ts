@@ -13,7 +13,7 @@ import LlmRuntime, { createUserMessage, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, 
 import * as LlmPiAi from '@phoenix-ai/dsh-llm-pi-ai'
 import { PiAiAdapter } from '@phoenix-ai/dsh-llm-pi-ai'
 import { channel } from 'node:diagnostics_channel'
-import { observeLocalProgress } from '../src/adapter.ts'
+import { observeLocalProgress, type PiAiAdapterOptions } from '../src/adapter.ts'
 import { idleWatchdog, MAX_TIMER_DELAY_MS } from '@phoenix-ai/dsh-timeout'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import {
@@ -245,6 +245,31 @@ describe('PiAiAdapter provider routing', () => {
     expect(server.paths).toEqual(['/chat/completions'])
     expect(server.headers[0]?.['x-phoenix-local-model-id']).toBe('qwen-2b')
     expect(JSON.stringify(server.requests[0])).toContain('tool_search')
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'hello' } }))
+  }, 20_000)
+
+  it('negotiates requests above 64K when no native recovery ceiling has been reported', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const initial = { selectedModelId: 'ollama:unknown-native', contextWindow: 4096, maxTokens: 512 }
+    const negotiate = vi.fn<NonNullable<PiAiAdapterOptions['negotiateLocalContext']>>(async () => ({ ...initial, contextWindow: 262144, maxTokens: 2048 }))
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ 'phoenix-local': {
+        api: 'openai-completions', baseURL: server.url,
+        headers: { Authorization: 'Bearer phoenix-local' },
+        compat: { maxTokensField: 'max_tokens', supportsStore: false },
+        models: [{ id: 'phoenix-local', contextWindow: 4096, maxTokens: 256 }],
+      } }),
+      resolveApiKey: () => Promise.resolve(undefined), resolveLocalModel: async () => initial,
+      negotiateLocalContext: negotiate, auth: memoryAuth(),
+    })
+    const system = 'Preserve the complete authorized agent policy. '.repeat(6500)
+    const current = createUserMessage({ content: [{ type: 'text', text: 'Hola' }], source: { kind: 'user' } })
+    const request = markAgentLoopRequest({ provider: 'phoenix-local', model: 'phoenix-local', system, messages: [current] })
+    const chunks = []
+    for await (const chunk of adapter.stream(request)) chunks.push(chunk)
+    expect(negotiate).toHaveBeenCalledTimes(1)
+    expect(negotiate.mock.calls[0]?.[2]).toBeGreaterThan(65_536)
+    expect(JSON.stringify(server.requests[0])).toContain(system)
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'hello' } }))
   }, 20_000)
 
