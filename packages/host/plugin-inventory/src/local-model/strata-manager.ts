@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { freemem, homedir, tmpdir, totalmem } from 'node:os'
 import { isAbsolute, join, relative, sep } from 'node:path'
 
 const release = 'https://github.com/Niko1221/Strata/releases/download/v0.2.23'
@@ -76,6 +76,11 @@ export function controlEnv(control: StrataControl): NodeJS.ProcessEnv {
       const arm = process.platform === 'linux' && process.arch === 'arm64'
       const file = arm ? 'strata-feed-linux-aarch64.json' : 'strata-feed.json'
       env.STRATA_UPDATE_FEED = 'https://github.com/Niko1221/Strata/releases/latest/download/' + file
+    }
+    // Leave working space for the browser and OS on smaller Windows hosts. Explicit settings win.
+    if (process.platform === 'win32' && !env.STRATA_Q4S_PCIE_TIER_MIB && totalmem() <= 40 * 1024 ** 3) {
+      const budgetMiB = Math.floor(Math.min(totalmem() / 16, freemem() / 10) / 1024 ** 2)
+      env.STRATA_Q4S_PCIE_TIER_MIB = String(Math.max(1, budgetMiB))
     }
     Object.assign(env, { STRATA_CONTROL_INSTALL: '1', STRATA_INSTALL_DIR: control.installRoot })
   }

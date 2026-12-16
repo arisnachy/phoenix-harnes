@@ -1104,7 +1104,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
         const port = await this.dependencies.allocatePort()
         const started = await startInstalledStrata(model,port)
         this.server = started
-        this.publish({ ...this.current,phase:'running',port,baseUrl:started.baseUrl,strataActive:true,...(started.pid === undefined ? {} : { pid:started.pid }) })
+        this.publish({ ...this.current,phase:'running',port:Number(new URL(started.baseUrl).port),baseUrl:started.baseUrl,strataActive:true,...(started.pid === undefined ? {} : { pid:started.pid }) })
         return this.snapshot()
       } catch (error) {
         const e = fault(error,'strata-start-failed','Strata no pudo iniciar el modelo exacto; revisa su compatibilidad y diagnóstico.')
@@ -1247,7 +1247,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
         })
         this.server = handle
         await this.dependencies.probeHealth(base, HEALTH_TIMEOUT_MS)
-        if (candidate.executable === staged && await this.dependencies.probeStagedRuntime?.(base, modelPath, model.contextWindow) !== true) {
+        if (candidate.executable === staged
+          && await this.dependencies.probeStagedRuntime?.(base, modelPath, model.contextWindow) !== true) {
           throw new LocalModelRuntimeFault('candidate-validation-failed', 'El runtime candidato no superó la prueba funcional.')
         }
         if (this.server !== handle) throw new LocalModelRuntimeFault('runtime-exited', 'El servidor local terminó antes de estar listo.')
@@ -1375,7 +1376,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   acquireInference(modelId: string): () => void {
-    if (this.selectionInProgress || this.contextCalibrationController !== undefined || (this.installJob !== undefined && !this.backgroundOllamaInstall)
+    if (this.selectionInProgress || this.contextCalibrationController !== undefined
+      || (this.installJob !== undefined && !this.backgroundOllamaInstall)
       || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está cambiando. Reintenta la solicitud.')
     }

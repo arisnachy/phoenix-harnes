@@ -292,6 +292,7 @@ async function forward(
         })
         return
       }
+      if (hearthRuntime.selectedModelId.startsWith('strata:') && !hearthModel) await manager.refreshCatalog()
       let contextNegotiation: LocalContextNegotiation | void = undefined
       if (request.method === 'POST') {
         const required = Number(new URL(incomingPath, 'http://127.0.0.1').searchParams.get('required_context'))
