@@ -118,6 +118,7 @@ export interface LocalModelRuntimeManager {
   ensureRunning(): Promise<string>
   /** Hold a lease until the proxy finishes forwarding a request. */
   acquireInference?(modelId: string): () => void
+  acquireInteractiveInference?(modelId: string, signal: AbortSignal): Promise<() => void>
   /** Yield an idle benchmark to an incoming inference request. */
   interruptAutomaticCalibration?(signal: AbortSignal): Promise<void>
   stop(): Promise<LocalModelRuntimeSnapshot>
@@ -193,6 +194,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private installJob: Promise<void> | undefined
   private backgroundOllamaInstall = false
   private selectionInProgress = false
+  private selectionSettled: Promise<void> | undefined
   private removalInProgress = false
   private selectedRemoval = false
   private lastOllamaCatalogRead = 0
@@ -542,7 +544,28 @@ class RuntimeManager implements LocalModelRuntimeManager {
       await this.refreshSelectedOllamaContext(signal)
       signal.throwIfAborted()
       let model = this.selectedModelMetadata()
-      if (model?.backend !== 'ollama' || model.id !== modelId) return outcome('not-ollama')
+      // The dynamic catalog can still be at its 4K fallback before Ollama
+      // starts. Verify the exact linked local artifact before treating that
+      // estimate as a ceiling. The probe does not load or download weights.
+      const tag = model?.backend === 'ollama' ? model.ollamaModel
+        : model === undefined && modelId.startsWith('ollama:') ? modelId.slice('ollama:'.length) : undefined
+      if (tag !== undefined && validOllamaTag(tag) && model?.nativeContextWindow === undefined
+        && Number.isSafeInteger(minimum) && minimum > (model?.contextWindow ?? 4096)
+        && this.dependencies.inspectOllamaModel !== undefined) {
+        try {
+          await this.dependencies.probeOllamaModel(tag)
+        } catch {
+          signal.throwIfAborted()
+          return outcome('metadata-unavailable', 'blocked', 'Could not verify the context of the installed Ollama model.')
+        }
+        signal.throwIfAborted()
+        await this.refreshSelectedOllamaContext(signal)
+        model = this.selectedModelMetadata()
+      }
+      if (model?.backend !== 'ollama' || model.id !== modelId) {
+        return outcome(tag === undefined ? 'not-ollama' : 'metadata-unavailable')
+      }
+      if (model.nativeContextWindow === undefined && minimum > model.contextWindow) return outcome('metadata-unavailable')
       let reclamationAttempted = false
       const reclaim = async (tag: string): Promise<boolean> => {
         if (reclamationAttempted || this.dependencies.reclaimIdleOllama === undefined) return false
@@ -1394,6 +1417,29 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
   }
 
+  /** Wait for the active selection before taking an interactive lease.
+   * @param modelId - Model pinned when the request was accepted.
+   * @param signal - Caller cancellation.
+   * @returns The inference lease release function.
+   */
+  async acquireInteractiveInference(modelId: string, signal: AbortSignal): Promise<() => void> {
+    signal.throwIfAborted()
+    const selection = this.selectionSettled
+    if (selection !== undefined) {
+      const cancelled = Promise.withResolvers<never>()
+      const onAbort = (): void => { cancelled.reject(signal.reason) }
+      signal.addEventListener('abort', onAbort, { once: true })
+      try {
+        if (signal.aborted) onAbort()
+        await Promise.race([selection, cancelled.promise])
+      } finally {
+        signal.removeEventListener('abort', onAbort)
+      }
+    }
+    signal.throwIfAborted()
+    return this.acquireInference(modelId)
+  }
+
   acquireInference(modelId: string): () => void {
     if (this.selectionInProgress || this.contextCalibrationController !== undefined
       || (this.installJob !== undefined && !this.backgroundOllamaInstall)
@@ -1516,6 +1562,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
     // An automatic benchmark is subordinate to interactive model selection.
     // Hold the selection fence until benchmark cleanup and the switch settle;
     // never clear the real calibration exclusion while its runner is active.
+    const settled = Promise.withResolvers<void>()
+    this.selectionSettled = settled.promise
     this.selectionInProgress = true
     try {
       if (this.automaticCalibrationDone !== undefined) {
@@ -1524,6 +1572,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
       return await this.selectDefaultModel(modelId, installedOnly)
     } finally {
       this.selectionInProgress = false
+      this.selectionSettled = undefined
+      settled.resolve()
     }
   }
 
