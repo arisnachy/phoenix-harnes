@@ -16,7 +16,7 @@ it('leaves native remaining space to each Strata tokenizer while preserving expl
   const model = { backend: 'strata' as const, strataId: 'other', strataModelName: 'other', id: 'strata:other',
     contextWindow: 32768, maxTokens: 32767, displayName: 'Other', recommended: false, sizeBytes: 1, estimatedRamBytes: 1 }
   const body = new TextEncoder().encode(JSON.stringify({ max_tokens: 8192, messages: [] }))
-  const wire = (adaptive: boolean) => JSON.parse(new TextDecoder().decode(rewriteOllamaOpenAiBody('/chat/completions', body, model, false, adaptive)))
+  const wire = (adaptive: boolean) => JSON.parse(new TextDecoder().decode(rewriteOllamaOpenAiBody('/chat/completions', body, model, false, adaptive))) as { max_tokens?: number }
   expect(wire(true)).toEqual({ model: 'other', messages: [] })
   expect(wire(false).max_tokens).toBe(8192)
 })
