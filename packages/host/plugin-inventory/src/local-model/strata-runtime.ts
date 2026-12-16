@@ -2,7 +2,7 @@
 import { freemem } from 'node:os'
 import { readFile, writeFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { callStrataTool, invalidateStrataLibrary } from './strata-library.ts'
 import { discoverStrata, ensureStrataControl, holdStrataLifecycle, waitForStrataMaintenance } from './strata-manager.ts'
 import type { LocalModelCatalogEntry } from './types.js'
@@ -15,15 +15,36 @@ const idOk = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9]
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
 const supported = (v: unknown): boolean => v === 'fits' || v === 'may run slower'
 
+// An opted-in local build must have a matching verification receipt, even
+// after restarts. Never infer equivalence from family names or quantization.
+async function verifiedLocalBuilds(status: unknown): Promise<ReadonlySet<string>> {
+  const verified = new Set<string>()
+  for (const cfg of rows(obj(obj(status).installed).models)) {
+    const id = cfg.model
+    if (!idOk(id) || !id.startsWith('phoenix-') || cfg.model_name !== id || cfg.ready !== true) continue
+    try {
+      const root = discoverStrata().installRoot
+      const file = 'strata-' + id + '.json'
+      const receipt = obj(JSON.parse(await readFile(join(root, '.strata-mcp', id + '.verified.json'), 'utf8')))
+      if (receipt.model !== id || receipt.context !== cfg.context || receipt.generated !== true) continue
+      const hash = createHash('sha256').update(await readFile(join(root, file))).digest('hex')
+      if (hash === receipt.sha256) verified.add(id)
+    } catch { /* Missing or stale receipts do not affect ordinary models. */ }
+  }
+  return verified
+}
+
 /**
  * Both official catalog and actual installed configuration must agree.
  * @param catalog - Catalog response describing model families, variants, and fit.
  * @param status - Runtime status with installed model configuration.
+ * @param verified - Exact locally tested configurations outside the public catalog.
  * @returns Installed, ready loopback variants whose catalog and configuration agree.
  */
-export function parseInstalledStrata(catalog: unknown, status: unknown): StrataEntry[] {
+export function parseInstalledStrata(catalog: unknown, status: unknown, verified: ReadonlySet<string> = new Set()): StrataEntry[] {
   const installed = rows(obj(obj(status).installed).models)
   const result: StrataEntry[] = []
+  const known = new Set(rows(obj(catalog).families).flatMap(family => rows(family.sizes).map(row => row.id)))
   for (const family of rows(obj(catalog).families)) {
     for (const row of rows(family.sizes)) {
       if (!idOk(row.id) || row.installed !== true || !supported(row.on_this_pc)) continue
@@ -38,6 +59,17 @@ export function parseInstalledStrata(catalog: unknown, status: unknown): StrataE
         sizeBytes, estimatedRamBytes, contextWindow:cfg.context,
         maxTokens:cfg.context - 1, recommended:false })
     }
+  }
+  for (const cfg of installed) {
+    const id = cfg.model
+    if (!idOk(id) || !id.startsWith('phoenix-') || known.has(id) || !verified.has(id)
+      || cfg.model_name !== id || cfg.config !== 'strata-' + id + '.json' || cfg.ready !== true
+      || cfg.parts_missing !== 0 || cfg.host !== '127.0.0.1' || cfg.api_key_set !== false
+      || !positive(cfg.context) || cfg.context < 1024 || !positive(cfg.disk_bytes)) continue
+    known.add(id)
+    result.push({ id:'strata:' + id, backend:'strata', strataId:id, strataModelName:id,
+      displayName:'Strata · ' + id.slice(8).replaceAll('-', ' '), sizeBytes:cfg.disk_bytes,
+      estimatedRamBytes:cfg.disk_bytes, contextWindow:cfg.context, maxTokens:cfg.context - 1, recommended:false })
   }
   return result
 }
@@ -59,7 +91,7 @@ export async function listInstalledStrataModels(fresh = false): Promise<StrataEn
         callStrataTool('strata_models', {}),
         callStrataTool('strata_status', { hardware:false }),
       ])
-      const entries = parseInstalledStrata(catalog, status)
+      const entries = parseInstalledStrata(catalog, status, await verifiedLocalBuilds(status))
       cache = { at:Date.now(), entries }
       return entries
     } catch { cache = undefined; return [] }
@@ -326,7 +358,7 @@ export async function startInstalledStrata(
       callStrataTool('strata_status', { hardware:false }),
     ])
     const status = obj(current)
-    const fresh = parseInstalledStrata(catalog, status).find(x => x.id === model.id)
+    const fresh = parseInstalledStrata(catalog, status, await verifiedLocalBuilds(status)).find(x => x.id === model.id)
     if (!fresh || fresh.contextWindow !== model.contextWindow || fresh.strataModelName !== model.strataModelName) {
       throw new Error('Strata compatibility or context changed; select the model again')
     }
