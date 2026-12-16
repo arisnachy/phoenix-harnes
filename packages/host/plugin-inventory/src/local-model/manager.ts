@@ -1,3 +1,4 @@
+import { prismFiles, prismModel } from './prism-runtime.ts'
 import path from 'node:path'
 import { synchronizeStrataCatalog } from './catalog.js'
 import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact } from './strata-runtime.ts'
@@ -238,6 +239,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
   selectedModelMetadata(): LocalModelCatalogEntry | undefined {
     const model = getLocalModel(this.persistent.selectedModelId)
     if (model?.backend === 'ollama') {
+      const compatible = prismModel(model)
+      if (compatible) return compatible
       const active = this.activeCalibration
       const profile = active?.modelId === model.id ? this.persistent.contextCalibrations?.[model.id] : undefined
       const measured = profile?.key === active?.key && profile !== undefined
@@ -316,6 +319,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       || this.contextCalibrationController !== undefined || this.inferenceCount > 0
       || this.installJob !== undefined || this.startJob !== undefined || this.ensureRunningPromise !== undefined
       || this.removalInProgress || this.strataInstallPromise !== undefined) return
+    if (prismFiles(this.persistent.selectedModelId)) return
     this.calibrationScanRunning = true
     try {
       await this.refreshCatalog()
@@ -1112,8 +1116,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
         throw e
       }
     }
-    const { executablePath } = this.runtimePaths()
-    const modelPath = this.modelPath(model.id)
+    const prism = prismFiles(model.id)
+    const executablePath = prism?.executable ?? this.runtimePaths().executablePath
+    const modelPath = prism?.model ?? this.modelPath(model.id)
     if (!await this.dependencies.pathExists(executablePath) || !await this.dependencies.pathExists(modelPath)) {
       throw new LocalModelRuntimeFault('installation-incomplete', 'La instalación de Phoenix Local está incompleta. Vuelve a instalarla desde Settings.')
     }
@@ -1121,7 +1126,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
     // than the catalog estimate for the full model; use the existing conservative
     // managed planner's weight and KV assumptions, not virtual memory as RAM.
     const legacyRequired = model.estimatedRamBytes + MEMORY_HEADROOM_BYTES
-    const plannedRequired = managedRequiredMemory(model.sizeBytes, model.contextWindow, model.id)
+    // Verified PQ2_0 geometry: 16 full layers x 4 KV heads x 256 x K/V at Q8_0
+    // needs 34 KiB/token. Reserve 64 KiB plus recurrent and compute buffers.
+    const plannedRequired = prism
+      ? managedRequiredMemory(model.sizeBytes, 0) + 1024 ** 3 + model.contextWindow * 65536
+      : managedRequiredMemory(model.sizeBytes, model.contextWindow, model.id)
     const required = this.dependencies.resolveManagedContext !== undefined && model.sizeBytes > 0
       ? plannedRequired : legacyRequired
     const memoryFault = (free: number): LocalModelRuntimeFault => new LocalModelRuntimeFault(
@@ -1144,6 +1153,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       ? { generation: learnedThreads, prefill: learnedThreads } : defaultCpu
     const args = [
       '--model', modelPath,
+      ...(prism ? ['--mmproj', prism.vision, '--flash-attn', 'on', '--reasoning', this.persistent.thinking ? 'on' : 'off'] : []),
       '--host', '127.0.0.1',
       '--port', String(port),
       '--ctx-size', String(model.contextWindow),
@@ -1162,8 +1172,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
       '--cache-type-v', 'q8_0',
       '--cache-prompt',
     ]
-    let accelerated: string | undefined
-    if (Date.now() >= this.accelerationRetryAt && this.dependencies.prepareAcceleratedRuntime !== undefined) {
+    let accelerated: string | undefined = prism?.executable
+    if (!prism && Date.now() >= this.accelerationRetryAt && this.dependencies.prepareAcceleratedRuntime !== undefined) {
       try { accelerated = await this.dependencies.prepareAcceleratedRuntime() } catch { accelerated = undefined }
       if (accelerated === undefined) this.accelerationRetryAt = Date.now() + 600000
     }
@@ -1188,7 +1198,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
     // Prefer a verified DFlash pair automatically; retry ordinary inference if startup fails.
     let draft: string | undefined
-    const roomForSpeculation = this.dependencies.freeMemoryBytes() >= required + MEMORY_HEADROOM_BYTES
+    const roomForSpeculation = !prism && this.dependencies.freeMemoryBytes() >= required + MEMORY_HEADROOM_BYTES
     if (roomForSpeculation) {
       try { draft = await this.dependencies.prepareDflashDraft?.(model.id) } catch { draft = undefined }
     }
@@ -1198,7 +1208,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       ? candidates.flatMap(candidate => [
         { ...candidate, flags: [...candidate.flags, ...speculativeFlags] }, candidate,
       ]) : candidates
-    const learned = await this.dependencies.resolveLearnedAdapter?.(model.id, modelPath).catch(() => undefined)
+    const learned = prism ? undefined : await this.dependencies.resolveLearnedAdapter?.(model.id, modelPath).catch(() => undefined)
     // LoRA and speculative decoding are not assumed interoperable. Try the
     // evaluated candidate without speculation, then the unmodified base.
     const launchCandidates = learned === undefined ? ordinaryCandidates : [
@@ -1207,7 +1217,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     ]
     // Existing accelerated/speculative/learned candidates retain their priority.
     // A staged CPU candidate is opt-in and only precedes the ordinary pinned CPU fallback.
-    const staged = this.dependencies.probeStagedRuntime === undefined ? undefined
+    const staged = prism || this.dependencies.probeStagedRuntime === undefined ? undefined
       : await this.dependencies.prepareStagedCpuRuntime?.().catch(() => undefined)
     const stagedKey = staged === undefined ? undefined : JSON.stringify([staged, model.id, model.contextWindow])
     if (staged !== undefined && stagedKey !== undefined && !this.rejectedStagedRuntimes.has(stagedKey)) {

@@ -292,7 +292,7 @@ async function forward(
         })
         return
       }
-      if (hearthRuntime.selectedModelId.startsWith('strata:') && !hearthModel) await manager.refreshCatalog()
+      if (!hearthModel && /^(?:strata|ollama):/u.test(hearthRuntime.selectedModelId)) await manager.refreshCatalog()
       let contextNegotiation: LocalContextNegotiation | void = undefined
       if (request.method === 'POST') {
         const required = Number(new URL(incomingPath, 'http://127.0.0.1').searchParams.get('required_context'))
@@ -335,7 +335,8 @@ async function forward(
         virtualHistorySupported: selected.backend === 'ollama' && options.virtualCheckpointRoot !== undefined,
         // Ollama's legacy reply budget is a planning reserve, not a model capability.
         maxTokens: selected.backend === 'ollama' ? Math.max(1, offeredContext - 1) : selected.maxTokens,
-        ...(selected.backend === 'ollama' ? { outputPlanningTokens: selected.maxTokens } : {}),
+        ...(selected.backend === 'ollama' ? { outputPlanningTokens: selected.maxTokens }
+          : selected.backend === 'llama-server' ? { outputPlanningTokens: Math.min(4096, selected.maxTokens) } : {}),
         ...(selected.localToolCapacity === undefined ? {} : { localToolCapacity: selected.localToolCapacity }),
         ...(selected.backend === 'ollama' ? {
           promptTokensPerChar: nativePromptTokensPerChar(selected.ollamaModel),
