@@ -70,3 +70,17 @@ describe('Strata local measurements',()=>{
     expect(result).not.toHaveProperty('benchmark.summary')
   })
 })
+
+it('accepts only verified private builds and never overrides a public fit denial', () => {
+  const id = 'phoenix-test'
+  const entry = { ...config, model:id, model_name:id, config:'strata-phoenix-test.json', parts_missing:0 }
+  const status = { installed:{ models:[entry] } }
+  const verified = new Set([id])
+  expect(parseInstalledStrata(catalog, status)).toEqual([])
+  expect(parseInstalledStrata(catalog, status, verified)[0]?.id).toBe('strata:phoenix-test')
+  for (const patch of [{ parts_missing:1 }, { ready:false }, { host:'0.0.0.0' }, { api_key_set:true }, { model_name:'other' }]) {
+    expect(parseInstalledStrata(catalog, { installed:{ models:[{ ...entry, ...patch }] } }, verified)).toEqual([])
+  }
+  const denied = { families:[{ sizes:[{ id, installed:true, on_this_pc:'does not fit' }] }] }
+  expect(parseInstalledStrata(denied, status, verified)).toEqual([])
+})
