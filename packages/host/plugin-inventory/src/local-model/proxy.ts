@@ -549,7 +549,9 @@ async function forward(
         jsonResponse(response, 409, { error: { type: 'hearth_unavailable_for_request' } })
         return
       }
-      releaseInference = manager.acquireInference?.(selected.id)
+      releaseInference = manager.acquireInteractiveInference === undefined
+        ? manager.acquireInference?.(selected.id)
+        : await manager.acquireInteractiveInference(selected.id, hearthSignal)
       const inactive = new AbortController()
       const timer = setTimeout(() => { inactive.abort(new DOMException('Hearth idle', 'TimeoutError')) }, LOCAL_REQUEST_MAX_MS)
       timer.unref()
@@ -653,7 +655,10 @@ async function forward(
         buildNative(nativeModel, preflightThinking)
       }
     }
-    releaseInference = manager.acquireInference?.(runtime.selectedModelId)
+    releaseInference = admission === undefined || request.headers[COGNITIVE_PREWARM_HEADER] === '1'
+      || manager.acquireInteractiveInference === undefined
+      ? manager.acquireInference?.(runtime.selectedModelId)
+      : await manager.acquireInteractiveInference(runtime.selectedModelId, clientClosed.signal)
     const backendBaseUrl = await manager.ensureRunning()
     if (response.destroyed) return
     // Starting a managed backend can await a download/process health check.
