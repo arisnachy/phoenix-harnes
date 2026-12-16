@@ -451,7 +451,7 @@ describe('LocalModelRuntimeManager', () => {
     const { dependencies, readState } = harness({ selectedModelId: id, installedModelIds: [id, target] })
     dependencies.contextCalibrationKey = async () => 'b'.repeat(64)
     const entered = Promise.withResolvers<AbortSignal>()
-    const cleanup = Promise.withResolvers<void>()
+    const cleanup = Promise.withResolvers<undefined>()
     dependencies.calibrateOllamaContext = async (_model, _key, signal) => {
       entered.resolve(signal)
       await cleanup.promise
@@ -462,19 +462,29 @@ describe('LocalModelRuntimeManager', () => {
     try {
       const benchmark = await entered.promise
       const selection = manager.setDefaultModel(target, true)
+      const controller = new AbortController()
+      const cancelled = manager.interruptAutomaticCalibration?.(controller.signal)
+      controller.abort()
+      await expect(cancelled).rejects.toMatchObject({ name:'AbortError' })
+      const ready = vi.fn()
+      const waiting = manager.interruptAutomaticCalibration?.(new AbortController().signal).then(ready)
+      await Promise.resolve()
+      expect(ready).not.toHaveBeenCalled()
       expect(benchmark.aborted).toBe(true)
       expect(manager.snapshot().selectedModelId).toBe(id)
       expect(() => manager.acquireInference?.(id)).toThrow()
       await expect(manager.setDefaultModel(id, true)).rejects.toThrow('Se está seleccionando otro modelo local.')
-      cleanup.resolve()
+      cleanup.resolve(undefined)
       expect((await selection).selectedModelId).toBe(target)
+      await waiting
+      expect(ready).toHaveBeenCalledOnce()
       expect(readState().selectedModelId).toBe(target)
       expect(manager.snapshot().calibratingContext).toBe(false)
       expect(dependencies.downloadArtifact).not.toHaveBeenCalled()
       const release = manager.acquireInference?.(target)
       release?.()
     } finally {
-      cleanup.resolve()
+      cleanup.resolve(undefined)
       await calibration
       await manager.dispose()
     }
@@ -508,7 +518,7 @@ describe('LocalModelRuntimeManager', () => {
     const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
     dependencies.contextCalibrationKey = async () => 'b'.repeat(64)
     const entered = Promise.withResolvers<AbortSignal>()
-    const cleanup = Promise.withResolvers<void>()
+    const cleanup = Promise.withResolvers<undefined>()
     dependencies.calibrateOllamaContext = async (_model, _key, signal) => {
       entered.resolve(signal)
       await cleanup.promise
@@ -524,12 +534,12 @@ describe('LocalModelRuntimeManager', () => {
       caller.abort(new Error('interactive request cancelled'))
       await expect(wait).rejects.toThrow('interactive request cancelled')
       expect(() => manager.acquireInference?.(id)).toThrow()
-      cleanup.resolve()
+      cleanup.resolve(undefined)
       await calibration
       const release = manager.acquireInference?.(id)
       release?.()
     } finally {
-      cleanup.resolve()
+      cleanup.resolve(undefined)
       await calibration
       await manager.dispose()
     }
@@ -962,7 +972,7 @@ describe('LocalModelRuntimeManager', () => {
     }
   })
 
-  it('reclaims idle runner memory and retries the same cold model once', async () => {
+  it('regression: reclaims idle runner memory and retries the same cold model once', async () => {
     const tag = 'fixture:auto-memory-recovery'
     const id = 'ollama:' + tag
     const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
@@ -993,7 +1003,7 @@ describe('LocalModelRuntimeManager', () => {
     }
   })
 
-  it('does not retry a cold load when reclamation frees no measured RAM', async () => {
+  it('regression: does not retry a cold load when reclamation frees no measured RAM', async () => {
     const tag = 'fixture:auto-memory-no-headroom'
     const id = 'ollama:' + tag
     const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })

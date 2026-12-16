@@ -193,6 +193,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private installJob: Promise<void> | undefined
   private backgroundOllamaInstall = false
   private selectionInProgress = false
+  private selectionDone?: Promise<void> | undefined
   private removalInProgress = false
   private selectedRemoval = false
   private lastOllamaCatalogRead = 0
@@ -1371,6 +1372,20 @@ class RuntimeManager implements LocalModelRuntimeManager {
    * @param signal - Caller cancellation.
    */
   async interruptAutomaticCalibration(signal: AbortSignal): Promise<void> {
+    // The selector publishes the new identity before its runner has settled.
+    // Wait outside the lease. The proxy rechecks identity after this barrier.
+    while (this.selectionDone) {
+      signal.throwIfAborted()
+      const cancelled = Promise.withResolvers<never>()
+      const abort = (): void => { cancelled.reject(signal.reason) }
+      signal.addEventListener('abort', abort, { once:true })
+      try { await Promise.race([this.selectionDone, cancelled.promise]) }
+      finally { signal.removeEventListener('abort', abort) }
+    }
+    await this.cancelIdleCalibration(signal)
+  }
+
+  private async cancelIdleCalibration(signal: AbortSignal): Promise<void> {
     signal.throwIfAborted()
     // Interactive admission has started even if the inference lease is not
     // acquired yet. Fence background calibration through startup and recovery.
@@ -1516,14 +1531,18 @@ class RuntimeManager implements LocalModelRuntimeManager {
     // An automatic benchmark is subordinate to interactive model selection.
     // Hold the selection fence until benchmark cleanup and the switch settle;
     // never clear the real calibration exclusion while its runner is active.
+    const settled = Promise.withResolvers<void>()
+    this.selectionDone = settled.promise
     this.selectionInProgress = true
     try {
       if (this.automaticCalibrationDone !== undefined) {
-        await this.interruptAutomaticCalibration(new AbortController().signal)
+        await this.cancelIdleCalibration(new AbortController().signal)
       }
       return await this.selectDefaultModel(modelId, installedOnly)
     } finally {
       this.selectionInProgress = false
+      this.selectionDone = undefined
+      settled.resolve()
     }
   }
 
