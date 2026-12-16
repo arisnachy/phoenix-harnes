@@ -30,11 +30,13 @@ function privatePython(root: string): string {
 function activeControl(): string | undefined {
   try {
     const parent = realpathSync(join(dataRoot(), 'components', 'control'))
-    const marker = JSON.parse(readFileSync(join(parent, 'active.json'), 'utf8'))
+    const marker: unknown = JSON.parse(readFileSync(join(parent, 'active.json'), 'utf8'))
+    if (!marker || typeof marker !== 'object' || !('version' in marker) || !('folder' in marker)) return
     if (typeof marker.folder !== 'string' || !/^\d+\.\d+\.\d+$/u.test(marker.folder) || marker.folder !== marker.version) return
     const path = realpathSync(join(parent, marker.folder))
     if (relative(parent, path) !== marker.folder || !existsSync(privatePython(path)) || !existsSync(join(path, 'strata.py'))) return
-    const manifest = JSON.parse(readFileSync(join(path, 'BUNDLE.json'), 'utf8'))
+    const manifest: unknown = JSON.parse(readFileSync(join(path, 'BUNDLE.json'), 'utf8'))
+    if (!manifest || typeof manifest !== 'object' || !('version' in manifest) || !('component' in manifest)) return
     if (manifest.component === 'strata-control' && manifest.version === marker.version) return path
   } catch { /* The original Terminal remains usable before the first managed update. */ }
 }
