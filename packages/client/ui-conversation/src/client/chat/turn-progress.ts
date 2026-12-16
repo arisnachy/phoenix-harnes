@@ -22,6 +22,7 @@ export type TurnActivity =
 
 /** Compact, truthful progress for the currently open turn. */
 export interface TurnProgress {
+  readonly plan?: 'status.compareRules' | 'status.researchPlan' | 'status.repairPlan' | 'status.reviewPlan' | undefined
   readonly phase: TurnPhase
   readonly activity: TurnActivity
   /** Current tool identity or validated native browser action. Raw arguments/results are never surfaced here. */
@@ -177,4 +178,14 @@ export function turnProgress(
 
   if (tools.length > 0) return { phase: 'verifying', activity: 'verifying' }
   return { phase: 'preparing', activity: 'preparing' }
+}
+
+/** Show intent separately from assistant output, including strict JSON tasks. */
+export function taskIntent(text: string): TurnProgress['plan'] {
+  const q = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+  if (/\b(?:restricciones|constraints|subject to|minimizar|optimizar|minimize|maximize)\b/u.test(q)) return 'status.compareRules'
+  if (/\b(?:investiga\w*|busca\w*|research|search|browse|navega\w*|noticias)\b/u.test(q)) return 'status.researchPlan'
+  if (/\b(?:arregla\w*|repara\w*|fix|repair|corrige|debug)\b/u.test(q)) return 'status.repairPlan'
+  if (/\b(?:analiza\w*|revisa\w*|review|analyze|verifica\w*|comprueba)\b/u.test(q)) return 'status.reviewPlan'
+  return undefined
 }

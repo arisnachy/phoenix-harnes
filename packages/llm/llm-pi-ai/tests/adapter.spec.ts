@@ -108,8 +108,8 @@ describe('PiAiAdapter provider routing', () => {
     expect(chunks).toContainEqual(expect.objectContaining({ type: 'block-end', block: { type: 'text', text: 'hello' } }))
   })
 
-  it('rejects oversized instructions without discarding tools and retains reply room on a fitting local turn', async () => {
-    const server = await mockServer([{ events: textEvents }])
+  it('forwards estimated overflows without discarding tools and retains reply room on a fitting local turn', async () => {
+    const server = await mockServer([{ events: textEvents }, { events: textEvents }])
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
     let selection: { selectedModelId: string; contextWindow: number; maxTokens: number; outputPlanningTokens?: number; supportsImages?: boolean } = { selectedModelId: 'qwen-2b', contextWindow: 4_096, maxTokens: 768 }
@@ -148,12 +148,11 @@ describe('PiAiAdapter provider routing', () => {
     const chunks = []
     for await (const chunk of ctx.llm.stream(loopRequest)) chunks.push(chunk)
 
-    expect(chunks).toContainEqual(expect.objectContaining({
-      type: 'finish', reason: expect.objectContaining({
-        kind: 'error', failure: expect.objectContaining({ code: CONTEXT_WINDOW_EXCEEDED_CODE }) as unknown,
-      }) as unknown,
-    }))
-    expect(server.paths).toEqual([])
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: { kind: 'stop' } }))
+    expect(server.paths).toEqual(['/chat/completions'])
+    server.paths.splice(0)
+    server.headers.splice(0)
+    server.requests.splice(0)
     expect([...localOfferedTools(loopRequest) ?? []]).toEqual(['lookup'])
 
     const fitting = markAgentLoopRequest({
@@ -279,7 +278,7 @@ describe('PiAiAdapter provider routing', () => {
     expect(JSON.stringify(server.requests[0])).toContain(evidence)
   }, 20_000)
 
-  it('reports blocked intact local admission instead of silently shortening observations', async () => {
+  it('defers estimated overflow to the engine after a blocked resize instead of silently shortening observations', async () => {
     const server = await mockServer([{ events: textEvents }])
     const initial = { selectedModelId: 'qwen-2b', contextWindow: 4096, maxTokens: 512, residentContextWindow: 4096,
       recoveryContextWindow: 32768 }
@@ -313,12 +312,9 @@ describe('PiAiAdapter provider routing', () => {
     const chunks = []
     for await (const chunk of ctx.llm.stream(options)) chunks.push(chunk)
     expect(negotiate).toHaveBeenCalledOnce()
-    expect(server.paths).toEqual([])
-    expect(chunks).toContainEqual(expect.objectContaining({
-      type: 'finish', reason: expect.objectContaining({
-        kind: 'error', failure: expect.objectContaining({ code: CONTEXT_WINDOW_EXCEEDED_CODE }) as unknown,
-      }) as unknown,
-    }))
+    expect(server.paths).toEqual(['/chat/completions'])
+    expect(JSON.stringify(server.requests[0])).toContain(evidence)
+    expect(chunks).toContainEqual(expect.objectContaining({ type: 'finish', reason: { kind: 'stop' } }))
     expect(options.messages).toEqual([current, observation])
   }, 20_000)
 

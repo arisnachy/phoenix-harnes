@@ -334,10 +334,10 @@ describe('chat tool activity grouping', () => {
     expect(screen.queryByTestId('node-context')).toBeNull()
   })
 
-  it('moves assistant reasoning into Tools while leaving visible assistant prose outside', () => {
+  it('labels assistant reasoning as analysis while leaving visible assistant prose outside', () => {
     renderChat([assistantWithReasoning(1)])
 
-    const disclosure = screen.getByRole('button', { name: 'Tools' })
+    const disclosure = screen.getByRole('button', { name: 'context.analysis' })
     const assistant = screen.getByTestId('node-assistant-step')
     expect(assistant).toBeTruthy()
     expectBefore(assistant, disclosure)
@@ -347,10 +347,10 @@ describe('chat tool activity grouping', () => {
     expect(screen.getByText('reasoning.title')).toBeTruthy()
   })
 
-  it('keeps a reasoning-only assistant inside the Tools disclosure', () => {
+  it('keeps a reasoning-only assistant inside the analysis disclosure', () => {
     renderChat([assistantWithReasoning(1, false)])
 
-    const disclosure = screen.getByRole('button', { name: 'Tools' })
+    const disclosure = screen.getByRole('button', { name: 'context.analysis' })
     expect(screen.queryByTestId('node-assistant-step')).toBeNull()
     fireEvent.click(disclosure)
     expect(screen.getByText('reasoning.title')).toBeTruthy()

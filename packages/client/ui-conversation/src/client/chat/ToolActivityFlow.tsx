@@ -923,6 +923,7 @@ function ToolActivityGroup({
   const receipts = history.flatMap(item =>
     item.kind === 'node' && item.receipt !== undefined ? [item.receipt] : [])
   const latest = receipts.at(-1)
+  const groupTitle = t(history.every(item => item.kind === 'reasoning') ? 'context.analysis' : 'context.tools')
   const connector = latest === undefined ? null : connectorReceipt(latest.toolName)
   const activityKey = activityReceiptKey(latest?.activity)
 
@@ -946,12 +947,12 @@ function ToolActivityGroup({
           type="button"
           className={css.toggle}
           aria-expanded={open}
-          aria-label={t('context.tools')}
-          title={t('context.tools')}
+          aria-label={groupTitle}
+          title={groupTitle}
           onClick={() => { setOpen(value => !value) }}
         >
           <ReceiptIcon provider={connector?.provider} />
-          {latest === undefined ? <span>{t('context.tools')}</span> : (
+          {latest === undefined ? <span>{groupTitle}</span> : (
             <span className={css.receipt} data-testid="tool-activity-receipt">
               {connector ? <>{connector.provider} · {connector.action}{receipts.length > 1 && <> · {receipts.length}</>}</>
                 : receipts.length === 1
@@ -1034,7 +1035,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
                   : progress.phase === 'preparing'
                     ? 'status.preparing'
                     : 'status.thinking'
-  const label = t(statusKey)
+  const label = t(progress.plan ?? statusKey)
   const showClock = elapsedMs >= 15_000
   const technicalTitle = progress.detail === undefined || progress.detail === ''
     ? label
@@ -1081,7 +1082,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
       title={technicalTitle}
     >
       <LivingMascot pose={mascotPose(progress)} activity={progress.activity} toolName={progress.detail} observedUrl={observedUrl} />
-      <span className={chatCss.turnStatusText}>
+      <span className={chatCss.turnStatusText} style={progress.plan ? { flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 } : undefined}>
         {label.startsWith('Phoenix ') || label.startsWith('PHOENIX ')
           ? <><strong className={chatCss.turnStatusBrand}>{label.split(' ')[0]}</strong>{label.slice(label.indexOf(' '))}</>
           : label}

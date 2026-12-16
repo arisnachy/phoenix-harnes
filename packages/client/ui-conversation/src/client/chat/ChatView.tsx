@@ -17,7 +17,7 @@ import { Button, IconChevronDownOutline14, Modal } from '@phoenix-ai/dsh-client-
 import type { ChatViewSlotProps, RenderMessageImages } from '../contract/slots.ts'
 import { PendingSteeringBubble } from './MessageItem.tsx'
 import { matchesSubmittedUserText } from './team-recipient.ts'
-import { turnProgress } from './turn-progress.ts'
+import { taskIntent, turnProgress } from './turn-progress.ts'
 import { ToolActivityFlow } from './ToolActivityFlow.tsx'
 import { LivingMascot } from './LivingMascot.tsx'
 import css from './ChatView.module.css'
@@ -301,7 +301,14 @@ export function ChatView({
       startedAt: visiblePendingSubmit.startedAt,
     }
     : null
-  const visibleProgress = activeProgress ?? admissionProgress
+  const lifecycle = activeProgress ?? admissionProgress
+  const plan = useMemo(() => {
+    if (lifecycle?.phase !== 'preparing' && lifecycle?.phase !== 'thinking') return undefined
+    if (visiblePendingSubmit) return taskIntent(visiblePendingSubmit.text)
+    const latest = chatNodes.findLast(node => node.kind === 'user' || node.kind === 'tool-call')
+    return latest?.kind === 'user' ? taskIntent(userMessageText(latest.data as UserMessageNode)) : undefined
+  }, [chatNodes, lifecycle?.phase, visiblePendingSubmit])
+  const visibleProgress = lifecycle && plan ? { ...lifecycle, plan } : lifecycle
   // Session.running can remain true while Host-side settlement, logging, or
   // verification finishes after user-visible assistant output has arrived.
   // Render status only for an observable activity, never from running alone,
@@ -502,7 +509,7 @@ export function ChatView({
     const sync=()=>setStudioScroll(scrollerOf(local)===local)
     sync()
     const observer=new MutationObserver(sync)
-    observer.observe(host,{childList:true,subtree:true,attributes:true,attributeFilter:['data-space-with-chat','data-live-studio']})
+    observer.observe(host,{ childList:true,subtree:true,attributes:true,attributeFilter:['data-space-with-chat','data-live-studio'] })
     return()=>observer.disconnect()
   },[])
   // Bind the scroll listener to the current resolved scrollport;

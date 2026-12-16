@@ -183,10 +183,17 @@ export function renderAdaptiveCognitiveGuidance(
   const needs = needsFor(text, failed)
   const toolGuideNeeded = cognitiveExecutionAvailable
     && (needs.contextRecovery || needs.explicitExplore || needs.promptExperiment)
-  if (!needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded) return ''
+  const request = normalize(text)
+  const review = /\b(?:phoenix-egm|egm|ele(?:phant|fant)[ -]+goldfish)\b/u.test(request)
+    || (/\b(?:constraints|restricciones|subject to|reglas)\b/u.test(request)
+      && /\b(?:minim\w*|maxim\w*|optim\w*|exact\w*|verific\w*)\b/u.test(request))
+  if (!review && !needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded) return ''
 
   const local = providerFor(assembly) === 'phoenix-local'
   const guidance: string[] = []
+  if (review) {
+    guidance.push('Apply Elephant-Goldfish now. Elephant: track objective, constraints and acceptance checks. Load phoenix-egm if available. For finite optimization enumerate feasible alternatives with an authorized solver when possible. Recompute the best value, derived fields and format. Goldfish: request an independent fresh review under HARDNESS when authorized and affordable. Otherwise self-check without claiming independent review. Preserve strict output formats.')
+  }
   if (local) {
     if (needs.grounding) guidance.push('Use the narrowest authorized source; keep evidence reads small.')
     if (needs.verification) guidance.push('Verify changes with fresh evidence.')
