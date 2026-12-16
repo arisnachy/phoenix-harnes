@@ -36,7 +36,7 @@ export function parseInstalledStrata(catalog: unknown, status: unknown): StrataE
       result.push({ id: 'strata:' + row.id, backend:'strata', strataId:row.id, strataModelName:cfg.model_name,
         displayName: (typeof family.title === 'string' ? family.title : 'Strata') + ' · ' + (typeof row.model === 'string' ? row.model : row.id),
         sizeBytes, estimatedRamBytes, contextWindow:cfg.context,
-        maxTokens:Math.min(4096, Math.floor(cfg.context / 4)), recommended:false })
+        maxTokens:cfg.context - 1, recommended:false })
     }
   }
   return result
@@ -55,8 +55,10 @@ export async function listInstalledStrataModels(fresh = false): Promise<StrataEn
   if (pending) return pending
   pending = (async () => {
     try {
-      const catalog = await callStrataTool('strata_models', {})
-      const status = await callStrataTool('strata_status', { hardware:false })
+      const [catalog, status] = await Promise.all([
+        callStrataTool('strata_models', {}),
+        callStrataTool('strata_status', { hardware:false }),
+      ])
       const entries = parseInstalledStrata(catalog, status)
       cache = { at:Date.now(), entries }
       return entries
@@ -289,6 +291,20 @@ export async function runStrataBenchmark(model: StrataEntry, port: number): Prom
     return { ...base, status: 'failed', error: { code: 'benchmark_failed' } }
   }
 }
+/** Release a dead local supervisor only on positive evidence of process exit. */
+export function releaseExitedStrata(pid: number | undefined, release: () => void): boolean {
+  if (!positive(pid)) return false
+  try {
+    process.kill(pid, 0)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
+      release()
+      return true
+    }
+  }
+  return false
+}
+
 /**
  * Start only the exact locally prepared variant. Never claim a foreign server or force-stop a model.
  * @param model - Exact installed model selected for startup.
@@ -298,24 +314,29 @@ export async function runStrataBenchmark(model: StrataEntry, port: number): Prom
 export async function startInstalledStrata(
   model: StrataEntry,
   port: number,
-): Promise<{ baseUrl: string; pid?: number; stop: () => Promise<void> }> {
+): Promise<{ baseUrl: string; pid?: number; releaseIfExited: () => boolean; stop: () => Promise<void> }> {
   await waitForStrataMaintenance(180_000)
-  if (freemem() < 2e9) throw new Error('Insufficient free host memory for Strata')
   const release = holdStrataLifecycle()
   let handedOff = false
   try {
-    const fresh = (await listInstalledStrataModels(true)).find(x => x.id === model.id)
+    // One read-only snapshot for both compatibility and ownership checks.
+    // The official start operation still enforces process exclusion.
+    const [catalog, current] = await Promise.all([
+      callStrataTool('strata_models', {}),
+      callStrataTool('strata_status', { hardware:false }),
+    ])
+    const status = obj(current)
+    const fresh = parseInstalledStrata(catalog, status).find(x => x.id === model.id)
     if (!fresh || fresh.contextWindow !== model.contextWindow || fresh.strataModelName !== model.strataModelName) {
       throw new Error('Strata compatibility or context changed; select the model again')
     }
-    const status = obj(await callStrataTool('strata_status', { hardware:false }))
     const running = rows(status.running)
     if (running.length === 1 && !status.loading && obj(status.install).running !== true) {
       const live = running[0]
       const previous = await previousStrataServer(live, model)
       if (previous && await checkStrataHealth(previous.baseUrl, model)) {
         handedOff = true
-        return { ...previous, stop: async () => {
+        return { ...previous, releaseIfExited: () => releaseExitedStrata(previous.pid, release), stop: async () => {
           await callStrataTool('strata_stop', { port: previous.port, force: false }, 120_000)
           release()
         } }
@@ -324,6 +345,7 @@ export async function startInstalledStrata(
     if (running.length || status.loading || obj(status.install).running === true) {
       throw new Error('Another Strata process is running or being installed; no process was stopped')
     }
+    if (freemem() < 2e9) throw new Error('Insufficient free host memory for Strata')
     const baseUrl = `http://127.0.0.1:${port}/v1`
     let owned = false
     try {
@@ -340,7 +362,7 @@ export async function startInstalledStrata(
       const pid = positive(server.pid) ? server.pid : positive(loading.pid) ? loading.pid : undefined
       if (pid !== undefined) await rememberStrataServer(model, port, pid)
       handedOff = true
-      return { baseUrl, ...(pid === undefined ? {} : { pid }), stop:async () => {
+      return { baseUrl, ...(pid === undefined ? {} : { pid }), releaseIfExited: () => releaseExitedStrata(pid, release), stop:async () => {
       // Official MCP owns PID/start-time validation; never use force.
         await callStrataTool('strata_stop', { port,force:false }, 120_000)
         release()

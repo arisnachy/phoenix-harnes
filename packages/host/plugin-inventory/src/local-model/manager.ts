@@ -34,6 +34,7 @@ export { LocalModelRuntimeFault } from './download.js'
 /** Handle for a running local inference server process. */
 export interface LocalServerHandle {
   readonly pid?: number
+  releaseIfExited?(): boolean
   stop(): Promise<void>
 }
 
@@ -1073,7 +1074,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (this.current.phase === 'running' && (this.server !== undefined || getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama')) {
       if (selected?.backend !== 'strata') return this.snapshot()
       if (this.current.baseUrl && await checkStrataHealth(this.current.baseUrl, selected)) return this.snapshot()
-      await this.stop()
+      // The proxy already holds a lease. Never stop a possibly busy server
+      // or replay a request. Only a confirmed dead owner can be discarded.
+      if (this.server?.releaseIfExited?.()) {
+        this.server = undefined
+        const { pid: _pid, port: _port, baseUrl: _url, ...rest } = this.current
+        this.publish({ ...rest, phase: 'ready', strataActive: false })
+      } else {
+        await this.stop()
+      }
     }
     if (this.persistent.mode === 'off') {
       throw new LocalModelRuntimeFault('local-model-disabled', 'Phoenix Local está apagado en Settings.')

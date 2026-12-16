@@ -120,6 +120,7 @@ function jsonResponse(response: ServerResponse, statusCode: number, payload: unk
  * @param body - Original encoded request body.
  * @param model - Selected local catalog entry.
  * @param thinking - Configured reasoning level from the runtime.
+ * @param adaptiveOutput - Let Strata calculate remaining space after native tokenization.
  * @returns The original or adapted encoded body.
  */
 export function rewriteOllamaOpenAiBody(
@@ -127,6 +128,7 @@ export function rewriteOllamaOpenAiBody(
   body: Uint8Array<ArrayBuffer> | undefined,
   model: LocalModelCatalogEntry | undefined,
   thinking: LocalThinking = false,
+  adaptiveOutput = false,
 ): Uint8Array<ArrayBuffer> | undefined {
   if (body === undefined || model === undefined || model.backend === 'llama-server') return body
   if (model.backend === 'strata') {
@@ -134,9 +136,12 @@ export function rewriteOllamaOpenAiBody(
     const parsed: unknown = JSON.parse(Buffer.from(body).toString('utf8'))
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid Strata request')
     const value = parsed as Record<string, unknown>
-    const requested = value.max_tokens ?? value.max_completion_tokens
+    const requested = adaptiveOutput ? undefined : value.max_tokens ?? value.max_completion_tokens ?? value.max_output_tokens
     value.model = model.strataModelName
-    value.max_tokens = typeof requested === 'number' && Number.isFinite(requested) && requested > 0 ? Math.min(Math.floor(requested),model.maxTokens) : model.maxTokens
+    // Unset means the full remaining context, even when fit_max_tokens is disabled.
+    if (typeof requested === 'number' && Number.isFinite(requested) && requested > 0) {
+      value.max_tokens = Math.min(Math.floor(requested), model.maxTokens)
+    } else delete value.max_tokens
     delete value.max_completion_tokens
     delete value.max_output_tokens
     return new Uint8Array(Buffer.from(JSON.stringify(value),'utf8'))
@@ -336,7 +341,7 @@ async function forward(
         // Ollama's legacy reply budget is a planning reserve, not a model capability.
         maxTokens: selected.backend === 'ollama' ? Math.max(1, offeredContext - 1) : selected.maxTokens,
         ...(selected.backend === 'ollama' ? { outputPlanningTokens: selected.maxTokens }
-          : selected.backend === 'llama-server' ? { outputPlanningTokens: Math.min(4096, selected.maxTokens) } : {}),
+          : { outputPlanningTokens: Math.min(4096, Math.floor(offeredContext / 4), selected.maxTokens) }),
         ...(selected.localToolCapacity === undefined ? {} : { localToolCapacity: selected.localToolCapacity }),
         ...(selected.backend === 'ollama' ? {
           promptTokensPerChar: nativePromptTokensPerChar(selected.ollamaModel),
@@ -753,7 +758,7 @@ async function forward(
     }
     const nativeChat = liveNativeModel === undefined ? undefined : buildNative(liveNativeModel, thinking)
     const forwardedBody = nativeChat === undefined && request.method === 'POST'
-      ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking) : body
+      ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking, adaptiveNative) : body
     // Larger GGUF prompts need time for CPU prefill. Renew the idle deadline
     // on each nonempty upstream chunk. Nonstreaming cannot report progress.
     const ggufStreaming = (selected.backend === 'llama-server' || selected.backend === 'strata') && request.method === 'POST'

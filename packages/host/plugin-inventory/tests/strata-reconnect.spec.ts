@@ -5,7 +5,10 @@ import { expect, it, vi } from 'vitest'
 import { callStrataTool } from '../src/local-model/strata-library.ts'
 import { parseInstalledStrata, startInstalledStrata } from '../src/local-model/strata-runtime.ts'
 
-const state = vi.hoisted(() => ({ root: '' }))
+const state = vi.hoisted(() => ({ root: '', free: 16e9 }))
+vi.mock('node:os', async importOriginal => ({
+  ...await importOriginal<typeof import('node:os')>(), freemem: () => state.free,
+}))
 vi.mock('../src/local-model/strata-manager.ts', () => ({
   discoverStrata: () => ({ installRoot: state.root }),
   holdStrataLifecycle: () => () => {},
@@ -36,6 +39,8 @@ it('reuses only the verified Strata instance started by this host across restart
     await mkdir(dir)
     await writeFile(join(dir, 'server.json'), JSON.stringify(server))
     await startInstalledStrata(model, 8123)
+    state.free = 1e9
+    await expect(startInstalledStrata(model, 9999)).rejects.toThrow('Insufficient free host memory')
     running.push(live)
     const recovered = await startInstalledStrata(model, 9999)
     expect(recovered.baseUrl).toBe('http://127.0.0.1:8123/v1')
