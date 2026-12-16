@@ -152,10 +152,12 @@ describe('llm-pi-ai built-in route lifecycle', () => {
     })
   })
 
-  it('accepts discovered Ollama identifiers and their full effective window', async () => {
+  it.each(['ollama:community/model:latest', 'strata:qwen4-35b-a3b-compact'])('accepts the full context of %s', async (selectedModelId) => {
     const metadataUrl = `${LlmPiAi.PHOENIX_LOCAL_BASE_URL}/phoenix-local/metadata`
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(input => Promise.resolve(
-      input === metadataUrl ? Response.json({ selectedModelId: 'ollama:community/model:latest', contextWindow: 131_072, maxTokens: 4096 }) : new Response(null, { status: 404 }),
+      input === metadataUrl
+        ? Response.json({ selectedModelId, contextWindow: 131_072, maxTokens: 4096 })
+        : new Response(null, { status: 404 }),
     )))
     const ctx = await loadBareModelRuntime()
     await expect(ctx.llm.resolveModelInfo(LlmPiAi.PHOENIX_LOCAL_PROVIDER, LlmPiAi.PHOENIX_LOCAL_MODEL))
