@@ -10,6 +10,10 @@ const PLAN_NEXT_ACTION_EN = 'describe your task to generate plan'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'status.compareRules': '我会核对限制条件，比较可行方案并检查结果。',
+  'status.researchPlan': '我会查找相关来源并核对证据。',
+  'status.repairPlan': '我会定位原因并验证修复。',
+  'status.reviewPlan': '我会审查材料并核对结论。',
   'status.thinking': 'Phoenix 正在思考',
   'status.preparing': 'Phoenix 正在准备回复',
   'status.searching': 'Phoenix 正在搜索',
@@ -99,6 +103,7 @@ export const zh = {
   'context.aria': '上下文已用 {percent}',
   'context.used': '上下文已用',
   'context.system': '系统提示词',
+  'context.analysis': '分析',
   'context.tools': '工具',
   'context.messages': '对话消息',
   'stats.counts': '{turns} 轮 · {steps} 步',
@@ -260,6 +265,10 @@ export type ConversationKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  'status.compareRules': 'I’ll check the constraints, compare valid options and verify the result.',
+  'status.researchPlan': 'I’ll look for relevant sources and check the evidence.',
+  'status.repairPlan': 'I’ll trace the cause and verify the fix.',
+  'status.reviewPlan': 'I’ll review the material and check the conclusions.',
   'status.thinking': 'Phoenix is thinking',
   'status.preparing': 'Phoenix is preparing the response',
   'status.searching': 'Phoenix is searching',
@@ -349,6 +358,7 @@ export const en = {
   'context.aria': '{percent} of context used',
   'context.used': 'of context used',
   'context.system': 'System prompt',
+  'context.analysis': 'Analysis',
   'context.tools': 'Tools',
   'context.messages': 'Messages',
   'stats.counts': '{turns} turns · {steps} steps',
@@ -513,6 +523,7 @@ export const es = {
   'image.captureCamera': 'Foto de cámara',
   'image.cancelCapture': 'Cancelar captura',
   'image.captureFailed': 'No se pudo capturar la imagen. Inténtalo de nuevo.',
+  'context.analysis': 'Análisis',
   'context.tools': 'Herramientas',
   'artifact.actions': 'Acciones del resultado',
   'artifact.expand': 'Ampliar',
@@ -524,6 +535,10 @@ export const es = {
   'artifact.download': 'Descargar',
   'artifact.run': 'Ejecutar',
   'artifact.stop': 'Detener',
+  'status.compareRules': 'Voy a comparar las opciones que cumplen tus reglas y verificar el resultado.',
+  'status.researchPlan': 'Voy a buscar fuentes y contrastar los datos.',
+  'status.repairPlan': 'Voy a localizar la causa y comprobar la corrección.',
+  'status.reviewPlan': 'Voy a revisar el material y comprobar las conclusiones.',
   'status.thinking': 'Phoenix está pensando',
   'status.preparing': 'Phoenix está preparando la respuesta',
   'status.searching': 'Phoenix está buscando',

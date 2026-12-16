@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { listInstalledOllamaModels, readOllamaThinkingCapabilities, resolvePhoenixHome } from '../src/local-model/node-runtime.js'
+import { listInstalledOllamaModels, pullOllamaModel, readOllamaThinkingCapabilities, resolvePhoenixHome } from '../src/local-model/node-runtime.js'
 
 import { mappedOllamaRunnerOptions, observeOllamaRunnerPlacement } from '../src/local-model/resource-plan.js'
 
@@ -83,4 +83,19 @@ describe('Ollama artifact metadata reuse', () => {
       fetch.mockRestore()
     }
   }, 15_000)
+})
+
+it('never selects a standalone auxiliary shard as a 4096-token model', async () => {
+  const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = String(input)
+    if (url.endsWith('/api/pull')) return Response.json({ status: 'success' })
+    if (url.endsWith('/api/show')) return Response.json({ model_info: { 'split.no': 1, 'split.count': 2 } })
+    return Response.json({ models: [{ name: 'aux:latest', size: 11520258240 }] })
+  })
+  try {
+    expect(await listInstalledOllamaModels()).toEqual([])
+    await expect(pullOllamaModel('aux:latest', () => {})).rejects.toThrow('archivo principal')
+  } finally {
+    mock.mockRestore()
+  }
 })

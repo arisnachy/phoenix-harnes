@@ -248,3 +248,12 @@ describe('adaptive cognitive-execution guidance', () => {
     expect(disposed).toBe(true)
   })
 })
+
+it('activates review for constrained optimization without affecting small talk', () => {
+  for (const provider of ['phoenix-local', 'cloud']) {
+    const guide = render('Restricciones: A1 no puede ir en N1. Calcula el mínimo exacto.', { requestProvider: provider })
+    expect(guide).toContain('phoenix-egm')
+    expect(guide).toContain('strict output')
+    expect(render('hola', { requestProvider: provider })).not.toContain('phoenix-egm')
+  }
+})

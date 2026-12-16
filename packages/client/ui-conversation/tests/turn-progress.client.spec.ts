@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type {
   ChatConversationViewNode, ConversationTimelineSnapshot, RunningToolCall, ToolCallBlock,
 } from '@phoenix-ai/dsh-client-runtime/client'
-import { isImageGenerationTool, nativeBrowserAction, toolActivity, turnProgress } from '../src/client/chat/turn-progress.ts'
+import { taskIntent, isImageGenerationTool, nativeBrowserAction, toolActivity, turnProgress } from '../src/client/chat/turn-progress.ts'
 
 function openTimeline(turn: number): ConversationTimelineSnapshot {
   return {
@@ -206,4 +206,10 @@ it('recognizes the native computer browser action without exposing its arguments
   expect(toolActivity('computer', '{"action":"click","text":"browser_open"}')).toBe('running-tools')
   expect(toolActivity('computer', '{')).toBe('running-tools')
   expect(nativeBrowserAction('shell', '{"action":"browser_open"}')).toBeUndefined()
+})
+
+it('keeps task intent out of greetings', () => {
+  expect(taskIntent('Restricciones: devuelve JSON')).toBe('status.compareRules')
+  expect(taskIntent('investiga las noticias')).toBe('status.researchPlan')
+  expect(taskIntent('hola')).toBeUndefined()
 })

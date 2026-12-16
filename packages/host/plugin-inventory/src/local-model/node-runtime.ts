@@ -288,6 +288,13 @@ async function ollamaDedicatedGpuFreeBytes(): Promise<number[]> {
   }
 }
 
+function auxiliaryGgufShard(info: Record<string, unknown> | undefined): boolean {
+  const count = info?.['split.count']
+  const index = info?.['split.no']
+  return typeof count === 'number' && count > 1 && typeof index === 'number' && index > 0
+    && index < count && !info?.['general.architecture']
+}
+
 async function inspectOllamaModels(
   candidates: readonly { name: string; size?: number; digest?: string }[],
   showTimeoutMs: number,
@@ -333,6 +340,7 @@ async function inspectOllamaModels(
                 && typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
               .map(([, value]) => value as number)
             const info = metadata.model_info ?? {}
+            if (auxiliaryGgufShard(info)) return undefined
             const architecture = info['general.architecture']
             const exact = typeof architecture === 'string' ? info[architecture + '.context_length'] : undefined
             if (typeof exact === 'number' && Number.isSafeInteger(exact) && exact > 0) nativeContextWindow = exact
@@ -375,7 +383,7 @@ async function inspectOllamaModels(
         maxTokens: Math.min(2_048, Math.max(256, Math.floor(contextWindow / 8))),
       }
     }))
-    descriptions.push(...group)
+    for (const model of group) if (model !== undefined) descriptions.push(model)
   }
   return descriptions
 }
@@ -745,6 +753,18 @@ export async function pullOllamaModel(
     if (pending.trim()) checkLine(pending)
   } finally {
     reader.releaseLock()
+  }
+  // A successful pull can be only a shared embedding table. Keep the previous
+  // selection until a runnable model is installed.
+  const show = await fetch('http://127.0.0.1:11434/api/show', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: tag }),
+    signal: AbortSignal.timeout(5000),
+  })
+  if (!show.ok) throw new LocalModelRuntimeFault('ollama-pull-failed', 'Ollama no pudo verificar la instalación.')
+  const metadata = await show.json() as { model_info?: Record<string, unknown> }
+  if (auxiliaryGgufShard(metadata.model_info)) {
+    throw new LocalModelRuntimeFault('ollama-pull-failed',
+      'Ollama descargó solo una parte auxiliar del GGUF. Falta el archivo principal. Se conserva el modelo anterior.')
   }
 }
 

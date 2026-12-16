@@ -76,7 +76,7 @@ import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { CODEX_PROVIDER, isForeignCodexModel } from './codex-live-catalog.ts'
 import { codexPlatformFallbackModel, isChatGptAccessJwt, isChatGptAccountJwt } from './codex-platform.ts'
 import { applyMondayCodexMembrane, normalizeCodexToolSchemas, recoverRejectedCodexFunctionSchema, scopeCodexToolsForPaint, normalizeOpenAiFunctionToolPayload, surfaceRejectedCodexSchemaEvent, requiresMondayCodexMembrane, requiresObjectRootFunctionSchemas } from './codex-tool-schema.ts'
-import { estimateGenerateOptionsTokens, fitGenerateOptionsToContext, measurePhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
+import { fitGenerateOptionsToContext, measurePhoenixLocalTextTurn, minimumPhoenixLocalWorkingContext, resolvePhoenixLocalMaxOutput, toPiContext } from './context.ts'
 import { toStreamChunks } from './stream.ts'
 import { isNonCodexRecoveryModel } from './provider-recovery.ts'
 
@@ -700,7 +700,7 @@ export class PiAiAdapter extends LlmAdapter {
           ? Math.min(estimatedMinimum, model.contextWindow) : estimatedMinimum
       if (!hostOwnsAdmission && localCompletions && !recoveredLocalContext && localModel != null
         && this.config.negotiateLocalContext !== undefined) {
-        const ceiling = localModel.recoveryContextWindow ?? 65_536
+        const ceiling = localModel.recoveryContextWindow ?? Number.POSITIVE_INFINITY
         // Admit the intact request, or surface a concrete capacity error.
         // A smaller projected prompt is not a valid fallback for local parity.
         const required = workingMinimum !== undefined && workingMinimum <= ceiling
@@ -725,33 +725,9 @@ export class PiAiAdapter extends LlmAdapter {
         const freeGiB = (localNegotiation.freeRamBytes / 1024 ** 3).toFixed(2)
         throw new LlmError('Phoenix Local: memoria insuficiente para cargar o ampliar el modelo seleccionado de forma segura. '
           + 'RAM libre: ' + freeGiB + ' GiB. Libera memoria o selecciona un modelo local más pequeño. '
-          + 'No se cambió de modelo ni se redujo el objetivo lógico de 65.536 tokens.', 'LOCAL_MEMORY_PRESSURE')
+          + 'Se conserva la solicitud completa.', 'LOCAL_MEMORY_PRESSURE')
       }
-      // Cloud token estimates are advisory, not a provider rejection.
-      // Retain request fitting and the actual provider's context error/recovery
-      // path; never reject a cloud request solely on this character heuristic.
-      if (!hostOwnsAdmission && options.provider === 'phoenix-local' && (fitted.estimatedTokens > fitted.inputBudgetTokens
-        || (canNegotiate && workingMinimum !== undefined && workingMinimum > model.contextWindow))) {
-        // Report aggregate request sizes only: useful for diagnosing residual
-        // harness bloat without logging private instructions or tool contents.
-        const projectedTokens = (request: GenerateOptions): number =>
-          Math.ceil(estimateGenerateOptionsTokens(request) * 4 * (localModel?.promptTokensPerChar ?? 1 / 3.5))
-        const negotiationDetail = localNegotiation?.status === 'blocked'
-          ? ` Ampliación a ${localNegotiation.requested} rechazada por el Host: ${localNegotiation.reason}.`
-            + ` RAM libre: ${(localNegotiation.freeRamBytes / 1024 ** 3).toFixed(2)} GiB.`
-            + (localNegotiation.detail === undefined ? '' : ` ${localNegotiation.detail}`)
-          : ''
-        const localDetails = ` Desglose estimado: instrucciones ${projectedTokens({ ...fitted.options, messages: [], tools: [] })}`
-          + `, mensajes/contexto ${projectedTokens({ ...fitted.options, system: '', tools: [] })}`
-          + `, esquemas de herramientas ${projectedTokens({ ...fitted.options, system: '', messages: [] })}`
-          + ' tokens. Se conserva la solicitud completa; no se ha cambiado de modelo ni recortado las instrucciones para hacerla caber.' + negotiationDetail
-        throw new LlmError(
-          `Phoenix Local: la solicitud requiere aproximadamente ${fitted.estimatedTokens} tokens de entrada. `
-            + `Phoenix dispone de ${fitted.inputBudgetTokens} tokens de entrada para este turno (ventana operativa de ${model.contextWindow}). `
-            + ` Mínimo operativo estimado para este turno: ${workingMinimum ?? 'no calculable'} tokens.` + localDetails,
-          CONTEXT_WINDOW_EXCEEDED_CODE,
-        )
-      }
+      // Estimates guide allocation only. The engine admits the intact serialized request.
       // Never implicitly replace the assembled local request with a compact
       // projection or auxiliary recovery summary. Explicit document paging
       // remains a separate Host capability; it is not full native attention.
