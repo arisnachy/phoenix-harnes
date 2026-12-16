@@ -17,7 +17,7 @@ import { analyzeLocalDocument, parseLocalDocument } from './virtual-document.js'
 import { VirtualMemoryGovernor } from './virtual-memory-governor.ts'
 import { LocalInferenceAdmissionError, localInferenceAdmission, type InferenceAdmissionLease,
   type InferenceAdmission } from './inference-admission.js'
-import { getStrataRuntimeStatus, runStrataBenchmark } from './strata-runtime.ts'
+import { checkStrataHealth, getStrataRuntimeStatus, runStrataBenchmark } from './strata-runtime.ts'
 import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
 import { NativeOllamaChatError, nativePromptTokensPerChar, relayNativeOllamaChat, toNativeOllamaChat, getNativeLocalMetrics, getNativeLocalPrewarmMetrics } from './ollama-native-chat.js'
 
@@ -486,6 +486,9 @@ async function forward(
     if (request.method === 'POST' && (route === '/chat/completions' || route === '/responses' || isVirtualDocument)) {
       admission = await queue.acquire({
         profile: { key: selected.id, reservationBytes },
+        residentStrata: selected.backend === 'strata' && runtime.phase === 'running'
+          && runtime.strataActive === true && runtime.selectedModelId === selected.id
+          && runtime.baseUrl !== undefined && await checkStrataHealth(runtime.baseUrl, selected),
         purpose: isVirtualDocument ? 'document' : request.headers[COGNITIVE_PREWARM_HEADER] === '1'
           && request.headers.authorization === PHOENIX_LOCAL_PROXY_AUTHORIZATION ? 'prewarm' : 'chat',
         signal: clientClosed.signal,
