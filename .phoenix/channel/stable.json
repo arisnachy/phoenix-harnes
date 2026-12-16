@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "21df2433c8cc9b4e94473979aeb8ae9bce9b45fb",
-  "publishedAt": "2026-12-16T14:29:47Z",
+  "sourceCommit": "dea053542c3669565942e8549fdb6a340f65703d",
+  "publishedAt": "2026-12-16T22:18:46Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "dea053542c3669565942e8549fdb6a340f65703d",
+      "publishedAt": "2026-12-16T22:18:46Z",
+      "summary": "Merge pull request #2684 from arisnachy/fix/strata-switch-admission",
+      "prNumber": 2684,
+      "changes": [
+        "Validate auxiliary GGUF shards, trust engine admission and surface task intent",
+        "Verify local Strata profiles by live challenge and configuration digest",
+        "Wait for local model selection before admitting interactive inference"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "21df2433c8cc9b4e94473979aeb8ae9bce9b45fb",
       "publishedAt": "2026-12-16T14:29:47Z",
