@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { discoverStrata, controlEnv, refreshStrataFeedIfDue, ensureStrataControl } from './strata-manager.ts'
 import { homedir } from 'node:os'
@@ -86,9 +86,34 @@ async function saveCache(snapshot: LocalLibrarySnapshot): Promise<void> {
 }
 
 /** Bounded official stdio JSON-RPC client. No shell or arbitrary tool names. */
-export function callStrataTool(tool: 'strata_models' | 'strata_status' | 'strata_benchmark' | 'strata_start' | 'strata_stop' | 'strata_install', args: object, timeoutMs = 30_000): Promise<unknown> {
+export async function callStrataTool(tool: 'strata_models' | 'strata_status' | 'strata_benchmark' | 'strata_start' | 'strata_stop' | 'strata_install', args: object, timeoutMs = 30_000): Promise<unknown> {
   const control = discoverStrata()
   const root = control.root
+  if (tool === 'strata_start' && control.packaged && control.installRoot !== root) {
+    // Control uses the install directory for the MCP entry point even when --src is separate.
+    const dir = join(control.installRoot, 'serve')
+    await mkdir(dir, { recursive: true })
+    if ((await lstat(dir)).isSymbolicLink()) throw new Error('Unexpected Strata serve directory link')
+    const entry = join(dir, 'server.py')
+    const launcher = [
+      '# PHOENIX: run the server bundled with the active Strata interpreter.',
+      'import runpy, sys',
+      'from pathlib import Path',
+      'base = Path(sys.executable).parent',
+      'root = base.parent if sys.platform == "win32" else base.parent.parent',
+      'server = root / "serve" / "server.py"',
+      'if server.resolve() == Path(__file__).resolve(): raise RuntimeError("Invalid Strata control path")',
+      'runpy.run_path(str(server), run_name="__main__")',
+      '',
+    ].join('\n')
+    try {
+      await writeFile(entry, launcher, { flag: 'wx', mode: 0o600 })
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
+      const info = await lstat(entry)
+      if (!info.isFile() || info.isSymbolicLink()) throw new Error('Invalid Strata server entry point')
+    }
+  }
   return new Promise((resolve, reject) => {
     const child = spawn(control.python,
       [join(root, 'tools', 'strata_mcp.py'), '--src', root, '--root', control.installRoot],
