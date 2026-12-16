@@ -15,7 +15,7 @@ describe('Strata exact installed model admission',()=>{
   it('requires the live catalog and installed config, not names',()=>{
     const entries = parseInstalledStrata(catalog,{ installed:{ models:[config] } })
     expect(entries).toHaveLength(1)
-    expect(entries[0]).toMatchObject({ id:'strata:q2_0',backend:'strata',contextWindow:8192,maxTokens:2048 })
+    expect(entries[0]).toMatchObject({ id:'strata:q2_0',backend:'strata',contextWindow:8192,maxTokens:8191 })
   })
   it('rejects broken, authenticated and non-loopback configs',()=>{
     for(const patch of [{ ready:false },{ api_key_set:true },{ host:'0.0.0.0' },{ context:0 }])

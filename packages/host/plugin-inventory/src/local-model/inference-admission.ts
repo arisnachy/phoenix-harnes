@@ -10,6 +10,8 @@ export interface LocalInferenceProfile {
 /** Input used to reserve local inference capacity before starting work. */
 export interface InferenceAdmissionRequest {
   readonly profile: LocalInferenceProfile
+  /** Only for an already loaded, identity-checked local server. */
+  readonly residentStrata?: boolean
   readonly signal: AbortSignal
   /** Sanitized operation kind, never prompt content or a session identifier. */
   readonly purpose?: 'chat' | 'prewarm' | 'context-negotiation' | 'document' | 'benchmark' | 'other'
@@ -98,6 +100,7 @@ export class InferenceAdmission {
   readonly #queueTimeoutMs: number
   readonly #minFreeMemoryBytes: number
   readonly #reserveFraction: number
+  readonly #defaultReserve: boolean
   readonly #sampleMemory: () => InferenceAdmissionMemory
   readonly #queue: Waiter[] = []
   readonly #holders = new Set<{ purpose: NonNullable<InferenceAdmissionRequest['purpose']>; startedAt: number }>()
@@ -110,6 +113,7 @@ export class InferenceAdmission {
     this.#maxWaiting = nonNegativeInteger(options.maxWaiting ?? DEFAULT_MAX_WAITING, 'maxWaiting')
     this.#queueTimeoutMs = positiveInteger(options.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS, 'queueTimeoutMs')
     this.#minFreeMemoryBytes = nonNegativeFinite(options.minFreeMemoryBytes ?? DEFAULT_MIN_FREE_MEMORY_BYTES, 'minFreeMemoryBytes')
+    this.#defaultReserve = options.reserveFraction === undefined && options.minFreeMemoryBytes === undefined
     this.#reserveFraction = options.reserveFraction ?? DEFAULT_RESERVE_FRACTION
     if (!Number.isFinite(this.#reserveFraction) || this.#reserveFraction < 0 || this.#reserveFraction >= 1) {
       throw new RangeError('reserveFraction must be finite and in [0, 1)')
@@ -184,14 +188,18 @@ export class InferenceAdmission {
     waiter.reject(error)
   }
 
-  #sampleBatchMemory(): MemorySnapshot {
+  #sampleBatchMemory(request?: InferenceAdmissionRequest): MemorySnapshot {
     try {
       const sample = this.#sampleMemory()
       if (!Number.isFinite(sample.freeBytes) || sample.freeBytes < 0 ||
           !Number.isFinite(sample.totalBytes) || sample.totalBytes <= 0) {
         return { pressureSafe: false, capacityBytes: 0 }
       }
-      const floorBytes = Math.max(this.#minFreeMemoryBytes, sample.totalBytes * this.#reserveFraction)
+      const coldFloor = Math.max(this.#minFreeMemoryBytes, sample.totalBytes * this.#reserveFraction)
+      // A single resident chat needs no second model allocation. Keep the full
+      // absolute floor, plus 128 MiB of workspace and the actual body reservation.
+      const floorBytes = this.#defaultReserve && this.#maxActive === 1 && request?.purpose === 'chat'
+        && request.residentStrata === true ? Math.min(coldFloor, this.#minFreeMemoryBytes + GIB / 8) : coldFloor
       return {
         maxCapacity: Math.max(0, sample.totalBytes - floorBytes),
         pressureSafe: sample.freeBytes >= floorBytes,
@@ -208,13 +216,13 @@ export class InferenceAdmission {
       if (this.#activeCount === 0) this.#batchMemory = undefined
       return
     }
-    if (this.#activeCount === 0) this.#batchMemory = this.#sampleBatchMemory()
-    const batchMemory = this.#batchMemory
-    if (!batchMemory) return
 
     while (this.#activeCount < this.#maxActive) {
       const waiter = this.#queue[0]
       if (waiter === undefined) break
+      if (this.#activeCount === 0) this.#batchMemory = this.#sampleBatchMemory(waiter.request)
+      const batchMemory = this.#batchMemory
+      if (!batchMemory) return
       const reservationBytes = waiter.request.profile.reservationBytes
       if (!batchMemory.pressureSafe || reservationBytes > batchMemory.capacityBytes) {
         // Keep the same FIFO position, cancellation and original deadline. No model or tool replay.

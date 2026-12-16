@@ -10,6 +10,24 @@ const memory = (freeBytes: number, totalBytes = freeBytes) => ({ freeBytes, tota
 describe('local inference admission', () => {
   afterEach(() => vi.useRealTimers())
 
+  it('allows one resident Strata chat with workspace while protecting cold starts and custom floors', async () => {
+    const gib = 1024 ** 3
+    const sampleMemory = () => memory(1.3 * gib, 32 * gib)
+    const request = { profile: profile('strata:small', 1024), purpose: 'chat' as const, signal: new AbortController().signal }
+    const queue = createInferenceAdmission({ sampleMemory })
+    const lease = await queue.acquire({ ...request, residentStrata: true })
+    lease.release()
+    for (const [q, residentStrata] of [
+      [queue, false], [createInferenceAdmission({ sampleMemory, reserveFraction: 0.05 }), true],
+      [createInferenceAdmission({ sampleMemory: () => memory(gib, 32 * gib) }), true],
+    ] as const) {
+      const controller = new AbortController()
+      const pending = q.acquire({ ...request, residentStrata, signal: controller.signal })
+      controller.abort()
+      await expect(pending).rejects.toBeDefined()
+    }
+  })
+
   it('resumes a waiting chat after temporary memory pressure without changing FIFO order', async () => {
     vi.useFakeTimers()
     let free = 14
