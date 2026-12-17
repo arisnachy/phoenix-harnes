@@ -201,3 +201,8 @@ describe('Centered new-session identity', () => {
     expect(css).toContain('transform: translateX(calc(0px - var(--dsh-chat-floating-overlay-axis-shift, 0px)))')
   })
 })
+
+it('contains positioned tool content inside the activity scroller', () => {
+  const sheet = readFileSync(fileURLToPath(new URL('../src/client/chat/ToolActivityFlow.module.css', import.meta.url)), 'utf8')
+  expect(sheet).toMatch(/\.activityMessages \{[^}]*contain: paint;/u)
+})

@@ -36,6 +36,12 @@ function render(
 }
 
 describe('adaptive cognitive-execution guidance', () => {
+  it('routes website creation to native canvas and preserves source-only intent', () => {
+    expect(render('crea una página web profesional')).toContain('phoenix_canvas')
+    expect(render('crea una web solo código')).not.toContain('phoenix_canvas')
+    expect(render('usa el MCP de diseño')).toContain('connector_list')
+  })
+
   it('renders brief grounding and verification guidance for a substantive local edit', () => {
     const result = render('Update the workspace config and verify the build.', {
       requestProvider: 'phoenix-local',

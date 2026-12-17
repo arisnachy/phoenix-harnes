@@ -173,6 +173,9 @@
 .pageCaption { color: var(--dsw-alias-label-secondary); font-size: 10px; }
 .pageUrl { color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .activityMessages {
+  /* Keep positioned descendants of long tool previews inside this scroller. */
+  position: relative;
+  contain: paint;
   display: flex;
   flex-direction: column;
   gap: 12px;

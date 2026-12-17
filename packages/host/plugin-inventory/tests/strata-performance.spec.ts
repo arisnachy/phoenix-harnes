@@ -19,4 +19,13 @@ it('leaves native remaining space to each Strata tokenizer while preserving expl
   const wire = (adaptive: boolean) => JSON.parse(new TextDecoder().decode(rewriteOllamaOpenAiBody('/chat/completions', body, model, false, adaptive))) as { max_tokens?: number }
   expect(wire(true)).toEqual({ model: 'other', messages: [] })
   expect(wire(false).max_tokens).toBe(8192)
+  const effort = (content: string, explicit?: string, role = 'user') => {
+    const data = new TextEncoder().encode(JSON.stringify({ messages: [{ role, content }], reasoning_effort: explicit }))
+    const bytes = rewriteOllamaOpenAiBody('/chat/completions', data, { ...model, strataModelName: 'qwen4-35b' }, false, true)
+    return (JSON.parse(new TextDecoder().decode(bytes)) as { reasoning_effort?: string }).reasoning_effort
+  }
+  expect(effort('¿Qué puedes hacer?')).toBe('low')
+  expect(effort('hola', 'high')).toBe('high')
+  expect(effort('hola', undefined, 'tool')).toBeUndefined()
+  expect(effort('hola, crea una web')).toBeUndefined()
 })

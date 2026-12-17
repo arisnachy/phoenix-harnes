@@ -138,6 +138,18 @@ export function rewriteOllamaOpenAiBody(
     const value = parsed as Record<string, unknown>
     const requested = adaptiveOutput ? undefined : value.max_tokens ?? value.max_completion_tokens ?? value.max_output_tokens
     value.model = model.strataModelName
+    // Qwen4 encodes effort in its template. Only adapt unpinned, plain social
+    // turns. Never downgrade follow-up tool results or compound requests.
+    const last: unknown = Array.isArray(value.messages) ? value.messages.at(-1) : undefined
+    if (adaptiveOutput && /qwen4(?:-|$)/iu.test(model.strataModelName ?? '')
+      && value.reasoning_effort === undefined && value.reasoning === undefined
+      && value.chat_template_kwargs === undefined && value.thinking === undefined
+      && last !== null && typeof last === 'object' && 'role' in last && last.role === 'user'
+      && 'content' in last && typeof last.content === 'string'
+      && /^\s*[¡¿]?(?:hola|buenos dias|buenas tardes|como estas|que puedes hacer|hello|hi|how are you|what can you do)[.!?\s]*$/iu
+        .test(last.content.normalize('NFD').replace(/\p{Diacritic}/gu, ''))) {
+      value.reasoning_effort = 'low'
+    }
     // Unset means the full remaining context, even when fit_max_tokens is disabled.
     if (typeof requested === 'number' && Number.isFinite(requested) && requested > 0) {
       value.max_tokens = Math.min(Math.floor(requested), model.maxTokens)
