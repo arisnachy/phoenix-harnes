@@ -63,9 +63,10 @@ export function HardwarePanel({ readHardware, readRuntime, readTelemetry, readUp
     const value = metrics?.[key]
     return value === undefined || !Number.isFinite(value) ? unknown : value.toLocaleString(undefined, { maximumFractionDigits: 2 }) + suffix
   }
-  const backendCount = (backend: 'ollama' | 'llama-server' | 'strata'): string =>
+  const backendCount = (backend: 'ollama' | 'llama-server' | 'strata' | 'rustingstrata'): string =>
     runtime === undefined ? unknown : count(runtime.catalog.filter(model =>
-      model.backend === backend && runtime.installedModelIds.includes(model.id)).length)
+      model.backend === backend && (backend === 'rustingstrata'
+        ? runtime.rustingStrataInstalledModelIds?.includes(model.id) === true : runtime.installedModelIds.includes(model.id))).length)
   const localRecords = telemetry?.records.filter(record => record.provider === 'phoenix-local') ?? []
   const nativeRecords = telemetry?.nativeRequests ?? []
   const observed = (value: number | undefined): string => value === undefined || !Number.isFinite(value)
@@ -83,7 +84,8 @@ export function HardwarePanel({ readHardware, readRuntime, readTelemetry, readUp
     window.dispatchEvent(new CustomEvent('phoenix:open-settings-section', { detail: id }))
   }
   const capacityMeter = (label: string, free: number | null | undefined, total: number | null | undefined) => {
-    if (free == null || total == null || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0 || free < 0 || free > total) return null
+    if (free == null || total == null || !Number.isFinite(free) || !Number.isFinite(total) || total <= 0
+      || free < 0 || free > total) return null
     return <meter className={styles.hardwareMeter} aria-label={label} min={0} max={total} value={free} />
   }
   return (
@@ -136,6 +138,7 @@ export function HardwarePanel({ readHardware, readRuntime, readTelemetry, readUp
           <div><dt>Ollama · {t('intelLinked')}</dt><dd>{backendCount('ollama')}</dd></div>
           <div><dt>llama.cpp · {t('intelLinked')}</dt><dd>{backendCount('llama-server')}</dd></div>
           <div><dt>Strata · {t('intelLinked')}</dt><dd>{backendCount('strata')}</dd></div>
+          <div><dt>RustingStrata · {t('intelLinked')}</dt><dd>{backendCount('rustingstrata')}</dd></div>
           <div><dt>{t('intelCloud')}</dt><dd>{unknown}</dd></div>
           <div><dt>{t('intelSelectedBackend')}</dt><dd>{selected?.backend === 'llama-server' ? 'llama.cpp' : selected?.backend ?? unknown}</dd></div>
         </dl>
@@ -228,7 +231,8 @@ export function HardwarePanel({ readHardware, readRuntime, readTelemetry, readUp
                 </tr></thead>
                 <tbody>{localRecords.slice(0, 12).map((record, index) => <tr key={index}>
                   <td>{new Date(record.at).toLocaleString()}</td><td>{record.model}</td>
-                  <td>{observed(record.stepPreparationMs)} / {observed(record.requestBuildMs)} / {observed(record.firstTextMs)} / {observed(record.streamMs)}</td>
+                  <td>{observed(record.stepPreparationMs)} / {observed(record.requestBuildMs)} /{' '}
+                    {observed(record.firstTextMs)} / {observed(record.streamMs)}</td>
                   <td>{observed(record.cacheReadTokens)} / {observed(record.inputTokens)}</td>
                   <td>{record.streamOutcome ?? t('diagnosticUnknown')}{record.failureCode === undefined ? '' : ' · ' + record.failureCode}</td>
                 </tr>)}</tbody>

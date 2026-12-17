@@ -62,6 +62,18 @@ None, as this Host-only diagnostics and update-control service registers no prom
 
 None; this package never assembles model input.
 
+### Experimental RustingStrata engine
+
+Uses RustingStrata by Vasyl Trefilov. See the [upstream release](https://github.com/RustingStudio/RustingStrata/releases/tag/v1.8.5) and [license](https://github.com/RustingStudio/RustingStrata/blob/v1.8.5/LICENSE.md).
+
+The Host offers the separately selectable RustingStrata profile only after finding the exact Qwen4-35B-A3B IQ3_XXS GGUF and matching external PLE in Phoenix Local's model storage or the known official Strata model directory. It does not move, copy, or remove those model weights. Selecting the engine does not promote it to the preferred engine. The engine and Windows NVIDIA NVRTC are pinned and hash-checked before use. Installation stages the verified files separately and activates only a complete version directory. Older version directories are not overwritten. The host supplies NVRTC only in the child environment, with no global PATH or driver changes.
+
+The experimental profile requests 200,000 tokens with Q4 KV, one CUDA device and one slot. A conservative free-memory gate and authenticated live engine status must confirm CUDA, the expected model, and the requested context before the Host proxies a turn. Prompt-cache files and managed components remain outside the app checkout. The loopback proxy forwards only the chat-completions route to this engine, preserving Phoenix's messages, tool definitions, reasoning choices, and streaming. RustingStrata does not replace Phoenix's authorization or tool execution.
+
+No released desktop quality or performance claim is made. The 82.43 tok/s average, 84.4 tok/s peak decode, and 1,761.2 tok/s peak prefill are the user's synthetic baseline for the exact artifact pair, not a PHOENIX desktop result. Vision, other models and accelerators, and automatic profile promotion are not enabled by this experimental integration. Do not mark RustingStrata preferred until matched PHOENIX desktop runs prove full replies, authorized tool use, context recall, cancellation and recovery without a quality or latency regression.
+
+
+
 ## Known Limitations and Deferred Work
 
 - **Point-in-time plugin state only** — the inventory contains no durable plugin failure history or subscription; a missing root Fiber is reported as `null` regardless of why no live root exists.

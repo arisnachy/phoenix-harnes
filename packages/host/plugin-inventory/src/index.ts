@@ -147,6 +147,8 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
     installedModelIds: [...snapshot.installedModelIds],
     ...(snapshot.ollamaInstalledModelIds === undefined ? {} : { ollamaInstalledModelIds: [...snapshot.ollamaInstalledModelIds] }),
     ...(snapshot.strataInstalledModelIds === undefined ? {} : { strataInstalledModelIds:[...snapshot.strataInstalledModelIds] }),
+    ...(snapshot.rustingStrataInstalledModelIds === undefined ? {}
+      : { rustingStrataInstalledModelIds: [...snapshot.rustingStrataInstalledModelIds] }),
     ...(snapshot.strataActive === undefined ? {} : { strataActive:snapshot.strataActive }),
     thinking: snapshot.thinking ?? null,
     ...(snapshot.contextPreferences === undefined ? {} : { contextPreferences: snapshot.contextPreferences }),
@@ -174,10 +176,12 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
         ...(model.residentVramBytes === undefined ? {} : { residentVramBytes: model.residentVramBytes }),
         ...(model.residentContextWindow === undefined ? {} : { residentContextWindow: model.residentContextWindow }),
         ...(model.capabilities === undefined ? {} : { capabilities: [...model.capabilities] }),
-        ...(model.backend === 'strata' && model.weightGroup ? { weightGroup:model.weightGroup } : {}),
-        ...(model.backend === 'strata' && model.architecture ? { architecture:model.architecture } : {}),
-        ...(model.backend === 'strata' && model.lastRates && model.id === snapshot.selectedModelId
-          && snapshot.strataActive ? { lastRates:model.lastRates } : {}),
+        ...((model.backend === 'strata' || model.backend === 'rustingstrata') && model.weightGroup ? { weightGroup:model.weightGroup } : {}),
+        ...(model.backend === 'rustingstrata' && model.runtimeVersion ? { runtimeVersion:model.runtimeVersion } : {}),
+        ...(model.backend === 'rustingstrata' && model.vision !== undefined ? { vision:model.vision } : {}),
+        ...((model.backend === 'strata' || model.backend === 'rustingstrata') && model.architecture ? { architecture:model.architecture } : {}),
+        ...((model.backend === 'strata' || model.backend === 'rustingstrata') && model.lastRates && model.id === snapshot.selectedModelId
+          && (model.backend === 'rustingstrata' ? snapshot.phase === 'running' : snapshot.strataActive) ? { lastRates:model.lastRates } : {}),
         ...(model.quantization === undefined ? {} : { quantization: model.quantization }),
         ...(model.parameterSize === undefined ? {} : { parameterSize: model.parameterSize }),
         maxTokens: model.maxTokens,

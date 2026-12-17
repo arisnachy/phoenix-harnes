@@ -112,6 +112,18 @@ export interface OllamaDiscoveredModel {
 
 const ollamaDiscovered = new Map<string, LocalModelCatalogEntry>()
 const strataDiscovered = new Map<string, LocalModelCatalogEntry>()
+const rustingStrataDiscovered = new Map<string, LocalModelCatalogEntry>()
+
+/** Replace the verified RustingStrata inventory and return its installed profile IDs. */
+export function synchronizeRustingStrataCatalog(models: LocalModelCatalogEntry[]): string[] {
+  rustingStrataDiscovered.clear()
+  for (const model of models) {
+    if (model.backend === 'rustingstrata' && model.id === 'rustingstrata:' + model.rustingStrataId) {
+      rustingStrataDiscovered.set(model.id, { ...model, recommended: false })
+    }
+  }
+  return [...rustingStrataDiscovered.keys()]
+}
 export function synchronizeStrataCatalog(models: readonly LocalModelCatalogEntry[]): string[] {
   strataDiscovered.clear()
   for (const model of models) if (model.backend === 'strata') strataDiscovered.set(model.id,model)
@@ -191,7 +203,8 @@ export const DEFAULT_LOCAL_MODEL_ID = QWEN_35_2B_OLLAMA.id
  * @returns The supported Phoenix Local model catalog.
  */
 export function getLocalModelCatalog(): readonly LocalModelCatalogEntry[] {
-  return [...strataDiscovered.values(), ...LOCAL_MODEL_CATALOG.map(model => ollamaDiscovered.get(model.id) ?? model),
+  return [...strataDiscovered.values(), ...rustingStrataDiscovered.values(),
+    ...LOCAL_MODEL_CATALOG.map(model => ollamaDiscovered.get(model.id) ?? model),
     ...[...ollamaDiscovered.values()].filter(model => !LOCAL_MODEL_CATALOG.some(staticModel => staticModel.id === model.id))]
 }
 
@@ -201,7 +214,8 @@ export function getLocalModelCatalog(): readonly LocalModelCatalogEntry[] {
  * @returns The matching catalog entry, when supported.
  */
 export function getLocalModel(modelId: string): LocalModelCatalogEntry | undefined {
-  return strataDiscovered.get(modelId) ?? ollamaDiscovered.get(modelId) ?? LOCAL_MODEL_CATALOG.find(entry => entry.id === modelId)
+  return strataDiscovered.get(modelId) ?? rustingStrataDiscovered.get(modelId) ?? ollamaDiscovered.get(modelId)
+    ?? LOCAL_MODEL_CATALOG.find(entry => entry.id === modelId)
 }
 
 /**

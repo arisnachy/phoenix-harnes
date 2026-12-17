@@ -73,6 +73,17 @@ export type LocalModelCatalogEntry = LocalModelMetadata & (
     lastRates?: { prefill?: number; decode?: number }
   }
   | {
+    backend: 'rustingstrata'
+    rustingStrataId: string
+    rustingStrataModelName: string
+    runtimeVersion?: string
+    profileHash?: string
+    weightGroup?: string
+    architecture?: string
+    vision?: boolean
+    lastRates?: { prefill?: number; decode?: number }
+  }
+  | {
     backend: 'llama-server'
     modelFileName: string
     sourceUrl: string
@@ -171,5 +182,6 @@ export interface LocalModelRuntimeSnapshot extends LocalModelPersistentState {
   /** Models physically present in Ollama, independent of PHOENIX linkage. */
   ollamaInstalledModelIds?: string[]
   strataInstalledModelIds?: string[]
+  rustingStrataInstalledModelIds?: string[]
   strataActive?: boolean
 }

@@ -1,0 +1,192 @@
+import { spawn } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import { open, mkdir, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { ensureRustingStrataInstalled } from './rustingstrata-install.ts'
+import type { LocalModelPaths } from './paths.js'
+import type { LocalModelCatalogEntry } from './types.js'
+
+type Entry = Extract<LocalModelCatalogEntry, { backend: 'rustingstrata' }>
+const context = 200_000
+const mib = 1024 ** 2
+const id = 'qwen4-35b-a3b-iq3-xxs'
+const modelName = 'phoenix-rustingstrata-' + id
+
+async function artifact(file: string, expectedSize: number) {
+  const path = await realpath(file)
+  const info = await stat(path, { bigint: true })
+  if (!info.isFile() || info.size !== BigInt(expectedSize)) throw new Error('RustingStrata artifact does not match the experimental profile.')
+  const handle = await open(path, 'r')
+  try {
+    const header = Buffer.alloc(8)
+    if ((await handle.read(header)).bytesRead !== 8 || header.toString('ascii', 0, 4) !== 'GGUF' || header.readUInt32LE(4) !== 3) {
+      throw new Error('RustingStrata expected a GGUF v3 artifact.')
+    }
+  } finally { await handle.close() }
+  return { path, identity:[path, String(info.dev), String(info.ino), String(info.size), String(info.mtimeNs)] }
+}
+
+async function profile(paths: LocalModelPaths) {
+  const platformRoot = process.platform === 'win32'
+    ? join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'Strata')
+    : join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'strata')
+  for (const root of [paths.modelsDir, join(platformRoot, 'Strata-data', 'models', 'qwen4-gsq')]) {
+    try {
+      const model = await artifact(join(root, 'trunk40-GSQ-RCO-IQ3_XXS.gguf'), 15051128128)
+      const ple = await artifact(join(root, 'Qwen4-35B-A3B-ngram-IQ4_NL.gguf'), 11520258240)
+      const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+      const weightGroup = digest([model.identity, ple.identity])
+      const entry: Entry = {
+        id:'rustingstrata:' + id, backend:'rustingstrata', rustingStrataId:id, rustingStrataModelName:modelName,
+        runtimeVersion:'1.8.5', displayName:'Qwen4 35B · RustingStrata (experimental)', architecture:'qwen4', quantization:'IQ3_XXS',
+        contextWindow:context, maxTokens:context - 1, sizeBytes:26571386368,
+        estimatedRamBytes:20 * 1024 * mib, recommended:false, vision:false, weightGroup,
+        profileHash:digest([weightGroup, '1.8.5', context, 'cuda-rtx3060-v1']),
+      }
+      return { entry, model:model.path, ple:ple.path }
+    } catch { /* No partial or unknown artifact is published. */ }
+  }
+}
+
+/** Enumerate the verified experimental artifact pair without starting the engine.
+ * @param paths - Phoenix's managed model and runtime paths.
+ * @returns The available experimental profile, if the artifact pair exists.
+ */
+export async function listRustingStrataModels(paths: LocalModelPaths): Promise<Entry[]> {
+  if (process.arch !== 'x64' || !['win32', 'linux'].includes(process.platform)) return []
+  const found = await profile(paths)
+  return found ? [found.entry] : []
+}
+
+export interface RustingStrataHandle {
+  readonly baseUrl: string
+  readonly apiKey: string
+  readonly pid?: number
+  stop(): Promise<void>
+  releaseIfExited(): boolean
+}
+
+/** Build a pinned profile; only managed callers supply the resolved paths.
+ * @param port - Allocated local listening port.
+ * @param model - Canonical model artifact path.
+ * @param ple - Canonical external n-gram table path.
+ * @param cache - Profile-isolated prompt cache path.
+ * @returns Arguments for the pinned executable.
+ */
+export function rustingStrataLaunchArgs(port: number, model: string, ple: string, cache: string): string[] {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid RustingStrata port.')
+  return ['serve', '--model', model, '--ple', ple, '--alias', modelName,
+    '--gpu', '--backend', 'cuda', '--device', '0', '--ctx', String(context), '--kv', 'q4',
+    '--threads', '8', '--chunk', '2048', '--vram-margin', '512', '--ram-margin', '4096',
+    '--cache-ram', '1024', '--tail-skip', '0', '--mtp', '0', '--think', 'true',
+    '--thinking-budget', '0', '--reasoning-effort', 'high', '--preserve-thinking', 'true',
+    '--parallel', '1', '--addr', '127.0.0.1:' + port, '--prompt-cache', cache]
+}
+
+/** Reject unknown memory or an unqualified experimental GPU allocation.
+ * @param freeRamBytes - Currently available physical system memory.
+ * @param gpuFreeBytes - Verified currently available dedicated memory.
+ */
+export function admitRustingStrataMemory(freeRamBytes: number, gpuFreeBytes?: number): void {
+  if (!Number.isFinite(freeRamBytes) || freeRamBytes < 20 * 1024 * mib
+      || gpuFreeBytes === undefined || !Number.isFinite(gpuFreeBytes) || gpuFreeBytes < 10 * 1024 * mib) {
+    throw new Error('El perfil experimental de RustingStrata necesita al menos 20 GiB de RAM y 10 GiB de VRAM libres verificadas.')
+  }
+}
+
+/** Start the managed, exact-model runtime and authenticate readiness before publishing a route.
+ * @param model - The selected experimental catalog entry.
+ * @param paths - Phoenix's persistent runtime and model paths.
+ * @param port - Allocated local listening port.
+ * @param freeRamBytes - Current physical system memory available to the runner.
+ * @param gpuFreeBytes - Verified available memory on the CUDA device.
+ * @returns An authenticated endpoint and owned process lifecycle handle.
+ */
+export async function startInstalledRustingStrata(model: Entry, paths: LocalModelPaths, port: number,
+  freeRamBytes: number, gpuFreeBytes?: number): Promise<RustingStrataHandle> {
+  admitRustingStrataMemory(freeRamBytes, gpuFreeBytes)
+  const found = await profile(paths)
+  if (!found || found.entry.id !== model.id || found.entry.profileHash !== model.profileHash) {
+    throw new Error('Los archivos del perfil RustingStrata cambiaron.')
+  }
+  const dataDir = join(paths.runtimesDir, 'rustingstrata')
+  const installer = await ensureRustingStrataInstalled({ dataDir })
+  const cacheDir = join(paths.root, 'rustingstrata-cache')
+  await mkdir(cacheDir, { recursive:true })
+  const apiKey = randomBytes(32).toString('hex')
+  // Isolate upstream presets, MCP settings, chats, and cache from existing installations.
+  const home = join(dataDir, 'private-home')
+  const temp = join(home, 'tmp')
+  const appData = join(home, 'AppData')
+  await Promise.all([mkdir(temp, { recursive:true }), mkdir(appData, { recursive:true })])
+  const env: NodeJS.ProcessEnv = {
+    STRATA_API_KEY:apiKey, STRATA_NO_UPDATE_CHECK:'1',
+    HOME:home, USERPROFILE:home, LOCALAPPDATA:appData, APPDATA:appData,
+    XDG_CONFIG_HOME:home, XDG_CACHE_HOME:home, XDG_DATA_HOME:home,
+    TMP:temp, TEMP:temp, TMPDIR:temp,
+  }
+  if (process.platform === 'win32') {
+    const windows = process.env.SystemRoot || 'C:\\Windows'
+    env.SYSTEMROOT = windows
+    env.WINDIR = windows
+    env.PATH = [installer.nvrtc ? dirname(installer.nvrtc) : undefined, join(windows, 'System32'), windows].filter(Boolean).join(delimiter)
+  } else env.PATH = '/usr/bin:/bin'
+  if (installer.nvrtc) env.STRATA_NVRTC = installer.nvrtc
+  const args = rustingStrataLaunchArgs(port, found.model, found.ple, join(cacheDir, found.entry.profileHash + '.bin'))
+  const child = spawn(installer.binary, args, { cwd:home, env, windowsHide:true, stdio:'ignore', shell:false })
+  let exited = false
+  let stopped = false
+  const end = new Promise<void>((resolve) => {
+    child.once('error', () => { exited = true; resolve() })
+    child.once('exit', () => { exited = true; resolve() })
+  })
+  const stop = async () => {
+    if (exited) return
+    if (!stopped) { stopped = true; child.kill() }
+    await Promise.race([end, delay(4000)])
+    if (!exited) { child.kill('SIGKILL'); await Promise.race([end, delay(4000)]) }
+    if (!exited) throw new Error('RustingStrata no confirmó que se detuvo.')
+  }
+  const baseUrl = 'http://127.0.0.1:' + port + '/v1'
+  try {
+    const deadline = Date.now() + 180_000
+    while (!exited && Date.now() < deadline) {
+      try {
+        const response = await fetch(baseUrl + '/models', {
+          headers:{ authorization:'Bearer ' + apiKey }, redirect:'error', signal:AbortSignal.timeout(1000),
+        })
+        if (response.ok) {
+          const data = await response.json() as { data?: { id?: string }[] }
+          const stats = await fetch(new URL('/api/stats', baseUrl), {
+            headers:{ authorization:'Bearer ' + apiKey }, redirect:'error', signal:AbortSignal.timeout(1000),
+          })
+          const live = stats.ok ? await stats.json() as {
+            model?: string
+            backend?: string
+            ctx?: number
+            slots?: number
+            loading?: boolean
+            unloaded?: boolean
+            vram?: number[]
+          } : undefined
+          if (!stats.ok) await stats.body?.cancel()
+          const gpuReady = live?.model === modelName && live.backend === 'cuda' && live.ctx === context && live.slots === 1
+            && live.loading === false && live.unloaded === false && (live.vram?.[0] ?? 0) > 0
+          const unauthenticated = await fetch(baseUrl + '/models', { redirect:'error', signal:AbortSignal.timeout(1000) })
+          await unauthenticated.body?.cancel()
+          if (Array.isArray(data.data) && data.data.length === 1 && data.data[0]?.id === modelName
+              && gpuReady && [401, 403].includes(unauthenticated.status) && !exited) {
+            return { baseUrl, apiKey, ...(child.pid === undefined ? {} : { pid:child.pid }), stop, releaseIfExited:() => exited }
+          }
+        } else await response.body?.cancel()
+      } catch { /* The authenticated endpoint may still be loading. */ }
+      await Promise.race([end, delay(1000)])
+    }
+    throw new Error('RustingStrata no confirmó el modelo exacto en el endpoint autenticado.')
+  } catch (error) {
+    await stop()
+    throw error
+  }
+}
