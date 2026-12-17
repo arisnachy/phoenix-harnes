@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "dea053542c3669565942e8549fdb6a340f65703d",
-  "publishedAt": "2026-12-16T22:18:46Z",
+  "sourceCommit": "5469580c1e49592076aaccf3d8af8946801d813a",
+  "publishedAt": "2026-12-17T08:49:14Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,20 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "5469580c1e49592076aaccf3d8af8946801d813a",
+      "publishedAt": "2026-12-17T08:49:14Z",
+      "summary": "Merge pull request #2686 from arisnachy/feat/visual-learning-workflow",
+      "prNumber": 2686,
+      "changes": [
+        "Discover native Strata profiles and group selectors by resolved model artifacts",
+        "Bind server reuse to the exact Strata config and test persisted selection",
+        "Keep Strata metrics and profile argument parsing type-safe",
+        "Assert that grouped alternatives remain selectable",
+        "Improve responsive visual summaries and resume verified QLoRA learning with task and MCP guidance"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "dea053542c3669565942e8549fdb6a340f65703d",
       "publishedAt": "2026-12-16T22:18:46Z",
