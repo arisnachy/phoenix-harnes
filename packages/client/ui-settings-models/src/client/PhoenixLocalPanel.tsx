@@ -84,6 +84,7 @@ export interface PhoenixLocalModelSnapshot {
   readonly installedModelIds: readonly string[]
   readonly strataInstalledModelIds?: readonly string[]
   readonly rustingStrataInstalledModelIds?: readonly string[]
+  readonly rustingGatewayFirstAnswerMs?: number
   readonly rustingStrataTelemetry?: {
     readonly backend: 'cuda'
     readonly contextWindow: number
@@ -617,6 +618,9 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
               {telemetry.ramCapBytes !== undefined && <span><b>RAM max:</b> {formatBytes(telemetry.ramCapBytes)}</span>}
               {(telemetry.expertHits !== undefined || telemetry.expertMisses !== undefined) && <span><b>Expert cache (hits / misses):</b>{' '}
                 {telemetry.expertHits?.toLocaleString() ?? '-'} / {telemetry.expertMisses?.toLocaleString() ?? '-'}</span>}
+              {snapshot.rustingGatewayFirstAnswerMs !== undefined && (
+                <span><b>PHOENIX gateway TTFT:</b> {snapshot.rustingGatewayFirstAnswerMs.toLocaleString()} ms</span>
+              )}
               {telemetry.lastRates?.prefill !== undefined && <span><b>Prefill:</b>{' '}
                 {telemetry.lastRates.prefill.toLocaleString()} tok/s</span>}
               {telemetry.lastRates?.decode !== undefined && <span><b>Decode:</b> {telemetry.lastRates.decode.toLocaleString()} tok/s</span>}

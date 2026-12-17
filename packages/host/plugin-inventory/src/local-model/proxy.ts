@@ -1,3 +1,4 @@
+import { createRustingAnswerObserver } from './rustingstrata-stream.js'
 import { setTimeout as waitForDesktop } from 'node:timers/promises'
 import { existsSync } from 'node:fs'
 import { once } from 'node:events'
@@ -237,6 +238,7 @@ async function forward(
   response: ServerResponse,
   options: LocalProxyOptions,
 ): Promise<void> {
+  const gatewayStartedAt = performance.now()
   let prefillTimer: ReturnType<typeof setInterval> | undefined
   let prefillStream = false
   let admission: InferenceAdmissionLease | undefined
@@ -923,11 +925,16 @@ async function forward(
     }
     const reader = upstream.body.getReader()
     let firstByte = true
+    const observeAnswer = selected.backend === 'rustingstrata' && ggufStreaming && upstream.ok
+      && upstream.headers.get('content-type')?.includes('text/event-stream') === true
+      ? createRustingAnswerObserver() : undefined
+    let firstAnswerMs: number | undefined
     try {
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
         if (value.byteLength > 0) markActivity()
+        if (observeAnswer?.(value)) firstAnswerMs = Math.round(performance.now() - gatewayStartedAt)
         if (firstByte) {
           firstByte = false
           // The request text, tool schemas, and model context are never logged.
@@ -941,6 +948,7 @@ async function forward(
       reader.releaseLock()
     }
     response.end()
+    if (firstAnswerMs !== undefined) manager.recordRustingGatewayTiming?.(selected.id, backendBaseUrl, firstAnswerMs)
   } catch (error) {
     if (response.destroyed) return
     if (prefillStream) {

@@ -199,10 +199,13 @@ export function admitRustingStrataMemory(freeRamBytes: number, gpuFreeBytes?: nu
  * @param port - Allocated local listening port.
  * @param freeRamBytes - Current physical system memory available to the runner.
  * @param gpuFreeBytes - Verified available memory on the CUDA device.
+ * @param refreshMemory - Fresh budgets after download and just before allocating the device.
  * @returns An authenticated endpoint and owned process lifecycle handle.
  */
 export async function startInstalledRustingStrata(model: Entry, paths: LocalModelPaths, port: number,
-  freeRamBytes: number, gpuFreeBytes?: number): Promise<RustingStrataHandle> {
+  freeRamBytes: number, gpuFreeBytes?: number,
+  refreshMemory?: () => Promise<{ ram: number; vram: number | undefined }>,
+): Promise<RustingStrataHandle> {
   admitRustingStrataMemory(freeRamBytes, gpuFreeBytes)
   const found = await profile(paths)
   const profileHash = found?.entry.profileHash
@@ -236,6 +239,8 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
   const launchProfile = { ...RUSTINGSTRATA_RTX3060_BASELINE, contextWindow: model.contextWindow }
   const cacheKey = createHash('sha256').update(JSON.stringify([profileHash, launchProfile])).digest('hex')
   const args = rustingStrataLaunchArgs(port, found.model, found.ple, join(cacheDir, cacheKey + '.bin'), launchProfile)
+  const currentMemory = await refreshMemory?.()
+  if (currentMemory !== undefined) admitRustingStrataMemory(currentMemory.ram, currentMemory.vram)
   const child = spawn(installer.binary, args, { cwd:home, env, windowsHide:true, stdio:'ignore', shell:false })
   const lifecycle = { exited: false, stopped: false }
   const hasExited = (): boolean => lifecycle.exited

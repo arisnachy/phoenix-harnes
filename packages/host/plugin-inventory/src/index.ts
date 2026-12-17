@@ -151,6 +151,8 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
       : { rustingStrataInstalledModelIds: [...snapshot.rustingStrataInstalledModelIds] }),
     ...(snapshot.rustingStrataTelemetry === undefined || snapshot.phase !== 'running' ? {}
       : { rustingStrataTelemetry: { ...snapshot.rustingStrataTelemetry } }),
+    ...(snapshot.phase === 'running' && snapshot.rustingGatewayFirstAnswerMs !== undefined
+      ? { rustingGatewayFirstAnswerMs: snapshot.rustingGatewayFirstAnswerMs } : {}),
     ...(snapshot.strataActive === undefined ? {} : { strataActive:snapshot.strataActive }),
     thinking: snapshot.thinking ?? null,
     ...(snapshot.contextPreferences === undefined ? {} : { contextPreferences: snapshot.contextPreferences }),

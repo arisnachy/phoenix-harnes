@@ -615,6 +615,7 @@ export interface PhoenixLocalModelSnapshot {
   readonly installedModelIds: readonly string[]
   readonly strataInstalledModelIds?: readonly string[]
   readonly rustingStrataInstalledModelIds?: readonly string[]
+  readonly rustingGatewayFirstAnswerMs?: number
   readonly rustingStrataTelemetry?: {
     readonly backend: 'cuda'
     readonly contextWindow: number

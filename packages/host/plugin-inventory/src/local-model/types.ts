@@ -183,6 +183,7 @@ export interface LocalModelRuntimeSnapshot extends LocalModelPersistentState {
   ollamaInstalledModelIds?: string[]
   strataInstalledModelIds?: string[]
   rustingStrataInstalledModelIds?: string[]
+  rustingGatewayFirstAnswerMs?: number
   rustingStrataTelemetry?: import('./rustingstrata-runtime.js').RustingStrataTelemetry
   strataActive?: boolean
 }

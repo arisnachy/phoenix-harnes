@@ -112,6 +112,8 @@ export interface LocalContextNegotiation {
 export interface LocalModelRuntimeManager {
   /** Internal only: access to the owned RustingStrata process. Never serialized. */
   rustingStrataAuthorization?(baseUrl: string, modelId: string): string | undefined
+  /** Retain only timing from the exact owned gateway that finished a streamed turn. */
+  recordRustingGatewayTiming?(modelId: string, baseUrl: string, firstAnswerMs: number): void
   snapshot(): LocalModelRuntimeSnapshot
   /** Effective selected model metadata, pinned for the Host's selected model. */
   selectedModelMetadata?(): LocalModelCatalogEntry | undefined
@@ -1184,9 +1186,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
       try {
         const port = await this.dependencies.allocatePort()
         const started = await startInstalledRustingStrata(model, this.dependencies.paths, port,
-          this.dependencies.freeMemoryBytes(), await this.dependencies.rustingStrataGpuFreeBytes?.())
+          this.dependencies.freeMemoryBytes(), await this.dependencies.rustingStrataGpuFreeBytes?.(),
+          async () => ({ ram: this.dependencies.freeMemoryBytes(), vram: await this.dependencies.rustingStrataGpuFreeBytes?.() }))
         this.server = this.rustingServer = started
-        this.publish({ ...this.current, phase: 'running', port, baseUrl: started.baseUrl,
+        const { rustingGatewayFirstAnswerMs: _previousTiming, rustingStrataTelemetry: _previousRates, ...fresh } = this.current
+        this.publish({ ...fresh, phase: 'running', port, baseUrl: started.baseUrl,
           ...(started.pid === undefined ? {} : { pid: started.pid }) })
         return this.snapshot()
       } catch (error) {
@@ -1418,6 +1422,17 @@ class RuntimeManager implements LocalModelRuntimeManager {
     return 'Bearer ' + owned.apiKey
   }
 
+  /** Record PHOENIX proxy latency, not desktop paint or engine-only decode.
+   * @param modelId - Model pinned for the completed inference lease.
+   * @param baseUrl - Endpoint used for the response.
+   * @param firstAnswerMs - Milliseconds from request admission entry to the first visible SSE answer.
+   */
+  recordRustingGatewayTiming(modelId: string, baseUrl: string, firstAnswerMs: number): void {
+    if (this.rustingStrataAuthorization(baseUrl, modelId) === undefined
+      || !Number.isSafeInteger(firstAnswerMs) || firstAnswerMs < 0) return
+    this.publish({ ...this.current, rustingGatewayFirstAnswerMs: firstAnswerMs })
+  }
+
   async stop(): Promise<LocalModelRuntimeSnapshot> {
     this.contextCalibrationController?.abort()
     if (this.rustingServer && this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy', 'RustingStrata está respondiendo; no se detuvo el motor.')
@@ -1427,7 +1442,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       // Ollama is an external user-owned service: disconnect without killing it.
       const phase = this.persistent.installedModelIds.includes(this.persistent.selectedModelId) ? 'ready' : 'not-installed'
       const { pid: _pid, port: _port, baseUrl: _baseUrl, error: _error, progress: _progress, ...rest } = this.current
-      const { strataActive: _active, rustingStrataTelemetry: _telemetry, ...stopped } = rest
+      const { strataActive: _active, rustingStrataTelemetry: _telemetry, rustingGatewayFirstAnswerMs: _timing, ...stopped } = rest
       this.publish({ ...stopped, phase })
       return this.snapshot()
     }
@@ -1446,7 +1461,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (!strata || this.server === undefined) {
         const phase = this.persistent.installedModelIds.includes(this.persistent.selectedModelId) ? 'ready' : 'not-installed'
         const { pid: _pid, port: _port, baseUrl: _baseUrl, error: _error, progress: _progress, ...rest } = this.current
-        const { strataActive: _active, rustingStrataTelemetry: _telemetry, ...stopped } = rest
+        const { strataActive: _active, rustingStrataTelemetry: _telemetry, rustingGatewayFirstAnswerMs: _timing, ...stopped } = rest
         this.publish({ ...stopped, phase })
       }
     }
@@ -1673,7 +1688,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     const phase = this.persistent.installedModelIds.includes(modelId) ? 'ready' : 'not-installed'
     // Remove stale metadata from the old engine.
     const { thinkingCapabilities: _oldCapabilities, strataActive: _oldStrata, error: _oldError,
-      rustingStrataTelemetry: _oldTelemetry, ...withoutCapabilities } = this.current
+      rustingStrataTelemetry: _oldTelemetry, rustingGatewayFirstAnswerMs: _oldTiming, ...withoutCapabilities } = this.current
     this.publish({ ...withoutCapabilities, phase })
     await this.refreshThinking()
     const interactiveEngine = model.backend === 'strata' || model.backend === 'rustingstrata'
