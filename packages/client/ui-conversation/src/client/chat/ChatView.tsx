@@ -316,7 +316,16 @@ export function ChatView({
     const latest = chatNodes.findLast(node => node.kind === 'user' || node.kind === 'tool-call')
     return latest?.kind === 'user' ? taskIntent(userMessageText(latest.data as UserMessageNode)) : undefined
   }, [chatNodes, lifecycle?.phase, visiblePendingSubmit])
-  const visibleProgress = lifecycle && plan ? { ...lifecycle, plan } : lifecycle
+  const operations = useMemo(() => {
+    let count = 0
+    for (let i = chatNodes.length - 1; i >= 0; i--) {
+      if (chatNodes[i]?.kind === 'user') break
+      if (chatNodes[i]?.kind === 'tool-call') count++
+    }
+    return count
+  }, [chatNodes])
+  const visibleProgress = lifecycle && (plan || (operations && activeProgress))
+    ? { ...lifecycle, plan, operations: activeProgress ? operations : 0 } : lifecycle
   // Session.running can remain true while Host-side settlement, logging, or
   // verification finishes after user-visible assistant output has arrived.
   // Render status only for an observable activity, never from running alone,

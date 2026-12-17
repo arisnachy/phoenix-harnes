@@ -196,11 +196,17 @@ export function renderAdaptiveCognitiveGuidance(
   const website = /\b(?:pagina web|sitio web|web|landing page|website|webpage)\b/u.test(request)
     && /\b(?:crea(?:me|r)?|haz(?:me)?|hacer|disena(?:me|r)?|construye|build|create|design|make)\b/u.test(request)
     && !/\b(?:solo (?:el )?codigo|sin canvas|code only|without canvas|no crees|como crear|how to|repo(?:sitory)?)\b/u.test(request)
-  if (!website && !learning && !persistent && !connector && !review
+  const project = /\b(?:crea\w*|disena\w*|desarrolla\w*|build|implement\w*|investiga\w*|repara\w*|research)\b/u.test(request)
+    && !/\b(?:json|solo|only|sin explicaciones|silently)\b/u.test(request)
+  if (!project && !website && !learning && !persistent && !connector && !review
     && !needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded) return ''
 
   const local = providerFor(assembly) === 'phoenix-local'
   const guidance: string[] = []
+  if (project && !website) guidance.push(
+    'For multi-step work, tell the user your concrete first action before calling tools. '
+    + 'After meaningful results or blockers, briefly share what changed and what comes next. Respect strict output formats.',
+  )
   if (website) guidance.push(
     'For a new website preview, start with one short sentence about the design and immediately call the native phoenix_canvas tool with title and complete self-contained html. If absent, discover it via tool_search first. Use real tool calls, never print XML tool calls or paste source as delivery. Honor explicit file, framework and destination requests. Do not publish externally without authorization.',
   )
