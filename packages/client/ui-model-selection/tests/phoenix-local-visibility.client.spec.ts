@@ -181,5 +181,5 @@ it('keeps the selected Strata profile after reload and groups aliases by weights
   }
   const result = projectPhoenixLocalAvailability({ current:selectedLocal, groups:[LOCAL_GROUP], routable:true, failures:[] }, state)
   expect(result.groups[0]?.models.map(x => x.id)).toEqual(['strata:alt','strata:other'])
-  expect(() => assertPhoenixLocalSelectable({ provider:'phoenix-local', model:'strata:first' }, state)).not.toThrow()
+  expect(() => { assertPhoenixLocalSelectable({ provider:'phoenix-local', model:'strata:first' }, state) }).not.toThrow()
 })
