@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "810b27087d2cf1414654f679a822a84a45564387",
-  "publishedAt": "2026-12-17T15:26:41Z",
+  "sourceCommit": "6408ee5e008c85c7a18ac7ed9d6a58512e0ae7f7",
+  "publishedAt": "2026-12-17T19:54:38Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,19 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "6408ee5e008c85c7a18ac7ed9d6a58512e0ae7f7",
+      "publishedAt": "2026-12-17T19:54:38Z",
+      "summary": "Merge pull request #2693 from arisnachy/test/finix-sheet",
+      "prNumber": 2693,
+      "changes": [
+        "Provision PHOENIX Google Desktop OAuth from a host-owned installed client file",
+        "Keep Finix visible during tool work, narrate milestones and filter printed calls",
+        "Render six sculpted Finix team portraits with a vector fallback",
+        "Verify all six Finix portrait frames and document progress intent"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "810b27087d2cf1414654f679a822a84a45564387",
       "publishedAt": "2026-12-17T15:26:41Z",
