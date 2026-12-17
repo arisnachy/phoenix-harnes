@@ -2,6 +2,7 @@ import { symlink, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { createLocalModelStateStore } from '../src/local-model/state.ts'
 import { callStrataTool } from '../src/local-model/strata-library.ts'
 import { listInstalledStrataModels, parseInstalledStrata, startInstalledStrata } from '../src/local-model/strata-runtime.ts'
 
@@ -86,4 +87,14 @@ it('discovers local GGUF profiles through a junction and distinguishes different
   } finally {
     await rm(state.root, { recursive:true, force:true })
   }
+})
+
+it('persists the exact custom profile across store instances and schema normalization', async () => {
+  let json = ''
+  const io = { statePath: '/phoenix/models/state.json', mkdir: vi.fn(), rename: vi.fn(),
+    readFile: async () => json, writeFile: async (_path:string, data:string) => { json = data } }
+  const selectedModelId = 'strata:custom-variant'
+  const installedModelIds = ['strata:original', selectedModelId]
+  await createLocalModelStateStore(io).save({ mode:'on-demand', selectedModelId, installedModelIds, thinking:null })
+  expect(await createLocalModelStateStore(io).load()).toMatchObject({ selectedModelId, installedModelIds })
 })

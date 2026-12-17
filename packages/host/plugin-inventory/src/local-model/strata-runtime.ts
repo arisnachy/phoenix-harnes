@@ -51,6 +51,7 @@ async function discoverProfiles(catalog: unknown, status: unknown): Promise<Stra
       const cwd = typeof cfg.cwd === 'string' ? resolve(root, cfg.cwd) : root
       const architecture = typeof cfg.arch === 'string' ? cfg.arch : 'unknown'
       const native = option('--native') ?? option('--model') ?? option('--gguf') ?? option('--pack')
+        ?? args.find((arg): arg is string => typeof arg === 'string' && /\.(?:gguf|strata|safetensors)$/iu.test(arg))
       if (!native && !base) continue
       const files = new Map<string, string>()
       let bytes = 0
@@ -517,6 +518,7 @@ async function serverIdentity(model: StrataEntry, port: number, pid: number): Pr
   const file = join(discoverStrata().installRoot, '.strata-mcp', 'server.json')
   const state = obj(JSON.parse(await readFile(file, 'utf8')))
   if (state.port !== port || state.pid !== pid || state.model !== model.strataId
+    || (model.profileHash && state.config !== 'strata-' + model.strataId + '.json')
     || typeof state.ident !== 'string' || !state.ident) return
   return JSON.stringify([model.id, model.contextWindow, port, pid, state.ident, model.profileHash ?? null, model.vision ?? null])
 }
