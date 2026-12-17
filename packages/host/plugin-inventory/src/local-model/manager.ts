@@ -704,7 +704,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       const owned = this.rustingServer
       if (this.current.phase !== 'running' || owned === undefined) return this.snapshot()
       const live = await owned.readTelemetry()
-      if (this.persistent.selectedModelId === selectedModelId && this.rustingServer === owned && this.current.phase === 'running') {
+      if (this.persistent.selectedModelId === selectedModelId && this.rustingServer === owned && this.snapshot().phase === 'running') {
         const { rustingStrataTelemetry: _old, ...rest } = this.current
         this.publish({ ...rest, ...(live === undefined ? {} : { rustingStrataTelemetry: live }) })
       }
@@ -1096,7 +1096,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
     if (this.current.phase === 'running' && (this.server !== undefined || getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama')) {
       if (selected?.backend === 'rustingstrata') {
-        if (!this.rustingServer?.releaseIfExited?.()) return this.snapshot()
+        if (!this.rustingServer?.releaseIfExited()) return this.snapshot()
         this.server = this.rustingServer = undefined
         const { pid: _pid, port: _port, baseUrl: _url, ...rest } = this.current
         this.publish({ ...rest, phase: 'ready' })
@@ -1359,7 +1359,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       && (this.server !== undefined || getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama')) {
       const selected = getLocalModel(this.persistent.selectedModelId)
       if (selected?.backend === 'rustingstrata') {
-        if (!this.rustingServer?.releaseIfExited?.()) return this.current.baseUrl
+        if (!this.rustingServer?.releaseIfExited()) return this.current.baseUrl
         this.server = this.rustingServer = undefined
         const { pid: _pid, port: _port, baseUrl: _url, ...rest } = this.current
         this.publish({ ...rest, phase: 'ready' })

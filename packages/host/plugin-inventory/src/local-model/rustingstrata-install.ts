@@ -5,7 +5,9 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
 
+/** Runtime release with reviewed asset digests. */
 export const rustingStrataVersion = '1.8.5'
+/** Attribution required by the upstream license. */
 export const rustingStrataAttribution = 'Uses RustingStrata by Vasyl Trefilov.'
 const base = 'https://github.com/RustingStudio/RustingStrata/releases/download/v' + rustingStrataVersion
 const release = {
@@ -31,11 +33,13 @@ const nvrtcDlls: Readonly<Record<string, Asset>> = {
 }
 
 type Asset = { size: number; sha: string }
+/** Verified executable and optional private NVRTC library. */
 export interface RustingStrataInstallation {
   binary: string
   nvrtc?: string
   version: string
 }
+/** Configuration for staging a pinned runtime. */
 export interface RustingStrataInstallOptions {
   dataDir: string
   existingBinary?: string
@@ -50,11 +54,21 @@ async function matches(file: string, asset: Asset): Promise<boolean> {
     const info = await stat(file)
     if (!info.isFile() || info.size !== asset.size) return false
     const hash = createHash('sha256')
-    for await (const part of createReadStream(file)) hash.update(part)
+    for await (const part of createReadStream(file)) {
+      if (!Buffer.isBuffer(part)) return false
+      hash.update(part)
+    }
     return hash.digest('hex') === asset.sha
   } catch { return false }
 }
 
+/** Read a bounded official asset and check its digest before use.
+ * @param url - Pinned official asset URL.
+ * @param asset - Expected size and SHA256.
+ * @param fetchImpl - Transport for fetching the pinned asset.
+ * @param signal - Optional caller cancellation.
+ * @returns Verified bytes.
+ */
 export async function downloadVerifiedRustingAsset(
   url: string, asset: Asset, fetchImpl: typeof fetch, signal?: AbortSignal,
 ): Promise<Buffer> {
@@ -83,7 +97,10 @@ export async function downloadVerifiedRustingAsset(
   return result
 }
 
-/** Read only the pinned NVRTC DLLs; no ZIP paths, symlinks, or scripts are extracted. */
+/** Read only the pinned NVRTC DLLs; do not extract ZIP paths or scripts.
+ * @param bytes - Verified wheel bytes.
+ * @returns Allowlisted DLL basenames and their content.
+ */
 export function readRustingNvrtcDlls(bytes: Buffer): Map<string, Buffer> {
   const eocd = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]))
   if (eocd < 0 || eocd + 22 > bytes.length) throw new Error('Invalid NVRTC wheel directory')
@@ -136,7 +153,10 @@ async function hasOnlyManagedEntries(root: string, executable: string, windows: 
   } catch { return false }
 }
 
-/** Stage completely before exposing the immutable version/architecture folder. */
+/** Stage completely before exposing the immutable version folder.
+ * @param options - Installation location and optional existing binary.
+ * @returns The verified managed installation.
+ */
 export async function ensureRustingStrataInstalled(options: RustingStrataInstallOptions): Promise<RustingStrataInstallation> {
   const platform = options.platform ?? process.platform
   const arch = options.arch ?? process.arch

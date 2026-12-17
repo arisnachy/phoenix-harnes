@@ -114,7 +114,10 @@ const ollamaDiscovered = new Map<string, LocalModelCatalogEntry>()
 const strataDiscovered = new Map<string, LocalModelCatalogEntry>()
 const rustingStrataDiscovered = new Map<string, LocalModelCatalogEntry>()
 
-/** Replace the verified RustingStrata inventory and return its installed profile IDs. */
+/** Replace the verified RustingStrata inventory.
+ * @param models - Entries from the host's local artifact probe.
+ * @returns The installed RustingStrata profile IDs.
+ */
 export function synchronizeRustingStrataCatalog(models: LocalModelCatalogEntry[]): string[] {
   rustingStrataDiscovered.clear()
   for (const model of models) {

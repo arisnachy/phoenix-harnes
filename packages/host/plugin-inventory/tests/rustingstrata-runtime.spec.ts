@@ -33,9 +33,9 @@ describe('RustingStrata experimental launch', () => {
   })
   it('does not silently fall back to CPU or overcommit host memory', () => {
     const gib = 1024 ** 3
-    expect(() => admitRustingStrataMemory(20 * gib)).toThrow()
-    expect(() => admitRustingStrataMemory(19 * gib, 12 * gib)).toThrow()
-    expect(() => admitRustingStrataMemory(20 * gib, 9 * gib)).toThrow()
-    expect(() => admitRustingStrataMemory(20 * gib, 10 * gib)).not.toThrow()
+    expect(() => { admitRustingStrataMemory(20 * gib) }).toThrow()
+    expect(() => { admitRustingStrataMemory(19 * gib, 12 * gib) }).toThrow()
+    expect(() => { admitRustingStrataMemory(20 * gib, 9 * gib) }).toThrow()
+    expect(() => { admitRustingStrataMemory(20 * gib, 10 * gib) }).not.toThrow()
   })
 })

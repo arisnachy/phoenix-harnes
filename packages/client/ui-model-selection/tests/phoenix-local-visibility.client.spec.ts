@@ -44,9 +44,9 @@ describe('Phoenix Local selector availability', () => {
       ],
     }
     const selection = { provider: 'phoenix-local', model: rust }
-    expect(() => assertPhoenixLocalSelectable(selection, state)).toThrow()
+    expect(() => { assertPhoenixLocalSelectable(selection, state) }).toThrow()
     const ready = { ...state, rustingStrataInstalledModelIds: [rust] }
-    expect(() => assertPhoenixLocalSelectable(selection, ready)).not.toThrow()
+    expect(() => { assertPhoenixLocalSelectable(selection, ready) }).not.toThrow()
     const directory = { current: selectedCloud, routable: true, groups: [LOCAL_GROUP], failures: [] }
     const models = projectPhoenixLocalAvailability(directory, ready).groups[0]?.models
     expect(models?.map(model => model.id)).toEqual([strata, rust])
@@ -116,8 +116,8 @@ describe('Installed local model selection', () => {
     expect(result.current.model).toBe(gemma)
     expect(result.groups[1]?.name).not.toContain('🔥')
     expect(result.groups[1]?.models.map(model => model.id)).toEqual([gemma, qwen, 'gguf'])
-    expect(() => assertPhoenixLocalSelectable({ provider: 'phoenix-local', model: qwen }, inventory)).not.toThrow()
-    expect(() => assertPhoenixLocalSelectable({ provider: 'phoenix-local', model: 'stale' }, inventory)).toThrow()
+    expect(() => { assertPhoenixLocalSelectable({ provider: 'phoenix-local', model: qwen }, inventory) }).not.toThrow()
+    expect(() => { assertPhoenixLocalSelectable({ provider: 'phoenix-local', model: 'stale' }, inventory) }).toThrow()
   })
 
   it('exposes and persists only the active local model thinking choices without sending synthetic effort to the session', async () => {

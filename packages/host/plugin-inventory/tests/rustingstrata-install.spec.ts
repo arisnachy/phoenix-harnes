@@ -71,7 +71,7 @@ describe('RustingStrata managed installer', () => {
       })).rejects.toThrow('SHA256')
       expect(fetchImpl).toHaveBeenCalledWith(
         'https://github.com/RustingStudio/RustingStrata/releases/download/v1.8.5/rustingstrata-linux-x86_64',
-        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) as unknown }),
       )
       expect(await readdir(join(dataDir, 'rustingstrata'))).toEqual([])
     } finally {
@@ -116,7 +116,8 @@ describe('RustingStrata managed installer', () => {
     const dataDir = await mkdtemp(join(tmpdir(), 'phoenix-rusting-official-'))
     try {
       const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
-        if (!String(url).startsWith('https://files.pythonhosted.org/')) throw new Error('Pinned binary must be reused')
+        const href = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url
+        if (!href.startsWith('https://files.pythonhosted.org/')) throw new Error('Pinned binary must be reused')
         return await fetch(url, init)
       })
       const options = {

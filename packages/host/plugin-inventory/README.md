@@ -54,15 +54,7 @@ The chat model selector may call `setDefaultLocalModel` with `installedOnly: tru
 
 `POST /v1/phoenix-local/virtual-context` accepts `{ document, question }` as UTF-8 JSON from a local client using the built-in provider authorization and exact selected `x-phoenix-local-model-id`. The selected model must be linked through Ollama. The Host uses the shared inference queue and returns the answer, SHA-256 of the original UTF-8 document, half-open UTF-16 ranges processed, and total input and output tokens observed by Ollama. Coverage describes completed source ranges. Exact recall is measured separately by the [synthetic benchmark](../../../docs/phoenix-local-adaptive-acceleration.md).
 
-## Model Experience
-
-None, as this Host-only diagnostics and update-control service registers no prompt, tool, message, or provider request.
-
-#### KV Cache effect
-
-None; this package never assembles model input.
-
-### Experimental RustingStrata engine
+## Experimental RustingStrata engine
 
 Uses RustingStrata by Vasyl Trefilov. See the [upstream release](https://github.com/RustingStudio/RustingStrata/releases/tag/v1.8.5) and [license](https://github.com/RustingStudio/RustingStrata/blob/v1.8.5/LICENSE.md).
 
@@ -74,7 +66,13 @@ Settings shows measured CUDA context, device VRAM, expert-cache counters, and na
 
 No released desktop quality or performance claim is made. The 82.43 tok/s average, 84.4 tok/s peak decode, and 1,761.2 tok/s peak prefill are the user's synthetic baseline for the exact artifact pair, not a PHOENIX desktop result. Vision, other models and accelerators, and automatic profile promotion are not enabled by this experimental integration. Do not mark RustingStrata preferred until matched PHOENIX desktop runs prove full replies, authorized tool use, context recall, cancellation and recovery without a quality or latency regression.
 
+## Model Experience
 
+None, as this Host-only diagnostics and update-control service registers no prompt, tool, message, or provider request.
+
+#### KV Cache effect
+
+None; this package never assembles model input.
 
 ## Known Limitations and Deferred Work
 
