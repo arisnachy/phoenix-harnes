@@ -9,6 +9,8 @@ import type { LocalModelPaths } from './paths.js'
 import type { LocalModelCatalogEntry } from './types.js'
 
 type Entry = Extract<LocalModelCatalogEntry, { backend: 'rustingstrata' }>
+/** Maximum cold start wait, including initial CUDA compilation and warm-up. */
+export const RUSTINGSTRATA_START_TIMEOUT_MS = 300_000
 const context = 200_000
 const mib = 1024 ** 2
 const id = 'qwen4-35b-a3b-iq3-xxs'
@@ -151,9 +153,19 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
   }
   const baseUrl = 'http://127.0.0.1:' + port + '/v1'
   try {
-    const deadline = Date.now() + 180_000
+    let diagnostic = 'el motor no respondió al control de salud'
+    const deadline = Date.now() + RUSTINGSTRATA_START_TIMEOUT_MS
     while (!exited && Date.now() < deadline) {
       try {
+        const health = await fetch(new URL('/health', baseUrl), { redirect:'error', signal:AbortSignal.timeout(1000) })
+        const state = await health.json() as { status?: string }
+        if (health.status === 503 && state.status === 'loading') diagnostic = 'el motor seguía cargando el modelo'
+        else if (!health.ok || state.status !== 'ok') diagnostic = 'el motor no confirmó la carga del modelo'
+        else diagnostic = 'el motor cargó, pero no confirmó la identidad, CUDA, el contexto o el acceso protegido'
+        if (!health.ok || state.status !== 'ok') {
+          await Promise.race([end, delay(1000)])
+          continue
+        }
         const response = await fetch(baseUrl + '/models', {
           headers:{ authorization:'Bearer ' + apiKey }, redirect:'error', signal:AbortSignal.timeout(1000),
         })
@@ -174,9 +186,11 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
           if (!stats.ok) await stats.body?.cancel()
           const gpuReady = live?.model === modelName && live.backend === 'cuda' && live.ctx === context && live.slots === 1
             && live.loading === false && live.unloaded === false && (live.vram?.[0] ?? 0) > 0
-          const unauthenticated = await fetch(baseUrl + '/models', { redirect:'error', signal:AbortSignal.timeout(1000) })
+          const unauthenticated = await fetch(new URL('/api/stats', baseUrl), {
+            redirect:'error', signal:AbortSignal.timeout(1000),
+          })
           await unauthenticated.body?.cancel()
-          if (Array.isArray(data.data) && data.data.length === 1 && data.data[0]?.id === modelName
+          if (Array.isArray(data.data) && data.data.some(row => row?.id === modelName)
               && gpuReady && [401, 403].includes(unauthenticated.status) && !exited) {
             return { baseUrl, apiKey, ...(child.pid === undefined ? {} : { pid:child.pid }), stop, releaseIfExited:() => exited }
           }
@@ -184,7 +198,7 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
       } catch { /* The authenticated endpoint may still be loading. */ }
       await Promise.race([end, delay(1000)])
     }
-    throw new Error('RustingStrata no confirmó el modelo exacto en el endpoint autenticado.')
+    throw new Error('RustingStrata no está disponible: ' + (exited ? 'el proceso terminó antes de confirmar la carga' : diagnostic) + '.')
   } catch (error) {
     await stop()
     throw error

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { admitRustingStrataMemory, rustingStrataLaunchArgs } from '../src/local-model/rustingstrata-runtime.ts'
+import { admitRustingStrataMemory, RUSTINGSTRATA_START_TIMEOUT_MS, rustingStrataLaunchArgs } from '../src/local-model/rustingstrata-runtime.ts'
 
 describe('RustingStrata experimental launch', () => {
+  it('bounds first boot, including model warm-up, to five minutes', () => {
+    expect(RUSTINGSTRATA_START_TIMEOUT_MS).toBe(5 * 60_000)
+  })
   it('pins CUDA, full context, stable thinking and no expert skipping on loopback', () => {
     const args = rustingStrataLaunchArgs(8082, 'model.gguf', 'ple.gguf', 'prompt.bin')
     const flag = (name: string) => args[args.indexOf(name) + 1]
