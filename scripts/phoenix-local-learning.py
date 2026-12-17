@@ -249,9 +249,41 @@ def contract_accuracy(model, tokenizer, rows, seq_len, torch):
     return correct
 
 
+def file_digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(4 * 1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def checkpoint_digest(model):
+    # Check actual weights, not just an architecture string or directory name.
+    weights = sorted(model.glob("*.safetensors"))
+    if not weights:
+        raise ValueError("No local safetensors checkpoint")
+    files = [model / "config.json", *weights]
+    files.extend(path for path in (model / "tokenizer.json", model / "tokenizer.model",
+                                   model / "tokenizer_config.json") if path.is_file())
+    return hashlib.sha256(json.dumps([(path.name, file_digest(path)) for path in files]).encode()).hexdigest()
+
+
+def checked_parent(adapter, base_id, train_ids, eval_ids):
+    meta = json.loads((adapter / "phoenix-lineage.json").read_text(encoding="utf-8"))
+    if (meta.get("base") != base_id or
+            meta.get("weights") != file_digest(adapter / "adapter_model.safetensors") or
+            meta.get("config") != file_digest(adapter / "adapter_config.json")):
+        raise ValueError("Adapter or base checkpoint identity changed")
+    previous_train = set(meta["training"])
+    previous_eval = set(meta["evaluation"])
+    if previous_eval & train_ids or previous_train & eval_ids:
+        raise ValueError("Previous training and held-out prompts must stay separate")
+    return previous_train | train_ids, previous_eval | eval_ids
+
+
 def run_qlora(args, torch, report):
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
-    from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+    from peft import LoraConfig, PeftModel, get_peft_model, prepare_model_for_kbit_training
 
     train, train_keys = read_examples(args.train)
     heldout, eval_keys = read_examples(args.eval)
@@ -278,12 +310,22 @@ def run_qlora(args, torch, report):
         local_files_only=True, trust_remote_code=False, use_safetensors=True)
     model.config.use_cache = False
     model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+    base_id = checkpoint_digest(args.model)
+    train_ids, eval_ids = ({hashlib.sha256(k.encode()).hexdigest() for k in keys}
+                           for keys in (train_keys, eval_keys))
+    if args.resume_adapter:
+        parent = args.resume_adapter.resolve(strict=True)
+        train_ids, eval_ids = checked_parent(parent, base_id, train_ids, eval_ids)
+        model = PeftModel.from_pretrained(model, str(parent), is_trainable=True,
+                                         local_files_only=True, use_safetensors=True)
     baseline = heldout_loss(model, testing, torch)
     cases = contract_cases(heldout, args.contract_eval_cases)
     baseline_pass = contract_accuracy(model, tokenizer, cases, args.seq_len, torch) if cases else None
-    model = get_peft_model(model, LoraConfig(
-        r=args.rank, lora_alpha=2 * args.rank, lora_dropout=0.05,
-        target_modules="all-linear", bias="none", task_type="CAUSAL_LM"))
+    if not args.resume_adapter:
+        model = get_peft_model(model, LoraConfig(
+            r=args.rank, lora_alpha=2 * args.rank, lora_dropout=0.05,
+            target_modules="all-linear", bias="none", task_type="CAUSAL_LM"))
+    model.train()
     trainable = [parameter for parameter in model.parameters() if parameter.requires_grad]
     trainable_count = sum(p.numel() for p in trainable)
     processed_tokens = 0
@@ -317,7 +359,14 @@ def run_qlora(args, torch, report):
     final = heldout_loss(model, testing, torch)
     if cases:
         evidence["candidateContractPass"] = contract_accuracy(model, tokenizer, cases, args.seq_len, torch)
-    model.save_pretrained(str(args.output / "candidate"), safe_serialization=True)
+    destination = args.output / "candidate"
+    model.save_pretrained(str(destination), safe_serialization=True)
+    write_json(destination / "phoenix-lineage.json", {
+        "base": base_id, "weights": file_digest(destination / "adapter_model.safetensors"),
+        "config": file_digest(destination / "adapter_config.json"),
+        "training": sorted(train_ids), "evaluation": sorted(eval_ids),
+        "resumed": bool(args.resume_adapter),
+    })
     write_json(args.output / "evaluation.json", {
         "baselineLoss": baseline, "evalLoss": final, "evalExamples": len(testing),
         "candidateOnly": True, "activationApproved": False,
@@ -441,6 +490,10 @@ def schedule_idle(args):
            "model": str(model), "train": str(args.train.resolve()),
            "eval": str(args.eval.resolve()), "modelLabel": args.model_label,
            "backend": args.backend, "steps": args.steps, "idleSeconds": args.idle_seconds}
+    if getattr(args, "resume_adapter", None):
+        if args.backend != "qlora":
+            raise ValueError("Resume requires QLoRA")
+        job["resumeAdapter"] = str(args.resume_adapter.resolve(strict=True))
     write_json(schedule, job)
     print(json.dumps({"scheduled": True, "id": job["id"], "idleSeconds": args.idle_seconds}))
 
@@ -453,6 +506,7 @@ def main():
     idle_parser = commands.add_parser("schedule")
     idle_parser.add_argument("--enabled", action=argparse.BooleanOptionalAction, default=True)
     idle_parser.add_argument("--model", type=Path)
+    idle_parser.add_argument("--resume-adapter", type=Path)
     idle_parser.add_argument("--train", type=Path)
     idle_parser.add_argument("--eval", type=Path)
     idle_parser.add_argument("--reviewed-data", action="store_true")
@@ -465,6 +519,7 @@ def main():
         child.add_argument("--model", type=Path, required=True)
         child.add_argument("--output", type=Path, required=True)
         if command == "train":
+            child.add_argument("--resume-adapter", type=Path)
             child.add_argument("--train", type=Path, required=True)
             child.add_argument("--eval", type=Path, required=True)
             child.add_argument("--reviewed-data", action="store_true", required=True)
@@ -505,6 +560,8 @@ def main():
                 "fsdp": plan["fsdpQLoRAAdmitted"]}
     if plan["freeDiskGiB"] < 4 or not admitted[backend]:
         raise ValueError("No admitted training backend. Use memory learning or a validated distributed backend.")
+    if args.resume_adapter and backend != "qlora":
+        raise ValueError("Resume requires QLoRA")
     if args.accumulation is None:
         args.accumulation = 1 if backend == "airllm" else 4
     if backend == "airllm" and args.accumulation != 1:

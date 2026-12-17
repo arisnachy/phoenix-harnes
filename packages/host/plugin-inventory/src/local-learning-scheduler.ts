@@ -9,6 +9,7 @@ import { writeFileAtomic } from '@phoenix-ai/dsh-atomic-write'
 
 interface IdleJob {
   readonly id: string
+  readonly resumeAdapter?: string
   readonly model: string
   readonly train: string
   readonly eval: string
@@ -34,7 +35,10 @@ export function parseIdleJob(value: unknown): IdleJob | undefined {
     || typeof v.steps !== 'number' || !Number.isSafeInteger(v.steps) || v.steps < 1 || v.steps > 100
     || typeof v.idleSeconds !== 'number' || !Number.isSafeInteger(v.idleSeconds)
     || v.idleSeconds < 300 || v.idleSeconds > 86400) return undefined
-  return { id: v.id, model: v.model, train: v.train, eval: v.eval,
+  if (v.resumeAdapter !== undefined && (v.backend !== 'qlora' || typeof v.resumeAdapter !== 'string'
+    || !isAbsolute(v.resumeAdapter))) return undefined
+  return { ...(typeof v.resumeAdapter === 'string' ? { resumeAdapter:v.resumeAdapter } : {}),
+    id: v.id, model: v.model, train: v.train, eval: v.eval,
     modelLabel: v.modelLabel, backend: v.backend, steps: v.steps, idleSeconds: v.idleSeconds }
 }
 
@@ -112,10 +116,10 @@ export class IdleLearningScheduler {
         script, 'train', '--model', job.model, '--output', output,
         '--train', job.train, '--eval', job.eval, '--reviewed-data', '--report-telemetry',
         '--model-label', job.modelLabel, '--backend', job.backend, '--steps', String(job.steps),
-        '--seq-len', '1024',
+        '--seq-len', '1024', ...(job.resumeAdapter ? ['--resume-adapter', job.resumeAdapter] : []),
       ], { shell: false, windowsHide: true, stdio: 'ignore' })
       this.child = child
-      this.settle = new Promise<void>(done => {
+      this.settle = new Promise<void>((done) => {
         let finished = false
         const finish = async (code: number | null): Promise<void> => {
           if (finished) return
@@ -158,7 +162,7 @@ export class IdleLearningScheduler {
           }
         }
         child.once('error', () => { void finish(null).catch(() => undefined) })
-        child.once('exit', code => { void finish(code).catch(() => undefined) })
+        child.once('exit', (code) => { void finish(code).catch(() => undefined) })
       })
     } catch { /* Missing schedule, unavailable idle proof or filesystem failure: never train. */ }
     finally { this.checking = false }

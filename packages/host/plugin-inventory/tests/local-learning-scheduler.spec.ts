@@ -17,3 +17,10 @@ describe('Local idle training admission', () => {
     ]) expect(parseIdleJob({ ...job, ...invalid })).toBeUndefined()
   })
 })
+
+it('only resumes QLoRA from a local adapter directory', () => {
+  const resumeAdapter = resolve('candidate')
+  expect(parseIdleJob({ ...job, backend:'qlora', resumeAdapter })?.resumeAdapter).toBe(resumeAdapter)
+  expect(parseIdleJob({ ...job, resumeAdapter })).toBeUndefined()
+  expect(parseIdleJob({ ...job, backend:'qlora', resumeAdapter:'relative' })).toBeUndefined()
+})

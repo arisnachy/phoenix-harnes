@@ -377,8 +377,9 @@ function LiveMetrics({ endpoint,intervalSeconds,onSnapshot }:{
   </section>
 }
 function MetricGrid({ metrics }:{ metrics:readonly VisualMetric[] }):ReactNode {
-  return <div className={css.metrics}>{metrics.map((m,i)=><article key={i} data-status={m.status??'neutral'}>
-    <PhoenixUiIcon name={choosePhoenixUiIcon(m.label,m.status)} tone={choosePhoenixUiTone(m.label,m.status)} label={m.label} size={23}/>
+  const descriptive = metrics.some(m => m.value.length > 15 || m.value.trim().split(/\s+/u).length > 2)
+  return <div className={css.metrics} data-layout={descriptive ? 'summary' : 'numbers'}>{metrics.map((m,i)=><article key={i} data-status={m.status??'neutral'}>
+    <div className={css.metricIcon} aria-hidden="true"><PhoenixUiIcon name={choosePhoenixUiIcon(m.label,m.status)} tone={choosePhoenixUiTone(m.label,m.status)} label={m.label} size={18}/></div>
     <span>{m.label}</span><strong>{m.value}</strong>{m.detail&&<small>{m.detail}</small>}
   </article>)}</div>
 }

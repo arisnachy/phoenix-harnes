@@ -12,6 +12,34 @@ spec.loader.exec_module(learning)
 
 
 class AcademyTests(unittest.TestCase):
+    def test_incremental_lineage_rejects_weight_changes_and_holdout_leaks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            adapter = root / "candidate"
+            adapter.mkdir()
+            (root / "config.json").write_text("{}")
+            weights = root / "model.safetensors"
+            weights.write_bytes(b"base")
+            base = learning.checkpoint_digest(root)
+            config = adapter / "adapter_config.json"
+            config.write_text("{}")
+            delta = adapter / "adapter_model.safetensors"
+            delta.write_bytes(b"delta")
+            learning.write_json(adapter / "phoenix-lineage.json", {
+                "base": base, "training": ["a"], "evaluation": ["b"],
+                "weights": learning.file_digest(delta), "config": learning.file_digest(config)})
+            self.assertEqual(learning.checked_parent(adapter, base, {"c"}, {"d"}),
+                             ({"a", "c"}, {"b", "d"}))
+            with self.assertRaises(ValueError):
+                learning.checked_parent(adapter, base, {"b"}, {"c"})
+            weights.write_bytes(b"next")
+            with self.assertRaises(ValueError):
+                learning.checked_parent(adapter, learning.checkpoint_digest(root), {"c"}, {"d"})
+            delta.write_bytes(b"other")
+            with self.assertRaises(ValueError):
+                learning.checked_parent(adapter, base, {"c"}, {"d"})
+
+
     def test_extracts_real_schema_and_rejects_duplicate_tool(self):
         body = "### \x60read\x60\nRead a file.\n\n\x60\x60\x60json\n" \
                '{"type":"object","properties":{"path":{}},"required":["path"]}\n' \
