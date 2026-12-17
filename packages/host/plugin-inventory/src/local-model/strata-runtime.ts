@@ -1,7 +1,7 @@
 /** Exact Strata artifacts; never infer identity from Ollama names or quantization. */
 import { freemem } from 'node:os'
-import { readFile, writeFile, rename, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readdir, realpath, stat, readFile, writeFile, rename, rm } from 'node:fs/promises'
+import { basename, resolve, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { callStrataTool, invalidateStrataLibrary } from './strata-library.ts'
 import { discoverStrata, ensureStrataControl, holdStrataLifecycle, waitForStrataMaintenance } from './strata-manager.ts'
@@ -15,23 +15,81 @@ const idOk = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9]
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
 const supported = (v: unknown): boolean => v === 'fits' || v === 'may run slower'
 
-// An opted-in local build must have a matching verification receipt, even
-// after restarts. Never infer equivalence from family names or quantization.
-async function verifiedLocalBuilds(status: unknown): Promise<ReadonlySet<string>> {
-  const verified = new Set<string>()
-  for (const cfg of rows(obj(obj(status).installed).models)) {
-    const id = cfg.model
-    if (!idOk(id) || !id.startsWith('phoenix-') || cfg.model_name !== id || cfg.ready !== true) continue
+const digest = (data: string) => createHash('sha256').update(data).digest('hex')
+
+// Strata enumerates strata-*.json itself. Cross-check its live inventory against
+// the files on disk, following junctions only for artifact identity, never rewriting paths.
+async function discoverProfiles(catalog: unknown, status: unknown): Promise<StrataEntry[]> {
+  const root = discoverStrata().installRoot
+  const official = parseInstalledStrata(catalog, status)
+  const result = new Map(official.map(model => [model.strataId, model]))
+  const names = new Set(await readdir(root))
+  const denied = new Set(rows(obj(catalog).families).flatMap(f => rows(f.sizes))
+    .filter(row => row.on_this_pc === 'does not fit').map(row => row.id))
+  for (const row of rows(obj(obj(status).installed).models)) {
+    const id = row.model
+    if (!idOk(id) || denied.has(id)) continue
+    const file = 'strata-' + id + '.json'
+    if (!names.has(file) && row.config === undefined) continue
+    const base = result.get(id)
+    result.delete(id)
+    if (!names.has(file) || row.config !== file || row.ready !== true || row.parts_missing !== 0
+      || row.api_key_set !== false || row.host !== '127.0.0.1' || !positive(row.context)
+      || typeof row.model_name !== 'string' || !row.model_name) continue
     try {
-      const root = discoverStrata().installRoot
-      const file = 'strata-' + id + '.json'
-      const receipt = obj(JSON.parse(await readFile(join(root, '.strata-mcp', id + '.verified.json'), 'utf8')))
-      if (receipt.model !== id || receipt.context !== cfg.context || receipt.generated !== true) continue
-      const hash = createHash('sha256').update(await readFile(join(root, file))).digest('hex')
-      if (hash === receipt.sha256) verified.add(id)
-    } catch { /* Missing or stale receipts do not affect ordinary models. */ }
+      const path = join(root, file)
+      if ((await stat(path)).size > 2 ** 20) continue
+      const cfg = obj(JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/u, '')))
+      if (cfg.model_name !== row.model_name || typeof cfg.exe !== 'string' || !cfg.exe
+        || !Array.isArray(cfg.args) || cfg.api_key || (cfg.host ?? '127.0.0.1') !== '127.0.0.1') continue
+      const args = (cfg.args as unknown[]).concat(Array.isArray(cfg.user_args) ? cfg.user_args as unknown[] : [])
+      const option = (key: string) => {
+        const i = args.lastIndexOf(key)
+        const value = args[i + 1]
+        return i >= 0 && typeof value === 'string' ? value : undefined
+      }
+      const cwd = typeof cfg.cwd === 'string' ? resolve(root, cfg.cwd) : root
+      const architecture = typeof cfg.arch === 'string' ? cfg.arch : 'unknown'
+      const native = option('--native') ?? option('--model') ?? option('--gguf') ?? option('--pack')
+        ?? args.find((arg): arg is string => typeof arg === 'string' && /\.(?:gguf|strata|safetensors)$/iu.test(arg))
+      if (!native && !base) continue
+      const files = new Map<string, string>()
+      let bytes = 0
+      for (const target of new Set([native, option('--native-dense-gguf'), option('--ple-gguf'), option('--pack'),
+        option('--expert-profile'), option('--mtp'), typeof cfg.qwen4_mtp === 'string' && cfg.qwen4_mtp_mode !== 'off' ? cfg.qwen4_mtp : undefined,
+        typeof obj(cfg.vision).mmproj === 'string' ? String(obj(cfg.vision).mmproj) : undefined])) {
+        if (!target) continue
+        const canonical = await realpath(resolve(cwd, target))
+        const info = await stat(canonical, { bigint:true })
+        if (info.isFile() && info.size === 0n) throw new Error('Empty Strata artifact')
+        if (info.isFile()) bytes += Number(info.size)
+        files.set(target, JSON.stringify([canonical, String(info.dev), String(info.ino), String(info.size), String(info.mtimeNs)]))
+      }
+      const quant = typeof cfg.quantization === 'string' ? cfg.quantization
+        : /(?:IQ|Q)\d(?:_[A-Z0-9]+)*/u.exec(basename(native ?? '').toUpperCase())?.[0]
+      const label = typeof cfg.display_name === 'string' ? cfg.display_name
+        : /^qwen4-35b-a3b-/iu.test(id.replace(/^phoenix-/u, '')) && quant && native?.includes('GSQ-RCO')
+          ? 'Qwen4-35B-A3B · GSQ-RCO ' + quant : base?.displayName ?? row.model_name
+      const vision = row.images === 'gpu' || row.images === 'cpu' || row.images === 'on'
+      const live = rows(obj(status).running).find(r => r.loaded === true && r.model === id && r.context === row.context)
+      const last = obj(live?.last_request)
+      result.set(id, {
+        id:'strata:' + id, backend:'strata', strataId:id, strataModelName:row.model_name,
+        displayName:id === row.model_name ? label : label + ' · ' + id, sizeBytes:bytes || base?.sizeBytes || 0, estimatedRamBytes:base?.estimatedRamBytes ?? 0,
+        contextWindow:row.context, maxTokens:row.context - 1, recommended:false,
+        architecture, vision, ...(quant ? { quantization:quant } : {}),
+        weightGroup:digest(JSON.stringify([architecture, quant, native ? files.get(native) : id, files.get(option('--ple-gguf') ?? '')])),
+        profileHash:digest(JSON.stringify([cfg, [...files.values()]])),
+        ...(live ? { lastRates:{ ...(positiveRate(last.prompt_per_second) ? { prefill:last.prompt_per_second } : {}),
+          ...(positiveRate(last.predicted_per_second) ? { decode:last.predicted_per_second } : {}) } } : {}),
+      })
+    } catch { /* A partial model or broken junction cannot invalidate another profile. */ }
   }
-  return verified
+  return [...result.values()].sort((a,b) => Number(b.strataId === b.strataModelName) - Number(a.strataId === a.strataModelName))
+}
+
+function positiveRate(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
 }
 
 /**
@@ -88,10 +146,10 @@ export async function listInstalledStrataModels(fresh = false): Promise<StrataEn
   pending = (async () => {
     try {
       const [catalog, status] = await Promise.all([
-        callStrataTool('strata_models', {}),
+        callStrataTool('strata_models', {}).catch(() => ({})),
         callStrataTool('strata_status', { hardware:false }),
       ])
-      const entries = parseInstalledStrata(catalog, status, await verifiedLocalBuilds(status))
+      const entries = await discoverProfiles(catalog, status)
       cache = { at:Date.now(), entries }
       return entries
     } catch { cache = undefined; return [] }
@@ -107,7 +165,7 @@ export async function listInstalledStrataModels(fresh = false): Promise<StrataEn
 export function strataHealthMatches(value: unknown, model: StrataEntry): boolean {
   const h = obj(value)
   return h.service === 'strata' && h.loaded === true && h.model === model.strataModelName
-    && h.max_context === model.contextWindow && !h.api_key
+    && (model.vision === undefined || model.vision === h.images) && h.max_context === model.contextWindow && !h.api_key
 }
 /**
  * Read only a loopback Strata health endpoint and require the selected model identity.
@@ -354,12 +412,13 @@ export async function startInstalledStrata(
     // One read-only snapshot for both compatibility and ownership checks.
     // The official start operation still enforces process exclusion.
     const [catalog, current] = await Promise.all([
-      callStrataTool('strata_models', {}),
+      callStrataTool('strata_models', {}).catch(() => ({})),
       callStrataTool('strata_status', { hardware:false }),
     ])
     const status = obj(current)
-    const fresh = parseInstalledStrata(catalog, status, await verifiedLocalBuilds(status)).find(x => x.id === model.id)
-    if (!fresh || fresh.contextWindow !== model.contextWindow || fresh.strataModelName !== model.strataModelName) {
+    const fresh = (await discoverProfiles(catalog, status)).find(x => x.id === model.id)
+    if (!fresh || fresh.profileHash !== model.profileHash || fresh.contextWindow !== model.contextWindow
+      || fresh.strataModelName !== model.strataModelName) {
       throw new Error('Strata compatibility or context changed; select the model again')
     }
     const running = rows(status.running)
@@ -459,8 +518,9 @@ async function serverIdentity(model: StrataEntry, port: number, pid: number): Pr
   const file = join(discoverStrata().installRoot, '.strata-mcp', 'server.json')
   const state = obj(JSON.parse(await readFile(file, 'utf8')))
   if (state.port !== port || state.pid !== pid || state.model !== model.strataId
+    || (model.profileHash && state.config !== 'strata-' + model.strataId + '.json')
     || typeof state.ident !== 'string' || !state.ident) return
-  return JSON.stringify([model.id, model.contextWindow, port, pid, state.ident])
+  return JSON.stringify([model.id, model.contextWindow, port, pid, state.ident, model.profileHash ?? null, model.vision ?? null])
 }
 
 function receiptPath(): string {
@@ -484,7 +544,9 @@ async function rememberStrataServer(model: StrataEntry, port: number, pid: numbe
 
 async function previousStrataServer(live: Row | undefined, model: StrataEntry) {
   if (!live || !positive(live.port) || live.port > 65535 || live.loaded !== true || live.busy !== false
-    || live.api_key_required !== false || live.model !== model.strataModelName || live.context !== model.contextWindow
+    || (model.vision !== undefined && live.images !== model.vision)
+    || live.api_key_required !== false || (live.model !== model.strataModelName && live.model !== model.strataId)
+    || live.context !== model.contextWindow
     || live.url !== 'http://127.0.0.1:' + String(live.port) || typeof live.started_by !== 'string') return
   const pid = Number(/^this MCP server \(pid (\d+)\)$/u.exec(live.started_by)?.[1])
   if (!positive(pid)) return

@@ -192,6 +192,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private strataInstallPromise: Promise<void> | undefined
   private installJob: Promise<void> | undefined
   private backgroundOllamaInstall = false
+  private runningProfileHash: string | undefined
   private selectionInProgress = false
   private selectionDone?: Promise<void> | undefined
   private removalInProgress = false
@@ -1074,7 +1075,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
     if (this.current.phase === 'running' && (this.server !== undefined || getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama')) {
       if (selected?.backend !== 'strata') return this.snapshot()
-      if (this.current.baseUrl && await checkStrataHealth(this.current.baseUrl, selected)) return this.snapshot()
+      if (this.current.baseUrl && this.runningProfileHash === selected.profileHash
+        && await checkStrataHealth(this.current.baseUrl, selected)) return this.snapshot()
       // The proxy already holds a lease. Never stop a possibly busy server
       // or replay a request. Only a confirmed dead owner can be discarded.
       if (this.server?.releaseIfExited?.()) {
@@ -1117,6 +1119,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       try {
         const port = await this.dependencies.allocatePort()
         const started = await startInstalledStrata(model,port)
+        this.runningProfileHash = model.profileHash
         this.server = started
         this.publish({ ...this.current,phase:'running',port:Number(new URL(started.baseUrl).port),baseUrl:started.baseUrl,strataActive:true,...(started.pid === undefined ? {} : { pid:started.pid }) })
         return this.snapshot()
@@ -1311,7 +1314,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (this.current.phase === 'running' && this.current.baseUrl !== undefined
       && (this.server !== undefined || getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama')) {
       const selected = getLocalModel(this.persistent.selectedModelId)
-      if (selected?.backend !== 'strata' || await checkStrataHealth(this.current.baseUrl, selected)) return this.current.baseUrl
+      if (selected?.backend !== 'strata' || (this.runningProfileHash === selected.profileHash && await checkStrataHealth(this.current.baseUrl, selected))) return this.current.baseUrl
       this.publish({ ...this.current,strataActive:false })
     }
     if (this.ensureRunningPromise !== undefined) return this.ensureRunningPromise

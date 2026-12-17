@@ -8,7 +8,7 @@ export interface PhoenixLocalInstallState {
   selectedModelId: string
   installedModelIds: readonly string[]
   ollamaInstalledModelIds?: readonly string[]
-  catalog?: readonly { id: string; displayName: string; backend: 'ollama' | 'llama-server' | 'strata' }[]
+  catalog?: readonly { weightGroup?: string; id: string; displayName: string; backend: 'ollama' | 'llama-server' | 'strata' }[]
   strataInstalledModelIds?: readonly string[]
   strataActive?: boolean
   mode?: 'off' | 'on-demand' | 'always-on'
@@ -66,7 +66,13 @@ export function projectPhoenixLocalAvailability(
     if (state === undefined || state.mode === 'off') return []
     const name = group.name.replace(/^🔥\s*/u, '')
     if (state.catalog === undefined) return localReady ? [{ ...group, name }] : []
-    const models = installedCandidates(state).map(model => ({
+    const choices = installedCandidates(state)
+    const representatives = new Map<string, typeof choices[number]>()
+    for (const choice of choices) {
+      const key = choice.weightGroup ?? choice.id
+      if (!representatives.has(key) || choice.id === state.selectedModelId) representatives.set(key, choice)
+    }
+    const models = [...representatives.values()].map(model => ({
       id: model.id,
       name: model.displayName,
       description: model.backend === 'strata' ? 'Strata · Local' : model.backend === 'ollama' ? 'Ollama · Local' : 'GGUF · Local',

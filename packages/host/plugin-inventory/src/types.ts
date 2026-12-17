@@ -547,6 +547,9 @@ export interface PhoenixLocalModelCatalogEntry {
   readonly residentVramBytes?: number
   readonly residentContextWindow?: number
   readonly capabilities?: readonly string[]
+  readonly weightGroup?: string
+  readonly architecture?: string
+  readonly lastRates?: { prefill?: number; decode?: number }
   readonly quantization?: string
   readonly parameterSize?: string
   readonly maxTokens: number
