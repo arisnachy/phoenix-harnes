@@ -615,6 +615,16 @@ export interface PhoenixLocalModelSnapshot {
   readonly installedModelIds: readonly string[]
   readonly strataInstalledModelIds?: readonly string[]
   readonly rustingStrataInstalledModelIds?: readonly string[]
+  readonly rustingStrataTelemetry?: {
+    readonly backend: 'cuda'
+    readonly contextWindow: number
+    readonly vramUsedBytes?: number
+    readonly vramTotalBytes?: number
+    readonly ramCapBytes?: number
+    readonly expertHits?: number
+    readonly expertMisses?: number
+    readonly lastRates?: { readonly prefill?: number; readonly decode?: number }
+  }
   readonly strataActive?: boolean
   readonly phase: PhoenixLocalModelPhase
   readonly installation?: { readonly modelId: string; readonly stage: 'preparing' | 'runtime-download' | 'runtime-extract' | 'model-download' | 'verifying' | 'strata-setup' | 'activating' | 'complete' | 'failed' }

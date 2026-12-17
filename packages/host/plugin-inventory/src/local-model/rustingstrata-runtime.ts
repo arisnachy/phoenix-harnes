@@ -62,11 +62,65 @@ export async function listRustingStrataModels(paths: LocalModelPaths): Promise<E
   return found ? [found.entry] : []
 }
 
+/** Native counters safe to publish; excludes model text, credentials and paths. */
+export interface RustingStrataTelemetry {
+  backend: 'cuda'
+  contextWindow: number
+  vramUsedBytes?: number
+  vramTotalBytes?: number
+  ramCapBytes?: number
+  expertHits?: number
+  expertMisses?: number
+  lastRates?: { prefill?: number; decode?: number }
+}
+
+const statsObject = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+const counter = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+const rate = (tokens: number, ms: unknown): number | undefined => {
+  if (tokens <= 0 || typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return
+  const value = tokens * 1000 / ms
+  if (Number.isFinite(value)) return value
+}
+
+/** Project only the measured numbers for the expected loaded CUDA model.
+ * @param value - Untrusted authenticated server telemetry.
+ * @param expectedModel - Exact alias of the managed model.
+ * @returns Validated counters, or undefined if the runtime is not ready.
+ */
+export function parseRustingStrataTelemetry(value: unknown, expectedModel: string): RustingStrataTelemetry | undefined {
+  const stats = statsObject(value)
+  if (stats.model !== expectedModel || stats.backend !== 'cuda' || stats.loading !== false || stats.unloaded !== false
+      || !counter(stats.ctx) || stats.ctx <= 0) return
+  const out: RustingStrataTelemetry = { backend:'cuda', contextWindow:stats.ctx }
+  const [used, total] = Array.isArray(stats.vram) ? stats.vram as unknown[] : []
+  if (counter(used) && counter(total) && total > 0 && used <= total) {
+    out.vramUsedBytes = used
+    out.vramTotalBytes = total
+  }
+  if (counter(stats.ram_cap) && stats.ram_cap > 0) out.ramCapBytes = stats.ram_cap
+  const [hits, misses] = Array.isArray(stats.experts) ? stats.experts as unknown[] : []
+  if (counter(hits) && counter(misses)) { out.expertHits = hits; out.expertMisses = misses }
+  const recent = Array.isArray(stats.recent) ? stats.recent.slice(-40).map(statsObject) : []
+  const last = recent.findLast(row => row.model === expectedModel && typeof row.finish === 'string'
+    && ['stop', 'length', 'tool_calls'].includes(row.finish))
+  if (last) {
+    const prefill = counter(last.prompt_tokens) && counter(last.cached_tokens) && last.cached_tokens <= last.prompt_tokens
+      ? rate(last.prompt_tokens - last.cached_tokens, last.prefill_ms) : undefined
+    const decode = counter(last.completion_tokens) ? rate(last.completion_tokens, last.decode_ms) : undefined
+    if (prefill !== undefined || decode !== undefined) {
+      out.lastRates = { ...(prefill === undefined ? {} : { prefill }), ...(decode === undefined ? {} : { decode }) }
+    }
+  }
+  return out
+}
+
 export interface RustingStrataHandle {
   readonly baseUrl: string
   readonly apiKey: string
   readonly pid?: number
   stop(): Promise<void>
+  readTelemetry(): Promise<RustingStrataTelemetry | undefined>
   releaseIfExited(): boolean
 }
 
@@ -152,6 +206,17 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
     if (!exited) throw new Error('RustingStrata no confirmó que se detuvo.')
   }
   const baseUrl = 'http://127.0.0.1:' + port + '/v1'
+  const readTelemetry = async (): Promise<RustingStrataTelemetry | undefined> => {
+    if (exited || stopped) return
+    try {
+      const response = await fetch(new URL('/api/stats', baseUrl), {
+        headers:{ authorization:'Bearer ' + apiKey }, redirect:'error', signal:AbortSignal.timeout(1000),
+      })
+      if (!response.ok) { await response.body?.cancel(); return }
+      const stats: unknown = await response.json()
+      if (!exited && !stopped) return parseRustingStrataTelemetry(stats, modelName)
+    } catch { /* Unavailable stats never become promotional evidence. */ }
+  }
   try {
     let diagnostic = 'el motor no respondió al control de salud'
     const deadline = Date.now() + RUSTINGSTRATA_START_TIMEOUT_MS
@@ -192,7 +257,8 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
           await unauthenticated.body?.cancel()
           if (Array.isArray(data.data) && data.data.some(row => row?.id === modelName)
               && gpuReady && [401, 403].includes(unauthenticated.status) && !exited) {
-            return { baseUrl, apiKey, ...(child.pid === undefined ? {} : { pid:child.pid }), stop, releaseIfExited:() => exited }
+            return { baseUrl, apiKey, ...(child.pid === undefined ? {} : { pid:child.pid }),
+              stop, readTelemetry, releaseIfExited:() => exited }
           }
         } else await response.body?.cancel()
       } catch { /* The authenticated endpoint may still be loading. */ }

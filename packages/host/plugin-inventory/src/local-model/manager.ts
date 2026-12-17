@@ -700,6 +700,16 @@ class RuntimeManager implements LocalModelRuntimeManager {
   async refreshThinking(): Promise<LocalModelRuntimeSnapshot> {
     const selectedModelId = this.persistent.selectedModelId
     const model = getLocalModel(selectedModelId)
+    if (model?.backend === 'rustingstrata') {
+      const owned = this.rustingServer
+      if (this.current.phase !== 'running' || owned === undefined) return this.snapshot()
+      const live = await owned.readTelemetry()
+      if (this.persistent.selectedModelId === selectedModelId && this.rustingServer === owned && this.current.phase === 'running') {
+        const { rustingStrataTelemetry: _old, ...rest } = this.current
+        this.publish({ ...rest, ...(live === undefined ? {} : { rustingStrataTelemetry: live }) })
+      }
+      return this.snapshot()
+    }
     if (model?.backend === 'strata') {
       const base = this.current.baseUrl
       const active = this.current.phase === 'running' && base !== undefined && await checkStrataHealth(base,model)
@@ -1395,7 +1405,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       // Ollama is an external user-owned service: disconnect without killing it.
       const phase = this.persistent.installedModelIds.includes(this.persistent.selectedModelId) ? 'ready' : 'not-installed'
       const { pid: _pid, port: _port, baseUrl: _baseUrl, error: _error, progress: _progress, ...rest } = this.current
-      const { strataActive:_active,...stopped } = rest
+      const { strataActive: _active, rustingStrataTelemetry: _telemetry, ...stopped } = rest
       this.publish({ ...stopped, phase })
       return this.snapshot()
     }
@@ -1414,7 +1424,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (!strata || this.server === undefined) {
         const phase = this.persistent.installedModelIds.includes(this.persistent.selectedModelId) ? 'ready' : 'not-installed'
         const { pid: _pid, port: _port, baseUrl: _baseUrl, error: _error, progress: _progress, ...rest } = this.current
-        const { strataActive:_active,...stopped } = rest
+        const { strataActive: _active, rustingStrataTelemetry: _telemetry, ...stopped } = rest
         this.publish({ ...stopped, phase })
       }
     }
@@ -1640,7 +1650,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
     await this.savePersistent({ ...this.persistent, selectedModelId: modelId, installedModelIds, thinking: null })
     const phase = this.persistent.installedModelIds.includes(modelId) ? 'ready' : 'not-installed'
     // Remove stale metadata from the old engine.
-    const { thinkingCapabilities: _oldCapabilities, strataActive: _oldStrata, error: _oldError, ...withoutCapabilities } = this.current
+    const { thinkingCapabilities: _oldCapabilities, strataActive: _oldStrata, error: _oldError,
+      rustingStrataTelemetry: _oldTelemetry, ...withoutCapabilities } = this.current
     this.publish({ ...withoutCapabilities, phase })
     await this.refreshThinking()
     const interactiveEngine = model.backend === 'strata' || model.backend === 'rustingstrata'

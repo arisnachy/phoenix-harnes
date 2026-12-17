@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { admitRustingStrataMemory, RUSTINGSTRATA_START_TIMEOUT_MS, rustingStrataLaunchArgs } from '../src/local-model/rustingstrata-runtime.ts'
+import { admitRustingStrataMemory, parseRustingStrataTelemetry, RUSTINGSTRATA_START_TIMEOUT_MS, rustingStrataLaunchArgs } from '../src/local-model/rustingstrata-runtime.ts'
 
 describe('RustingStrata experimental launch', () => {
   it('bounds first boot, including model warm-up, to five minutes', () => {
@@ -16,6 +16,20 @@ describe('RustingStrata experimental launch', () => {
     expect(flag('--reasoning-effort')).toBe('high')
     expect(args).not.toContain('--api-key')
     expect(() => rustingStrataLaunchArgs(0, 'm', 'p', 'c')).toThrow()
+  })
+  it('exposes only validated measurements, not paths or content', () => {
+    const complete = { model:'exact', finish:'stop', prompt_tokens:900, cached_tokens:600, completion_tokens:200,
+      prefill_ms:500, decode_ms:2500, content:'private response' }
+    const base = { model:'exact', backend:'cuda', ctx:200000, loading:false, unloaded:false,
+      vram:[400, 800], ram_cap:1000, experts:[90, 10], key:'private key', path:'private path' }
+    expect(parseRustingStrataTelemetry({ ...base, recent:[complete, { ...complete, finish:'cut' }] }, 'exact'))
+      .toEqual({ backend:'cuda', contextWindow:200000, vramUsedBytes:400, vramTotalBytes:800, ramCapBytes:1000,
+        expertHits:90, expertMisses:10, lastRates:{ prefill:600, decode:80 } })
+    expect(parseRustingStrataTelemetry({ ...base, backend:'cpu' }, 'exact')).toBeUndefined()
+    expect(parseRustingStrataTelemetry({ ...base, loading:true }, 'exact')).toBeUndefined()
+    expect(parseRustingStrataTelemetry({ ...base, recent:[complete] }, 'other')).toBeUndefined()
+    expect(parseRustingStrataTelemetry({ ...base, recent:[{ ...complete, cached_tokens:1000, decode_ms:0 }] }, 'exact'))
+      .not.toHaveProperty('lastRates')
   })
   it('does not silently fall back to CPU or overcommit host memory', () => {
     const gib = 1024 ** 3

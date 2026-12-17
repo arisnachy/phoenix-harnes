@@ -79,6 +79,7 @@ export function qualifyRustingStrata(input: QualificationInput):
   }
   const groups = Object.values(byKind)
   if (groups.some(group => group.length < 3)) return { promote: false, reason: 'insufficient' }
+  if (median(input.pairs.map(pair => pair.candidate.decode)) <= 80) return { promote: false, reason: 'performance' }
   if (groups.some(group => median(group.map(row => row[0])) < 1.1 || median(group.map(row => row[1])) > 1)) {
     return { promote: false, reason: 'performance' }
   }

@@ -84,6 +84,16 @@ export interface PhoenixLocalModelSnapshot {
   readonly installedModelIds: readonly string[]
   readonly strataInstalledModelIds?: readonly string[]
   readonly rustingStrataInstalledModelIds?: readonly string[]
+  readonly rustingStrataTelemetry?: {
+    readonly backend: 'cuda'
+    readonly contextWindow: number
+    readonly vramUsedBytes?: number
+    readonly vramTotalBytes?: number
+    readonly ramCapBytes?: number
+    readonly expertHits?: number
+    readonly expertMisses?: number
+    readonly lastRates?: { readonly prefill?: number; readonly decode?: number }
+  }
   readonly ollamaInstalledModelIds?: readonly string[]
   readonly phase: PhoenixLocalModelPhase
   readonly installation?: { readonly modelId: string; readonly stage: 'preparing' | 'runtime-download' | 'runtime-extract' | 'model-download' | 'verifying' | 'strata-setup' | 'activating' | 'complete' | 'failed' }
@@ -243,6 +253,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
     model.backend === 'rustingstrata' ? snapshot?.rustingStrataInstalledModelIds?.includes(model.id) === true
       : model.backend === 'strata' && snapshot?.strataInstalledModelIds !== undefined
         ? snapshot.strataInstalledModelIds.includes(model.id) : snapshot?.installedModelIds.includes(model.id))
+  const telemetry = snapshot?.phase === 'running' ? snapshot.rustingStrataTelemetry : undefined
   const targetContext = cognitiveTarget(snapshot?.lastRequiredContext)
   const visibleManaged = managedModels.filter(model => [model.displayName, model.id, model.backend, model.quantization, model.architecture].join(' ').toLocaleLowerCase().includes(installedSearch.trim().toLocaleLowerCase())
     && matchesModelFilters(installedEvidence(model), modelFilters, hardware))
@@ -599,8 +610,17 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
             )}
             <span><b>{t('inputBudget')}:</b> {inputBudget.toLocaleString()} tokens</span>
             <span><b>{t('outputBudget')}:</b> {outputBudget.toLocaleString()} tokens</span>
-            {selected.backend === 'rustingstrata' && selected.lastRates?.prefill !== undefined && <span><b>Prefill:</b> {selected.lastRates.prefill.toLocaleString()} tok/s</span>}
-            {selected.backend === 'rustingstrata' && selected.lastRates?.decode !== undefined && <span><b>Decode:</b> {selected.lastRates.decode.toLocaleString()} tok/s</span>}
+            {selected.backend === 'rustingstrata' && telemetry !== undefined && <>
+              <span><b>{telemetry.backend.toUpperCase()} · {t('context')}:</b> {telemetry.contextWindow.toLocaleString()} tokens</span>
+              {telemetry.vramUsedBytes !== undefined && <span><b>GPU VRAM:</b> {formatBytes(telemetry.vramUsedBytes)}
+                {telemetry.vramTotalBytes !== undefined && ' / ' + formatBytes(telemetry.vramTotalBytes)}</span>}
+              {telemetry.ramCapBytes !== undefined && <span><b>RAM max:</b> {formatBytes(telemetry.ramCapBytes)}</span>}
+              {(telemetry.expertHits !== undefined || telemetry.expertMisses !== undefined) && <span><b>Expert cache (hits / misses):</b>{' '}
+                {telemetry.expertHits?.toLocaleString() ?? '-'} / {telemetry.expertMisses?.toLocaleString() ?? '-'}</span>}
+              {telemetry.lastRates?.prefill !== undefined && <span><b>Prefill:</b>{' '}
+                {telemetry.lastRates.prefill.toLocaleString()} tok/s</span>}
+              {telemetry.lastRates?.decode !== undefined && <span><b>Decode:</b> {telemetry.lastRates.decode.toLocaleString()} tok/s</span>}
+            </>}
           </div>
         )}
 

@@ -11,7 +11,7 @@ function evidence(): QualificationInput {
         normalizedToolsVerified: kind === 'tools', quality: 0.9, tailSkip: 0,
         omittedExperts: false, gpu: true, ttftMs: 180 }
       return { kind, baseline: { ...common, identity: baseline, decode: 55 },
-        candidate: { ...common, identity: system, decode: 80 } }
+        candidate: { ...common, identity: system, decode: 81 } }
     })) }
 }
 it('allows promotion only for matched, complete real-desktop evidence', () => {
@@ -25,7 +25,8 @@ it('preserves the stable profile when required evidence is missing or unmatched'
   expect(qualifyRustingStrata({ ...input, pairs: [{ ...pair, candidate: { ...pair.candidate, contextDigest: 'e'.repeat(64) } }, ...input.pairs.slice(1)] }).promote).toBe(false)
 })
 it('preserves the stable profile on quality, GPU, tool, TTFT, or decode regression', () => {
-  for (const patch of [{ quality: 0.8 }, { gpu: false }, { normalizedToolsVerified: false }, { ttftMs: 240 }, { decode: 58 }]) {
+  for (const patch of [{ quality: 0.8 }, { gpu: false }, { normalizedToolsVerified: false }, { ttftMs: 240 },
+    { decode: 58 }, { decode: 80 }]) {
     const input = evidence()
     expect(qualifyRustingStrata({ ...input, pairs: input.pairs.map(pair => ({
       ...pair, candidate: { ...pair.candidate, ...patch },

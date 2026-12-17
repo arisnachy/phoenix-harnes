@@ -70,6 +70,8 @@ The Host offers the separately selectable RustingStrata profile only after findi
 
 The experimental profile requests 200,000 tokens with Q4 KV, one CUDA device and one slot. A conservative free-memory gate and authenticated live engine status must confirm CUDA, the expected model, and the requested context before the Host proxies a turn. Prompt-cache files and managed components remain outside the app checkout. The loopback proxy forwards only the chat-completions route to this engine, preserving Phoenix's messages, tool definitions, reasoning choices, and streaming. RustingStrata does not replace Phoenix's authorization or tool execution.
 
+Settings shows measured CUDA context, device VRAM, expert-cache counters, and native prefill and decode rates when the live engine reports them. Device memory is not model residency, expert-cache hits are not resident experts, and prefill time is not desktop time to first text.
+
 No released desktop quality or performance claim is made. The 82.43 tok/s average, 84.4 tok/s peak decode, and 1,761.2 tok/s peak prefill are the user's synthetic baseline for the exact artifact pair, not a PHOENIX desktop result. Vision, other models and accelerators, and automatic profile promotion are not enabled by this experimental integration. Do not mark RustingStrata preferred until matched PHOENIX desktop runs prove full replies, authorized tool use, context recall, cancellation and recovery without a quality or latency regression.
 
 
