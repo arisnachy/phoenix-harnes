@@ -12,6 +12,25 @@ type Entry = Extract<LocalModelCatalogEntry, { backend: 'rustingstrata' }>
 /** Maximum cold start wait, including initial CUDA compilation and warm-up. */
 export const RUSTINGSTRATA_START_TIMEOUT_MS = 300_000
 const context = 200_000
+
+/** Explicit launch settings admitted for the installed CUDA artifact pair. */
+export interface RustingStrataLaunchProfile {
+  readonly contextWindow: number
+  readonly device: 0
+  readonly backend: 'cuda'
+  readonly kv: 'q4'
+  readonly threads: 8
+  readonly chunk: 2048
+  readonly vramMarginMiB: 512
+  readonly ramMarginMiB: 4096
+  readonly expertCacheRamMiB: 1024
+}
+
+/** The pinned configuration remains the conservative default for this artifact. */
+export const RUSTINGSTRATA_RTX3060_BASELINE: RustingStrataLaunchProfile = Object.freeze({
+  contextWindow: context, device: 0, backend: 'cuda', kv: 'q4', threads: 8, chunk: 2048,
+  vramMarginMiB: 512, ramMarginMiB: 4096, expertCacheRamMiB: 1024,
+})
 const mib = 1024 ** 2
 const id = 'qwen4-35b-a3b-iq3-xxs'
 const modelName = 'phoenix-rustingstrata-' + id
@@ -130,14 +149,21 @@ export interface RustingStrataHandle {
  * @param model - Canonical model artifact path.
  * @param ple - Canonical external n-gram table path.
  * @param cache - Profile-isolated prompt cache path.
+ * @param profile - Validated settings for the recognized artifact pair.
  * @returns Arguments for the pinned executable.
  */
-export function rustingStrataLaunchArgs(port: number, model: string, ple: string, cache: string): string[] {
+export function rustingStrataLaunchArgs(
+  port: number, model: string, ple: string, cache: string, profile: RustingStrataLaunchProfile = RUSTINGSTRATA_RTX3060_BASELINE,
+): string[] {
+  if (!Number.isSafeInteger(profile.contextWindow) || profile.contextWindow < 4096 || profile.contextWindow > context) {
+    throw new Error('Invalid RustingStrata context window.')
+  }
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid RustingStrata port.')
   return ['serve', '--model', model, '--ple', ple, '--alias', modelName,
-    '--gpu', '--backend', 'cuda', '--device', '0', '--ctx', String(context), '--kv', 'q4',
-    '--threads', '8', '--chunk', '2048', '--vram-margin', '512', '--ram-margin', '4096',
-    '--cache-ram', '1024', '--tail-skip', '0', '--mtp', '0', '--think', 'true',
+    '--gpu', '--backend', profile.backend, '--device', String(profile.device), '--ctx', String(profile.contextWindow), '--kv', profile.kv,
+    '--threads', String(profile.threads), '--chunk', String(profile.chunk),
+    '--vram-margin', String(profile.vramMarginMiB), '--ram-margin', String(profile.ramMarginMiB),
+    '--cache-ram', String(profile.expertCacheRamMiB), '--tail-skip', '0', '--mtp', '0', '--think', 'true',
     '--thinking-budget', '0', '--reasoning-effort', 'high', '--preserve-thinking', 'true',
     '--parallel', '1', '--addr', `127.0.0.1:${String(port)}`, '--prompt-cache', cache]
 }
@@ -192,7 +218,9 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
     env.PATH = [installer.nvrtc ? dirname(installer.nvrtc) : undefined, join(windows, 'System32'), windows].filter(Boolean).join(delimiter)
   } else env.PATH = '/usr/bin:/bin'
   if (installer.nvrtc) env.STRATA_NVRTC = installer.nvrtc
-  const args = rustingStrataLaunchArgs(port, found.model, found.ple, join(cacheDir, profileHash + '.bin'))
+  const launchProfile = { ...RUSTINGSTRATA_RTX3060_BASELINE, contextWindow: model.contextWindow }
+  const cacheKey = createHash('sha256').update(JSON.stringify([profileHash, launchProfile])).digest('hex')
+  const args = rustingStrataLaunchArgs(port, found.model, found.ple, join(cacheDir, cacheKey + '.bin'), launchProfile)
   const child = spawn(installer.binary, args, { cwd:home, env, windowsHide:true, stdio:'ignore', shell:false })
   const lifecycle = { exited: false, stopped: false }
   const end = new Promise<void>((resolve) => {
@@ -250,7 +278,7 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
             vram?: number[]
           } : undefined
           if (!stats.ok) await stats.body?.cancel()
-          const gpuReady = live?.model === modelName && live.backend === 'cuda' && live.ctx === context && live.slots === 1
+          const gpuReady = live?.model === modelName && live.backend === 'cuda' && live.ctx === launchProfile.contextWindow && live.slots === 1
             && live.loading === false && live.unloaded === false && (live.vram?.[0] ?? 0) > 0
           const unauthenticated = await fetch(new URL('/api/stats', baseUrl), {
             redirect:'error', signal:AbortSignal.timeout(1000),

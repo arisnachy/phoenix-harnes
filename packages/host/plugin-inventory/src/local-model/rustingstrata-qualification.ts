@@ -28,6 +28,8 @@ export interface QualificationRun {
 export interface QualificationInput {
   candidate: QualificationIdentity
   baseline: QualificationIdentity
+  /** Optional exclusive decode target for this exact hardware/model qualification. */
+  minimumMedianDecode?: number
   pairs: readonly {
     kind: 'short' | 'long' | 'tools'
     candidate: QualificationRun
@@ -79,7 +81,11 @@ export function qualifyRustingStrata(input: QualificationInput):
   }
   const groups = Object.values(byKind)
   if (groups.some(group => group.length < 3)) return { promote: false, reason: 'insufficient' }
-  if (median(input.pairs.map(pair => pair.candidate.decode)) <= 80) return { promote: false, reason: 'performance' }
+  const minimum = input.minimumMedianDecode
+  if (minimum !== undefined && (!Number.isFinite(minimum) || minimum <= 0)) return { promote: false, reason: 'evidence' }
+  if (minimum !== undefined && median(input.pairs.map(pair => pair.candidate.decode)) <= minimum) {
+    return { promote: false, reason: 'performance' }
+  }
   if (groups.some(group => median(group.map(row => row[0])) < 1.1 || median(group.map(row => row[1])) > 1)) {
     return { promote: false, reason: 'performance' }
   }

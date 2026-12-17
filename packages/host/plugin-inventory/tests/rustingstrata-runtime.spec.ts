@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { admitRustingStrataMemory, parseRustingStrataTelemetry, RUSTINGSTRATA_START_TIMEOUT_MS, rustingStrataLaunchArgs } from '../src/local-model/rustingstrata-runtime.ts'
+import { admitRustingStrataMemory, parseRustingStrataTelemetry, RUSTINGSTRATA_RTX3060_BASELINE, RUSTINGSTRATA_START_TIMEOUT_MS, rustingStrataLaunchArgs } from '../src/local-model/rustingstrata-runtime.ts'
 
 describe('RustingStrata experimental launch', () => {
   it('bounds first boot, including model warm-up, to five minutes', () => {
@@ -16,6 +16,15 @@ describe('RustingStrata experimental launch', () => {
     expect(flag('--reasoning-effort')).toBe('high')
     expect(args).not.toContain('--api-key')
     expect(() => rustingStrataLaunchArgs(0, 'm', 'p', 'c')).toThrow()
+  })
+  it('launches the requested bounded window without changing reasoning', () => {
+    const profile = { ...RUSTINGSTRATA_RTX3060_BASELINE, contextWindow: 32768 }
+    const args = rustingStrataLaunchArgs(8082, 'm', 'p', 'c', profile)
+    expect(args[args.indexOf('--ctx') + 1]).toBe('32768')
+    expect(args[args.indexOf('--think') + 1]).toBe('true')
+    expect(() => {
+      rustingStrataLaunchArgs(8082, 'm', 'p', 'c', { ...profile, contextWindow: 200001 })
+    }).toThrow()
   })
   it('exposes only validated measurements, not paths or content', () => {
     const complete = { model:'exact', finish:'stop', prompt_tokens:900, cached_tokens:600, completion_tokens:200,

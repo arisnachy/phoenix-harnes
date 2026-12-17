@@ -272,6 +272,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
         ...(verifiedBootstrapBytes === undefined ? {} : { verifiedBootstrapBytes }),
         ...(probe?.status === 'passed' ? { minimumWorkingContext: probe.context } : {}) }
     }
+    if (model?.backend === 'rustingstrata') return applyLocalContextPreference(model, this.persistent.contextPreferences?.[model.id])
     if (model?.backend !== 'llama-server' || this.dependencies.resolveManagedContext === undefined) return model
     if (this.contextPlan?.modelId !== model.id) {
       const planned = this.dependencies.resolveManagedContext(model, this.dependencies.freeMemoryBytes())
@@ -749,6 +750,27 @@ class RuntimeManager implements LocalModelRuntimeManager {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está ocupado.')
     }
     const model = getLocalModel(this.persistent.selectedModelId)
+    if (model?.id === modelId && model.backend === 'rustingstrata') {
+      if (!isLocalContextPreference(preference) || preference === 'auto'
+        || (typeof preference === 'number' && preference > model.contextWindow)) {
+        throw new LocalModelRuntimeFault('invalid-context', 'Contexto no admitido para este perfil RustingStrata.')
+      }
+      if (this.persistent.contextPreferences?.[modelId] === preference) return this.snapshot()
+      const settled = Promise.withResolvers<void>()
+      this.selectionDone = settled.promise
+      this.selectionInProgress = true
+      try {
+        if (this.rustingServer !== undefined) await this.stop()
+        await this.savePersistent({ ...this.persistent,
+          contextPreferences: { ...this.persistent.contextPreferences, [modelId]: preference } })
+        this.publish(this.current)
+        return this.snapshot()
+      } finally {
+        this.selectionInProgress = false
+        this.selectionDone = undefined
+        settled.resolve()
+      }
+    }
     if (model?.id !== modelId || model.backend !== 'ollama' || !isLocalContextPreference(preference)
       || (preference !== 'auto' && (model.nativeContextWindow === undefined
         || (typeof preference === 'number' && preference > model.nativeContextWindow)))) {

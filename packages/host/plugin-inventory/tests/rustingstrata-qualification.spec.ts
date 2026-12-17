@@ -4,7 +4,7 @@ import { qualifyRustingStrata, type QualificationInput } from '../src/local-mode
 const system = { artifact: 'a'.repeat(64), hardware: 'b'.repeat(64), profile: 'c'.repeat(64), version: '1.8.5' }
 function evidence(): QualificationInput {
   const baseline = { ...system, version: '0.2.32' }
-  return { candidate: system, baseline, pairs: (['short', 'long', 'tools'] as const).flatMap(kind =>
+  return { candidate: system, baseline, minimumMedianDecode: 80, pairs: (['short', 'long', 'tools'] as const).flatMap(kind =>
     [1, 2, 3].map((round) => {
       const common = { contextDigest: String(round).repeat(64), userTask: kind + String(round),
         desktop: true, stable: true, complete: true, fullContext: true,
@@ -32,4 +32,11 @@ it('preserves the stable profile on quality, GPU, tool, TTFT, or decode regressi
       ...pair, candidate: { ...pair.candidate, ...patch },
     })) }).promote).toBe(false)
   }
+})
+
+it('does not impose the RTX 3060 target on unrelated qualified hardware', () => {
+  const { minimumMedianDecode: _target, ...input } = evidence()
+  expect(qualifyRustingStrata({ ...input, pairs: input.pairs.map(pair => ({
+    ...pair, candidate: { ...pair.candidate, decode: 70 },
+  })) })).toEqual({ promote: true })
 })

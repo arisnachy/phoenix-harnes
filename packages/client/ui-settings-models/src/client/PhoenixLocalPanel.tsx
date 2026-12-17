@@ -624,6 +624,24 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
           </div>
         )}
 
+        {selected?.backend === 'rustingstrata' && client.setContextPreference !== undefined && (
+          <label className={styles['field']}>
+            <span className={styles['label']}>{t('contextPreference')}</span>
+            <select value={String(snapshot.contextPreferences?.[selected.id] ?? 'max')}
+              disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
+              onChange={(event) => {
+                const raw = event.currentTarget.value
+                const preference = raw === 'max' ? 'max' : Number(raw)
+                const change = client.setContextPreference?.bind(client)
+                if (change !== undefined) void run(() => change(selected.id, preference))
+              }}>
+              {[4096, 8192, 16384, 32768, 65536, 131072].map(tokens => (
+                <option key={tokens} value={String(tokens)}>{tokens.toLocaleString()} tokens</option>
+              ))}
+              <option value="max">{t('contextMax')}</option>
+            </select>
+          </label>
+        )}
         {selected?.backend === 'ollama' ? (
           <>
             {client.setContextPreference !== undefined && selected.nativeContextWindow !== undefined && (
