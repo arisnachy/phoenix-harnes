@@ -964,7 +964,7 @@ export function MiniBrowser({
               <div className={css.welcome}>
                 <span className={css.mark}><PhoenixLogo size={28} /></span>
                 <strong>{connectionError ? 'Conexión interrumpida' : active ? 'Abriendo la página…' : 'Navegador en pausa'}</strong>
-                <span>{connectionError ? 'Comprueba la conexión del navegador.' : 'La vista previa aparecerá aquí.'}</span>
+                <span>{connectionError ? 'Comprueba la conexión del navegador.' : 'Todavía no se ha comprobado ninguna página.'}</span>
               </div>
             </div> : (
               videoSurface && videoId ? (
