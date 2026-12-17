@@ -257,3 +257,9 @@ it('activates review for constrained optimization without affecting small talk',
     expect(render('hola', { requestProvider: provider })).not.toContain('phoenix-egm')
   }
 })
+
+it('routes learning, durable goals and MCP discovery without starting work on greetings', () => {
+  const guide = render('Aprende a usar los MCP cada día en segundo plano', { requestProvider:'phoenix-local' })
+  for (const tool of ['tool_search','phoenix_skill_learn','phoenix_task_list','phoenix_task_create']) expect(guide).toContain(tool)
+  expect(render('hola')).not.toContain('phoenix_task_create')
+})

@@ -327,3 +327,15 @@ describe('finalized visual delivery recovery', () => {
     expect(splitGenerativeUiText(source).map(segment => segment.kind)).toEqual(['notice'])
   })
 })
+
+it('gives explanatory values a full summary row and reserves tiles for short metrics',()=>{
+  const summary=parsed({ ...base,props:{ ...base.props,metrics:[
+    { label:'Consolidación',value:'Offline, acotada por presupuesto' },
+    { label:'Sustrato',value:'Estado externo versionado' },
+  ] } })
+  const { container }=render(<VisualIntelligence spec={summary}/>)
+  expect(container.querySelector('[data-layout="summary"]')?.textContent).toContain('Offline, acotada por presupuesto')
+  cleanup()
+  render(<VisualIntelligence spec={parsed({ ...base,props:{ ...base.props,metrics:[{ label:'Total',value:'42' }] } })}/>)
+  expect(screen.getByText('42').closest('[data-layout="numbers"]')).toBeTruthy()
+})
