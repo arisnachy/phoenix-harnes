@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "5469580c1e49592076aaccf3d8af8946801d813a",
-  "publishedAt": "2026-12-17T08:49:14Z",
+  "sourceCommit": "810b27087d2cf1414654f679a822a84a45564387",
+  "publishedAt": "2026-12-17T15:26:41Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,19 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "810b27087d2cf1414654f679a822a84a45564387",
+      "publishedAt": "2026-12-17T15:26:41Z",
+      "summary": "Merge pull request #2689 from arisnachy/fix/local-action-continuity",
+      "prNumber": 2689,
+      "changes": [
+        "Mount live answer on first prose delta after reasoning in the same step",
+        "Contain activity overflow and route website previews to Canvas",
+        "Recover malformed local tool turns, retain navigation tools and refresh browser dock",
+        "Preserve unverified page status in browser welcome panel"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "5469580c1e49592076aaccf3d8af8946801d813a",
       "publishedAt": "2026-12-17T08:49:14Z",
