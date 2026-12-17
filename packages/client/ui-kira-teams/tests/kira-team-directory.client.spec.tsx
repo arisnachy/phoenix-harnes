@@ -45,6 +45,12 @@ describe('Kira team directory', () => {
       act(() => { window.dispatchEvent(new Event('phoenix:toggle-team-directory')) })
       fireEvent.click(getByRole('button', { name: 'Finix Team' }))
       expect(getByRole('button', { name: 'Finix Team' }).getAttribute('aria-pressed')).toBe('true')
+      const portraits = Array.from(container.querySelectorAll('[data-friend] image'))
+      expect(portraits).toHaveLength(6)
+      expect(new Set(portraits.map(image => image.parentElement?.getAttribute('viewBox'))).size).toBe(6)
+      for (const portrait of portraits) {
+        expect(portrait.getAttribute('href')).toBe('/assets/kira-agents/finix-team.png')
+      }
       const nubi = getByRole('button', { name: 'Nubi: Razonamiento' })
       fireEvent.click(nubi)
       expect(nubi.getAttribute('aria-pressed')).toBe('true')

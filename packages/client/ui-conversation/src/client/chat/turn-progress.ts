@@ -182,7 +182,11 @@ export function turnProgress(
   return { phase: 'preparing', activity: 'preparing' }
 }
 
-/** Show intent separately from assistant output, including strict JSON tasks. */
+/**
+ * Show intent separately from assistant output, including strict JSON tasks.
+ * @param text - Current user request.
+ * @returns Localized plan key when the request matches a supported intent.
+ */
 export function taskIntent(text: string): TurnProgress['plan'] {
   const q = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
   if (/\b(?:restricciones|constraints|subject to|minimizar|optimizar|minimize|maximize)\b/u.test(q)) return 'status.compareRules'
