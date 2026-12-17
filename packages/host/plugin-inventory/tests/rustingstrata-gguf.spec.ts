@@ -1,5 +1,10 @@
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createLocalModelPaths } from '../src/local-model/paths.js'
+import { listRustingStrataModels } from '../src/local-model/rustingstrata-runtime.js'
 import { describe, expect, it } from 'vitest'
-import { parseRustingGgufFacts } from '../src/local-model/rustingstrata-gguf.js'
+import { classifyRustingCudaGguf, parseRustingGgufFacts } from '../src/local-model/rustingstrata-gguf.js'
 
 function number(value: number, width: 4 | 8): Buffer {
   const bytes = Buffer.alloc(width)
@@ -31,4 +36,37 @@ describe('RustingStrata GGUF metadata', () => {
     const huge = Buffer.concat([string('general.architecture'), number(8, 4), number(2 ** 40, 8)])
     expect(parseRustingGgufFacts(header([huge]))).toBeUndefined()
   })
+})
+
+describe('RustingStrata CUDA candidate checks', () => {
+  it('recognizes ordinary single-file Qwen GGUF candidates by metadata', () => {
+    expect(classifyRustingCudaGguf({ architecture: 'qwen3', contextWindow: 40960, fileType: 15 }))
+      .toEqual({ kind: 'candidate', quantization: 'Q4_K_M', nativeContextWindow: 40960 })
+  })
+  it('does not generalize the external-PLE Qwen profile or advertise uncertain GPU quants', () => {
+    expect(classifyRustingCudaGguf({ architecture: 'qwen4exp', contextWindow: 262144, fileType: 15 }))
+      .toEqual({ kind: 'requires-profile' })
+    expect(classifyRustingCudaGguf({ architecture: 'unknown', contextWindow: 40960, fileType: 15 }))
+      .toEqual({ kind: 'requires-profile' })
+    expect(classifyRustingCudaGguf({ architecture: 'qwen35', contextWindow: 40960, fileType: 999 }))
+      .toEqual({ kind: 'unverified-quantization' })
+    expect(classifyRustingCudaGguf({ architecture: 'qwen3', fileType: 15 }))
+      .toEqual({ kind: 'missing-context' })
+  })
+})
+it('adds standalone dense Qwen models from the managed directory by metadata, not their names', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'rusting-models-'))
+  try {
+    const paths = createLocalModelPaths(root)
+    await mkdir(paths.modelsDir)
+    const dense = Buffer.concat([string('general.architecture'), number(8, 4), string('qwen3')])
+    await writeFile(join(paths.modelsDir, 'renamed-arbitrary.gguf'), header([dense, int('qwen3.context_length', 40960), int('general.file_type', 15)]))
+    await writeFile(join(paths.modelsDir, 'incomplete-00001-of-00002.gguf'), header([dense, int('qwen3.context_length', 40960), int('general.file_type', 15)]))
+    expect((await listRustingStrataModels(paths)).filter(model => model.id.startsWith('rustingstrata:gguf-'))).toEqual([
+      expect.objectContaining({ id: expect.stringMatching(/^rustingstrata:gguf-/), backend: 'rustingstrata',
+        contextWindow: 40960, nativeContextWindow: 40960, quantization: 'Q4_K_M', recommended: false }),
+    ])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

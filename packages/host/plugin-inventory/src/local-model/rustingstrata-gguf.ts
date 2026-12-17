@@ -99,3 +99,28 @@ export async function readRustingGgufFacts(path: string): Promise<GgufFacts | un
     } finally { await handle.close() }
   } catch { return undefined }
 }
+
+type RustingCudaGgufCandidate =
+  | { kind: 'candidate'; quantization: string; nativeContextWindow: number }
+  | { kind: 'requires-profile' | 'unverified-quantization' | 'missing-context' }
+
+const initialDenseArchitectures = new Set(['qwen3', 'qwen35'])
+// GGUF general.file_type (llama_ftype), not ggml tensor type numbers.
+const initialCudaFileTypes = new Map([[14, 'Q4_K_S'], [15, 'Q4_K_M'], [16, 'Q5_K_S'], [17, 'Q5_K_M']])
+
+/**
+ * Screen an ordinary, unsplit GGUF for the first generic CUDA profile.
+ * Positive metadata is not proof of a successful load or fit on this GPU.
+ * @param facts - Bounded header facts from the canonical GGUF.
+ * @returns The preliminary classification, before native compatibility and memory checks.
+ */
+export function classifyRustingCudaGguf(facts: GgufFacts): RustingCudaGgufCandidate {
+  if (!initialDenseArchitectures.has(facts.architecture)) return { kind: 'requires-profile' }
+  const quantization = facts.fileType === undefined ? undefined : initialCudaFileTypes.get(facts.fileType)
+  if (quantization === undefined) return { kind: 'unverified-quantization' }
+  const nativeContextWindow = facts.contextWindow
+  if (nativeContextWindow === undefined || !Number.isSafeInteger(nativeContextWindow) || nativeContextWindow < 4096) {
+    return { kind: 'missing-context' }
+  }
+  return { kind: 'candidate', quantization, nativeContextWindow }
+}
