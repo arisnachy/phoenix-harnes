@@ -117,3 +117,20 @@
 .friend[data-gesture='laugh'] .normalMouth { opacity:0; }
 .friend[data-gesture='idle'] *, .friend[data-motion='off'] * { animation:none!important; }
 @media (prefers-reduced-motion:reduce) { .friend * { animation:none!important; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .friend[data-motion='on'] > .head { animation: portraitBounce 1.8s ease-in-out 2; }
+  .friend[data-gesture='look-left'] > .head { transform: translateX(-4px) rotate(-3deg); }
+  .friend[data-gesture='look-right'] > .head { transform: translateX(4px) rotate(3deg); }
+  .tile:hover .friend[data-gesture='idle'] { transform: translateY(-2px) scale(1.04); }
+  .tile .friend { transition: transform .22s ease-out; }
+  .friend[data-motion='on']:is([data-gesture='greet'],[data-gesture='success']) > .head {
+    animation: portraitBounce 1.3s ease-in-out 2;
+  }
+  .friend[data-motion='on'][data-gesture='work'] > .head { animation: nod 1.2s ease-in-out 3; }
+}
+@keyframes portraitBounce {
+  0%,100% { transform: scale(1); }
+  30% { transform: translateY(-3px) scale(.95) rotate(-4deg); }
+  65% { transform: scale(.98) rotate(3deg); }
+}
