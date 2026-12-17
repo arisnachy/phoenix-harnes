@@ -16,6 +16,9 @@
  * @module @phoenix-ai/dsh-authorization/google
  */
 
+import { readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { Service, type Context } from '@phoenix-ai/cordis'
@@ -531,6 +534,26 @@ declare module '@phoenix-ai/cordis' {
   }
 }
 
+// Only the PHOENIX deployment directory is trusted for application identity.
+// Never use the active workspace, another application's client or JSON endpoints.
+async function desktopClient(): Promise<{ id: string; secret: string } | undefined> {
+  try {
+    const raw = await readFile(join(homedir(), '.phoenix', 'google-desktop.json'), 'utf8')
+    const config: unknown = JSON.parse(raw.replace(/^\uFEFF/u, ''))
+    if (config && typeof config === 'object' && 'installed' in config) {
+      const client = config.installed
+      if (client && typeof client === 'object'
+        && 'client_id' in client && typeof client.client_id === 'string'
+        && 'client_secret' in client && typeof client.client_secret === 'string' && client.client_secret.trim()) {
+        return { id: normalizeGoogleClientId(client.client_id), secret: client.client_secret.trim() }
+      }
+    }
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+  }
+  throw new AuthorizationError('Invalid PHOENIX Google Desktop configuration.', 'GOOGLE_CLIENT_INVALID')
+}
+
 /** Google Host broker. OAuth material never leaves this service instance. */
 export default class GoogleApiBroker extends Service {
   static inject = ['authorization', 'credentials']
@@ -702,7 +725,19 @@ export default class GoogleApiBroker extends Service {
     const storedClient = this.spec.clientId === undefined
       ? await this.ctx.credentials.resolve(GOOGLE_CLIENT_ID_REF)
       : undefined
+    let provisioned = false
+    if (this.spec.clientId === undefined && storedClient === undefined && this.spec.clientSecret === undefined
+      && await this.openClawMarkerAccount() === undefined
+      && await this.ctx.credentials.resolve(GOOGLE_CLIENT_SECRET_REF) === undefined) {
+      const client = await desktopClient()
+      if (client !== undefined) {
+        await this.ctx.credentials.set(GOOGLE_CLIENT_ID_REF, client.id)
+        await this.ctx.credentials.set(GOOGLE_CLIENT_SECRET_REF, client.secret)
+        provisioned = true
+      }
+    }
     const nativeConfigured = this.spec.clientId !== undefined
+      || provisioned
       || (storedClient !== undefined && nonEmpty(storedClient.value))
     const openClawAccount = nativeConfigured ? undefined : await authorizeGoogleWithOpenClaw(session)
     if (openClawAccount !== undefined) {

@@ -1,3 +1,6 @@
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@phoenix-ai/cordis'
 import AuthorizationService from '@phoenix-ai/dsh-authorization'
@@ -23,6 +26,7 @@ afterEach(() => {
   internals.fetch = originalFetch
   internals.openLoopback = originalOpenLoopback
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 async function harnessWithoutClientId(): Promise<Context> {
@@ -45,6 +49,43 @@ describe('Google Workspace runtime guards', () => {
     })).rejects.toMatchObject({ code: 'GOOGLE_SERVICE_DENIED' })
 
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('opens the Google consent flow without an ID prompt for a provisioned desktop', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'phoenix-google-'))
+    try {
+      vi.stubEnv(process.platform === 'win32' ? 'USERPROFILE' : 'HOME', root)
+      await mkdir(join(root, '.phoenix'))
+      await writeFile(join(root, '.phoenix', 'google-desktop.json'), JSON.stringify({
+        installed: { client_id: 'desktop.apps.googleusercontent.com', client_secret: 'test-only' },
+      }))
+      const ctx = await harnessWithoutClientId()
+      const prompt = vi.fn(() => Promise.resolve(''))
+      internals.openLoopback = async () => ({
+        redirectUri: 'http://127.0.0.1:49152/oauth2/callback',
+        code: Promise.resolve('authorization-code'),
+        close: () => Promise.resolve(),
+      })
+      internals.fetch = async () => new Response(JSON.stringify({
+        access_token: 'access-token',
+        refresh_token: 'refresh-token',
+        expires_in: 3600,
+        token_type: 'Bearer',
+        scope: DRIVE_SCOPE,
+      }), { status: 200, headers: { 'content-type': 'application/json' } })
+
+      await expect(ctx.authorization.begin({
+        key: GOOGLE_ACCOUNT_KEY,
+        interaction: {
+          notify: () => {},
+          prompt,
+        },
+      })).resolves.toEqual({ status: 'authorized' })
+
+      expect(prompt).not.toHaveBeenCalled()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('collects and persists a Desktop client id on first authorization when deployment config is absent', async () => {
