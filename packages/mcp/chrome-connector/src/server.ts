@@ -414,7 +414,11 @@ async function openConversationPage(url: string, tabId?: string, sessionId?: str
   if (sessionId === undefined && tabId === undefined) return await newBrowserTab(url)
   const snapshot = await loadTabSnapshot(sessionId)
   if (snapshot.tabs.length === 0) return await newBrowserTab(url, sessionId, snapshot.endpoint)
-  const tab = await selectedTab(tabId, sessionId, snapshot)
+  // Never redirect a stale target to another live page. A scoped, sole
+  // empty tab is safe to reuse for a first navigation.
+  const only = snapshot.tabs.length === 1 ? snapshot.tabs[0] : undefined
+  const target = sessionId && only?.url === 'about:blank' ? only.id : tabId
+  const tab = await selectedTab(target, sessionId, snapshot)
   const navigation = await cdp<{ errorText?: string }>(tab, 'Page.navigate', { url })
   if (navigation.errorText) throw new Error('Chrome rechazó la navegación: ' + navigation.errorText)
   return tab
@@ -522,7 +526,7 @@ server.registerTool('tabs', {
 }, async ({ sessionId }) => ({ content: [{ type: 'text', text: JSON.stringify(await tabs(sessionId), null, 2) }] }))
 
 server.registerTool('navigate', {
-  description: 'Navega una pestaña HTTP(S). Cuando se conoce un módulo incrustado sin el menú del sitio, abre por defecto la página oficial completa que lo contiene. Usa preferFullSite:false para una URL interna solicitada expresamente. No envía formularios ni ejecuta acciones de cuenta.',
+  description: 'Navega una pestaña HTTP(S). Omite tabId al abrir. Para reutilizar, usa solo un ID real devuelto por tabs. Cuando se conoce un módulo incrustado sin el menú del sitio, abre por defecto la página oficial completa que lo contiene. Usa preferFullSite:false para una URL interna solicitada expresamente. No envía formularios ni ejecuta acciones de cuenta.',
   inputSchema: { url: z.url(), tabId: z.string().optional(), sessionId: z.string().optional(), preferFullSite: z.boolean().default(true) },
 }, async ({ url, tabId, sessionId, preferFullSite }) => {
   if (!actionsAllowed()) throw new Error('Navegación bloqueada por la política de permisos del navegador (modo read-only o PHOENIX_BROWSER_ALLOW_ACTIONS=false).')

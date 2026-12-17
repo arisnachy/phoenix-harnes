@@ -139,6 +139,12 @@ function rankLocalDiscovery<T extends { name: string; description: string }>(def
 function localInitialCapability(text: string): readonly string[] {
   const query = localDiscoveryText(text)
   const result: string[] = []
+  if (/\b(?:gmail|correo|inbox)\b/u.test(query)
+    && /\b(?:revisar?|lee|leer|busca|buscar|check|read|search|muestra)\b/u.test(query)) {
+    result.push('gmail_search', 'connector_list')
+  }
+  if (/\b(?:pagina web|sitio web|website|landing page)\b/u.test(query)
+    && /\b(?:crea|haz|disena|create|build)\b/u.test(query)) result.push('phoenix_canvas')
   // Compound tasks must not collapse to a capability overview merely because
   // one item asks what tools exist. Reserve web entry points for real reading.
   if (new RegExp(
@@ -1571,8 +1577,10 @@ export class ToolRuntime extends Service {
     const parsedLimit = typeof args.limit === 'number' && Number.isInteger(args.limit) ? args.limit : DEFAULT_MCP_TOOL_SEARCH_LIMIT
     const limit = Math.max(1, Math.min(local ? LOCAL_DISCOVERY_LIMIT : DEFAULT_MCP_TOOL_SEARCH_LIMIT, parsedLimit))
     const window = (scope as Partial<Agent> | undefined)?.session?.requestContext?.()?.contextWindow
-    const schemaBudget = local ? Math.min(LOCAL_DISCOVERY_SCHEMA_CHARS,
-      typeof window === 'number' && Number.isFinite(window) && window > 0 ? Math.max(1200, Math.floor(window * 0.5)) : LOCAL_DISCOVERY_SCHEMA_CHARS)
+    // Reserve room for consecutive operations on the same scoped browser.
+    const localBudget = typeof window === 'number' && window >= 32768 ? 12000 : LOCAL_DISCOVERY_SCHEMA_CHARS
+    const schemaBudget = local ? Math.min(localBudget,
+      typeof window === 'number' && Number.isFinite(window) && window > 0 ? Math.max(1200, Math.floor(window * 0.5)) : localBudget)
       : MAX_DISCOVERED_MCP_SCHEMA_CHARS
     const resultBudget = local ? 2_000 : MAX_MCP_TOOL_SEARCH_RESULT_CHARS
     const descriptionBudget = local ? 160 : MAX_MCP_TOOL_SUMMARY_DESCRIPTION_CHARS
@@ -1700,7 +1708,8 @@ export class ToolRuntime extends Service {
         // in this same batch; otherwise `selected` would overstate the active
         // prompt window when many large schemas match one search.
         while (activeSchemaChars + candidateLength > schemaBudget) {
-          const oldest = [...discovered].find(name => !selectedThisBatch.has(name))
+          const prior = [...discovered].filter(name => !selectedThisBatch.has(name))
+          const oldest = prior.find(name => name !== PUBLIC_BROWSER_NAVIGATE && name !== 'computer') ?? prior[0]
           if (oldest === undefined) break
           const oldDefinition = definitionByName.get(oldest)
           if (oldDefinition !== undefined) activeSchemaChars -= schemaLength(oldDefinition)

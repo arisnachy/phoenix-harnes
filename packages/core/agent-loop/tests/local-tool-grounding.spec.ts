@@ -39,6 +39,21 @@ function waitForIdle(ctx: Context, agent: Agent): Promise<void> {
 }
 
 describe('local model tool grounding', () => {
+  it('retries leaked local tool markup without executing the printed arguments', async () => {
+    const adapter = new MockAdapter([
+      textResponse('Voy a revisar.<tool_call><function=gmail_search><parameter=query>x</parameter></function></tool_call>'),
+      textResponse('No verified connection.'),
+    ])
+    const ctx = await harness(adapter, new MockAdapter([]))
+    const agent = ctx.agentLoop.create(SessionId('local-markup'), { provider: 'phoenix-local', model: 'phoenix-local' })
+    send(agent, 'Check my Gmail.')
+    await waitForIdle(ctx, agent)
+    expect(agent.session.events.some(event => event.type === 'tool/result')).toBe(false)
+    const messages = agent.session.events.filter(event => event.type === 'assistant/message')
+    expect(JSON.stringify(messages)).toContain('No verified connection.')
+    expect(JSON.stringify(messages)).not.toContain('<tool_call>')
+  })
+
   it('rejects unadvertised native calls before permission and dispatch, then allows discovery, cloud, and host calls', async () => {
     const localAdapter = new MockAdapter([
       toolCallResponse('local-off-menu', OFF_MENU_TOOL, {}),
