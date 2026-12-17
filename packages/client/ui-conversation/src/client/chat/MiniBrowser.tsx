@@ -907,7 +907,7 @@ export function MiniBrowser({
     <section className={css.browser} data-mini-browser data-expanded={expanded ? 'true' : undefined} aria-label="Navegador de Kira">
       <div className={css.titlebar}>
         <span className={css.brand}><PhoenixLogo size={17} />
-          <span title={snapshot.title || snapshot.url || 'Navegador'}>{snapshot.title || 'Navegador'}</span>
+          <span title={snapshot.title || snapshot.url || 'Navegador'}>{hasPage ? snapshot.title || siteOrigin || 'Navegador' : 'Navegador de Kira'}</span>
         </span>
         <span className={css.status}
           data-state={!active ? 'inactive' : hasPage ? 'live' : connectionError ? 'error' : 'connecting'}>
@@ -960,7 +960,13 @@ export function MiniBrowser({
         </form>}
         {snapshot.available ? (
           <div className={css.viewport}>
-            {!hasPage ? <div className={css.loading} role="status">MiniBrowser de esta conversación iniciado. Todavía no se ha comprobado ninguna página. Kira no debe afirmar que la abrió hasta verificarla.</div> : (
+            {!hasPage ? <div className={css.loading} role="status">
+              <div className={css.welcome}>
+                <span className={css.mark}><PhoenixLogo size={28} /></span>
+                <strong>{connectionError ? 'Conexión interrumpida' : active ? 'Abriendo la página…' : 'Navegador en pausa'}</strong>
+                <span>{connectionError ? 'Comprueba la conexión del navegador.' : 'La vista previa aparecerá aquí.'}</span>
+              </div>
+            </div> : (
               videoSurface && videoId ? (
                 <iframe className={css.player}
                   title="Reproductor YouTube"

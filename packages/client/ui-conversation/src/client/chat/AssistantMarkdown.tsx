@@ -78,6 +78,11 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
           text += next.text
           i += 1
         }
+        // Withhold a malformed native call during recovery. Keep fenced examples intact.
+        if (streaming && !text.includes('```')) {
+          const marker = text.indexOf('<tool_call>')
+          if (marker >= 0) text = text.slice(0, marker)
+        }
         const segments = splitGenerativeUiText(text, { streaming })
         for (let index = 0; index < segments.length; index++) {
           const segment = segments[index]
@@ -86,13 +91,15 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
           if (segment.kind === 'ui') {
             if (segment.block.component === 'visual_intelligence' || segment.block.component === 'ui_canvas') hasInlineVisual = true
             rendered.push(<GenerativeUi key={first+':ui:'+index} block={segment.block}
-              onAction={onUiAction} allowArtifactAuto={allowArtifactAuto===true&&!streaming&&!interrupted} allowArtifactOpen={allowArtifactOpen===true&&!interrupted} {...(conversationId === undefined ? {} : { conversationId })} />)
+              onAction={onUiAction} allowArtifactAuto={allowArtifactAuto===true&&!streaming&&!interrupted}
+              allowArtifactOpen={allowArtifactOpen===true&&!interrupted}
+              {...(conversationId === undefined ? {} : { conversationId })} />)
             continue
           }
           // Native schema-validated UI takes priority. Only remaining
           // inert plaintext is reformatted; code and Markdown stay intact.
           const presentation = segment.kind === 'markdown'
-            ? splitPlainOutputText(segment.text) : [{kind:'markdown' as const,text:segment.text}]
+            ? splitPlainOutputText(segment.text) : [{ kind:'markdown' as const,text:segment.text }]
           for (let j = 0; j < presentation.length; j++) {
             const part = presentation[j]
             if (!part) continue
@@ -102,7 +109,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
             rendered.push(part.kind === 'formatted'
               ? <PlainOutputFormatter key={first+':formatted:'+index+':'+j} card={part.card} />
               : <MarkdownText key={first+':markdown:'+index+':'+j}
-                  text={part.text} streaming={streaming} codeLabels={codeLabels} fileMentions={mentions} />)
+                text={part.text} streaming={streaming} codeLabels={codeLabels} fileMentions={mentions} />)
           }
         }
         break
@@ -166,13 +173,21 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
     ? 'Kira, entrega realmente el mapa ficticio con la herramienta phoenix_scene_map; verifica el recibo artifactId. Si falla, informa el error, no digas que fue publicado.'
     : 'Kira, entrega el mapa geográfico solicitado mediante la herramienta phoenix_geo_map, con coordenadas WGS84 y fuente verificadas. No uses scene_map de fantasía para geografía real. Si faltan coordenadas o estadísticas subnacionales comparables, no inventes provincias, rankings, tasas ni lugares: indica el bloqueo. Confirma solo la emisión del artifactId, no una visualización no comprobada.'
   const claimsPublishedDiagram = !streaming && blocks.some(block => block.kind === 'text'
-    && /(?:publiqu[eé]|publicad[oa]|cre[eé]|gener[eé]|ya est[aá]|qued[oó]).{0,120}(?:genograma|diagrama)|(?:genograma|diagrama).{0,100}(?:publicad[oa]|listo|ya est[aá]|interactiv[oa])/i.test(block.text))
+    && new RegExp(
+      '(?:publiqu[eé]|publicad[oa]|cre[eé]|gener[eé]|ya est[aá]|qued[oó])'
+      + '.{0,120}(?:genograma|diagrama)|(?:genograma|diagrama).{0,100}(?:publicad[oa]|listo|ya est[aá]|interactiv[oa])',
+      'i',
+    ).test(block.text))
   const containsNativeDiagram = blocks.some(block => block.kind === 'text'
     && splitGenerativeUiText(block.text, { streaming: false }).some(segment =>
       segment.kind === 'ui' && segment.block.component === 'diagram'))
   const missingDiagram = claimsPublishedDiagram && !containsNativeDiagram
   const claimsInlineVisual = blocks.some(block => block.kind === 'text'
-    && /(?:ya tienes|listo|he generado|he creado|gener[eé]|cre[eé]|here is|i created|i generated).{0,160}(?:visual_intelligence|ui inteligente|tabla interactiva|interactive table|interactive ui)/iu.test(block.text))
+    && new RegExp(
+      '(?:ya tienes|listo|he generado|he creado|gener[eé]|cre[eé]|here is|i created|i generated)'
+      + '.{0,160}(?:visual_intelligence|ui inteligente|tabla interactiva|interactive table|interactive ui)',
+      'iu',
+    ).test(block.text))
   const missingVisual = !streaming && !interrupted && !hasInlineVisual && (claimsInlineVisual || hasRejectedVisual)
   return (
     <div className={css.root} data-assistant-body="" data-streaming={streaming || undefined}>
@@ -181,7 +196,8 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
         {missingMap && <p role="alert" data-phoenix-missing-map="" style={{
           border: '1px solid #e7bb76', borderRadius: 10, background: '#fff7e8',
           color: '#694319', padding: '11px 13px', fontSize: 12,
-        }}>Este mensaje afirma que publicó un mapa, pero no incluye aquí un mapa nativo válido. Si hay un artefacto cartográfico independiente en el chat, comprueba ese visor; de lo contrario, la entrega no está verificada.
+        }}>Este mensaje afirma que publicó un mapa, pero no incluye aquí un mapa nativo válido. Si hay un
+          artefacto cartográfico independiente en el chat, comprueba ese visor; de lo contrario, la entrega no está verificada.
           {onUiAction && <button type="button" onClick={() => onUiAction(recoveryPrompt, 'draft')}
             style={{ display: 'block', marginTop: 8, cursor: 'pointer' }}>Solicitar visor {mentionsFiction ? 'narrativo' : 'geográfico'}</button>}
         </p>}

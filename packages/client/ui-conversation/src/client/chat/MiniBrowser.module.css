@@ -484,3 +484,36 @@
   min-height: 180px;
   aspect-ratio: auto;
 }
+
+.browser .titlebar {
+  padding: 8px 12px;
+  gap: 8px;
+  background: linear-gradient(115deg, color-mix(in srgb, var(--mini-accent) 6%, var(--mini-surface-raised)), var(--mini-surface-raised));
+}
+.browser .titlebar button { border-radius: 10px; }
+.browser .titlebar button:hover { background: color-mix(in srgb, var(--mini-accent) 10%, transparent); }
+.browser .status {
+  border-radius: 99px;
+  background: var(--mini-surface-muted);
+  font-size: 11px;
+}
+.loading:has(.welcome) {
+  background: radial-gradient(ellipse at 50% 42%, color-mix(in srgb, var(--mini-accent) 8%, transparent), transparent 65%),
+    var(--mini-surface-raised);
+}
+.welcome { display: grid; justify-items: center; gap: 6px; line-height: 1.5; }
+.welcome strong { color: var(--dsw-alias-label-primary); font-size: 15px; font-weight: 600; }
+.mark {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 17px;
+  background: var(--mini-surface-raised);
+  border: 1px solid var(--dsw-alias-border-l2);
+  margin-bottom: 8px;
+  box-shadow: 0 6px 22px color-mix(in srgb, var(--mini-accent) 12%, transparent);
+}
+@media (max-width: 520px) {
+  .browser .titlebar { padding: 6px; gap: 4px; }
+}

@@ -36,6 +36,11 @@ function render(
 }
 
 describe('adaptive cognitive-execution guidance', () => {
+  it('offers one bounded follow-up for pending checks only', () => {
+    expect(render('Revisa los resultados pendientes')).toContain('one visible read-only follow-up')
+    expect(render('Lee el correo de hoy')).not.toContain('phoenix_task_create')
+  })
+
   it('routes website creation to native canvas and preserves source-only intent', () => {
     expect(render('crea una página web profesional')).toContain('phoenix_canvas')
     expect(render('crea una web solo código')).not.toContain('phoenix_canvas')

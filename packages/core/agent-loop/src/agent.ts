@@ -880,13 +880,14 @@ export class ReactLoopAgent implements Agent {
       }))
     }
 
+    let repairToolFormat = false
     while (true) {
       const requestStartedAt = Date.now()
       const derived = this.session.deriveMessages()
       const boundaryMessages = projectRequestHistory(derived, this.session.events.findLast(event => event.type === 'step/start')?.data.historyProjection)
       const auditId = randomUUID()
       const { request, preparedCall } = await this.buildRequest(
-        turn, step, assembly.tools, system, boundaryMessages, signal, auditId, assembly,
+        turn, step, assembly.tools, system, boundaryMessages, signal, auditId, assembly, repairToolFormat,
       )
       const streamStartedAt = Date.now()
       const localLatency = request.provider === 'phoenix-local'
@@ -970,8 +971,20 @@ export class ReactLoopAgent implements Agent {
         continue
       }
 
+      const blocks = assembler.blocks()
+      // Retry the original request once. Never parse model prose into executable arguments.
+      if (localLatency && finish.kind === 'stop' && blocks.every(block => block.type !== 'tool-call')) {
+        const prose = blocks.map(block => block.type === 'text' ? block.text : '').join('')
+        if (!prose.includes('```') && /<tool_call>\s*<function=[\w.-]+>/u.test(prose)) {
+          if (!repairToolFormat) {
+            repairToolFormat = true
+            continue
+          }
+          throw new LlmError('El modelo no envió una llamada válida. La operación no se ejecutó.', 'INVALID_REQUEST')
+        }
+      }
       const message = createAssistantMessage({
-        content: assembler.blocks(),
+        content: blocks,
         source: {
           provider: request.provider,
           model: request.model,
@@ -1058,6 +1071,7 @@ export class ReactLoopAgent implements Agent {
     signal: AbortSignal,
     auditId: string,
     assembly: PromptAssembly,
+    repairToolFormat = false,
   ): Promise<{ request: GenerateOptions; preparedCall?: PreparedLlmCall }> {
     const { session } = this
 
@@ -1163,6 +1177,8 @@ export class ReactLoopAgent implements Agent {
       // never a license to rewrite or omit authored instructions. The exact
       // request is sent to the adapter, which owns admission and explicit errors.
       system = this.residentLocalSystem(assembly, tools)
+      if (repairToolFormat) system += '\nYour previous reply printed a tool call as text. Nothing ran. '
+        + 'Call an offered tool through native function calling or use tool_search. Do not print XML or claim success.'
     }
     const header = canonicalHeader({
       config,
