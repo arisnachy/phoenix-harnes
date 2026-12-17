@@ -5,6 +5,8 @@ import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ensureRustingStrataInstalled } from './rustingstrata-install.ts'
+import { readRustingGgufFacts } from './rustingstrata-gguf.js'
+import type { GgufFacts } from './rustingstrata-gguf.js'
 import type { LocalModelPaths } from './paths.js'
 import type { LocalModelCatalogEntry } from './types.js'
 
@@ -34,6 +36,7 @@ export const RUSTINGSTRATA_RTX3060_BASELINE: RustingStrataLaunchProfile = Object
 const mib = 1024 ** 2
 const id = 'qwen4-35b-a3b-iq3-xxs'
 const modelName = 'phoenix-rustingstrata-' + id
+const metadataCache = new Map<string, GgufFacts>()
 
 async function artifact(file: string, expectedSize: number) {
   const path = await realpath(file)
@@ -57,14 +60,25 @@ async function profile(paths: LocalModelPaths) {
     try {
       const model = await artifact(join(root, 'trunk40-GSQ-RCO-IQ3_XXS.gguf'), 15051128128)
       const ple = await artifact(join(root, 'Qwen4-35B-A3B-ngram-IQ4_NL.gguf'), 11520258240)
+      const key = JSON.stringify(model.identity)
+      let facts = metadataCache.get(key)
+      if (facts === undefined) {
+        facts = await readRustingGgufFacts(model.path)
+        if (facts === undefined) continue
+        if (metadataCache.size >= 4) metadataCache.clear()
+        metadataCache.set(key, facts)
+      }
+      if (facts.architecture !== 'qwen4exp') continue
+      const availableContext = Math.min(context, facts.contextWindow ?? context)
+      if (availableContext < 4096) continue
       const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
       const weightGroup = digest([model.identity, ple.identity])
       const entry: Entry = {
         id:'rustingstrata:' + id, backend:'rustingstrata', rustingStrataId:id, rustingStrataModelName:modelName,
         runtimeVersion:'1.8.5', displayName:'Qwen4 35B · RustingStrata (experimental)', architecture:'qwen4', quantization:'IQ3_XXS',
-        contextWindow:context, maxTokens:context - 1, sizeBytes:26571386368,
+        contextWindow:availableContext, maxTokens:availableContext - 1, sizeBytes:26571386368,
         estimatedRamBytes:20 * 1024 * mib, recommended:false, vision:false, weightGroup,
-        profileHash:digest([weightGroup, '1.8.5', context, 'cuda-rtx3060-v1']),
+        profileHash:digest([weightGroup, '1.8.5', availableContext, facts.fileType, 'cuda-rtx3060-v1']),
       }
       return { entry, model:model.path, ple:ple.path }
     } catch { /* No partial or unknown artifact is published. */ }
@@ -192,7 +206,8 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
   admitRustingStrataMemory(freeRamBytes, gpuFreeBytes)
   const found = await profile(paths)
   const profileHash = found?.entry.profileHash
-  if (!found || profileHash === undefined || found.entry.id !== model.id || profileHash !== model.profileHash) {
+  if (!found || profileHash === undefined || found.entry.id !== model.id || profileHash !== model.profileHash
+    || model.contextWindow > found.entry.contextWindow) {
     throw new Error('Los archivos del perfil RustingStrata cambiaron.')
   }
   const dataDir = join(paths.runtimesDir, 'rustingstrata')
@@ -223,33 +238,35 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
   const args = rustingStrataLaunchArgs(port, found.model, found.ple, join(cacheDir, cacheKey + '.bin'), launchProfile)
   const child = spawn(installer.binary, args, { cwd:home, env, windowsHide:true, stdio:'ignore', shell:false })
   const lifecycle = { exited: false, stopped: false }
+  const hasExited = (): boolean => lifecycle.exited
+  const hasStopped = (): boolean => lifecycle.stopped
   const end = new Promise<void>((resolve) => {
     child.once('error', () => { lifecycle.exited = true; resolve() })
     child.once('exit', () => { lifecycle.exited = true; resolve() })
   })
   const stop = async () => {
-    if (lifecycle.exited) return
-    if (!lifecycle.stopped) { lifecycle.stopped = true; child.kill() }
+    if (hasExited()) return
+    if (!hasStopped()) { lifecycle.stopped = true; child.kill() }
     await Promise.race([end, delay(4000)])
-    if (!lifecycle.exited) { child.kill('SIGKILL'); await Promise.race([end, delay(4000)]) }
-    if (!lifecycle.exited) throw new Error('RustingStrata no confirmó que se detuvo.')
+    if (!hasExited()) { child.kill('SIGKILL'); await Promise.race([end, delay(4000)]) }
+    if (!hasExited()) throw new Error('RustingStrata no confirmó que se detuvo.')
   }
   const baseUrl = `http://127.0.0.1:${String(port)}/v1`
   const readTelemetry = async (): Promise<RustingStrataTelemetry | undefined> => {
-    if (lifecycle.exited || lifecycle.stopped) return
+    if (hasExited() || hasStopped()) return
     try {
       const response = await fetch(new URL('/api/stats', baseUrl), {
         headers:{ authorization:'Bearer ' + apiKey }, redirect:'error', signal:AbortSignal.timeout(1000),
       })
       if (!response.ok) { await response.body?.cancel(); return }
       const stats: unknown = await response.json()
-      if (!lifecycle.exited && !lifecycle.stopped) return parseRustingStrataTelemetry(stats, modelName)
+      if (!hasExited() && !hasStopped()) return parseRustingStrataTelemetry(stats, modelName)
     } catch { /* Unavailable stats never become promotional evidence. */ }
   }
   try {
     let diagnostic = 'el motor no respondió al control de salud'
     const deadline = Date.now() + RUSTINGSTRATA_START_TIMEOUT_MS
-    while (!lifecycle.exited && Date.now() < deadline) {
+    while (!hasExited() && Date.now() < deadline) {
       try {
         const health = await fetch(new URL('/health', baseUrl), { redirect:'error', signal:AbortSignal.timeout(1000) })
         const state = await health.json() as { status?: string }
@@ -285,15 +302,15 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
           })
           await unauthenticated.body?.cancel()
           if (Array.isArray(data.data) && data.data.some(row => row.id === modelName)
-              && gpuReady && [401, 403].includes(unauthenticated.status) && !lifecycle.exited) {
+              && gpuReady && [401, 403].includes(unauthenticated.status) && !hasExited()) {
             return { baseUrl, apiKey, ...(child.pid === undefined ? {} : { pid:child.pid }),
-              stop, readTelemetry, releaseIfExited:() => lifecycle.exited }
+              stop, readTelemetry, releaseIfExited:hasExited }
           }
         } else await response.body?.cancel()
       } catch { /* The authenticated endpoint may still be loading. */ }
       await Promise.race([end, delay(1000)])
     }
-    throw new Error('RustingStrata no está disponible: ' + (lifecycle.exited ? 'el proceso terminó antes de confirmar la carga' : diagnostic) + '.')
+    throw new Error('RustingStrata no está disponible: ' + (hasExited() ? 'el proceso terminó antes de confirmar la carga' : diagnostic) + '.')
   } catch (error) {
     await stop()
     throw error
