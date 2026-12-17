@@ -42,7 +42,7 @@ async function discoverProfiles(catalog: unknown, status: unknown): Promise<Stra
       const cfg = obj(JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/u, '')))
       if (cfg.model_name !== row.model_name || typeof cfg.exe !== 'string' || !cfg.exe
         || !Array.isArray(cfg.args) || cfg.api_key || (cfg.host ?? '127.0.0.1') !== '127.0.0.1') continue
-      const args: unknown[] = [...cfg.args, ...(Array.isArray(cfg.user_args) ? cfg.user_args : [])]
+      const args = (cfg.args as unknown[]).concat(Array.isArray(cfg.user_args) ? cfg.user_args as unknown[] : [])
       const option = (key: string) => {
         const i = args.lastIndexOf(key)
         const value = args[i + 1]

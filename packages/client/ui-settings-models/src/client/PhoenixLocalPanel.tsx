@@ -430,8 +430,8 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                   {profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.id.slice(7)}</option>)}
                 </select>}
                 {active && model.lastRates && <small>
-                  {model.lastRates.prefill !== undefined && 'Prefill ' + model.lastRates.prefill + ' tok/s '}
-                  {model.lastRates.decode !== undefined && 'Decode ' + model.lastRates.decode + ' tok/s'}
+                  {model.lastRates.prefill !== undefined && 'Prefill ' + String(model.lastRates.prefill) + ' tok/s '}
+                  {model.lastRates.decode !== undefined && 'Decode ' + String(model.lastRates.decode) + ' tok/s'}
                 </small>}
                 <button type="button" className={styles['secondary']} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
                   aria-label={t('studioConfigureModel').replace('{model}', model.displayName)}
