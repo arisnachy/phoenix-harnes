@@ -172,3 +172,14 @@ describe('Installed local model selection', () => {
     expect(directory.store.getSnapshot().current?.model).toBe(qwen)
   })
 })
+
+it('keeps the selected Strata profile after reload and groups aliases by weights', () => {
+  const ids = ['strata:first','strata:alt','strata:other']
+  const state: PhoenixLocalInstallState = {
+    selectedModelId:'strata:alt', installedModelIds:['strata:alt'], strataInstalledModelIds:ids,
+    catalog:ids.map(id => ({ id, displayName:id, weightGroup:id === 'strata:other' ? 'b' : 'a', backend:'strata' as const })),
+  }
+  const result = projectPhoenixLocalAvailability({ current:selectedLocal, groups:[LOCAL_GROUP], routable:true, failures:[] }, state)
+  expect(result.groups[0]?.models.map(x => x.id)).toEqual(['strata:alt','strata:other'])
+  expect(() => assertPhoenixLocalSelectable({ provider:'phoenix-local', model:'strata:first' }, state)).not.toThrow()
+})

@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { symlink, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { callStrataTool } from '../src/local-model/strata-library.ts'
-import { parseInstalledStrata, startInstalledStrata } from '../src/local-model/strata-runtime.ts'
+import { listInstalledStrataModels, parseInstalledStrata, startInstalledStrata } from '../src/local-model/strata-runtime.ts'
 
 const state = vi.hoisted(() => ({ root: '', free: 16e9 }))
 vi.mock('node:os', async importOriginal => ({
@@ -54,5 +54,36 @@ it('reuses only the verified Strata instance started by this host across restart
   } finally {
     vi.unstubAllGlobals()
     await rm(state.root, { recursive: true, force: true })
+  }
+})
+
+it('discovers local GGUF profiles through a junction and distinguishes different artifacts without catalog entries', async () => {
+  state.root = await mkdtemp(join(tmpdir(), 'strata-local-'))
+  const real = join(state.root, 'external')
+  const alias = join(state.root, 'models')
+  const models: object[] = []
+  try {
+    await mkdir(real)
+    await symlink(real, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    for (const tag of ['a', 'b']) await writeFile(join(real, tag + '.gguf'), tag)
+    for (const id of ['first', 'second', 'variant', 'missing']) {
+      const config = 'strata-' + id + '.json'
+      const native = join(id === 'variant' ? real : alias, id === 'second' ? 'b.gguf' : id === 'missing' ? 'missing.gguf' : 'a.gguf')
+      await writeFile(join(state.root, config), JSON.stringify({
+        model_name:id, arch:'test', exe:'component:strata', args:['--native', native, '--spec', id === 'variant' ? '4' : '2'],
+      }))
+      models.push({ model:id, model_name:id, config, ready:true, host:'127.0.0.1', api_key_set:false, context:131072, parts_missing:0 })
+    }
+    vi.mocked(callStrataTool).mockImplementation(async tool => tool === 'strata_models' ? {} : { installed:{ models } })
+    const entries = await listInstalledStrataModels(true)
+    expect(entries.map(x => x.strataId)).toEqual(['first','second','variant'])
+    expect(entries[0]?.weightGroup).toBe(entries[2]?.weightGroup)
+    expect(entries[0]?.weightGroup).not.toBe(entries[1]?.weightGroup)
+    expect(entries[0]?.profileHash).not.toBe(entries[2]?.profileHash)
+    expect((await listInstalledStrataModels(true))[2]?.id).toBe('strata:variant')
+    await writeFile(join(real,'a.gguf'), 'changed')
+    await expect(startInstalledStrata(entries[0]!, 8123)).rejects.toThrow()
+  } finally {
+    await rm(state.root, { recursive:true, force:true })
   }
 })

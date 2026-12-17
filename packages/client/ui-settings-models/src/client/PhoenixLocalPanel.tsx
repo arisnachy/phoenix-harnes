@@ -30,6 +30,9 @@ export interface PhoenixLocalModelCatalogEntry {
   readonly residentVramBytes?: number
   readonly residentContextWindow?: number
   readonly capabilities?: readonly string[]
+  readonly weightGroup?: string
+  readonly architecture?: string
+  readonly lastRates?: { prefill?: number; decode?: number }
   readonly quantization?: string
   readonly parameterSize?: string
   readonly maxTokens: number
@@ -78,6 +81,7 @@ export interface PhoenixLocalModelSnapshot {
   readonly mode: PhoenixLocalModelMode
   readonly selectedModelId: string
   readonly installedModelIds: readonly string[]
+  readonly strataInstalledModelIds?: readonly string[]
   readonly ollamaInstalledModelIds?: readonly string[]
   readonly phase: PhoenixLocalModelPhase
   readonly installation?: { readonly modelId: string; readonly stage: 'preparing' | 'runtime-download' | 'runtime-extract' | 'model-download' | 'verifying' | 'strata-setup' | 'activating' | 'complete' | 'failed' }
@@ -233,13 +237,22 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const receipt = snapshot?.installation
   const receiptKey = receipt === undefined ? undefined : receipt.modelId + ':' + receipt.stage
   const installStageLabels = { preparing: 'installPreparing', 'runtime-download': 'installRuntimeDownload', 'runtime-extract': 'installRuntimeExtract', 'model-download': 'installModelDownload', verifying: 'installVerifying', 'strata-setup': 'installStrataSetup', activating: 'installActivating', complete: 'installComplete', failed: 'installFailed' } as const
-  const managedModels = (snapshot?.catalog ?? []).filter(model => snapshot?.installedModelIds.includes(model.id))
+  const managedModels = (snapshot?.catalog ?? []).filter(model =>
+    model.backend === 'strata' && snapshot?.strataInstalledModelIds !== undefined
+      ? snapshot.strataInstalledModelIds.includes(model.id) : snapshot?.installedModelIds.includes(model.id))
   const targetContext = cognitiveTarget(snapshot?.lastRequiredContext)
-  const visibleManaged = managedModels.filter(model => [model.displayName, model.backend, model.quantization].join(' ').toLocaleLowerCase().includes(installedSearch.trim().toLocaleLowerCase())
+  const visibleManaged = managedModels.filter(model => [model.displayName, model.id, model.backend, model.quantization, model.architecture].join(' ').toLocaleLowerCase().includes(installedSearch.trim().toLocaleLowerCase())
     && matchesModelFilters(installedEvidence(model), modelFilters, hardware))
   if (modelFilters.ranked) {
     visibleManaged.sort((a, b) => modelRank(installedEvidence(b), targetContext, hardware)
       - modelRank(installedEvidence(a), targetContext, hardware))
+  }
+  const groups = new Map<string, PhoenixLocalModelCatalogEntry[]>()
+  for (const model of visibleManaged) {
+    const key = model.weightGroup ?? model.id
+    const profiles = groups.get(key) ?? []
+    profiles.push(model)
+    groups.set(key, profiles)
   }
   const removalBlocked = busy || (snapshot !== undefined && TRANSIENT_PHASES.has(snapshot.phase))
   const inOllama = selected?.backend === 'ollama'
@@ -389,7 +402,9 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
           <ModelIntelligenceFilters value={modelFilters} onChange={setModelFilters} target={targetContext} hardware={hardware} t={t} />
           {snapshot.phase === 'running' && <div className={styles['runningNote']}><span>{t('studioStopBeforeRemoval')}</span></div>}
           {visibleManaged.length === 0 && <p className={styles['muted']}>{managedModels.length === 0 ? t('studioNoManaged') : t('studioEmpty')}</p>}
-          {visibleManaged.map((model) => {
+          {[...groups.values()].map((profiles) => {
+            const model = profiles.find(row => row.id === selected?.id) ?? profiles[0]
+            if (!model) return null
             const active = selected?.id === model.id
             const canDeleteOllama = model.backend === 'ollama' && installedOllamaIds.has(model.id) && client.removeFromOllama !== undefined
             return <div key={model.id} className={styles['managedRow']} data-selected={active}>
@@ -402,10 +417,22 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                   if (!active) void run(() => client.setDefaultModel(model.id))
                 }}>
                 <span className={styles['modelGlyph']} aria-hidden="true">{model.displayName.slice(0, 1).toUpperCase()}</span>
-                <span className={styles['directoryIdentity']}><strong>{model.displayName}</strong><span>{[model.backend, model.quantization, model.sizeBytes > 0 ? formatBytes(model.sizeBytes) : undefined].filter(Boolean).join(' · ')}</span><ModelIntelligenceSummary evidence={installedEvidence(model)} target={targetContext} hardware={hardware} t={t} /></span>
+                <span className={styles['directoryIdentity']}><strong>{model.displayName}</strong><span>{[model.backend, model.architecture, model.quantization, model.sizeBytes > 0 ? formatBytes(model.sizeBytes) : undefined].filter(Boolean).join(' · ')}</span><ModelIntelligenceSummary evidence={installedEvidence(model)} target={targetContext} hardware={hardware} t={t} /></span>
                 {active && <span className={styles['selectedMark']}>{t('studioSelected')}</span>}
               </button>
               <div className={styles['rowActions']}>
+                {profiles.length > 1 && <select aria-label={'Strata · ' + model.displayName} value={model.id}
+                  style={{ maxWidth: '15em' }} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
+                  onChange={(event) => {
+                    const id = event.currentTarget.value
+                    if (id !== selected?.id) void run(() => client.setDefaultModel(id))
+                  }}>
+                  {profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.id.slice(7)}</option>)}
+                </select>}
+                {active && model.lastRates && <small>
+                  {model.lastRates.prefill !== undefined && 'Prefill ' + model.lastRates.prefill + ' tok/s '}
+                  {model.lastRates.decode !== undefined && 'Decode ' + model.lastRates.decode + ' tok/s'}
+                </small>}
                 <button type="button" className={styles['secondary']} disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
                   aria-label={t('studioConfigureModel').replace('{model}', model.displayName)}
                   onClick={() => {

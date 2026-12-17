@@ -174,6 +174,10 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
         ...(model.residentVramBytes === undefined ? {} : { residentVramBytes: model.residentVramBytes }),
         ...(model.residentContextWindow === undefined ? {} : { residentContextWindow: model.residentContextWindow }),
         ...(model.capabilities === undefined ? {} : { capabilities: [...model.capabilities] }),
+        ...(model.backend === 'strata' && model.weightGroup ? { weightGroup:model.weightGroup } : {}),
+        ...(model.backend === 'strata' && model.architecture ? { architecture:model.architecture } : {}),
+        ...(model.backend === 'strata' && model.lastRates && model.id === snapshot.selectedModelId
+          && snapshot.strataActive ? { lastRates:model.lastRates } : {}),
         ...(model.quantization === undefined ? {} : { quantization: model.quantization }),
         ...(model.parameterSize === undefined ? {} : { parameterSize: model.parameterSize }),
         maxTokens: model.maxTokens,
@@ -252,7 +256,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
       if (agents === undefined || agents.list().some(agent => agent.status !== 'idle')) return false
       const local = (await this.localModel).snapshot()
       return (local.activeRequests ?? 0) === 0 && (local.phase === 'ready' || local.phase === 'not-installed' || local.phase === 'error')
-    }, message => { ctx.logger.warn(message) }, createLocalModelPaths(joinEnginePath(resolvePhoenixHome(), 'local-models'))), 'idle local engine maintenance')
+    }, (message) => { ctx.logger.warn(message) }, createLocalModelPaths(joinEnginePath(resolvePhoenixHome(), 'local-models'))), 'idle local engine maintenance')
     void ctx.effect(() => {
       this.schedulePluginRestore()
       return () => undefined

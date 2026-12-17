@@ -346,3 +346,15 @@ it('warns about short native context without preventing selection and filters on
   fireEvent.change(screen.getByRole('combobox', { name: localEn.intelContextFilter }), { target: { value: '0' } })
   expect(screen.getByRole('button', { name: 'Ternary 1.7B' }).getAttribute('aria-pressed')).toBe('true')
 })
+
+it('shows unlinked installed Strata profiles and groups only identical weights', async () => {
+  const ids = ['strata:compact','strata:alt','strata:alesha']
+  const local = client(snapshot({ phase:'ready', selectedModelId:ids[0]!, installedModelIds:[ids[0]!],
+    strataInstalledModelIds:ids,
+    catalog:ids.map(id => ({ ...snapshot().catalog[0]!, backend:'strata', id, displayName:id,
+      weightGroup:id === 'strata:alesha' ? 'b' : 'a' })),
+  }))
+  render(<PhoenixLocalPanel client={local} t={t} />)
+  expect(await screen.findByRole('button', { name:'strata:alesha' })).toBeTruthy()
+  expect(screen.getByRole('option', { name:'alt' })).toBeTruthy()
+})

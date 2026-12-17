@@ -66,6 +66,11 @@ export type LocalModelCatalogEntry = LocalModelMetadata & (
     backend: 'strata'
     strataId: string
     strataModelName: string
+    profileHash?: string
+    weightGroup?: string
+    architecture?: string
+    vision?: boolean
+    lastRates?: { prefill?: number; decode?: number }
   }
   | {
     backend: 'llama-server'
