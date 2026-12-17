@@ -1184,6 +1184,16 @@ describe('ChatView', () => {
     }
   })
 
+  it('keeps public prose and Markdown examples without exposing printed calls in history or live text', () => {
+    const call = '<tool_call> <function=read> <parameter=path>private.md</parameter> </function> </tool_call>'
+    const h = makeHarness({ nodes: [user(1, 'q'), assistant(2, 'Before ' + call + ' After `<tool_call>`'), user(3, 'more')], running: true })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.container.textContent).toContain('After <tool_call>')
+    expect(view.container.textContent).not.toContain('private.md')
+    act(() => { h.set({ partial: { turn: 2, step: 1, blocks: [{ kind: 'text', text: 'Checking ' + call + 'now<tool_c' }] } }) })
+    expect(view.container.querySelector('[data-streaming="true"]')?.textContent).toBe('Checking now')
+  })
+
   it('streaming partial frames update the tail without replacing a sibling Tool row', () => {
     const h = makeHarness({
       nodes: [user(1, 'q'), assistant(2, 'old answer'), toolResult(3, 'a')],
@@ -1320,7 +1330,7 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     // Freshly mounted (as after a reload) yet already past the 15s gate.
     const status = view.getByRole('status')
-    expect(status.textContent).toMatch(/^Phoenix 正在准备回复2分0\d秒$/)
+    expect(status.textContent).toMatch(/^仍在等待模型回复。2分0\d秒$/)
     expect(status.querySelector('[aria-hidden="true"]')).not.toBeNull()
     act(() => {
       h.set({ queue: [{
@@ -1332,7 +1342,7 @@ describe('ChatView', () => {
         text: 'also',
       }] })
     })
-    expect(status.textContent).toMatch(/^Phoenix 正在准备回复2分0\d秒$/)
+    expect(status.textContent).toMatch(/^仍在等待模型回复。2分0\d秒$/)
   })
 
   it('animates the living mascot during a turn and shows its settled pose on completion', () => {

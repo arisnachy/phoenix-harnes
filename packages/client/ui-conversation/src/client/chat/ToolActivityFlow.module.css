@@ -172,6 +172,11 @@
 .pageInfo strong, .pageUrl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pageCaption { color: var(--dsw-alias-label-secondary); font-size: 10px; }
 .pageUrl { color: var(--dsw-alias-label-secondary); font-size: 11px; }
+.activityFooter:not(:empty) {
+  flex: none;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  padding: 6px 12px;
+}
 .activityMessages {
   /* Keep positioned descendants of long tool previews inside this scroller. */
   position: relative;
@@ -180,7 +185,7 @@
   flex-direction: column;
   gap: 12px;
   padding: 14px 12px;
-  min-height: 90px;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;

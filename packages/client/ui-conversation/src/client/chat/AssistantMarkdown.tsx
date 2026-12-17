@@ -78,11 +78,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
           text += next.text
           i += 1
         }
-        // Withhold a malformed native call during recovery. Keep fenced examples intact.
-        if (streaming && !text.includes('```')) {
-          const marker = text.indexOf('<tool_call>')
-          if (marker >= 0) text = text.slice(0, marker)
-        }
+        text = visibleToolProse(text, streaming)
         const segments = splitGenerativeUiText(text, { streaming })
         for (let index = 0; index < segments.length; index++) {
           const segment = segments[index]
@@ -226,3 +222,16 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
     </div>
   )
 })
+
+// Printed native calls are not executable. Keep Markdown examples and the surrounding answer.
+function visibleToolProse(text: string, streaming: boolean): string {
+  if (!text.includes('<')) return text
+  const tokens = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`|<tool_call>\s*<function\s*=[^>]+>[\s\S]*?(?:<\/tool_call>|$)/giu
+  const visible = text.replace(tokens, part => part.startsWith('<') ? '' : part)
+  if (!streaming) return visible
+  const start = visible.lastIndexOf('<')
+  if (start < 0) return visible
+  const tail = visible.slice(start).toLowerCase()
+  if ('<tool_call>'.startsWith(tail)) return visible.slice(0, start)
+  return visible.replace(/<tool_call>\s*(?:<[^>]*)?$/iu, '')
+}

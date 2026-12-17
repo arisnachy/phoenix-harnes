@@ -22,7 +22,9 @@ export type TurnActivity =
 
 /** Compact, truthful progress for the currently open turn. */
 export interface TurnProgress {
-  readonly plan?: 'status.compareRules' | 'status.researchPlan' | 'status.repairPlan' | 'status.reviewPlan' | undefined
+  readonly operations?: number
+  readonly plan?: 'status.createPlan'
+    | 'status.compareRules' | 'status.researchPlan' | 'status.repairPlan' | 'status.reviewPlan' | undefined
   readonly phase: TurnPhase
   readonly activity: TurnActivity
   /** Current tool identity or validated native browser action. Raw arguments/results are never surfaced here. */
@@ -170,7 +172,7 @@ export function turnProgress(
   if (assistant?.kind === 'assistant-step') {
     const data = assistant.data as AssistantChatData
     const lastBlock = data.blocks.at(-1)
-    if (data.status === 'running' && lastBlock?.kind === 'reasoning') {
+    if (data.status === 'running' && (lastBlock?.kind === 'reasoning' || lastBlock?.kind === 'tool-call')) {
       return { phase: 'thinking', activity: 'thinking' }
     }
     if (assistantIndex > toolIndex && hasAssistantSurface(data)) return null
@@ -186,6 +188,7 @@ export function taskIntent(text: string): TurnProgress['plan'] {
   if (/\b(?:restricciones|constraints|subject to|minimizar|optimizar|minimize|maximize)\b/u.test(q)) return 'status.compareRules'
   if (/\b(?:investiga\w*|busca\w*|research|search|browse|navega\w*|noticias)\b/u.test(q)) return 'status.researchPlan'
   if (/\b(?:arregla\w*|repara\w*|fix|repair|corrige|debug)\b/u.test(q)) return 'status.repairPlan'
+  if (/\b(?:crea(?:me|r)?|disena\w*|construye|desarrolla\w*|create|design|build|implementa?\w*)\b/u.test(q)) return 'status.createPlan'
   if (/\b(?:analiza\w*|revisa\w*|review|analyze|verifica\w*|comprueba)\b/u.test(q)) return 'status.reviewPlan'
   return undefined
 }

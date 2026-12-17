@@ -1035,7 +1035,9 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
                   : progress.phase === 'preparing'
                     ? 'status.preparing'
                     : 'status.thinking'
-  const label = t(progress.plan ?? statusKey)
+  const waiting = elapsedMs >= 30_000 && (progress.phase === 'thinking' || progress.phase === 'preparing')
+  const message = waiting ? t('status.awaitingModel') : t(progress.plan ?? statusKey)
+  const label = progress.operations ? message + ' · ' + t('status.operations') + ' ' + progress.operations : message
   const showClock = elapsedMs >= 15_000
   const technicalTitle = progress.detail === undefined || progress.detail === ''
     ? label
@@ -1082,7 +1084,8 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
       title={technicalTitle}
     >
       <LivingMascot pose={mascotPose(progress)} activity={progress.activity} toolName={progress.detail} observedUrl={observedUrl} />
-      <span className={chatCss.turnStatusText} style={progress.plan ? { flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 } : undefined}>
+      <span className={chatCss.turnStatusText}
+        style={progress.plan || progress.operations || waiting ? { flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 } : undefined}>
         {label.startsWith('Phoenix ') || label.startsWith('PHOENIX ')
           ? <><strong className={chatCss.turnStatusBrand}>{label.split(' ')[0]}</strong>{label.slice(label.indexOf(' '))}</>
           : label}
@@ -1318,6 +1321,8 @@ function BrowserWorkspace({
                               : null}
             </Fragment>
           ))}
+        </div>
+        <div className={css.activityFooter}>
           {turnStatus?.progress != null && (
             <TurnStatus startTime={turnStatus.startTime} progress={turnStatus.progress}
               expiresAfterMs={turnStatus.expiresAfterMs} t={seatProps.t} observedUrl={live && active ? page?.url : undefined} />
