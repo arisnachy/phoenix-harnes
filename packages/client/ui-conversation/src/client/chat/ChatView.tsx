@@ -132,6 +132,14 @@ export function ChatView({
 }: ChatViewSlotProps) {
   const order = useSession(s => s.chat.order)
   const nodeStore = useSession(s => s.chat.nodes)
+  // Reasoning already owns a visible key. Its first public text must mount
+  // the keyed seat even when neither the order nor the mutable store changes.
+  // Subsequent deltas go directly to ChatNodeSeat.
+  const liveProseKey = useSession((s) => {
+    const partial = s.chat.legacy.partial
+    return partial?.blocks.some(block => block.kind === 'text' && block.text.trim() !== '')
+      ? String(partial.turn) + '/' + String(partial.step) : null
+  })
   const timeline = useSession(s => s.chat.timeline)
   const inbox = useSession(s => s.queue)
   const pendingSubmit = useInput(s => s.pendingSubmit)
@@ -195,7 +203,7 @@ export function ChatView({
       const node = nodeStore.get(key)
       return node === undefined ? [] : [node]
     }),
-    [nodeStore, order],
+    [nodeStore, order, liveProseKey],
   )
   // Freeze the durable flow position that existed when this local submission
   // appeared. Later assistant/tool nodes must render after the user's bubble,

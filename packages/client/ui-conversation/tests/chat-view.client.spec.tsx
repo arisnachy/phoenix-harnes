@@ -1173,6 +1173,17 @@ describe('ChatView', () => {
     expect(view.container.querySelectorAll('h1')).toHaveLength(3)
   })
 
+  it('mounts live prose after reasoning without waiting for a new step or final message', () => {
+    const h = makeHarness({ nodes: [user(1, 'q')], running: true })
+    const view = render(<h.ChatView {...h.props} />)
+    const thought = { kind: 'reasoning' as const, text: 'private draft' }
+    act(() => { h.set({ partial: { turn: 1, step: 1, blocks: [thought] } }) })
+    for (const text of ['First', 'First words']) {
+      act(() => { h.set({ partial: { turn: 1, step: 1, blocks: [thought, { kind: 'text', text }] } }) })
+      expect(view.container.querySelector('[data-streaming="true"]')?.textContent).toBe(text)
+    }
+  })
+
   it('streaming partial frames update the tail without replacing a sibling Tool row', () => {
     const h = makeHarness({
       nodes: [user(1, 'q'), assistant(2, 'old answer'), toolResult(3, 'a')],
