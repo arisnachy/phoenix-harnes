@@ -1,3 +1,4 @@
+import { runGpuTurn } from './image-gpu-turn.js'
 import { prismFiles, prismModel } from './prism-runtime.ts'
 import path from 'node:path'
 import { synchronizeStrataCatalog } from './catalog.js'
@@ -107,6 +108,7 @@ export interface LocalContextNegotiation {
 
 /** Lifecycle API for installing, starting, stopping, and configuring Phoenix Local. */
 export interface LocalModelRuntimeManager {
+  withImageGpuTurn?<T>(render: () => Promise<T>, signal: AbortSignal): Promise<T>
   snapshot(): LocalModelRuntimeSnapshot
   /** Effective selected model metadata, pinned for the Host's selected model. */
   selectedModelMetadata?(): LocalModelCatalogEntry | undefined
@@ -178,6 +180,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private ensureRunningPromise: Promise<string> | undefined
   private startJob: Promise<LocalModelRuntimeSnapshot> | undefined
   private inferenceCount = 0
+  private imageGpuTurn = false
   private lastInteractiveOllamaUseAt: number | undefined
   private readonly requestedContextByModel = new Map<string, number>()
   private readonly coldMemoryFailures = new Map<string, { freeBytes: number; atMs: number }>()
@@ -1045,6 +1048,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   start(): Promise<LocalModelRuntimeSnapshot> {
+    if (this.imageGpuTurn) return Promise.reject(new LocalModelRuntimeFault('local-model-busy', 'FLUX is using the GPU.'))
     if (this.startJob !== undefined) return this.startJob
     const job = this.startInternal().catch((error: unknown) => {
       if (this.current.phase === 'starting') {
@@ -1303,7 +1307,32 @@ class RuntimeManager implements LocalModelRuntimeManager {
     throw runtimeError
   }
 
+  /** Reserve the selected Strata runtime for a local image turn without changing its profile. */
+  async withImageGpuTurn<T>(render: () => Promise<T>, signal: AbortSignal): Promise<T> {
+    const selected = this.persistent.selectedModelId
+    if (getLocalModel(selected)?.backend !== 'strata') throw new Error('FLUX GPU por turnos requiere Strata administrado.')
+    if (this.imageGpuTurn || this.disposed || this.inferenceCount > 0 || this.selectionInProgress
+      || this.startJob || this.ensureRunningPromise || this.contextCalibrationController || this.removalInProgress
+      || this.installJob || this.strataInstallPromise || this.current.phase !== 'running' || this.server === undefined) {
+      throw new Error('Strata está ocupado o todavía no está listo para ceder la GPU.')
+    }
+    this.imageGpuTurn = true
+    try {
+      return await runGpuTurn({
+        stop: () => this.stop(),
+        resume: async () => {
+          if (this.disposed || this.persistent.selectedModelId !== selected) return
+          // startInternal is owned by this reservation; public starts remain fenced.
+          await this.startInternal()
+        },
+      }, render, signal)
+    } finally {
+      this.imageGpuTurn = false
+    }
+  }
+
   async ensureRunning(): Promise<string> {
+    if (this.imageGpuTurn) throw new LocalModelRuntimeFault('local-model-busy', 'FLUX is using the GPU.')
     if (this.selectedRemoval || (this.installJob !== undefined && !this.backgroundOllamaInstall
       && this.current.phase !== 'ready' && this.current.phase !== 'running')) {
       throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
@@ -1413,6 +1442,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   acquireInference(modelId: string): () => void {
+    if (this.imageGpuTurn) throw new LocalModelRuntimeFault('local-model-busy', 'FLUX is using the GPU.')
     if (this.selectionInProgress || this.contextCalibrationController !== undefined
       || (this.installJob !== undefined && !this.backgroundOllamaInstall)
       || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
@@ -1431,6 +1461,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   private assertNoRemoval(ownsSelection = false): void {
+    if (this.imageGpuTurn) throw new LocalModelRuntimeFault('local-model-busy', 'FLUX is using the GPU.')
     if (this.selectionInProgress && !ownsSelection) {
       throw new LocalModelRuntimeFault('local-model-busy', 'Se está seleccionando otro modelo local.')
     }
