@@ -86,7 +86,7 @@ async function profile(paths: LocalModelPaths) {
       const weightGroup = digest([model.identity, ple.identity])
       const entry: Entry = {
         id:'rustingstrata:' + id, backend:'rustingstrata', rustingStrataId:id, rustingStrataModelName:modelName,
-        runtimeVersion:'1.8.5', displayName:'Qwen4 35B · RustingStrata (experimental)', architecture:'qwen4', quantization:'IQ3_XXS',
+        runtimeVersion:'1.8.5', displayName:'Qwen4-35B-A3B · GSQ-RCO IQ3_XXS', architecture:'qwen4', quantization:'IQ3_XXS',
         contextWindow:availableContext, maxTokens:availableContext - 1, sizeBytes:26571386368,
         estimatedRamBytes:20 * 1024 * mib, recommended:false, vision:false, weightGroup,
         profileHash:digest([weightGroup, '1.8.5', availableContext, facts.fileType, 'cuda-rtx3060-v1']),
@@ -126,7 +126,7 @@ async function managedProfiles(paths: LocalModelPaths) {
           entry: {
             id: 'rustingstrata:' + stableId, backend: 'rustingstrata', rustingStrataId: stableId,
             rustingStrataModelName: 'phoenix-rustingstrata-' + stableId, runtimeVersion: '1.8.5',
-            architecture: facts.architecture, displayName: basename(file.name, '.gguf') + ' (RustingStrata experimental)',
+            architecture: facts.architecture, displayName: file.name === 'Qwen3.5-4B-Ollama-Q4_K_M.gguf' ? 'Qwen3.5-4B-Q4_K_M' : basename(file.name, '.gguf'),
             quantization: compatibility.quantization, contextWindow: availableContext,
             nativeContextWindow: compatibility.nativeContextWindow, maxTokens: availableContext - 1,
             sizeBytes: candidate.sizeBytes, estimatedRamBytes: 20 * 1024 * mib,
