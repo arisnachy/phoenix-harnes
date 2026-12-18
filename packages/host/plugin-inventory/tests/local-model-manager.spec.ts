@@ -1,3 +1,4 @@
+import * as rustingStrata from '../src/local-model/rustingstrata-runtime.js'
 import { describe, expect, it, vi } from 'vitest'
 import { createLocalModelPaths } from '../src/local-model/paths.js'
 import { getLocalModel } from '../src/local-model/catalog.js'
@@ -77,6 +78,31 @@ function harness(initial?: Partial<LocalModelPersistentState>) {
 }
 
 describe('LocalModelRuntimeManager', () => {
+  it('restores the previous selection when the experimental RustingStrata startup fails', async () => {
+    const previous = 'gemma-4-e2b-it-q4-0'
+    const model = {
+      id: 'rustingstrata:test', backend: 'rustingstrata', rustingStrataId: 'test', rustingStrataModelName: 'test-model',
+      displayName: 'RustingStrata test', contextWindow: 200000, maxTokens: 199999,
+      sizeBytes: 1, estimatedRamBytes: 1, recommended: false,
+    } as const
+    const inventory = vi.spyOn(rustingStrata, 'listRustingStrataModels').mockResolvedValue([model])
+    const launch = vi.spyOn(rustingStrata, 'startInstalledRustingStrata').mockRejectedValue(new Error('No GPU budget'))
+    try {
+      const { dependencies, readState } = harness({ selectedModelId: previous, installedModelIds: [previous] })
+      dependencies.enableRustingStrata = true
+      const manager = await createLocalModelRuntimeManager(dependencies)
+      await expect(manager.setDefaultModel(model.id, true)).rejects.toMatchObject({ code: 'rustingstrata-start-failed' })
+      expect(readState().selectedModelId).toBe(previous)
+      expect(manager.snapshot()).toMatchObject({ selectedModelId: previous, phase: 'ready' })
+      expect(manager.rustingStrataAuthorization?.('http://127.0.0.1:17842/v1', model.id)).toBeUndefined()
+    } finally {
+      inventory.mockRestore()
+      launch.mockRestore()
+    }
+  })
+
+
+
   it('quarantines a healthy staged CPU runtime when functional inference fails and preserves the pinned fallback', async () => {
     const id = 'gemma-4-e2b-it-q4-0'
     const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })

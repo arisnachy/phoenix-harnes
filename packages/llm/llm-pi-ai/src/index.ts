@@ -169,7 +169,7 @@ async function resolvePhoenixLocalModel(
     if (metadata === null || typeof metadata.selectedModelId !== 'string'
       || metadata.selectedModelId.length > 167
       || !(/^[a-z0-9][a-z0-9.-]*$/u.test(metadata.selectedModelId)
-        || /^strata:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/u.test(metadata.selectedModelId)
+        || /^(?:strata|rustingstrata):[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/u.test(metadata.selectedModelId)
         || /^ollama:[a-zA-Z0-9][a-zA-Z0-9._-]*(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)*(?::[a-zA-Z0-9][a-zA-Z0-9._-]*)?$/u
           .test(metadata.selectedModelId))
       || typeof metadata.contextWindow !== 'number' || !Number.isSafeInteger(metadata.contextWindow)

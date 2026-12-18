@@ -8,8 +8,9 @@ export interface PhoenixLocalInstallState {
   selectedModelId: string
   installedModelIds: readonly string[]
   ollamaInstalledModelIds?: readonly string[]
-  catalog?: readonly { weightGroup?: string; id: string; displayName: string; backend: 'ollama' | 'llama-server' | 'strata' }[]
+  catalog?: readonly { weightGroup?: string; id: string; displayName: string; backend: 'ollama' | 'llama-server' | 'strata' | 'rustingstrata' }[]
   strataInstalledModelIds?: readonly string[]
+  rustingStrataInstalledModelIds?: readonly string[]
   strataActive?: boolean
   mode?: 'off' | 'on-demand' | 'always-on'
   thinking?: boolean | string | null
@@ -32,7 +33,7 @@ export function localThinkingValue(state: PhoenixLocalInstallState, id: string |
 function installedCandidates(state: PhoenixLocalInstallState) {
   const linked = new Set(state.installedModelIds)
   const ollama = state.ollamaInstalledModelIds === undefined ? undefined : new Set(state.ollamaInstalledModelIds)
-  return (state.catalog ?? []).filter(model => model.backend === 'strata' ? state.strataInstalledModelIds?.includes(model.id) === true : model.backend === 'ollama' && ollama !== undefined
+  return (state.catalog ?? []).filter(model => model.backend === 'rustingstrata' ? state.rustingStrataInstalledModelIds?.includes(model.id) === true : model.backend === 'strata' ? state.strataInstalledModelIds?.includes(model.id) === true : model.backend === 'ollama' && ollama !== undefined
     ? ollama.has(model.id)
     : linked.has(model.id))
 }
@@ -69,13 +70,13 @@ export function projectPhoenixLocalAvailability(
     const choices = installedCandidates(state)
     const representatives = new Map<string, typeof choices[number]>()
     for (const choice of choices) {
-      const key = choice.weightGroup ?? choice.id
+      const key = choice.backend + ':' + (choice.weightGroup ?? choice.id)
       if (!representatives.has(key) || choice.id === state.selectedModelId) representatives.set(key, choice)
     }
     const models = [...representatives.values()].map(model => ({
       id: model.id,
       name: model.displayName,
-      description: model.backend === 'strata' ? 'Strata · Local' : model.backend === 'ollama' ? 'Ollama · Local' : 'GGUF · Local',
+      description: model.backend === 'rustingstrata' ? 'RustingStrata \u00B7 Local' : model.backend === 'strata' ? 'Strata · Local' : model.backend === 'ollama' ? 'Ollama · Local' : 'GGUF · Local',
       ...(model.id === state.selectedModelId && state.thinkingCapabilities?.values.length
         ? { reasoning: { efforts: [...new Set(state.thinkingCapabilities.values)].map(value => ({
           id: localThinkingId(value),

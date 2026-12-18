@@ -1,6 +1,7 @@
 import { prismFiles, prismModel } from './prism-runtime.ts'
 import path from 'node:path'
-import { synchronizeStrataCatalog } from './catalog.js'
+import { listRustingStrataModels, startInstalledRustingStrata } from './rustingstrata-runtime.js'
+import { synchronizeRustingStrataCatalog, synchronizeStrataCatalog } from './catalog.js'
 import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact } from './strata-runtime.ts'
 import { managedRequiredMemory } from './context-plan.js'
 import { applyLocalContextPreference, isLocalContextPreference } from './context-preference.js'
@@ -69,6 +70,8 @@ export interface LocalModelRuntimeManagerDependencies {
   calibrateOllamaContext?(model: LocalModelCatalogEntry, key: string, signal: AbortSignal): Promise<LocalContextCalibration | undefined>
   calibrateOllamaTools?(model: LocalModelCatalogEntry, profile: LocalContextCalibration, signal: AbortSignal): Promise<LocalToolCalibration>
   enableStrata?: boolean
+  enableRustingStrata?: boolean
+  rustingStrataGpuFreeBytes?(): Promise<number | undefined>
   pullOllamaModel?(tag: string, onProgress: (progress: { receivedBytes: number; totalBytes?: number }) => void): Promise<void>
   deleteOllamaModel?(tag: string): Promise<void>
   freeMemoryBytes(): number
@@ -107,6 +110,10 @@ export interface LocalContextNegotiation {
 
 /** Lifecycle API for installing, starting, stopping, and configuring Phoenix Local. */
 export interface LocalModelRuntimeManager {
+  /** Internal only: access to the owned RustingStrata process. Never serialized. */
+  rustingStrataAuthorization?(baseUrl: string, modelId: string): string | undefined
+  /** Retain only timing from the exact owned gateway that finished a streamed turn. */
+  recordRustingGatewayTiming?(modelId: string, baseUrl: string, firstAnswerMs: number): void
   snapshot(): LocalModelRuntimeSnapshot
   /** Effective selected model metadata, pinned for the Host's selected model. */
   selectedModelMetadata?(): LocalModelCatalogEntry | undefined
@@ -189,6 +196,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private calibrationScanRunning = false
   private calibrationScanCursor = 0
   private disposed = false
+  private rustingServer: Awaited<ReturnType<typeof startInstalledRustingStrata>> | undefined
   private strataInstallPromise: Promise<void> | undefined
   private installJob: Promise<void> | undefined
   private backgroundOllamaInstall = false
@@ -266,6 +274,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
         ...(verifiedBootstrapBytes === undefined ? {} : { verifiedBootstrapBytes }),
         ...(probe?.status === 'passed' ? { minimumWorkingContext: probe.context } : {}) }
     }
+    if (model?.backend === 'rustingstrata') return applyLocalContextPreference(model, this.persistent.contextPreferences?.[model.id])
     if (model?.backend !== 'llama-server' || this.dependencies.resolveManagedContext === undefined) return model
     if (this.contextPlan?.modelId !== model.id) {
       const planned = this.dependencies.resolveManagedContext(model, this.dependencies.freeMemoryBytes())
@@ -663,6 +672,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
       const strataInstalledModelIds = synchronizeStrataCatalog(await listInstalledStrataModels())
       this.publish({ ...this.current, strataInstalledModelIds })
     }
+    if (this.dependencies.enableRustingStrata) {
+      const rustingStrataInstalledModelIds = synchronizeRustingStrataCatalog(await listRustingStrataModels(this.dependencies.paths))
+      this.publish({ ...this.current, rustingStrataInstalledModelIds })
+    }
     if (this.dependencies.listOllamaModels === undefined) return this.snapshot()
     if (this.ollamaCatalogInflight !== undefined) return this.ollamaCatalogInflight
     if (Date.now() - this.lastOllamaCatalogRead < 15_000) return this.snapshot()
@@ -690,6 +703,16 @@ class RuntimeManager implements LocalModelRuntimeManager {
   async refreshThinking(): Promise<LocalModelRuntimeSnapshot> {
     const selectedModelId = this.persistent.selectedModelId
     const model = getLocalModel(selectedModelId)
+    if (model?.backend === 'rustingstrata') {
+      const owned = this.rustingServer
+      if (this.current.phase !== 'running' || owned === undefined) return this.snapshot()
+      const live = await owned.readTelemetry()
+      if (this.persistent.selectedModelId === selectedModelId && this.rustingServer === owned && this.snapshot().phase === 'running') {
+        const { rustingStrataTelemetry: _old, ...rest } = this.current
+        this.publish({ ...rest, ...(live === undefined ? {} : { rustingStrataTelemetry: live }) })
+      }
+      return this.snapshot()
+    }
     if (model?.backend === 'strata') {
       const base = this.current.baseUrl
       const active = this.current.phase === 'running' && base !== undefined && await checkStrataHealth(base,model)
@@ -729,6 +752,27 @@ class RuntimeManager implements LocalModelRuntimeManager {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está ocupado.')
     }
     const model = getLocalModel(this.persistent.selectedModelId)
+    if (model?.id === modelId && model.backend === 'rustingstrata') {
+      if (!isLocalContextPreference(preference) || preference === 'auto'
+        || (typeof preference === 'number' && preference > model.contextWindow)) {
+        throw new LocalModelRuntimeFault('invalid-context', 'Contexto no admitido para este perfil RustingStrata.')
+      }
+      if (this.persistent.contextPreferences?.[modelId] === preference) return this.snapshot()
+      const settled = Promise.withResolvers<void>()
+      this.selectionDone = settled.promise
+      this.selectionInProgress = true
+      try {
+        if (this.rustingServer !== undefined) await this.stop()
+        await this.savePersistent({ ...this.persistent,
+          contextPreferences: { ...this.persistent.contextPreferences, [modelId]: preference } })
+        this.publish(this.current)
+        return this.snapshot()
+      } finally {
+        this.selectionInProgress = false
+        this.selectionDone = undefined
+        settled.resolve()
+      }
+    }
     if (model?.id !== modelId || model.backend !== 'ollama' || !isLocalContextPreference(preference)
       || (preference !== 'auto' && (model.nativeContextWindow === undefined
         || (typeof preference === 'number' && preference > model.nativeContextWindow)))) {
@@ -919,6 +963,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       ? registerOllamaCandidate(modelId.slice('ollama:'.length)) : undefined)
     if (model === undefined) throw new LocalModelRuntimeFault('unknown-model', `Modelo local desconocido: ${modelId}`)
     modelId = model.id
+    if (model.backend === 'rustingstrata') throw new LocalModelRuntimeFault('invalid-model', 'Selecciona el perfil experimental de RustingStrata para activarlo.')
     if (model.backend === 'strata') throw new LocalModelRuntimeFault('invalid-model','Selecciona la variante exacta de Strata.')
     if (model.backend === 'ollama') {
       if (this.current.phase === 'running') await this.stop()
@@ -1063,7 +1108,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     // Refresh even the pinned Ollama model before its first request so the
     // effective runtime window reflects the installed tag and host memory.
     const selected = getLocalModel(this.persistent.selectedModelId)
-    if (selected === undefined || selected.backend === 'ollama' || selected.backend === 'strata') await this.refreshCatalog()
+    if (selected === undefined || selected.backend === 'ollama' || selected.backend === 'strata' || selected.backend === 'rustingstrata') await this.refreshCatalog()
     // Production Ollama calibration belongs to the idle scheduler, not the
     // first visible request or explicit startup. Refresh measured metadata
     // instead of delaying startup with synthetic multi-allocation inference.
@@ -1074,17 +1119,24 @@ class RuntimeManager implements LocalModelRuntimeManager {
       } else await this.refreshContextCalibration()
     }
     if (this.current.phase === 'running' && (this.server !== undefined || getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama')) {
-      if (selected?.backend !== 'strata') return this.snapshot()
-      if (this.current.baseUrl && this.runningProfileHash === selected.profileHash
-        && await checkStrataHealth(this.current.baseUrl, selected)) return this.snapshot()
-      // The proxy already holds a lease. Never stop a possibly busy server
-      // or replay a request. Only a confirmed dead owner can be discarded.
-      if (this.server?.releaseIfExited?.()) {
-        this.server = undefined
+      if (selected?.backend === 'rustingstrata') {
+        if (!this.rustingServer?.releaseIfExited()) return this.snapshot()
+        this.server = this.rustingServer = undefined
         const { pid: _pid, port: _port, baseUrl: _url, ...rest } = this.current
-        this.publish({ ...rest, phase: 'ready', strataActive: false })
+        this.publish({ ...rest, phase: 'ready' })
       } else {
-        await this.stop()
+        if (selected?.backend !== 'strata') return this.snapshot()
+        if (this.current.baseUrl && this.runningProfileHash === selected.profileHash
+          && await checkStrataHealth(this.current.baseUrl, selected)) return this.snapshot()
+        // The proxy already holds a lease. Never stop a possibly busy server
+        // or replay a request. Only a confirmed dead owner can be discarded.
+        if (this.server?.releaseIfExited?.()) {
+          this.server = undefined
+          const { pid: _pid, port: _port, baseUrl: _url, ...rest } = this.current
+          this.publish({ ...rest, phase: 'ready', strataActive: false })
+        } else {
+          await this.stop()
+        }
       }
     }
     if (this.persistent.mode === 'off') {
@@ -1125,6 +1177,24 @@ class RuntimeManager implements LocalModelRuntimeManager {
         return this.snapshot()
       } catch (error) {
         const e = fault(error,'strata-start-failed','Strata no pudo iniciar el modelo exacto; revisa su compatibilidad y diagnóstico.')
+        this.publishError(e)
+        throw e
+      }
+    }
+    if (model.backend === 'rustingstrata') {
+      this.publishPhase('starting')
+      try {
+        const port = await this.dependencies.allocatePort()
+        const started = await startInstalledRustingStrata(model, this.dependencies.paths, port,
+          this.dependencies.freeMemoryBytes(), await this.dependencies.rustingStrataGpuFreeBytes?.(),
+          async () => ({ ram: this.dependencies.freeMemoryBytes(), vram: await this.dependencies.rustingStrataGpuFreeBytes?.() }))
+        this.server = this.rustingServer = started
+        const { rustingGatewayFirstAnswerMs: _previousTiming, rustingStrataTelemetry: _previousRates, ...fresh } = this.current
+        this.publish({ ...fresh, phase: 'running', port, baseUrl: started.baseUrl,
+          ...(started.pid === undefined ? {} : { pid: started.pid }) })
+        return this.snapshot()
+      } catch (error) {
+        const e = fault(error, 'rustingstrata-start-failed', 'RustingStrata no pudo iniciar el perfil experimental en la GPU.')
         this.publishError(e)
         throw e
       }
@@ -1314,8 +1384,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (this.current.phase === 'running' && this.current.baseUrl !== undefined
       && (this.server !== undefined || getLocalModel(this.persistent.selectedModelId)?.backend === 'ollama')) {
       const selected = getLocalModel(this.persistent.selectedModelId)
-      if (selected?.backend !== 'strata' || (this.runningProfileHash === selected.profileHash && await checkStrataHealth(this.current.baseUrl, selected))) return this.current.baseUrl
-      this.publish({ ...this.current,strataActive:false })
+      if (selected?.backend === 'rustingstrata') {
+        if (!this.rustingServer?.releaseIfExited()) return this.current.baseUrl
+        this.server = this.rustingServer = undefined
+        const { pid: _pid, port: _port, baseUrl: _url, ...rest } = this.current
+        this.publish({ ...rest, phase: 'ready' })
+      } else {
+        if (selected?.backend !== 'strata' || (this.runningProfileHash === selected.profileHash && await checkStrataHealth(this.current.baseUrl, selected))) return this.current.baseUrl
+        this.publish({ ...this.current,strataActive:false })
+      }
     }
     if (this.ensureRunningPromise !== undefined) return this.ensureRunningPromise
 
@@ -1337,24 +1414,44 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
   }
 
+  /** Bind the process credential to this exact selected model and owned endpoint. */
+  rustingStrataAuthorization(baseUrl: string, modelId: string): string | undefined {
+    const owned = this.rustingServer
+    if (owned === undefined || this.server !== owned || owned.baseUrl !== baseUrl
+      || this.current.phase !== 'running' || this.persistent.selectedModelId !== modelId) return undefined
+    return 'Bearer ' + owned.apiKey
+  }
+
+  /** Record PHOENIX proxy latency, not desktop paint or engine-only decode.
+   * @param modelId - Model pinned for the completed inference lease.
+   * @param baseUrl - Endpoint used for the response.
+   * @param firstAnswerMs - Milliseconds from request admission entry to the first visible SSE answer.
+   */
+  recordRustingGatewayTiming(modelId: string, baseUrl: string, firstAnswerMs: number): void {
+    if (this.rustingStrataAuthorization(baseUrl, modelId) === undefined
+      || !Number.isSafeInteger(firstAnswerMs) || firstAnswerMs < 0) return
+    this.publish({ ...this.current, rustingGatewayFirstAnswerMs: firstAnswerMs })
+  }
+
   async stop(): Promise<LocalModelRuntimeSnapshot> {
     this.contextCalibrationController?.abort()
+    if (this.rustingServer && this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy', 'RustingStrata está respondiendo; no se detuvo el motor.')
     if (getLocalModel(this.persistent.selectedModelId)?.backend === 'strata' && this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy','Strata está respondiendo; no se detuvo el motor.')
     const handle = this.server
     if (handle === undefined) {
       // Ollama is an external user-owned service: disconnect without killing it.
       const phase = this.persistent.installedModelIds.includes(this.persistent.selectedModelId) ? 'ready' : 'not-installed'
       const { pid: _pid, port: _port, baseUrl: _baseUrl, error: _error, progress: _progress, ...rest } = this.current
-      const { strataActive:_active,...stopped } = rest
+      const { strataActive: _active, rustingStrataTelemetry: _telemetry, rustingGatewayFirstAnswerMs: _timing, ...stopped } = rest
       this.publish({ ...stopped, phase })
       return this.snapshot()
     }
-    const strata = getLocalModel(this.persistent.selectedModelId)?.backend === 'strata'
+    const strata = this.rustingServer !== undefined || getLocalModel(this.persistent.selectedModelId)?.backend === 'strata'
     this.publishPhase('stopping')
     if (!strata) this.server = undefined
     try {
       await handle.stop()
-      this.server = undefined
+      this.server = this.rustingServer = undefined
       // Replan at the next cold start, never resize a live prepared call.
       this.contextPlan = undefined
     } catch (error) {
@@ -1364,7 +1461,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       if (!strata || this.server === undefined) {
         const phase = this.persistent.installedModelIds.includes(this.persistent.selectedModelId) ? 'ready' : 'not-installed'
         const { pid: _pid, port: _port, baseUrl: _baseUrl, error: _error, progress: _progress, ...rest } = this.current
-        const { strataActive:_active,...stopped } = rest
+        const { strataActive: _active, rustingStrataTelemetry: _telemetry, rustingGatewayFirstAnswerMs: _timing, ...stopped } = rest
         this.publish({ ...stopped, phase })
       }
     }
@@ -1556,6 +1653,13 @@ class RuntimeManager implements LocalModelRuntimeManager {
     const model = getLocalModel(modelId)
     if (model === undefined) throw new LocalModelRuntimeFault('unknown-model', `Modelo local desconocido: ${modelId}`)
     let installedModelIds = this.persistent.installedModelIds
+    if (model.backend === 'rustingstrata') {
+      await this.refreshCatalog()
+      if (!this.current.rustingStrataInstalledModelIds?.includes(modelId)) {
+        throw new LocalModelRuntimeFault('model-not-installed', 'RustingStrata no confirmó los archivos compartidos de este perfil.')
+      }
+      installedModelIds = [...new Set([...installedModelIds, modelId])]
+    }
     if (installedOnly) {
       if (this.persistent.mode === 'off') throw new LocalModelRuntimeFault('local-model-disabled', 'Phoenix Local está apagado en Settings.')
       if (this.current.phase === 'installing' || this.current.phase === 'starting' || this.current.phase === 'stopping') {
@@ -1578,15 +1682,30 @@ class RuntimeManager implements LocalModelRuntimeManager {
       }
     }
     if (this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy','El modelo local está respondiendo.')
+    const previousSelection = this.persistent
     if (this.current.phase === 'running' || this.server !== undefined) await this.stop()
     await this.savePersistent({ ...this.persistent, selectedModelId: modelId, installedModelIds, thinking: null })
     const phase = this.persistent.installedModelIds.includes(modelId) ? 'ready' : 'not-installed'
-    // exactOptionalPropertyTypes: removing an optional capability is not the
-    // same as assigning undefined to its property.
-    const { thinkingCapabilities: _oldCapabilities, strataActive:_oldStrata, ...withoutCapabilities } = this.current
+    // Remove stale metadata from the old engine.
+    const { thinkingCapabilities: _oldCapabilities, strataActive: _oldStrata, error: _oldError,
+      rustingStrataTelemetry: _oldTelemetry, rustingGatewayFirstAnswerMs: _oldTiming, ...withoutCapabilities } = this.current
     this.publish({ ...withoutCapabilities, phase })
     await this.refreshThinking()
-    if ((this.persistent.mode === 'always-on' || (model.backend === 'strata' && installedOnly)) && phase === 'ready') { await this.ensureRunning(); return this.snapshot() }
+    const interactiveEngine = model.backend === 'strata' || model.backend === 'rustingstrata'
+    if (phase === 'ready' && (this.persistent.mode === 'always-on' || interactiveEngine && installedOnly)) {
+      try {
+        await this.ensureRunning()
+      } catch (error) {
+        if (model.backend === 'rustingstrata' && previousSelection.selectedModelId !== modelId && this.server === undefined) {
+          // Restore the previous choice, not the failed request. No turn is replayed or rerouted.
+          await this.savePersistent(previousSelection)
+          const { error: _candidateError, ...restored } = this.current
+          this.publish({ ...restored,
+            phase: previousSelection.installedModelIds.includes(previousSelection.selectedModelId) ? 'ready' : 'not-installed' })
+        }
+        throw error
+      }
+    }
     return this.snapshot()
   }
 
