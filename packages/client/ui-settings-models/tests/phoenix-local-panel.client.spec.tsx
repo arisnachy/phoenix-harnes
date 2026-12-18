@@ -74,6 +74,23 @@ function client(initial = snapshot()): PhoenixLocalModelClient & { calls: Record
 }
 
 describe('PhoenixLocalPanel', () => {
+  it('lets a discovered RustingStrata model be unlinked without selecting or deleting it', async () => {
+    const id = 'rustingstrata:gguf-example'
+    const base = snapshot()
+    const local = client(snapshot({ phase: 'ready', rustingStrataInstalledModelIds: [id],
+      catalog: [...base.catalog, { ...base.catalog[0]!, id, backend: 'rustingstrata', displayName: 'Shared GGUF' }],
+    }))
+    render(<PhoenixLocalPanel client={local} t={t} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Unlink Shared GGUF' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Shared GGUF' })
+    expect(dialog.textContent).toContain('No model files will be deleted.')
+    expect(local.calls['uninstall']).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }))
+    await waitFor(() => { expect(local.calls['uninstall']).toHaveBeenCalledWith(id) })
+    expect(local.calls['setDefaultModel']).not.toHaveBeenCalled()
+  })
+
+
   it('shows RustingStrata runtime readings without inventing missing telemetry', async () => {
     const id = 'rustingstrata:qwen'
     const local = client(snapshot({

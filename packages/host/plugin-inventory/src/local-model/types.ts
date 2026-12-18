@@ -136,6 +136,7 @@ export interface LocalModelPersistentState {
   mode: LocalModelMode
   selectedModelId: string
   installedModelIds: string[]
+  rustingStrataExcludedIds?: string[]
   /** User choice; existing Qwen installations keep their previous off default. */
   thinking?: LocalThinking
   /** Persist explicit context choices by stable model id. */

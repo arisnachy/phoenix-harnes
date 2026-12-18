@@ -359,7 +359,7 @@ async function forward(
       jsonResponse(response, 200, {
         selectedModelId: selected.id,
         ...((selected.backend === 'ollama' && selected.capabilities?.includes('vision'))
-          || (selected.backend === 'rustingstrata' && selected.vision === true) ? { supportsImages: true } : {}),
+          || ((selected.backend === 'strata' || selected.backend === 'rustingstrata') && selected.vision === true) ? { supportsImages: true } : {}),
         inferenceAdmission: queue.snapshot(),
         ...(selected.backend === 'ollama' ? { runnerGuardian: 'windows-runner-reset-v2',
           devicePolicy: ollamaHardwareOptions().num_gpu === 0 ? 'cpu-only' : 'backend-auto' } : {}),

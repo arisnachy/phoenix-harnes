@@ -1,5 +1,13 @@
 /** Dedicated copy for Phoenix Local inside Settings → Models. */
 export const localEn = {
+  localMediaTitle: 'Local video and images',
+  localMediaReady: 'MiniMax H3 and Qwen-Image files are available.',
+  localMediaRunning: 'Installing missing files. Verified files are reused.',
+  localMediaError: 'Installation did not finish. You can resume the download.',
+  localMediaMissing: 'Install the files for local video on demand.',
+  localMediaSize: 'Maximum download for a clean installation:',
+  localMediaAccept: 'I accept the model terms and confirm this deployment is authorized.',
+  localMediaInstall: 'Install missing files',
   hardwareAccelerators: 'Accelerators and device policy',
   hardwareGpuPolicy: 'Ollama Guardian policy',
   hardwareCpuOnly: 'CPU only',
@@ -161,6 +169,9 @@ export const localEn = {
   connectOllama: 'Connect installed Ollama model',
   disconnectOllama: 'Disconnect Ollama',
   disconnectOllamaQuestion: 'Disconnect this model from Phoenix? Its Ollama installation will be kept.',
+  rustingUnlinkModel: 'Unlink {model}',
+  rustingUnlink: 'Unlink',
+  rustingUnlinkQuestion: 'Unlink this RustingStrata model from PHOENIX? No model files will be deleted.',
   ollamaExisting: 'Already downloaded in Ollama',
   ollamaLiteMode: 'The allocated context is smaller than the model’s native maximum. Long agent tasks need a smaller request or a larger/cloud model.',
   thinking: 'Model reasoning',
@@ -267,6 +278,14 @@ export type PhoenixLocalKey = keyof typeof localEn
 
 /** Spanish copy for Phoenix Local settings. */
 export const localEs: { [Key in PhoenixLocalKey]: string } = {
+  localMediaTitle: 'Video e imágenes locales',
+  localMediaReady: 'Los archivos de MiniMax H3 y Qwen-Image están disponibles.',
+  localMediaRunning: 'Instalando solo los archivos que faltan.',
+  localMediaError: 'La instalación no terminó. Puedes reanudar la descarga.',
+  localMediaMissing: 'Instala los archivos cuando necesites video local.',
+  localMediaSize: 'Descarga máxima en una instalación limpia:',
+  localMediaAccept: 'Acepto las licencias de los modelos y confirmo que este despliegue está autorizado.',
+  localMediaInstall: 'Instalar archivos que faltan',
   hardwareAccelerators: 'Aceleradores y política de dispositivos',
   hardwareGpuPolicy: 'Política Guardian de Ollama',
   hardwareCpuOnly: 'Solo CPU',
@@ -428,6 +447,9 @@ export const localEs: { [Key in PhoenixLocalKey]: string } = {
   connectOllama: 'Conectar modelo de Ollama instalado',
   disconnectOllama: 'Desvincular Ollama',
   disconnectOllamaQuestion: '¿Desvincular el modelo de PHOENIX? Se conservará en Ollama.',
+  rustingUnlinkModel: 'Desvincular {model}',
+  rustingUnlink: 'Desvincular',
+  rustingUnlinkQuestion: '¿Desvincular este modelo de RustingStrata en PHOENIX? No se borrarán los archivos del modelo.',
   ollamaExisting: 'Ya descargado en Ollama',
   ollamaLiteMode: 'El contexto reservado es menor que el máximo nativo del modelo. Las tareas grandes necesitan menos datos o un modelo de mayor contexto.',
   thinking: 'Razonamiento del modelo',
@@ -531,6 +553,14 @@ export const localEs: { [Key in PhoenixLocalKey]: string } = {
 
 /** Simplified Chinese copy for Phoenix Local settings. */
 export const localZh: { [Key in PhoenixLocalKey]: string } = {
+  localMediaTitle: '本地视频和图像',
+  localMediaReady: 'MiniMax H3 和 Qwen-Image 文件可用。',
+  localMediaRunning: '正在安装缺少的文件。',
+  localMediaError: '安装未完成，可以继续下载。',
+  localMediaMissing: '按需安装本地视频文件。',
+  localMediaSize: '全新安装的最大下载量：',
+  localMediaAccept: '我接受模型许可，并确认此部署已获授权。',
+  localMediaInstall: '安装缺少的文件',
   hardwareAccelerators: '加速器与设备策略',
   hardwareGpuPolicy: 'Ollama Guardian 策略',
   hardwareCpuOnly: '仅 CPU',
@@ -692,6 +722,9 @@ export const localZh: { [Key in PhoenixLocalKey]: string } = {
   connectOllama: '连接已安装的 Ollama 模型',
   disconnectOllama: '断开 Ollama 连接',
   disconnectOllamaQuestion: '从 Phoenix 断开此模型？Ollama 中的模型不会删除。',
+  rustingUnlinkModel: '解除关联 {model}',
+  rustingUnlink: '解除关联',
+  rustingUnlinkQuestion: '从 PHOENIX 解除此 RustingStrata 模型的关联？不会删除模型文件。',
   ollamaExisting: '已在 Ollama 中下载',
   ollamaLiteMode: '已分配上下文小于模型原生上限。大型任务需要减少输入或改用更大上下文的模型。',
   thinking: '模型推理',

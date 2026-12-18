@@ -76,7 +76,7 @@ function hasFocusedPublicNavigation(assembly: PromptAssembly): boolean {
  * @param assembly - Current authorized assembly, without a local-only cognitive projection.
  * @returns Complete rendered text in cache-friendly local order.
  */
-export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
+export function renderResidentLocalPrompt(assembly: PromptAssembly, localePreference?: unknown): string {
   const capabilities = new Set(LOCAL_DYNAMIC_GUIDANCE)
   // Task directives, live environment identifiers and discovered schemas
   // belong after long-lived capability guidance. Re-render them every time;
@@ -113,8 +113,16 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
   // The managed checkout includes the update SHA. Keep that path after
   // the shared tool guidance so upgrades do not invalidate the entire tail.
   const checkout = environment.filter(section => section.name === 'harness:source')
+  const spanish = language?.startsWith('Team conversational language: Spanish (es).') === true
+    || (language?.startsWith('Team conversational language: English (en).') !== true && localePreference === 'es')
+  const fallback = language?.startsWith('Team conversational language: Spanish (es).') === true
+    || language?.startsWith('Team conversational language: English (en).') === true ? undefined : localePreference
+  const languageBoundary = spanish
+    ? '\n\nEscribe en español todos los avances, diagnósticos y bloqueos visibles, además de la respuesta final. Si una herramienta devuelve inglés, explica su resultado en español; conserva los identificadores, los comandos y los errores citados literalmente. Cambia de idioma solo si la persona lo pide.'
+    : fallback === 'zh' ? '\n\nUse Chinese for user-facing replies and progress unless the user asks otherwise.'
+      : fallback === 'en' ? '\n\nUse the configured language, English, for replies and progress unless the user asks otherwise.' : ''
   return LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({ ...assembly,
-    sections: [...identity, ...stable, ...tail, ...environment.filter(section => section.name !== 'harness:source'), ...checkout] }) + addresses.map(address => '\n\n' + address).join('')
+    sections: [...identity, ...stable, ...tail, ...environment.filter(section => section.name !== 'harness:source'), ...checkout] }) + addresses.map(address => '\n\n' + address).join('') + languageBoundary
 }
 
 /**
@@ -430,11 +438,9 @@ export class ReactLoopAgent implements Agent {
 
   /** Shared native local prompt presentation for ordinary calls and prefix evaluation. */
   private residentLocalSystem(assembly: PromptAssembly, tools: PromptAssembly['tools']): string {
-    let system = renderResidentLocalPrompt(assembly)
     const locale = this.loopCtx.get('settings')?.get(settingsNamespace('locale'))
     const preference = typeof locale === 'object' && locale !== null && 'preference' in locale ? locale.preference : undefined
-    const language = preference === 'es' ? 'Spanish (Español)' : preference === 'en' ? 'English' : preference === 'zh' ? 'Chinese (中文)' : undefined
-    if (language !== undefined) system += '\n\nUse the configured language, ' + language + ', for user-facing replies, brief progress summaries and explanations unless explicitly requested otherwise. Preserve tool identifiers, original source quotations, arguments and URLs.'
+    let system = renderResidentLocalPrompt(assembly, preference)
     system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
     if (tools.some(tool => tool.name === 'tool_search')) {
       system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
@@ -644,7 +650,10 @@ export class ReactLoopAgent implements Agent {
       // of oversized Phoenix Local context. Never consume an injected step
       // or a context-dependent/attachment-bearing user request here.
       const imagePrompt = this.inbox.nextStep.length === 0
-        ? localImageDirectPrompt(this.inbox.nextTurn[0])
+        ? localImageDirectPrompt(this.inbox.nextTurn[0],
+          ((this.loopCtx.get as (name: string) => unknown)('pluginInventory') as {
+            qwenImagePreferred?: () => boolean
+          } | undefined)?.qwenImagePreferred?.() === true)
         : undefined
       if (imagePrompt !== undefined) {
         const [user] = this.inbox.claim('next-turn', turn)

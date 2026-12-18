@@ -1,0 +1,13 @@
+import { describe,expect,it } from 'vitest'
+import { parseVideoBrief, isVideoMp4 } from '../src/video-generation.ts'
+describe('local H3 video contract',()=>{
+  it('requires a storyboard and Spanish production prompt without arbitrary paths',()=>{
+    expect(parseVideoBrief({ imagePrompt:'Personaje original',videoPrompt:'Dice hola' })).toEqual({ imagePrompt:'Personaje original',videoPrompt:'Dice hola' })
+    expect(()=>parseVideoBrief({ imagePrompt:'Personaje',videoPrompt:'Hola',path:'C:/private' })).toThrow()
+    expect(()=>parseVideoBrief({ imagePrompt:' ',videoPrompt:'Hola' })).toThrow()
+  })
+  it('rejects empty and mislabeled artifacts',()=>{
+    expect(isVideoMp4(Buffer.from('not-an-mp4'))).toBe(false)
+    expect(isVideoMp4(Buffer.from([0,0,0,12,102,116,121,112,105,115,111,109]))).toBe(true)
+  })
+})

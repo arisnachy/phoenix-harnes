@@ -12,6 +12,18 @@ describe('Phoenix Local paths', () => {
 })
 
 describe('Phoenix Local state', () => {
+  it('preserves valid RustingStrata exclusions across a save and load', async () => {
+    let data = ''
+    const store = createLocalModelStateStore({ statePath: '/phoenix/state.json',
+      readFile: vi.fn(async () => data),
+      writeFile: vi.fn(async (_path: string, value: string) => { data = value }),
+      rename: vi.fn(), mkdir: vi.fn(),
+    })
+    await store.save({ mode: 'on-demand', selectedModelId: 'other', installedModelIds: [],
+      rustingStrataExcludedIds: ['rustingstrata:gguf-shared', 'rustingstrata:gguf-shared', 'strata:other'] })
+    expect((await store.load()).rustingStrataExcludedIds).toEqual(['rustingstrata:gguf-shared'])
+  })
+
   it('restores valid model context choices and ignores malformed values', async () => {
     const store = createLocalModelStateStore({ statePath: '/phoenix/state.json',
       readFile: vi.fn().mockResolvedValue(JSON.stringify({ contextPreferences: { first: 'max', second: 8192, third: 'auto', bad: -1, other: {} } })),

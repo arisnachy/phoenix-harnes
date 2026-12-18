@@ -1331,6 +1331,14 @@ describe('local capability prompt hydration', () => {
     expect(prompt).toContain('Social voice\n\nShared transcript policy\n\n' + language)
   })
 
+  it('keeps Spanish visible updates after English tool results even if the UI preference is English', () => {
+    const prompt = renderResidentLocalPrompt({ sections: [
+      { name: 'team:language-lock', text: 'Team conversational language: Spanish (es). Current language.' },
+    ], contexts: [], variables: {}, tools: [] }, 'en')
+    expect(prompt).toContain('avances, diagnósticos y bloqueos')
+    expect(prompt).not.toContain('Use the configured language, English')
+  })
+
   it('moves only the current team address behind the complete social voice', () => {
     const render = (id: string) => renderResidentLocalPrompt({ sections: [
       { name: 'team:policy', text: 'Your Team role is lead; your Team name is lead; Team id is ' + id + '.\nYour social voice: warm' },

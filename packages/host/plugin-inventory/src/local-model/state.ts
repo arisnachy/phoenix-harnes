@@ -68,7 +68,12 @@ function normalizeState(value: unknown, migrateLegacyDefault = false): LocalMode
   const contextCalibrations = typeof rawCalibrations === 'object' && rawCalibrations !== null && !Array.isArray(rawCalibrations)
     ? Object.fromEntries(Object.entries(rawCalibrations)
       .filter(([id, profile]) => id.length > 0 && id.length <= 512 && isContextCalibration(profile)).slice(0, 128)) : {}
+  const rawExcluded = record['rustingStrataExcludedIds']
+  const rustingStrataExcludedIds = Array.isArray(rawExcluded)
+    ? [...new Set(rawExcluded.filter((id): id is string => typeof id === 'string' && /^rustingstrata:[a-z0-9][a-z0-9._-]{0,159}$/u.test(id)))]
+    : []
   return { mode, selectedModelId, installedModelIds, thinking,
+    ...(rustingStrataExcludedIds.length === 0 ? {} : { rustingStrataExcludedIds }),
     ...(Object.keys(contextPreferences).length === 0 ? {} : { contextPreferences }),
     ...(Object.keys(contextCalibrations).length === 0 ? {} : { contextCalibrations }) }
 }

@@ -1,6 +1,8 @@
+import { runGpuTurn } from './image-gpu-turn.js'
 import { prismFiles, prismModel } from './prism-runtime.ts'
 import path from 'node:path'
 import { listRustingStrataModels, startInstalledRustingStrata } from './rustingstrata-runtime.js'
+
 import { synchronizeRustingStrataCatalog, synchronizeStrataCatalog } from './catalog.js'
 import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact } from './strata-runtime.ts'
 import { managedRequiredMemory } from './context-plan.js'
@@ -9,7 +11,7 @@ import { admitCalibratedContext, isContextCalibration, needsContextCalibration }
 import { attemptedToolCalibration, isToolCalibration } from './tool-calibration.js'
 import { availableParallelism } from 'node:os'
 import { canRetryColdMemory } from './resource-plan.js'
-import { comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, validOllamaTag, type OllamaDiscoveredModel } from './catalog.js'
+import { DEFAULT_LOCAL_MODEL_ID, comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, validOllamaTag, type OllamaDiscoveredModel } from './catalog.js'
 import {
   LocalModelRuntimeFault,
   type ArtifactDownloadRequest,
@@ -110,6 +112,7 @@ export interface LocalContextNegotiation {
 
 /** Lifecycle API for installing, starting, stopping, and configuring Phoenix Local. */
 export interface LocalModelRuntimeManager {
+  withImageGpuTurn?<T>(render: () => Promise<T>, signal: AbortSignal): Promise<T>
   /** Internal only: access to the owned RustingStrata process. Never serialized. */
   rustingStrataAuthorization?(baseUrl: string, modelId: string): string | undefined
   /** Retain only timing from the exact owned gateway that finished a streamed turn. */
@@ -185,6 +188,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private ensureRunningPromise: Promise<string> | undefined
   private startJob: Promise<LocalModelRuntimeSnapshot> | undefined
   private inferenceCount = 0
+  private imageGpuTurn = false
   private lastInteractiveOllamaUseAt: number | undefined
   private readonly requestedContextByModel = new Map<string, number>()
   private readonly coldMemoryFailures = new Map<string, { freeBytes: number; atMs: number }>()
@@ -668,14 +672,29 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   /** Rate-limited live inventory: avoid flooding the daemon during a model pull. */
   async refreshCatalog(): Promise<LocalModelRuntimeSnapshot> {
+    const tasks: Promise<void>[] = []
     if (this.dependencies.enableStrata) {
-      const strataInstalledModelIds = synchronizeStrataCatalog(await listInstalledStrataModels())
-      this.publish({ ...this.current, strataInstalledModelIds })
+      tasks.push((async () => {
+        try {
+          const strataInstalledModelIds = synchronizeStrataCatalog(await listInstalledStrataModels())
+          this.publish({ ...this.current, strataInstalledModelIds })
+        } catch { /* Discovery failure leaves the previous catalog intact. */ }
+      })())
     }
     if (this.dependencies.enableRustingStrata) {
-      const rustingStrataInstalledModelIds = synchronizeRustingStrataCatalog(await listRustingStrataModels(this.dependencies.paths))
-      this.publish({ ...this.current, rustingStrataInstalledModelIds })
+      tasks.push((async () => {
+        try {
+          const discovered = await listRustingStrataModels(this.dependencies.paths)
+          const rustingStrataInstalledModelIds = synchronizeRustingStrataCatalog(
+            discovered.filter(model => !this.persistent.rustingStrataExcludedIds?.includes(model.id)))
+          const phase = this.current.phase === 'not-installed' && rustingStrataInstalledModelIds.includes(this.current.selectedModelId)
+            ? 'ready'
+            : this.current.phase
+          this.publish({ ...this.current, rustingStrataInstalledModelIds, phase })
+        } catch { /* Discovery failure leaves the previous catalog intact. */ }
+      })())
     }
+    await Promise.allSettled(tasks)
     if (this.dependencies.listOllamaModels === undefined) return this.snapshot()
     if (this.ollamaCatalogInflight !== undefined) return this.ollamaCatalogInflight
     if (Date.now() - this.lastOllamaCatalogRead < 15_000) return this.snapshot()
@@ -1090,6 +1109,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   start(): Promise<LocalModelRuntimeSnapshot> {
+    if (this.imageGpuTurn) return Promise.reject(new LocalModelRuntimeFault('local-model-busy', 'FLUX está usando la GPU.'))
     if (this.startJob !== undefined) return this.startJob
     const job = this.startInternal().catch((error: unknown) => {
       if (this.current.phase === 'starting') {
@@ -1144,7 +1164,14 @@ class RuntimeManager implements LocalModelRuntimeManager {
     }
     const model = this.selectedModelMetadata()
     if (model === undefined) throw new LocalModelRuntimeFault('unknown-model', 'El modelo local seleccionado ya no existe en el catálogo.')
-    if (!this.persistent.installedModelIds.includes(model.id)) {
+    const installed = model.backend === 'rustingstrata'
+      ? Boolean(this.current.rustingStrataInstalledModelIds?.includes(model.id))
+      : model.backend === 'strata'
+        ? Boolean(this.current.strataInstalledModelIds?.includes(model.id)) || this.persistent.installedModelIds.includes(model.id)
+        : model.backend === 'ollama'
+          ? Boolean(this.current.ollamaInstalledModelIds?.includes(model.id)) || this.persistent.installedModelIds.includes(model.id)
+          : this.persistent.installedModelIds.includes(model.id)
+    if (!installed) {
       throw new LocalModelRuntimeFault('model-not-installed', 'Phoenix Local no está instalado. Instálalo desde Settings → Models.')
     }
     if (model.backend === 'ollama') {
@@ -1184,6 +1211,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
     if (model.backend === 'rustingstrata') {
       this.publishPhase('starting')
       try {
+        if (this.server) {
+          await this.server.stop().catch(() => undefined)
+          this.server = undefined
+        }
         const port = await this.dependencies.allocatePort()
         const started = await startInstalledRustingStrata(model, this.dependencies.paths, port,
           this.dependencies.freeMemoryBytes(), await this.dependencies.rustingStrataGpuFreeBytes?.(),
@@ -1373,7 +1404,32 @@ class RuntimeManager implements LocalModelRuntimeManager {
     throw runtimeError
   }
 
+  /** Reserve the selected Strata runtime for a local image turn without changing its profile. */
+  async withImageGpuTurn<T>(render: () => Promise<T>, signal: AbortSignal): Promise<T> {
+    const selected = this.persistent.selectedModelId
+    if (getLocalModel(selected)?.backend !== 'strata') throw new Error('FLUX GPU por turnos requiere Strata administrado.')
+    if (this.imageGpuTurn || this.disposed || this.inferenceCount > 0 || this.selectionInProgress
+      || this.startJob || this.ensureRunningPromise || this.contextCalibrationController || this.removalInProgress
+      || this.installJob || this.strataInstallPromise || this.current.phase !== 'running' || this.server === undefined) {
+      throw new Error('Strata está ocupado o todavía no está listo para ceder la GPU.')
+    }
+    this.imageGpuTurn = true
+    try {
+      return await runGpuTurn({
+        stop: () => this.stop(),
+        resume: async () => {
+          if (this.disposed || this.persistent.selectedModelId !== selected) return
+          // startInternal is owned by this reservation; public starts remain fenced.
+          await this.startInternal()
+        },
+      }, render, signal)
+    } finally {
+      this.imageGpuTurn = false
+    }
+  }
+
   async ensureRunning(): Promise<string> {
+    if (this.imageGpuTurn) throw new LocalModelRuntimeFault('local-model-busy', 'FLUX está usando la GPU; el chat retomará cuando termine.')
     if (this.selectedRemoval || (this.installJob !== undefined && !this.backgroundOllamaInstall
       && this.current.phase !== 'ready' && this.current.phase !== 'running')) {
       throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
@@ -1510,6 +1566,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   acquireInference(modelId: string): () => void {
+    if (this.imageGpuTurn) throw new LocalModelRuntimeFault('local-model-busy', 'FLUX está usando la GPU.')
     if (this.selectionInProgress || this.contextCalibrationController !== undefined
       || (this.installJob !== undefined && !this.backgroundOllamaInstall)
       || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
@@ -1528,6 +1585,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   private assertNoRemoval(ownsSelection = false): void {
+    if (this.imageGpuTurn) throw new LocalModelRuntimeFault('local-model-busy', 'FLUX está usando la GPU.')
     if (this.selectionInProgress && !ownsSelection) {
       throw new LocalModelRuntimeFault('local-model-busy', 'Se está seleccionando otro modelo local.')
     }
@@ -1584,8 +1642,18 @@ class RuntimeManager implements LocalModelRuntimeManager {
           && comparableOllamaTag(entry.ollamaModel) === comparableOllamaTag(model.ollamaModel))
       })
       const nextId = removesSelected ? installedModelIds.find(id => getLocalModel(id) !== undefined) : undefined
+      const unlinksRusting = model.backend === 'rustingstrata'
+      const fallback = unlinksRusting && removesSelected ? nextId ?? DEFAULT_LOCAL_MODEL_ID : nextId
       await this.savePersistent({ ...this.persistent, installedModelIds,
-        ...(nextId === undefined ? {} : { selectedModelId: nextId, thinking: null }) })
+        ...(unlinksRusting ? {
+          rustingStrataExcludedIds: [...new Set([...(this.persistent.rustingStrataExcludedIds ?? []), modelId])],
+        } : {}),
+        ...(fallback === undefined ? {} : { selectedModelId: fallback, thinking: null }) })
+      if (unlinksRusting) {
+        const rustingStrataInstalledModelIds = synchronizeRustingStrataCatalog(getLocalModelCatalog()
+          .filter(entry => entry.backend === 'rustingstrata' && !this.persistent.rustingStrataExcludedIds?.includes(entry.id)))
+        this.current = { ...this.current, rustingStrataInstalledModelIds }
+      }
       if (physicalOllama) {
         forgetOllamaCandidate(modelId)
         this.lastOllamaCatalogRead = 0
@@ -1726,6 +1794,18 @@ class RuntimeManager implements LocalModelRuntimeManager {
 export async function createLocalModelRuntimeManager(
   dependencies: LocalModelRuntimeManagerDependencies,
 ): Promise<LocalModelRuntimeManager> {
-  const persistent = await dependencies.stateStore.load()
-  return new RuntimeManager(dependencies, persistent)
+  let persistent: LocalModelPersistentState
+  try {
+    persistent = await dependencies.stateStore.load()
+  } catch (error) {
+    throw error
+  }
+  const manager = new RuntimeManager(dependencies, persistent)
+  await manager.refreshCatalog()
+  if (persistent.mode === 'always-on' && manager.snapshot().phase === 'ready') {
+    setImmediate(() => {
+      void manager.ensureRunning().catch(() => {})
+    })
+  }
+  return manager
 }

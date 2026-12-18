@@ -874,3 +874,9 @@ export interface HardwareInventorySnapshot {
   readonly fixedDiskBytes: number | null
   readonly freeDiskBytes: number | null
 }
+
+/** Public status of the optional Windows media installation. */
+export interface LocalMediaJobState {
+  phase: 'unavailable' | 'missing' | 'running' | 'ready' | 'error'
+  downloadBytes: number
+}

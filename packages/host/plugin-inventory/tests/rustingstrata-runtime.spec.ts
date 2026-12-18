@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { admitRustingStrataMemory, parseRustingStrataTelemetry, RUSTINGSTRATA_RTX3060_BASELINE, RUSTINGSTRATA_START_TIMEOUT_MS, rustingStrataLaunchArgs } from '../src/local-model/rustingstrata-runtime.ts'
+import { admitRustingStrataMemory, parseRustingStrataTelemetry, RUSTINGSTRATA_RTX3060_BASELINE, RUSTINGSTRATA_START_TIMEOUT_MS, rustingStrataLaunchArgs, rustingStrataStartupTimeout } from '../src/local-model/rustingstrata-runtime.ts'
 
 describe('RustingStrata experimental launch', () => {
+  it('launches a standalone GGUF with its own alias and no invented PLE', () => {
+    const args = rustingStrataLaunchArgs(8082, 'second.gguf', undefined, 'cache.bin',
+      RUSTINGSTRATA_RTX3060_BASELINE, 'phoenix-rustingstrata-gguf-a1')
+    expect(args).not.toContain('--ple')
+    expect(args[args.indexOf('--alias') + 1]).toBe('phoenix-rustingstrata-gguf-a1')
+  })
+  it('extends the startup budget only for the native initial CUDA compilation', () => {
+    expect(rustingStrataStartupTimeout('')).toBe(300_000)
+    expect(rustingStrataStartupTimeout('[18:51:12] compiling CUDA kernels for sm_86 with NVRTC 12.9 (first run only)')).toBe(1_200_000)
+    expect(rustingStrataStartupTimeout('loading the model; compiling something else')).toBe(300_000)
+  })
   it('bounds first boot, including model warm-up, to five minutes', () => {
     expect(RUSTINGSTRATA_START_TIMEOUT_MS).toBe(5 * 60_000)
   })
@@ -42,9 +53,9 @@ describe('RustingStrata experimental launch', () => {
   })
   it('does not silently fall back to CPU or overcommit host memory', () => {
     const gib = 1024 ** 3
-    expect(() => { admitRustingStrataMemory(20 * gib) }).toThrow()
-    expect(() => { admitRustingStrataMemory(19 * gib, 12 * gib) }).toThrow()
-    expect(() => { admitRustingStrataMemory(20 * gib, 9 * gib) }).toThrow()
-    expect(() => { admitRustingStrataMemory(20 * gib, 10 * gib) }).not.toThrow()
+    expect(() => { admitRustingStrataMemory(25 * gib) }).toThrow()
+    expect(() => { admitRustingStrataMemory(2 * gib, 12 * gib) }).toThrow()
+    expect(() => { admitRustingStrataMemory(25 * gib, 1 * gib) }).toThrow()
+    expect(() => { admitRustingStrataMemory(25 * gib, 10 * gib) }).not.toThrow()
   })
 })

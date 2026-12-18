@@ -1,3 +1,7 @@
+import { localMediaJobState, setupMissingMediaForVideo, startLocalMediaJob } from './local-media-job.js'
+import { localH3Configured, verifyLocalH3, renderLocalH3 } from './local-h3-video.js'
+import { configuredQwenTrialRoot, loadQwenTrialWorker, qwenImagePreferred, qwenImageTrialStatus } from './qwen-image-trial.js'
+import { configuredFluxRoot, loadFluxWorker, type FluxImageInput } from './flux-image.js'
 import { applyLocalContextPreference } from './local-model/context-preference.js'
 /** Read-only Loader inventory plus trusted PHOENIX update and local-model controls. */
 
@@ -26,7 +30,7 @@ import {
 } from './local-model/index.ts'
 import { searchLocalLibrary } from './local-model/library.ts'
 import { resolvePhoenixHome } from './local-model/node-runtime.ts'
-import type { StrataOperation, StrataJob } from './types.ts'
+import type { LocalMediaJobState, StrataOperation, StrataJob } from './types.ts'
 import { startStrataOperation, strataJobState } from './local-model/strata-manager.ts'
 import { startEngineMaintenance } from './local-model/engine-maintenance.ts'
 import { createLocalModelPaths } from './local-model/paths.ts'
@@ -477,6 +481,14 @@ export class PluginInventoryGateway extends TypertRemoteService {
    * Read the state of Host-owned Strata maintenance.
    * @returns Current maintenance phase and progress.
    */
+  /** Read the optional media installer without starting a download. */
+  @Remote('mediaSetupState')
+  mediaSetupState(): LocalMediaJobState { return localMediaJobState() }
+
+  /** Begin the allowlisted media install after the Settings consent gesture. */
+  @Remote('startMediaSetup')
+  startMediaSetup(request: { acceptTerms: boolean }): LocalMediaJobState { return startLocalMediaJob(request) }
+
   @Remote('strataMaintenanceState')
   strataMaintenanceState(): StrataJob { return strataJobState() }
 
@@ -1223,6 +1235,68 @@ export class PluginInventoryGateway extends TypertRemoteService {
    * Stop local inference while leaving the Phoenix Host itself running.
    * @returns Updated sanitized Phoenix Local state.
    */
+  /** Host-only bridge, not exposed to RPC callers. */
+  fluxGpuConfigured(): boolean { return configuredFluxRoot() !== undefined }
+
+  /** Admit FLUX only after the same Strata model cedes the GPU. */
+  async generateFluxImage(args: FluxImageInput, signal: AbortSignal): Promise<Buffer> {
+    const root = configuredFluxRoot()
+    if (root === undefined) throw new Error('FLUX GPU no está configurado.')
+    const local = await this.localModel
+    if (!local.withImageGpuTurn) throw new Error('Strata no puede ceder la GPU de manera segura.')
+    const worker = await loadFluxWorker()
+    await worker.verifyFluxInstall(root)
+    return await local.withImageGpuTurn(() => worker.runFluxGpu(root, args, signal), signal)
+  }
+
+  /** Owner-selected local image preference. */
+  qwenImagePreferred(): boolean { return qwenImagePreferred() }
+
+  /** Read local Qwen image file presence without loading any model. */
+  qwenImageTrialStatus(): ReturnType<typeof qwenImageTrialStatus> { return qwenImageTrialStatus() }
+
+  /** Host-only, opt-in Qwen-Image GPU trial. */
+  async generateQwenTrialImage(
+    args: { prompt: string; seed: number; width: number; height: number; reference?: Blob },
+    signal: AbortSignal,
+  ): Promise<Buffer> {
+    const root = configuredQwenTrialRoot()
+    if (root === undefined) throw new Error('Qwen-Image trial is not configured.')
+    const local = await this.localModel
+    if (!local.withImageGpuTurn) throw new Error('Strata cannot safely release the GPU.')
+    const worker = await loadQwenTrialWorker()
+    const files = await worker.verifyQwenTrial(root, signal, args.reference !== undefined)
+    return await local.withImageGpuTurn(() => worker.runQwenTrial(root, files, args, signal), signal)
+  }
+
+
+  localH3Configured(): boolean { return localH3Configured() && qwenImageTrialStatus() === 'archivos_presentes' }
+
+  async generateLocalH3(brief: { imagePrompt: string; videoPrompt: string }, signal: AbortSignal): Promise<Buffer> {
+    const root = configuredQwenTrialRoot()
+    if (root === undefined || !this.localH3Configured()) {
+      const setup = setupMissingMediaForVideo()
+      if (setup.phase === 'running') {
+        throw new Error('PHOENIX está descargando los archivos que faltan. Consulta Ajustes → Modelos.')
+      }
+      if (setup.phase === 'missing' || setup.phase === 'error') {
+        throw new Error('Abre Ajustes → Modelos → Video e imágenes locales para aceptar las licencias o reanudar la instalación.')
+      }
+      throw new Error('El generador local de video no está disponible en este despliegue.')
+    }
+    const local = await this.localModel
+    if (!local.withImageGpuTurn) throw new Error('Strata no puede ceder la GPU de manera segura.')
+    const worker = await loadQwenTrialWorker()
+    const files = await worker.verifyQwenTrial(root, signal)
+    const video = await verifyLocalH3(signal)
+    return await local.withImageGpuTurn(async () => {
+      const reference = await worker.runQwenTrial(root, files, {
+        prompt: brief.imagePrompt, width: 1536, height: 1024, seed: 42,
+      }, signal)
+      return await renderLocalH3(video, reference, brief.videoPrompt, signal)
+    }, signal)
+  }
+
   @Remote('stopLocalModel')
   async stopLocalModel(): Promise<PhoenixLocalModelSnapshot> {
     return publicLocalSnapshot(await (await this.localModel).stop())

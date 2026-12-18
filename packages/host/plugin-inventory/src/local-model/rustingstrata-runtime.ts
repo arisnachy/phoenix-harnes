@@ -1,47 +1,84 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { open, mkdir, realpath, stat } from 'node:fs/promises'
+import { open, mkdir, opendir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join, relative } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ensureRustingStrataInstalled } from './rustingstrata-install.ts'
-import { readRustingGgufFacts } from './rustingstrata-gguf.js'
+import { classifyRustingCudaGguf, readRustingGgufFacts } from './rustingstrata-gguf.js'
 import type { GgufFacts } from './rustingstrata-gguf.js'
 import type { LocalModelPaths } from './paths.js'
 import type { LocalModelCatalogEntry } from './types.js'
 
 type Entry = Extract<LocalModelCatalogEntry, { backend: 'rustingstrata' }>
-/** Maximum cold start wait, including initial CUDA compilation and warm-up. */
+/** Startup budget when the native engine has not reported first-time CUDA compilation. */
 export const RUSTINGSTRATA_START_TIMEOUT_MS = 300_000
+const RUSTINGSTRATA_FIRST_CUDA_START_TIMEOUT_MS = 1_200_000
+
+/**
+ * Return a bounded startup budget based on the native CUDA compiler message.
+ * @param nativeOutput - Recent output from the owned RustingStrata child process.
+ * @returns Maximum elapsed startup time in milliseconds.
+ */
+export function rustingStrataStartupTimeout(nativeOutput: string): number {
+  // oxlint-disable-next-line @stylistic/max-len -- Match the exact upstream CUDA compile marker.
+  return /(?:^|\n)\[\d{2}:\d{2}:\d{2}\] compiling CUDA kernels for sm_\d+ with NVRTC \d+\.\d+ \(first run only\)(?:\r?\n|$)/u.test(nativeOutput)
+    ? RUSTINGSTRATA_FIRST_CUDA_START_TIMEOUT_MS : RUSTINGSTRATA_START_TIMEOUT_MS
+}
 const context = 200_000
 
 /** Explicit launch settings admitted for the installed CUDA artifact pair. */
 export interface RustingStrataLaunchProfile {
   readonly contextWindow: number
-  readonly device: 0
-  readonly backend: 'cuda'
-  readonly kv: 'q4'
-  readonly threads: 8
-  readonly chunk: 2048
-  readonly vramMarginMiB: 512
-  readonly ramMarginMiB: 4096
-  readonly expertCacheRamMiB: 1024
+  readonly device: number
+  readonly backend: 'cuda' | 'vulkan' | 'hip'
+  readonly kv: 'q4' | 'q8' | 'f16'
+  readonly threads: number
+  readonly chunk: number
+  readonly short: number
+  readonly vramMarginMiB: number
+  readonly ramMarginMiB: number
+  readonly expertCacheRamMiB: number
+  readonly tailSkip: number
+  readonly mtp: number
+  readonly think: boolean
+  readonly thinkingBudget: number
+  readonly reasoningEffort: 'low' | 'medium' | 'high'
+  readonly preserveThinking: boolean
+  readonly parallel: number
+  readonly mmproj?: string
+  readonly temp?: number
 }
 
-/** The pinned configuration remains the conservative default for this artifact. */
+/** The pinned configuration remains the calibrated baseline for RTX 3060. */
 export const RUSTINGSTRATA_RTX3060_BASELINE: RustingStrataLaunchProfile = Object.freeze({
-  contextWindow: context, device: 0, backend: 'cuda', kv: 'q4', threads: 8, chunk: 2048,
-  vramMarginMiB: 512, ramMarginMiB: 4096, expertCacheRamMiB: 1024,
+  contextWindow: context,
+  device: 0,
+  backend: 'cuda',
+  kv: 'q4',
+  threads: 8,
+  chunk: 2048,
+  short: 32,
+  vramMarginMiB: 512,
+  ramMarginMiB: 4096,
+  expertCacheRamMiB: 1024,
+  tailSkip: 0,
+  mtp: 0,
+  think: true,
+  thinkingBudget: 0,
+  reasoningEffort: 'high',
+  preserveThinking: true,
+  parallel: 1,
 })
 const mib = 1024 ** 2
 const id = 'qwen4-35b-a3b-iq3-xxs'
 const modelName = 'phoenix-rustingstrata-' + id
 const metadataCache = new Map<string, GgufFacts>()
 
-async function artifact(file: string, expectedSize: number) {
+async function artifact(file: string, expectedSize?: number) {
   const path = await realpath(file)
   const info = await stat(path, { bigint: true })
-  if (!info.isFile() || info.size !== BigInt(expectedSize)) throw new Error('RustingStrata artifact does not match the experimental profile.')
+  if (!info.isFile() || (expectedSize !== undefined && info.size !== BigInt(expectedSize))) throw new Error('RustingStrata artifact does not match the experimental profile.')
   const handle = await open(path, 'r')
   try {
     const header = Buffer.alloc(8)
@@ -49,7 +86,9 @@ async function artifact(file: string, expectedSize: number) {
       throw new Error('RustingStrata expected a GGUF v3 artifact.')
     }
   } finally { await handle.close() }
-  return { path, identity:[path, String(info.dev), String(info.ino), String(info.size), String(info.mtimeNs)] }
+  return {
+    path, sizeBytes: Number(info.size), identity:[path, String(info.dev), String(info.ino), String(info.size), String(info.mtimeNs)],
+  }
 }
 
 async function profile(paths: LocalModelPaths) {
@@ -75,24 +114,70 @@ async function profile(paths: LocalModelPaths) {
       const weightGroup = digest([model.identity, ple.identity])
       const entry: Entry = {
         id:'rustingstrata:' + id, backend:'rustingstrata', rustingStrataId:id, rustingStrataModelName:modelName,
-        runtimeVersion:'1.8.5', displayName:'Qwen4 35B · RustingStrata (experimental)', architecture:'qwen4', quantization:'IQ3_XXS',
+        runtimeVersion:'1.8.5', displayName:'Qwen4-35B-A3B · GSQ-RCO IQ3_XXS', architecture:'qwen4', quantization:'IQ3_XXS',
         contextWindow:availableContext, maxTokens:availableContext - 1, sizeBytes:26571386368,
         estimatedRamBytes:20 * 1024 * mib, recommended:false, vision:false, weightGroup,
         profileHash:digest([weightGroup, '1.8.5', availableContext, facts.fileType, 'cuda-rtx3060-v1']),
       }
       return { entry, model:model.path, ple:ple.path }
-    } catch { /* No partial or unknown artifact is published. */ }
+    } catch (error) {
+      console.warn('[RustingStrata] profile discovery skipped root:', root, error instanceof Error ? error.message : String(error))
+    }
   }
 }
 
-/** Enumerate the verified experimental artifact pair without starting the engine.
+async function managedProfiles(paths: LocalModelPaths) {
+  const entries: Array<{ entry: Entry; model: string; ple?: string }> = []
+  try {
+    const root = await realpath(paths.modelsDir)
+    const folder = await opendir(root)
+    let scanned = 0
+    for await (const file of folder) {
+      if (++scanned > 128) break
+      if (!file.isFile() || !/\.gguf$/iu.test(file.name) || /^\W*mmproj/iu.test(file.name)) continue
+      try {
+        const candidate = await artifact(join(root, file.name))
+        if (relative(root, candidate.path) !== file.name || !Number.isSafeInteger(candidate.sizeBytes)) continue
+        const identity = JSON.stringify(candidate.identity)
+        let facts = metadataCache.get(identity)
+        if (facts === undefined) {
+          facts = await readRustingGgufFacts(candidate.path)
+          if (facts === undefined) continue
+          if (metadataCache.size >= 64) metadataCache.clear()
+          metadataCache.set(identity, facts)
+        }
+        const compatibility = classifyRustingCudaGguf(facts)
+        if (compatibility.kind !== 'candidate') continue
+        const weightGroup = createHash('sha256').update(identity).digest('hex')
+        const stableId = 'gguf-' + createHash('sha256').update(candidate.path).digest('hex').slice(0, 24)
+        const availableContext = Math.min(context, compatibility.nativeContextWindow)
+        entries.push({
+          model: candidate.path,
+          entry: {
+            id: 'rustingstrata:' + stableId, backend: 'rustingstrata', rustingStrataId: stableId,
+            rustingStrataModelName: 'phoenix-rustingstrata-' + stableId, runtimeVersion: '1.8.5',
+            architecture: facts.architecture, displayName: file.name === 'Qwen3.5-4B-Ollama-Q4_K_M.gguf' ? 'Qwen3.5-4B-Q4_K_M' : basename(file.name, '.gguf'),
+            quantization: compatibility.quantization, contextWindow: availableContext,
+            nativeContextWindow: compatibility.nativeContextWindow, maxTokens: availableContext - 1,
+            sizeBytes: candidate.sizeBytes, estimatedRamBytes: 20 * 1024 * mib,
+            recommended: false, vision: false, weightGroup,
+            profileHash: createHash('sha256').update(JSON.stringify([weightGroup, availableContext, '1.8.5', 'cuda-dense-v1'])).digest('hex'),
+          },
+        })
+      } catch { /* Never publish an unverifiable candidate. */ }
+    }
+  } catch { /* Managed model folder can be absent. */ }
+  return entries
+}
+
+/** Enumerate the pinned profile and supported managed GGUF candidates without starting the engine.
  * @param paths - Phoenix's managed model and runtime paths.
- * @returns The available experimental profile, if the artifact pair exists.
+ * @returns Experimental managed candidates; launch still verifies attachment and CUDA memory.
  */
 export async function listRustingStrataModels(paths: LocalModelPaths): Promise<Entry[]> {
   if (process.arch !== 'x64' || !['win32', 'linux'].includes(process.platform)) return []
   const found = await profile(paths)
-  return found ? [found.entry] : []
+  return [...(found ? [found.entry] : []), ...(await managedProfiles(paths)).map(item => item.entry)]
 }
 
 /** Native counters safe to publish; excludes model text, credentials and paths. */
@@ -161,35 +246,52 @@ export interface RustingStrataHandle {
 /** Build a pinned profile; only managed callers supply the resolved paths.
  * @param port - Allocated local listening port.
  * @param model - Canonical model artifact path.
- * @param ple - Canonical external n-gram table path.
+ * @param ple - Canonical external n-gram table path, when the model requires it.
  * @param cache - Profile-isolated prompt cache path.
- * @param profile - Validated settings for the recognized artifact pair.
+ * @param profile - Validated settings for the recognized artifact.
+ * @param alias - Internal model-specific name validated before starting the server.
  * @returns Arguments for the pinned executable.
  */
 export function rustingStrataLaunchArgs(
-  port: number, model: string, ple: string, cache: string, profile: RustingStrataLaunchProfile = RUSTINGSTRATA_RTX3060_BASELINE,
+  port: number, model: string, ple: string | undefined, cache: string, profile: RustingStrataLaunchProfile = RUSTINGSTRATA_RTX3060_BASELINE,
+  alias = modelName,
 ): string[] {
   if (!Number.isSafeInteger(profile.contextWindow) || profile.contextWindow < 4096 || profile.contextWindow > context) {
     throw new Error('Invalid RustingStrata context window.')
   }
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid RustingStrata port.')
-  return ['serve', '--model', model, '--ple', ple, '--alias', modelName,
+  if (!/^phoenix-rustingstrata-[a-z0-9][a-z0-9-]{0,100}$/u.test(alias)) throw new Error('Invalid RustingStrata alias.')
+  const args = ['serve', '--model', model, ...(ple === undefined ? [] : ['--ple', ple]), '--alias', alias,
     '--gpu', '--backend', profile.backend, '--device', String(profile.device), '--ctx', String(profile.contextWindow), '--kv', profile.kv,
-    '--threads', String(profile.threads), '--chunk', String(profile.chunk),
+    '--threads', String(profile.threads), '--chunk', String(profile.chunk), '--short', String(profile.short),
     '--vram-margin', String(profile.vramMarginMiB), '--ram-margin', String(profile.ramMarginMiB),
-    '--cache-ram', String(profile.expertCacheRamMiB), '--tail-skip', '0', '--mtp', '0', '--think', 'true',
-    '--thinking-budget', '0', '--reasoning-effort', 'high', '--preserve-thinking', 'true',
-    '--parallel', '1', '--addr', `127.0.0.1:${String(port)}`, '--prompt-cache', cache]
+    '--cache-ram', String(profile.expertCacheRamMiB), '--tail-skip', String(profile.tailSkip), '--mtp', String(profile.mtp),
+    '--think', String(profile.think), '--thinking-budget', String(profile.thinkingBudget),
+    '--reasoning-effort', profile.reasoningEffort, '--preserve-thinking', String(profile.preserveThinking),
+    '--parallel', String(profile.parallel), '--addr', `127.0.0.1:${String(port)}`, '--prompt-cache', cache]
+  if (profile.mmproj !== undefined) args.push('--mmproj', profile.mmproj)
+  if (profile.temp !== undefined) args.push('--temp', String(profile.temp))
+  return args
 }
 
-/** Reject unknown memory or an unqualified experimental GPU allocation.
+/** Dynamic memory admission based on weights, experts, KV cache, and buffers.
  * @param freeRamBytes - Currently available physical system memory.
  * @param gpuFreeBytes - Verified currently available dedicated memory.
+ * @param profile - Launch profile used to estimate KV cache and memory margins.
+ * @param modelSizeBytes - Total size of model weights + PLE in bytes.
  */
-export function admitRustingStrataMemory(freeRamBytes: number, gpuFreeBytes?: number): void {
-  if (!Number.isFinite(freeRamBytes) || freeRamBytes < 20 * 1024 * mib
-      || gpuFreeBytes === undefined || !Number.isFinite(gpuFreeBytes) || gpuFreeBytes < 10 * 1024 * mib) {
-    throw new Error('El perfil experimental de RustingStrata necesita al menos 20 GiB de RAM y 10 GiB de VRAM libres verificadas.')
+export function admitRustingStrataMemory(
+  freeRamBytes: number,
+  gpuFreeBytes?: number,
+  profile: RustingStrataLaunchProfile = RUSTINGSTRATA_RTX3060_BASELINE,
+): void {
+  // RustingStrata uses mmap, selective expert loading, and native --vram-margin/--ram-margin
+  // rather than loading the entire GGUF/PLE file size into resident RAM upfront.
+  const minVramBytes = (profile.vramMarginMiB + 1024) * mib
+  const minRamBytes = (profile.ramMarginMiB + profile.expertCacheRamMiB) * mib
+  if (!Number.isFinite(freeRamBytes) || freeRamBytes < minRamBytes
+      || gpuFreeBytes === undefined || !Number.isFinite(gpuFreeBytes) || gpuFreeBytes < minVramBytes) {
+    throw new Error('Memoria RAM o VRAM libre insuficiente para los márgenes y caché de expertos de RustingStrata.')
   }
 }
 
@@ -207,11 +309,15 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
   refreshMemory?: () => Promise<{ ram: number; vram: number | undefined }>,
 ): Promise<RustingStrataHandle> {
   admitRustingStrataMemory(freeRamBytes, gpuFreeBytes)
-  const found = await profile(paths)
+  const found = model.rustingStrataId === id ? await profile(paths)
+    : (await managedProfiles(paths)).find(candidate => candidate.entry.id === model.id)
   const profileHash = found?.entry.profileHash
   if (!found || profileHash === undefined || found.entry.id !== model.id || profileHash !== model.profileHash
     || model.contextWindow > found.entry.contextWindow) {
     throw new Error('Los archivos del perfil RustingStrata cambiaron.')
+  }
+  if (found.ple === undefined && (gpuFreeBytes ?? 0) < found.entry.sizeBytes + 2 * 1024 * mib) {
+    throw new Error('RustingStrata no verificó VRAM libre suficiente para los pesos GGUF y buffers CUDA.')
   }
   const dataDir = join(paths.runtimesDir, 'rustingstrata')
   const installer = await ensureRustingStrataInstalled({ dataDir })
@@ -238,10 +344,27 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
   if (installer.nvrtc) env.STRATA_NVRTC = installer.nvrtc
   const launchProfile = { ...RUSTINGSTRATA_RTX3060_BASELINE, contextWindow: model.contextWindow }
   const cacheKey = createHash('sha256').update(JSON.stringify([profileHash, launchProfile])).digest('hex')
-  const args = rustingStrataLaunchArgs(port, found.model, found.ple, join(cacheDir, cacheKey + '.bin'), launchProfile)
+  const args = rustingStrataLaunchArgs(port, found.model, found.ple, join(cacheDir, cacheKey + '.bin'), launchProfile, found.entry.rustingStrataModelName)
   const currentMemory = await refreshMemory?.()
-  if (currentMemory !== undefined) admitRustingStrataMemory(currentMemory.ram, currentMemory.vram)
-  const child = spawn(installer.binary, args, { cwd:home, env, windowsHide:true, stdio:'ignore', shell:false })
+  if (currentMemory !== undefined) {
+    admitRustingStrataMemory(currentMemory.ram, currentMemory.vram)
+    if (found.ple === undefined && (currentMemory.vram ?? 0) < found.entry.sizeBytes + 2 * 1024 * mib) {
+      throw new Error('RustingStrata perdió VRAM suficiente antes de cargar el GGUF.')
+    }
+  }
+  const startAt = Date.now()
+  let startupBudget = RUSTINGSTRATA_START_TIMEOUT_MS
+  const child = spawn(installer.binary, args, { cwd:home, env, windowsHide:true, stdio:['ignore', 'pipe', 'pipe'], shell:false })
+  for (const stream of [child.stdout, child.stderr]) {
+    let recent = ''
+    stream?.setEncoding('utf8')
+    stream?.on('data', (chunk: string) => {
+      if (startupBudget !== RUSTINGSTRATA_START_TIMEOUT_MS) return
+      const combined = recent + chunk
+      startupBudget = rustingStrataStartupTimeout(combined)
+      recent = combined.slice(-256)
+    })
+  }
   const lifecycle = { exited: false, stopped: false }
   const hasExited = (): boolean => lifecycle.exited
   const hasStopped = (): boolean => lifecycle.stopped
@@ -265,13 +388,12 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
       })
       if (!response.ok) { await response.body?.cancel(); return }
       const stats: unknown = await response.json()
-      if (!hasExited() && !hasStopped()) return parseRustingStrataTelemetry(stats, modelName)
+      if (!hasExited() && !hasStopped()) return parseRustingStrataTelemetry(stats, found.entry.rustingStrataModelName)
     } catch { /* Unavailable stats never become promotional evidence. */ }
   }
   try {
     let diagnostic = 'el motor no respondió al control de salud'
-    const deadline = Date.now() + RUSTINGSTRATA_START_TIMEOUT_MS
-    while (!hasExited() && Date.now() < deadline) {
+    while (!hasExited() && Date.now() - startAt < startupBudget) {
       try {
         const health = await fetch(new URL('/health', baseUrl), { redirect:'error', signal:AbortSignal.timeout(1000) })
         const state = await health.json() as { status?: string }
@@ -300,13 +422,13 @@ export async function startInstalledRustingStrata(model: Entry, paths: LocalMode
             vram?: number[]
           } : undefined
           if (!stats.ok) await stats.body?.cancel()
-          const gpuReady = live?.model === modelName && live.backend === 'cuda' && live.ctx === launchProfile.contextWindow && live.slots === 1
+          const gpuReady = live?.model === found.entry.rustingStrataModelName && live.backend === 'cuda' && live.ctx === launchProfile.contextWindow && live.slots === 1
             && live.loading === false && live.unloaded === false && (live.vram?.[0] ?? 0) > 0
           const unauthenticated = await fetch(new URL('/api/stats', baseUrl), {
             redirect:'error', signal:AbortSignal.timeout(1000),
           })
           await unauthenticated.body?.cancel()
-          if (Array.isArray(data.data) && data.data.some(row => row.id === modelName)
+          if (Array.isArray(data.data) && data.data.some(row => row.id === found.entry.rustingStrataModelName)
               && gpuReady && [401, 403].includes(unauthenticated.status) && !hasExited()) {
             return { baseUrl, apiKey, ...(child.pid === undefined ? {} : { pid:child.pid }),
               stop, readTelemetry, releaseIfExited:hasExited }
