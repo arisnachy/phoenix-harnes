@@ -75,7 +75,7 @@ async function discoverProfiles(catalog: unknown, status: unknown): Promise<Stra
       const last = obj(live?.last_request)
       result.set(id, {
         id:'strata:' + id, backend:'strata', strataId:id, strataModelName:row.model_name,
-        displayName:id === row.model_name ? label : label + ' · ' + id, sizeBytes:bytes || base?.sizeBytes || 0, estimatedRamBytes:base?.estimatedRamBytes ?? 0,
+        displayName:label, sizeBytes:bytes || base?.sizeBytes || 0, estimatedRamBytes:base?.estimatedRamBytes ?? 0,
         contextWindow:row.context, maxTokens:row.context - 1, recommended:false,
         architecture, vision, ...(quant ? { quantization:quant } : {}),
         weightGroup:digest(JSON.stringify([architecture, quant, native ? files.get(native) : id, files.get(option('--ple-gguf') ?? '')])),
@@ -113,7 +113,7 @@ export function parseInstalledStrata(catalog: unknown, status: unknown, verified
       const estimatedRamBytes = typeof row.memory_gb === 'number' && Number.isFinite(row.memory_gb) && row.memory_gb > 0
         ? Math.round(row.memory_gb * 1e9) : 0
       result.push({ id: 'strata:' + row.id, backend:'strata', strataId:row.id, strataModelName:cfg.model_name,
-        displayName: (typeof family.title === 'string' ? family.title : 'Strata') + ' · ' + (typeof row.model === 'string' ? row.model : row.id),
+        displayName: typeof family.title === 'string' ? family.title + ' · ' + (typeof row.model === 'string' ? row.model : row.id) : (typeof row.model === 'string' ? row.model : row.id),
         sizeBytes, estimatedRamBytes, contextWindow:cfg.context,
         maxTokens:cfg.context - 1, recommended:false })
     }
@@ -126,7 +126,7 @@ export function parseInstalledStrata(catalog: unknown, status: unknown, verified
       || !positive(cfg.context) || cfg.context < 1024 || !positive(cfg.disk_bytes)) continue
     known.add(id)
     result.push({ id:'strata:' + id, backend:'strata', strataId:id, strataModelName:id,
-      displayName:'Strata · ' + id.slice(8).replaceAll('-', ' '), sizeBytes:cfg.disk_bytes,
+      displayName:cfg.model_name, sizeBytes:cfg.disk_bytes,
       estimatedRamBytes:cfg.disk_bytes, contextWindow:cfg.context, maxTokens:cfg.context - 1, recommended:false })
   }
   return result

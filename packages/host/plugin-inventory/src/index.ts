@@ -1,3 +1,4 @@
+import { configuredFluxRoot, loadFluxWorker, type FluxImageInput } from './flux-image.js'
 import { applyLocalContextPreference } from './local-model/context-preference.js'
 /** Read-only Loader inventory plus trusted PHOENIX update and local-model controls. */
 
@@ -1215,6 +1216,20 @@ export class PluginInventoryGateway extends TypertRemoteService {
    * Stop local inference while leaving the Phoenix Host itself running.
    * @returns Updated sanitized Phoenix Local state.
    */
+  /** Host-only bridge, not exposed to RPC callers. */
+  fluxGpuConfigured(): boolean { return configuredFluxRoot() !== undefined }
+
+  /** Admit FLUX only after the same Strata model cedes the GPU. */
+  async generateFluxImage(args: FluxImageInput, signal: AbortSignal): Promise<Buffer> {
+    const root = configuredFluxRoot()
+    if (root === undefined) throw new Error('FLUX GPU no está configurado.')
+    const local = await this.localModel
+    if (!local.withImageGpuTurn) throw new Error('Strata no puede ceder la GPU de manera segura.')
+    const worker = await loadFluxWorker()
+    await worker.verifyFluxInstall(root)
+    return await local.withImageGpuTurn(() => worker.runFluxGpu(root, args, signal), signal)
+  }
+
   @Remote('stopLocalModel')
   async stopLocalModel(): Promise<PhoenixLocalModelSnapshot> {
     return publicLocalSnapshot(await (await this.localModel).stop())
