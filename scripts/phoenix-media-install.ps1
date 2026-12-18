@@ -114,6 +114,9 @@ try {
  $tmp=Join-Path $target ('ready-'+[guid]::NewGuid().ToString('N')+'.tmp')
  $receipt=@{ schema=1; profile=$profile; h3Root=$h3; qwenRoot=$qwen; converter=$python }
  $receipt | ConvertTo-Json -Compress | Set-Content -LiteralPath $tmp -Encoding UTF8
- if(Test-Path -LiteralPath $ready){[IO.File]::Replace($tmp,$ready,$null)}else{Move-Item -LiteralPath $tmp -Destination $ready}
+ if(Test-Path -LiteralPath $ready) {
+   $previous=Join-Path $target ('ready.previous-'+[guid]::NewGuid().ToString('N')+'.json')
+   [IO.File]::Replace($tmp,$ready,$previous)
+ } else { Move-Item -LiteralPath $tmp -Destination $ready }
  $receipt | ConvertTo-Json -Compress
 } finally { $lock.Dispose() }
