@@ -11,7 +11,7 @@ describe('FLUX GPU turn', () => {
   })
   it('restores after failure and does not render a cancelled job', async () => {
     const cancel = new AbortController()
-    const hooks = { stop: async () => cancel.abort(), resume: vi.fn(async () => {}) }
+    const hooks = { stop: async () => { cancel.abort() }, resume: vi.fn(async () => {}) }
     const render = vi.fn(async () => 'png')
     await expect(runGpuTurn(hooks, render, cancel.signal)).rejects.toMatchObject({ name: 'AbortError' })
     expect(render).not.toHaveBeenCalled()
