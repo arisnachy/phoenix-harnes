@@ -4,7 +4,7 @@ import path from 'node:path'
 import { listRustingStrataModels, startInstalledRustingStrata } from './rustingstrata-runtime.js'
 
 import { synchronizeRustingStrataCatalog, synchronizeStrataCatalog } from './catalog.js'
-import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact } from './strata-runtime.ts'
+import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact, recoverOwnedStrata } from './strata-runtime.ts'
 import { managedRequiredMemory } from './context-plan.js'
 import { applyLocalContextPreference, isLocalContextPreference } from './context-preference.js'
 import { admitCalibratedContext, isContextCalibration, needsContextCalibration } from './context-calibration.js'
@@ -1155,6 +1155,12 @@ class RuntimeManager implements LocalModelRuntimeManager {
           this.server = undefined
           const { pid: _pid, port: _port, baseUrl: _url, ...rest } = this.current
           this.publish({ ...rest, phase: 'ready', strataActive: false })
+        } else if (this.runningProfileHash === selected.profileHash && this.current.port !== undefined) {
+          if (await recoverOwnedStrata(selected, this.current.port)) {
+            this.publish({ ...this.current, strataActive:true })
+            return this.snapshot()
+          }
+          throw new LocalModelRuntimeFault('strata-start-failed', 'Strata no pudo recargar el modelo seleccionado sin interrumpir su servidor.')
         } else {
           await this.stop()
         }
