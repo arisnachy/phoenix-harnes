@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "6408ee5e008c85c7a18ac7ed9d6a58512e0ae7f7",
-  "publishedAt": "2026-12-17T19:54:38Z",
+  "sourceCommit": "e8f5f331b8019d22278d7bc40daeb8282a05d243",
+  "publishedAt": "2026-12-19T23:16:07Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,21 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "e8f5f331b8019d22278d7bc40daeb8282a05d243",
+      "publishedAt": "2026-12-19T23:16:07Z",
+      "summary": "Merge pull request #2697 from arisnachy/fix/fish-s2-local-expressions",
+      "prNumber": 2697,
+      "changes": [
+        "Add local FLUX GPU turns and preserve Strata vision",
+        "Fix FLUX PR lint and refresh generated documentation",
+        "Add opt-in local Fish S2 expressive voice",
+        "Fix Fish voice publication and catalog validation",
+        "Stream speech, reuse CPU Piper with optional Fish cues and adapt task review",
+        "Preload opted-in CPU speech before the first phrase"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "6408ee5e008c85c7a18ac7ed9d6a58512e0ae7f7",
       "publishedAt": "2026-12-17T19:54:38Z",
