@@ -1,3 +1,4 @@
+import { localToolFormatRepair, visibleLanguage, visibleLanguageInstruction } from './visible-language.ts'
 /**
  * Default Agent driver over queued turns and step-boundary input. Every request
  * is derived from the session log.
@@ -76,7 +77,7 @@ function hasFocusedPublicNavigation(assembly: PromptAssembly): boolean {
  * @param assembly - Current authorized assembly, without a local-only cognitive projection.
  * @returns Complete rendered text in cache-friendly local order.
  */
-export function renderResidentLocalPrompt(assembly: PromptAssembly, localePreference?: unknown): string {
+export function renderResidentLocalPrompt(assembly: PromptAssembly, localePreference?: unknown, incomingUserText = '', repairToolFormat = false): string {
   const capabilities = new Set(LOCAL_DYNAMIC_GUIDANCE)
   // Task directives, live environment identifiers and discovered schemas
   // belong after long-lived capability guidance. Re-render them every time;
@@ -113,16 +114,18 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly, localePrefer
   // The managed checkout includes the update SHA. Keep that path after
   // the shared tool guidance so upgrades do not invalidate the entire tail.
   const checkout = environment.filter(section => section.name === 'harness:source')
-  const spanish = language?.startsWith('Team conversational language: Spanish (es).') === true
-    || (language?.startsWith('Team conversational language: English (en).') !== true && localePreference === 'es')
-  const fallback = language?.startsWith('Team conversational language: Spanish (es).') === true
-    || language?.startsWith('Team conversational language: English (en).') === true ? undefined : localePreference
-  const languageBoundary = spanish
-    ? '\n\nEscribe en español todos los avances, diagnósticos y bloqueos visibles, además de la respuesta final. Si una herramienta devuelve inglés, explica su resultado en español; conserva los identificadores, los comandos y los errores citados literalmente. Cambia de idioma solo si la persona lo pide.'
-    : fallback === 'zh' ? '\n\nUse Chinese for user-facing replies and progress unless the user asks otherwise.'
-      : fallback === 'en' ? '\n\nUse the configured language, English, for replies and progress unless the user asks otherwise.' : ''
-  return LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({ ...assembly,
-    sections: [...identity, ...stable, ...tail, ...environment.filter(section => section.name !== 'harness:source'), ...checkout] }) + addresses.map(address => '\n\n' + address).join('') + languageBoundary
+  const chosenLanguage = visibleLanguage(localePreference, language, incomingUserText)
+  const conflictingTeam = (chosenLanguage === 'es' && language?.startsWith('Team conversational language: English (en).') === true)
+    || (chosenLanguage === 'en' && language?.startsWith('Team conversational language: Spanish (es).') === true)
+    || chosenLanguage === 'zh'
+  const active = environment.filter(section => section.name !== 'harness:source'
+    && (!conflictingTeam || section.name !== 'team:language-lock'))
+  const prompt = LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({
+    ...assembly, sections: [...identity, ...stable, ...tail, ...active, ...checkout],
+  }) + addresses.map(address => '\n\n' + address).join('')
+  const repair = repairToolFormat ? localToolFormatRepair(chosenLanguage) : ''
+  const boundary = visibleLanguageInstruction(chosenLanguage)
+  return [prompt, repair, boundary].filter(Boolean).join('\n\n')
 }
 
 /**
@@ -437,10 +440,15 @@ export class ReactLoopAgent implements Agent {
   }
 
   /** Shared native local prompt presentation for ordinary calls and prefix evaluation. */
-  private residentLocalSystem(assembly: PromptAssembly, tools: PromptAssembly['tools']): string {
+  private residentLocalSystem(
+    assembly: PromptAssembly,
+    tools: PromptAssembly['tools'],
+    incomingUserText = '',
+    repairToolFormat = false,
+  ): string {
     const locale = this.loopCtx.get('settings')?.get(settingsNamespace('locale'))
     const preference = typeof locale === 'object' && locale !== null && 'preference' in locale ? locale.preference : undefined
-    let system = renderResidentLocalPrompt(assembly, preference)
+    let system = renderResidentLocalPrompt(assembly, preference, incomingUserText, repairToolFormat)
     system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
     if (tools.some(tool => tool.name === 'tool_search')) {
       system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
@@ -1185,9 +1193,7 @@ export class ReactLoopAgent implements Agent {
       // Cognitive parity: the resident window is a hardware admission constraint,
       // never a license to rewrite or omit authored instructions. The exact
       // request is sent to the adapter, which owns admission and explicit errors.
-      system = this.residentLocalSystem(assembly, tools)
-      if (repairToolFormat) system += '\nYour previous reply printed a tool call as text. Nothing ran. '
-        + 'Call an offered tool through native function calling or use tool_search. Do not print XML or claim success.'
+      system = this.residentLocalSystem(assembly, tools, incomingUserText, repairToolFormat)
     }
     const header = canonicalHeader({
       config,
