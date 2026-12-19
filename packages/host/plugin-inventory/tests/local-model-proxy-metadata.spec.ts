@@ -77,6 +77,18 @@ afterEach(async () => {
 })
 
 describe('Phoenix Local proxy metadata and model fencing', () => {
+  it.each([true, false])('advertises Strata image input only when its selected profile has vision (%s)', async (vision) => {
+    const model = getLocalModel(QWEN_ID)
+    if (model === undefined) throw new Error('Missing model fixture')
+    const manager = runtimeManager('strata:vision-test')
+    manager.selectedModelMetadata = () => ({ ...model, id: 'strata:vision-test', backend: 'strata', strataId: 'vision-test', strataModelName: 'vision-test', vision })
+    const proxy = await startProxy(manager)
+    const response = await fetch('http://127.0.0.1:' + String(port(proxy)) + '/v1' + PHOENIX_LOCAL_METADATA_PATH,
+      { headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION } })
+    expect(response.status).toBe(200)
+    expect((await response.json() as { supportsImages?: boolean }).supportsImages).toBe(vision ? true : undefined)
+  })
+
   it('reports the calibrated desktop allocation during startup without inventing residency', async () => {
     const root = await mkdtemp(join(tmpdir(), 'phoenix-hearth-start-'))
     try {
