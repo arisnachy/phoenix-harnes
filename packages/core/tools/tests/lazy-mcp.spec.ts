@@ -695,6 +695,18 @@ describe('PHOENIX Local capability-aware discovery', () => {
     expect(explicit.tools.map(item => item.name)).toContain('image_generation')
   })
 
+  it.each(['¿Puedes hacerme una imagen de una taza azul?', 'Quiero que me hagas una imagen de Finix.', 'Edita esta imagen y cambia solo la luz.', 'Hazme una caricatura anime a partir de esta foto.', 'Reintenta con Qwen-Image.', 'crera una pagina web profesional elegante con imagenes dale'])('expone la herramienta para un encargo de imagen: %s', async (request) => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    ctx.tools.register(tool('image_generation'))
+    try {
+      const assembly = await ctx.systemPrompt.assemble({
+        scope: agent, incomingUserText: request, localToolBudget: { maxTools: 16, maxSchemaChars: 20000 },
+      })
+      expect(assembly.tools.map(item => item.name)).toContain('image_generation')
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('preselects a small native Windows capability without executing anything or changing cloud presentation', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })

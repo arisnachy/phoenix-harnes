@@ -67,6 +67,11 @@ const SDK_RENDERERS: Record<string, (schemas: ToolSdkSchema[]) => string> = {
 } satisfies Record<CodeSdkLanguage, (schemas: ToolSdkSchema[]) => string>
 
 const NATIVE_IMAGE_GENERATION_TOOL = 'image_generation'
+const LOCAL_VIDEO_TOOL = 'local_video_generation'
+function localVideoIntent(text: string | undefined): boolean {
+  return text !== undefined && /\b(?:video|clip|cortometraje|minimax h3)\b/iu.test(text.normalize('NFD').replace(/\p{Diacritic}/gu,''))
+    && /\b(?:genera\w*|crea\w*|haz\w*|render\w*|produc\w*|make)\b/iu.test(text)
+}
 const MCP_TOOL_PREFIX = 'mcp__'
 const TOOL_SEARCH_NAME = 'tool_search'
 const DEFAULT_MCP_TOOL_LAZY_THRESHOLD = 16
@@ -179,14 +184,22 @@ function localInitialCapability(text: string): readonly string[] {
  */
 function localExplicitImageIntent(text: string): boolean {
   const query = localDiscoveryText(text)
+  if (/\b(?:reintenta|repite|prueba|intenta|vuelve a intentar|retry)\s+(?:con|using|with)\s+qwen[\s-]+image\b/u.test(query)
+    && !/\b(?:no|not|never|sin)\s+(?:reintenta|repite|prueba|intenta|vuelve|retry)\b/u.test(query)) return true
+  const buildsWeb = /\b(?:crea|crear|creara|crera|haz|disena|construye|create|build|design|make)\b/u
+  const webPage = /\b(?:pagina web|sitio web|website|webpage|landing page)\b/u
+  const withImages = /\b(?:con|with)\s+(?:imagenes|fotos|ilustraciones|images|photos|illustrations)\b/u
+  const forbidsImages = /\b(?:sin|without|no)\s+(?:imagenes|fotos|images|photos)\b/u
+  if (buildsWeb.test(query) && webPage.test(query) && withImages.test(query) && !forbidsImages.test(query)
+    && !/\b(?:no|not|never)\s+(?:crea|crees|hagas|create|build|generate)\b/u.test(query)) return true
   return new RegExp(
-    String.raw`\b(?:genera(?:r|me)?|crea(?:r|me)?|disena(?:r|me)?|dibuja(?:r|me)?|haz(?:me)?|generate|create|draw|` +
-    String.raw`design|make)\s+(?:(?:una?|la|las|los|algunas?|a|an|the|some|\d+)\s+)?(?:imagen(?:es)?|foto(?:s)?|` +
-    String.raw`fotografia(?:s)?|ilustracion(?:es)?|logo|banner|poster|portada|image(?:s)?|photo(?:s)?|picture(?:s)?|` +
+    String.raw`\b(?:genera(?:r|me)?|crea(?:r|me)?|disena(?:r|me)?|dibuja(?:r|me)?|haz(?:me)?|hacer(?:me|nos)?|hagas|edita(?:r|me)?|retoca(?:r|me)?|generate|create|draw|edit|retouch|` +
+    String.raw`design|make)\s+(?:(?:una?|uma|la|las|los|esta|esa|mi|algunas?|a|an|the|this|that|some|\d+)\s+)?(?:imagen(?:es)?|foto(?:s)?|` +
+    String.raw`fotografia(?:s)?|ilustracion(?:es)?|caricatura(?:s)?|retrato(?:s)?|logo|banner|poster|portada|image(?:s)?|photo(?:s)?|picture(?:s)?|` +
     String.raw`illustration(?:s)?|cover)\b`,
     'u',
   ).test(query)
-    && !/\b(?:no|not|never|sin)\s+(?:genera(?:r|s)?|crea(?:r|s)?|generate|create)\b/u.test(query)
+    && !/\b(?:no|not|never|sin)\s+(?:genera(?:r|s)?|crea(?:r|s)?|hagas|edita(?:r|s)?|generate|create|edit)\b/u.test(query)
 }
 
 const PUBLIC_WEB_SEARCH = 'web_search'
@@ -244,7 +257,7 @@ function explicitlyRequestsImageGeneration(message: UserMessage): boolean {
 
   const action = /\b(?:generate|create|make|design|draw|render|visualize|produce|genera(?:r|me)?|crea(?:r|me)?|disena(?:r|me)?|dibuja(?:r|me)?|renderiza(?:r|me)?|visualiza(?:r|me)?|produce|haz(?:me)?)\b/u // oxlint-disable-line @stylistic/max-len -- Keep the bilingual matcher as one regular expression.
   const subject = /\b(?:image|images|photo|photos|picture|pictures|illustration|illustrations|logo|banner|poster|cover|mockup|thumbnail|hero|imagen(?:es)?|foto(?:s)?|fotografia(?:s)?|ilustracion(?:es)?|portada|miniatura|fotorealista|photorealistic)\b/u // oxlint-disable-line @stylistic/max-len -- Keep the bilingual matcher as one regular expression.
-  const project = /\b(?:comic|comics|manga|historieta|webtoon|game|videojuego|juego|map|maps|mapa|mapas|atlas|website|webpage|dashboard|presentation|presentacion|report|informe|pdf|app|aplicacion|diagram|diagrama|genograma)\b/u // oxlint-disable-line @stylistic/max-len -- Keep the bilingual project matcher together.
+  const project = /\b(?:comic|comics|manga|historieta|webtoon|game|videojuego|juego|map|maps|mapa|mapas|atlas|pagina web|sitio web|website|webpage|dashboard|presentation|presentacion|report|informe|pdf|app|aplicacion|diagram|diagrama|genograma)\b/u // oxlint-disable-line @stylistic/max-len -- Keep the bilingual project matcher together.
   return action.test(text) && subject.test(text) && !project.test(text)
 }
 
@@ -1152,9 +1165,8 @@ export class ToolRuntime extends Service {
       else if (message.source.kind === 'user') this.nativeImageFirst.delete(agent)
       if (message.source.kind !== 'user') return
       this.eagerLocalTools.delete(agent)
-      const text = message.content.every(block => block.type === 'text')
-        ? message.content.map(block => block.text).join(' ')
-        : ''
+      const text = message.content
+        .flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
       this.localHumanText.set(agent, text)
       this.localInitialSeeded.delete(agent)
       this.localWebReadPending.delete(agent)
@@ -1856,6 +1868,9 @@ export class ToolRuntime extends Service {
     if (localDiscovery(scope, requestProvider) && currentText !== undefined && !localExplicitImageIntent(currentText)) {
       definitions = definitions.filter(definition => definition.name !== NATIVE_IMAGE_GENERATION_TOOL)
     }
+    const videoTool = view.visible.get(LOCAL_VIDEO_TOOL)
+    definitions = definitions.filter(definition => definition.name !== LOCAL_VIDEO_TOOL)
+    if (videoTool !== undefined && requestProvider === 'phoenix-local' && localVideoIntent(currentText)) definitions.push(videoTool)
     const visible = this.modelVisibleDefinitions(definitions, agent)
     // The measured resident catalog is selected afresh from the current scope.
     // Canonical wire order avoids invalidating a native prefix just because
@@ -2126,6 +2141,7 @@ export class ToolRuntime extends Service {
     const tool = view.visible.get(name)
     if (tool === undefined) return undefined
     const currentText = scope === undefined ? undefined : this.localHumanText.get(scope)
+    if (name === LOCAL_VIDEO_TOOL && !localVideoIntent(currentText)) return undefined
     if (name === NATIVE_IMAGE_GENERATION_TOOL && localDiscovery(scope) && currentText !== undefined
       && !localExplicitImageIntent(currentText)) return undefined
     // Deferred MCP tools are still registered and retain their normal policy

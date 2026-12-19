@@ -1,3 +1,4 @@
+import type { MediaSetupStatus } from './LocalMediaSetup.tsx'
 import type { AssistantMailClient, AssistantMailSnapshot } from './AssistantMailPanel.tsx'
 /**
  * Models, Connectors, and product-onboarding settings plugin, browser half.
@@ -265,6 +266,8 @@ type StrataOperation = 'bootstrap' | 'check' | 'update'
 interface StrataJob { readonly phase: 'idle' | 'running' | 'success' | 'error'; readonly action?: StrataOperation; readonly message?: string }
 
 type PluginInventoryLocalRemote = {
+  mediaSetupState(): Promise<PluginInventoryRemoteResult<MediaSetupStatus>>
+  startMediaSetup(request: { acceptTerms: boolean }): Promise<PluginInventoryRemoteResult<MediaSetupStatus>>
   tokenTelemetry(): Promise<PluginInventoryRemoteResult<TokenTelemetrySnapshot>>
   updateState(): Promise<PluginInventoryRemoteResult<PhoenixUpdateSnapshot>>
   hardwareState(): Promise<PluginInventoryRemoteResult<HardwareInventorySnapshot>>
@@ -401,6 +404,8 @@ function localModelClient(ctx: ClientContext): PhoenixLocalModelClient {
   const remote = (): PluginInventoryLocalRemote => pluginInventoryLocalRemote(ctx)
   return {
     state: async () => unwrapPluginInventory('localModelState', await remote().localModelState()),
+    mediaSetupState: async () => unwrapPluginInventory('mediaSetupState', await remote().mediaSetupState()),
+    startMediaSetup: async () => unwrapPluginInventory('startMediaSetup', await remote().startMediaSetup({ acceptTerms: true })),
     hardwareState: async () => unwrapPluginInventory('hardwareState', await remote().hardwareState()),
     searchLibrary: async request => unwrapPluginInventory('searchLocalModelLibrary', await remote().searchLocalModelLibrary(request)),
     strataMaintenance: async action => unwrapPluginInventory('strataMaintenance', await remote().strataMaintenance({ action })),

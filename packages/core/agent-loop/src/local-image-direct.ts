@@ -26,14 +26,16 @@ const REFERENCE = /\b(?:anterior|anteriores|previous|above|adjunta|adjunto|attac
  * @param message - first pending message in an otherwise empty agent inbox.
  * @returns The concise user-specified image prompt, or undefined to use normal conversation.
  */
-export function localImageDirectPrompt(message: UserMessage | undefined): string | undefined {
+export function localImageDirectPrompt(message: UserMessage | undefined, preferQwen = false): string | undefined {
   if (process.env.PHOENIX_FASTSD_ENABLE === '0' || message?.source.kind !== 'user'
     || message.content.length !== 1 || message.content[0]?.type !== 'text') return undefined
   const original = message.content[0].text.trim()
   if (original.length < 10 || original.length > MAX_USER_CHARS) return undefined
   const normalized = original.normalize('NFD').replace(/\p{Diacritic}/gu, '')
   if (!/\b(?:local|openvino|fastsd|sd[\s-]*turbo)\b/iu.test(normalized)) return undefined
-  if (REFERENCE.test(normalized)) return undefined
+  if (REFERENCE.test(normalized) || /\bqwen[\s-]+image\b/iu.test(normalized)) return undefined
+  if (/\b(?:con|usando|with|using)\s+flux\b/iu.test(normalized)) return undefined
+  if (preferQwen && !ENGINE_SUFFIX.test(normalized)) return undefined
   const command = COMMAND.exec(normalized)
   if (command === null || command.index !== 0) return undefined
   const subject = original.slice(command[0].length).replace(ENGINE_SUFFIX, '').trim()

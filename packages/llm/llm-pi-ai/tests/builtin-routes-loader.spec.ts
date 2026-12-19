@@ -152,7 +152,7 @@ describe('llm-pi-ai built-in route lifecycle', () => {
     })
   })
 
-  it.each(['ollama:community/model:latest', 'strata:qwen4-35b-a3b-compact'])('accepts the full context of %s', async (selectedModelId) => {
+  it.each(['ollama:community/model:latest', 'strata:qwen4-35b-a3b-compact', 'rustingstrata:qwen4-35b-a3b-iq3-xxs'])('accepts the full context of %s', async (selectedModelId) => {
     const metadataUrl = `${LlmPiAi.PHOENIX_LOCAL_BASE_URL}/phoenix-local/metadata`
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(input => Promise.resolve(
       input === metadataUrl

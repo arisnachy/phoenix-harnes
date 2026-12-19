@@ -1,3 +1,4 @@
+import { createRustingAnswerObserver } from './rustingstrata-stream.js'
 import { setTimeout as waitForDesktop } from 'node:timers/promises'
 import { existsSync } from 'node:fs'
 import { once } from 'node:events'
@@ -131,6 +132,20 @@ export function rewriteOllamaOpenAiBody(
   adaptiveOutput = false,
 ): Uint8Array<ArrayBuffer> | undefined {
   if (body === undefined || model === undefined || model.backend === 'llama-server') return body
+  if (model.backend === 'rustingstrata') {
+    if (suffix !== '/chat/completions') throw new Error('RustingStrata supports chat completions only')
+    const parsed: unknown = JSON.parse(Buffer.from(body).toString('utf8'))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid RustingStrata request')
+    const value = parsed as Record<string, unknown>
+    value.model = model.rustingStrataModelName
+    const requested = value.max_tokens ?? value.max_completion_tokens ?? value.max_output_tokens
+    if (typeof requested === 'number' && Number.isSafeInteger(requested) && requested > 0) {
+      value.max_tokens = Math.min(requested, model.maxTokens)
+    }
+    delete value.max_completion_tokens
+    delete value.max_output_tokens
+    return new Uint8Array(Buffer.from(JSON.stringify(value), 'utf8'))
+  }
   if (model.backend === 'strata') {
     if (suffix.split('?')[0] !== '/chat/completions') throw new Error('Strata route supports chat completions only')
     const parsed: unknown = JSON.parse(Buffer.from(body).toString('utf8'))
@@ -223,6 +238,7 @@ async function forward(
   response: ServerResponse,
   options: LocalProxyOptions,
 ): Promise<void> {
+  const gatewayStartedAt = performance.now()
   let prefillTimer: ReturnType<typeof setInterval> | undefined
   let prefillStream = false
   let admission: InferenceAdmissionLease | undefined
@@ -309,7 +325,7 @@ async function forward(
         })
         return
       }
-      if (!hearthModel && /^(?:strata|ollama):/u.test(hearthRuntime.selectedModelId)) await manager.refreshCatalog()
+      if (!hearthModel && /^(?:strata|rustingstrata|ollama):/u.test(hearthRuntime.selectedModelId)) await manager.refreshCatalog()
       let contextNegotiation: LocalContextNegotiation | void = undefined
       if (request.method === 'POST') {
         const required = Number(new URL(incomingPath, 'http://127.0.0.1').searchParams.get('required_context'))
@@ -342,7 +358,8 @@ async function forward(
       const offeredContext = experiment ? selected.nativeContextWindow ?? selected.contextWindow : selected.contextWindow
       jsonResponse(response, 200, {
         selectedModelId: selected.id,
-        ...(selected.backend === 'ollama' && selected.capabilities?.includes('vision') ? { supportsImages: true } : {}),
+        ...((selected.backend === 'ollama' && selected.capabilities?.includes('vision'))
+          || ((selected.backend === 'strata' || selected.backend === 'rustingstrata') && selected.vision === true) ? { supportsImages: true } : {}),
         inferenceAdmission: queue.snapshot(),
         ...(selected.backend === 'ollama' ? { runnerGuardian: 'windows-runner-reset-v2',
           devicePolicy: ollamaHardwareOptions().num_gpu === 0 ? 'cpu-only' : 'backend-auto' } : {}),
@@ -465,6 +482,14 @@ async function forward(
           type: 'phoenix_local_unknown_model',
         },
       })
+      return
+    }
+    if (selected.backend === 'rustingstrata' && request.headers.authorization !== PHOENIX_LOCAL_PROXY_AUTHORIZATION) {
+      jsonResponse(response, 401, { error: { type: 'phoenix_local_unauthorized' } })
+      return
+    }
+    if (selected.backend === 'rustingstrata' && (request.method !== 'POST' || suffix !== '/chat/completions')) {
+      jsonResponse(response, 404, { error: { type: 'phoenix_local_unsupported_route' } })
       return
     }
     // Explicit one-shot, local-only lab export. Never send content to telemetry,
@@ -696,7 +721,7 @@ async function forward(
     }
     const thinking = startedRuntime.thinking === undefined ? false : startedRuntime.thinking
     const isOllama = selected.backend === 'ollama'
-    backendName = isOllama ? 'Ollama' : selected.backend === 'strata' ? 'Strata' : 'llama-server'
+    backendName = isOllama ? 'Ollama' : selected.backend === 'strata' ? 'Strata' : selected.backend === 'rustingstrata' ? 'RustingStrata' : 'llama-server'
     if (document !== undefined) {
       if (ephemeralHistory) await manager.refreshSelectedOllamaContext()
       const currentModel = (): LocalModelCatalogEntry | undefined => {
@@ -776,7 +801,7 @@ async function forward(
       ? rewriteOllamaOpenAiBody(suffix, body, selected, thinking, adaptiveNative) : body
     // Larger GGUF prompts need time for CPU prefill. Renew the idle deadline
     // on each nonempty upstream chunk. Nonstreaming cannot report progress.
-    const ggufStreaming = (selected.backend === 'llama-server' || selected.backend === 'strata') && request.method === 'POST'
+    const ggufStreaming = !isOllama && request.method === 'POST'
       && suffix.split('?')[0] === '/chat/completions' && body !== undefined
       && (JSON.parse(Buffer.from(body).toString('utf8')) as { stream?: unknown } | null)?.stream === true
     const idleMs = nativeChat?.stream === true ? (options.ollamaDeadlineMs ?? OLLAMA_STREAM_IDLE_TIMEOUT_MS)
@@ -840,10 +865,22 @@ async function forward(
       }, options.ollamaPrefillCommentMs ?? 30_000)
       prefillTimer.unref()
     }
+    const upstreamHeaders = requestHeaders(request)
+    if (selected.backend === 'rustingstrata') {
+      const authorization = manager.rustingStrataAuthorization?.(backendBaseUrl, selected.id)
+      if (authorization === undefined || !/^http:\/\/127\.0\.0\.1:[0-9]+\/v1$/u.test(backendBaseUrl)) {
+        jsonResponse(response, 503, { error: { type: 'phoenix_local_unavailable' } })
+        return
+      }
+      // Only these two headers reach the engine. Never forward a browser credential or proxy header.
+      for (const name of Array.from(upstreamHeaders.keys())) upstreamHeaders.delete(name)
+      upstreamHeaders.set('content-type', 'application/json')
+      upstreamHeaders.set('authorization', authorization)
+    }
     const upstream = nativeChat === undefined
       ? await fetch(`${backendBaseUrl}${suffix}`, {
-        method: request.method ?? 'POST', headers: requestHeaders(request),
-        ...(selected.backend === 'strata' ? { redirect: 'error' as const } : {}),
+        method: request.method ?? 'POST', headers: upstreamHeaders,
+        ...(selected.backend === 'strata' || selected.backend === 'rustingstrata' ? { redirect: 'error' as const } : {}),
         ...(forwardedBody === undefined ? {} : { body: forwardedBody }), signal,
       })
       : await requestOllamaChat(new URL('/api/chat', backendBaseUrl), requestHeaders(request),
@@ -888,11 +925,16 @@ async function forward(
     }
     const reader = upstream.body.getReader()
     let firstByte = true
+    const observeAnswer = selected.backend === 'rustingstrata' && ggufStreaming && upstream.ok
+      && upstream.headers.get('content-type')?.includes('text/event-stream') === true
+      ? createRustingAnswerObserver() : undefined
+    let firstAnswerMs: number | undefined
     try {
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
         if (value.byteLength > 0) markActivity()
+        if (observeAnswer?.(value)) firstAnswerMs = Math.round(performance.now() - gatewayStartedAt)
         if (firstByte) {
           firstByte = false
           // The request text, tool schemas, and model context are never logged.
@@ -906,6 +948,7 @@ async function forward(
       reader.releaseLock()
     }
     response.end()
+    if (firstAnswerMs !== undefined) manager.recordRustingGatewayTiming?.(selected.id, backendBaseUrl, firstAnswerMs)
   } catch (error) {
     if (response.destroyed) return
     if (prefillStream) {

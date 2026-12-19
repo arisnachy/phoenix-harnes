@@ -1,0 +1,70 @@
+import type { Context } from '@phoenix-ai/cordis'
+import { expect, it, vi } from 'vitest'
+import { installCodexImageGeneration } from '../src/image-generation.ts'
+
+it('routes an explicit Qwen-Image request only through the Qwen GPU bridge', async () => {
+  let execute: ((args: unknown, exec: unknown) => Promise<unknown>) | undefined
+  const generateQwenTrialImage = vi.fn(async () => { throw new Error('Qwen GPU busy') })
+  const fallback = vi.fn(() => { throw new Error('unexpected fallback') })
+  const context = {
+    tools: { register(d: { execute: typeof execute }) { execute = d.execute; return () => {} } },
+    subprocess: {}, attachments: {},
+    get() { return { generateQwenTrialImage, fluxGpuConfigured: () => true, generateFluxImage: fallback } },
+  } as unknown as Context
+  installCodexImageGeneration(context)
+  if (!execute) throw new Error('Image tool missing')
+  await expect(execute({ prompt: 'A blue cup', backend: 'qwen-image' }, {
+    signal: new AbortController().signal,
+    agent: { options: { provider: 'phoenix-local' } },
+  })).rejects.toThrow('Qwen GPU busy')
+  expect(generateQwenTrialImage).toHaveBeenCalledOnce()
+  expect(fallback).not.toHaveBeenCalled()
+})
+
+it('prefers Qwen for an ordinary local request when the owner selects it', async () => {
+  let execute: ((args: unknown, exec: unknown) => Promise<unknown>) | undefined
+  const generateQwenTrialImage = vi.fn(async (_: { prompt: string }) => { throw new Error('preferred Qwen path') })
+  const generateFluxImage = vi.fn(async () => { throw new Error('FLUX path') })
+  const context = {
+    tools: { register(d: { execute: typeof execute }) { execute = d.execute; return () => {} } },
+    subprocess: {},
+    attachments: {},
+    get() { return { qwenImagePreferred: () => true, generateQwenTrialImage, fluxGpuConfigured: () => true, generateFluxImage } },
+  } as unknown as Context
+  installCodexImageGeneration(context)
+  if (!execute) throw new Error('Image tool missing')
+  const request = { signal: new AbortController().signal, agent: { options: { provider: 'phoenix-local' } } }
+  await expect(execute({ prompt: 'A blue cup', backend: 'local' }, request)).rejects.toThrow('preferred Qwen path')
+  expect(generateQwenTrialImage.mock.calls[0]?.[0].prompt).toMatch(/crisp edges/)
+  expect(generateFluxImage).not.toHaveBeenCalled()
+  await expect(execute({ prompt: 'A blue cup', backend: 'flux' }, request)).rejects.toThrow('FLUX path')
+  expect(generateFluxImage).toHaveBeenCalledOnce()
+})
+
+it('passes the current user photo directly to local Qwen, without trying a remote or text-only fallback', async () => {
+  let execute: ((args: unknown, exec: unknown) => Promise<unknown>) | undefined
+  const ref = { attachmentId: 'photo-fixture', mediaType: 'image/png', bytes: 8, width: 16, height: 16 }
+  const bytes = Buffer.from('89504e470d0a1a0a', 'hex')
+  const generateQwenTrialImage = vi.fn(async (_: { reference?: Blob }) => { throw new Error('local edit reached') })
+  const readImage = vi.fn(async (_: object) => ({ ref, data: bytes }))
+  const ctx = {
+    tools: { register(d: { execute: typeof execute }) { execute = d.execute; return () => {} } },
+    subprocess: {},
+    attachments: { readImage },
+    get() { return { qwenImagePreferred: () => true, generateQwenTrialImage } },
+  } as unknown as Context
+  installCodexImageGeneration(ctx)
+  if (!execute) throw new Error('Image tool missing')
+  const events = [{ type: 'turn/start', data: {} }, { type: 'user/message', data: {
+    source: { kind: 'user' }, content: [{ type: 'text', text: 'Hazme una caricatura anime a partir de esta foto.' },
+      { type: 'image', attachment: ref }],
+  } }]
+  await expect(execute({ prompt: 'Make an anime portrait faithful to the current photo', backend: 'local' }, {
+    signal: new AbortController().signal,
+    agent: { options: { provider: 'phoenix-local' }, session: { header: {}, events } },
+  })).rejects.toThrow('local edit reached')
+  expect(readImage).toHaveBeenCalledOnce()
+  const transferred = generateQwenTrialImage.mock.calls[0]?.[0].reference
+  expect(transferred?.type).toBe('image/png')
+  expect(Buffer.from(await transferred!.arrayBuffer())).toEqual(bytes)
+})

@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
-import type { ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
+import type { FileAttachmentRef, ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
 import type { ToolCallBlock } from '@phoenix-ai/dsh-client-runtime/client'
 import { MarkdownText } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { AssistantChatData, ToolChatData } from '../contract/chat-nodes.ts'
@@ -24,6 +24,27 @@ import { nativeBrowserAction, toolActivity, type TurnActivity, type TurnProgress
 import { LivingMascot, mascotPose } from './LivingMascot.tsx'
 import chatCss from './ChatView.module.css'
 import css from './ToolActivityFlow.module.css'
+
+function GeneratedVideo({ attachment, load }: {
+  readonly attachment: FileAttachmentRef
+  readonly load: (attachment: FileAttachmentRef) => Promise<string>
+}) {
+  const [state, setState] = useState<{ url?: string; failed?: boolean }>({})
+  useEffect(() => {
+    let alive = true
+    void load(attachment).then((url) => {
+      if (alive) setState(url.startsWith('blob:') || url.startsWith('data:video/mp4;') ? { url } : { failed: true })
+    }, () => { if (alive) setState({ failed: true }) })
+    return () => { alive = false }
+  }, [attachment, load])
+  return <figure data-chat-flow-kind="generated-video" style={{ margin: '12px 0', width: 'min(100%, 640px)' }}>
+    <figcaption>Video local · MiniMax H3</figcaption>
+    {state.failed ? <p role="status">No se pudo reproducir el video.</p>
+      : state.url === undefined ? <p role="status">Cargando video…</p>
+        : <video aria-label="Video generado por MiniMax H3" controls playsInline preload="metadata" src={state.url}
+          onError={() =>{  setState({ failed: true }) }} style={{ width: '100%', borderRadius: 12 }} />}
+  </figure>
+}
 
 type SeatProps = Omit<ComponentProps<typeof ChatNodeSeat>, 'nodeKey'>
 
@@ -81,6 +102,7 @@ type FlowItem =
     readonly key: string
     readonly images: readonly { readonly attachment: ImageAttachmentRef }[]
   }
+  | { readonly kind: 'local-video'; readonly key: string; readonly attachment: FileAttachmentRef }
   | { readonly kind: 'local-image'; readonly key: string; readonly markdown: string }
   | { readonly kind: 'sports'; readonly key: string; readonly blocks: readonly GenerativeUiBlock[] }
   | { readonly kind: 'healthia'; readonly key: string; readonly blocks: readonly GenerativeUiBlock[] }
@@ -488,6 +510,7 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
   let pending: ActivityItem[] = []
   let pendingAnchorKey: string | undefined
   let sportsCards: GenerativeUiBlock[] = []
+  const videosShown = new Set<string>()
   let tradingVisible = false
   const sportsLocations = new Map<string, { flowIndex: number; blockIndex: number }>()
   // The current human turn owns the display domain. Incidental Binance reads
@@ -521,6 +544,16 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
     if (isWholeActivity(node.kind)) {
       if (node.kind === 'tool-call') {
         const result = (node.data as ToolChatData).root
+        if (isSettledTool(result) && !result.isError && result.call?.name === 'local_video_generation') {
+          for (const block of result.content) {
+            if (block.type !== 'file' || block.attachment.mediaType !== 'video/mp4'
+              || block.attachment.bytes <= 0 || block.attachment.bytes > 30_000_000
+              || videosShown.has(block.attachment.attachmentId)) continue
+            videosShown.add(block.attachment.attachmentId)
+            flush()
+            flow.push({ kind: 'local-video', key: 'video:' + block.attachment.attachmentId, attachment: block.attachment })
+          }
+        }
         for (const markdown of fastSdImageReceipts(result)) {
           if (localImagesShown.has(markdown)) continue
           localImagesShown.add(markdown)
@@ -1306,19 +1339,22 @@ function BrowserWorkspace({
                       ? <ChatNodeSeat nodeKey={item.key} {...seatProps} />
                       : item.kind === 'activity'
                         ? <ToolActivityGroup items={item.items} anchorKey={item.anchorKey} {...seatProps} />
-                        : item.kind === 'local-image'
-                          ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
-                          : item.kind === 'images'
-                            ? <div data-chat-flow-kind="generated-image">
-                              {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
-                            </div>
-                            : item.kind === 'optimistic'
-                              ? <PendingSteeringBubble
-                                content={[{ type: 'text', text: item.text }]}
-                                renderMessageImages={seatProps.renderMessageImages}
-                                t={seatProps.t}
-                              />
-                              : null}
+                        : item.kind === 'local-video'
+                          ? (seatProps.loadImage === undefined ? null
+                            : <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage} />)
+                          : item.kind === 'local-image'
+                            ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
+                            : item.kind === 'images'
+                              ? <div data-chat-flow-kind="generated-image">
+                                {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
+                              </div>
+                              : item.kind === 'optimistic'
+                                ? <PendingSteeringBubble
+                                  content={[{ type: 'text', text: item.text }]}
+                                  renderMessageImages={seatProps.renderMessageImages}
+                                  t={seatProps.t}
+                                />
+                                : null}
             </Fragment>
           ))}
         </div>
@@ -1544,21 +1580,24 @@ export function ToolActivityFlow({
                             t={seatProps.t}
                           />
                         )
-                        : item.kind === 'local-image'
-                          ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
-                          : item.kind === 'images'
-                            ? (
-                              <div data-chat-flow-kind="generated-image">
-                                {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
-                              </div>
-                            )
-                            : (
-                              <ToolActivityGroup
-                                items={item.items}
-                                anchorKey={item.anchorKey}
-                                {...seatProps}
-                              />
-                            )}
+                        : item.kind === 'local-video'
+                          ? (seatProps.loadImage === undefined ? null
+                            : <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage} />)
+                          : item.kind === 'local-image'
+                            ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
+                            : item.kind === 'images'
+                              ? (
+                                <div data-chat-flow-kind="generated-image">
+                                  {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
+                                </div>
+                              )
+                              : (
+                                <ToolActivityGroup
+                                  items={item.items}
+                                  anchorKey={item.anchorKey}
+                                  {...seatProps}
+                                />
+                              )}
         </Fragment>
       ))}
       {secureRequest !== null && secureRequest.browserKey === visibleBrowserKey && (

@@ -1,6 +1,6 @@
 /** Conversation slot declarations and their composed component props. */
 import type { ReactNode, RefObject } from 'react'
-import type { FileAttachmentLimits, ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
+import type { FileAttachmentLimits, FileAttachmentRef, ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
 import type {
   InjectFace, MaybeSnapshotSelectorHook, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore,
   SlotHookFactory, SnapshotSelectorHook,
@@ -486,7 +486,7 @@ export interface ChatNodeOwnerProps {
   /** Render a historical image group through the attachment slot. */
   renderMessageImages: RenderMessageImages
   /** Resolve one historical image attachment to a browser-loadable URL. */
-  loadImage?: (attachment: ImageAttachmentRef) => Promise<string>
+  loadImage?: (attachment: ImageAttachmentRef | FileAttachmentRef) => Promise<string>
   fileMentions: (owner: TurnTailOwnerProps) => MarkdownFileMentions | undefined
   /** Workspace-path vocabulary for ordinary assistant prose; optional for legacy compositions. */
   workspaceFileMentions?: ((owner: ChatWorkspaceFileMentionOwner) => MarkdownFileMentions | undefined) | undefined
@@ -868,7 +868,7 @@ export interface ChatViewInjected {
   openFile: (path: string) => Promise<void>
   loadOlder: () => void
   /** Resolve a session-authorized historical image for inline display. */
-  loadImage: (attachment: ImageAttachmentRef) => Promise<string>
+  loadImage: (attachment: ImageAttachmentRef | FileAttachmentRef) => Promise<string>
   /** Hand a call off to the trajectory view: write the one-shot inspect target and switch tabs. */
   inspectCall: (callId: CallId) => void
   /** Execute a code artifact through the host's isolated HARDNESS runtime. */

@@ -367,6 +367,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ownerPropsReferences: [
       'CanvasWorkspaceRequest',
       'ChatWorkspaceFileMentionOwner',
+      'FileAttachmentRef',
       'ImageAttachmentRef',
       'MarkdownFileMentions',
       'RenderMessageImages',

@@ -538,7 +538,7 @@ export type PhoenixLocalModelPhase =
 export interface PhoenixLocalModelCatalogEntry {
   readonly id: string
   readonly displayName: string
-  readonly backend: 'ollama' | 'llama-server' | 'strata'
+  readonly backend: 'ollama' | 'llama-server' | 'strata' | 'rustingstrata'
   readonly sizeBytes: number
   readonly estimatedRamBytes: number
   readonly contextWindow: number
@@ -550,6 +550,8 @@ export interface PhoenixLocalModelCatalogEntry {
   readonly weightGroup?: string
   readonly architecture?: string
   readonly lastRates?: { prefill?: number; decode?: number }
+  readonly runtimeVersion?: string
+  readonly vision?: boolean
   readonly quantization?: string
   readonly parameterSize?: string
   readonly maxTokens: number
@@ -612,6 +614,18 @@ export interface PhoenixLocalModelSnapshot {
   readonly selectedModelId: string
   readonly installedModelIds: readonly string[]
   readonly strataInstalledModelIds?: readonly string[]
+  readonly rustingStrataInstalledModelIds?: readonly string[]
+  readonly rustingGatewayFirstAnswerMs?: number
+  readonly rustingStrataTelemetry?: {
+    readonly backend: 'cuda'
+    readonly contextWindow: number
+    readonly vramUsedBytes?: number
+    readonly vramTotalBytes?: number
+    readonly ramCapBytes?: number
+    readonly expertHits?: number
+    readonly expertMisses?: number
+    readonly lastRates?: { readonly prefill?: number; readonly decode?: number }
+  }
   readonly strataActive?: boolean
   readonly phase: PhoenixLocalModelPhase
   readonly installation?: { readonly modelId: string; readonly stage: 'preparing' | 'runtime-download' | 'runtime-extract' | 'model-download' | 'verifying' | 'strata-setup' | 'activating' | 'complete' | 'failed' }
@@ -859,4 +873,10 @@ export interface HardwareInventorySnapshot {
   }[] | null
   readonly fixedDiskBytes: number | null
   readonly freeDiskBytes: number | null
+}
+
+/** Public status of the optional Windows media installation. */
+export interface LocalMediaJobState {
+  phase: 'unavailable' | 'missing' | 'running' | 'ready' | 'error'
+  downloadBytes: number
 }

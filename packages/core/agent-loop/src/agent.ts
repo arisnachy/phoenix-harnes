@@ -1,3 +1,4 @@
+import { localToolFormatRepair, visibleLanguage, visibleLanguageInstruction } from './visible-language.ts'
 /**
  * Default Agent driver over queued turns and step-boundary input. Every request
  * is derived from the session log.
@@ -74,9 +75,11 @@ function hasFocusedPublicNavigation(assembly: PromptAssembly): boolean {
  * Render current values on every call: no cached permissions, stale private
  * content, or shared conversation history. The engine owns actual KV reuse.
  * @param assembly - Current authorized assembly, without a local-only cognitive projection.
+ * @param incomingUserText - Latest genuine human turn text, not a tool result.
+ * @param repairToolFormat - Whether the previous tool call needs a localized retry.
  * @returns Complete rendered text in cache-friendly local order.
  */
-export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
+export function renderResidentLocalPrompt(assembly: PromptAssembly, localePreference?: unknown, incomingUserText = '', repairToolFormat = false): string {
   const capabilities = new Set(LOCAL_DYNAMIC_GUIDANCE)
   // Task directives, live environment identifiers and discovered schemas
   // belong after long-lived capability guidance. Re-render them every time;
@@ -113,8 +116,18 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly): string {
   // The managed checkout includes the update SHA. Keep that path after
   // the shared tool guidance so upgrades do not invalidate the entire tail.
   const checkout = environment.filter(section => section.name === 'harness:source')
-  return LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({ ...assembly,
-    sections: [...identity, ...stable, ...tail, ...environment.filter(section => section.name !== 'harness:source'), ...checkout] }) + addresses.map(address => '\n\n' + address).join('')
+  const chosenLanguage = visibleLanguage(localePreference, language, incomingUserText)
+  const conflictingTeam = (chosenLanguage === 'es' && language?.startsWith('Team conversational language: English (en).') === true)
+    || (chosenLanguage === 'en' && language?.startsWith('Team conversational language: Spanish (es).') === true)
+    || chosenLanguage === 'zh'
+  const active = environment.filter(section => section.name !== 'harness:source'
+    && (!conflictingTeam || section.name !== 'team:language-lock'))
+  const prompt = LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({
+    ...assembly, sections: [...identity, ...stable, ...tail, ...active, ...checkout],
+  }) + addresses.map(address => '\n\n' + address).join('')
+  const repair = repairToolFormat ? localToolFormatRepair(chosenLanguage) : ''
+  const boundary = visibleLanguageInstruction(chosenLanguage)
+  return [prompt, repair, boundary].filter(Boolean).join('\n\n')
 }
 
 /**
@@ -429,12 +442,15 @@ export class ReactLoopAgent implements Agent {
   }
 
   /** Shared native local prompt presentation for ordinary calls and prefix evaluation. */
-  private residentLocalSystem(assembly: PromptAssembly, tools: PromptAssembly['tools']): string {
-    let system = renderResidentLocalPrompt(assembly)
+  private residentLocalSystem(
+    assembly: PromptAssembly,
+    tools: PromptAssembly['tools'],
+    incomingUserText = '',
+    repairToolFormat = false,
+  ): string {
     const locale = this.loopCtx.get('settings')?.get(settingsNamespace('locale'))
     const preference = typeof locale === 'object' && locale !== null && 'preference' in locale ? locale.preference : undefined
-    const language = preference === 'es' ? 'Spanish (Español)' : preference === 'en' ? 'English' : preference === 'zh' ? 'Chinese (中文)' : undefined
-    if (language !== undefined) system += '\n\nUse the configured language, ' + language + ', for user-facing replies, brief progress summaries and explanations unless explicitly requested otherwise. Preserve tool identifiers, original source quotations, arguments and URLs.'
+    let system = renderResidentLocalPrompt(assembly, preference, incomingUserText, repairToolFormat)
     system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
     if (tools.some(tool => tool.name === 'tool_search')) {
       system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
@@ -644,7 +660,10 @@ export class ReactLoopAgent implements Agent {
       // of oversized Phoenix Local context. Never consume an injected step
       // or a context-dependent/attachment-bearing user request here.
       const imagePrompt = this.inbox.nextStep.length === 0
-        ? localImageDirectPrompt(this.inbox.nextTurn[0])
+        ? localImageDirectPrompt(this.inbox.nextTurn[0],
+          ((this.loopCtx.get as (name: string) => unknown)('pluginInventory') as {
+            qwenImagePreferred?: () => boolean
+          } | undefined)?.qwenImagePreferred?.() === true)
         : undefined
       if (imagePrompt !== undefined) {
         const [user] = this.inbox.claim('next-turn', turn)
@@ -1176,9 +1195,7 @@ export class ReactLoopAgent implements Agent {
       // Cognitive parity: the resident window is a hardware admission constraint,
       // never a license to rewrite or omit authored instructions. The exact
       // request is sent to the adapter, which owns admission and explicit errors.
-      system = this.residentLocalSystem(assembly, tools)
-      if (repairToolFormat) system += '\nYour previous reply printed a tool call as text. Nothing ran. '
-        + 'Call an offered tool through native function calling or use tool_search. Do not print XML or claim success.'
+      system = this.residentLocalSystem(assembly, tools, incomingUserText, repairToolFormat)
     }
     const header = canonicalHeader({
       config,

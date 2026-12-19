@@ -282,18 +282,34 @@ describe('Secure Ask dismissal persists per conversation and website', () => {
 
 describe('Smart Browser lifecycle and cleanup',()=>{
   it('ends only the specified conversation-owned Chromium session after completion',async()=>{
-    const calls:Array<{url:string;type:string;sessionId:string}>=[]
+    const calls:Array<{ url:string;type:string;sessionId:string }>=[]
     const original=globalThis.fetch
     try{
       vi.stubGlobal('fetch',vi.fn(async(input:string,init?:RequestInit)=>{
-        const body=JSON.parse(String(init?.body)) as {type:string;sessionId:string}
-        calls.push({url:String(input),...body})
-        return new Response(JSON.stringify({available:false,tabs:[]}),{status:200})
+        const body=JSON.parse(String(init?.body)) as { type:string;sessionId:string }
+        calls.push({ url:String(input),...body })
+        return new Response(JSON.stringify({ available:false,tabs:[] }),{ status:200 })
       }))
       expect(await releaseMiniBrowserSession('conversation-1')).toBe(true)
-      expect(calls).toEqual([{url:'/phoenix-mini-browser/action',type:'release-session',sessionId:'conversation-1'}])
+      expect(calls).toEqual([{ url:'/phoenix-mini-browser/action',type:'release-session',sessionId:'conversation-1' }])
       expect(await releaseMiniBrowserSession('../../../foreign')).toBe(false)
       expect(calls).toHaveLength(1)
     }finally{vi.stubGlobal('fetch',original);vi.unstubAllGlobals()}
+  })
+})
+
+describe('MiniMax H3 native playback', () => {
+  const attachment = { attachmentId: 'video-fixture', mediaType: 'video/mp4', bytes: 3200, name: 'clip.mp4' }
+  const node = (name: string, isError = false, mediaType = 'video/mp4'): BrowserFlowNode => ({
+    key: 'video', kind: 'tool-call', data: { root: {
+      kind: 'tool-result', callId: 'video-1', call: { name, argsRaw: '{}' },
+      content: [{ type: 'file', attachment: { ...attachment, mediaType } }], isError, subCalls: [],
+    } },
+  })
+  it('plays only a real MP4 file from a successful native video tool', () => {
+    expect(buildFlow([node('local_video_generation')]).filter(item => item.kind === 'local-video'))
+      .toMatchObject([{ attachment }])
+    expect(buildFlow([node('other_tool'), node('local_video_generation', true), node('local_video_generation', false, 'text/html')])
+      .filter(item => item.kind === 'local-video')).toEqual([])
   })
 })
