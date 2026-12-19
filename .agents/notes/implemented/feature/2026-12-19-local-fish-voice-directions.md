@@ -1,5 +1,20 @@
-# Local Fish S2 voice directions
+# Agent Note: Local Fish S2 voice directions
 
-The Fish S2 adapter keeps speech direction separate from visible chat text. The speech tool offers one documented cue per phrase, rejects arbitrary cue markup, and routes explicit expressions only to Fish. Spanish speech can opt into an installed private Fish profile, without changing the model used for chat or enabling cloud speech. The verified voice-matched laugh is played as its own audio event; the remaining phrase is synthesized normally. Other expression labels are supported as input controls, not guarantees of perceptual quality.
+Status: implemented
 
-Providers verify their local assets before playback. Model files, speaker reference, generated laugh and profile stay outside the repository. The release must not default to the desktop user's voice. Acceptance includes a real Windows synthesis with the pinned assets, an explicit no-provider rejection for an expression, and a normal chat staying text-only unless it makes a speech request.
+## Problem
+
+Local speech needs expressive directions without exposing engine markup in chat, while leaving text-only chat and cloud speech unchanged.
+
+## Decision
+
+The opt-in Fish S2 provider accepts one documented cue per phrase and rejects arbitrary cue markup. Keep cues separate from spoken text and visible chat. Route speech with an explicit cue only to a provider that supports it, and return an unavailable result rather than silently dropping the cue. The verified voice-matched laugh is played as a separate event; the remaining phrase is synthesized normally.
+
+## Alternatives considered
+
+- Read emotion tags as text or accept arbitrary engine markup: this can speak the tags aloud and makes provider behavior unpredictable.
+- Default to Fish or use cloud speech for unavailable expressions: both would change provider selection without an explicit opt-in.
+
+## Consequences
+
+The package ships a standalone Node worker, but the model, private speaker reference, generated laugh and profile remain outside the repository. The provider verifies installed assets before playback and does not change the chat model. Expression labels are supported inputs, not guarantees of perceptual quality. The verified Windows CPU synthesis does not establish live-conversation latency.
