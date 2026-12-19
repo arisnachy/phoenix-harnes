@@ -190,9 +190,11 @@ export async function normalizeAvatar(image: Blob, zoom = 1, offsetX = 0, offset
     const side = Math.min(bitmap.width, bitmap.height) / factor
     const x = Math.max(0, Math.min(bitmap.width - side, (bitmap.width - side) * (offsetX + 1) / 2))
     const y = Math.max(0, Math.min(bitmap.height - side, (bitmap.height - side) * (offsetY + 1) / 2))
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
     ctx.drawImage(bitmap, x, y, side, side, 0, 0, 768, 768)
     const output = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((blob) => { if (blob === null) reject(new Error('Image conversion failed')); else resolve(blob) }, 'image/webp', 0.9)
+      canvas.toBlob((blob) => { if (blob === null) reject(new Error('Image conversion failed')); else resolve(blob) }, 'image/png')
     })
     if (output.size > MAX_RASTER) throw new Error('Normalized portrait exceeds size limits')
     return output
