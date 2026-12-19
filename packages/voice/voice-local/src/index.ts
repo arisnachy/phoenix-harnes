@@ -14,6 +14,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { Context } from '@phoenix-ai/cordis'
 import z from '@phoenix-ai/schemastery'
 import { createNaturalTextToSpeechProvider } from './natural.ts'
+import { detectInstalledFishVoice } from './fish.ts'
 import type {
   VoiceSpeechToTextProvider,
   VoiceSynthesisRequest,
@@ -224,6 +225,15 @@ export function detectInstalledKokoro(
 /** Register configured local TTS and STT adapters into `ctx.voice`. */
 export function apply(ctx: Context, config: Config): void {
   const voice = ctx.voice
+  const fishInstall = detectInstalledFishVoice()
+  if (fishInstall) {
+    const fish = createNaturalTextToSpeechProvider({
+      ...fishInstall, id: 'fish-s2-local', priority: 350, fishExpressions: true,
+      requestTimeoutMs: 270_000, maxChunkChars: 150,
+    })
+    voice.registerTextToSpeechProvider(fish)
+    ctx.effect(() => () => { fish.close() }, 'Fish local voice teardown')
+  }
   const explicitNaturalCommand = config.naturalCommand?.trim()
   const bundledNatural = config.naturalBundledCosyVoice === true
   const naturalCommand = explicitNaturalCommand !== undefined && explicitNaturalCommand !== ''

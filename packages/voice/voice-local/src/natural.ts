@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import { fishSpeechPlan } from '@phoenix-ai/dsh-voice'
 import type {
   VoiceSynthesisRequest,
   VoiceTextToSpeechProvider,
@@ -36,6 +37,8 @@ export interface NaturalVoiceProviderOptions {
   readonly id?: string
   /** Provider priority, lower than PHOENIX Natural for Kokoro. */
   readonly priority?: number
+  /** Use the Fish daemon's typed speech parts. */
+  readonly fishExpressions?: boolean
   /** Arguments passed without a shell. */
   readonly args?: readonly string[]
   /** Maximum time for the resident engine to emit its ready frame. */
@@ -143,6 +146,7 @@ export function createNaturalTextToSpeechProvider(
   const daemon = new NaturalVoiceDaemon({
     command,
     args,
+    fishExpressions: options.fishExpressions === true,
     startupTimeoutMs: positiveInteger(options.startupTimeoutMs ?? 45_000, 'startupTimeoutMs'),
     requestTimeoutMs: positiveInteger(options.requestTimeoutMs ?? 120_000, 'requestTimeoutMs'),
     maxChunkChars: positiveInteger(options.maxChunkChars ?? 180, 'maxChunkChars'),
@@ -162,6 +166,7 @@ export function createNaturalTextToSpeechProvider(
 interface ResolvedNaturalVoiceOptions {
   readonly command: string
   readonly args: readonly string[]
+  readonly fishExpressions: boolean
   readonly startupTimeoutMs: number
   readonly requestTimeoutMs: number
   readonly maxChunkChars: number
@@ -227,6 +232,9 @@ class NaturalVoiceDaemon {
         gender: request.gender ?? 'feminine',
         chunks,
         style: naturalVoiceStyle(request.text),
+        ...(this.options.fishExpressions ? {
+          parts: chunks.flatMap((chunk, index) => fishSpeechPlan(chunk, index === 0 ? request.expression : undefined)),
+        } : {}),
       }
       child.stdin.write(`${JSON.stringify(frame)}\n`, (error) => {
         if (error !== null && error !== undefined) finish(error)

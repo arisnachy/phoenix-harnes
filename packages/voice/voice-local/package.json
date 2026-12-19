@@ -28,7 +28,8 @@
   "files": [
     "lib/index.js",
     "lib/invariant.js",
-    "lib/types/**/*.d.ts"
+    "lib/types/**/*.d.ts",
+    "runtime/fish-s2-daemon.mjs"
   ],
   "license": "MIT",
   "peerDependencies": {

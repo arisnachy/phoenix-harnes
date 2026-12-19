@@ -7,6 +7,8 @@ export interface VoiceConversationStatus {
   readonly provider?: string
 }
 
+import type { VoiceExpression } from './expression.ts'
+
 /** One already-stable semantic speech segment from a growing assistant reply. */
 export interface VoiceConversationSpeakRequest {
   readonly key: string
@@ -14,6 +16,8 @@ export interface VoiceConversationSpeakRequest {
   readonly text: string
   readonly language?: string
   readonly final?: boolean
+  /** Optional local voice direction, separately validated by the Host. */
+  readonly expression?: VoiceExpression
 }
 
 /** Immediate admission result; playback continues asynchronously on the Host. */

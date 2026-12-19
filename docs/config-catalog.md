@@ -3422,7 +3422,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:933`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:939`](../packages/core/tools/src/index.ts)
 
 <a id="phoenix-aidsh-typert-loader"></a>
 
@@ -3511,7 +3511,7 @@ export interface VoiceRuntimeConfig {
 }
 ```
 
-Source: [`packages/voice/voice/src/index.ts:147`](../packages/voice/voice/src/index.ts)
+Source: [`packages/voice/voice/src/index.ts:153`](../packages/voice/voice/src/index.ts)
 
 <a id="phoenix-aidsh-voice-local"></a>
 
@@ -3551,7 +3551,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/voice/voice-local/src/index.ts:157`](../packages/voice/voice-local/src/index.ts)
+Source: [`packages/voice/voice-local/src/index.ts:158`](../packages/voice/voice-local/src/index.ts)
 
 <a id="phoenix-aidsh-web"></a>
 
