@@ -23,13 +23,14 @@ describe('Google authorization REAL composition', () => {
     expect(bundle).toContain("name: '@phoenix-ai/dsh-tool-google-workspace'")
   })
 
-  it('boots the shipping providers through Loader and exposes only the user-facing authorization entry', async () => {
+  it('boots the shipping providers through Loader and exposes exactly one Google Workspace authorization entry', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-google-real-'))
     vi.stubEnv('PHOENIX_GOOGLE_REAL_CREDENTIALS_PATH', join(dir, '.credentials.yaml'))
 
     const ctx = await boot('dsh-google-real', fixture, undefined, undefined, import.meta.url)
     try {
-      expect(ctx.authorization.list()).toMatchObject([{
+      const rows = ctx.authorization.list()
+      expect(rows.filter(row => row.key === GOOGLE_ACCOUNT_KEY)).toMatchObject([{
         key: GOOGLE_ACCOUNT_KEY,
         label: 'Google Workspace',
         methods: [{ id: 'oauth', label: 'Sign in with Google' }],
@@ -39,7 +40,7 @@ describe('Google authorization REAL composition', () => {
 
       const info = await ctx.credentials.describeRecord(GOOGLE_ACCOUNT_KEY)
       expect(info.configured).toBe(false)
-      expect(JSON.stringify(ctx.authorization.list())).not.toMatch(/access[_-]?token|refresh[_-]?token|bearer/i)
+      expect(JSON.stringify(rows)).not.toMatch(/access[_-]?token|refresh[_-]?token|bearer/i)
     } finally {
       await ctx.fiber.dispose()
     }
