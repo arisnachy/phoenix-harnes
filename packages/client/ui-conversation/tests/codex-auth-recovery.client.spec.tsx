@@ -37,7 +37,7 @@ describe('Codex missing credential recovery', () => {
     await waitFor(() => {
       expect(screen.getByText('Preparando el enlace seguro de ChatGPT…')).toBeDefined()
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+    fireEvent.click(screen.getByText('Cerrar', { selector: 'button' }))
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(cancel).toHaveBeenCalledWith({ attemptId: 'native-1' })
   })
