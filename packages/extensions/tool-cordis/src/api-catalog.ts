@@ -6366,7 +6366,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'VoiceTextToSpeechProvider',
-    declaration: 'export interface VoiceTextToSpeechProvider {\n    readonly id: string;\n    readonly priority: number;\n    available(): boolean;\n    speak(request: VoiceSynthesisRequest): Promise<void>;\n}',
+    declaration: 'export interface VoiceTextToSpeechProvider {\n    readonly id: string;\n    readonly priority: number;\n    available(): boolean;\n    readonly expressions?: readonly VoiceExpression[];\n    speak(request: VoiceSynthesisRequest): Promise<void>;\n}',
   },
   {
     name: 'VoiceTranscript',
