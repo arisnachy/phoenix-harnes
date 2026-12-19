@@ -10,7 +10,7 @@
  * @module dsh-llm-pi-ai/image-generation
  */
 
-import { parseVideoBrief, saveWorkspaceVideo } from './video-generation.ts'
+import { parseVideoBrief, prepareEpisode, saveWorkspaceVideo } from './video-generation.ts'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -1683,6 +1683,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
     parameters: {
       type: 'object', additionalProperties: false, required: ['imagePrompt', 'videoPrompt'],
       properties: {
+        seriesId: { type: 'string', description: 'Slug estable de la serie, reutilizado en todos sus episodios.' },
+        episode: { type: 'integer', minimum: 1, description: 'Número de episodio cuando se usa seriesId.' },
+        cast: { type: 'string', maxLength: 800, description: 'Solo al crear la serie. Nombres, rasgos, vestuario, voces y acentos.' },
         imagePrompt: { type: 'string', description: 'Plano inicial coherente: personajes, encuadre y ambiente, sin instrucciones de movimiento.' },
         videoPrompt: { type: 'string', description: 'Acción, cámara, sonidos y diálogo exacto. Si corresponde, especifica voz en español.' },
       },
@@ -1696,16 +1699,18 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
     },
     timeoutMs: 30 * 60_000,
     async execute(raw, exec) {
-      const brief = parseVideoBrief(raw)
       const cwd = exec.agent?.session?.header.cwd
       const gateway = host()
       if (exec.agent?.options.provider !== 'phoenix-local' || !cwd || !gateway?.generateLocalH3) {
         throw new Error('Usa un chat de PHOENIX Local con espacio de trabajo y Strata activo.')
       }
       exec.signal.throwIfAborted()
+      const episode = await prepareEpisode(cwd, raw)
+      const brief = episode.brief
       const data = await gateway.generateLocalH3(brief, exec.signal)
       exec.signal.throwIfAborted()
       const path = await saveWorkspaceVideo(cwd, data)
+      await episode.record?.(path)
       const attachment = await services.attachments.saveFile({ data, mediaType: 'video/mp4', name: basename(path) })
       return { path, attachment, model: 'MiniMax H3 FL2VA INT8 + Qwen-Image' }
     },

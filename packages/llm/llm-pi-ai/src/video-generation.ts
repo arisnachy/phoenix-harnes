@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
+import { readFile, lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
 
 export function parseVideoBrief(value: unknown): { imagePrompt: string; videoPrompt: string } {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Falta el guion del video.')
@@ -35,4 +35,52 @@ export async function saveWorkspaceVideo(cwd: string, data: Buffer): Promise<str
   const path = join(folder, 'minimax-h3-' + randomUUID() + '.mp4')
   await writeFile(path, data, { flag: 'wx' })
   return path
+}
+
+/**
+ * Reuse a workspace's character and voice descriptions across episodes.
+ * @param cwd - Authorized project directory.
+ * @param raw - Video tool input including optional series metadata.
+ * @returns Render plan and a receipt writer called only after a successful render.
+ */
+export async function prepareEpisode(cwd: string, raw: unknown) {
+  if (!raw || typeof raw !== 'object' || !('seriesId' in raw)) return { brief: parseVideoBrief(raw) }
+  const { seriesId, cast, episode, ...script } = raw as Record<string, unknown>
+  if (typeof seriesId !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(seriesId)
+    || typeof episode !== 'number' || !Number.isSafeInteger(episode) || episode < 1) throw Error('Serie o episodio inválido.')
+  if (cast !== undefined && (typeof cast !== 'string' || cast.trim().length < 3 || cast.length > 800 || cast.includes('\0'))) {
+    throw Error('Ficha de personajes inválida.')
+  }
+  const base = parseVideoBrief(script)
+  let folder = await realpath(resolve(cwd))
+  for (const part of ['.artifacts', 'series', 'show-' + seriesId]) {
+    const path = join(folder, part)
+    await mkdir(path).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'EEXIST') throw e })
+    const info = await lstat(path)
+    if (!info.isDirectory() || info.isSymbolicLink() || await realpath(path) !== path) throw Error('Ruta de serie inválida.')
+    folder = path
+  }
+  const file = join(folder, 'cast.txt')
+  const info = await lstat(file).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== 'ENOENT') throw e
+    return undefined
+  })
+  if (info && (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > 3200)) throw Error('Ficha insegura.')
+  const saved = info ? await readFile(file, 'utf8') : undefined
+  const canon = saved ?? cast
+  if (typeof canon !== 'string' || !canon.trim() || canon.length > 800) throw Error('Indica el reparto al crear una serie.')
+  if (saved && cast !== undefined && saved !== cast) throw Error('La serie ya tiene otro reparto. Reutilízalo o crea otra serie.')
+  const enrich = (prompt: string) => canon + '\n' + prompt
+  const brief = parseVideoBrief({
+    ...script, imagePrompt: enrich(base.imagePrompt), videoPrompt: enrich(base.videoPrompt),
+    ...(Array.isArray(script.scenes) ? { scenes: script.scenes.map(enrich) } : {}),
+  })
+  if (saved === undefined) await writeFile(file, canon, { flag: 'wx' })
+  return {
+    brief,
+    record: async (output: string) => {
+      const receipt = join(folder, 'episode-' + episode + '-' + randomUUID() + '.json')
+      await writeFile(receipt, JSON.stringify({ seriesId, episode, cast: canon, script, output }), { flag: 'wx' })
+    },
+  }
 }

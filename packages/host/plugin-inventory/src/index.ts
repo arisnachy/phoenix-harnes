@@ -1236,10 +1236,11 @@ export class PluginInventoryGateway extends TypertRemoteService {
    * @returns Updated sanitized Phoenix Local state.
    */
   /** Host-only bridge, not exposed to RPC callers. */
-  fluxGpuConfigured(): boolean { return configuredFluxRoot() !== undefined }
+  fluxGpuConfigured(): boolean { return !qwenImagePreferred() && configuredFluxRoot() !== undefined }
 
   /** Admit FLUX only after the same Strata model cedes the GPU. */
   async generateFluxImage(args: FluxImageInput, signal: AbortSignal): Promise<Buffer> {
+    if (qwenImagePreferred()) throw new Error('El perfil de imágenes requiere Qwen-Image.')
     const root = configuredFluxRoot()
     if (root === undefined) throw new Error('FLUX GPU no está configurado.')
     const local = await this.localModel
