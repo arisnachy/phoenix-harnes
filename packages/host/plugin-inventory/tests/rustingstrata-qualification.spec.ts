@@ -40,3 +40,44 @@ it('does not impose the RTX 3060 target on unrelated qualified hardware', () => 
     ...pair, candidate: { ...pair.candidate, decode: 70 },
   })) })).toEqual({ promote: true })
 })
+
+it('rejects unsupported identities and benchmarks comparing different hardware or model artifacts', () => {
+  const input = evidence()
+  for (const baseline of [
+    { ...input.baseline, version: 'unknown' },
+    { ...input.baseline, profile: 'unknown' },
+    { ...input.baseline, hardware: 'd'.repeat(64) },
+    { ...input.baseline, artifact: 'e'.repeat(64) },
+  ]) {
+    expect(qualifyRustingStrata({ ...input, baseline })).toEqual({ promote: false, reason: 'identity' })
+  }
+})
+
+it.each([0, -1, NaN, Infinity])('rejects the invalid exclusive decode target %s', (minimumMedianDecode) => {
+  expect(qualifyRustingStrata({ ...evidence(), minimumMedianDecode })).toEqual({ promote: false, reason: 'evidence' })
+})
+
+it('averages both middle observations for even-sized release evidence', () => {
+  const input = evidence()
+  const short = input.pairs[0]
+  if (!short) throw new Error('fixture requires a pair')
+  const pairs = [
+    ...input.pairs,
+    {
+      ...short,
+      candidate: { ...short.candidate, userTask: 'short4' },
+      baseline: { ...short.baseline, userTask: 'short4' },
+    },
+  ].map((pair, index) => ({
+    ...pair,
+    candidate: {
+      ...pair.candidate,
+      decode: [56, 58, 64, 78, 80, 84, 86, 88, 90, 82][index] ?? pair.candidate.decode,
+    },
+  }))
+  expect(qualifyRustingStrata({ ...input, pairs })).toEqual({ promote: true })
+  expect(qualifyRustingStrata({ ...input, pairs, minimumMedianDecode: 81 })).toEqual({
+    promote: false,
+    reason: 'performance',
+  })
+})

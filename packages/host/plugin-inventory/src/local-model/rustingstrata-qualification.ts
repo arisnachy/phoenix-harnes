@@ -50,9 +50,13 @@ const validRun = (r: QualificationRun, id: QualificationIdentity): boolean =>
   && Number.isFinite(r.quality) && r.quality >= 0 && r.quality <= 1
   && Number.isFinite(r.ttftMs) && r.ttftMs > 0 && Number.isFinite(r.decode) && r.decode > 0
 
+// The evidence gate supplies at least three observations to every median.
 function median(values: number[]): number {
   values.sort((a, b) => a - b)
-  return ((values[Math.floor((values.length - 1) / 2)] ?? Infinity) + (values[Math.floor(values.length / 2)] ?? Infinity)) / 2
+  const midpoint = values.length / 2
+  const middle = values.slice(Math.ceil(midpoint) - 1, Math.floor(midpoint) + 1)
+  if (middle.length === 1) middle.push(...middle)
+  return middle.reduce((sum, value) => sum + value) / 2
 }
 
 /**
