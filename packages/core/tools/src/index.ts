@@ -180,13 +180,13 @@ function localInitialCapability(text: string): readonly string[] {
 function localExplicitImageIntent(text: string): boolean {
   const query = localDiscoveryText(text)
   return new RegExp(
-    String.raw`\b(?:genera(?:r|me)?|crea(?:r|me)?|disena(?:r|me)?|dibuja(?:r|me)?|haz(?:me)?|generate|create|draw|` +
-    String.raw`design|make)\s+(?:(?:una?|la|las|los|algunas?|a|an|the|some|\d+)\s+)?(?:imagen(?:es)?|foto(?:s)?|` +
+    String.raw`\b(?:genera(?:r|me)?|crea(?:r|me)?|disena(?:r|me)?|dibuja(?:r|me)?|haz(?:me)?|hacer(?:me|nos)?|hagas|edita(?:r|me)?|retoca(?:r|me)?|generate|create|draw|edit|retouch|` +
+    String.raw`design|make)\s+(?:(?:una?|uma|la|las|los|esta|esa|mi|algunas?|a|an|the|this|that|some|\d+)\s+)?(?:imagen(?:es)?|foto(?:s)?|` +
     String.raw`fotografia(?:s)?|ilustracion(?:es)?|logo|banner|poster|portada|image(?:s)?|photo(?:s)?|picture(?:s)?|` +
     String.raw`illustration(?:s)?|cover)\b`,
     'u',
   ).test(query)
-    && !/\b(?:no|not|never|sin)\s+(?:genera(?:r|s)?|crea(?:r|s)?|generate|create)\b/u.test(query)
+    && !/\b(?:no|not|never|sin)\s+(?:genera(?:r|s)?|crea(?:r|s)?|hagas|edita(?:r|s)?|generate|create|edit)\b/u.test(query)
 }
 
 const PUBLIC_WEB_SEARCH = 'web_search'

@@ -1,0 +1,76 @@
+import { execFile, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { access, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { dirname, join, resolve } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
+import { promisify } from 'node:util'
+import { generateFluxPng } from './phoenix-flux-client.mjs'
+
+const exec = promisify(execFile)
+export async function verifyFluxInstall(root) {
+  const portable = join(resolve(root), 'ComfyUI_windows_portable')
+  const python = join(portable, 'python_embeded', 'python.exe')
+  const main = join(portable, 'ComfyUI', 'main.py')
+  const files = ['diffusion_models/flux-2-klein-4b-fp8.safetensors', 'vae/flux2-vae.safetensors', 'text_encoders/qwen_3_4b.safetensors']
+  await Promise.all([python, main, join(portable, '.phoenix-verified-release'),
+    ...files.map(file => join(dirname(main), 'models', file))].map(p => access(p)))
+  return { python, main }
+}
+
+export async function runFluxGpu(root, args, signal, followup) {
+  const { python, main } = await verifyFluxInstall(root)
+  const probe = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+  for (;;) {
+    probe.throwIfAborted()
+    const gpu = await exec('nvidia-smi.exe', ['--query-gpu=memory.free', '--format=csv,noheader,nounits', '--id=0'], { timeout: 5_000, signal: probe })
+    const free = Number(gpu.stdout.trim())
+    if (!Number.isInteger(free)) throw new Error('No se pudo verificar la VRAM libre.')
+    if (free >= 9_000) break
+    await wait(500, undefined, { signal: probe })
+  }
+  const socket = createServer()
+  socket.listen(0, '127.0.0.1')
+  await once(socket, 'listening')
+  const address = socket.address()
+  if (!address || typeof address === 'string') throw new Error('No local FLUX port')
+  const { port } = address
+  await new Promise((ok, fail) => socket.close(error => error ? fail(error) : ok()))
+  const runs = join(resolve(root), 'runs')
+  await mkdir(runs, { recursive: true })
+  const run = await mkdtemp(join(runs, 'flux-'))
+  await Promise.all(['input', 'output', 'temp'].map(name => mkdir(join(run, name))))
+  signal.throwIfAborted()
+  const child = spawn(python, [
+    '-s', main, '--listen', '127.0.0.1', '--port', String(port), '--cuda-device', '0',
+    '--disable-all-custom-nodes', '--offline', '--disable-metadata', '--lowvram',
+    '--input-directory', join(run, 'input'), '--output-directory', join(run, 'output'), '--temp-directory', join(run, 'temp'),
+  ], { cwd: dirname(main), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  const exited = new Promise(ok => { child.once('exit', ok); child.once('error', ok) })
+  let log = ''
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', part => { log = (log + String(part)).slice(-24_000) })
+  try {
+    const ready = AbortSignal.any([signal, AbortSignal.timeout(90_000)])
+    for (;;) {
+      ready.throwIfAborted()
+      if (child.exitCode !== null || child.pid === undefined) throw new Error('ComfyUI se cerró antes de iniciar.')
+      const r = await fetch('http://127.0.0.1:' + port + '/system_stats', { signal: ready, redirect: 'error' }).catch(() => undefined)
+      if (r?.ok) {
+        const stats = await r.json()
+        if (!stats.devices?.some(d => d.type === 'cuda')) throw new Error('ComfyUI no confirmó CUDA.')
+        break
+      }
+      await wait(700, undefined, { signal: ready })
+    }
+    const first = await generateFluxPng(args, { port, signal })
+    if (followup) return await followup(first, next => generateFluxPng(next, { port, signal }))
+    return first
+  } catch (error) {
+    // The run directory is owner-local and outside published artifacts.
+    await writeFile(join(run, 'runtime.log'), log, { flag: 'wx' }).catch(() => {})
+    throw error
+  } finally {
+    child.kill()
+    await exited
+  }
+}
