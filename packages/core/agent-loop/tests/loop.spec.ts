@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@phoenix-ai/cordis'
 import LlmRuntime, { createUserMessage, CallId, LlmError, StreamChunk  } from '@phoenix-ai/dsh-llm'
 import SessionStore, { SessionId, TurnEndReason } from '@phoenix-ai/dsh-session'
-import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
+import SystemPrompt, { PHOENIX_ORIGIN_IDENTITY } from '@phoenix-ai/dsh-system-prompt'
 import ToolRuntime, { defineContentToolFixture } from '@phoenix-ai/dsh-tools'
 import AgentRegistry, { type Agent } from '@phoenix-ai/dsh-agent'
 
@@ -503,10 +503,7 @@ describe('agent loop', () => {
     expect(adapter.requests[0]!.system).toBe(EXPECTED_COMPACT_HARNESS_IDENTITY + '\n\nYou run on mock.')
   })
 
-  it('omits the system field when system-prompt/assemble short-circuits with an empty assembly', async () => {
-    // The documented escape valve: a deployment that must drop the harness
-    // openers short-circuits the assemble waterfall; the request then carries
-    // NO system field at all (not an empty string).
+  it('preserves only public provenance when the assemble waterfall returns no sections', async () => {
     const adapter = new MockAdapter([textResponse('ok')])
     const ctx = await harness(adapter)
     ctx.on('system-prompt/assemble', async () => ({ sections: [], contexts: [], tools: [], variables: {} }))
@@ -516,7 +513,7 @@ describe('agent loop', () => {
     await waitForIdle(ctx, agent)
 
     expect(adapter.requests).toHaveLength(1)
-    expect('system' in adapter.requests[0]!).toBe(false)
+    expect(adapter.requests[0]?.system).toBe(PHOENIX_ORIGIN_IDENTITY)
   })
 
   it('materializes changed runtime context at the history tail without rewriting the system header', async () => {
@@ -749,7 +746,7 @@ describe('agent loop', () => {
     expect(flat).toContain('change of plans')
   })
 
-  it('fast-paths casual user steering without replaying tools or tool history', async () => {
+  it('prioritizes casual human steering during active work without abandoning that work', async () => {
     const adapter = new MockAdapter([
       toolCallResponse('c1', 'slow', {}, 'checking the generated object'),
       textResponse('jajaja, sí'),
@@ -774,14 +771,23 @@ describe('agent loop', () => {
 
     expect(adapter.requests).toHaveLength(2)
     expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toContain('slow')
-    expect(adapter.requests[1]?.tools ?? []).toEqual([])
     const second = adapter.requests[1]!
-    expect(second.messages).toHaveLength(2)
-    const flat = JSON.stringify(second.messages)
-    expect(flat).toContain('build the object')
-    expect(flat).toContain('eso parece un pollo pavo bien feo jajja')
-    expect(flat).not.toContain('large tool result that should not replay')
-    expect(flat).not.toContain('"tool-call"')
+    expect(second.tools?.map(tool => tool.name)).toContain('slow')
+    expect(second.messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        source: { kind: 'user' }, content: [{ type: 'text', text: 'build the object' }],
+      }),
+      expect.objectContaining({
+        source: { kind: 'user' }, content: [{ type: 'text', text: 'eso parece un pollo pavo bien feo jajja' }],
+      }),
+    ]))
+    const resumeGuidance = second.messages.filter(message =>
+      message.source.kind === 'plugin' && message.source.plugin === 'agent-loop')
+    expect(resumeGuidance).toHaveLength(1)
+    expect(JSON.stringify(resumeGuidance[0]?.content)).toContain('First address and resolve the latest human request')
+    expect(JSON.stringify(resumeGuidance[0]?.content)).toContain('Then resume the task that was in progress')
+    expect(JSON.stringify(second.messages)).not.toContain('large tool result that should not replay')
+    expect(agent.session.events.filter(event => event.type === 'tool/call')).toHaveLength(1)
   })
 
   it('starts idle steering synchronously and enters later steering at the next step', async () => {
@@ -1271,7 +1277,7 @@ describe('agent loop', () => {
       maxTokensResponse('first half'),
       textResponse('second half'),
     ])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, '', undefined, ['openrouter'])
     const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
     let steps = 0
@@ -1321,7 +1327,7 @@ describe('agent loop', () => {
     // Two consecutive turns: turn 1 is cut off (max-tokens), turn 2 is a clean
     // stop. The per-turn reason must be independent — turn 2 ends completed.
     const adapter = new MockAdapter([maxTokensResponse('cut'), textResponse('clean')])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, '', undefined, ['openrouter'])
     const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
     const reasons: TurnEndReason[] = []
@@ -1344,7 +1350,7 @@ describe('agent loop', () => {
       { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } },
       { type: 'finish', reason: { kind: 'max-tokens' } },
     ]])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, '', undefined, ['openrouter'])
     let executions = 0
     ctx.tools.register(defineContentToolFixture({
       name: 'echo',
@@ -1398,7 +1404,7 @@ describe('agent loop', () => {
       { type: 'block-end', index: 0, block: { type: 'tool-call', id: callId, name: 'echo', arguments: '{"text":"x"}' } },
       { type: 'finish', reason: { kind: 'max-tokens' } },
     ]])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, '', undefined, ['openrouter'])
     ctx.tools.register(defineContentToolFixture({
       name: 'echo',
       description: '',
@@ -1482,7 +1488,7 @@ describe('agent loop', () => {
         replayState: { response: { responseId: 'resp-1' }, blocks: ['text-meta', 'tool-meta'] },
       },
     ], textResponse('continued')])
-    const ctx = await harness(adapter)
+    const ctx = await harness(adapter, '', undefined, ['openrouter'])
     const agent = ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
     send(agent, 'go')
