@@ -1,4 +1,4 @@
-import { runGpuTurn } from './image-gpu-turn.js'
+import { runGpuTurn, runGpuTurnEarly } from './image-gpu-turn.js'
 import { prismFiles, prismModel } from './prism-runtime.ts'
 import path from 'node:path'
 import { listRustingStrataModels, startInstalledRustingStrata } from './rustingstrata-runtime.js'
@@ -112,7 +112,7 @@ export interface LocalContextNegotiation {
 
 /** Lifecycle API for installing, starting, stopping, and configuring Phoenix Local. */
 export interface LocalModelRuntimeManager {
-  withImageGpuTurn?<T>(render: () => Promise<T>, signal: AbortSignal): Promise<T>
+  withImageGpuTurn?<T>(render: () => Promise<T>, signal: AbortSignal, options?: { publishBeforeRestore: boolean }): Promise<T>
   /** Internal only: access to the owned RustingStrata process. Never serialized. */
   rustingStrataAuthorization?(baseUrl: string, modelId: string): string | undefined
   /** Retain only timing from the exact owned gateway that finished a streamed turn. */
@@ -189,6 +189,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private startJob: Promise<LocalModelRuntimeSnapshot> | undefined
   private inferenceCount = 0
   private imageGpuTurn = false
+  private imageGpuRestore: Promise<void> | undefined
   private lastInteractiveOllamaUseAt: number | undefined
   private readonly requestedContextByModel = new Map<string, number>()
   private readonly coldMemoryFailures = new Map<string, { freeBytes: number; atMs: number }>()
@@ -1405,7 +1406,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   /** Reserve the selected Strata runtime for a local image turn without changing its profile. */
-  async withImageGpuTurn<T>(render: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  async withImageGpuTurn<T>(
+    render: () => Promise<T>,
+    signal: AbortSignal,
+    options?: { publishBeforeRestore: boolean },
+  ): Promise<T> {
     const selected = this.persistent.selectedModelId
     if (getLocalModel(selected)?.backend !== 'strata') throw new Error('FLUX GPU por turnos requiere Strata administrado.')
     if (this.imageGpuTurn || this.disposed || this.inferenceCount > 0 || this.selectionInProgress
@@ -1414,21 +1419,33 @@ class RuntimeManager implements LocalModelRuntimeManager {
       throw new Error('Strata está ocupado o todavía no está listo para ceder la GPU.')
     }
     this.imageGpuTurn = true
+    const hooks = {
+      stop: () => this.stop(),
+      resume: async () => {
+        if (this.disposed || this.persistent.mode === 'off' || this.persistent.selectedModelId !== selected) return
+        // startInternal is owned by this reservation; public starts remain fenced.
+        await this.startInternal()
+      },
+    }
     try {
-      return await runGpuTurn({
-        stop: () => this.stop(),
-        resume: async () => {
-          if (this.disposed || this.persistent.selectedModelId !== selected) return
-          // startInternal is owned by this reservation; public starts remain fenced.
-          await this.startInternal()
-        },
-      }, render, signal)
+      if (options?.publishBeforeRestore !== true) return await runGpuTurn(hooks, render, signal)
+      const finished = await runGpuTurnEarly(hooks, render, signal)
+      const pending = finished.restored.finally(() => {
+        this.imageGpuRestore = undefined
+        this.imageGpuTurn = false
+      })
+      this.imageGpuRestore = pending
+      // The image is already verified. An inference request joins this promise
+      // and receives any restoration error through the ordinary runtime path.
+      void pending.catch(() => {})
+      return finished.value
     } finally {
-      this.imageGpuTurn = false
+      if (this.imageGpuRestore === undefined) this.imageGpuTurn = false
     }
   }
 
   async ensureRunning(): Promise<string> {
+    if (this.imageGpuRestore !== undefined) await this.imageGpuRestore
     if (this.imageGpuTurn) throw new LocalModelRuntimeFault('local-model-busy', 'FLUX está usando la GPU; el chat retomará cuando termine.')
     if (this.selectedRemoval || (this.installJob !== undefined && !this.backgroundOllamaInstall
       && this.current.phase !== 'ready' && this.current.phase !== 'running')) {
@@ -1490,6 +1507,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async stop(): Promise<LocalModelRuntimeSnapshot> {
+    if (this.imageGpuRestore !== undefined) await this.imageGpuRestore.catch(() => {})
     this.contextCalibrationController?.abort()
     if (this.rustingServer && this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy', 'RustingStrata está respondiendo; no se detuvo el motor.')
     if (getLocalModel(this.persistent.selectedModelId)?.backend === 'strata' && this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy','Strata está respondiendo; no se detuvo el motor.')

@@ -186,6 +186,12 @@ function localExplicitImageIntent(text: string): boolean {
   const query = localDiscoveryText(text)
   if (/\b(?:reintenta|repite|prueba|intenta|vuelve a intentar|retry)\s+(?:con|using|with)\s+qwen[\s-]+image\b/u.test(query)
     && !/\b(?:no|not|never|sin)\s+(?:reintenta|repite|prueba|intenta|vuelve|retry)\b/u.test(query)) return true
+  const buildsWeb = /\b(?:crea|crear|creara|crera|haz|disena|construye|create|build|design|make)\b/u
+  const webPage = /\b(?:pagina web|sitio web|website|webpage|landing page)\b/u
+  const withImages = /\b(?:con|with)\s+(?:imagenes|fotos|ilustraciones|images|photos|illustrations)\b/u
+  const forbidsImages = /\b(?:sin|without|no)\s+(?:imagenes|fotos|images|photos)\b/u
+  if (buildsWeb.test(query) && webPage.test(query) && withImages.test(query) && !forbidsImages.test(query)
+    && !/\b(?:no|not|never)\s+(?:crea|crees|hagas|create|build|generate)\b/u.test(query)) return true
   return new RegExp(
     String.raw`\b(?:genera(?:r|me)?|crea(?:r|me)?|disena(?:r|me)?|dibuja(?:r|me)?|haz(?:me)?|hacer(?:me|nos)?|hagas|edita(?:r|me)?|retoca(?:r|me)?|generate|create|draw|edit|retouch|` +
     String.raw`design|make)\s+(?:(?:una?|uma|la|las|los|esta|esa|mi|algunas?|a|an|the|this|that|some|\d+)\s+)?(?:imagen(?:es)?|foto(?:s)?|` +
@@ -251,7 +257,7 @@ function explicitlyRequestsImageGeneration(message: UserMessage): boolean {
 
   const action = /\b(?:generate|create|make|design|draw|render|visualize|produce|genera(?:r|me)?|crea(?:r|me)?|disena(?:r|me)?|dibuja(?:r|me)?|renderiza(?:r|me)?|visualiza(?:r|me)?|produce|haz(?:me)?)\b/u // oxlint-disable-line @stylistic/max-len -- Keep the bilingual matcher as one regular expression.
   const subject = /\b(?:image|images|photo|photos|picture|pictures|illustration|illustrations|logo|banner|poster|cover|mockup|thumbnail|hero|imagen(?:es)?|foto(?:s)?|fotografia(?:s)?|ilustracion(?:es)?|portada|miniatura|fotorealista|photorealistic)\b/u // oxlint-disable-line @stylistic/max-len -- Keep the bilingual matcher as one regular expression.
-  const project = /\b(?:comic|comics|manga|historieta|webtoon|game|videojuego|juego|map|maps|mapa|mapas|atlas|website|webpage|dashboard|presentation|presentacion|report|informe|pdf|app|aplicacion|diagram|diagrama|genograma)\b/u // oxlint-disable-line @stylistic/max-len -- Keep the bilingual project matcher together.
+  const project = /\b(?:comic|comics|manga|historieta|webtoon|game|videojuego|juego|map|maps|mapa|mapas|atlas|pagina web|sitio web|website|webpage|dashboard|presentation|presentacion|report|informe|pdf|app|aplicacion|diagram|diagrama|genograma)\b/u // oxlint-disable-line @stylistic/max-len -- Keep the bilingual project matcher together.
   return action.test(text) && subject.test(text) && !project.test(text)
 }
 

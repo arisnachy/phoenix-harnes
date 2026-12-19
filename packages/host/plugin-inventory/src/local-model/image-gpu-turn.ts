@@ -13,3 +13,24 @@ export async function runGpuTurn<T>(
     await hooks.resume()
   }
 }
+
+/** Expose a completed render while the caller retains the GPU lease through restoration. */
+export async function runGpuTurnEarly<T>(
+  hooks: { stop(): Promise<unknown>; resume(): Promise<unknown> },
+  render: () => Promise<T>,
+  signal: AbortSignal,
+): Promise<{ value: T; restored: Promise<void> }> {
+  signal.throwIfAborted()
+  await hooks.stop()
+  let value: T
+  try {
+    signal.throwIfAborted()
+    value = await render()
+    signal.throwIfAborted()
+  } catch (error: unknown) {
+    await hooks.resume()
+    throw error
+  }
+  const restored = Promise.resolve().then(hooks.resume).then(() => {})
+  return { value, restored }
+}

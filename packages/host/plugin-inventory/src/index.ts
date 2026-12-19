@@ -1266,7 +1266,9 @@ export class PluginInventoryGateway extends TypertRemoteService {
     if (!local.withImageGpuTurn) throw new Error('Strata cannot safely release the GPU.')
     const worker = await loadQwenTrialWorker()
     const files = await worker.verifyQwenTrial(root, signal, args.reference !== undefined)
-    return await local.withImageGpuTurn(() => worker.runQwenTrial(root, files, args, signal), signal)
+    return await local.withImageGpuTurn(
+      () => worker.runQwenTrial(root, files, args, signal), signal, { publishBeforeRestore: true },
+    )
   }
 
 
