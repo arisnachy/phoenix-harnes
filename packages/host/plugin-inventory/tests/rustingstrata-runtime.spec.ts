@@ -1,7 +1,34 @@
-import { describe, expect, it } from 'vitest'
-import { admitRustingStrataMemory, parseRustingStrataTelemetry, RUSTINGSTRATA_RTX3060_BASELINE, RUSTINGSTRATA_START_TIMEOUT_MS, rustingStrataLaunchArgs, rustingStrataStartupTimeout } from '../src/local-model/rustingstrata-runtime.ts'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { createLocalModelPaths } from '../src/local-model/paths.ts'
+import { admitRustingStrataMemory, listRustingStrataModels, parseRustingStrataTelemetry, RUSTINGSTRATA_RTX3060_BASELINE, RUSTINGSTRATA_START_TIMEOUT_MS, rustingStrataLaunchArgs, rustingStrataStartupTimeout } from '../src/local-model/rustingstrata-runtime.ts'
 
 describe('RustingStrata experimental launch', () => {
+  it('skips absent optional model files silently but diagnoses invalid files', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'rusting-optional-profile-'))
+    const paths = createLocalModelPaths(root)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubEnv('LOCALAPPDATA', join(root, 'platform-data'))
+    vi.stubEnv('XDG_DATA_HOME', join(root, 'platform-data'))
+    try {
+      expect(await listRustingStrataModels(paths)).toEqual([])
+      expect(warn).not.toHaveBeenCalled()
+      await mkdir(paths.modelsDir)
+      await writeFile(join(paths.modelsDir, 'trunk40-GSQ-RCO-IQ3_XXS.gguf'), 'invalid')
+      expect(await listRustingStrataModels(paths)).toEqual([])
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        '[RustingStrata] profile discovery skipped root:',
+        paths.modelsDir,
+        'RustingStrata artifact does not match the experimental profile.',
+      )
+    } finally {
+      warn.mockRestore()
+      vi.unstubAllEnvs()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
   it('launches a standalone GGUF with its own alias and no invented PLE', () => {
     const args = rustingStrataLaunchArgs(8082, 'second.gguf', undefined, 'cache.bin',
       RUSTINGSTRATA_RTX3060_BASELINE, 'phoenix-rustingstrata-gguf-a1')

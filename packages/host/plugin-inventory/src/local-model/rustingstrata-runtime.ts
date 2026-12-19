@@ -121,6 +121,8 @@ async function profile(paths: LocalModelPaths) {
       }
       return { entry, model:model.path, ple:ple.path }
     } catch (error) {
+      // Pinned weights are optional on a fresh installation; missing files are not an error.
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') continue
       console.warn('[RustingStrata] profile discovery skipped root:', root, error instanceof Error ? error.message : String(error))
     }
   }
