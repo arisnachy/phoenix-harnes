@@ -110,6 +110,67 @@ describe('VoiceRuntime event gate and asynchronous queue', () => {
     expect(system).not.toHaveBeenCalled()
   })
 
+  it('uses only installed Piper cues and sends other expressions to Fish', async () => {
+    const { voice } = await mountVoice({})
+    const fast = vi.fn(async () => {})
+    const fish = vi.fn(async () => {})
+    voice.registerTextToSpeechProvider({ ...provider('piper-es-mx', fast, 330), expressions: ['laughing'] })
+    voice.registerTextToSpeechProvider(provider('fish-s2-local', fish, 350))
+    const common = { sequence: 0, text: 'Qué bien.', language: 'es-DO', final: true }
+    await expect(voice.conversationSpeak({ ...common, key: 'laugh', expression: 'laughing' }))
+      .resolves.toMatchObject({ accepted: true, provider: 'piper-es-mx' })
+    await expect(voice.conversationSpeak({ ...common, key: 'sigh', expression: 'sighing' }))
+      .resolves.toMatchObject({ accepted: true, provider: 'fish-s2-local' })
+  })
+
+  it('keeps conversational CPU speech separate from expressive Fish audio', async () => {
+    const { voice } = await mountVoice({})
+    const piper = vi.fn(async () => {})
+    const fish = vi.fn(async () => {})
+    voice.registerTextToSpeechProvider(provider('piper-es-mx', piper, 330))
+    voice.registerTextToSpeechProvider(provider('fish-s2-local', fish, 350))
+    const common = { sequence: 0, text: 'Aquí estoy.', language: 'es-DO', final: true }
+    await expect(voice.conversationSpeak({ ...common, key: 'fast' }))
+      .resolves.toMatchObject({ accepted: true, provider: 'piper-es-mx' })
+    await expect(voice.conversationSpeak({ ...common, key: 'expressive', expression: 'sighing' }))
+      .resolves.toMatchObject({ accepted: true, provider: 'fish-s2-local' })
+    expect(piper).toHaveBeenCalledTimes(1)
+    expect(fish).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses the installed Piper voice for Spanish conversation and alerts, and retains Kokoro for English', async () => {
+    const { voice } = await mountVoice({ ttsProvider: 'kokoro' })
+    const piper = vi.fn(async () => {})
+    const kokoro = vi.fn(async () => {})
+    voice.registerTextToSpeechProvider(provider('piper-es-mx', piper, 330))
+    voice.registerTextToSpeechProvider(provider('kokoro', kokoro, 100))
+    for (const key of ['assistant:local', 'phoenix:proactive-attention:receipt']) {
+      await expect(voice.conversationSpeak({ key, sequence: 0, text: 'Listo.', language: 'es-DO', final: true }))
+        .resolves.toMatchObject({ accepted: true, provider: 'piper-es-mx' })
+    }
+    await expect(voice.conversationSpeak({
+      key: 'assistant:english', sequence: 0, text: 'Ready.', language: 'en-US', final: true,
+    })).resolves.toMatchObject({ accepted: true, provider: 'kokoro' })
+    expect(piper).toHaveBeenCalledTimes(2)
+    expect(kokoro).toHaveBeenCalledOnce()
+  })
+
+  it('uses Qwen for Spanish conversation and proactive alerts, and keeps Kokoro for English', async () => {
+    const { voice } = await mountVoice()
+    const qwen = vi.fn(async () => {})
+    const kokoro = vi.fn(async () => {})
+    voice.registerTextToSpeechProvider(provider('qwen3-tts-cpu', qwen, 320))
+    voice.registerTextToSpeechProvider(provider('kokoro', kokoro, 100))
+    await expect(voice.conversationSpeak({ key:'assistant:local', sequence:0, text:'Buenos días.', language:'es-DO', final:true }))
+      .resolves.toMatchObject({ accepted:true, provider:'qwen3-tts-cpu' })
+    await expect(voice.conversationSpeak({ key:'phoenix:proactive-attention:receipt', sequence:0, text:'La tarea está lista.', language:'es-DO', final:true }))
+      .resolves.toMatchObject({ accepted:true, provider:'qwen3-tts-cpu' })
+    await expect(voice.conversationSpeak({ key:'assistant:english', sequence:0, text:'Good morning.', language:'en-US', final:true }))
+      .resolves.toMatchObject({ accepted:true, provider:'kokoro' })
+    expect(qwen).toHaveBeenCalledTimes(2)
+    expect(kokoro).toHaveBeenCalledOnce()
+  })
+
   it('passes the selected feminine presentation to fallback synthesis', async () => {
     const { voice } = await mountVoice()
     const genders: (string | undefined)[] = []

@@ -39,7 +39,11 @@ import {
   type CodexRealtimeTranscript,
 } from './codex-realtime.ts'
 
+import { isFishVoiceCue, type VoiceExpression } from './expression.ts'
+
 export type * from './types.ts'
+export { fishSpeechPlan, fishVoiceCues, isFishVoiceCue } from './expression.ts'
+export type { VoiceExpression } from './expression.ts'
 
 /** Events that are useful to hear without narrating ordinary execution. */
 export type VoiceEventKind = 'mission-completed' | 'discovery' | 'blocked' | 'help' | 'authorization'
@@ -64,6 +68,8 @@ export interface VoiceSynthesisRequest {
   readonly language: string
   /** Presentation selected in the active assistant profile. */
   readonly gender?: 'masculine' | 'feminine' | 'neutral'
+  /** Optional renderer-only expression; never part of chat text. */
+  readonly expression?: VoiceExpression
   /** Aborts queued or active provider work. */
   readonly signal?: AbortSignal
 }
@@ -98,6 +104,8 @@ export interface VoiceTextToSpeechProvider {
   readonly priority: number
   /** Synchronous readiness check; it must not start model work. */
   available(): boolean
+  /** Verified local nonverbal clips available to this specific voice. */
+  readonly expressions?: readonly VoiceExpression[]
   /** Speak one already-normalized request. */
   speak(request: VoiceSynthesisRequest): Promise<void>
 }
@@ -462,7 +470,8 @@ export class VoiceRuntime extends TypertRemoteService {
     const provider = this.selectConversationTtsProvider()
     return {
       enabled: this.config.enabled,
-      natural: this.config.enabled && (provider?.id === 'kokoro' || provider?.id === 'phoenix-natural'),
+      natural: this.config.enabled && (provider?.id === 'kokoro' || provider?.id === 'phoenix-natural' || provider?.id === 'fish-s2-local'
+        || provider?.id === 'piper-es-mx'),
       ...(provider === undefined ? {} : { provider: provider.id }),
     }
   }
@@ -613,7 +622,7 @@ export class VoiceRuntime extends TypertRemoteService {
     }
     const command: VoiceAgentRealtimeCommand = { id: randomUUID(), action,
       gender: realtimeAssistantIdentity(this.ctx).gender, expiresAt: now + 90_000,
-      ...(ui && action !== 'ui-inspect' ? { text: text! } : spoken === '' ? {} : { text: spoken }) }
+      ...(ui && action !== 'ui-inspect' ? { text: text ?? '' } : spoken === '' ? {} : { text: spoken }) }
     const result: VoiceAgentRealtimeResult = { state: 'queued', id: command.id }
     this.agentRealtimeCommands.set(key, { command, result })
     return result
@@ -724,7 +733,11 @@ export class VoiceRuntime extends TypertRemoteService {
     const key = request.key.trim()
     // Important UI alerts allow a same-language platform voice after neural TTS.
     // Ordinary live conversation keeps the neural-only provider contract.
-    const providers = this.conversationTtsProviders(language, key.startsWith('phoenix:proactive-attention'))
+    const expression = request.expression
+    if (expression !== undefined && !isFishVoiceCue(expression)) return { accepted: false, reason: 'invalid' }
+    const available = this.conversationTtsProviders(language, key.startsWith('phoenix:proactive-attention'))
+    const providers = expression === undefined ? available : available.filter(entry =>
+      entry.id === 'fish-s2-local' || entry.expressions?.includes(expression) === true)
     const provider = providers[0]
     if (provider === undefined) {
       return { accepted: false, reason: 'natural-unavailable' }
@@ -759,6 +772,7 @@ export class VoiceRuntime extends TypertRemoteService {
           language,
           controller.signal,
           providers,
+          expression,
         )
         if (completedProvider === undefined) throw Error('voice: no provider completed playback')
         spokenProvider = completedProvider
@@ -1043,12 +1057,22 @@ export class VoiceRuntime extends TypertRemoteService {
   private speechProviders(language: string): VoiceTextToSpeechProvider[] {
     const spanish = language.toLowerCase().split('-')[0] === 'es'
     const naturalVerified = process.env.PHOENIX_NATURAL_VOICE_ES_VERIFIED === '1'
-    return orderedProviders(this.ttsProviders, this.config.ttsProvider)
-      .filter(provider => !spanish || naturalVerified || provider.id !== 'phoenix-natural')
+    const providers = orderedProviders(this.ttsProviders, this.config.ttsProvider)
+      .filter(provider => spanish
+        ? naturalVerified || provider.id !== 'phoenix-natural'
+        : provider.id !== 'piper-es-mx' && provider.id !== 'qwen3-tts-cpu' && provider.id !== 'fish-s2-local')
+    const piper = spanish ? providers.find(provider => provider.id === 'piper-es-mx') : undefined
+    const fish = spanish ? providers.find(provider => provider.id === 'fish-s2-local') : undefined
+    const preferred = this.config.ttsProvider === 'fish-s2-local' ? fish ?? piper : piper ?? fish
+    return preferred ? [preferred, ...providers.filter(provider => provider !== preferred)] : providers
   }
 
   private conversationTtsProviders(language = this.config.language, allowSystem = false): VoiceTextToSpeechProvider[] {
     const ids = allowSystem ? ['phoenix-natural', 'kokoro', 'system'] : ['phoenix-natural', 'kokoro']
+    if (/^es(?:-|$)/iu.test(language)) {
+      if (this.config.ttsProvider === 'fish-s2-local') ids.unshift('fish-s2-local', 'piper-es-mx', 'qwen3-tts-cpu')
+      else ids.unshift('piper-es-mx', 'fish-s2-local', 'qwen3-tts-cpu')
+    }
     const providers = this.speechProviders(language)
     return ids.flatMap(id => providers.filter(provider => provider.id === id))
   }
@@ -1093,12 +1117,14 @@ export class VoiceRuntime extends TypertRemoteService {
     language: string,
     signal: AbortSignal,
     candidates = this.speechProviders(language),
+    expression?: VoiceExpression,
   ): Promise<string | undefined> {
     let lastError: unknown
     for (const provider of candidates) {
       if (signal.aborted) return undefined
       try {
-        await provider.speak({ text, language, gender: realtimeAssistantIdentity(this.ctx).gender, signal })
+        await provider.speak({ text, language, gender: realtimeAssistantIdentity(this.ctx).gender, signal,
+          ...expression === undefined ? {} : { expression } })
         return provider.id
       } catch (error) {
         lastError = error

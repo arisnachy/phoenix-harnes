@@ -36,6 +36,16 @@ function render(
 }
 
 describe('adaptive cognitive-execution guidance', () => {
+  it('scales planning without sending greetings through expert review', () => {
+    expect(render('Hola')).toBe('')
+    expect(render('Revisa los resultados pendientes')).toContain('FAST:')
+    expect(render('Implementa una agenda')).toContain('STANDARD:')
+    const deep = render('Haz una revisión independiente del plan de migración')
+    expect(deep).toContain('DEEP:')
+    expect(deep).toContain('phoenix-egm')
+    expect(deep).toContain('Never claim a review that did not run')
+  })
+
   it('offers one bounded follow-up for pending checks only', () => {
     expect(render('Revisa los resultados pendientes')).toContain('one visible read-only follow-up')
     expect(render('Lee el correo de hoy')).not.toContain('phoenix_task_create')

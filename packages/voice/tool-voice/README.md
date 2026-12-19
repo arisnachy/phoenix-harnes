@@ -7,7 +7,7 @@ PHOENIX audio perception and speech tools for Kira. The installed base bundle ex
 ## Tools
 
 - `phoenix_voice_status`: inspect local speech providers, queue, and Codex Live readiness.
-- `phoenix_voice_speak`: synthesize explicitly requested speech, using authorized providers.
+- `phoenix_voice_speak`: synthesize explicitly requested speech, using authorized providers. Optional Fish S2 expressions are selected separately from the text and sent only to the configured local Fish voice.
 - `phoenix_audio_status`: inspect Windows output and microphone availability without recording.
 - `phoenix_audio_listen`: capture 3–12 seconds of approved speakers or microphone audio.
 - `phoenix_audio_file_listen`: transcribe local media from explicitly allowed directories.

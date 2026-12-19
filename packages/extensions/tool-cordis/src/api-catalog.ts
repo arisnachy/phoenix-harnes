@@ -6334,7 +6334,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'VoiceConversationSpeakRequest',
-    declaration: 'export interface VoiceConversationSpeakRequest {\n    readonly key: string;\n    readonly sequence: number;\n    readonly text: string;\n    readonly language?: string;\n    readonly final?: boolean;\n}',
+    declaration: 'export interface VoiceConversationSpeakRequest {\n    readonly key: string;\n    readonly sequence: number;\n    readonly text: string;\n    readonly language?: string;\n    readonly final?: boolean;\n    readonly expression?: VoiceExpression;\n}',
   },
   {
     name: 'VoiceConversationStatus',
@@ -6343,6 +6343,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'VoiceEventKind',
     declaration: 'export type VoiceEventKind = \'mission-completed\' | \'discovery\' | \'blocked\' | \'help\' | \'authorization\';',
+  },
+  {
+    name: 'VoiceExpression',
+    declaration: 'export type VoiceExpression = typeof fishVoiceCues[number];',
   },
   {
     name: 'VoiceImportantEvent',
@@ -6358,7 +6362,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'VoiceSynthesisRequest',
-    declaration: 'export interface VoiceSynthesisRequest {\n    readonly text: string;\n    readonly language: string;\n    readonly gender?: \'masculine\' | \'feminine\' | \'neutral\';\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface VoiceSynthesisRequest {\n    readonly text: string;\n    readonly language: string;\n    readonly gender?: \'masculine\' | \'feminine\' | \'neutral\';\n    readonly expression?: VoiceExpression;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'VoiceTextToSpeechProvider',

@@ -28,6 +28,7 @@
   "files": [
     "lib/index.js",
     "lib/invariant.js",
+    "runtime/fish-s2-daemon.mjs",
     "lib/types/**/*.d.ts"
   ],
   "license": "MIT",

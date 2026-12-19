@@ -26,6 +26,10 @@ The resident NDJSON protocol explicitly reconfigures stdin, stdout, and stderr t
 
 Commands run with `shell: false`, explicit arguments, hidden Windows windows, bounded stdin/stdout pipes, and abort handling. No secret is put in command arguments or logs by this package.
 
+## Fish S2 local
+
+On Windows, an explicitly installed private Fish profile offers Spanish speech locally. The daemon verifies the executable, weights, tokenizer, voice reference and approved laugh before synthesis. The laugh plays as its own audio event; other selected cues go only to the Fish renderer. Installation, voice references, and model weights stay outside the repository. An explicit expression does not fall back to another voice engine.
+
 ## Extension points
 
 Inject a `VoiceCommandRunner` in tests or a host wrapper. Deployments can supply a Kokoro command backed by the official local pipeline; the provider package intentionally does not choose model weights, download policy, or a shell script.
