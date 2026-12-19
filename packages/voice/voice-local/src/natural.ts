@@ -193,7 +193,12 @@ class NaturalVoiceDaemon {
     await this.ensureStarted()
     throwIfAborted(request.signal)
 
-    const chunks = semanticSpeechChunks(request.text, this.options.maxChunkChars)
+    const early = this.options.fishExpressions
+      ? /^(.{5,65}?[.!?…])\s+([\s\S]+)$/u.exec(request.text.trim())
+      : null
+    const chunks = early && early[1] && early[2] && early[1].length <= this.options.maxChunkChars
+      ? [early[1], ...semanticSpeechChunks(early[2], this.options.maxChunkChars)]
+      : semanticSpeechChunks(request.text, this.options.maxChunkChars)
     if (chunks.length === 0) return
     const id = randomUUID()
     const child = this.child
@@ -232,6 +237,7 @@ class NaturalVoiceDaemon {
         gender: request.gender ?? 'feminine',
         chunks,
         style: naturalVoiceStyle(request.text),
+        ...(request.expression === undefined ? {} : { expression: request.expression }),
         ...(this.options.fishExpressions ? {
           parts: chunks.flatMap((chunk, index) => fishSpeechPlan(chunk, index === 0 ? request.expression : undefined)),
         } : {}),

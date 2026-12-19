@@ -184,7 +184,10 @@ export function renderAdaptiveCognitiveGuidance(
   const toolGuideNeeded = cognitiveExecutionAvailable
     && (needs.contextRecovery || needs.explicitExplore || needs.promptExperiment)
   const request = normalize(text)
-  const review = /\b(?:phoenix-egm|egm|ele(?:phant|fant)[ -]+goldfish)\b/u.test(request)
+  const deep = /\b(?:arquitectura compleja|analisis profundo|deep research|revision independiente)\b/u.test(request)
+    || /\b(?:independent review|investigacion profunda)\b/u.test(request)
+    || /\b(?:migracion critica|plan de migracion|production migration)\b/u.test(request)
+  const review = deep || /\b(?:phoenix-egm|egm|ele(?:phant|fant)[ -]+goldfish)\b/u.test(request)
     || (/\b(?:constraints|restricciones|subject to|reglas)\b/u.test(request)
       && /\b(?:minim\w*|maxim\w*|optim\w*|exact\w*|verific\w*)\b/u.test(request))
   const learning = /\b(?:aprende|aprendas|aprender|autoaprendizaje|remember how|learn how|qlora)\b/u.test(request)
@@ -203,6 +206,18 @@ export function renderAdaptiveCognitiveGuidance(
 
   const local = providerFor(assembly) === 'phoenix-local'
   const guidance: string[] = []
+  if (deep) guidance.push(
+    'DEEP: preserve the original request and separate facts from assumptions. Load phoenix-egm. '
+    + 'When authorized, request isolated reviews of intent, feasibility and risk using only the request, proposal and evidence. '
+    + 'Resolve disagreements with tests, recheck changed claims and stop on convergence or a stated blocker. '
+    + 'Serialize local reviews under memory pressure. Never claim a review that did not run.',
+  )
+  else if (project && !website) guidance.push(
+    'STANDARD: keep the original constraints, identify the deliverable, plan the smallest verifiable steps and test the result.',
+  )
+  else if (persistent && !review) guidance.push(
+    'FAST: check the relevant goal and latest evidence before proposing the next useful step. Avoid duplicate follow-ups.',
+  )
   if (project && !website) guidance.push(
     'For multi-step work, tell the user your concrete first action before calling tools. '
     + 'After meaningful results or blockers, briefly share what changed and what comes next. Respect strict output formats.',

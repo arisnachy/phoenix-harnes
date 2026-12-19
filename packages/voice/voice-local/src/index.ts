@@ -14,6 +14,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { Context } from '@phoenix-ai/cordis'
 import z from '@phoenix-ai/schemastery'
 import { createNaturalTextToSpeechProvider } from './natural.ts'
+import { detectInstalledPiperVoice, detectInstalledQwenVoice } from './qwen.ts'
 import { detectInstalledFishVoice } from './fish.ts'
 import type {
   VoiceSpeechToTextProvider,
@@ -233,6 +234,22 @@ export function apply(ctx: Context, config: Config): void {
     })
     voice.registerTextToSpeechProvider(fish)
     ctx.effect(() => () => { fish.close() }, 'Fish local voice teardown')
+  }
+  const piperInstall = detectInstalledPiperVoice()
+  if (piperInstall) {
+    const piper = createNaturalTextToSpeechProvider({
+      ...piperInstall, id: 'piper-es-mx', priority: 330, requestTimeoutMs: 120_000,
+    })
+    voice.registerTextToSpeechProvider({ ...piper, expressions: piperInstall.expressions })
+    ctx.effect(() => () => { piper.close() }, 'Piper CPU voice teardown')
+  }
+  const qwenInstall = detectInstalledQwenVoice()
+  if (qwenInstall) {
+    const qwen = createNaturalTextToSpeechProvider({
+      ...qwenInstall, id: 'qwen3-tts-cpu', priority: 320, requestTimeoutMs: 180_000,
+    })
+    voice.registerTextToSpeechProvider(qwen)
+    ctx.effect(() => () => { qwen.close() }, 'Qwen CPU voice teardown')
   }
   const explicitNaturalCommand = config.naturalCommand?.trim()
   const bundledNatural = config.naturalBundledCosyVoice === true

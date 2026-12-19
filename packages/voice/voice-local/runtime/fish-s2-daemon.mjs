@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { access, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
+import { access, appendFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createConnection, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -17,17 +18,39 @@ for (const key of keys) {
 }
 if (typeof config.referenceText !== 'string' || !config.referenceText.trim() || config.referenceText.length > 250) process.exit(2)
 
+// Optional resident-server section: { backend: 'vulkan'|'cuda'|'cpu', device, threads }.
+// Absent or partial values fall back to safe defaults; invalid values exit(2).
+const serverOptions = config.server && typeof config.server === 'object' ? config.server : {}
+const backend = serverOptions.backend ?? 'cpu'
+if (!['vulkan', 'cuda', 'cpu'].includes(backend)) process.exit(2)
+const device = serverOptions.device ?? 0
+if (!Number.isInteger(device) || device < 0 || device > 16) process.exit(2)
+const threads = serverOptions.threads ?? 6
+if (!Number.isInteger(threads) || threads < 1 || threads > 64) process.exit(2)
+
 const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
   /^(?:SystemRoot|WINDIR|SYSTEMDRIVE|PATH|TEMP|TMP|USERPROFILE|LOCALAPPDATA|APPDATA|PATHEXT|ComSpec|ProgramFiles(?:\(x86\))?)$/iu.test(k)))
 const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-const play = Buffer.from("$ErrorActionPreference='Stop'; [Console]::InputEncoding=[Text.UTF8Encoding]::new($false); $p=[System.Media.SoundPlayer]::new([Console]::In.ReadToEnd()); $p.Load(); $p.PlaySync()", 'utf16le').toString('base64')
+const playEncoded = Buffer.from("$ErrorActionPreference='Stop'; [Console]::InputEncoding=[Text.UTF8Encoding]::new($false); while (($line = [Console]::In.ReadLine()) -ne $null) { if ($line) { $p = [System.Media.SoundPlayer]::new($line); $p.Load(); $p.PlaySync(); $p.Dispose() } }", 'utf16le').toString('base64')
 const renderOnly = process.argv.includes('--render-only')
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n')
+
+// Diagnostics go to a capped file: the host may not drain this process's stderr.
+const logPath = join(tmpdir(), 'phoenix-fish-s2-daemon.log')
+async function log(...parts) {
+  try {
+    const info = await stat(logPath).catch(() => ({ size: 0 }))
+    if (info.size > 512_000) await rm(logPath, { force: true })
+    await appendFile(logPath, `[${new Date().toISOString()}] ${parts.join(' ')}\n`)
+  } catch {}
+}
+
 let verified = false
 
 async function verify(signal) {
   if (verified) return
+  const started = Date.now()
   for (const key of keys) {
     const asset = config.assets[key]
     const hash = createHash('sha256')
@@ -35,26 +58,7 @@ async function verify(signal) {
     if (hash.digest('hex') !== asset.sha256) throw new Error('Fish local voice asset failed verification')
   }
   verified = true
-}
-
-function run(command, args, input, signal) {
-  signal.throwIfAborted()
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { env, shell: false, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] })
-    const abort = () => child.kill()
-    let failure
-    signal.addEventListener('abort', abort, { once: true })
-    if (signal.aborted) abort()
-    child.stdin.on('error', () => {})
-    child.once('error', error => { failure = error })
-    child.once('close', code => {
-      signal.removeEventListener('abort', abort)
-      if (signal.aborted) reject(signal.reason)
-      else if (failure || code !== 0) reject(failure ?? Error('Fish local subprocess failed: ' + code))
-      else resolve()
-    })
-    child.stdin.end(input, 'utf8')
-  })
+  await log(`verify ok in ${Date.now() - started}ms`)
 }
 
 function pcm16(input) {
@@ -89,40 +93,194 @@ function pcm16(input) {
   return out
 }
 
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason) }, { once: true })
+  })
+}
+
+async function freePort() {
+  const probe = createServer()
+  await new Promise((resolve, reject) => {
+    probe.once('error', reject)
+    probe.listen(0, '127.0.0.1', resolve)
+  })
+  const { port } = probe.address()
+  await new Promise(resolve => probe.close(resolve))
+  return port
+}
+
+function tcpProbe(port) {
+  return new Promise(resolve => {
+    const socket = createConnection({ host: '127.0.0.1', port })
+    let settled = false
+    const finish = outcome => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      socket.destroy()
+      resolve(outcome)
+    }
+    const timer = setTimeout(() => finish(false), 2000)
+    timer.unref()
+    socket.once('connect', () => finish(true))
+    socket.once('error', () => finish(false))
+  })
+}
+
+// --- Resident HTTP server ---------------------------------------------------
+// The model is loaded once and reused across utterances instead of being
+// reloaded per part. The TCP port only opens once the model is resident, so
+// a successful probe means the server is ready to synthesize.
+const demoted = new Set()
+const candidatesFor = () => (backend === 'cpu' ? ['cpu'] : [backend, 'cpu']).filter(name => !demoted.has(name))
+let engine = null
+
+function spawnServer(name, port) {
+  const args = ['--server', '-H', '127.0.0.1', '-P', String(port),
+    '--model', config.assets.model.path, '--tokenizer', config.assets.tokenizer.path,
+    '--prompt-audio', config.assets.reference.path, '--prompt-text', config.referenceText,
+    '--threads', String(threads)]
+  if (name !== 'cpu') args.push(`--${name}`, String(device))
+  const child = spawn(config.assets.exe.path, args, {
+    env, shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
+  })
+  let tail = ''
+  child.stderr.on('data', chunk => { if (tail.length < 4000) tail += chunk.toString() })
+  child.stderr.on('error', () => {})
+  child.on('error', () => {})
+  return { child, backend: name, port, stderr: () => tail }
+}
+
+async function ensureServer(signal) {
+  if (engine && engine.child.exitCode === null) return engine
+  const order = candidatesFor()
+  if (!order.length) throw Error('Fish local voice server has no viable backend')
+  for (const name of order) {
+    signal.throwIfAborted()
+    const port = await freePort()
+    const candidate = spawnServer(name, port)
+    const started = Date.now()
+    try {
+      while (Date.now() - started < (name === 'cpu' ? 240_000 : 180_000)) {
+        signal.throwIfAborted()
+        if (candidate.child.exitCode !== null) {
+          throw Error(`exited code ${candidate.child.exitCode}: ${candidate.stderr().slice(-300)}`)
+        }
+        if (await tcpProbe(port)) {
+          engine = candidate
+          await log(`server ready backend=${name} port=${port} in ${Date.now() - started}ms`)
+          candidate.child.once('exit', () => { if (engine?.child === candidate) engine = null })
+          return candidate
+        }
+        await sleep(300, signal)
+      }
+      throw Error('startup timeout')
+    } catch (error) {
+      candidate.child.kill()
+      await log(`server backend=${name} failed: ${error.message}`)
+    }
+  }
+  throw Error('Fish local voice server could not start')
+}
+
+async function synthesize(text, signal) {
+  const started = Date.now()
+  for (let round = 0; ; round++) {
+    const active = await ensureServer(signal)
+    try {
+      for (let busy = 0; busy < 20; busy++) {
+        signal.throwIfAborted()
+        const form = new FormData()
+        form.set('text', text)
+        const response = await fetch(`http://127.0.0.1:${active.port}/generate`, {
+          method: 'POST', body: form, signal,
+        })
+        if (response.status === 503) { await sleep(1500, signal); continue }
+        if (!response.ok) throw Error(`server returned HTTP ${response.status}`)
+        const wav = pcm16(Buffer.from(await response.arrayBuffer()))
+        await log(`synthesize ${text.length} chars in ${Date.now() - started}ms backend=${active.backend}`)
+        return wav
+      }
+      throw Error('server stayed busy')
+    } catch (error) {
+      if (signal.aborted) throw error
+      const transport = error instanceof TypeError
+        || /ECONNREFUSED|ECONNRESET|fetch failed|socket hang up/iu.test(error.message)
+      if (!transport || round >= 1) throw error
+      demoted.add(active.backend)
+      engine = null
+      await log(`synthesis transport error (${error.message}); backend ${active.backend} demoted, restarting`)
+    }
+  }
+}
+
+// Keep one ordered audio sink alive while the next phrase is synthesized.
+function openPlayer(signal) {
+  signal.throwIfAborted()
+  const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', playEncoded],
+    { env, shell: false, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] })
+  const abort = () => child.kill()
+  signal.addEventListener('abort', abort, { once: true })
+  child.stdin.on('error', abort)
+  const closed = new Promise(resolve => {
+    child.once('error', () => resolve(false))
+    child.once('close', code => resolve(code === 0))
+  }).finally(() => signal.removeEventListener('abort', abort))
+  return { child, closed }
+}
+
 async function speak(frame, signal) {
-  await verify(signal)
+  const started = Date.now()
   const temp = await mkdtemp(join(tmpdir(), 'phoenix-fish-local-'))
+  const paths = []
+  let player
   try {
+    await verify(signal)
+    if (!renderOnly) player = openPlayer(signal)
     for (const part of frame.parts) {
       signal.throwIfAborted()
-      if (part.kind === 'laugh') {
-        if (!renderOnly) await run(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', play],
-          config.assets.laugh.path, signal)
-        continue
+      let file = config.assets.laugh.path
+      if (part.kind === 'speak') {
+        file = join(temp, 'part-' + paths.length + '.wav')
+        await writeFile(file, await synthesize(part.text, signal), { flag: 'wx', signal })
       }
-      const speech = join(temp, 'speech.wav')
-      const wav = join(temp, 'play.wav')
-      await run(config.assets.exe.path, ['--model', config.assets.model.path, '--tokenizer',
-        config.assets.tokenizer.path, '--prompt-audio', config.assets.reference.path,
-        '--prompt-text', config.referenceText, '-text', part.text, '-threads', '6',
-        '-temp', '0.8', '-max-tokens', '512', '--output', speech], '', signal)
-      await writeFile(wav, pcm16(await readFile(speech, { signal })), { flag: 'wx', signal })
-      if (!renderOnly) await run(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', play], wav, signal)
-      await rm(speech, { force: true }); await rm(wav, { force: true })
+      signal.throwIfAborted()
+      paths.push(file)
+      player?.child.stdin.write(file + '\n', 'utf8')
+      if (paths.length === 1) await log('first audio ready ms=' + (Date.now() - started))
     }
+    if (player) {
+      player.child.stdin.end()
+      if (!await player.closed) throw Error('Fish local playback failed')
+    }
+    signal.throwIfAborted()
+    await log('utterance done ms=' + (Date.now() - started) + ' files=' + paths.length)
   } finally {
-    await rm(join(temp, 'speech.wav'), { force: true })
-    await rm(join(temp, 'play.wav'), { force: true })
-    await rmdir(temp)
+    if (player) {
+      if (player.child.exitCode === null) player.child.kill()
+      await player.closed
+    }
+    if (renderOnly) await log('render-only kept: ' + paths.join(', '))
+    else await rm(temp, { recursive: true, force: true })
   }
 }
 
 const jobs = new Map()
 let tail = Promise.resolve()
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
-function shutdown() { for (const controller of jobs.values()) controller.abort(); rl.close() }
-rl.on('close', () => { for (const controller of jobs.values()) controller.abort() })
+function shutdown() {
+  for (const controller of jobs.values()) controller.abort()
+  if (engine && engine.child.exitCode === null) engine.child.kill()
+  rl.close(); process.stdin.destroy()
+}
+rl.on('close', () => {
+  for (const controller of jobs.values()) controller.abort()
+  if (engine && engine.child.exitCode === null) engine.child.kill()
+})
 process.once('SIGTERM', shutdown)
+process.once('exit', () => { if (engine && engine.child.exitCode === null) engine.child.kill() })
 rl.on('line', line => {
   if (line.length > 8000) return
   let frame
@@ -132,7 +290,7 @@ rl.on('line', line => {
   if (frame.type === 'cancel') { jobs.get(frame.id)?.abort(); return }
   if (frame.type !== 'speak' || jobs.has(frame.id)) return
   if (typeof frame.language !== 'string' || !/^es(?:-|$)/iu.test(frame.language)
-    || !Array.isArray(frame.parts) || !frame.parts.length || frame.parts.length > 5 || jobs.size >= 2
+    || !Array.isArray(frame.parts) || !frame.parts.length || frame.parts.length > 24 || jobs.size >= 2
     || !frame.parts.every(part => part?.kind === 'laugh' ||
       (part?.kind === 'speak' && typeof part.text === 'string' && part.text.length > 0 && part.text.length <= 200
        && /^(?:\[[a-z -]{1,30}\] )?[^\[\]<>]+$/u.test(part.text)))) {

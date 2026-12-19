@@ -104,6 +104,8 @@ export interface VoiceTextToSpeechProvider {
   readonly priority: number
   /** Synchronous readiness check; it must not start model work. */
   available(): boolean
+  /** Verified local nonverbal clips available to this specific voice. */
+  readonly expressions?: readonly VoiceExpression[]
   /** Speak one already-normalized request. */
   speak(request: VoiceSynthesisRequest): Promise<void>
 }
@@ -468,7 +470,8 @@ export class VoiceRuntime extends TypertRemoteService {
     const provider = this.selectConversationTtsProvider()
     return {
       enabled: this.config.enabled,
-      natural: this.config.enabled && (provider?.id === 'kokoro' || provider?.id === 'phoenix-natural' || provider?.id === 'fish-s2-local'),
+      natural: this.config.enabled && (provider?.id === 'kokoro' || provider?.id === 'phoenix-natural' || provider?.id === 'fish-s2-local'
+        || provider?.id === 'piper-es-mx'),
       ...(provider === undefined ? {} : { provider: provider.id }),
     }
   }
@@ -733,7 +736,8 @@ export class VoiceRuntime extends TypertRemoteService {
     const expression = request.expression
     if (expression !== undefined && !isFishVoiceCue(expression)) return { accepted: false, reason: 'invalid' }
     const available = this.conversationTtsProviders(language, key.startsWith('phoenix:proactive-attention'))
-    const providers = expression === undefined ? available : available.filter(entry => entry.id === 'fish-s2-local')
+    const providers = expression === undefined ? available : available.filter(entry =>
+      entry.id === 'fish-s2-local' || entry.expressions?.includes(expression) === true)
     const provider = providers[0]
     if (provider === undefined) {
       return { accepted: false, reason: 'natural-unavailable' }
@@ -1056,14 +1060,19 @@ export class VoiceRuntime extends TypertRemoteService {
     const providers = orderedProviders(this.ttsProviders, this.config.ttsProvider)
       .filter(provider => spanish
         ? naturalVerified || provider.id !== 'phoenix-natural'
-        : provider.id !== 'fish-s2-local')
+        : provider.id !== 'piper-es-mx' && provider.id !== 'qwen3-tts-cpu' && provider.id !== 'fish-s2-local')
+    const piper = spanish ? providers.find(provider => provider.id === 'piper-es-mx') : undefined
     const fish = spanish ? providers.find(provider => provider.id === 'fish-s2-local') : undefined
-    return fish ? [fish, ...providers.filter(provider => provider !== fish)] : providers
+    const preferred = this.config.ttsProvider === 'fish-s2-local' ? fish ?? piper : piper ?? fish
+    return preferred ? [preferred, ...providers.filter(provider => provider !== preferred)] : providers
   }
 
   private conversationTtsProviders(language = this.config.language, allowSystem = false): VoiceTextToSpeechProvider[] {
     const ids = allowSystem ? ['phoenix-natural', 'kokoro', 'system'] : ['phoenix-natural', 'kokoro']
-    if (/^es(?:-|$)/iu.test(language)) ids.unshift('fish-s2-local')
+    if (/^es(?:-|$)/iu.test(language)) {
+      if (this.config.ttsProvider === 'fish-s2-local') ids.unshift('fish-s2-local', 'piper-es-mx', 'qwen3-tts-cpu')
+      else ids.unshift('piper-es-mx', 'fish-s2-local', 'qwen3-tts-cpu')
+    }
     const providers = this.speechProviders(language)
     return ids.flatMap(id => providers.filter(provider => provider.id === id))
   }
