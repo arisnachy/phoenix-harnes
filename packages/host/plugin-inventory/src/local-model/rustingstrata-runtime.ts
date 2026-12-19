@@ -278,7 +278,6 @@ export function rustingStrataLaunchArgs(
  * @param freeRamBytes - Currently available physical system memory.
  * @param gpuFreeBytes - Verified currently available dedicated memory.
  * @param profile - Launch profile used to estimate KV cache and memory margins.
- * @param modelSizeBytes - Total size of model weights + PLE in bytes.
  */
 export function admitRustingStrataMemory(
   freeRamBytes: number,

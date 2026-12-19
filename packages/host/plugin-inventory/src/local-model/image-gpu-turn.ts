@@ -14,7 +14,12 @@ export async function runGpuTurn<T>(
   }
 }
 
-/** Expose a completed render while the caller retains the GPU lease through restoration. */
+/** Expose a completed render while the caller retains the GPU lease through restoration.
+ * @param hooks - Stop and restore the owned model runtime.
+ * @param render - Produce the media asset while the GPU is free.
+ * @param signal - Cancellation for this GPU turn.
+ * @returns The rendered asset and the separate completion of restoration.
+ */
 export async function runGpuTurnEarly<T>(
   hooks: { stop(): Promise<unknown>; resume(): Promise<unknown> },
   render: () => Promise<T>,
@@ -31,6 +36,6 @@ export async function runGpuTurnEarly<T>(
     await hooks.resume()
     throw error
   }
-  const restored = Promise.resolve().then(hooks.resume).then(() => {})
+  const restored = Promise.resolve().then(() => hooks.resume()).then(() => {})
   return { value, restored }
 }

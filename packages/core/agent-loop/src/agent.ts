@@ -75,6 +75,8 @@ function hasFocusedPublicNavigation(assembly: PromptAssembly): boolean {
  * Render current values on every call: no cached permissions, stale private
  * content, or shared conversation history. The engine owns actual KV reuse.
  * @param assembly - Current authorized assembly, without a local-only cognitive projection.
+ * @param incomingUserText - Latest genuine human turn text, not a tool result.
+ * @param repairToolFormat - Whether the previous tool call needs a localized retry.
  * @returns Complete rendered text in cache-friendly local order.
  */
 export function renderResidentLocalPrompt(assembly: PromptAssembly, localePreference?: unknown, incomingUserText = '', repairToolFormat = false): string {

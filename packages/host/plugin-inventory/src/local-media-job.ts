@@ -14,6 +14,12 @@ const terms = 'media-2026-12-18'
 function consentPath(): string {
   return join(resolvePhoenixHome(), 'local-media-consent.json')
 }
+/** Check whether saved consent authorizes a new setup attempt in this deployment.
+ * @param platform - Runtime operating system.
+ * @param territory - Trusted deployment territory.
+ * @param input - Persisted consent record to validate.
+ * @returns Whether the record authorizes automatic setup here.
+ */
 export function canAutoRepairMedia(platform: string, territory: string | undefined, input: unknown): boolean {
   if (!supported(platform,territory) || typeof input !== 'object' || input === null) return false
   const record = input as { schema?: unknown; terms?: unknown; territory?: unknown }
@@ -65,6 +71,9 @@ export function startLocalMediaJob(input: unknown): LocalMediaJobState {
   if (!canAutoRepairMedia(process.platform,territory,existingConsent())) rememberConsent(territory)
   return launchMediaJob()
 }
+/** Start or resume media setup after an explicit video request, when consent permits.
+ * @returns Current installer state, which can already be running.
+ */
 export function setupMissingMediaForVideo(): LocalMediaJobState {
   const state = localMediaJobState()
   if ((state.phase !== 'missing' && state.phase !== 'error') || !existsSync(installer)) return state

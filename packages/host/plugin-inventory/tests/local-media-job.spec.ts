@@ -49,13 +49,15 @@ it('repairs missing files only with current saved consent for this deployment', 
 
 
 it('resumes after an interrupted installer on the next video request, without restarting', async () => {
-  if (process.platform !== 'win32') return
+  const testSystemRoot = process.platform === 'win32' ? 'C:/Windows' : '/windows'
   const { EventEmitter } = await import('node:events')
   const jobs = [new EventEmitter(), new EventEmitter()] as const
   const { spawn } = await import('node:child_process')
   const spawnMock = vi.mocked(spawn)
   const typeJob = (job: (typeof jobs)[number]) => job as ReturnType<typeof spawn>
   spawnMock.mockReturnValueOnce(typeJob(jobs[0])).mockReturnValueOnce(typeJob(jobs[1]))
+  vi.stubGlobal('process', Object.create(process, { platform: { value: 'win32' } }) as NodeJS.Process)
+  vi.stubEnv('SystemRoot', testSystemRoot)
   vi.stubEnv('PHOENIX_MEDIA_INSTALL_COUNTRY', 'DO')
   try {
     expect(setupMissingMediaForVideo().phase).toBe('running')
@@ -70,5 +72,6 @@ it('resumes after an interrupted installer on the next video request, without re
     expect(spawnMock).toHaveBeenCalledTimes(2)
   } finally {
     vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
   }
 })
