@@ -219,7 +219,7 @@ function verifiedPublicTab(result: ToolResult, url?: string): boolean {
 
 /** Local discovery changes model presentation, never execution permissions. */
 function localDiscovery(scope?: ScopeKey, requestProvider?: string): boolean {
-  const agent = scope
+  const agent = scope as Partial<Agent> | undefined
   return (requestProvider ?? agent?.session?.requestContext?.()?.provider ?? agent?.options?.provider) === 'phoenix-local'
 }
 
