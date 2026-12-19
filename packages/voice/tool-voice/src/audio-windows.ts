@@ -153,17 +153,26 @@ async function transcribeLocal(file: string): Promise<{ language?: string; cues:
   const script = [
     'import json, sys',
     'from faster_whisper import WhisperModel',
-    'model=WhisperModel(sys.argv[2], device="cpu", compute_type="int8")',
+    'def load(size, offline):',
+    ' return WhisperModel(size,device="cpu",compute_type="int8",local_files_only=offline)',
+    'if sys.argv[2]=="auto":',
+    ' for size in ("base","small","tiny"):',
+    '  try:',
+    '   model=load(size,True)',
+    '   break',
+    '  except (OSError,ValueError,RuntimeError): pass',
+    ' else: model=load("base",False)',
+    'else: model=load(sys.argv[2],False)',
     'segments,info=model.transcribe(sys.argv[1],beam_size=1,vad_filter=True,condition_on_previous_text=False)',
     'cues=[{"start":round(s.start,2),"end":round(s.end,2),"text":s.text.strip()} for s in segments if s.text.strip()]',
     'print(json.dumps({"language":info.language,"cues":cues},ensure_ascii=False))',
   ].join('\n')
   const configuredModel = process.env.PHOENIX_VIDEO_WHISPER_MODEL
-  const model = configuredModel && ['tiny', 'base', 'small'].includes(configuredModel) ? configuredModel : 'base'
+  const model = configuredModel && ['tiny', 'base', 'small'].includes(configuredModel) ? configuredModel : 'auto'
   const python = process.env.PHOENIX_VIDEO_PYTHON?.trim()
   const command = python || 'uv'
-  const args = python ? ['-c',script,file,model]
-    : ['run','--no-project','--with','faster-whisper','python','-c',script,file,model]
+  const args = python ? ['-I','-X','utf8','-c',script,file,model]
+    : ['run','--no-project','--with','faster-whisper','python','-I','-X','utf8','-c',script,file,model]
   const output = await new Promise<string>((ok, fail) => {
     let stdout = '', settled = false
     const child = spawn(command,args,{
