@@ -40,7 +40,7 @@ describe('game development connector pack', () => {
   it('pins only the official Blender source and keeps community engines command-configured', () => {
     const source = readFileSync(baseConfig, 'utf8')
 
-    expect(source).toContain('projects.blender.org/lab/blender_mcp.git@v1.0.0')
+    expect(source).toContain('projects.blender.org/lab/blender_mcp.git@v1.0.2#subdirectory=mcp')
     expect(source).toContain('PHOENIX_UNITY_MCP_COMMAND')
     expect(source).toContain('PHOENIX_UNREAL_MCP_COMMAND')
     expect(source).toContain('PHOENIX_GODOT_MCP_COMMAND')
@@ -72,8 +72,13 @@ describe('game development connector pack', () => {
       expect(preset).toContain('phoenix_game')
       expect(preset).toContain('spawn_teammate')
     }
-    expect(studioSkill).toContain('a sprite sheet is an intermediate resource')
-    expect(studioSkill).toContain('Before any "tools unavailable" conclusion')
+    expect(code).toContain('A successful image_generation call creates at most ONE asset')
+    expect(code).toContain('Inspect tool-skill, filesystem, shell, Agent Teams and supported artifact publication before declaring')
+    expect(standard).toContain('Una hoja de sprites generada es solo un recurso intermedio')
+    expect(standard).toContain('Comprueba primero las herramientas reales de habilidades, archivos, shell, Agent Teams y publicación de artefactos')
+    expect(studioSkill).toContain('beautiful standalone PNG is NOT finished game evidence')
+    expect(studioSkill).toContain('doctor --target NOMBRE')
+    expect(studioSkill).toContain('solo si la misión autorizó instalar software')
     expect(readFileSync(fallbackGame, 'utf8')).toContain('phoenix-game-manifest')
   })
 
