@@ -342,7 +342,7 @@ async function forward(
       const offeredContext = experiment ? selected.nativeContextWindow ?? selected.contextWindow : selected.contextWindow
       jsonResponse(response, 200, {
         selectedModelId: selected.id,
-        ...(selected.backend === 'ollama' && selected.capabilities?.includes('vision') ? { supportsImages: true } : {}),
+        ...(((selected.backend === 'ollama' && selected.capabilities?.includes('vision')) || (selected.backend === 'strata' && selected.vision === true)) ? { supportsImages: true } : {}),
         inferenceAdmission: queue.snapshot(),
         ...(selected.backend === 'ollama' ? { runnerGuardian: 'windows-runner-reset-v2',
           devicePolicy: ollamaHardwareOptions().num_gpu === 0 ? 'cpu-only' : 'backend-auto' } : {}),

@@ -668,6 +668,38 @@ async function generateWithNativeFastSd(
   return task
 }
 
+interface HostFluxImage {
+  fluxGpuConfigured(): boolean
+  generateFluxImage(
+    args: { prompt: string; width: number; height: number; seed: number; reference?: Blob },
+    signal: AbortSignal,
+  ): Promise<Buffer>
+}
+
+function hostFluxImage(ctx: Context): HostFluxImage | undefined {
+  if (typeof ctx.get !== 'function') return undefined
+  const gateway = (ctx.get as (name: string) => unknown)('pluginInventory') as Partial<HostFluxImage> | undefined
+  return gateway?.fluxGpuConfigured?.() && typeof gateway.generateFluxImage === 'function'
+    ? gateway as HostFluxImage : undefined
+}
+
+async function generateWithFluxGpu(
+  ctx: Context, flux: HostFluxImage, args: ImageGenerationArgs, prompt: string, signal: AbortSignal,
+  reference?: StoredImageAttachment,
+): Promise<ImageGenerationValue> {
+  const { width, height } = freeImageDimensions(args.size)
+  const data = await flux.generateFluxImage({
+    width, height, prompt: highQualityPrompt(prompt), seed: Math.floor(Math.random() * 0xFFFF_FFFF),
+    ...(reference === undefined ? {} : { reference: new Blob([Buffer.from(reference.data)], { type: reference.ref.mediaType }) }),
+  }, signal)
+  signal.throwIfAborted()
+  if (data.length > MAX_FREE_IMAGE_BYTES || imageMediaTypeFromBytes(data) !== 'image/png') {
+    throw new Error('FLUX no devolvió un PNG válido.')
+  }
+  const { path, attachment } = await persistProviderRaster(ctx, data, 'image/png', 'flux-gpu')
+  return { provider: 'local', model: 'FLUX.2 Klein 4B FP8', path, attachment }
+}
+
 async function generateWithLocalProvider(
   ctx: Context,
   args: ImageGenerationArgs,
@@ -1710,7 +1742,7 @@ export function installCodexImageGeneration(ctx: Context): void {
         return [
           {
             type: 'text',
-            text: `Generated image with ${result.provider === 'codex' ? 'Codex' : result.provider === 'local' ? 'Local image backend' : result.provider === 'cloudflare' ? 'Cloudflare Workers AI' : 'Hugging Face'} (${result.attachment.width}×${result.attachment.height}, ${result.attachment.mediaType}).\n<path>${result.path}</path>`,
+            text: `Generated image with ${result.provider === 'codex' ? 'Codex' : result.provider === 'local' ? 'Local image backend' : result.provider === 'cloudflare' ? 'Cloudflare Workers AI' : 'Hugging Face'} [model: ${result.model}] (${result.attachment.width}×${result.attachment.height}, ${result.attachment.mediaType}).\n<path>${result.path}</path>`,
           },
           { type: 'image', attachment: result.attachment },
         ]
@@ -1743,7 +1775,10 @@ export function installCodexImageGeneration(ctx: Context): void {
       }
       const reference = profileReference ?? clinicalReference
       const referenceKind: 'profile' | 'clinical' = clinicalReference === undefined ? 'profile' : 'clinical'
-      const requestedBackend = args.backend ?? 'auto'
+      const flux = hostFluxImage(ctx)
+      const requestedBackend = args.backend === undefined || args.backend === 'auto'
+        ? (flux !== undefined && exec.agent?.options.provider === 'phoenix-local' ? 'local' : 'auto')
+        : args.backend
       // Validate private reference and routing before invoking any paid or remote
       // provider. The same verified normalized bytes are used for all attempts.
       const backends = clinicalReference !== undefined
@@ -1784,7 +1819,9 @@ export function installCodexImageGeneration(ctx: Context): void {
               await rm(dir, { recursive: true, force: true })
             }
           } else if (backend === 'codex') image = await generateWithCodexProvider(ctx, visualArgs, styledPrompt, codexSignal)
-          else if (backend === 'local') image = await generateWithLocalProvider(ctx, visualArgs, styledPrompt, exec.signal, photo, referenceKind)
+          else if (backend === 'local') image = flux === undefined || referenceKind === 'clinical'
+            ? await generateWithLocalProvider(ctx, visualArgs, styledPrompt, exec.signal, photo, referenceKind)
+            : await generateWithFluxGpu(ctx, flux, visualArgs, styledPrompt, exec.signal, photo)
           else image = await generateWithFreeProvider(ctx, visualArgs, styledPrompt, exec.signal)
         } catch (error) {
           exec.signal.throwIfAborted()

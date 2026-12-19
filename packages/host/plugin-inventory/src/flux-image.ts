@@ -1,0 +1,29 @@
+import { readFileSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
+import { resolvePhoenixHome } from './local-model/node-runtime.js'
+
+export function configuredFluxRoot(): string | undefined {
+  if (process.platform !== 'win32') return undefined
+  try {
+    const root = readFileSync(join(resolvePhoenixHome(), 'flux-gpu-root.txt'), 'utf8').trim()
+    return isAbsolute(root) ? root : undefined
+  } catch { return undefined }
+}
+
+export interface FluxImageInput {
+  prompt: string
+  width: number
+  height: number
+  seed: number
+  reference?: Blob
+}
+
+interface FluxWorker {
+  verifyFluxInstall(root: string): Promise<unknown>
+  runFluxGpu(root: string, args: FluxImageInput, signal: AbortSignal): Promise<Buffer>
+}
+
+export async function loadFluxWorker(): Promise<FluxWorker> {
+  const url = new URL('../../../../scripts/phoenix-flux-runtime.mjs', import.meta.url)
+  return await import(url.href) as FluxWorker
+}

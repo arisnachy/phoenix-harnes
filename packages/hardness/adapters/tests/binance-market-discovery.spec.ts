@@ -51,6 +51,6 @@ describe('Binance public Spot universe', () => {
     expect(() => selectBinanceSpotUniverse({}, ticker)).toThrow('Invalid')
     expect(() => selectBinanceSpotUniverse(exchange, [], 12)).toThrow('No eligible')
     expect(() => selectBinanceSpotUniverse(exchange, ticker, 1001)).toThrow('Invalid')
-    expect(() => selectBinanceSpotUniverse(exchange, ticker, 1)).toEqual(['BTCUSDT'])
+    expect(selectBinanceSpotUniverse(exchange, ticker, 1)).toEqual(['BTCUSDT'])
   })
 })

@@ -3511,7 +3511,7 @@ export interface VoiceRuntimeConfig {
 }
 ```
 
-Source: [`packages/voice/voice/src/index.ts:147`](../packages/voice/voice/src/index.ts)
+Source: [`packages/voice/voice/src/index.ts:155`](../packages/voice/voice/src/index.ts)
 
 <a id="phoenix-aidsh-voice-local"></a>
 
@@ -3551,7 +3551,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/voice/voice-local/src/index.ts:157`](../packages/voice/voice-local/src/index.ts)
+Source: [`packages/voice/voice-local/src/index.ts:159`](../packages/voice/voice-local/src/index.ts)
 
 <a id="phoenix-aidsh-web"></a>
 

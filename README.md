@@ -170,3 +170,13 @@ For agents, follow [AGENTS.md](AGENTS.md).
 ## License and third-party attribution
 
 PHOENIX is the product identity. Existing copyright notices, including those for inherited and vendored code, remain in [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [vendor/README.md](vendor/README.md). No authorship of third-party code is claimed.
+
+## Optional local FLUX on Windows
+
+PHOENIX can render with FLUX.2 Klein 4B FP8 on an NVIDIA GPU, then return the GPU to the same managed Strata chat model. Use PowerShell in the repository root:
+
+```powershell
+.\scripts\phoenix-flux-install.ps1 -EnableInPhoenix
+```
+
+Use `-InstallRoot` to select the storage drive. The installer verifies pinned SHA-256 hashes and does not change system PATH or GPU drivers. When enabled, local chat image requests use FLUX; they do not fall back to the cloud. The two models use the GPU in turns rather than concurrently. Existing image routes are unchanged until enabled.

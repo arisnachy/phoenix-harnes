@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import { fishSpeechPlan } from '@phoenix-ai/dsh-voice'
 import type {
   VoiceSynthesisRequest,
   VoiceTextToSpeechProvider,
@@ -36,6 +37,8 @@ export interface NaturalVoiceProviderOptions {
   readonly id?: string
   /** Provider priority, lower than PHOENIX Natural for Kokoro. */
   readonly priority?: number
+  /** Use the Fish daemon's typed speech parts. */
+  readonly fishExpressions?: boolean
   /** Arguments passed without a shell. */
   readonly args?: readonly string[]
   /** Maximum time for the resident engine to emit its ready frame. */
@@ -141,8 +144,10 @@ export function createNaturalTextToSpeechProvider(
   const command = options.command?.trim() ?? ''
   const args = options.args ?? []
   const daemon = new NaturalVoiceDaemon({
+    id: options.id ?? 'phoenix-natural',
     command,
     args,
+    fishExpressions: options.fishExpressions === true,
     startupTimeoutMs: positiveInteger(options.startupTimeoutMs ?? 45_000, 'startupTimeoutMs'),
     requestTimeoutMs: positiveInteger(options.requestTimeoutMs ?? 120_000, 'requestTimeoutMs'),
     maxChunkChars: positiveInteger(options.maxChunkChars ?? 180, 'maxChunkChars'),
@@ -160,8 +165,10 @@ export function createNaturalTextToSpeechProvider(
 }
 
 interface ResolvedNaturalVoiceOptions {
+  readonly id: string
   readonly command: string
   readonly args: readonly string[]
+  readonly fishExpressions: boolean
   readonly startupTimeoutMs: number
   readonly requestTimeoutMs: number
   readonly maxChunkChars: number
@@ -188,7 +195,12 @@ class NaturalVoiceDaemon {
     await this.ensureStarted()
     throwIfAborted(request.signal)
 
-    const chunks = semanticSpeechChunks(request.text, this.options.maxChunkChars)
+    const early = this.options.fishExpressions || this.options.id === 'piper-es-mx'
+      ? /^(.{5,65}?[.!?…])\s+([\s\S]+)$/u.exec(request.text.trim())
+      : null
+    const chunks = early && early[1] && early[2] && early[1].length <= this.options.maxChunkChars
+      ? [early[1], ...semanticSpeechChunks(early[2], this.options.maxChunkChars)]
+      : semanticSpeechChunks(request.text, this.options.maxChunkChars)
     if (chunks.length === 0) return
     const id = randomUUID()
     const child = this.child
@@ -227,6 +239,10 @@ class NaturalVoiceDaemon {
         gender: request.gender ?? 'feminine',
         chunks,
         style: naturalVoiceStyle(request.text),
+        ...(request.expression === undefined ? {} : { expression: request.expression }),
+        ...(this.options.fishExpressions ? {
+          parts: chunks.flatMap((chunk, index) => fishSpeechPlan(chunk, index === 0 ? request.expression : undefined)),
+        } : {}),
       }
       child.stdin.write(`${JSON.stringify(frame)}\n`, (error) => {
         if (error !== null && error !== undefined) finish(error)

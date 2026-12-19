@@ -2,7 +2,7 @@
 import type { Context } from '@phoenix-ai/cordis'
 import { defineTool } from '@phoenix-ai/dsh-tools'
 import type {} from '@phoenix-ai/dsh-system-prompt'
-import type {} from '@phoenix-ai/dsh-voice'
+import { fishVoiceCues, isFishVoiceCue } from '@phoenix-ai/dsh-voice'
 import { deliverAgentSpeech } from './delivery.ts'
 import { windowsAudioStatus, listenWindowsAudio, windowsSensesStatus, transcribeApprovedAudioFile } from './audio-windows.ts'
 
@@ -33,6 +33,7 @@ export function apply(ctx: Context): void {
     name: 'tool:voice',
     order: 119,
     text: 'For ordinary speech and authorized spontaneous spoken notifications, call phoenix_voice_speak with engine=local and short natural text in the configured language. You may take initiative to speak a brief useful notification when appropriate without starting Live. Only when the user explicitly requests Codex voice or a Codex test, use engine=codex or phoenix_codex_live_control. '
+      + 'For local Fish voice, select an optional expression from the speech tool catalog, one per short phrase. Match it to context: use happy or delighted for good news, sympathetic for comfort, whispering for a quiet aside, and laughing only when a real laugh fits. Omit the cue for ordinary speech. Keep tags out of chat text and of the text argument. If an expression is unavailable, report it instead of claiming an effect. '
       + 'Use phoenix_voice_status for diagnostics. Use phoenix_codex_live_control to open, speak through, inspect or close Codex Live independently of the text model. Do not open Codex Live for proactive speech or a generic request to speak; local is the default. Never activate the microphone implicitly. If login is required for an explicit Codex request, use authorize to request the official connector dialog; only the user may complete it. A queued or claimed control is not a playback receipt. Use status to check the result before claiming success. Do not silently substitute local speech during an explicit Codex test. '
       + 'Never claim that the speaker was audible or that microphone audio was heard based solely on a successful synthesis receipt. '
       + 'When asked to hear Windows audio or the microphone, use phoenix_audio_status and phoenix_audio_listen (source output or microphone), not phoenix_voice_speak. The Windows host must be open and the user approves every 3-12 second clip in a native dialog. Never activate a microphone implicitly or listen continuously. '
@@ -88,8 +89,8 @@ export function apply(ctx: Context): void {
     },
     presentCall: () => ({ card: 'generic', title: 'Controlar Codex Live', kind: 'other' as const }),
   }))
-  ctx.systemPrompt.section({name: 'phoenix:live-ui-control', order: 118,
-    text: 'Use phoenix_ui_control inspect to see actual current shell geometry and a fresh revision. You may compact or expand the sidebar, open or close details, focus-chat to collapse both side panels, expand-panels to open both, or highlight a real sidebar, composer or details control on your own initiative when it helps the user; use the exact revision and current conversation. These changes are local, reversible and do not modify user data, clinical content, permissions or code. A queued request is not success: use status and verify the receipt before explaining what actually changed. Do not repeatedly override a user manual choice.'})
+  ctx.systemPrompt.section({ name: 'phoenix:live-ui-control', order: 118,
+    text: 'Use phoenix_ui_control inspect to see actual current shell geometry and a fresh revision. You may compact or expand the sidebar, open or close details, focus-chat to collapse both side panels, expand-panels to open both, or highlight a real sidebar, composer or details control on your own initiative when it helps the user; use the exact revision and current conversation. These changes are local, reversible and do not modify user data, clinical content, permissions or code. A queued request is not success: use status and verify the receipt before explaining what actually changed. Do not repeatedly override a user manual choice.' })
   ctx.tools.register(defineTool({
     name: 'phoenix_ui_control',
     description: 'Live PHOENIX presentation control. inspect reads actual current sidebar, center, details and revision. compact/expand changes sidebar; open-details/close-details controls the right panel; focus-chat maximizes the conversation by collapsing both panels; expand-panels opens both using their existing controls. highlight-sidebar/highlight-composer/highlight-details points to an existing visible area; clear-highlight removes it. For every change, pass the exact revision from a fresh inspect. status reads the last UI receipt. No microphone, file, account, clinical data, arbitrary selectors or executable code.',
@@ -130,6 +131,7 @@ export function apply(ctx: Context): void {
         type: 'string', required: true,
         description: 'Frase corta, natural y pronunciable en el idioma configurado, máximo 300 caracteres. No incluir identificadores ni secretos.',
       },
+      expression: { type: 'string', enum: [...fishVoiceCues], description: 'Expresión o efecto local de Fish, opcional. Elige uno apropiado a la frase; no lo escribas en text.' },
       language: {
         type: 'string',
         description: 'Idioma BCP-47 de la interfaz, por ejemplo es-DO. Omitir para usar PHOENIX_VOICE_LANGUAGE (es-DO).',
@@ -149,7 +151,10 @@ export function apply(ctx: Context): void {
           ...native, accepted: false, instruction: 'Consulta phoenix_codex_live_control status. Solo completed con evidencia de transporte indica recepción; no afirmes audibilidad. No sustituyas esta prueba por Kokoro.',
         })
       }
-      const receipt = await deliverAgentSpeech(ctx.voice, args.text, language)
+      if (args.expression !== undefined && !isFishVoiceCue(args.expression)) {
+        return JSON.stringify({ accepted: false, reason: 'invalid-expression' })
+      }
+      const receipt = await deliverAgentSpeech(ctx.voice, args.text, language, undefined, args.expression)
       return JSON.stringify({
         ...receipt,
         instruction: receipt.accepted
