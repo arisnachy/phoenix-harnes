@@ -1,3 +1,4 @@
+import { detectInstalledQwenVoice } from '../src/qwen.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -101,4 +102,20 @@ describe('local voice providers', () => {
     expect(run.mock.calls[0]?.[0].args.join(' ')).toContain('GetInstalledVoices')
     expect(run.mock.calls[0]?.[0].args.join(' ')).toContain('-NoProfile')
   })
+})
+
+it('only discovers the local Qwen VoiceDesign runtime when explicitly selected and complete', () => {
+  const root = join(tmpdir(), 'qwen-voice-test')
+  const marker = join(root, 'qwen-voice-root.txt')
+  const model = join(root, 'models', 'qwen-talker-1.7b-voicedesign-Q8_0.gguf')
+  const codec = join(root, 'models', 'qwen-tokenizer-12hz-Q8_0.gguf')
+  const binary = join(root, 'qwen-tts.exe')
+  const files = new Set([model, codec, binary])
+  const deps = { home: root, platform: 'win32' as const, exists: (v: string) => files.has(v),
+    read: (v: string) => v === marker && files.has(v) ? root : undefined }
+  expect(detectInstalledQwenVoice(deps)).toBeUndefined()
+  files.add(marker)
+  expect(detectInstalledQwenVoice(deps)?.args.at(-1)).toBe(root)
+  files.delete(codec)
+  expect(detectInstalledQwenVoice(deps)).toBeUndefined()
 })

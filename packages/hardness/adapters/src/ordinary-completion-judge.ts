@@ -117,7 +117,9 @@ export function ordinaryCompletionReviewBudget(input: {
 }): { readonly mode: OrdinaryCompletionReviewMode; readonly maxPasses: number } {
   const configured = Math.max(0, Math.min(3, Math.trunc(input.configuredMaxPasses)))
   if (configured === 0) return { mode: 'fast', maxPasses: 0 }
-  if (isGameDevelopmentNeed({ description: input.request }) || DEEP_REVIEW_REQUEST.test(input.request)) {
+  // A branch label alone is not a release action. Keep other risk signals intact.
+  const riskText = input.request.replace(/\bmerge\s+(?:the\s+)?release\s+branch\b/giu, 'merge branch')
+  if (isGameDevelopmentNeed({ description: input.request }) || DEEP_REVIEW_REQUEST.test(riskText)) {
     return { mode: 'deep', maxPasses: configured }
   }
   if (input.failureCount > 1) return { mode: 'deep', maxPasses: configured }
@@ -450,13 +452,14 @@ export async function reviewOrdinaryCompletion(input: {
     const source = served?.type === 'assistant/message' ? served.data.message.source : undefined
     const servingRoute = typeof source?.provider === 'string' && typeof source.model === 'string'
       ? { provider: source.provider, model: source.model } : undefined
-    if (parsed !== undefined && (input.route === undefined || (servingRoute?.provider === input.route.provider && servingRoute.model === input.route.model))) {
+    if (parsed !== undefined && (input.route === undefined
+      || (servingRoute?.provider === input.route.provider && servingRoute.model === input.route.model))) {
       return { ...parsed, ...(servingRoute === undefined ? {} : { servingRoute }) }
     }
     return {
-        verdict: 'blocked', summary: 'Independent completion judge returned invalid evidence.', evidence: [],
-        knownLimitations: [], riskCoverage: { ambiguity: false, limitations: false, reportIntegrity: false }, requiredChanges: [],
-      }
+      verdict: 'blocked', summary: 'Independent completion judge returned invalid evidence.', evidence: [],
+      knownLimitations: [], riskCoverage: { ambiguity: false, limitations: false, reportIntegrity: false }, requiredChanges: [],
+    }
   } catch {
     return {
       verdict: 'blocked', summary: 'Independent completion judge failed.', evidence: [],
@@ -497,7 +500,10 @@ function judgeNotice(decision: OrdinaryCompletionJudgeDecision): UserMessage {
  */
 export function installOrdinaryCompletionJudgeBridge(
   ctx: Context,
-  input: { readonly subagents: JudgeRuntime; readonly provider: string; readonly maxPasses?: number;
+  input: {
+    readonly subagents: JudgeRuntime
+    readonly provider: string
+    readonly maxPasses?: number
     readonly alternativeRoute?: (primary: MetaReviewRoute, signal: AbortSignal) => Promise<MetaReviewRoute | undefined> },
 ): () => void {
   const maxPasses = input.maxPasses ?? 2

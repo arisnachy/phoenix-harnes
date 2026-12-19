@@ -52,4 +52,31 @@ describe('Kira speech tools in a real Cordis registry', () => {
     expect(ctx.voice.conversationAgentRealtimeComplete({ key: 'session-one', id: command!.id, accepted: true })).toBe(true)
     expect(ctx.voice.agentRealtimeControlStatus('session-one')).toMatchObject({ state: 'completed' })
   })
+  it('routes expressions to Fish without falling back to a different voice', async () => {
+    const ctx = new Context()
+    await ctx.plugin(VoiceRuntime, { enabled: true, codexRealtime: false, language: 'es-DO' })
+    const speech: Array<{ text: string; expression: string | undefined }> = []
+    const system: string[] = []
+    ctx.voice.registerTextToSpeechProvider({
+      id: 'system', priority: 10, available: () => true,
+      speak: async (request) => { system.push(request.text) },
+    })
+    const request = {
+      key: 'phoenix:proactive-attention:expression-test',
+      sequence: 0, text: '¡Qué ocurrencia!', expression: 'laughing' as const, final: true,
+    }
+    await expect(ctx.voice.conversationSpeak(request)).resolves.toMatchObject({
+      accepted: false, reason: 'natural-unavailable',
+    })
+    ctx.voice.registerTextToSpeechProvider({
+      id: 'fish-s2-local', priority: 350, available: () => true,
+      speak: async (value) => { speech.push({ text: value.text, expression: value.expression }) },
+    })
+    await expect(ctx.voice.conversationSpeak(request)).resolves.toMatchObject({
+      accepted: true, provider: 'fish-s2-local',
+    })
+    expect(speech).toEqual([{ text: '¡Qué ocurrencia!', expression: 'laughing' }])
+    expect(system).toEqual([])
+  })
+
 })

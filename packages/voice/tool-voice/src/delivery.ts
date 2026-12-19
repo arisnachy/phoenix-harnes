@@ -1,6 +1,6 @@
 /** Model-independent, auditable speech delivery through the installed Host providers. */
 import { randomUUID } from 'node:crypto'
-import { displayOutputToVoiceText, type VoiceRuntime } from '@phoenix-ai/dsh-voice'
+import { displayOutputToVoiceText, type VoiceExpression, type VoiceRuntime } from '@phoenix-ai/dsh-voice'
 
 /** Small service boundary; adapters can exercise real runtime methods or test doubles. */
 export type SpeechHost = Pick<VoiceRuntime, 'status' | 'conversationRealtimeSpeak' | 'conversationSpeak'>
@@ -23,6 +23,7 @@ export interface AgentSpeechReceipt {
  * @param text - User-approved phrase to synthesize.
  * @param language - BCP-47 voice language, derived from PHOENIX config.
  * @param sessionKey - Active calling agent's session identity, if available.
+ * @param expression - Optional local speech direction, never part of the text.
  * @returns Actual delivery receipt, distinguishing rejection from success.
  */
 export async function deliverAgentSpeech(
@@ -30,6 +31,7 @@ export async function deliverAgentSpeech(
   text: string,
   language: string,
   sessionKey?: string,
+  expression?: VoiceExpression,
 ): Promise<AgentSpeechReceipt> {
   const locale = /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,3}$/iu.test(language)
     ? language : 'es-DO'
@@ -41,7 +43,7 @@ export async function deliverAgentSpeech(
   // A live Codex connection is a browser-authorized communication channel.
   // Merely having Codex installed or authenticated is not sufficient.
   let codexReason: string | undefined
-  if (sessionKey !== undefined && sessionKey.trim() !== '') {
+  if (expression === undefined && sessionKey !== undefined && sessionKey.trim() !== '') {
     try {
       const native = await host.conversationRealtimeSpeak({ key: sessionKey, text: speakable })
       if (native.accepted) return { ...base, accepted: true, provider: 'codex-live' }
@@ -61,6 +63,7 @@ export async function deliverAgentSpeech(
       language: locale,
       text: speakable,
       final: true,
+      ...expression === undefined ? {} : { expression },
     })
     return {
       ...base,

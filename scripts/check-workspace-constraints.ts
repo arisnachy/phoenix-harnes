@@ -145,6 +145,8 @@ function workspaceManifests(): WorkspaceManifest[] {
 }
 
 const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
+  // The opt-in Fish provider launches this standalone Node worker from the installed package.
+  '@phoenix-ai/dsh-voice-local': ['runtime/fish-s2-daemon.mjs'],
   // Statically linked client libraries keep their stylesheets next to the emitted
   // JavaScript, which imports them by relative path: the compile shell runs
   // them through its own CSS pipeline, so the sheets are published artifacts.
