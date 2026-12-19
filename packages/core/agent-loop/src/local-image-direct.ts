@@ -35,7 +35,7 @@ export function localImageDirectPrompt(message: UserMessage | undefined, preferQ
   if (!/\b(?:local|openvino|fastsd|sd[\s-]*turbo)\b/iu.test(normalized)) return undefined
   if (REFERENCE.test(normalized) || /\bqwen[\s-]+image\b/iu.test(normalized)) return undefined
   if (/\b(?:con|usando|with|using)\s+flux\b/iu.test(normalized)) return undefined
-  if (preferQwen && !ENGINE_SUFFIX.test(normalized)) return undefined
+  if (preferQwen) return undefined
   const command = COMMAND.exec(normalized)
   if (command === null || command.index !== 0) return undefined
   const subject = original.slice(command[0].length).replace(ENGINE_SUFFIX, '').trim()

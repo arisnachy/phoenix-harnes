@@ -160,3 +160,13 @@ Windows 安装、IDE 打包、原生 sandbox 边界与 continuity 状态参见 [
 ## 许可证与第三方署名
 
 PHOENIX 是产品身份。现有版权声明，包括继承代码和内置第三方代码的声明，保留于 [LICENSE](LICENSE)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [vendor/README.md](vendor/README.md)。不主张第三方代码的作者身份。
+
+## Windows 可选本地 FLUX
+
+PHOENIX 可以在 NVIDIA GPU 上通过 FLUX.2 Klein 4B FP8 生成图像，然后将 GPU 交还给同一个受管理的 Strata 聊天模型。在仓库根目录的 PowerShell 中运行：
+
+```powershell
+.\scripts\phoenix-flux-install.ps1 -EnableInPhoenix
+```
+
+可用 `-InstallRoot` 选择存储盘。安装程序验证固定的 SHA-256 校验和，不修改系统 PATH 或 GPU 驱动。启用后，本地聊天的图像请求使用 FLUX，不回退到云服务。两个模型轮流使用 GPU，而不是同时运行。未启用时，现有图像路由不变。

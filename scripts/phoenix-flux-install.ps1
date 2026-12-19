@@ -1,6 +1,7 @@
 #requires -Version 5.1
 [CmdletBinding()]
 param(
+ [switch]$EnableInPhoenix,
  [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'PHOENIX\image-flux-v0.49.0')
 )
 $ErrorActionPreference='Stop'
@@ -63,6 +64,17 @@ try {
    New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
    New-Item -ItemType HardLink -Path $target -Target $download | Out-Null
   } elseif ((Get-FileHash -LiteralPath $target).Hash -ne $asset[2]) { throw "Existing model does not match SHA256: $($asset[0])" }
+ }
+ if ($EnableInPhoenix) {
+  $homePath = if ($env:PHOENIX_HOME) { [IO.Path]::GetFullPath($env:PHOENIX_HOME) } else { Join-Path $env:USERPROFILE '.phoenix' }
+  New-Item -ItemType Directory -Path $homePath -Force | Out-Null
+  $config = Join-Path $homePath 'flux-gpu-root.txt'
+  if (Test-Path -LiteralPath $config) {
+   if ((Get-Content -LiteralPath $config -Raw).Trim() -ne $stage) { throw 'A different FLUX installation is already enabled; no settings changed.' }
+  } else {
+   $stream = [IO.File]::Open($config, [IO.FileMode]::CreateNew)
+   try { $data=[Text.Encoding]::UTF8.GetBytes($stage); $stream.Write($data,0,$data.Length) } finally { $stream.Dispose() }
+  }
  }
  [pscustomobject]@{ status='installed'; runtime='v0.49.0-cu126'; model='FLUX.2 Klein 4B FP8'; python=$python; main=$main } | ConvertTo-Json -Compress
 } finally { $lock.Dispose() }

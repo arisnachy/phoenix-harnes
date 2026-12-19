@@ -1715,9 +1715,15 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
 export function installCodexImageGeneration(ctx: Context): void {
   const services = servicesOf(ctx)
   installLocalH3VideoGeneration(ctx, services)
+  const inventory = typeof ctx.get === 'function'
+    ? (ctx.get as (key: string) => unknown)('pluginInventory') as { qwenImagePreferred?: () => boolean } | undefined
+    : undefined
+  const qwenOnly = inventory?.qwenImagePreferred?.() === true
   services.tools.register({
     name: 'image_generation',
-    description: imageGenerationToolDescription,
+    description: qwenOnly
+      ? 'Generate images with local Qwen-Image. Pass the full visual brief and use the attached image for reference edits.'
+      : imageGenerationToolDescription,
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1751,8 +1757,8 @@ export function installCodexImageGeneration(ctx: Context): void {
         },
         backend: {
           type: 'string',
-          enum: ['auto', 'codex', 'local', 'free', 'qwen-image', 'flux'],
-          description: 'Image backend. Use qwen-image for explicit Qwen-Image, flux for explicit FLUX GPU. In a local chat, auto honors the configured image engine (Qwen-Image for text-to-image and ordinary photo edits where configured). Otherwise auto uses Codex/ChatGPT first regardless of the text model, then a configured local endpoint or native FastSD CPU (text-to-image only), then Cloudflare Workers AI free allocation and Hugging Face free credits. Explicit values disable fallback.',
+          enum: qwenOnly ? ['qwen-image', 'auto', 'local'] : ['auto', 'codex', 'local', 'free', 'qwen-image', 'flux'],
+          description: qwenOnly ? 'Local Qwen-Image only.' : 'Image backend. Use qwen-image for explicit Qwen-Image, flux for explicit FLUX GPU. In a local chat, auto honors the configured image engine (Qwen-Image for text-to-image and ordinary photo edits where configured). Otherwise auto uses Codex/ChatGPT first regardless of the text model, then a configured local endpoint or native FastSD CPU (text-to-image only), then Cloudflare Workers AI free allocation and Hugging Face free credits. Explicit values disable fallback.',
         },
       },
     },
@@ -1831,10 +1837,9 @@ export function installCodexImageGeneration(ctx: Context): void {
       } : undefined
       const explicitFlux = args.backend === 'flux' || /\b(?:con|usando|using|with)\s+flux\b/iu.test(requestText)
       const explicitQwen = args.backend === 'qwen-image' || /\b(?:con|usa|usando|using|use|with)\s+qwen[\s-]+image\b/iu.test(requestText)
-      const ordinaryLocal = (args.backend === undefined || args.backend === 'auto' || args.backend === 'local')
-        && exec.agent?.options.provider === 'phoenix-local'
-      const qwenCompatible = clinicalReference === undefined && args.background !== 'transparent'
-      if (explicitQwen || (!explicitFlux && ordinaryLocal && qwenCompatible && gateway?.qwenImagePreferred?.() === true)) {
+      // Owner preference also governs old stored backend hints and non-local chat models.
+      // Reject unsupported operations inside this branch before any cloud or FLUX fallback.
+      if (explicitQwen || gateway?.qwenImagePreferred?.() === true) {
         if (clinicalReference !== undefined) throw new Error('Qwen-Image no está validado para editar estudios clínicos.')
         // oxlint-disable-next-line @stylistic/max-len -- Keep the locale-aware intent expression readable as one pattern.
         const expectsSource = /\b(?:esta\s+(?:foto|imagen)|foto\s+adjunta|imagen\s+adjunta|foto\s+anterior|imagen\s+anterior|attached\s+(?:image|photo)|this\s+(?:image|photo))\b/iu.test(requestText)

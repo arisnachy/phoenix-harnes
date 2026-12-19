@@ -37,8 +37,11 @@ it('prefers Qwen for an ordinary local request when the owner selects it', async
   await expect(execute({ prompt: 'A blue cup', backend: 'local' }, request)).rejects.toThrow('preferred Qwen path')
   expect(generateQwenTrialImage.mock.calls[0]?.[0].prompt).toMatch(/crisp edges/)
   expect(generateFluxImage).not.toHaveBeenCalled()
-  await expect(execute({ prompt: 'A blue cup', backend: 'flux' }, request)).rejects.toThrow('FLUX path')
-  expect(generateFluxImage).toHaveBeenCalledOnce()
+  for (const backend of ['flux', 'free', 'codex', 'auto']) {
+    await expect(execute({ prompt: 'A blue cup', backend }, request)).rejects.toThrow('preferred Qwen path')
+  }
+  await expect(execute({ prompt: 'A blue cup', background: 'transparent' }, request)).rejects.toThrow('transparencia')
+  expect(generateFluxImage).not.toHaveBeenCalled()
 })
 
 it('passes the current user photo directly to local Qwen, without trying a remote or text-only fallback', async () => {
