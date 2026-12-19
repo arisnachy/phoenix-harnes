@@ -67,7 +67,7 @@ export function startLocalMediaJob(input: unknown): LocalMediaJobState {
 }
 export function setupMissingMediaForVideo(): LocalMediaJobState {
   const state = localMediaJobState()
-  if (state.phase !== 'missing') return state
+  if ((state.phase !== 'missing' && state.phase !== 'error') || !existsSync(installer)) return state
   const territory = process.env.PHOENIX_MEDIA_INSTALL_COUNTRY
   if (!canAutoRepairMedia(process.platform,territory,existingConsent())) return state
   return launchMediaJob()
