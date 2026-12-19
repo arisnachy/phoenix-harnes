@@ -67,6 +67,7 @@ try:
 except ImportError:
  from piper import PiperVoice
 voice=PiperVoice.load(sys.argv[1],use_cuda=False)
+print('ready',flush=True)
 for line in sys.stdin:
  text,path,cue=json.loads(line)
  if cue in ('laughing','sighing'):
@@ -104,11 +105,21 @@ function newPiper() {
   child.once('error',clear)
   child.stdin.once('error',clear)
   child.once('close',clear)
-  return {child,lines,clear}
+  const ready = new Promise(resolve => {
+    const closed = () => resolve(false)
+    lines.once('close',closed)
+    lines.once('line',line => {
+      lines.off('close',closed)
+      resolve(line === 'ready')
+    })
+  })
+  return {child,lines,clear,ready}
 }
 async function renderPiper(text,path,signal,cue) {
   signal.throwIfAborted()
   const worker = resident ??= newPiper()
+  if (!await worker.ready) throw Error('Piper failed to initialize')
+  signal.throwIfAborted()
   await new Promise((resolve,reject) => {
     function finish(ok) {
       worker.lines.off('line',line)
@@ -186,4 +197,11 @@ rl.on('line', line => {
     finally { jobs.delete(frame.id) }
   })
 })
-emit({ type: 'ready' })
+if (piper) {
+  await verify(new AbortController().signal)
+  if (!rl.closed) {
+    resident = newPiper()
+    if (!await resident.ready) throw Error('Piper failed to initialize')
+  }
+}
+if (!rl.closed) emit({ type: 'ready' })

@@ -241,6 +241,8 @@ export function apply(ctx: Context, config: Config): void {
       ...piperInstall, id: 'piper-es-mx', priority: 330, requestTimeoutMs: 120_000,
     })
     voice.registerTextToSpeechProvider({ ...piper, expressions: piperInstall.expressions })
+    // Only a local profile explicitly enabled by the user reaches this branch.
+    void piper.warmup().catch(() => { /* Retry when speech is requested. */ })
     ctx.effect(() => () => { piper.close() }, 'Piper CPU voice teardown')
   }
   const qwenInstall = detectInstalledQwenVoice()

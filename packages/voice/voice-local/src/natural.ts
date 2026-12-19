@@ -144,6 +144,7 @@ export function createNaturalTextToSpeechProvider(
   const command = options.command?.trim() ?? ''
   const args = options.args ?? []
   const daemon = new NaturalVoiceDaemon({
+    id: options.id ?? 'phoenix-natural',
     command,
     args,
     fishExpressions: options.fishExpressions === true,
@@ -164,6 +165,7 @@ export function createNaturalTextToSpeechProvider(
 }
 
 interface ResolvedNaturalVoiceOptions {
+  readonly id: string
   readonly command: string
   readonly args: readonly string[]
   readonly fishExpressions: boolean
@@ -193,7 +195,7 @@ class NaturalVoiceDaemon {
     await this.ensureStarted()
     throwIfAborted(request.signal)
 
-    const early = this.options.fishExpressions
+    const early = this.options.fishExpressions || this.options.id === 'piper-es-mx'
       ? /^(.{5,65}?[.!?…])\s+([\s\S]+)$/u.exec(request.text.trim())
       : null
     const chunks = early && early[1] && early[2] && early[1].length <= this.options.maxChunkChars
