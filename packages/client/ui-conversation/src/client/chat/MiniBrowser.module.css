@@ -517,3 +517,27 @@
 @media (max-width: 520px) {
   .browser .titlebar { padding: 6px; gap: 4px; }
 }
+
+.actionPointer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.actionPointer path {
+  fill: white;
+  stroke: #0f172a;
+  stroke-width: .4;
+  stroke-linejoin: round;
+}
+
+.actionPointer circle {
+  fill: none;
+  stroke-width: .45;
+}
+
+.fieldRing { stroke: #38bdf8; }
+.clickRing { stroke: #34d399; }

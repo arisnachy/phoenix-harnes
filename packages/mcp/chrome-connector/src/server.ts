@@ -7,8 +7,8 @@
  * Mutating actions are controlled by Phoenix's permission-derived PHOENIX_BROWSER_ALLOW_ACTIONS policy.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -445,6 +445,36 @@ export function youtubeSearchUrl(query: string): string {
   return url.toString()
 }
 
+/** Send only real action locations to the same chat's MiniBrowser capture. */
+function publishActionPointer(tab: BrowserTab, sessionId: string, value: unknown): void {
+  if (!/^[A-Za-z0-9._:-]{1,256}$/u.test(sessionId) || !/^[A-Za-z0-9._:-]{1,256}$/u.test(tab.id)) return
+  if (value === null || typeof value !== 'object') return
+  const receipt = value as { writes?: { results?: unknown }; results?: unknown }
+  const items = receipt.writes?.results ?? receipt.results
+  const row = (Array.isArray(items) ? items : [value]).findLast((item: unknown) => (
+    item !== null && typeof item === 'object' && (item as BrowserInteractionResult).ok === true
+      && (item as BrowserInteractionResult).visualPoint !== undefined
+  )) as BrowserInteractionResult | undefined
+  const point = row?.visualPoint
+  if (point === undefined || !row?.url || !(point.x > 0 && point.x < 1 && point.y > 0 && point.y < 1)
+    || (point.kind !== 'click' && point.kind !== 'field')) return
+  const file = join(CHAT_BROWSER_ROOT, createHash('sha256').update(sessionId).digest('hex') + '.cursor.json')
+  const temp = file + '.' + randomUUID() + '.tmp'
+  try {
+    const urlKey = createHash('sha256').update(row.url).digest('hex')
+    writeFileSync(temp, JSON.stringify({ tabId: tab.id, urlKey, at: Date.now(), x: point.x, y: point.y, kind: point.kind }),
+      { flag: 'wx', mode: 0o600 })
+    renameSync(temp, file)
+  } catch { /* A missing visual indicator never changes a tool outcome. */ }
+  finally { try { rmSync(temp, { force: true }) } catch { /* best effort */ } }
+}
+
+async function evaluateAction(tab: BrowserTab, expression: string, sessionId?: string): Promise<unknown> {
+  const result = await evaluate(tab, expression)
+  if (sessionId !== undefined) publishActionPointer(tab, sessionId, result)
+  return result
+}
+
 async function evaluate(tab: BrowserTab, expression: string, timeoutMs = 10_000): Promise<unknown> {
   return await cdp(tab, 'Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeoutMs)
 }
@@ -749,7 +779,7 @@ server.registerTool('complete_form', {
     ...(submit ? { submit } : {}),
     ...(expectedReceiptText ? { expectedReceiptText } : {}),
   }
-  const result = await runBrowserFormWorkflow(workflow, expression => evaluate(tab, expression))
+  const result = await runBrowserFormWorkflow(workflow, expression => evaluateAction(tab, expression, sessionId))
   if (result.ok && (result.stage === 'verified'
     || (result.stage === 'receipt' && result.receiptConfirmed))) {
     // Only proven verification promotes reusable, secret-free locator hints.
@@ -767,7 +797,7 @@ server.registerTool('fill_form', {
 }, async ({ tabId, fields, sessionId }) => {
   ensureBrowserActionPermission()
   const tab = await selectedTab(tabId, sessionId)
-  const result = await evaluate(tab, browserBatchExpression(fields as BrowserInteraction[]))
+  const result = await evaluateAction(tab, browserBatchExpression(fields as BrowserInteraction[]), sessionId)
   if ((result as { ok?: boolean } | undefined)?.ok === true) {
     const hints = sanitizeFormLayout(
       [fields as BrowserInteraction[]],
@@ -855,7 +885,7 @@ server.registerTool('fill_learned_form', {
     ok: false, reason: 'LEARNED_LAYOUT_STALE',
     next: 'Un localizador guardado ya no coincide con un control único y editable; inspecciona el DOM antes de escribir.',
   })
-  const result = await runBrowserFormWorkflow(workflow, expression => evaluate(tab, expression))
+  const result = await runBrowserFormWorkflow(workflow, expression => evaluateAction(tab, expression, sessionId))
   return formatBrowserResult(result)
 })
 
@@ -866,7 +896,8 @@ server.registerTool('interact', {
     value: z.string().max(4096).optional(), checked: z.boolean().optional() },
 }, async ({ tabId, sessionId, ...input }) => {
   ensureBrowserActionPermission()
-  return formatBrowserResult(await evaluate(await selectedTab(tabId, sessionId), browserInteractionExpression(input as BrowserInteraction)))
+  const tab = await selectedTab(tabId, sessionId)
+  return formatBrowserResult(await evaluateAction(tab, browserInteractionExpression(input as BrowserInteraction), sessionId))
 })
 
 server.registerTool('submit_form', {
@@ -1231,6 +1262,15 @@ server.registerTool('mouse_action', {
   } else {
     await cdp(tab, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 })
     await cdp(tab, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 })
+    if (sessionId !== undefined) {
+      const viewport = await evaluate(tab, '({ url: location.href, width: innerWidth, height: innerHeight })')
+        .catch(() => undefined) as { url?: unknown; width?: unknown; height?: unknown } | undefined
+      if (viewport?.url === tab.url && typeof viewport.width === 'number' && typeof viewport.height === 'number') {
+        publishActionPointer(tab, sessionId, {
+          ok: true, url: tab.url, visualPoint: { x: x / viewport.width, y: y / viewport.height, kind: 'click' },
+        })
+      }
+    }
   }
   return { content: [{ type: 'text', text: 'Acción enviada al Chromium real, pestaña ' + tab.id
     + '. Verifica con inspect_page o screenshot antes de afirmar el resultado.' }] }

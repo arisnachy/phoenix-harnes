@@ -36,6 +36,7 @@ export type BrowserInteractionResult = {
   readOnly?: boolean
   protected?: boolean
   submitted?: boolean
+  visualPoint?: { x: number; y: number; kind: 'click' | 'field' }
   foundText?: boolean
 }
 
@@ -44,11 +45,14 @@ export type BrowserInteractionResult = {
  * not reference any module variables; everything it uses is browser DOM.
  * Keep results bounded and never return sensitive field values.
  * @param input - Validated locator, operation and bounded user-intended value.
+ * @param cache - Browser-local lookup cache for one batch.
+ * @param reportPoint - Report only the last actionable field in a batch, avoiding layout per field.
  * @returns A sanitized DOM action result without credentials or field secrets.
  */
 export function executeBrowserInteraction(
   input: BrowserInteraction,
   cache?: { elements?: Element[]; candidates?: Element[] },
+  reportPoint = true,
 ): BrowserInteractionResult {
   const doc = document
   const win = window
@@ -162,6 +166,14 @@ export function executeBrowserInteraction(
   const kind = (node.type || '').toLowerCase()
   const common = { ...basic, matched: 1, tag: el.tagName.toLowerCase(), type: kind }
   if (!el.isConnected) return { ...common, ok: false, reason: 'TARGET_CHANGED_DURING_BATCH' }
+  const visiblePoint = (kind: 'click' | 'field'): Pick<BrowserInteractionResult, 'visualPoint'> => {
+    if (!reportPoint || !el.isConnected || el.ownerDocument !== doc) return {}
+    const rect = el.getBoundingClientRect()
+    const x = (rect.left + rect.width / 2) / win.innerWidth
+    const y = (rect.top + rect.height / 2) / win.innerHeight
+    return rect.width > 0 && rect.height > 0 && x > 0 && y > 0 && x < 1 && y < 1
+      ? { visualPoint: { x, y, kind } } : {}
+  }
   if (protectedField(el)) return { ...common, ok: false, disabled: Boolean(node.disabled),
     readOnly: Boolean(node.readOnly), protected: true, reason: 'FIELD_PROTECTED' }
   if (el.getAttribute('type') === 'file' || kind === 'file') {
@@ -210,8 +222,9 @@ export function executeBrowserInteraction(
         || (el instanceof HTMLInputElement && el.type === 'submit')) {
         return { ...common, ok: false, reason: 'USE_EXPLICIT_SUBMIT_FORM_CONFIRMATION' }
       }
-      (el as HTMLElement).click()
-      return { ...common, ok: true }
+      const point = visiblePoint('click')
+      node.click()
+      return { ...common, ...point, ok: true }
     }
     if (input.operation === 'submit') {
       const form = el instanceof HTMLFormElement ? el : el.closest('form')
@@ -232,7 +245,7 @@ export function executeBrowserInteraction(
       }
       if (kind === 'radio' && !want) return { ...common, ok: false, reason: 'RADIO_CANNOT_UNCHECK' }
       if (node.checked !== want) node.click()
-      return { ...common, ok: node.checked === want, reason: node.checked === want ? undefined : 'CHECK_NOT_APPLIED' }
+      return { ...common, ...visiblePoint('field'), ok: node.checked === want, reason: node.checked === want ? undefined : 'CHECK_NOT_APPLIED' }
     }
     if (input.operation === 'select') {
       if (!(el instanceof HTMLSelectElement)) return { ...common, ok: false, reason: 'NOT_SELECT' }
@@ -243,7 +256,7 @@ export function executeBrowserInteraction(
       el.value = found.value
       el.dispatchEvent(new win.Event('input', { bubbles: true }))
       el.dispatchEvent(new win.Event('change', { bubbles: true }))
-      return { ...common, ok: el.value === found.value }
+      return { ...common, ...visiblePoint('field'), ok: el.value === found.value }
     }
     if (input.operation === 'fill') {
       if (input.value === undefined || input.value.length > 4096) {
@@ -268,7 +281,7 @@ export function executeBrowserInteraction(
       }
       el.dispatchEvent(new win.Event('input', { bubbles: true }))
       el.dispatchEvent(new win.Event('change', { bubbles: true }))
-      return { ...common, ok: (el as HTMLElement).isContentEditable
+      return { ...common, ...visiblePoint('field'), ok: (el as HTMLElement).isContentEditable
         ? el.textContent === input.value : node.value === input.value }
     }
     return { ...common, ok: false, reason: 'UNSUPPORTED_ACTION' }
@@ -287,9 +300,25 @@ export function browserBatchExpression(inputs: BrowserInteraction[]): string {
   // locally so a source-mode expression remains executable in the browser realm.
   return '(() => { const __name = (fn) => fn; const run = (' + executeBrowserInteraction.toString() + '); '
     + 'const actions = ' + JSON.stringify(inputs) + '; const results = []; const cache = {}; '
-    + 'for (const action of actions) { const result = run(action, cache); results.push(result); '
+    + 'for (const [index, action] of actions.entries()) { const result = run(action, cache, index === actions.length - 1); results.push(result); '
     + 'if (!result.ok) return {ok:false,completed:results.length-1,results}; } '
     + 'return {ok:true,completed:results.length,results}; })()'
+}
+
+/**
+ * Fill a single non-submitting phase and verify it after the browser paints.
+ * @param actions - One to thirty bounded form writes.
+ * @param checks - One to thirty read-only verification operations.
+ * @returns One asynchronous CDP expression with separate write/check receipts.
+ */
+export function browserFillAndVerifyExpression(actions: BrowserInteraction[], checks: BrowserInteraction[]): string {
+  const writes = browserBatchExpression(actions)
+  const reads = browserBatchExpression(checks)
+  return '(async () => { const writes = ' + writes + '; if (!writes.ok) return {writes}; '
+    + 'await new Promise(resolve => { '
+    + 'const timer = setTimeout(resolve, 100); '
+    + 'if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(); })); '
+    + '}); return {writes, checks: ' + reads + '}; })()'
 }
 
 /** Accepts typed, bounded action input only, never model-supplied JavaScript.

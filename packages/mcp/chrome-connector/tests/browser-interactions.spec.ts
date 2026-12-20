@@ -28,6 +28,16 @@ beforeEach(() => {
 })
 
 describe('Kira browser structured controls', () => {
+  it('reports only the normalized position of a real visible form action', () => {
+    const el = document.querySelector<HTMLInputElement>('[name="my-text"]')!
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(80, 50, 160, 40))
+    const filled = executeBrowserInteraction({ operation: 'fill', name: 'my-text', value: 'fixture only' })
+    expect(filled.visualPoint).toEqual({ x: 160 / window.innerWidth, y: 70 / window.innerHeight, kind: 'field' })
+    expect(JSON.stringify(filled)).not.toContain('fixture only')
+    expect(executeBrowserInteraction({ operation: 'verify', name: 'my-text', value: 'fixture only' }).visualPoint).toBeUndefined()
+    expect(executeBrowserInteraction({ operation: 'fill', name: 'my-password', value: 'protected' }).visualPoint).toBeUndefined()
+  })
+
   it('serializes source expressions without bundler-only helpers in a fresh DOM realm', () => {
     const fixture = resolve(dirname(fileURLToPath(import.meta.url)), 'browser-interactions.source-smoke.mjs')
     const repoRoot = resolve(dirname(fixture), '../../../..')

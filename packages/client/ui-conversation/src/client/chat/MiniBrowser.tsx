@@ -127,11 +127,22 @@ async function command(input: Command, signal?: AbortSignal): Promise<Snapshot> 
   if (!validSnapshot(data)) throw new Error('Respuesta de Chromium no válida.')
   return data
 }
-async function captureFrame(tabId: string, sessionId: string, signal?: AbortSignal): Promise<Blob> {
+type BrowserActionPointer = { x: number; y: number; kind: 'click' | 'field' }
+
+function readFramePointer(value: string | null): BrowserActionPointer | undefined {
+  const match = /^(0\.\d{5}|1\.00000),(0\.\d{5}|1\.00000),(click|field)$/u.exec(value ?? '')
+  if (!match) return undefined
+  const kind = match[3] === 'click' ? 'click' : 'field'
+  return { x: Number(match[1]), y: Number(match[2]), kind }
+}
+
+async function captureFrame(
+  tabId: string, sessionId: string, signal?: AbortSignal,
+): Promise<{ blob: Blob; pointer: BrowserActionPointer | undefined }> {
   return withDeadline(async (requestSignal) => {
     const response = await fetch(route('/frame', sessionId, tabId), { headers: HEADERS, signal: requestSignal, cache: 'no-store' })
     if (!response.ok) throw new Error('La imagen de la página no está disponible.')
-    return response.blob()
+    return { blob: await response.blob(), pointer: readFramePointer(response.headers.get('x-phoenix-action-pointer')) }
   }, FRAME_DEADLINE_MS, FRAME_DEADLINE_MESSAGE, signal)
 }
 export type SecureLoginProfile = 'personal' | 'kira'
@@ -274,6 +285,8 @@ export function MiniBrowser({
   const [playingVideo, setPlayingVideo] = useState(false)
   const [videoSurface, setVideoSurface] = useState(true)
   const [frame, setFrame] = useState<string>()
+  const [framePointer, setFramePointer] = useState<{ frame: string; tabId: string; point: BrowserActionPointer }>()
+  const [frameAspect, setFrameAspect] = useState<number>()
   const [error, setError] = useState<string>()
   const [connectionError, setConnectionError] = useState<string>()
   const [captureError, setCaptureError] = useState<string>()
@@ -712,13 +725,14 @@ export function MiniBrowser({
       const controller = new AbortController()
       frameRequest.current = controller
       try {
-        const blob = await captureFrame(tabId, sessionId, controller.signal)
+        const { blob, pointer } = await captureFrame(tabId, sessionId, controller.signal)
         if (stopped || !mounted.current || controller.signal.aborted) return
         backoff = 0
         const next = URL.createObjectURL(blob)
         const previous = frameRef.current
         frameRef.current = next
         setFrame(next)
+        setFramePointer(pointer === undefined ? undefined : { frame: next, tabId, point: pointer })
         setCaptureError(undefined)
         if (previous) URL.revokeObjectURL(previous)
       } catch (reason) {
@@ -985,11 +999,24 @@ export function MiniBrowser({
                   allowFullScreen
                   referrerPolicy="strict-origin-when-cross-origin"
                 />
-              ) : frame ? <img ref={focusRef} src={frame} alt={'Página actual: ' + (snapshot.title || snapshot.url || '')}
+              ) : frame ? <><img ref={focusRef}
+                onLoad={({ currentTarget }) => {
+                  if (currentTarget.src === frameRef.current && currentTarget.naturalHeight > 0)
+                    setFrameAspect(currentTarget.naturalWidth / currentTarget.naturalHeight)
+                }} src={frame} alt={'Página actual: ' + (snapshot.title || snapshot.url || '')}
                 role="button" aria-label="Controlar página con el ratón y el teclado"
                 tabIndex={0} draggable={false} onClick={click} onWheel={wheel} onKeyDown={keyboard}
                 onPaste={(event) => { event.preventDefault(); const value = event.clipboardData.getData('text/plain'); if (value) void run({ type: 'text', text: value.slice(0, 4096) }) }}
-                className={css.screen} /> : <div className={css.loading}>Conectando imagen del navegador…</div>)}
+                className={css.screen} />
+              {active && frameAspect !== undefined && framePointer?.frame === frame && framePointer.tabId === snapshot.tabId && (
+                <svg className={css.actionPointer} viewBox={'0 0 ' + String(frameAspect * 100) + ' 100'} aria-hidden="true">
+                  <g transform={'translate(' + String(framePointer.point.x * frameAspect * 100) + ' ' + String(framePointer.point.y * 100) + ')'}>
+                    <circle cx="0" cy="0" r="2.3" className={framePointer.point.kind === 'field' ? css.fieldRing : css.clickRing} />
+                    <path d="M0 0 L0 6.6 L1.75 5.15 L3.15 7.5 L4.15 6.9 L2.77 4.55 L5.2 4.3 Z" />
+                  </g>
+                </svg>
+              )}
+              </> : <div className={css.loading}>Conectando imagen del navegador…</div>)}
           </div>
         ) : (
           <div className={css.empty}>

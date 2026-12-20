@@ -137,7 +137,10 @@ function readScopedSelectedTab(sessionId: string): string | undefined {
   try {
     const browser = scopedBrowsers.get(sessionId)
     const record = JSON.parse(readFileSync(scopedDescriptorPath(sessionId), 'utf8')) as {
-      sessionId?: string; pid?: number; endpoint?: string; selectedTabId?: string
+      sessionId?: string
+      pid?: number
+      endpoint?: string
+      selectedTabId?: string
     }
     return browser?.endpoint !== undefined && record.sessionId === sessionId
       && record.pid === browser.child.pid && record.endpoint === browser.endpoint + '/'
@@ -161,6 +164,7 @@ function disposeScopedBrowser(sessionId: string): void {
     try { rmSync(browser.profile, { recursive: true, force: true }) } catch { /* Chromium may hold a file. */ }
   }
   try { rmSync(scopedDescriptorPath(sessionId), { force: true }) } catch { /* best effort */ }
+  try { rmSync(scopedDescriptorPath(sessionId).replace(/\.json$/u, '.cursor.json'), { force: true }) } catch { /* best effort */ }
 }
 // Chromium is shared for efficiency; conversations never share targets.
 const BROWSER_SCOPE_FILE = join(tmpdir(), 'phoenix-mini-browser-scopes.json')
@@ -566,7 +570,7 @@ async function startScopedChromium(sessionId: string, signal?: AbortSignal): Pro
     const browser: ScopedBrowser = { child, profile }
     scopedBrowsers.set(sessionId, browser)
     let spawnFailure: Error | undefined
-    child.once('error', error => { spawnFailure = error })
+    child.once('error', (error) => { spawnFailure = error })
     try {
       const deadline = Date.now() + START_ACTION_LIMIT_MS
       while (Date.now() < deadline) {
@@ -799,15 +803,39 @@ export async function captureBrowserFrameSingleFlight(
     if (frameFlights.get(targetId) === pending) frameFlights.delete(targetId)
   }
 }
-async function frame(tabId?: string, sessionId?: string): Promise<Buffer> {
+/** Accept coordinates only for the frame's exact still-live tab and URL. */
+function frameActionPointer(sessionId: string, tab: Tab): string | undefined {
+  const file = scopedDescriptorPath(sessionId).replace(/\.json$/u, '.cursor.json')
+  try {
+    if (statSync(file).size > 1024) return undefined
+    const point = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+    if (point.tabId !== tab.id || point.urlKey !== createHash('sha256').update(tab.url).digest('hex')
+      || typeof point.at !== 'number' || !(Date.now() - point.at >= 0 && Date.now() - point.at < 1250)
+      || typeof point.x !== 'number' || !(point.x > 0 && point.x < 1)
+      || typeof point.y !== 'number' || !(point.y > 0 && point.y < 1)
+      || (point.kind !== 'click' && point.kind !== 'field')) return undefined
+    return [point.x.toFixed(5), point.y.toFixed(5), point.kind].join(',')
+  } catch { return undefined }
+}
+
+async function frame(tabId?: string, sessionId?: string): Promise<{ jpeg: Buffer; pointer?: string }> {
   if (sessionId !== undefined && tabId === undefined) throw new Error('Falta el identificador de pestaña de esta conversación.')
   const base = await endpoint(false, undefined, sessionId)
   if (!base) throw new Error('El navegador no está iniciado.')
-  if (sessionId !== undefined) await state(base, tabId, undefined, sessionId)
-  const tab = await selected(base, tabId, undefined, undefined, sessionId === undefined && tabId === undefined)
-  return await captureBrowserFrameSingleFlight(tab.id, async () =>
+  // A frame poll must not change selection, run page recovery or list the
+  // same targets twice. The endpoint already belongs to this conversation;
+  // still reject any tab claimed by another conversation.
+  const tabs = sessionId === undefined ? undefined : await listTabs(base)
+  const tab = await selected(base, tabId, tabs, undefined, sessionId === undefined && tabId === undefined)
+  if (sessionId !== undefined) {
+    browserScopes.claim(sessionId, tab.id)
+    persistBrowserScopes()
+  }
+  const pointer = sessionId === undefined ? undefined : frameActionPointer(sessionId, tab)
+  const jpeg = await captureBrowserFrameSingleFlight(tab.id, async () =>
     await captureBrowserFrameWithFallback(async params =>
       await cdp<{ data: string }>(tab, 'Page.captureScreenshot', params)))
+  return { jpeg, ...(pointer === undefined ? {} : { pointer }) }
 }
 /**
  * A visible OS Chrome/Edge window is never created by Kira's routine CDP
@@ -1123,8 +1151,9 @@ export function registerMiniBrowserRoutes(ctx: Context): void {
       if (!sharedGuard(req, res)) return
       if (req.method !== 'GET') { reply(res, 405, { error: 'Método no permitido.' }); return }
       try {
-        const jpeg = await frame(requestTabId(req), requestSessionId(req))
-        res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+        const { jpeg, pointer } = await frame(requestTabId(req), requestSessionId(req))
+        res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+          ...(pointer === undefined ? {} : { 'x-phoenix-action-pointer': pointer }) })
         res.end(jpeg)
       } catch (error) { if (!res.writableEnded && !res.destroyed) reply(res, 503, { error: String(error) }) }
     } }),

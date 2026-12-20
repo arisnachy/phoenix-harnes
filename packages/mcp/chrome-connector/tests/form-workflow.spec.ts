@@ -18,6 +18,29 @@ const evaluate = async (expression: string): Promise<unknown> => eval(expression
 const instantPause = async (_milliseconds: number): Promise<void> => {}
 
 describe('one-call form workflow', () => {
+  it('fills and verifies a simple unsent form in one browser call', async () => {
+    const submit = vi.fn((event: Event) => event.preventDefault())
+    document.querySelector('form')!.addEventListener('submit', submit)
+    const operation = vi.fn(evaluate)
+    const result = await runBrowserFormWorkflow({
+      phases: [[{ operation: 'fill', name: 'name', value: 'Kira' }]],
+      checks: [{ operation: 'verify', selector: '#name', value: 'Kira' }],
+    }, operation, instantPause)
+    expect(result).toMatchObject({ ok: true, stage: 'verified', checksPassed: 1, submitted: false })
+    expect(operation).toHaveBeenCalledOnce()
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('detects a reactive field reset before reporting a verified fill', async () => {
+    const input = document.querySelector<HTMLInputElement>('#name')!
+    input.addEventListener('change', () => queueMicrotask(() => { input.value = '' }))
+    const result = await runBrowserFormWorkflow({
+      phases: [[{ operation: 'fill', name: 'name', value: 'Kira' }]],
+      checks: [{ operation: 'verify', selector: '#name', value: 'Kira' }],
+    }, evaluate, instantPause)
+    expect(result).toMatchObject({ ok: false, stage: 'verification', submitted: false })
+  })
+
   it('fills, selects, verifies a committed chip and submits exactly once', async () => {
     const submit = vi.fn((event: Event) => {
       event.preventDefault()
@@ -31,7 +54,7 @@ describe('one-call form workflow', () => {
     const result = await runBrowserFormWorkflow({
       phases: [
         [{ operation: 'fill', name: 'name', value: 'Kira' },
-         { operation: 'fill', name: 'subject', value: 'Maths' }],
+          { operation: 'fill', name: 'subject', value: 'Maths' }],
         [{ operation: 'click', selector: '#survey button.suggestion', text: 'Maths' }],
       ],
       checks: [
