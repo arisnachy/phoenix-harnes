@@ -5,6 +5,7 @@
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { clientBundle, requestedExternals } from '../packages/client/tsdown.client.ts'
+import { matchesExternal } from './tsdown-test-helpers.ts'
 
 type ResolveResult = null | string | { id: string; external: boolean }
 type ResolveHandler = (source: string, importer?: string) => ResolveResult
@@ -34,16 +35,6 @@ async function loadWith(
   return typeof plugin.load === 'function'
     ? plugin.load.call(context, id)
     : plugin.load.handler.call(context, id)
-}
-
-function matchesExternal(rule: unknown, specifier: string): boolean {
-  if (Array.isArray(rule)) return rule.some(candidate => matchesExternal(candidate, specifier))
-  if (typeof rule === 'string') return rule === specifier
-  if (rule instanceof RegExp) {
-    rule.lastIndex = 0
-    return rule.test(specifier)
-  }
-  return false
 }
 
 /** A representative dynamic bundle using the shared client baseline. */

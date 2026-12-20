@@ -515,6 +515,15 @@ register(definition: ToolDefinition): () => void
 restrict(filter: ToolRestriction): () => void
 
 /**
+ * Restrict only tools provided by the deployment's root layer.
+ * A standing preset and its descendants keep their own scoped tool registrations.
+ * Names may refer to optional tools whose providers have not mounted yet.
+ * @param allow - exact names of permitted root-provided tools.
+ * @returns the disposer for this scoped restriction.
+ */
+limitGlobalTools(allow: readonly string[]): () => void
+
+/**
  * Register a monotonic guard after the extensible `tools/pre-execute`
  * waterfall. A plain-context guard applies globally; one registered through
  * `agent.ctx` applies only to that agent. Any matching guard may deny by

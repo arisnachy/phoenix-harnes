@@ -1019,6 +1019,7 @@ export type ToolGuard = (execution: Readonly<ToolExecution>) => string | undefin
 class ToolLayer implements ScopeLayer {
   readonly tools: NamedEntries<ToolDefinition>
   readonly restrictions = new AnonymousEntries<CompiledToolRestriction>()
+  readonly globalAllowlists = new AnonymousEntries<ReadonlySet<string>>()
   readonly guards = new AnonymousEntries<ToolGuard>()
   /**
    * Presentation this scope's agent declared for itself, shadowing the
@@ -1036,7 +1037,7 @@ class ToolLayer implements ScopeLayer {
   /** Whether every contribution table in this aggregate layer is empty. */
   isEmpty(): boolean {
     return this.tools.isEmpty() && this.restrictions.isEmpty() && this.guards.isEmpty()
-      && this.mode === undefined
+      && this.globalAllowlists.isEmpty() && this.mode === undefined
   }
 
   /** Whether every compiled restriction in this layer admits a global tool name. */
@@ -1044,6 +1045,14 @@ class ToolLayer implements ScopeLayer {
     for (const filter of this.restrictions.values()) {
       if ((filter.allow !== undefined && !filter.allow.has(name))
         || (filter.deny !== undefined && filter.deny.has(name))) return false
+    }
+    return true
+  }
+
+  /** Whether this layer's allowlists admit a root-registered tool. */
+  admitsGlobal(name: string): boolean {
+    for (const allow of this.globalAllowlists.values()) {
+      if (!allow.has(name)) return false
     }
     return true
   }
@@ -2005,6 +2014,23 @@ export class ToolRuntime extends Service {
   }
 
   /**
+   * Restrict only tools provided by the deployment's root layer.
+   * A standing preset and its descendants keep their own scoped tool registrations.
+   * Names may refer to optional tools whose providers have not mounted yet.
+   * @param allow - exact names of permitted root-provided tools.
+   * @returns the disposer for this scoped restriction.
+   */
+  limitGlobalTools(allow: readonly string[]): () => void {
+    if (scopeOf(this.ctx) === undefined) throw new Error('tools.limitGlobalTools() requires a scoped context')
+    const names = new Set(allow)
+    return this.layers.effect(
+      this.ctx,
+      layer => layer.globalAllowlists.append(names),
+      { label: 'tools.limitGlobalTools()' },
+    )
+  }
+
+  /**
    * Register a monotonic guard after the extensible `tools/pre-execute`
    * waterfall. A plain-context guard applies globally; one registered through
    * `agent.ctx` applies only to that agent. Any matching guard may deny by
@@ -2066,9 +2092,13 @@ export class ToolRuntime extends Service {
     // Inherited surface, nearest ancestor last: a nearer scope's same-name
     // entry shadows a farther one, and the global layer is the farthest.
     const inherited = new Map<string, ToolDefinition>(this.layers.global.tools.entries())
+    const inheritedFromScope = layers.some(layer => !layer.globalAllowlists.isEmpty()) ? new Set<string>() : undefined
     for (const layer of layers) {
       if (layer === own) continue
-      for (const [name, definition] of layer.tools.entries()) inherited.set(name, definition)
+      for (const [name, definition] of layer.tools.entries()) {
+        inherited.set(name, definition)
+        inheritedFromScope?.add(name)
+      }
     }
     const visible = new Map<string, ToolDefinition>()
     const knownNames = new Set<string>()
@@ -2078,7 +2108,8 @@ export class ToolRuntime extends Service {
       restrictableNames.add(name)
       // Restrictions intersect across the whole chain: any scope on it may
       // mask an inherited name for everything nested inside it.
-      if (layers.every(layer => layer.admits(name))) visible.set(name, definition)
+      if (layers.every(layer => layer.admits(name)
+        && (inheritedFromScope === undefined || inheritedFromScope.has(name) || layer.admitsGlobal(name)))) visible.set(name, definition)
     }
     // The scope's own registrations last, shadowing an inherited name and
     // outside the filter above.
@@ -2103,7 +2134,7 @@ export class ToolRuntime extends Service {
     // empty/small scopes must keep the historical known-name set unchanged.
     const discovery = deferred || localDiscovery(scope, requestProvider)
     if (discovery) restrictableNames.add(TOOL_SEARCH_NAME)
-    if (discovery && layers.every(layer => layer.admits(TOOL_SEARCH_NAME))) {
+    if (discovery && layers.every(layer => layer.admits(TOOL_SEARCH_NAME) && layer.admitsGlobal(TOOL_SEARCH_NAME))) {
       visible.set(TOOL_SEARCH_NAME, this.createMcpSearchTool(localDiscovery(scope, requestProvider)))
       knownNames.add(TOOL_SEARCH_NAME)
     }
