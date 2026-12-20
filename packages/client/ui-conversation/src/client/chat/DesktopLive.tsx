@@ -20,6 +20,7 @@ export function DesktopLive({ sessionId, active, running }: { sessionId: string;
   const [collapsed, setCollapsed] = useState(false)
   const [live, setLive] = useState<MediaStream | null>(null)
   const [liveOwner, setLiveOwner] = useState<string | null>(null)
+  const [audioMuted, setAudioMuted] = useState(true)
   const [captureError, setCaptureError] = useState('')
   const imageRef = useRef<string>()
   const imageOwnerRef = useRef(sessionId)
@@ -76,10 +77,18 @@ export function DesktopLive({ sessionId, active, running }: { sessionId: string;
     setCaptureError('')
     try {
       // A deliberate user gesture is required by Chrome. Never capture a desktop silently.
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { displaySurface: 'window', frameRate: 15, cursor: 'always' } as MediaTrackConstraints,
-        audio: false,
-      })
+      let stream: MediaStream
+      try {
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { displaySurface: 'window', frameRate: 30, cursor: 'always' } as MediaTrackConstraints,
+          audio: true,
+        })
+      } catch {
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { displaySurface: 'window', frameRate: 30, cursor: 'always' } as MediaTrackConstraints,
+          audio: false,
+        })
+      }
       const track = stream.getVideoTracks()[0]
       if (!track || !isWindowCapture(track)) {
         stream.getTracks().forEach(item => item.stop())
@@ -145,7 +154,7 @@ export function DesktopLive({ sessionId, active, running }: { sessionId: string;
         imageRef.current = next
         imageOwnerRef.current = sessionId
         setImage(next)
-        delay = state.source === 'observation' ? 350 : 85
+        delay = state.source === 'observation' ? 280 : 45
         if (previous) URL.revokeObjectURL(previous)
       } catch (error) {
         if (!stopped) {
@@ -158,9 +167,33 @@ export function DesktopLive({ sessionId, active, running }: { sessionId: string;
     }
     const resume = (): void => { if (!document.hidden) void poll() }
     document.addEventListener('visibilitychange', resume)
+
+    let ws: WebSocket | null = null
+    if (typeof WebSocket === 'function' && typeof window !== 'undefined' && window.location?.host) {
+      try {
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+        ws = new WebSocket(`${proto}//${window.location.host}/phoenix-desktop-live/ws${suffix}`)
+        ws.binaryType = 'blob'
+        ws.onmessage = (event) => {
+          if (stopped || !(event.data instanceof Blob) || event.data.size < 24) return
+          const next = URL.createObjectURL(event.data)
+          const previous = imageRef.current
+          imageRef.current = next
+          imageOwnerRef.current = sessionId
+          setImage(next)
+          setStatus(prev => ({ ...prev, available: true, paused: false, source: 'stream' }))
+          if (previous) URL.revokeObjectURL(previous)
+        }
+        ws.onerror = () => { ws?.close(); ws = null }
+      } catch {
+        ws = null
+      }
+    }
+
     void poll()
     return () => {
       stopped = true
+      ws?.close()
       request.abort()
       document.removeEventListener('visibilitychange', resume)
       window.clearTimeout(timer)
@@ -178,11 +211,20 @@ export function DesktopLive({ sessionId, active, running }: { sessionId: string;
     <section className={css.root} data-chat-flow-kind="desktop-live" aria-label="Phoenix Desktop Live">
       <header className={css.header}>
         <strong>▣ Skydive · Desktop Live</strong>
-        <span className={css.status}>{liveWindow || streaming ? 'Ventana en directo' : status.available
-          ? status.paused ? 'Pausado' : status.source === 'observation' ? 'Captura reciente' : 'Vista de ventana'
-          : 'Sin conexión'}</span>
+        <span className={css.status}>
+          {(liveWindow || streaming) && <span className={css.liveDot} aria-hidden="true" />}
+          {liveWindow || streaming ? 'Ventana en directo' : status.available
+            ? status.paused ? 'Pausado' : status.source === 'observation' ? 'Captura reciente' : 'Vista de ventana'
+            : 'Sin conexión'}
+        </span>
         <div className={css.actions}>
-          <button type="button" onClick={() => { if (liveWindow) stopSharing(); else void startSharing() }}
+          {liveWindow && (
+            <button type="button" onClick={() => setAudioMuted(value => !value)}>
+              {audioMuted ? '🔇 Audio' : '🔊 Audio'}
+            </button>
+          )}
+          <button type="button" className={liveWindow ? css.activeBtn : undefined}
+            onClick={() => { if (liveWindow) stopSharing(); else void startSharing() }}
             disabled={!active}>{liveWindow ? 'Detener directo' : 'Compartir ventana en directo'}</button>
           <button type="button" aria-label={collapsed ? 'Mostrar Desktop Live' : 'Contraer Desktop Live'}
             onClick={() => setCollapsed(value => !value)}>{collapsed ? 'Mostrar' : 'Pausar'}</button>
@@ -191,7 +233,7 @@ export function DesktopLive({ sessionId, active, running }: { sessionId: string;
       {captureError && <p className={css.warning} role="alert">{captureError}</p>}
       {!collapsed && (liveWindow
         ? <div className={css.viewport}>
-          <video ref={videoRef} className={css.frame} autoPlay muted playsInline aria-label="Ventana Windows compartida en tiempo real" />
+          <video ref={videoRef} className={css.frame} autoPlay muted={audioMuted} playsInline aria-label="Ventana Windows compartida en tiempo real" />
           <div className={css.caption}>Solo ves la ventana elegida. Compartirla no concede control.</div>
         </div>
         : status.available && ownedImage
