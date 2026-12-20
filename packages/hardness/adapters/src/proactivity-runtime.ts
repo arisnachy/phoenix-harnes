@@ -504,7 +504,9 @@ export function createProactivityExecutor(
             }
             throw new Error(result.diagnostic ?? `private proactive work ended with ${result.stopReason}`)
           }
-          const summary = plainOutput(result.output, config.privateWorkResultChars)
+          // The email body is external: do not serialize private or non-text output into it.
+          const deliveryOutput = hostMail ? result.output.filter(block => block.type === 'text') : result.output
+          const summary = plainOutput(deliveryOutput, config.privateWorkResultChars)
           if (!missionStillActive()) return skipped()
           if (input.phase === 'deliver' && input.task.delivery === 'email' && input.task.senderIdentity !== 'user' && config.sendMail !== undefined) {
             if (summary.length === 0) throw new Error('scheduled email produced no message body')
