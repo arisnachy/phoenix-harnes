@@ -19,6 +19,7 @@ export type Plan = {
   videoPrompt: string
   scenes: string[]
   dialogue?: string[]
+  guideWav?: string
   durationSeconds: number
   workspace: string
 }

@@ -215,16 +215,63 @@ const TEMPLATE = {
     }
   }
 };
-export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false) {
+const shotFrames = seconds => 5 + 17 * Math.ceil((seconds * 24 - 5) / 17);
+
+export function prepareRef2vaWav(input, seconds) {
+  if (!Number.isInteger(seconds) || seconds < 5 || seconds > 15) throw Error('Toma WAV de 5 a 15 segundos.');
+  if (!Buffer.isBuffer(input) || input.length < 44 || input.length > 3_200_000
+    || input.toString('ascii', 0, 4) !== 'RIFF' || input.toString('ascii', 8, 12) !== 'WAVE'
+    || input.readUInt32LE(4) !== input.length - 8) throw Error('Se requiere un WAV PCM válido.');
+  let format, data;
+  for (let p = 12; p + 8 <= input.length;) {
+    const size = input.readUInt32LE(p + 4);
+    const start = p + 8;
+    if (start + size + (size % 2) > input.length) throw Error('WAV incompleto.');
+    const chunk = input.toString('ascii', p, p + 4);
+    if (chunk === 'fmt ' && !format) format = input.subarray(start, start + size);
+    if (chunk === 'data' && !data) data = input.subarray(start, start + size);
+    p = start + size + (size % 2);
+  }
+  if (!format || format.length < 16 || format.readUInt16LE(0) !== 1 || format.readUInt16LE(14) !== 16 || !data?.length) {
+    throw Error('Usa un WAV PCM de 16 bits.');
+  }
+  const channels = format.readUInt16LE(2), rate = format.readUInt32LE(4);
+  const stride = channels * 2;
+  if ((channels !== 1 && channels !== 2) || rate < 8000 || rate > 48000
+    || format.readUInt16LE(12) !== stride || data.length % stride !== 0) throw Error('Formato PCM WAV incompatible.');
+  const speechLimit = seconds * rate * stride;
+  if (data.length > speechLimit && data.subarray(speechLimit).some(sample => sample !== 0)) {
+    throw Error('El WAV dura más que la toma; no se cortará la voz.');
+  }
+  const size = Math.round(shotFrames(seconds) * rate / 24) * stride;
+  const output = Buffer.alloc(44 + size);
+  output.write('RIFF'); output.writeUInt32LE(output.length - 8, 4); output.write('WAVEfmt ', 8);
+  output.writeUInt32LE(16, 16); format.copy(output, 20, 0, 16);
+  output.writeUInt32LE(rate * stride, 28);
+  output.write('data', 36); output.writeUInt32LE(size, 40);
+  data.copy(output, 44, 0, Math.min(data.length, speechLimit));
+  return output;
+}
+
+export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false, guide=false) {
   if(!Number.isInteger(seconds)||seconds<5||seconds>15) throw Error('Invalid shot duration');
   if (typeof prompt!=='string' || prompt.trim().length<3 || prompt.length>2500 || prompt.includes('\0')
     || !Number.isSafeInteger(seed) || seed<0) throw new Error('Prompt or seed invalid');
   const g=structuredClone(TEMPLATE);
   g['5'].inputs.prompt=prompt.trim();
-  g['5'].inputs.length=5+17*Math.ceil((seconds*24-5)/17);
+  g['5'].inputs.length=shotFrames(seconds);
   if(continuation){
     g['90']={class_type:'LoadImage',inputs:{image:'previous.png'}};
     g['5'].inputs['ref_images.ref_image_1']=['90',0];
+  }
+  if (guide) {
+    g['91'] = { class_type: 'LoadAudio', inputs: { audio: 'guide.wav' } };
+    g['92'] = { class_type: 'MiniMaxH3AddGuide', inputs: {
+      positive: ['5', 0], latent: ['5', 1], audio_vae: ['4', 0], audio: ['91', 0], frame_idx: 0,
+    } };
+    g['11'].inputs.positive = ['92', 0];
+    g['14'].inputs.audio = ['91', 0];
+    delete g['13'];
   }
   g['11'].inputs.noise_seed=seed;
   return g;

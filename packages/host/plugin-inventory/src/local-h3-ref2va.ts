@@ -1,12 +1,14 @@
 import { readFileSync, statSync } from 'node:fs'
-import { join, win32 } from 'node:path'
+import { open, realpath } from 'node:fs/promises'
+import { dirname, join, relative, win32 } from 'node:path'
 import { resolvePhoenixHome } from './local-model/node-runtime.js'
 
 type Ref2vaMedia = { root: string; runtime: string; python: string }
 interface Ref2vaWorker {
+  prepareRef2vaWav(input: Buffer, seconds: number): Buffer
   verifyRef2va(root: string, signal: AbortSignal): Promise<Ref2vaMedia>
   renderRef2va(media: Ref2vaMedia, reference: Buffer, prompt: string, signal: AbortSignal,
-    seconds?: number, previous?: Buffer): Promise<Buffer>
+    seconds?: number, previous?: Buffer, guide?: Buffer): Promise<Buffer>
 }
 
 /**
@@ -34,4 +36,34 @@ export function configuredRef2vaRoot(): string | undefined {
 export async function loadRef2vaWorker(): Promise<Ref2vaWorker> {
   const url = new URL('../../../../scripts/phoenix-ref2va-worker.mjs', import.meta.url)
   return await import(url.href) as Ref2vaWorker
+}
+
+/**
+ * Read only a named PCM guide from the active workspace.
+ * @param workspace - Active local workspace, not a tool-supplied directory.
+ * @param filename - Explicitly requested WAV base name.
+ * @param signal - Cancellation signal for the local read.
+ * @returns Bounded WAV bytes for the MiniMax worker.
+ */
+export async function readRef2vaGuide(workspace: string, filename: string, signal: AbortSignal): Promise<Buffer> {
+  if (!/^[\p{L}\p{N}][\p{L}\p{N}_ .-]{0,119}\.wav$/iu.test(filename)
+    || /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\./iu.test(filename)) {
+    throw Error('Usa solo el nombre del WAV que está en la raíz del espacio de trabajo.')
+  }
+  signal.throwIfAborted()
+  const root = await realpath(workspace)
+  const source = await realpath(join(root, filename))
+  if (relative(root, dirname(source))) throw Error('El WAV debe estar dentro del espacio de trabajo.')
+  const file = await open(source, 'r')
+  try {
+    const info = await file.stat()
+    if (!info.isFile() || info.size < 44 || info.size > 3_200_000) throw Error('WAV local inválido o demasiado grande.')
+    const data = Buffer.alloc(info.size)
+    const { bytesRead } = await file.read(data, 0, info.size, 0)
+    signal.throwIfAborted()
+    if (bytesRead !== info.size) throw Error('No se pudo leer el WAV completo.')
+    return data
+  } finally {
+    await file.close()
+  }
 }
