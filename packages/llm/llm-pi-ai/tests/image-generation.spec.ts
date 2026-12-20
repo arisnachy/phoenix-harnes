@@ -1112,7 +1112,7 @@ describe('local series character image workflow', () => {
       await expect(mock.invoke(save, 'No guardes el personaje Aika de la serie neon-city.')).rejects.toThrow(/mensaje|personaje/i)
       await expect(mock.invoke({ ...save, backend: 'free' }, prompt)).rejects.toThrow(/Qwen.*local/i)
       await expect(mock.invoke(save, prompt, 'codex')).rejects.toThrow(/local/i)
-      await expect(mock.invoke(save, prompt, 'phoenix-local', { ...attach, attachmentId: 'sha256:private-photo' }))
+      await expect(mock.invoke(save, prompt, 'phoenix-local', { ...attach, attachmentId: 'sha256:private-photo' as StoredImageAttachment['ref']['attachmentId'] }))
         .rejects.toThrow(/foto|imagen/i)
       await expect(mock.invoke(save, prompt + ' Usa mi foto como referencia.')).rejects.toThrow(/foto|imagen/i)
       await expect(mock.invoke(reuse, 'Usa el personaje Aika de la serie neon-city.')).rejects.toThrow(/referencia/i)

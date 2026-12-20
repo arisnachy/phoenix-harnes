@@ -59,7 +59,8 @@ it('reuses the written series canon in a new episode and rejects invalid shot pl
     await expect(lstat(join(root, '.artifacts'))).rejects.toMatchObject({ code: 'ENOENT' })
     await advanceStoredEpisode(root, key, draft, stop, async () => ({ completed: 1, total: 2 }))
     const next = { ...key, episode: 2 }
-    const second = { ...draft, cast: undefined, videoPrompt: 'Otro episodio' }
+    const { cast: _cast, ...withoutCast } = draft
+    const second = { ...withoutCast, videoPrompt: 'Otro episodio' }
     await advanceStoredEpisode(root, next, second, stop, async (plan) => {
       expect(plan.series.cast).toBe(draft.cast)
       return { completed: 1, total: 2 }
