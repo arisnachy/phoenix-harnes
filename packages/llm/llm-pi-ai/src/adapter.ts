@@ -510,14 +510,16 @@ export class PiAiAdapter extends LlmAdapter {
           },
         } : {}),
       stream: options => this.streamWithSnapshot(
-        carryLocalToolProjection(options, { ...options, model: selected }), snapshot, liveReasoning, false, false, localModel ?? null,
+        carryLocalToolProjection(options, withMediaRoute({ ...options, model: selected }, this.config.resolveMediaRoute)),
+        snapshot, liveReasoning, false, false, localModel ?? null,
       ),
     }
   }
 
   stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const liveReasoning = this.config.reasoningForModel?.(options.provider, options.model)
-    return this.streamWithSnapshot(withMediaRoute(options, this.config.resolveMediaRoute), this.current(), liveReasoning)
+    const routed = carryLocalToolProjection(options, withMediaRoute(options, this.config.resolveMediaRoute))
+    return this.streamWithSnapshot(routed, this.current(), liveReasoning)
   }
 
   private async * streamWithSnapshot(

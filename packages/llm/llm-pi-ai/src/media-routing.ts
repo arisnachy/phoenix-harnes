@@ -38,7 +38,8 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
   const message = options.messages.findLast(m => m.role === 'user' && m.source.kind === 'user')
   const text = message?.content.filter(b => b.type === 'text').map(b => b.text).join(' ') ?? ''
   const query = text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '')
-  const visual = /\b(?:imagen(?:es)?|images?|fotos?|videos?|clips?|peliculas?|minima[xz]|heygen|flux|iam[a]?ge?n?|series?|episodios?)\b/u
+  const visual =
+    /\b(?:imagen(?:es)?|imagne|iamgen|images?|fotos?|videos?|clips?|peliculas?|minima[xz]|heygen|flux|iamage|series?|episodios?)\b/u
   if (!visual.test(query)) {
     return options
   }
@@ -55,6 +56,6 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
     production && 'Para voz en MiniMax híbrido, pasa dialogue con el texto exacto en español por toma, y cadena vacía para silencio.',
     'PHOENIX · Preferencias actuales del Host. Tienen prioridad sobre el historial y catálogos.',
     ...facts, 'Usa estos motores primero. Si fallan, informa y pide permiso antes de cambiar de proveedor.',
-    'Si preguntan nombres, responde con los modelos configurados sin generar. Solo afirma generación con recibo.'].filter(Boolean).join('\n')
+    'Al identificar generadores, distingue modelos locales de conectores MCP. Confirma generación solo con recibo.'].filter(Boolean).join('\n')
   return { ...options, system }
 }
