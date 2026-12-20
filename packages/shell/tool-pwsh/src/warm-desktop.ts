@@ -53,7 +53,7 @@ function start(driver: string, owner: string) {
     if (!pending || !line.startsWith('ok:') && !line.startsWith('error:')) return close()
     const data = Buffer.from(line.slice(line.indexOf(':') + 1), 'base64').toString('utf8').trim()
     if (!line.startsWith('ok:') || !data) return close(new Error(data || 'Empty desktop receipt'))
-    idle = setTimeout(() => close(), 30_000)
+    idle = setTimeout(() => close(), 60_000)
     idle.unref()
     pending(undefined, data)
   })
