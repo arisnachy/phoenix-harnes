@@ -241,9 +241,10 @@ export const imageGenerationToolDescription =
   + 'When a user supplies an X-ray, ECG, clinical photograph, imaging study or diagnostic report and requests an explanatory image/3D model, first read the original source with a capable vision/document route and answer its actual findings and any written impression in text; separate directly observed evidence, reported diagnosis, provisional hypothesis and limitations. Never substitute generic normal anatomy for the requested abnormality, hallucinate a patient-specific lesion or advertise a 3D reconstruction of a single projection. A conceptual 3D atlas must be labelled illustrative and must match the supported findings. If the source is unreadable, state the specific limitation instead of silently generating a patient-diagnosis illustration. '
   + 'SOURCE-EXACT MEDICAL IMAGE CONTRACT: when an actual clinical image is supplied in the current turn, bind its image attachment as image-to-image reference. Preserve visibly observed vascular branching, organ silhouettes, imaging plane, sidedness and original label abbreviations; do not invent invisible nerves, microvessels, or millimetric measurements without calibrated DICOM metadata. Separate source-observed features from atlas-only inferred anatomy, which must appear in a separately labelled educational panel. Never fall back to a text-only generator when original study pixels were requested. A generative illustration is not pixel-perfect diagnostic reconstruction. '
   + 'For game work, use it for production sprites, character sheets, tiles, backgrounds, portraits, textures, and other raster assets when appropriate; prefer transparent backgrounds for sprite/character assets when supported, then inspect the generated local path with read_image before shipping or importing it. '
-  + 'Normally use backend=auto. Auto is independent of the active text-model provider: it tries the locally authenticated OpenAI Codex/ChatGPT built-in image generator first, then a configured local image endpoint or native FLUX.2 Klein CPU with no hosted quota (text-to-image only, actual 512×512 JPEG), then configured allocation-backed providers: Cloudflare Workers AI first and Hugging Face free credits second. '
+  + 'Qwen-Image is a local GPU option for generation and reference edits. If preferred by the owner, it takes precedence without cloud or FLUX fallback. Use backend=qwen-image for an explicit Qwen request. Call local_image_status to check Qwen installation and preference, not FastSD status; file presence is not a successful generation. '
+  + 'Normally use backend=auto. Without the Qwen preference, auto is independent of the active text-model provider: it tries the locally authenticated OpenAI Codex/ChatGPT built-in image generator first, then a configured local image endpoint or native FLUX.2 Klein CPU with no hosted quota (text-to-image only, actual 512×512 JPEG), then configured allocation-backed providers: Cloudflare Workers AI first and Hugging Face free credits second. '
   + 'Do not claim that only an external connector such as Higgsfield is available until image_generation itself has actually been attempted. Do not silently switch to a separately billed OpenAI API. '
-  + 'When the user explicitly opted in to use their original profile photograph, auto attempts genuine image-to-image via Codex, then a configured local loopback /images/edits endpoint. Never use text-only free providers to invent the user\'s face. '
+  + 'When Qwen-Image is not preferred and the user explicitly opted in to use their original profile photograph, auto attempts genuine image-to-image via Codex, then a configured local loopback /images/edits endpoint. Never use text-only free providers to invent the user\'s face. '
   + 'If a real raster backend is unavailable, fail loudly instead of fabricating a vector/HTML substitute. '
   + 'For a webpage, landing page, dashboard, report, or similar visual deliverable, generate type-appropriate imagery when it materially improves the requested result and wire the generated attachment into the final artifact when the format permits it; keep data charts and tables on structured visualization surfaces rather than inventing them as image content. '
   + 'For ordinary real-world subjects, prefer natural, professional, coherent imagery and do not turn objects into living characters or mascots unless the user asks for that. '
@@ -1717,8 +1718,52 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
   })
 }
 
+type QwenImageAvailability = 'no_configurado' | 'archivos_incompletos' | 'archivos_presentes'
+const LOCAL_QWEN_IMAGE_MODEL = 'Qwen-Image-2.1-Turbo Q5_K_S'
+
+function installLocalImageStatus(ctx: Context, services: ImageRuntimeContext): void {
+  services.tools.register({
+    name: 'local_image_status',
+    description: 'Read-only live status for the local Qwen-Image GPU image generator. '
+      + 'Use when asked what image model is installed or preferred. This does not start a model, test the GPU or generate an image.',
+    parameters: { type: 'object', additionalProperties: false, properties: {} },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['model', 'availability', 'preferred', 'generationVerified'],
+        properties: {
+          model: { const: LOCAL_QWEN_IMAGE_MODEL },
+          availability: { enum: ['host_unavailable', 'no_configurado', 'archivos_incompletos', 'archivos_presentes'] },
+          preferred: { type: ['boolean', 'null'] },
+          generationVerified: { const: false },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    timeoutMs: 5_000,
+    execute(_args, exec) {
+      exec.signal.throwIfAborted()
+      // Resolve on invocation: the Host can register after the model adapters.
+      const inventory = typeof ctx.get === 'function'
+        ? (ctx.get as (name: string) => unknown)('pluginInventory') as {
+          qwenImageTrialStatus?: () => QwenImageAvailability
+          qwenImagePreferred?: () => boolean
+        } | undefined
+        : undefined
+      return Promise.resolve({
+        model: LOCAL_QWEN_IMAGE_MODEL,
+        availability: inventory?.qwenImageTrialStatus?.() ?? 'host_unavailable',
+        preferred: inventory?.qwenImagePreferred?.() ?? null,
+        generationVerified: false,
+      })
+    },
+  })
+}
+
 export function installCodexImageGeneration(ctx: Context): void {
   const services = servicesOf(ctx)
+  installLocalImageStatus(ctx, services)
   installLocalH3VideoGeneration(ctx, services)
   const inventory = typeof ctx.get === 'function'
     ? (ctx.get as (key: string) => unknown)('pluginInventory') as { qwenImagePreferred?: () => boolean } | undefined
@@ -1727,7 +1772,7 @@ export function installCodexImageGeneration(ctx: Context): void {
   services.tools.register({
     name: 'image_generation',
     description: qwenOnly
-      ? 'Generate images with local Qwen-Image. Pass the full visual brief and use the attached image for reference edits.'
+      ? 'Use local Qwen-Image. Call local_image_status to check file presence and preference. ' + imageGenerationToolDescription
       : imageGenerationToolDescription,
     parameters: {
       type: 'object',
@@ -1871,7 +1916,7 @@ export function installCodexImageGeneration(ctx: Context): void {
         }
         const { path, attachment } = await persistProviderRaster(ctx, data, 'image/png', 'qwen-image-gpu')
         return await materializeGeneratedImageInWorkspace(
-          servicesOf(ctx).attachments, { provider: 'local', model: 'Qwen-Image-2.1-Turbo Q5_K_S', path, attachment },
+          servicesOf(ctx).attachments, { provider: 'local', model: LOCAL_QWEN_IMAGE_MODEL, path, attachment },
           exec.agent?.session?.header.cwd, exec.signal,
         )
       }
