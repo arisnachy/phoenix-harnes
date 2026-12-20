@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "344464f2128b8241ec9979e05c309c698e2a21cf",
-  "publishedAt": "2026-12-20T17:29:52Z",
+  "sourceCommit": "90ac741f4a7ee86148a88d4082e20556ecd9a161",
+  "publishedAt": "2026-12-20T18:15:58Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "90ac741f4a7ee86148a88d4082e20556ecd9a161",
+      "publishedAt": "2026-12-20T18:15:58Z",
+      "summary": "Merge pull request #2727 from arisnachy/promotion/main-66814a435bba0b4ed28816df0f4f2af01bb16be9",
+      "prNumber": 2727,
+      "changes": [
+        "Preserve MiniMax native audio and continuity between shots"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "344464f2128b8241ec9979e05c309c698e2a21cf",
       "publishedAt": "2026-12-20T17:29:52Z",
