@@ -51,8 +51,10 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
   const production = route.video && /\b(?:videos?|clips?|peliculas?|series?|episodios?)\b/u.test(query)
     ? 'Para video largo, conserva seriesId, episode y cast. Planifica guion, voces, tomas de hasta 15 s, continuidad y montaje final.'
     : ''
-  const system = [options.system, production, 'PHOENIX · Preferencias actuales del Host. Tienen prioridad sobre el historial y catálogos.',
+  const system = [options.system, production,
+    production && 'Para voz en MiniMax híbrido, pasa dialogue con el texto exacto en español por toma, y cadena vacía para silencio.',
+    'PHOENIX · Preferencias actuales del Host. Tienen prioridad sobre el historial y catálogos.',
     ...facts, 'Usa estos motores primero. Si fallan, informa y pide permiso antes de cambiar de proveedor.',
-    'Si preguntan nombres, responde con los modelos configurados sin generar. Solo afirma generación con recibo.'].join('\n')
+    'Si preguntan nombres, responde con los modelos configurados sin generar. Solo afirma generación con recibo.'].filter(Boolean).join('\n')
   return { ...options, system }
 }

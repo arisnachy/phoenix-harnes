@@ -39,7 +39,10 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
                 if count > 0:
                     write_audio(np.ascontiguousarray(block.to_ndarray()[:, :count]))
         with av.open(clip["path"]) as source:
-            for packet in source.demux(source.streams.video[0], source.streams.audio[0]):
+            tracks = [source.streams.video[0]]
+            if "voicePath" not in clip and source.streams.audio:
+                tracks.append(source.streams.audio[0])
+            for packet in source.demux(*tracks):
                 for frame in packet.decode():
                     if isinstance(frame, av.VideoFrame) and remaining > 0:
                         assert frame.width == WIDTH and frame.height == HEIGHT
@@ -55,7 +58,14 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
                 if remaining == 0 and audio_pts == audio_end:
                     break
         assert remaining == 0, "Incomplete video scene"
-        if audio_pts < audio_end:
+        if clip.get("voicePath"):
+            with av.open(clip["voicePath"]) as voice:
+                for frame in voice.decode(audio=0):
+                    if frame.pts is not None and frame.pts * frame.time_base + Fraction(frame.samples, frame.sample_rate) > Fraction(keep, FPS):
+                        raise ValueError("Acorta el diálogo de la toma " + str(clips.index(clip) + 1))
+                    frame.pts = None
+                    feed(frame)
+        if audio_pts < audio_end and (len(tracks) > 1 or clip.get("voicePath")):
             feed(None)
         while audio_pts < audio_end:
             write_audio(np.zeros((2, min(1024, audio_end - audio_pts)), dtype=np.float32))

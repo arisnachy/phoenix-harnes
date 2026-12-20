@@ -1713,6 +1713,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
   const host = (): {
     hybridVideoAvailable?(): boolean
     generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & { scenes?: string[]
+      dialogue?: string[]
       durationSeconds?: number
       workspace?: string
       series?: { id: string; episode: number; cast: string } },
@@ -1733,6 +1734,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       type: 'object', additionalProperties: false, required: ['imagePrompt', 'videoPrompt'],
       properties: {
         durationSeconds: { type: 'integer', minimum: 5, maximum: 3600, description: 'Duración total. Por defecto 15 segundos.' },
+        dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
+          description: 'Híbrido: para voz usa siempre un texto literal por toma en español. Vacío = silencio. Sustituye el audio generado.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
           description: 'Una acción, cámara y diálogo literal por toma de 15 s. Reserva al menos 5 s para la última.' },
         seriesId: { type: 'string', description: 'Slug estable de la serie, reutilizado en todos sus episodios.' },
@@ -1759,15 +1762,19 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         throw new Error('Usa un chat de PHOENIX Local con espacio de trabajo y Strata activo.')
       }
       exec.signal.throwIfAborted()
-      const { durationSeconds = gateway.hybridVideoAvailable?.() ? 15 : 5, scenes = [''], ...script } = raw as Record<string, unknown>
+      const { durationSeconds = gateway.hybridVideoAvailable?.() ? 15 : 5, scenes = [''], dialogue, ...script } = raw as Record<string, unknown>
       if (typeof durationSeconds !== 'number' || !Array.isArray(scenes) || scenes.length > 240
         || scenes.some(s => typeof s !== 'string' || s.includes('\0') || (scenes.length > 1 && !s.trim()))) {
         throw Error('Plan de tomas inválido.')
       }
+      if (dialogue !== undefined && (!gateway.hybridVideoAvailable?.() || !Array.isArray(dialogue)
+        || dialogue.length !== scenes.length || dialogue.some(line => typeof line !== 'string' || line.length > 500))) {
+        throw Error('El doblaje requiere el perfil híbrido y una línea por toma.')
+      }
       const episode = await prepareEpisode(cwd, script)
       const model = (gateway.hybridVideoAvailable?.() ? hybridName : baseName) + ' + ' + LOCAL_QWEN_IMAGE_MODEL
       const result = await gateway.generateLocalH3({
-        ...episode.brief, durationSeconds, scenes, workspace: cwd,
+        ...episode.brief, durationSeconds, scenes, workspace: cwd, ...(Array.isArray(dialogue) ? { dialogue } : {}),
         ...(episode.series ? { series: episode.series } : {}),
       }, exec.signal)
       exec.signal.throwIfAborted()

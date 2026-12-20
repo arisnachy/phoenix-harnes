@@ -18,6 +18,7 @@ export type Plan = {
   imagePrompt: string
   videoPrompt: string
   scenes: string[]
+  dialogue?: string[]
   durationSeconds: number
   workspace: string
 }
@@ -64,6 +65,12 @@ export async function produce(media: { root: string; python: string }, plan: Pla
     ? 'Image 1: cast and setting. Continue from image 2.' : 'Image 1: cast and setting.', scene].join('\n'))
   if (prompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
   const identity = [plan.workspace, plan.imagePrompt, prompts, lengths]
+  if (plan.dialogue) {
+    if (plan.dialogue.length !== lengths.length || plan.dialogue.some(t => typeof t !== 'string' || t.length > 500 || t.includes('\0'))) {
+      throw Error('Diálogo inválido. Usa una línea por toma.')
+    }
+    identity.push(plan.dialogue)
+  }
   const key = createHash('sha256').update(JSON.stringify(plan.series ? [...identity, plan.series] : identity)).digest('hex')
   const castKey = plan.series && createHash('sha256')
     .update(JSON.stringify([plan.workspace, plan.series.id, plan.series.cast])).digest('hex')
@@ -80,13 +87,30 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       await writeFile(temp, data, { signal, flag: 'wx' })
       await rename(temp, file)
     }
-    const clips = lengths.map((s, i) => ({ path: join(dir, i + '.mp4'), keepFrames: s * 24 }))
+    const clips = lengths.map((s, i) => ({ path: join(dir, i + '.mp4'), keepFrames: s * 24,
+      ...(plan.dialogue ? { voicePath: plan.dialogue[i]?.trim() ? join(dir, i + '.wav') : '' } : {}),
+    }))
     const script = join(dir, 'script.json')
     if (!await exists(script)) await commit(script, JSON.stringify({ ...plan, lengths, clips }, null, 2))
     const master = join(dir, 'master.mp4')
     const total = clips.length
     let rendered = false
     for (const [i, clip] of clips.entries()) {
+      if (clip.voicePath && !await exists(clip.voicePath)) {
+        const temp = join(dir, randomUUID() + '.wav')
+        const code = [
+          "$ErrorActionPreference='Stop'",
+          'Add-Type -AssemblyName System.Speech',
+          '$v=New-Object System.Speech.Synthesis.SpeechSynthesizer',
+          '$v.SelectVoiceByHints(0,0,0,[Globalization.CultureInfo]::GetCultureInfo("es-ES"))',
+          'if ($v.Voice.Culture.TwoLetterISOLanguageName -ne "es") { throw "Falta una voz en español" }',
+          'try { $v.SetOutputToWaveFile($env:H3_FILE); $v.Speak($env:H3_LINE) } finally { $v.Dispose() }',
+        ].join(';')
+        const shell = join(process.env.SystemRoot ?? 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
+        await promisify(execFile)(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(code, 'utf16le').toString('base64')],
+          { signal, windowsHide: true, env: { ...process.env, H3_FILE: temp, H3_LINE: plan.dialogue?.[i] } })
+        await rename(temp, clip.voicePath)
+      }
       if (await exists(clip.path)) continue
       if (rendered) return { completed: i, total }
       const prompt = prompts[i]

@@ -36,12 +36,16 @@ internal sealed class DesktopLivePane : UserControl
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect rect);
     [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")]
     private static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
 
     private readonly PictureBox image = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(21, 29, 42) };
     private readonly ToolStripLabel status = new("Desktop Live · sin ventana");
     private readonly ToolStripButton pause = new("Pausar") { ToolTipText = "Impide nuevas acciones del modelo mientras esté pausado" };
-    private readonly System.Windows.Forms.Timer refresh = new() { Interval = 500 };
+    private readonly System.Windows.Forms.Timer refresh = new() { Interval = 150 };
     private string? selectedTarget;
     // HWND + PID are locked to the conversation's selected window, never to chat focus.
     private IntPtr pinnedTarget;
@@ -292,6 +296,13 @@ internal sealed class DesktopLivePane : UserControl
                 explanation = "Esta aplicación no permite captura nativa";
                 frame.Dispose();
                 return null;
+            }
+            var position = System.Windows.Forms.Cursor.Position;
+            if (GetAncestor(WindowFromPoint(position), 2) == hwnd)
+            {
+                var pointer = Cursors.Default;
+                pointer.Draw(graphics, new Rectangle(position.X - bounds.Left, position.Y - bounds.Top,
+                    pointer.Size.Width, pointer.Size.Height));
             }
             explanation = WindowTitle(hwnd);
             return frame;

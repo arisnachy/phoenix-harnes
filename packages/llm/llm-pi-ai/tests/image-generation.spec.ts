@@ -252,7 +252,13 @@ describe('source-fidelity clinical image bridge', () => {
       if(tool===undefined)throw Error('Image tool not registered')
       const execution={
         signal:new AbortController().signal,
-        agent:{ options:{ provider:'phoenix-local' },session:{ header:{ cwd:folder },events } },
+        agent:{ options:{ provider:'fixture' },session:{ header:{ cwd:folder },events } },
+      }
+      if (process.platform === 'win32') {
+        await expect(tool.execute({ prompt:'TC axial, arterias hepáticas',backend:'local' },{
+          ...execution,agent:{ ...execution.agent,options:{ provider:'phoenix-local' } },
+        })).rejects.toThrow(/Qwen-Image/)
+        expect(calls).toHaveLength(0)
       }
       const generated=await tool.execute({ prompt:'Ilustración fiel de TC axial abdominal con arterias hepáticas',backend:'local' },execution)
       expect(generated).toMatchObject({ provider:'local' })

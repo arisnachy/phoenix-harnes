@@ -14,6 +14,7 @@
     "powershell.exe",
     "psql",
     "python3",
+    "uv",
     "sandbox-exec",
     "tar",
     "taskkill",
