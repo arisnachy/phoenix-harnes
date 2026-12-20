@@ -83,6 +83,28 @@ function providerFor(assembly: AdaptiveCognitiveAssembly): string | undefined {
   return agent || undefined
 }
 
+// Planning hints only. Never rewrite the user message or tool arguments.
+const planningTerms = ['arreglar', 'arregla', 'reparar', 'implementar', 'desarrollar', 'investigar',
+  'optimizar', 'planificar', 'proyecto', 'modelo', 'herramientas', 'teclado', 'raton', 'telefono', 'escritorio']
+const transpositions = new Map<string, string>()
+for (const term of planningTerms) {
+  for (let i = 0; i + 1 < term.length; i++) {
+    const typo = term.slice(0, i) + term.charAt(i + 1) + term.charAt(i) + term.slice(i + 2)
+    if (typo !== term && !planningTerms.includes(typo)) transpositions.set(typo, term)
+  }
+}
+
+function planningHints(request: string): string[] {
+  if (/[<>\x60\\/:@"]|https?|\b(?:codigo|literal|exacto|json|only|solo)\b/u.test(request)) return []
+  const hints = new Set<string>()
+  for (const word of request.split(/\s+/u)) {
+    const term = transpositions.get(word.replace(/[.,!?]+$/u, ''))
+    if (term) hints.add(term)
+    if (hints.size === 3) break
+  }
+  return [...hints]
+}
+
 function normalize(text: string): string {
   return text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
 }
@@ -199,13 +221,23 @@ export function renderAdaptiveCognitiveGuidance(
   const website = /\b(?:pagina web|sitio web|web|landing page|website|webpage)\b/u.test(request)
     && /\b(?:crea(?:me|r)?|haz(?:me)?|hacer|disena(?:me|r)?|construye|build|create|design|make)\b/u.test(request)
     && !/\b(?:solo (?:el )?codigo|sin canvas|code only|without canvas|no crees|como crear|how to|repo(?:sitory)?)\b/u.test(request)
-  const project = /\b(?:crea\w*|disena\w*|desarrolla\w*|build|implement\w*|investiga\w*|repara\w*|research)\b/u.test(request)
+  const hints = planningHints(request)
+  const repair = /\b(?:arregla|arreglar|reparar|implementar|desarrollar|investigar|optimizar|planificar)\b/u
+    .test([request, ...hints].join(' ')) && !/\b(?:no|nunca|solo|only|json|silently)\b/u.test(request)
+  const project = repair || /\b(?:crea\w*|disena\w*|desarrolla\w*|build|implement\w*|investiga\w*|repara\w*|research)\b/u.test(request)
     && !/\b(?:json|solo|only|sin explicaciones|silently)\b/u.test(request)
   if (!project && !website && !learning && !persistent && !connector && !review
     && !needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded) return ''
 
   const local = providerFor(assembly) === 'phoenix-local'
   const guidance: string[] = []
+  if (repair && hints.length) guidance.push(
+    'Possible spelling corrections for planning only: ' + hints.join(', ') + '. Preserve identifiers and permissions.',
+  )
+  if (repair) guidance.push(
+    'Identify the goal and acceptance test. Inspect current behavior, plan dependencies, execute and verify. '
+    + 'If a correction would change scope, clarify before acting.',
+  )
   if (deep) guidance.push(
     'DEEP: preserve the original request and separate facts from assumptions. Load phoenix-egm. '
     + 'When authorized, request isolated reviews of intent, feasibility and risk using only the request, proposal and evidence. '

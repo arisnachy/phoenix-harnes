@@ -284,3 +284,13 @@ it('routes learning, durable goals and MCP discovery without starting work on gr
   for (const tool of ['tool_search','phoenix_skill_learn','phoenix_task_list','phoenix_task_create']) expect(guide).toContain(tool)
   expect(render('hola')).not.toContain('phoenix_task_create')
 })
+
+it('uses spelling hints only for planning and keeps literal input intact', () => {
+  const result = render('arregalr el modleo y el tecaldo')
+  expect(result).toContain('arreglar, modelo, teclado')
+  expect(result).toContain('STANDARD:')
+  expect(result).toContain('acceptance test')
+  expect(render('no arregalr el modleo')).not.toContain('Possible spelling')
+  expect(render('arregalr C:/modleo')).not.toContain('Possible spelling')
+  expect(render('arregalr el modleo solo json')).not.toContain('Possible spelling')
+})
