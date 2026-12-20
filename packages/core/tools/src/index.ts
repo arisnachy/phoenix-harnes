@@ -90,8 +90,16 @@ function unapprovedMediaAlternative(name: string, text: string | undefined, view
 }
 
 function localVideoIntent(text: string | undefined): boolean {
-  return text !== undefined && /\b(?:videos?|clips?|tomas?|cortometraje|largometraje|pelicula|minimax h3|ref2va|local_video_generation)\b/iu.test(text.normalize('NFD').replace(/\p{Diacritic}/gu,''))
-    && /\b(?:genera\w*|crea\w*|haz\w*|render\w*|produc\w*|make|continua\w*|reanuda\w*|monta\w*)\b/iu.test(text.normalize('NFD').replace(/\p{Diacritic}/gu, ''))
+  if (text === undefined) return false
+  const query = localDiscoveryText(text)
+  if (negatedMediaRequest(query)) return false
+  return /\b(?:videos?|clips?|tomas?|cortometraje|largometraje|pelicula|minimax h3|ref2va|local_video_generation)\b/u.test(query)
+    && (/\b(?:genera\w*|crea\w*|haz\w*|render\w*|produc\w*|make|continua\w*|reanuda\w*|monta\w*)\b/u.test(query)
+      || /\bhas\s+(?:un|una|el|la|este|esta|ese|esa)\s+(?:videos?|clips?|tomas?|cortometraje|largometraje|pelicula)\b/u.test(query))
+}
+
+function negatedMediaRequest(query: string): boolean {
+  return /\b(?:no|not|never|sin|without)\s+(?:me\s+)?(?:(?:quiero|necesito|hace falta)\s+(?:que\s+(?:me\s+)?)?)?(?:genera\w*|crea\w*|haz\w*|hagas|has(?:\s+de)?|hacer|edita\w*|render\w*|produc\w*|continua\w*|reanuda\w*|monta\w*|generate|create|make|edit)\b/u.test(query)
 }
 const MCP_TOOL_PREFIX = 'mcp__'
 const TOOL_SEARCH_NAME = 'tool_search'
@@ -217,6 +225,7 @@ function localInitialCapability(text: string): readonly string[] {
  */
 function localExplicitImageIntent(text: string): boolean {
   const query = localDiscoveryText(text)
+  if (negatedMediaRequest(query)) return false
   if (/\b(?:reintenta|repite|prueba|intenta|vuelve a intentar|retry)\s+(?:con|using|with)\s+qwen[\s-]+image\b/u.test(query)
     && !/\b(?:no|not|never|sin)\s+(?:reintenta|repite|prueba|intenta|vuelve|retry)\b/u.test(query)) return true
   const buildsWeb = /\b(?:crea|crear|creara|crera|haz|disena|construye|create|build|design|make)\b/u
@@ -226,7 +235,7 @@ function localExplicitImageIntent(text: string): boolean {
   if (buildsWeb.test(query) && webPage.test(query) && withImages.test(query) && !forbidsImages.test(query)
     && !/\b(?:no|not|never)\s+(?:crea|crees|hagas|create|build|generate)\b/u.test(query)) return true
   return new RegExp(
-    String.raw`\b(?:genera(?:r|me)?|crea(?:r|me)?|disena(?:r|me)?|dibuja(?:r|me)?|haz(?:me)?|hacer(?:me|nos)?|hagas|edita(?:r|me)?|retoca(?:r|me)?|generate|create|draw|edit|retouch|` +
+    String.raw`\b(?:genera(?:r|me)?|crea(?:r|me)?|disena(?:r|me)?|dibuja(?:r|me)?|haz(?:me)?|has|hacer(?:me|nos)?|hagas|edita(?:r|me)?|retoca(?:r|me)?|generate|create|draw|edit|retouch|` +
     String.raw`design|make)\s+(?:(?:una?|uma|la|las|los|esta|esa|mi|algunas?|a|an|the|this|that|some|\d+)\s+)?(?:imagen(?:es)?|foto(?:s)?|` +
     String.raw`fotografia(?:s)?|ilustracion(?:es)?|caricatura(?:s)?|retrato(?:s)?|logo|banner|poster|portada|image(?:s)?|photo(?:s)?|picture(?:s)?|` +
     String.raw`illustration(?:s)?|cover)\b`,
