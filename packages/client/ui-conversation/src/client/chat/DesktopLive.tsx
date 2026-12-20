@@ -154,7 +154,7 @@ export function DesktopLive({ sessionId, active, running }: { sessionId: string;
         imageRef.current = next
         imageOwnerRef.current = sessionId
         setImage(next)
-        delay = state.source === 'observation' ? 350 : 85
+        delay = state.source === 'observation' ? 280 : 45
         if (previous) URL.revokeObjectURL(previous)
       } catch (error) {
         if (!stopped) {

@@ -99,6 +99,25 @@ export function warmDesktop(driver: string, owner: string, fields: Readonly<Reco
   return current.run(fields, timeout, signal)
 }
 
+/**
+ * Execute a burst of approved desktop actions sequentially on the warm actuator
+ * without tearing down the session between steps.
+ */
+export async function warmDesktopBatch(
+  driver: string,
+  owner: string,
+  actions: ReadonlyArray<Readonly<Record<string, string>>>,
+  perActionTimeout: number,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const results: string[] = []
+  for (const fields of actions) {
+    signal?.throwIfAborted()
+    results.push(await warmDesktop(driver, owner, { PHX_NO_ACTIVATE: '1', ...fields }, perActionTimeout, signal))
+  }
+  return results
+}
+
 let feed: { path: string; target: string; until: number; stop: () => void } | undefined
 
 /** Follow only an already captured HWND while the owning turn's visible panel requests frames.
