@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "7bce404b35354b512e2b15ab4165f0f7258f91e2",
-  "publishedAt": "2026-12-20T18:46:28Z",
+  "sourceCommit": "a3e13953101a4c0ae0c9bff581173f5244e00510",
+  "publishedAt": "2026-12-20T20:07:34Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "a3e13953101a4c0ae0c9bff581173f5244e00510",
+      "publishedAt": "2026-12-20T20:07:34Z",
+      "summary": "Merge pull request #2729 from arisnachy/fix/skydive-focus-guard",
+      "prNumber": 2729,
+      "changes": [
+        "Preserve the foreground for Skydive no-activate requests"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "7bce404b35354b512e2b15ab4165f0f7258f91e2",
       "publishedAt": "2026-12-20T18:46:28Z",
